@@ -9,15 +9,14 @@ import { FIT_VIEW, type ImageView, type LightboxImage, zoomViewAt } from './imag
 
 /** A pointer that moves this far (px) between press and release pans instead of clicking. */
 const PAN_THRESHOLD = 4;
-const WHEEL_ZOOM_RATE = 0.0015;
 
 const overlayButtonClass = 'absolute z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /**
  * A full-window viewer for a list of images: arrows and the left/right keys page
- * through them, the wheel zooms around the pointer, a click toggles between fit and
- * full size at the clicked point, and a drag pans a zoomed image. It is portalled
- * to the body and takes Escape and the arrow keys before the app sees them.
+ * through them, a click toggles between fit and full size at the clicked point, and
+ * a drag pans a zoomed image. It is portalled to the body and takes Escape and the
+ * arrow keys before the app sees them.
  */
 export const ImageLightbox: React.FC<{
     images: readonly LightboxImage[];
@@ -74,18 +73,15 @@ export const ImageLightbox: React.FC<{
         return { left: image?.offsetLeft ?? 0, top: image?.offsetTop ?? 0 };
     }, []);
 
+    // Zoom is click only; the wheel does nothing, but must not scroll the page behind.
     // React's wheel handler is passive, which cannot stop the page from scrolling.
     React.useEffect(() => {
         const overlay = overlayRef.current;
         if (!overlay) return;
-        const onWheel = (event: WheelEvent) => {
-            event.preventDefault();
-            const origin = imageOrigin();
-            setView((current) => zoomViewAt(current, current.scale * Math.exp(-event.deltaY * WHEEL_ZOOM_RATE), event.clientX, event.clientY, origin));
-        };
+        const onWheel = (event: WheelEvent) => event.preventDefault();
         overlay.addEventListener('wheel', onWheel, { passive: false });
         return () => overlay.removeEventListener('wheel', onWheel);
-    }, [imageOrigin]);
+    }, []);
 
     const toggleZoom = (cx: number, cy: number) => {
         const image = imageRef.current;

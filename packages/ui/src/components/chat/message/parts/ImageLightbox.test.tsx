@@ -120,6 +120,18 @@ describe('ImageLightbox', () => {
     expect(closed).toBe(1);
   });
 
+  test('the wheel does not zoom the image and does not scroll the page behind', async () => {
+    await open();
+    const image = overlay()?.querySelector('img');
+    const before = image?.getAttribute('style');
+    const wheel = new Event('wheel', { bubbles: true, cancelable: true });
+    await act(async () => {
+      overlay()?.dispatchEvent(wheel);
+    });
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(image?.getAttribute('style')).toBe(before);
+  });
+
   test('a single image has no paging controls', async () => {
     await open([images[0]]);
     expect(overlay()?.querySelectorAll('button')).toHaveLength(1);
