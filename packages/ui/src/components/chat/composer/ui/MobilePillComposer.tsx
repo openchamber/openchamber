@@ -29,6 +29,7 @@ import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
 import { ComposerAttachmentControls, type ComposerTrackerPicker } from './ComposerAttachmentControls';
+import { resolveComposerRadius } from '../state/composerRadius';
 
 export interface MobilePillComposerProps {
     message: string;
@@ -94,13 +95,17 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
     const [dictationSupported] = useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
     const showDictation = dictationEnabled && dictationSupported;
 
+    // Match the expanded mobile composer radius so theme overrides apply in both states.
+    const pillRadius = topRow || bottomRow ? resolveComposerRadius(true) : null;
+
     return (
         <div className="flex flex-col">
             <div
                 className={cn(
                     'flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.25rem]' : 'rounded-full',
+                    !pillRadius && 'rounded-full',
                 )}
+                style={pillRadius ? { borderRadius: pillRadius } : undefined}
             >
             <div
                 data-mobile-composer-pill="true"
@@ -110,8 +115,9 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     // Lit like the desktop composer box: top edge, hairline,
                     // shadow and, in dark themes, the faint sheen.
                     'oc-surface-floating oc-glass-floating oc-composer-sheen flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.25rem]' : 'rounded-full',
+                    !pillRadius && 'rounded-full',
                 )}
+                style={pillRadius ? { borderRadius: pillRadius } : undefined}
             >
             {topRow}
             {attachments}
