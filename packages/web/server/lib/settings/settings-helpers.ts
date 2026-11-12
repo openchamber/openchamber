@@ -17,6 +17,7 @@ import { sanitizeDictationSettings } from './settings-dictation.js';
 import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings, type SidebarSection } from './settings-sidebar.js';
 import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
 import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './settings-session-limits.js';
+import { sanitizeSidebarRowDisplaySettings } from './sidebar-display-settings.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
@@ -221,6 +222,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     permissionDefaultMode?: PermissionMode;
     projects?: NonNullable<ReturnType<Normalization['sanitizeProjects']>>;
     sidebarSections?: SidebarSection[];
+    sidebarRowDisplayMode?: ReturnType<typeof sanitizeSidebarRowDisplaySettings>['sidebarRowDisplayMode'];
     sidebarPinLists?: { id: string; name: string }[];
     draftStarters?: { type: 'command' | 'skill'; name: string }[];
     fileTreeSide?: 'left' | 'right';
@@ -591,11 +593,8 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       result.sidebarShowWorkSection = candidate.sidebarShowWorkSection;
     }
     if (isBoolean(candidate.sidebarShowPinnedSection)) result.sidebarShowPinnedSection = candidate.sidebarShowPinnedSection;
-    if (isBoolean(candidate.sidebarDetailedZoneRows)) result.sidebarDetailedZoneRows = candidate.sidebarDetailedZoneRows;
     if (isBoolean(candidate.sidebarShowSubagentSessions)) result.sidebarShowSubagentSessions = candidate.sidebarShowSubagentSessions;
-    if (candidate.sidebarWorktreeNameByBranch === true || candidate.sidebarWorktreeNameByBranch === false) {
-      result.sidebarWorktreeNameByBranch = candidate.sidebarWorktreeNameByBranch;
-    }
+    Object.assign(result, sanitizeSidebarRowDisplaySettings(candidate));
     sanitizeSidebarSettings(candidate, result);
 
     if (Array.isArray(candidate.securityScopedBookmarks)) {

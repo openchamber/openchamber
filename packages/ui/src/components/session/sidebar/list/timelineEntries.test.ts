@@ -2,8 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from '../types';
 import type { SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
-import { buildSidebarWorkIndex, type SidebarWorkRef } from '../works/sidebarWorks';
+import { buildSidebarWorkIndex, buildWorktreeArchiveAnchors, type SidebarWorkRef } from '../works/sidebarWorks';
 import { buildTimelineEntries } from './timelineEntries';
+import { isProjectedWorktree } from './sessionRowProjection';
 
 // SAFETY: the timeline reads only ids, directories and archive times.
 const session = (id: string): Session => ({ id, title: id, directory: '/repo', time: { created: 1, updated: 1 } } as Session);
@@ -38,6 +39,33 @@ const toWorkEntries = (refs: readonly SidebarWorkRef[]): SessionSidebarWorkEntry
 ));
 
 describe('timeline entries', () => {
+  test('Sessions keeps the archive date of worktrees with no active conversations', () => {
+    const index = buildSidebarWorkIndex([{
+      project: { id: 'p', normalizedPath: '/repo' },
+      groups: [worktree('empty', []), worktree('busy', [node('live')])],
+    }], true);
+    const archivedSessions = [
+      { ...session('old'), directory: '/empty', time: { created: 1, updated: 1, archived: 100 } },
+      { ...session('old-busy'), directory: '/busy', time: { created: 1, updated: 1, archived: 200 } },
+    ];
+    const orderValueOf = (entry: Session) => entry.time.archived ?? 0;
+    const archive = buildWorktreeArchiveAnchors({
+      groupWorks: index.groupWorks.filter((ref) => !isProjectedWorktree(true, ref)),
+      archivedSessions,
+      orderedSessions: [],
+      orderValueOf,
+      isPinned: () => false,
+      isTopLevel: () => true,
+    });
+    expect([...archive.archivedAt.values()]).toEqual([100]);
+    const entries = buildTimelineEntries({
+      orderedSessions: [], workIndex: index, archive, sessionRows: true, include: () => true,
+      isExcluded: () => false, isLiveSpace: () => false, orderValueOf, isPinned: () => false,
+      rootDrafts: [], toWorkEntries,
+    });
+    expect(entries.map(({ activity }) => activity)).toEqual([{ kind: 'active', at: 100 }]);
+  });
+
   test('pinned works, drafts and live spaces lead; worktrees without a session trail; the rest carry the time that ordered them', () => {
     const entries = buildTimelineEntries({
       orderedSessions,

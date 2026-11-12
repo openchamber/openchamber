@@ -90,6 +90,7 @@ export const resolveSidebarSectionMembership = ({
   work,
   isPinned,
   all,
+  isEligible = () => true,
   projectIds,
   factsOf,
   now,
@@ -99,6 +100,7 @@ export const resolveSidebarSectionMembership = ({
   work: readonly SidebarWorkRef[];
   isPinned: (ref: SidebarWorkRef) => boolean;
   all: readonly SidebarWorkRef[];
+  isEligible?: (ref: SidebarWorkRef, pins: readonly string[]) => boolean;
   projectIds: ReadonlySet<string>;
   factsOf: (ref: SidebarWorkRef) => SidebarWorkFacts;
   now: number;
@@ -138,7 +140,7 @@ export const resolveSidebarSectionMembership = ({
         }
         const { filter } = definition;
         const refs = hasSidebarSectionConditions(filter)
-          ? all.filter((ref) => (filter.pins.length > 0 || !isChatWork(ref)) && matchesSidebarSectionFilter(filter, factsOf(ref), now))
+          ? all.filter((ref) => isEligible(ref, filter.pins) && (filter.pins.length > 0 || !isChatWork(ref)) && matchesSidebarSectionFilter(filter, factsOf(ref), now))
           : [];
         custom.set(definition.id, refs);
         if (takesFromWork(filter)) for (const ref of refs) takenFromWork.add(ref.key);

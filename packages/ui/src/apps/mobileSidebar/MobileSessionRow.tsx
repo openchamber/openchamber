@@ -108,7 +108,7 @@ export const MobileSessionRow: React.FC<{
   const pinned = useSessionPinnedStore((state) => isSessionPinned(state.ids, directory || null, session.id));
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel && !isChatDirectoryPath(directory);
-  const pinBlocksWork = ownsTrackableWork && pinned && !pinnedInWork;
+  const pinBlocksWork = ownsTrackableWork && (pinned || row.pinnedWorktree) && !pinnedInWork;
   const ownsWork = ownsTrackableWork && !pinBlocksWork;
   const sessionsInWork = React.useMemo(() => (ownsWork ? collectSessionWorkInWork(node) : []), [node, ownsWork]);
   const work = ownsWork

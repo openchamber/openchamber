@@ -104,6 +104,7 @@ const sessionNodeItemPropsChange = (prev: SessionNodeItemProps, next: SessionNod
   if (!areNodeWorktreeRenderSemanticsEqual(prev.node, next.node)) return 'node';
   if (prev.depth !== next.depth) return 'depth';
   if (prev.ownsWork !== next.ownsWork) return 'ownsWork';
+  if (prev.pinnedWorktree !== next.pinnedWorktree) return 'pinnedWorktree';
   if (prev.groupDirectory !== next.groupDirectory) return 'groupDirectory';
   if (prev.projectId !== next.projectId) return 'projectId';
   if (prev.ownerProjectId !== next.ownerProjectId) return 'ownerProjectId';

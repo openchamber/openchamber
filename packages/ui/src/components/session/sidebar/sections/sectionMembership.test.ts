@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { EMPTY_SIDEBAR_SECTION_FILTER, type CustomSidebarSection, type SidebarWorkFacts } from '@/lib/sidebarSections';
+import { matchesProjectedSection } from '../list/sessionRowProjection';
 import type { SidebarWorkRef } from '../works/sidebarWorks';
 import { isChatListedInPinSections, resolveSidebarSectionMembership, resolveVisibleSidebarSections, type VisibleSidebarSection } from './sectionMembership';
 
@@ -17,6 +18,36 @@ const section = (id: string, overrides: Partial<CustomSidebarSection> = {}): Cus
 const custom = (definition: CustomSidebarSection): VisibleSidebarSection => ({ kind: 'custom', section: definition, preview: false });
 
 describe('resolveSidebarSectionMembership', () => {
+  test('a projected worktree fallback appears only in sections that select its pin list', () => {
+    const worktree: SidebarWorkRef = {
+      kind: 'group', key: 'p1:wt', projectId: 'p1',
+      group: {
+        id: 'wt', label: 'wt', branch: 'wt', description: null, isMain: false, directory: '/wt',
+        worktree: { path: '/wt', projectDirectory: '/repo', branch: 'wt', label: 'wt', pinnedAt: 1, pinList: 'waiting' },
+        sessions: [{
+          session: {
+            id: 'a', title: 'a', directory: '/wt', projectID: 'p1', cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            time: { created: 1, updated: 1 },
+          },
+          worktree: null,
+          children: [],
+        }],
+      },
+    };
+    const result = resolveSidebarSectionMembership({
+      sections: [
+        custom(section('waiting', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, pins: ['waiting'] } })),
+        custom(section('project', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, projectIds: ['p1'] } })),
+      ],
+      pinned: [], work: [], isPinned: () => true, all: [ref('a'), worktree], projectIds: new Set(['p1']),
+      factsOf: (entry) => facts({ pin: entry.kind === 'group' ? 'waiting' : 'reviews' }),
+      isEligible: (entry, pins) => matchesProjectedSection(true, entry, pins), now: 1_000,
+    });
+    expect(result.custom.get('waiting')).toEqual([worktree]);
+    expect(result.custom.get('project')).toEqual([ref('a')]);
+  });
+
   const running = new Set(['a', 'b']);
   const factsOf = (work: SidebarWorkRef): SidebarWorkFacts => facts({
     running: work.kind === 'session' && running.has(work.rootSessionId),
