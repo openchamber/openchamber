@@ -143,7 +143,11 @@ Update, Remove's unregistration and managed-config discovery share a cross-proce
 
 ### Why update checks fetch into a temporary repository and not the checkout
 
-A fetch inside the checkout keeps handles open in the tree Update moves, and Windows then refuses the move. A check therefore fetches one shallow commit into a temporary repository, at the cost of downloading it anew, and needs no lock. Its answer is stored with the version it compared against and is ignored once the installed version differs. A check whose origin or version changed on disk meanwhile is dropped, so it cannot replace the answer for the newer checkout.
+A fetch inside the checkout keeps handles open in the tree Update moves, and Windows then refuses the move. Each check uses a temporary bare repository and fetches one shallow commit with `--filter=blob:none`, then reads only the manifest blob. Both transfers use the selected identity and protocol v2; each gets its own credential lease for a managed HTTPS account. A remote without filtering sends the whole tip. The check deletes its temporary repository on every result, including timeout, and retries a failed removal on the next check. It can also reclaim a repository older than an hour once its recorded owner is gone. An older repository without an owner record is left alone.
+
+The installed checkout can still contain abandoned packs from releases that fetched inside it. Before a check, stale temporary packs and `.keep` markers written by `fetch-pack` are removed under the same lock as Update and Remove. Collection and its termination grace fit within their lock wait. If collection of a previously held pack fails, its marker is restored for a retry.
+
+The check result is stored with the installed version it compared against. A result whose origin or version changed on disk meanwhile cannot replace the answer for the newer checkout.
 
 ### Why file JSON retains its original shape
 
