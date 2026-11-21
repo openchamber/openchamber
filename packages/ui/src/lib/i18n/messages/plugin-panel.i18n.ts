@@ -657,7 +657,7 @@ export const pluginPanelI18n = {
     'contextPanel.plugin.sessionLink.failed': 'Non se puido vincular ese elemento.',
     'contextPanel.plugin.sessionLink.linked': 'Vinculado a esta sesión.',
     'chat.workStatus.linkedIssues.openGuest': 'Abrir {id}',
-    'session.newWorktree.actions.startFromGuest': '{name}',
+    'session.newWorktree.actions.startFromGuest': 'Comezar desde {name}',
     'contextPanel.plugin.actionDialog.description': 'A extensión está traballando coa mensaxe ou sesión que escolliches.',
     'contextPanel.plugin.linkDialog.description': 'A extensión está amosando o identificador ou ligazón sobre o que fixeches clic.',
     'contextRail.surface.plugin.badgeAriaSingle': '{label}, {count} elemento',

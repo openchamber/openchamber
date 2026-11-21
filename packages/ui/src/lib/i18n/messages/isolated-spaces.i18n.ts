@@ -5572,7 +5572,7 @@ export const isolatedSpacesI18n = {
     'spaces.create.start.filesSingle': 'Tamén achega 1 ficheiro sen commit.',
     'spaces.create.start.filesPlural': 'Tamén achega {count} ficheiros sen commit.',
     'spaces.create.start.ignoredNeverTravel': 'Os ficheiros en .gitignore, como .env, nunca se copian.',
-    'spaces.create.network.label': 'Internet',
+    'spaces.create.network.label': 'Acceso a internet',
     'spaces.create.network.allowlist': 'Só os sitios que eu permita',
     'spaces.create.network.cannotRestrict': 'Para permitir só enderezos escollidos, actualiza Docker Engine á versión 28 ou superior.',
     'spaces.create.network.domainPlaceholder': 'Engade un dominio, como registry.npmjs.org',

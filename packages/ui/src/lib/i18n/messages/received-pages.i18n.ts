@@ -575,7 +575,7 @@ export const receivedPagesI18n = {
     'chat.sharedPage.chip.loading': 'Lendo a ligazón',
     'chat.sharedPage.chip.failed': 'Non se puido ler esta ligazón.',
     'chat.sharedPage.chip.relayError': 'Non se puido contactar co servizo de compartición.',
-    'chat.sharedPage.pin.label': 'PIN',
+    'chat.sharedPage.pin.label': 'Código PIN',
     'chat.sharedPage.pin.digit': 'Díxito {n} do PIN',
     'chat.sharedPage.pin.hint': 'Introduce o PIN para abrila',
     'chat.sharedPage.pin.wrong': 'PIN incorrecto. Intentos restantes: {count}',
