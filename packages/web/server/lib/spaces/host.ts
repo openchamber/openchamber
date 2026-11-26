@@ -433,9 +433,9 @@ export function createSpacesHost({
       sockets = createSpaceWebSocketForwarder({ dispatcher, connect: connectReachable, uiAuthController, isRequestOriginAllowed, logger });
     },
     upgradeHandler: (...args: Parameters<SpaceSockets['upgradeHandler']>) => sockets?.upgradeHandler(...args),
-    startEvents: (globalEventHub: GlobalEventHub, { broadcastUiEvent = null, broadcastGlobalUiEvent = null }: Pick<SpaceEventSourcesOptions, 'broadcastUiEvent' | 'broadcastGlobalUiEvent'> = {}) => {
+    startEvents: (globalEventHub: GlobalEventHub, { broadcastUiEvent = null }: Pick<SpaceEventSourcesOptions, 'broadcastUiEvent'> = {}) => {
       hub = globalEventHub;
-      events = createSpaceEventSources({ requestInside: dispatcher.requestInside, index, hub: globalEventHub, broadcastUiEvent, broadcastGlobalUiEvent, logger, now,
+      events = createSpaceEventSources({ requestInside: dispatcher.requestInside, index, hub: globalEventHub, broadcastUiEvent, logger, now,
         onTaskTitle: (spaceId, title) => {
           try {
             const result = records.setTaskTitle(spaceId, { title, by: 'agent' });

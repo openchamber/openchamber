@@ -20,17 +20,12 @@ type UiEvent =
   | { type: 'openchamber:space-queue-stream'; properties: { spaceId: string; status: 'connected' } }
   | WithSpace<z.infer<typeof queueUpdateSchema>>
   | WithSpace<z.infer<typeof autoReviewUpdateSchema>>;
-type GlobalUiEvent =
-  | { type: 'openchamber:space-permission-stream'; properties: { spaceId: string; status: 'connected' } }
-  | WithSpace<z.infer<typeof leftForUserSchema>>
-  | WithSpace<z.infer<typeof modesUpdateSchema>> & { properties: { sessions: Record<string, boolean> } };
 
 export interface SpaceEventSourcesOptions {
   requestInside: RequestInside;
   index: Pick<ReturnType<typeof createSpaceSessionIndex>, 'acceptSpaceEvent' | 'spaceSessionDropCode' | 'forget'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent'>;
   broadcastUiEvent?: ((event: UiEvent) => void) | null;
-  broadcastGlobalUiEvent?: ((event: GlobalUiEvent) => void) | null;
   onTaskTitle?: ((spaceId: string, title: string) => void) | null;
   logger?: { warn?: (message: string) => void };
   stallTimeoutMs?: TimeoutMs;
@@ -52,11 +47,8 @@ const errorSummary = <Cause>(error: Cause) => spaceErrorProperty(error, 'code') 
 
 const EVENT_PATH = '/api/event';
 const CONTROL_PATH = '/api/openchamber/events';
-const NOTIFICATIONS_PATH = '/api/notifications/stream';
 const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
-const MODES_UPDATED = 'openchamber:permission-auto-accept.updated';
-const LEFT_FOR_USER = 'openchamber:permission-auto-accept.left-for-user';
 const SPACE_STATE_STALL_TIMEOUT_MS = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS;
 const STATUS_PATH = '/api/sessions/status';
 const STATUS_TIMEOUT_MS = 10_000;
@@ -69,14 +61,6 @@ export const reconnectDelayAfter = (failures: number) => Math.min(RECONNECT_CAP_
 const liveStatusSchema = z.object({ status: z.enum(['busy', 'idle']) });
 const statusSchema = z.object({ sessions: z.record(z.string(), z.unknown()).default({}) }).passthrough();
 const eventPayloadSchema = z.object({ location: z.object({ directory: z.string() }).passthrough().optional() }).passthrough();
-const modesUpdateSchema = z.object({
-  type: z.literal(MODES_UPDATED),
-  properties: z.object({ modes: z.record(z.string(), z.enum(['ask', 'safety', 'auto'])), revision: z.number() }),
-});
-const leftForUserSchema = z.object({
-  type: z.literal(LEFT_FOR_USER),
-  properties: z.object({ permissionId: z.string().min(1), sessionId: z.string().min(1), directory: z.string().nullable() }),
-});
 const queueUpdateSchema = z.object({
   type: z.literal(QUEUE_UPDATED),
   properties: z.object({
@@ -128,7 +112,7 @@ const readBody = (response: IncomingMessage, cap: number) => new Promise<string>
   response.on('error', reject);
 });
 
-export function createSpaceEventSources({ requestInside, index, hub, broadcastUiEvent = null, broadcastGlobalUiEvent = null, onTaskTitle = null, logger = console, stallTimeoutMs, stateStallTimeoutMs = SPACE_STATE_STALL_TIMEOUT_MS, now = Date.now }: SpaceEventSourcesOptions) {
+export function createSpaceEventSources({ requestInside, index, hub, broadcastUiEvent = null, onTaskTitle = null, logger = console, stallTimeoutMs, stateStallTimeoutMs = SPACE_STATE_STALL_TIMEOUT_MS, now = Date.now }: SpaceEventSourcesOptions) {
   const sources = new Map<string, SpaceSource>();
   const titleProposalSchema = z.object({ properties: z.object({ spaceId: z.string(), title: z.unknown() }) });
   const takeTaskTitle = <Title>(spaceId: string, title: Title) => {
@@ -230,17 +214,6 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         },
       }));
     }
-    if (broadcastGlobalUiEvent) {
-      source.stateReaders.push(startStateReader(spaceId, controller.signal, {
-        path: NOTIFICATIONS_PATH,
-        announce: () => broadcastGlobalUiEvent({ type: 'openchamber:space-permission-stream', properties: { spaceId, status: 'connected' } }),
-        forward: (payload) => {
-          const type = payloadType(payload) ? payload.type : undefined;
-          if (type === MODES_UPDATED) forwardModesUpdate(spaceId, payload);
-          else if (type === LEFT_FOR_USER) forwardLeftForUser(spaceId, payload);
-        },
-      }));
-    }
     sources.set(spaceId, source);
     void source.reader.start();
   };
@@ -272,27 +245,6 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
       if (!speaksFor(spaceId, 'an auto-review update', run.reviewSessionID, directory)) return;
     }
     broadcastUiEvent?.({ type: AUTO_REVIEW_UPDATED, properties: { revision, originalSessionID, directory, run, spaceId } });
-  };
-
-  const forwardModesUpdate = <Payload>(spaceId: string, payload: Payload) => {
-    const parsed = modesUpdateSchema.safeParse(payload);
-    if (!parsed.success) return;
-    const modes: Record<string, 'ask' | 'safety' | 'auto'> = {};
-    const sessions: Record<string, boolean> = {};
-    for (const [sessionId, mode] of Object.entries(parsed.data.properties.modes)) {
-      if (!speaksFor(spaceId, 'a permission mode', sessionId)) continue;
-      modes[sessionId] = mode;
-      sessions[sessionId] = mode !== 'ask';
-    }
-    broadcastGlobalUiEvent?.({ type: MODES_UPDATED, properties: { sessions, modes, revision: parsed.data.properties.revision, spaceId } });
-  };
-
-  const forwardLeftForUser = <Payload>(spaceId: string, payload: Payload) => {
-    const parsed = leftForUserSchema.safeParse(payload);
-    if (!parsed.success) return;
-    const { permissionId, sessionId, directory } = parsed.data.properties;
-    if (!speaksFor(spaceId, 'a request left for the user', sessionId, directory)) return;
-    broadcastGlobalUiEvent?.({ type: LEFT_FOR_USER, properties: { permissionId, sessionId, directory, spaceId } });
   };
 
   const startStateReader = (spaceId: string, signal: AbortSignal, { path, announce, forward }: { path: string; announce: () => void; forward: (payload: JsonValue) => void }) => {

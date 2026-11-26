@@ -425,10 +425,9 @@ constructor retains its existing `Object.assign` behavior.
   does not name is idle or does not exist. An unknown id is a 404. A lookup
   that fails is a 503 with its own message, never a 404 or an idle status.
 - A session status is `busy`, `idle`, or `waiting`: a running session with an
-  open permission, form, secret card or page (`readPendingRequests`). A
-  permission the server answers by itself does not count
-  (`isPermissionAutoAnswered`, the rule notifications use; in `safety` mode the
-  read waits for the verdict). Each session answers for itself: a parent whose
+  open permission, form, secret card or page (`readPendingRequests`): every
+  open permission waits for the user, since OpenCode settles Safety and Auto
+  before a request exists. Each session answers for itself: a parent whose
   child waits stays `busy`. The pending list comes from this server's event
   stream, so a request opened before this server connected to OpenCode reads as
   `busy`. `session.list` with `withStatus` uses the same rule.
@@ -476,8 +475,7 @@ constructor retains its existing `Object.assign` behavior.
   session is the user's from the start: both fork repairs (`fork-inheritance.js`
   here, `sessionForkInheritance.ts` in the UI) drop the link and the rule,
   which OpenCode copies into a fork. The metadata store's
-  `onWritten` tells the lineage cache and the auto-accept cache, which then
-  read the session again.
+  `onWritten` tells the lineage cache, which then reads the session again.
 - `returnResult` and `wait` must be booleans when present. Both are compared
   with `=== true`, so a string `"true"` (the tool path forwards raw JSON, and a
   model or harness can stringify a boolean) would read as false: a dispatch

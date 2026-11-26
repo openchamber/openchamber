@@ -522,7 +522,7 @@ describe('external-plugin-bridge', () => {
     }
   });
 
-  it('applies the session permission mode only while OpenChamber is connected, asking the safety net through the bridge', async () => {
+  it('applies the session permission mode, asking the safety net through the bridge and asking the user while OpenChamber is away', async () => {
     const dataDir = await createTempDir('oc-ext-permission-hook-');
     const runtime = createExternalPluginBridgeRuntime({
       fsPromises: fs,
@@ -542,11 +542,17 @@ describe('external-plugin-bridge', () => {
       const evaluate = mock.getPermissionHook();
       const event = (effect) => ({ sessionID: 'ses_1', action: 'shell', resources: ['rm -rf build'], effect });
       mock.setSessionMetadata({ permissions: { mode: 'auto' } });
-      const dormant = event('ask');
-      await evaluate(dormant);
-      expect(dormant.effect).toBe('ask');
+      const away = event('ask');
+      await evaluate(away);
+      expect(away.effect).toBe('allow');
+      mock.setSessionMetadata({ permissions: { mode: 'safety' } });
+      const unchecked = event('allow');
+      await evaluate(unchecked);
+      expect(unchecked.effect).toBe('ask');
+      expect(fetchMock).not.toHaveBeenCalled();
 
       await runtime.syncBridge();
+      mock.setSessionMetadata({ permissions: { mode: 'auto' } });
       const auto = event('ask');
       await evaluate(auto);
       expect(auto.effect).toBe('allow');
@@ -557,6 +563,13 @@ describe('external-plugin-bridge', () => {
       expect(safety).toMatchObject({ effect: 'ask', message: 'Held by safety net' });
       expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:41234/api/openchamber/permission-evaluate');
       expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok');
+
+      // In an OpenCode OpenChamber started, the managed plugin applies the mode and this one stays out.
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:1/api/openchamber/agent-tool';
+      mock.setSessionMetadata({ permissions: { mode: 'auto' } });
+      const managed = event('ask');
+      await evaluate(managed);
+      expect(managed.effect).toBe('ask');
     } finally {
       vi.unstubAllGlobals();
       await cleanup?.();

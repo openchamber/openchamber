@@ -25,7 +25,6 @@ export interface SessionEventsOptions {
   fetchImpl?: typeof fetch;
   fetchLastAssistantMessageText: (sessionId: string, messageId: string | undefined, maxLength: number) => Promise<string>;
   readSessionMetadata?: ((sessionId: string | null) => StoredMetadata | Promise<StoredMetadata>) | null;
-  isSessionAutoAccepting?: (sessionId: string, directory: string | null, requestId: string) => Promise<boolean> | boolean;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   now?: () => number;
   timers?: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'>;

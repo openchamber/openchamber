@@ -105,7 +105,6 @@ export interface ControlDependencies {
   savedSecrets?: Parameters<typeof createSecretRequests>[0]['saved'];
   onPageWaitChange?: NonNullable<Parameters<typeof createPageAnswers>[0]>['onWaitChange'];
   readPendingRequests?: () => { [sessionID: string]: { forms: object[]; pages: object[]; permissions: PendingPermission[] } };
-  isPermissionAutoAnswered?: (sessionID: string | undefined, directory: PendingPermission['directory'], permissionID: PendingPermission['id']) => Promise<boolean>;
   showPlan?: KnowledgeDependencies['showPlan'];
   dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
   prWatch?: WaitActionRequest['prWatch'];
@@ -221,7 +220,6 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     savedSecrets = null,
     onPageWaitChange = () => {},
     readPendingRequests = (): ReturnType<NonNullable<ControlDependencies['readPendingRequests']>> => ({}),
-    isPermissionAutoAnswered = async () => false,
     showPlan = null,
     dispatchResults = null,
     prWatch = null,
@@ -438,10 +436,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const isWaitingForUser = async (sessionID: string | undefined) => {
     const pending = readPendingRequests()[String(sessionID)];
     if (!pending) return false;
-    if (pending.forms.length > 0 || pending.pages.length > 0) return true;
-    const answered = await Promise.all(pending.permissions.map((permission) =>
-      isPermissionAutoAnswered(sessionID, permission.directory, permission.id)));
-    return answered.includes(false);
+    return pending.forms.length > 0 || pending.pages.length > 0 || pending.permissions.length > 0;
   };
 
   const asPublicStatus = async (statuses: Awaited<ReturnType<typeof activeSessions>>, sessionID: string | undefined): Promise<PublicSessionStatus> => {

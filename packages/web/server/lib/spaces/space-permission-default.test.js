@@ -8,7 +8,8 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createPermissionAutoAcceptRuntime } from '../permission-auto-accept/runtime.js';
+import { createPermissionAutoAcceptRuntime, sessionModeOf } from '../permission-auto-accept/runtime.js';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { permissionDefaultOf, readSpacePermissionDefault } from './space-permission-default.js';
 
 const folders = [];
@@ -25,21 +26,24 @@ const settingFile = () => {
 
 /** The permission runtime of a server inside a space: its own settings hold no default, the file does. */
 const runtimeInside = (filePath) => {
-  let settings = { permissionAutoAccept: { sessions: {} } };
   let eventHandler;
   // Each read of the file, so a test waits for the runtime to have read it rather than for a guessed time.
   const reads = [];
+  const metadata = new Map();
   const runtime = createPermissionAutoAcceptRuntime({
     globalEventHub: {
       subscribeEvent(handler) { eventHandler = handler; return () => {}; },
       subscribeStatus() { return () => {}; },
     },
-    buildOpenCodeUrl: (route) => `http://opencode.test${route}`,
+    buildOpenCodeUrl: () => 'http://opencode.test/',
     getOpenCodeAuthHeaders: () => ({}),
-    readSettingsFromDiskMigrated: async () => settings,
-    persistSettings: async (changes) => { settings = { ...settings, ...changes }; },
-    fetchImpl: vi.fn(async () => new Response('[]')),
-    retryDelaysMs: [0],
+    readSettingsFromDiskMigrated: async () => ({}),
+    persistSettings: async () => {},
+    readSession: async (id) => ({ parentID: null, metadata: metadata.get(id) ?? {} }),
+    updateMetadata: async (id, decide) => {
+      const patch = decide(metadata.get(id) ?? {});
+      if (patch) metadata.set(id, mergeMetadataPatch(metadata.get(id) ?? {}, patch));
+    },
     readDefaultMode: async () => {
       const mode = await readSpacePermissionDefault(filePath);
       reads.push(mode);
@@ -50,25 +54,25 @@ const runtimeInside = (filePath) => {
   /** Announces a new chat; for one that reads the file, `reads`, resolves once the runtime has read it. */
   const created = async (id, { parentID, reads: readsFile = !parentID } = {}) => {
     const before = reads.length;
-    const payload = { type: 'session.created', properties: { info: { id, parentID } } };
+    const payload = { type: 'session.created', properties: { info: { id, parentID, metadata: metadata.get(id) } } };
     eventHandler({ payload, directory: '/spaces/0123456789ab/project', translated: () => [payload] });
     if (readsFile) await vi.waitFor(() => expect(reads.length).toBe(before + 1));
   };
+  const modes = () => Object.fromEntries([...metadata].map(([id, value]) => [id, sessionModeOf(value)]).filter(([, mode]) => mode));
   // A mode the runtime read is written after the read, so a test that expects a write waits for it.
-  const modesBecome = (expected) => vi.waitFor(async () => expect((await runtime.load()).modes).toEqual(expected));
-  return { runtime, created, modesBecome };
+  const modesBecome = (expected) => vi.waitFor(() => expect(modes()).toEqual(expected));
+  return { runtime, created, modes, modesBecome };
 };
 
 describe('the default permission mode inside a space', () => {
   it('starts every new top-level chat in the mode the host wrote, however the chat was made', async () => {
     const filePath = settingFile();
     fs.writeFileSync(filePath, JSON.stringify({ mode: 'auto' }));
-    const { runtime, created, modesBecome } = runtimeInside(filePath);
+    const { created, modesBecome } = runtimeInside(filePath);
     await created('from-the-draft');
     await created('from-a-review');
     await created('a-subagent', { parentID: 'from-a-review' });
     await modesBecome({ 'from-the-draft': 'auto', 'from-a-review': 'auto' });
-    await expect(runtime.resolveSessionMode('a-subagent', '/spaces/0123456789ab/project')).resolves.toBe('auto');
   });
 
   it('takes a changed mode for the next chat and leaves older chats as they are', async () => {
@@ -87,7 +91,7 @@ describe('the default permission mode inside a space', () => {
     const filePath = settingFile();
     fs.writeFileSync(filePath, JSON.stringify({ mode: 'auto' }));
     const { runtime, created, modesBecome } = runtimeInside(filePath);
-    await runtime.setSessionPolicy('picked', 'ask');
+    await runtime.setSessionMode('picked', 'ask');
     await created('fresh');
     await created('picked', { reads: false });
     await modesBecome({ picked: 'ask', fresh: 'auto' });
@@ -103,9 +107,9 @@ describe('the default permission mode inside a space', () => {
     const filePath = settingFile();
     if (raw !== null) fs.writeFileSync(filePath, raw);
     expect(await readSpacePermissionDefault(filePath)).toBeNull();
-    const { runtime, created } = runtimeInside(filePath);
+    const { created, modes } = runtimeInside(filePath);
     await created('root');
-    expect((await runtime.load()).modes).toEqual({});
+    expect(modes()).toEqual({});
   });
 
   it('does not wait on a file the agent made a FIFO, a folder or a link', async () => {

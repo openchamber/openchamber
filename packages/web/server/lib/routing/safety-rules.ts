@@ -21,3 +21,9 @@ export const safetyRuleFor = (action: SafetyAction): SafetyRuleVerdict | null =>
   if (MERGE_SHELL.test(textSchema.parse(action.metadata.code))) return MERGE;
   return MERGE_TOOL.test(textSchema.parse(action.metadata.tool) || action.type) ? MERGE : null;
 };
+
+const HOLD_MESSAGE = /^Held by safety net(?: · [a-z_]+)?$/;
+
+export const holdMessage = (kind: string | null) => (kind ? `Held by safety net · ${kind}` : 'Held by safety net');
+
+export const isSafetyHoldMessage = (message: string) => HOLD_MESSAGE.test(message);

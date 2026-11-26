@@ -52,7 +52,7 @@ Auto. There is no env gate — the feature shipped dark behind
   endpoint a Jev request goes to now, or null; also used by
   `../session-work` and `../session-goal`), `noteModelSelection`,
   `isAutoSession`, `resolveAutoSelection`, `applySessionSelection`, `routeSend`,
-  `evaluatePermission`, `evaluateHookPermission` (the safety net for OpenCode's
+  `evaluateHookPermission` (the safety net for OpenCode's
   `permission.evaluate` hook, below), `registerRoutes` (that hook's route,
   mounted with the agent tool's callback routes before UI auth and checked
   with the same token), `legacySafetyNetEnabled`, config, token, classifier and
@@ -124,13 +124,13 @@ Auto. There is no env gate — the feature shipped dark behind
   without `criteria` on `ask`, Ollama `kev` also scored `brew install` and
   `git checkout -- .` below the 0.6 hold threshold (#6028).
 - The safety net accepts only on a verdict from Jev. With no usable
-  classification provider it holds quietly (the session behaves like `ask`);
-  when Jev fails it holds, broadcasts `openchamber:routing.safety-skipped` with
-  the error, and does not remember the failure, so reconnect reconciliation asks
-  again. It runs whether or not Auto routing is enabled: the routing config's
-  `safetyNet.enabled` is no longer read except once, by
-  `legacySafetyNetEnabled`, when the permission policy converts pre-modes
-  entries. `safetyNet.threshold` still applies.
+  classification provider it asks quietly (the session behaves like `ask`);
+  when Jev fails it asks, broadcasts `openchamber:routing.safety-skipped` with
+  the session and the error (the composer shows a toast), and does not
+  remember the failure. It runs whether or not Auto routing is enabled: the
+  routing config's `safetyNet.enabled` is no longer read except once, by
+  `legacySafetyNetEnabled`, when the stored session modes move into session
+  metadata. `safetyNet.threshold` still applies.
 - `evaluateHookPermission` answers the `permission.evaluate` hook
   (`../permission-auto-accept/hook.ts`), where no request id exists yet. It
   reads the tool call the event's `source` names from its message
@@ -181,9 +181,6 @@ Auto. There is no env gate — the feature shipped dark behind
 - Auto is offered (`autoReady`) with a usable classification provider
   (`jevAvailable`), `enabled`, a fallback model and at least two enabled
   categories.
-- Held permission decisions are cached for 15 minutes per request id so
-  reconnect reconciliation in `permission-auto-accept` does not re-ask Jev;
-  `permission.replied` forgets them.
 - The send rewrite reads a body only in a session already marked as routed,
   which the URL alone answers; every other send, and anything that is not JSON,
   reaches the proxy as the stream it arrived as.
@@ -482,10 +479,8 @@ limited time", and the keys are what users fall back to when it ends.
 
 Broadcast on the OpenChamber control stream: `openchamber:routing.updated`
 (availability, including `jevAvailable`), `openchamber:routing.decision` (per
-send), `openchamber:routing.permission-held`,
-`openchamber:routing.safety-skipped`. Showing the held request itself is not
-routing's job: the permission auto-accept runtime reports every request it
-left for the user (`../permission-auto-accept/DOCUMENTATION.md`).
+send) and `openchamber:routing.safety-skipped`. The reason a request was held
+travels on the request itself (`message`), which the permission card reads.
 
 `/api/routing` keeps `jevSource` (`typesafe` or `zen-free`) for clients from
 before the classifier pick and adds `jevAvailable`, `classifier` and
@@ -521,8 +516,7 @@ deleted built-ins, malformed
 file, token file mode, classifier pick, custom endpoint file, Gemini key file), `runtime.test.js` (request text,
 excerpts, decisions, the agent a category set and the way back from it, cache holds and the warm window, endpoints, custom URL normalization and setter,
 classifier fallback (never to Gemini), the Gemini key's precedence, validation and enterprise refusal, rewrite and fallback
-paths, safety net accept/hold/skip/unavailable), `routes.http.test.js`
+paths, the hook's safety net: full input, merge rule, cache, fallbacks), `routes.http.test.js`
 (sentinel dropped from a create and swallowed on the model switch, routed send
-ahead of a stand-in proxy, the routes). The queue and auto-accept tests cover
-their hooks. In `packages/ui`, `ClassificationProvidersPage.test.tsx` renders
+ahead of a stand-in proxy, the routes). The queue tests cover its hooks. In `packages/ui`, `ClassificationProvidersPage.test.tsx` renders
 the page and checks the Gemini option and its key field.

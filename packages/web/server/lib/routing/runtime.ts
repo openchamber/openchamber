@@ -2,10 +2,10 @@ import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import { AUTO_MODEL_REF, BUILTIN_CATEGORIES, ZEN_JEV_PROMOTION_ACTIVE, isAutoModel } from './defaults.js';
 import { createRoutingStore, parseEffectiveConfig } from './store.js';
-import { buildPermissionRequest, buildProbeRequest, buildRoutingRequest, createJevClient, decidePermission, decideRouting, isProbeAnswer, permissionStateOf } from './jev.js';
+import { buildPermissionRequest, buildProbeRequest, buildRoutingRequest, createJevClient, decidePermission, decideRouting, isProbeAnswer } from './jev.js';
 import { jsonObjectSchema, safetyActionFor } from './safety-action.js';
 import type { SafetyAction, ToolCallInput } from './safety-action.js';
-import { safetyRuleFor } from './safety-rules.js';
+import { holdMessage, safetyRuleFor } from './safety-rules.js';
 import { registerPermissionEvaluateRoute } from '../permission-auto-accept/hook.js';
 import {
   CLASSIFIER_SOURCES,
@@ -24,13 +24,11 @@ import { isRecord } from '../shared/object-guards.js';
 import type { LegacyAuthFile } from '../opencode/auth.js';
 import type { CustomEndpoint, RoutingCategory, RoutingConfig, RoutingModel } from './store.js';
 import type { HistoryEntry } from './history.js';
-import type { RoutingPermission } from './jev.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
-import type { AutoSelectionInput, CacheHoldInput, CustomEndpointInput, HookPermissionEvent, HookPermissionVerdict, PermissionVerdict, PublicCustomEndpoint, RoutingAttempt, RoutingBody, RoutingBroadcastProperties, RoutingModelRef, RoutingRuntimeOptions, Selection, SessionScope } from './contracts.js';
+import type { AutoSelectionInput, CacheHoldInput, CustomEndpointInput, HookPermissionEvent, HookPermissionVerdict, PublicCustomEndpoint, RoutingAttempt, RoutingBody, RoutingBroadcastProperties, RoutingModelRef, RoutingRuntimeOptions, Selection, SessionScope } from './contracts.js';
 
 const HISTORY_TIMEOUT_MS = 2500;
-const PERMISSION_DECISION_TTL_MS = 15 * 60 * 1000;
 const HOOK_DECISION_TTL_MS = 60_000;
 const HOOK_DECISION_LIMIT = 500;
 const TOOL_CALL_READ_TIMEOUT_MS = 1000;
@@ -86,7 +84,6 @@ const agentBodySchema = z.object({ agent: z.string().trim().min(1) });
 const toolCallSchema = z.object({ type: z.literal('tool'), id: z.string(), name: z.string(), state: z.object({ input: jsonObjectSchema }) });
 const messageContentSchema = z.object({ content: z.array(z.unknown()) });
 
-const holdMessage = (kind: string | null) => (kind ? `Held by safety net · ${kind}` : 'Held by safety net');
 
 const catalogResponseSchema = z.object({
   data: z.array(z.object({
@@ -158,7 +155,6 @@ export function createRoutingRuntime({
   readToolCall = null,
   now = Date.now,
 }: RoutingRuntimeOptions) {
-  const permissionDecisions = new Map<JsonValue, { at: number; result: PermissionVerdict }>();
   const hookDecisions = new Map<string, { at: number; result: Promise<HookPermissionVerdict> }>();
   const autoSessions = new Map<string, { directory: string | null; at: number }>();
   const AUTO_SESSION_LIMIT = 1000;
@@ -438,35 +434,6 @@ export function createRoutingRuntime({
     return resolved.decision;
   };
 
-  const evaluatePermission = async (permission: RoutingPermission | null | undefined, directory?: JsonValue) => {
-    if (!permission?.id) return { action: 'hold' };
-    const cached = permissionDecisions.get(permission.id);
-    if (cached && now() - cached.at < PERMISSION_DECISION_TTL_MS) return cached.result;
-    const [config, access] = await Promise.all([store.readConfig(), resolveAccess()]);
-    if (!access.endpoint) return { action: 'hold', unavailable: true };
-    let result: PermissionVerdict;
-    try {
-      const { answers } = await jev.ask(buildPermissionRequest(permissionStateOf(permission)), access.endpoint);
-      const verdict = decidePermission(answers, { threshold: config.safetyNet.threshold });
-      result = verdict.hold
-        ? { action: 'hold', score: verdict.score, kind: verdict.kind }
-        : { action: 'accept', score: verdict.score, kind: verdict.kind };
-    } catch (error) {
-      const skipped = errorMessage(error);
-      broadcast('openchamber:routing.safety-skipped', {
-        permissionId: permission.id, sessionId: permission.sessionID, directory: directory ?? null, error: skipped,
-      });
-      return { action: 'hold', skipped };
-    }
-    if (result.action === 'hold') {
-      broadcast('openchamber:routing.permission-held', {
-        permissionId: permission.id, sessionId: permission.sessionID, directory: directory ?? null, score: result.score, kind: result.kind,
-      });
-    }
-    permissionDecisions.set(permission.id, { at: now(), result });
-    return result;
-  };
-
   const readCall = readToolCall ?? (async ({ sessionID, messageID, id }: { sessionID: string; messageID: string; id: string }): Promise<ToolCallInput | null> => {
     const message = await openCodeClient(null).session.message.get(
       { sessionID, messageID },
@@ -505,9 +472,10 @@ export function createRoutingRuntime({
     const key = JSON.stringify(action);
     const cached = hookDecisions.get(key);
     if (cached && now() - cached.at < HOOK_DECISION_TTL_MS) return cached.result;
-    const result = classifyHookAction(action).catch((error): HookPermissionVerdict => (
-      { effect: 'ask', reason: 'error', kind: null, error: errorMessage(error) }
-    ));
+    const result = classifyHookAction(action).catch((error): HookPermissionVerdict => {
+      broadcast('openchamber:routing.safety-skipped', { sessionId: event.sessionID, directory: null, error: errorMessage(error) });
+      return { effect: 'ask', reason: 'error', kind: null, error: errorMessage(error) };
+    });
     hookDecisions.delete(key);
     hookDecisions.set(key, { at: now(), result });
     while (hookDecisions.size > HOOK_DECISION_LIMIT) {
@@ -529,10 +497,6 @@ export function createRoutingRuntime({
     } catch {
       return false;
     }
-  };
-
-  const forgetPermission = (permissionId: string) => {
-    permissionDecisions.delete(permissionId);
   };
 
   const updateConfig = async (input: Parameters<typeof parseEffectiveConfig>[0]) => {
@@ -637,14 +601,6 @@ export function createRoutingRuntime({
 
   const currentClassifierEndpoint = async () => (await resolveAccess()).endpoint;
 
-  const heldPermissions = () => {
-    const held = [];
-    for (const [permissionId, entry] of permissionDecisions) {
-      if (entry.result.action === 'hold') held.push({ permissionId, score: entry.result.score, kind: entry.result.kind });
-    }
-    return held;
-  };
-
   return {
     describe,
     classifierEndpoint: currentClassifierEndpoint,
@@ -653,11 +609,8 @@ export function createRoutingRuntime({
     resolveAutoSelection,
     applySessionSelection,
     routeSend,
-    evaluatePermission,
     evaluateHookPermission,
     registerRoutes,
-    forgetPermission,
-    heldPermissions,
     legacySafetyNetEnabled,
     updateConfig,
     setToken,

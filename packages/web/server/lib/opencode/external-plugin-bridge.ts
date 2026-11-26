@@ -324,7 +324,7 @@ ${agentTool.transformBody}
     }
 ${agentTool.hooksSetup}
 ${createLimitFailoverSetupCode({ callbackExpr: 'failoverCallback()' })}
-${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActiveExpr: 'Boolean(resolveConnection())' })}
+${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActiveExpr: '!process.env.OPENCHAMBER_AGENT_TOOL_URL' })}
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
 
     let startupReorderTimer = null

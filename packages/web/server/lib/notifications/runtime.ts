@@ -18,6 +18,7 @@ import type { NotificationMessageSettings } from './message.js';
 import type { ExtensionNotificationDelivery } from './extension-channels.js';
 import type { AutoReviewOptions } from '../auto-review/runtime.js';
 import type { SessionActivityOptions, SessionReadFetch } from '../opencode/session-activity.js';
+import { isSafetyHoldMessage } from '../routing/safety-rules.js';
 import {
   defaultNotificationTemplates,
   notificationTexts,
@@ -30,7 +31,6 @@ type TriggerSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenC
   fetchImpl: SessionReadFetch;
   isSpace?: boolean;
 };
-type AutoAcceptResolver = (sessionId: string, directory: string | undefined, requestId: JsonValue | undefined) => boolean | PromiseLike<boolean>;
 type WindowFocusResolver = () => boolean;
 type JsonField = JsonValue | undefined;
 type Timer = ReturnType<typeof setTimeout>;
@@ -138,7 +138,6 @@ export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
   } | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
-  getIsSessionAutoAccepting?: AutoAcceptResolver;
   getIsWindowFocused?: WindowFocusResolver | null;
 }
 
@@ -194,7 +193,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     isInAutoReview = () => false,
     deliverToExtensionChannels = null,
   } = deps;
-  let getIsSessionAutoAccepting = deps.getIsSessionAutoAccepting;
   const hostSource: TriggerSource = { buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl: (...args) => fetch(...args) };
   const unreachableSpaceFetch = async () => { throw new Error('isolated spaces are off'); };
   const sourceFor = (spaceId: string | null): TriggerSource => (spaceId
@@ -214,9 +212,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     const statuses = await activityProbe.fetchActiveSessionStatuses();
     if (!statuses) return false;
     return (await activityProbe.hasWorkingChildren(sessionId, statuses)) === true;
-  };
-  const setGetIsSessionAutoAccepting = (resolver: AutoAcceptResolver | undefined) => {
-    getIsSessionAutoAccepting = resolver;
   };
 
   const pushTags = createPushTags(openPushTagsStore, clearApnsNotifications);
@@ -320,16 +315,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
   const sessionParentIdCache = new Map<string, { parentID: string | null; at: number }>();
   const SESSION_PARENT_CACHE_TTL_MS = 60 * 1000;
-
-  const autoAcceptingSessions = new Set<string>();
-  const setAutoAcceptSession = (sessionId: JsonField, enabled: boolean) => {
-    if (!isString(sessionId) || sessionId.length === 0) return;
-    if (enabled) {
-      autoAcceptingSessions.add(sessionId);
-    } else {
-      autoAcceptingSessions.delete(sessionId);
-    }
-  };
 
   const getSessionParentCacheKey = (sessionId: string, directory: string | undefined, spaceId: string | null) => `${spaceId || ''}\0${directory || ''}\0${sessionId}`;
 
@@ -467,19 +452,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     return parentID;
   };
 
-  const isSessionAutoAccepting = async (sessionId: string, directory: string | undefined) => {
-    if (!sessionId || autoAcceptingSessions.size === 0) return false;
-    let current = sessionId;
-    const seen = new Set<string>();
-    while (current && !seen.has(current)) {
-      if (autoAcceptingSessions.has(current)) return true;
-      seen.add(current);
-      const parent = await fetchSessionParentId(current, directory);
-      if (!parent) return false;
-      current = parent;
-    }
-    return false;
-  };
 
   const readFormAsk = (payload: NotificationTriggerEvent) => {
     const form = payload.properties?.form;
@@ -975,7 +947,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       const permissionResource = isJsonArray(payload.properties?.resources)
         ? String(payload.properties.resources[0] ?? '').trim()
         : '';
-      const permissionMessage = isString(payload.properties?.message) ? payload.properties.message.trim() : '';
+      const permissionMessage = isString(payload.properties?.message) && !isSafetyHoldMessage(payload.properties.message) ? payload.properties.message.trim() : '';
       const permission = permissionMessage
         || (permissionAction && permissionResource ? `${permissionAction}: ${permissionResource}` : permissionAction);
       const permissionPrefix = PERMISSION_PREFIX_BY_ACTION[permissionAction];
@@ -990,12 +962,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       const isHandledSince = () => (requestKey !== null && notifiedPermissionRequests.has(requestKey))
         || (sessionClearedAt.get(sessionId) ?? 0) >= askedAt;
 
-      const isAutoAnswered = async () => !spaceId && await (getIsSessionAutoAccepting?.(sessionId, notificationDirectory, requestId)
-        ?? isSessionAutoAccepting(sessionId, notificationDirectory));
-      if (await isAutoAnswered()) {
-        if (requestKey) notifiedPermissionRequests.add(requestKey);
-        return;
-      }
       if (isHandledSince()) return;
 
       const existingTimer = pushPermissionDebounceTimers.get(sessionId);
@@ -1008,12 +974,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         const permissionTag = `permission-${sessionId}`;
         const claim = await claimPushTag(permissionTag, { sessionId, cause: requestKey, spaceId });
         if (isHandledSince()) {
-          releaseClaim(permissionTag, claim);
-          return;
-        }
-
-        if (await isAutoAnswered()) {
-          if (requestKey) notifiedPermissionRequests.add(requestKey);
           releaseClaim(permissionTag, claim);
           return;
         }
@@ -1250,9 +1210,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     notifyShareAnswer,
     maybeSendPushForTrigger,
     forgetTurnReplies: turnReplies.forgetAll,
-    setAutoAcceptSession,
     setGetIsWindowFocused,
-    setGetIsSessionAutoAccepting,
     clearPendingPushBadge,
     clearSessionPushNotifications,
     sendGoalSettlePush,
