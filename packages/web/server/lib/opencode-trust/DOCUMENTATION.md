@@ -38,8 +38,7 @@ configuration, `{env:…}`/`{file:…}` value and counted allow. `source` is tha
 file's path relative to the assessed folder, `name` is the plugin spec, server
 name, variable, file path or the agent an allow belongs to (`''` for every
 agent), and `detail` is the command or the `action resource` an allow covers.
-The fingerprint hashes `kind`, `source`, `name`, `detail` and a content hash,
-so a change to anything the prompt showed asks again.
+The fingerprint hashes `kind`, the source identity, `name`, `detail` and a content hash. The source identity is usually `source`. Eligible settings in a shared source use the file's discovery path and real path, so a different relative path in the prompt does not require a new answer.
 
 Session admission also uses this prompt before registering an unknown host
 destination as a project. A configuration that runs nothing or whose current
@@ -92,10 +91,7 @@ Where the check runs:
   routes, such as a form's reply and cancel, run in the folder the request
   names, so only that folder is checked. A lookup of `global` answers 400, which would refuse
   every reply to such a form.
-- Trust is per repository: every worktree of one repository shares the
-  answers, and a worktree whose configuration differs from every trusted one
-  asks. The latest 20 fingerprints per repository are kept, so switching
-  between branches that each carry trusted plugins does not ask again.
+- Sharing an approval by source identity requires a verified checkout. A linked checkout's `.git` file must point into the repository's canonical `.git/worktrees` metadata. Its `commondir` and `gitdir` backlink must identify the same repository and checkout. Unverifiable metadata and a primary with a separate Git directory keep checkout-relative fingerprints. The repository key still identifies related projects and retains up to 20 fingerprints.
 - The projects already in the user's list when the check first runs are
   trusted as they are, once (`seeded` in the answers file). OpenCode ran
   their configuration before the check existed, so a prompt for each would
@@ -182,6 +178,20 @@ first prompt. Each queued prompt reads the server's current assessment when
 its turn arrives, so the first saved answer also opens unchanged worktrees
 without another confirmation. Already-trusted requests bypass the prompt queue;
 a failed assessment still leaves its folder closed.
+
+### Why checkout depth can change the path shown without changing the approval
+
+Permission patterns and fully qualified shell paths need no checkout-relative lookup. When all findings qualify and only known, checkout-independent fields are present, an inherited source uses its absolute discovery path and real path. Configuration at the primary checkout root or in its `.opencode` directory uses the same identity. A nested linked checkout discovers that exact file as an ancestor, and both use the same repository key. An unresolved source stays specific to the assessed folder.
+
+For this sharing check, a document may include `worktree.directory`, which resolves from the primary checkout, or the recognized remote-only `mcp.servers` shape with absolute HTTP URLs and no machine-value substitutions. Local servers and unknown options can depend on the checkout without producing a finding, so they keep the stricter check. A symlinked location continues to review these documents separately.
+
+Relative configured skill roots and configured command templates keep checkout-relative fingerprints. OpenCode looks for shell blocks after expanding command arguments, so the stored template alone cannot establish that a command has none. The settings themselves do not add findings.
+
+Other checkout-local, mixed, unreadable, and unverified settings keep checkout-relative identity for ordinary locations. An old approval for a source that now uses its discovery and real paths needs one new answer. The old hash did not record which file the user approved.
+
+### Why a symlinked folder has its own approval
+
+OpenCode walks the ancestors of the requested path, so a symlink can bring in different configuration. The refusal and approval use that path. The digest binds it to its target and source files, and documents the scan cannot fully assess still require review. Repository lookup and cache invalidation use the resolved directory.
 
 ### Why a gate in OpenChamber and not a setting in OpenCode
 
