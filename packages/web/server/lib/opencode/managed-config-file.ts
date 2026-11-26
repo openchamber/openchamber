@@ -4,6 +4,7 @@ import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
+import { materializePermissionHookPlugin } from '../permission-auto-accept/hook.js';
 export { retireClaudePlugin } from './retired-plugins.js';
 import { collectSkillEntriesFromRoots, createExternalPluginBridgeRuntime, registerExternalPluginBridgeRoutes } from './external-plugin-bridge.js';
 import { EXTENSION_AUTHORING_COMMAND, materializeAuthoringSkill } from '../guests/agent-context.js';
@@ -141,6 +142,7 @@ export const createManagedConfigRuntime = ({
     if (agentToolRuntime && limitFailoverRuntime && isLimitFailoverConfigured(settings)) {
       directories.push(await limitFailoverRuntime.materializePlugin(targetDir));
     }
+    directories.push(await materializePermissionHookPlugin({ fsPromises, path, instanceDir: targetDir }));
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir: targetDir }));
     const disabled = [
       ...DISABLED_BUILTIN_PLUGINS,

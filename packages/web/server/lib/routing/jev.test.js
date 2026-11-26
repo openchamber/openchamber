@@ -125,7 +125,7 @@ describe('Google Decisions requests', () => {
   });
 
   it('maps the safety net yes/no criteria to true_description and false_description, keeping the choice', () => {
-    const request = buildPermissionRequest({ action: 'bash', resources: ['rm -rf build'], metadata: { command: 'rm -rf build' } });
+    const request = buildPermissionRequest({ type: 'bash', metadata: { command: 'rm -rf build' } });
     const body = toGeminiDecisionsRequest(request);
     expectGoogleRequest(body);
     expect(JSON.parse(body.input)).toEqual(request.state);
