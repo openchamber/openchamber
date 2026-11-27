@@ -112,6 +112,31 @@ Watched upstream issues, checked on every new tag (status with
   (`session-work/questions.js`, `session-goal/audit.js`) can move once #59605
   is fixed, after re-measuring their wording against OpenCode's prompt.
 
+## Patches over OpenCode's bugs
+
+The bundled server carries two fixes for OpenCode's file watching on Windows
+(`packages/web/opencode-server/windows-folder-watch.mjs`, reasons in the
+`DOCUMENTATION.md` beside it). On every new tag, read
+`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts`
+and say for each patch whether it stays:
+
+- **Deleted folder** (`fs.watch` wrapper): goes when `watcher.ts` itself closes
+  a watch whose event carries an absolute path, or stops using `fs.watch` for
+  folders. Nothing fails when OpenCode changes here, so only this check finds
+  a patch that is no longer needed or no longer reached.
+- **Unchanged `HEAD`** (`headWatchPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs`): goes when OpenCode
+  ignores a `HEAD` event whose file did not change. Bundling fails when the
+  rewritten text is gone: port the rewrite, or remove it if OpenCode fixed the
+  cause. The build cannot see a `HEAD` watch that moved to another path while
+  the old text stayed, so check that `location-watcher.ts` still subscribes
+  with `type: "file"`.
+
+A patch is removed or ported only after its Windows scenario ran on the new
+tag's staged server: delete an open worktree and see idle CPU fall back to
+near zero; change only the access time of `.git/HEAD` repeatedly and see no
+git commands; switch a branch and see `/api/vcs` report it.
+
 ## Settled: ours stays, rejected
 
 Maintainer decisions. A "what's new" report proposes these again only when a
@@ -201,6 +226,12 @@ gap.
   registry, `automation.list` in Code Mode) and session tools sit under
   `opencode.session` (`opencode_session_rename`, `opencode.session.rename`).
   `opencodeNamespaceTool` reads every form; plugin IDs did not change.
+- **MCP skills** (2.4.2, flag `mcp_skills`, off in releases): `skill.list`
+  returns a server's skill as `<server>:<skill>` with path
+  `skill://<id>/SKILL.md` and an empty `content`; the body comes from
+  `experimental.skill.file`, and a prompt that attaches one can fail with
+  `SkillLoadError` (502). OpenCode caches a read body per digest for the life
+  of the process, so testing a failing read needs a fresh OpenCode.
 - **Tool results carry no structured output on the wire.** The UI reads
   `content` text and `metadata`; a tool's `output` schema change (2.3.0 made
   edit/write strings and patch `{}`) does not reach it.
@@ -258,9 +289,10 @@ tag and the newest tag is classified.
    **breaks us** (name the consuming OpenChamber file), **fixes a workaround**
    (name the one above that can go and what the user gains), **closes an open
    ask**, or **neutral**.
-3. Check every watched upstream issue above against the new tag.
+3. Check every watched upstream issue and every patch above (*Patches over
+   OpenCode's bugs*) against the new tag.
 4. Report in that order with the maintainer's decisions explicit: remove,
-   adopt, still ask, and which watched issue the tag closes.
+   adopt, still ask, which watched issue the tag closes, and which patch stays.
 
 ## Bumping the pinned OpenCode
 
@@ -279,7 +311,8 @@ environment variable, option or startup step, and a new native loader or
 rewrite in the Node build. Then `bun run --cwd packages/web prepare:opencode-server`,
 `bun run --cwd packages/electron prepare:opencode-server` and `verify:opencode-server`,
 and one real turn through the staged server
-(`packages/web/opencode-server/DOCUMENTATION.md`).
+(`packages/web/opencode-server/DOCUMENTATION.md`). A bump also runs the check in
+*Patches over OpenCode's bugs*.
 
 Set `opencode.url` in `flake.nix` to the same `vX.Y.Z` tag and run
 `nix flake update opencode` from the OpenChamber root. Include `flake.nix` and
@@ -305,3 +338,10 @@ tag's entry:
   hash, because it uses OpenCode's nixpkgs and Bun, not ours. An Apple Silicon
   Mac cannot compute x86_64-linux at all: `nixos/nix` under Rosetta or qemu
   fails on the pty, and Bun crashes under qemu (no AVX).
+
+The Linux half is part of the bump, not a separate decision: once the bump is
+committed and the local darwin build passes, push the branch and run
+`nix-eval` without asking, then fix the hashes, commit, push and rerun until
+all three jobs pass. The bump is done only then. A darwin mismatch means the
+Linux hashes are stale too, so run `nix-eval` even when you cannot see them fail
+locally.

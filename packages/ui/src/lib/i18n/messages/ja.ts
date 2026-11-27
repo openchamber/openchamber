@@ -68,6 +68,7 @@ import { contextWindowI18n } from './context-window.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
+import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { subagentsI18n } from './subagents.i18n';
@@ -272,6 +273,7 @@ export const dict: Record<I18nKey, string> = {
   ...markdownOutlineI18n['ja'],
   ...markdownGithubI18n['ja'],
   ...autocompleteScopeI18n['ja'],
+  ...chatExchangeI18n['ja'],
   ...integrateConflictI18n['ja'],
   ...workflowsI18n['ja'],
   ...subagentsI18n['ja'],
@@ -432,10 +434,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '設定',
   'mobile.sessions.newChatCta': '{project}で新しいチャット',
-  'mobile.sessions.dateGroup.today': '今日',
-  'mobile.sessions.dateGroup.yesterday': '昨日',
-  'mobile.sessions.dateGroup.thisWeek': '今週',
-  'mobile.sessions.dateGroup.older': '以前',
   'mobile.sessions.section.worktrees': 'ワークツリー',
   'mobile.sessions.section.otherProjects': 'プロジェクトを切り替え',
   'mobile.sessions.section.projects': 'プロジェクト',
@@ -741,6 +739,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.empty.noMatches.description': '別のタイトルまたはブランチをお試しください。',
   'sessions.sidebar.activity.chatsTitle': 'チャット',
   'sessions.sidebar.activity.chatsEmpty': 'まだチャットはありません。',
+  'sessions.sidebar.timeline.noSessionsYet': 'まだセッションがありません',
   'chat.chatInput.chooseProject': 'プロジェクトを選択',
   'sessions.sidebar.header.projectDisplay.label': 'プロジェクト表示',
   'sessions.sidebar.header.projectDisplay.all': 'すべてのプロジェクト',
@@ -889,6 +888,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.status.movingToWorktree': 'セッションを新しいworktreeへ移動中',
   'sessions.sidebar.session.status.permissionRequired': '権限が必要です',
   'sessions.sidebar.session.status.questionPending': '保留中の質問',
+  'sessions.sidebar.session.status.permissionRequiredOpen': '権限が必要です。要求しているセッションを開きます',
+  'sessions.sidebar.session.status.questionPendingOpen': '保留中の質問。要求しているセッションを開きます',
   'sessions.sidebar.session.status.activeFor': 'アクティブ時間 {duration}',
   'sessions.sidebar.session.status.lastTurnDuration': '前回のターンの所要時間 {duration}',
   'sessions.sidebar.session.subsessions.collapse': 'サブセッションを折りたたむ',
@@ -1685,6 +1686,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.intro': 'これはアプリ内ブラウザで注釈を付けた選択範囲です。',
   'contextPanel.browser.annotate.attached': '注釈をチャットに添付しました',
   'contextPanel.browser.annotate.noSession': '注釈を添付する前にチャットセッションを開いてください',
+  'contextPanel.browser.annotate.readOnly': 'このチャットは読み取り専用のため、注釈を添付できません',
   'contextPanel.browser.annotate.noPage': '注釈を付ける前にページを読み込んでください',
   'contextPanel.browser.annotate.failed': 'このページに注釈を付けられませんでした',
   'contextPanel.browser.annotate.tool.element': '要素',
@@ -2576,6 +2578,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.undo': '{preview}に元に戻しました',
   'chat.revert.toast.redo': 'やり直しました',
   'chat.revert.toast.restored': 'すべてのメッセージを復元しました',
+  'chat.revert.toast.filesUnchanged': 'チャットを元に戻しました。ファイルは変更されていません。',
   'chat.toast.opencodeRestartInterrupted.title': 'チャットが中断されました',
   'chat.toast.opencodeRestartInterrupted.description': '応答の生成中に OpenCode が再起動しました。続行するにはメッセージを送信してください。',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': '応答の生成中に OpenCode が再起動しました。チャットは自動的に再開されます。再開しない場合はメッセージを送信してください。',
@@ -2708,6 +2711,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.textSelection.title.saveInsightToNotes': '選択テキストをメモに保存',
   'chat.messageBody.actions.revertAria': 'このメッセージに戻す',
   'chat.messageBody.actions.revert': 'ここから元に戻す',
+  'chat.messageBody.status.waitingForAgent': 'エージェント待ち',
   'chat.messageBody.actions.forkAria': 'このメッセージからフォーク',
   'chat.messageBody.actions.fork': 'ここからフォーク',
   'chat.messageBody.actions.copyMessageAria': 'メッセージテキストをコピー',
@@ -2808,6 +2812,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.toast.sendAttachmentsFailed': '添付ファイルの送信に失敗しました。ファイルを減らすかサイズを小さくしてください。',
   'chat.chatInput.toast.messageSendFailed': 'メッセージの送信に失敗しました。添付ファイルは復元されました。',
   'chat.chatInput.toast.agentUnavailable': 'エージェント "{agent}" はこのセッションのフォルダーでは使用できません。別のエージェントを選んで再送信してください。',
+  'chat.chatInput.toast.skillLoadFailed': 'Skill "{skill}" を MCP サーバーから読み込めませんでした。設定でサーバーが接続されていることを確認してから、再送信してください。',
   'chat.chatInput.toast.noModelSelected': '送信する前にプロバイダーとモデルを選択してください。',
   'chat.chatInput.toast.clipboardAttachFailed': 'クリップボードからの画像添付に失敗しました',
   'chat.chatInput.toast.clipboardTextAttachFailed': '貼り付けたテキストのファイル添付に失敗しました',

@@ -1231,6 +1231,20 @@ describe('OpenChamber control service', () => {
       expect(updateSessionMetadata).toHaveBeenCalledTimes(1);
     });
 
+    it('tracks and lists a pinned session in work once the user allows it', async () => {
+      const updateSessionMetadata = vi.fn(async () => ({ changed: true }));
+      const { service, client } = createService({
+        ...withSettings({ sessionWorkIncludesPinned: true }), updateSessionMetadata, isWorktreePinned: async () => true,
+      });
+      const pinned = { metadata: { openchamber: { pinned: { at: 1 }, work: { state: 'open' } } } };
+      client.session.get.mockImplementation(async ({ sessionID }) => session(sessionID, pinned));
+      client.session.list.mockResolvedValue({ data: [session('a', pinned)], cursor: {} });
+
+      await expect(service.execute('session.track', { sessionId: 'a' })).resolves.toMatchObject({ inWork: true });
+      const { sessions } = await service.execute('session.list', { inWork: true });
+      expect(sessions.map(({ id }) => id)).toEqual(['a']);
+    });
+
     it('reports an unknown session and a server that cannot write', async () => {
       const tagged = Object.assign(new Error('Session not found'), { _tag: 'SessionNotFoundError' });
       const { service, client } = createService({ updateSessionMetadata: vi.fn() });
@@ -1750,6 +1764,21 @@ describe('render.page', () => {
 
       expect(result).toMatchObject({ answer: { answered: false, reason: 'ui-not-drawn' } });
       expect(result.note).toContain('Text /markdown: expects string');
+      expect(result.note).toContain('could not draw this ui');
+    });
+
+    it('tells the agent its html page threw, with the errors, so it does not hear about a ui', async () => {
+      const { service, waitForPage } = createWaitingService();
+      const pending = service.execute('render.page', { html: '<main id="app"></main><script>atob("!")</script>', title: 'Pick', awaitAnswer: true }, '/repo', call);
+      await waitForPage();
+
+      service.answerPage({ sessionId: 'ses_1', callId: 'call_1', notDrawn: ['Uncaught InvalidCharacterError: bad atob'] });
+      const result = await pending;
+
+      expect(result).toMatchObject({ answer: { answered: false, reason: 'ui-not-drawn' } });
+      expect(result.note).toContain("The page's script threw");
+      expect(result.note).toContain('Uncaught InvalidCharacterError: bad atob');
+      expect(result.note).not.toContain('could not draw this ui');
     });
 
     it('waits until the user answers and returns the answer', async () => {

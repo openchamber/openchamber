@@ -67,6 +67,7 @@ import { contextWindowI18n } from './context-window.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
+import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { subagentsI18n } from './subagents.i18n';
@@ -271,6 +272,7 @@ export const dict = {
   ...markdownOutlineI18n['nl'],
   ...markdownGithubI18n['nl'],
   ...autocompleteScopeI18n['nl'],
+  ...chatExchangeI18n['nl'],
   ...integrateConflictI18n['nl'],
   ...workflowsI18n['nl'],
   ...subagentsI18n['nl'],
@@ -431,10 +433,6 @@ export const dict = {
   'mobile.menu.update': 'Bijwerken',
   'mobile.menu.settings': 'Instellingen',
   'mobile.sessions.newChatCta': 'Nieuwe chat in {project}',
-  'mobile.sessions.dateGroup.today': 'Vandaag',
-  'mobile.sessions.dateGroup.yesterday': 'Gisteren',
-  'mobile.sessions.dateGroup.thisWeek': 'Eerder deze week',
-  'mobile.sessions.dateGroup.older': 'Ouder',
   'mobile.sessions.section.worktrees': 'Worktrees',
   'mobile.sessions.section.otherProjects': 'Project wisselen',
   'mobile.sessions.section.projects': 'Projecten',
@@ -740,6 +738,7 @@ export const dict = {
   'sessions.sidebar.empty.noMatches.description': 'Probeer een andere titel of branch.',
   'sessions.sidebar.activity.chatsTitle': 'Gesprekken',
   'sessions.sidebar.activity.chatsEmpty': 'Nog geen gesprekken.',
+  'sessions.sidebar.timeline.noSessionsYet': 'Nog geen sessies',
   'chat.chatInput.chooseProject': 'Kies project',
   'sessions.sidebar.header.projectDisplay.label': 'Projecten tonen',
   'sessions.sidebar.header.projectDisplay.all': 'Alle projecten',
@@ -883,6 +882,8 @@ export const dict = {
   'sessions.sidebar.session.status.movingToWorktree': 'Sessie wordt verplaatst naar een nieuwe worktree',
   'sessions.sidebar.session.status.permissionRequired': 'Toestemming vereist',
   'sessions.sidebar.session.status.questionPending': 'Openstaande vraag',
+  'sessions.sidebar.session.status.permissionRequiredOpen': 'Toestemming vereist. Opent de sessie die het vraagt',
+  'sessions.sidebar.session.status.questionPendingOpen': 'Openstaande vraag. Opent de sessie die het vraagt',
   'sessions.sidebar.session.status.activeFor': '{duration} actief',
   'sessions.sidebar.session.status.lastTurnDuration': 'Laatste beurt duurde {duration}',
   'sessions.sidebar.session.subsessions.collapse': 'Subsessies inklappen',
@@ -1683,6 +1684,7 @@ export const dict = {
   'contextPanel.browser.annotate.intro': 'Dit is een geannoteerde selectie uit de browser in de app.',
   'contextPanel.browser.annotate.attached': 'Annotatie aan de chat toegevoegd',
   'contextPanel.browser.annotate.noSession': 'Open eerst een chatsessie voordat u een annotatie toevoegt',
+  'contextPanel.browser.annotate.readOnly': 'Deze chat is alleen-lezen, dus er kunnen geen annotaties aan worden toegevoegd',
   'contextPanel.browser.annotate.noPage': 'Laad eerst een pagina voordat u annoteert',
   'contextPanel.browser.annotate.failed': 'Kan deze pagina niet annoteren',
   'contextPanel.browser.annotate.tool.element': 'Element',
@@ -2580,6 +2582,7 @@ export const dict = {
   'chat.revert.toast.undo': 'Teruggedraaid naar {preview}',
   'chat.revert.toast.redo': 'Opnieuw uitgevoerd',
   'chat.revert.toast.restored': 'Alle berichten hersteld',
+  'chat.revert.toast.filesUnchanged': 'Chat teruggedraaid. Bestanden zijn niet gewijzigd.',
   'chat.toast.opencodeRestartInterrupted.title': 'Chat onderbroken',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode is herstart terwijl er nog een antwoord liep. Stuur een bericht om verder te gaan.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode is herstart terwijl er nog een antwoord liep. De chat gaat automatisch verder; stuur een bericht als dat niet gebeurt.',
@@ -2712,6 +2715,7 @@ export const dict = {
   'chat.textSelection.title.saveInsightToNotes': 'Geselecteerde tekst opslaan in notities',
   'chat.messageBody.actions.revertAria': 'Terugdraaien naar dit bericht',
   'chat.messageBody.actions.revert': 'Vanaf hier terugdraaien',
+  'chat.messageBody.status.waitingForAgent': 'Wachten op de agent',
   'chat.messageBody.actions.forkAria': 'Forken vanaf dit bericht',
   'chat.messageBody.actions.fork': 'Vanaf hier forken',
   'chat.messageBody.actions.copyMessageAria': 'Berichttekst kopiëren',
@@ -2812,6 +2816,7 @@ export const dict = {
   'chat.chatInput.toast.sendAttachmentsFailed': 'Kan de bijlagen niet verzenden. Gebruik minder bestanden of kleinere afbeeldingen.',
   'chat.chatInput.toast.messageSendFailed': 'Bericht kon niet worden verzonden. Bijlagen hersteld.',
   'chat.chatInput.toast.agentUnavailable': 'Agent "{agent}" is niet beschikbaar in de map van deze sessie. Kies een andere agent en verstuur opnieuw.',
+  'chat.chatInput.toast.skillLoadFailed': 'Skill "{skill}" kon niet worden geladen van zijn MCP-server. Controleer in Instellingen of de server verbonden is en verstuur opnieuw.',
   'chat.chatInput.toast.noModelSelected': 'Kies een provider en model voor het verzenden.',
   'chat.chatInput.toast.clipboardAttachFailed': 'Kan de afbeelding uit het klembord niet toevoegen',
   'chat.chatInput.toast.clipboardTextAttachFailed': 'Kan de geplakte tekst niet als bestand toevoegen',
