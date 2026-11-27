@@ -69,7 +69,7 @@ The base pencil sits on the `Branch` row and Merge, Update branch and Rebase sit
 
 ### Why the close reasons need `issueCloseReasonWrite` and not `issueCloseReason`
 
-An extension or an older server can publish `issueCloseReason` while its close route drops the reason, so the issue would close with another one. Only GitHub publishes the write; everywhere else the menu keeps the single Close.
+An extension or an older server can publish `issueCloseReason` while its close route drops the reason, so the issue would close with another one. Only GitHub publishes the write, and its three close reasons — completed, not planned and duplicate — match the three a discussion offers; everywhere else the menu keeps the single Close.
 
 ### Why a denied viewer keeps Close unless the host also refuses edits
 
