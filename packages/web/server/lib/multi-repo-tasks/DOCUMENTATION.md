@@ -17,7 +17,7 @@ one. The branch is the optional prefix plus the task name.
 
 A worktree gets the git-ignored local files its main checkout lists in
 `.worktreeinclude` (`.gitignore` syntax), such as `.env` or `local.properties`,
-and its submodules initialised. Only ignored files are copied, so a copy never
+and its submodules initialised as partial clones. Only ignored files are copied, so a copy never
 shows as an untracked change and `git worktree remove` can delete it.
 
 ## Invariants
@@ -50,6 +50,26 @@ shows as an untracked change and `git worktree remove` can delete it.
 - The task's local branch is deleted only when every commit on it is on a remote.
 
 ## Decisions
+
+### Why repositories are checked out in parallel
+
+Each selected repository gets its worktree, submodules and copied files at the
+same time as the others, so creation takes about as long as the largest
+repository; one after another it took the sum. The repositories share no Git
+state, and each has its own submodule reference key. Creation waits for every
+repository to finish before rolling back, so a rollback never races a checkout
+still in progress.
+
+### Why submodules are partial clones and not full ones
+
+Submodules are cloned with `--filter=blob:none`: every commit and tree, and
+file contents only for the checked-out commit. Git fetches older contents from
+the remote when a command needs them, and commits and pushes work as usual. For
+a large monorepo submodule this took 47 seconds where a full clone took 21
+minutes. A local reference cache of full submodule clones was rejected: it
+only helps after a first full clone has paid those minutes, and it cannot
+borrow from partial clones. A server that does not support filters, or a
+submodule URL that is a plain local path, gets a full clone.
 
 ### Why worktrees are found by scanning the folder and not from the marker
 

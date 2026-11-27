@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTask, inspectTask, removeTask } from './tasks.js';
 
@@ -69,8 +71,16 @@ describe('multi-repo tasks', () => {
       expect(git(worktree, 'rev-parse', 'HEAD')).toBe(git(path.join(reposDir, repo), 'rev-parse', base));
     }
     expect(fs.readFileSync(path.join(task.path, 'AGENTS.md'), 'utf8')).toContain('branch `me/search`');
-    await expect(createTask({ reposDir, tasksDir, name: 'bad', branchPrefix: 'no-slash', repositories: ['api'] }))
+    await expect(createTask({ reposDir, tasksDir, name: 'bad', branchPrefix: 'no spaces', repositories: ['api'] }))
       .rejects.toThrow('branch prefix');
+  });
+
+  it('adds the trailing slash to a branch prefix typed without one', async () => {
+    makeRepo('api');
+
+    const task = await createTask({ reposDir, tasksDir, name: 'more', branchPrefix: 'epic-flyover', repositories: ['api'] });
+
+    expect(task.branch).toBe('epic-flyover/more');
   });
 
   it('copies .worktreeinclude files and leaves them out of the deletion warning until edited', async () => {
@@ -140,5 +150,34 @@ describe('multi-repo tasks', () => {
     git(submodule, 'checkout', '-q', '--', 'README.md');
     await removeTask(task.path);
     expect(fs.existsSync(task.path)).toBe(false);
+  });
+
+  it('clones submodules without the file contents of their history', async () => {
+    const libraries = path.join(root, 'libraries');
+    fs.mkdirSync(libraries);
+    const lib = makeRepo('lib', { parent: libraries });
+    git(path.join(root, 'remotes', 'lib'), 'config', 'uploadpack.allowFilter', 'true');
+    fs.writeFileSync(path.join(lib, 'old.bin'), randomBytes(1024 * 1024));
+    git(lib, 'add', 'old.bin');
+    git(lib, 'commit', '-qm', 'Add a large file');
+    git(lib, 'rm', '-q', 'old.bin');
+    git(lib, 'commit', '-qm', 'Remove the large file');
+    git(lib, 'push', '-q', 'origin', 'main');
+    const app = makeRepo('app');
+    git(app, 'submodule', 'add', '-q', pathToFileURL(path.join(root, 'remotes', 'lib')).href, 'lib');
+    git(app, 'commit', '-qm', 'Add lib');
+    git(app, 'push', '-q', 'origin', 'main');
+    const received = path.join(root, 'received.pack');
+    process.env.GIT_TRACE_PACKFILE = received;
+    try {
+      const task = await createTask({ reposDir, tasksDir, name: 'partial', repositories: ['app'] });
+      const submodule = path.join(task.path, 'app', 'lib');
+      expect(fs.readFileSync(path.join(submodule, 'README.md'), 'utf8')).toBe('lib');
+      expect(git(submodule, 'rev-list', '--count', 'HEAD')).toBe('3');
+      expect(fs.statSync(received).size).toBeLessThan(512 * 1024);
+      expect(git(submodule, 'show', 'HEAD~1:old.bin').length).toBeGreaterThan(0);
+    } finally {
+      delete process.env.GIT_TRACE_PACKFILE;
+    }
   });
 });

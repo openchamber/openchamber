@@ -202,9 +202,10 @@ export const createTask = async (input: CreateTaskInput): Promise<{ path: string
   if (!TASK_NAME_PATTERN.test(name)) {
     throw new TaskError('Use letters, digits, dots, dashes or underscores for the task name, starting with a letter or digit.', 400);
   }
-  const branchPrefix = (input.branchPrefix ?? '').trim();
+  const typedPrefix = (input.branchPrefix ?? '').trim();
+  const branchPrefix = typedPrefix === '' || typedPrefix.endsWith('/') ? typedPrefix : `${typedPrefix}/`;
   if (!BRANCH_PREFIX_PATTERN.test(branchPrefix)) {
-    throw new TaskError('A branch prefix ends with "/", for example "me/".', 400);
+    throw new TaskError('Use letters, digits, dots, dashes or underscores in the branch prefix, for example "me/".', 400);
   }
   const branch = `${branchPrefix}${name}`;
   const selected = [...new Set(input.repositories)];
@@ -253,29 +254,40 @@ export const createTask = async (input: CreateTaskInput): Promise<{ path: string
   await fs.mkdir(tasksDir, { recursive: true });
   await fs.mkdir(taskPath);
   const created: typeof bases = [];
+  const adding = new Set<(typeof bases)[number]>();
   const copied: Record<string, CopiedFile[]> = {};
-  let adding: (typeof bases)[number] | null = null;
-  try {
-    for (const repo of bases) {
-      const worktree = path.join(taskPath, repo.name);
-      adding = repo;
-      await git(repo.source, ['worktree', 'add', '--no-track', '-b', branch, worktree, repo.base]);
-      created.push(repo);
-      adding = null;
-      if (await exists(path.join(worktree, '.gitmodules'))) {
-        await git(worktree, ['submodule', 'update', '--init', '--recursive']);
-      }
-      const files = await copyIncludedFiles(repo.source, worktree);
-      if (files.length > 0) copied[repo.name] = files;
+  const prepare = async (repo: (typeof bases)[number]) => {
+    const worktree = path.join(taskPath, repo.name);
+    adding.add(repo);
+    await git(repo.source, ['worktree', 'add', '--no-track', '-b', branch, worktree, repo.base]);
+    adding.delete(repo);
+    created.push(repo);
+    if (await exists(path.join(worktree, '.gitmodules'))) {
+      await git(worktree, ['submodule', 'update', '--init', '--recursive', '--filter=blob:none']);
     }
+    const files = await copyIncludedFiles(repo.source, worktree);
+    if (files.length > 0) copied[repo.name] = files;
+  };
+  const repoFailures: string[] = [];
+  try {
+    const failed = (await Promise.all(bases.map(async (repo) => {
+      try {
+        await prepare(repo);
+        return null;
+      } catch (reason) {
+        return { repo, reason };
+      }
+    }))).filter((failure) => failure !== null);
+    repoFailures.push(...failed.map((failure) => `${failure.repo.name}: ${gitFailureText(failure.reason)}`));
+    if (failed[0]) throw failed[0].reason;
     const marker: TaskMarker = { version: 1, branch, reposDir };
     if (Object.keys(copied).length > 0) marker.copied = copied;
     await fs.writeFile(path.join(taskPath, TASK_MARKER_FILE), `${JSON.stringify(marker, null, 2)}\n`);
     await fs.writeFile(path.join(taskPath, AGENTS_FILE), agentsFileText(name, branch, reposDir, bases));
   } catch (cause) {
     const rollbackFailures: string[] = [];
-    if (adding) await gitQuery(adding.source, ['branch', '-D', branch]);
-    for (const repo of created.reverse()) {
+    for (const repo of adding) await gitQuery(repo.source, ['branch', '-D', branch]);
+    for (const repo of created) {
       try {
         await git(repo.source, ['worktree', 'remove', '--force', path.join(taskPath, repo.name)]);
         await git(repo.source, ['branch', '-D', branch]);
@@ -286,7 +298,10 @@ export const createTask = async (input: CreateTaskInput): Promise<{ path: string
     if (rollbackFailures.length === 0) {
       await fs.rm(taskPath, { recursive: true, force: true });
     }
-    throw new TaskError(`Creating the task failed: ${gitFailureText(cause)}`, 500, rollbackFailures.map((failure) => `left behind: ${failure}`));
+    throw new TaskError(`Creating the task failed: ${gitFailureText(cause)}`, 500, [
+      ...repoFailures,
+      ...rollbackFailures.map((failure) => `left behind: ${failure}`),
+    ]);
   }
   return { path: taskPath, branch };
 };
