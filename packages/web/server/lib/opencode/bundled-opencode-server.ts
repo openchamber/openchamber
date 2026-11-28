@@ -39,15 +39,18 @@ const isFile = (candidate: string): boolean => {
   }
 };
 
+let cachedLinuxMusl: boolean | null = null;
+
 const isLinuxMusl = (): boolean => {
   if (process.platform !== 'linux') return false;
+  if (cachedLinuxMusl !== null) return cachedLinuxMusl;
   try {
     const report: unknown = process.report?.getReport?.();
-    if (!isRecord(report) || !isRecord(report.header)) return false;
-    return !report.header.glibcVersionRuntime;
+    cachedLinuxMusl = isRecord(report) && isRecord(report.header) ? !report.header.glibcVersionRuntime : false;
   } catch {
-    return false;
+    cachedLinuxMusl = false;
   }
+  return cachedLinuxMusl;
 };
 
 export const isSupportedBundledNodeVersion = (version: string | undefined | null): boolean => {
