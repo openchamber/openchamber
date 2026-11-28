@@ -187,17 +187,26 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 - The Git rail badge uses the same root and nested repository selection as
   GitView. A remembered nested repository refreshes independently because the
   chat keeps only its root warm. Git activity does not leak to other surfaces.
-- During a width animation of the sidebar or a context zone, the chat column
-  keeps one width: the narrower of its start and end widths
-  (`usePinWidthThroughLayoutAnimation` on the chat's wrapper in `MainLayout`).
-  Opening a panel re-wraps the transcript once, on the click; closing re-wraps
-  it once, when the animation settles. The end width is the chat area's live
-  width minus the growth of every animating sibling (its declared width against
-  its rendered width), recomputed whenever a sibling's declared width changes
-  during the animation: a second toggle, an expanded size or the work-status
-  reservation can arrive in a later commit. The pin never exceeds the live
-  area, so the chat is never clipped. A width drag clears the pin until the
-  layout settles.
+- During a width animation of the sidebar or a context zone, the chat takes
+  its end width on the click (`usePinWidthThroughLayoutAnimation` on the chat's
+  wrapper in `MainLayout`): the transcript re-wraps once, at the start, both
+  when a panel opens and when it closes, and the panel or sidebar finishes its
+  own animation around the settled text. While a closing panel or sidebar
+  slides away, the wider chat runs under the edge that is still moving and is
+  clipped there. The end width is the chat area's live width minus the growth
+  of every animating sibling (its declared width against its rendered width),
+  recomputed whenever a sibling's declared width changes during the animation:
+  a second toggle, an expanded size or the work-status reservation can arrive
+  in a later commit. The pinned wrapper sits against the chat edge that does
+  not move (the end edge when only something before the chat animates, such
+  as the sidebar), so the text is already where it will stay; anchored at the
+  moving edge, a centered column slid past its place and jumped back when the
+  pin released. When the text column is at its maximum width at the start and
+  the chat stays at least that wide, the text cannot re-wrap, so nothing is
+  pinned and the centered column glides with the chat. A width drag clears the
+  pin until the layout settles. The "full" chat width, where the transcript
+  fills the chat but the composer keeps a cap, is not pinned: one wrapper
+  holds both, and pinning it moved the capped composer in a jump.
 - Rail items are memoized and each `SortableContext` gets an id array that
   keeps its identity until the surfaces change. dnd-kit hands a new context to
   every sortable item when its `items` array is new, which re-rendered every

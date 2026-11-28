@@ -3,6 +3,14 @@ import { cancelWhenLayoutSettled, onLayoutAnimationStart, onWidthDragStart, runW
 
 const ANIMATED_WIDTH_SIBLINGS = '[data-left-sidebar], [data-context-panel][data-zone-axis="width"]';
 
+const renderedWidthOf = (root: HTMLElement, selector: string): number | null => {
+  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+    const width = element.getBoundingClientRect().width;
+    if (width > 0) return width;
+  }
+  return null;
+};
+
 const targetWidthOf = (element: HTMLElement): number | null => {
   const declared = element.style.width;
   const pixels = /(-?\d+(?:\.\d+)?)px/.exec(declared);
@@ -11,11 +19,18 @@ const targetWidthOf = (element: HTMLElement): number | null => {
   return declared.includes('%') ? Math.min(width, element.parentElement?.clientWidth ?? width) : width;
 };
 
-const pendingWidthGrowth = (siblings: readonly HTMLElement[]): number => {
-  let growth = 0;
-  for (const element of siblings) {
+type Growth = { total: number; beforeArea: number; afterArea: number };
+
+const pendingGrowth = (area: DOMRect): Growth => {
+  const growth: Growth = { total: 0, beforeArea: 0, afterArea: 0 };
+  for (const element of document.querySelectorAll<HTMLElement>(ANIMATED_WIDTH_SIBLINGS)) {
     const target = targetWidthOf(element);
-    if (target !== null) growth += target - element.getBoundingClientRect().width;
+    if (target === null) continue;
+    const rect = element.getBoundingClientRect();
+    const delta = target - rect.width;
+    growth.total += delta;
+    if (rect.left + rect.width / 2 < area.left + area.width / 2) growth.beforeArea += delta;
+    else growth.afterArea += delta;
   }
   return growth;
 };
@@ -26,28 +41,35 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
     let animating = false;
     let dragging = false;
     let startWidth = 0;
+    let columnCap: number | null = null;
+    let columnsDiffer = false;
     let pinnedWidth: number | null = null;
+    let anchor: 'left' | 'right' = 'left';
     let siblingWatch: MutationObserver | null = null;
 
     const unpin = () => {
       if (pinnedWidth === null) return;
       pinnedWidth = null;
-      node.style.removeProperty('width');
-      node.style.removeProperty('max-inline-size');
-      node.style.removeProperty('inset-inline-end');
+      for (const property of ['width', 'left', 'right']) node.style.removeProperty(property);
     };
     const repin = () => {
       if (!animating || dragging) return;
-      const siblings = [...document.querySelectorAll<HTMLElement>(ANIMATED_WIDTH_SIBLINGS)];
-      const growth = pendingWidthGrowth(siblings);
-      const area = node.parentElement?.getBoundingClientRect().width ?? startWidth;
-      const end = area - growth;
-      const width = Math.round(Math.max(0, Math.min(startWidth, area, end)));
-      if (pinnedWidth === null && Math.abs(growth) < 1) return;
-      if (pinnedWidth === width) return;
+      const area = node.parentElement?.getBoundingClientRect();
+      if (!area) return;
+      const growth = pendingGrowth(area);
+      const end = area.width - growth.total;
+      if (pinnedWidth === null) {
+        if (Math.abs(growth.total) < 1 || columnsDiffer) return;
+        if (columnCap !== null && end >= columnCap - 0.5) return;
+      }
+      const nextAnchor = growth.beforeArea !== 0 && growth.afterArea === 0 ? 'right' : 'left';
+      const width = Math.round(Math.max(0, end));
+      if (pinnedWidth === width && anchor === nextAnchor) return;
       pinnedWidth = width;
-      node.style.setProperty('inset-inline-end', 'auto');
-      node.style.setProperty('max-inline-size', '100%');
+      anchor = nextAnchor;
+      node.style.removeProperty(anchor === 'left' ? 'right' : 'left');
+      node.style.setProperty(anchor === 'left' ? 'right' : 'left', 'auto');
+      node.style.setProperty(anchor, '0px');
       node.style.width = `${width}px`;
     };
     const settle = () => {
@@ -60,6 +82,10 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
     const stopStart = onLayoutAnimationStart(() => {
       animating = true;
       startWidth = node.parentElement?.getBoundingClientRect().width ?? node.getBoundingClientRect().width;
+      const capOf = (width: number | null) => (width !== null && width < startWidth - 1 ? width : null);
+      columnCap = capOf(renderedWidthOf(node, '.chat-message-column'));
+      const inputWidth = renderedWidthOf(node, '.chat-input-column');
+      columnsDiffer = inputWidth !== null && (capOf(inputWidth) !== null) !== (columnCap !== null);
       siblingWatch?.disconnect();
       siblingWatch = typeof MutationObserver === 'undefined' ? null : new MutationObserver(repin);
       for (const sibling of document.querySelectorAll<HTMLElement>(ANIMATED_WIDTH_SIBLINGS)) {
