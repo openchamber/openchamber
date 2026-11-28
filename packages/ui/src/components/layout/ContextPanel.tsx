@@ -52,7 +52,7 @@ import { useGuestsStore } from '@/lib/guests/store';
 import { FALLBACK_GUEST_ICON } from '@/lib/guests/icon';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { CONTEXT_SURFACES } from '@/lib/surfaces/registry';
-import { beginLayoutAnimation, cancelWhenLayoutSettled, holdLayoutAnimation, LAYOUT_ANIMATION_EASING, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { beginLayoutAnimation, CONTEXT_PANEL_ANIMATION_MS, cancelWhenLayoutSettled, holdLayoutAnimation, LAYOUT_ANIMATION_EASING, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WORK_STATUS_COLUMN_WIDTH } from '@/components/chat/work-status/useWorkStatusVisibility';
 import { setWorkStatusHost, useRightSlotStore } from './rightSlot';
@@ -371,7 +371,7 @@ const maxPanelHeight = (availableHeight: number | null): number => {
 
 export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | 'side' }> = ({ zone = 'right', variant }) => {
   const geometry = ZONE_GEOMETRY[zone];
-  const layoutAnimationMs = useLayoutAnimationMs();
+  const layoutAnimationMs = useLayoutAnimationMs(CONTEXT_PANEL_ANIMATION_MS);
   const isVertical = geometry.axis === 'y';
   const { t, direction } = useI18n();
   const { files, runtime } = useRuntimeAPIs();
