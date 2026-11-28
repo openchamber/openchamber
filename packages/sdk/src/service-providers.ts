@@ -764,7 +764,7 @@ export type TrackerProviderDataByMethod = {
 
 export type TrackerProviderError = SourceControlProviderError;
 export type TrackerProviderResult =
-  | { ok: true; data: SourceControlJson }
+  | { ok: true; data: SourceControlJson; health?: import('./tracker-provider-health.ts').TrackerProviderHealth }
   | { ok: false; error: TrackerProviderError };
 
 export const isTrackerProviderMethod = (value: string): value is TrackerProviderMethod => (
