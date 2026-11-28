@@ -101,6 +101,11 @@ design within it; the budget only tells you when a zone has grown loud.
   back on it). Inline code in prose has its own hue, kept apart from the
   state colours (never the success green). Neither is a state, and a pass
   that removes colour "because colour is for state" leaves both alone.
+- **Always-on icon rows rest a step below muted.** Plain icon buttons on the
+  context rail and in the header's end cluster take `oc-quiet-icon`; the
+  hovered one turns full foreground, and the zone does not light up as a
+  whole. Active, badge, run and reading colours stay their own. A new icon in
+  those zones takes `oc-quiet-icon`; it never fades to nothing.
 - **Rarely used actions go in a menu, last in the row.** A row of icons that
   say nothing without a hover becomes the few everyday controls plus one
   "More" (`more` icon) at the end: the sidebar's pages, a file's actions
