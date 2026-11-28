@@ -5,7 +5,7 @@ import path from 'node:path';
 const normalizeForCompare = (value, platform) => {
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
   const normalized = pathApi.resolve(value);
-  return platform === 'win32' || platform === 'darwin' ? normalized.toLowerCase() : normalized;
+  return platform === 'win32' ? normalized.toLowerCase() : normalized;
 };
 
 const isInsideRoot = (directory, root, platform) => {
@@ -27,7 +27,7 @@ export const resolveManagedChatsRoot = ({
   return pathApi.join(homeDir, '.config', 'openchamber', 'chats');
 };
 
-export const createChatMcpCwdResolver = ({
+export const createChatMcpPoolHelpers = ({
   env = process.env,
   homeDir = os.homedir(),
   platform = process.platform,
@@ -43,15 +43,23 @@ export const createChatMcpCwdResolver = ({
   } catch {
   }
 
-  return (directory) => {
-    if (typeof directory !== 'string' || directory.trim().length === 0) return directory;
+  const isChatDirectory = (directory) => {
+    if (typeof directory !== 'string' || directory.trim().length === 0) return false;
     for (const root of roots) {
-      if (isInsideRoot(directory, root, platform)) return configuredRoot;
+      if (isInsideRoot(directory, root, platform)) return true;
     }
-    return directory;
+    return false;
   };
+
+  const resolveMcpCwd = (directory) => (isChatDirectory(directory) ? configuredRoot : directory);
+
+  return { isChatDirectory, resolveMcpCwd };
 };
 
+export const createChatMcpCwdResolver = (options) => createChatMcpPoolHelpers(options).resolveMcpCwd;
+
 export const installChatMcpPoolCwd = (options) => {
-  globalThis.__openchamberMcpCwd = createChatMcpCwdResolver(options);
+  const { isChatDirectory, resolveMcpCwd } = createChatMcpPoolHelpers(options);
+  globalThis.__openchamberIsChatDirectory = isChatDirectory;
+  globalThis.__openchamberMcpCwd = resolveMcpCwd;
 };

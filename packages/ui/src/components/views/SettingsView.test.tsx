@@ -115,4 +115,23 @@ describe('SettingsView voice search availability', () => {
       expect(input.value).toBe('endpoint path');
     });
   }
+
+  test('creating an MCP server from search uses automatic protocol negotiation', async () => {
+    const { useMcpConfigStore } = await import('@/stores/useMcpConfigStore');
+    const previous = useMcpConfigStore.getState();
+    try {
+      await act(async () => root.render(<I18nProvider><SettingsView visiblePageSlugs={['mcp']} /></I18nProvider>));
+      const input = host.querySelector<HTMLInputElement>('[data-settings-search]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(windowInstance.HTMLInputElement.prototype, 'value')!.set!.call(input, 'add server');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const create = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.includes('Add MCP server'));
+      if (!create) throw new Error('MCP create search result missing');
+      await act(async () => create.click());
+      expect(useMcpConfigStore.getState().mcpDraft?.protocol).toBe('auto');
+    } finally {
+      useMcpConfigStore.setState(previous);
+    }
+  });
 });

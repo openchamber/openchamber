@@ -88,18 +88,37 @@ const mcpPoolCwdPlugin = (rewritten) => ({
   name: 'opencode-mcp-pool-cwd',
   setup(build) {
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
-      const code = await Bun.file(args.path).text();
+      let code = await Bun.file(args.path).text();
+      const original = code;
+      const sharedDirectory = 'input.config.type === "local" && input.config.cwd === undefined ? (globalThis.__openchamberMcpCwd?.(input.directory) ?? input.directory) : input.directory';
+      const poolAnchor = 'const acquire = Effect.fnUntraced(function* (key, input, holder) {';
+      if (code.includes(poolAnchor)) {
+        const start = code.indexOf(poolAnchor);
+        const field = 'directory: input.directory,';
+        const index = code.indexOf(field, start);
+        if (index === -1) throw new Error('Cannot find MCP pooled connection directory');
+        rewritten.add('shared-directory');
+        code = `${code.slice(0, index)}directory: ${sharedDirectory},${code.slice(index + field.length)}`;
+        const warning = 'input.config.type === "local" && input.config.cwd === undefined && !unfixed.has(input.name)';
+        if (!code.includes(warning)) throw new Error('Cannot find MCP unfixed cwd warning');
+        code = code.replace(warning, `${warning} && globalThis.__openchamberIsChatDirectory?.(input.directory) !== true`);
+      }
+      const keyCwd = 'McpStdio.resolveCwd(input.directory, input.config.cwd)';
+      if (code.includes(keyCwd)) {
+        rewritten.add('pool-key');
+        code = code.replace(keyCwd, `McpStdio.resolveCwd(${sharedDirectory}, input.config.cwd)`);
+      }
       const anchor = 'const makeEntry = (name, config, started) => {';
-      const target = 'directory: location.directory,';
+      const pooledLine = 'const pooled = config.pool === true && config.protocol !== "legacy" && (config.type === "remote" || environment.local === true);';
       const makeEntryIdx = code.indexOf(anchor);
-      if (makeEntryIdx === -1) return undefined;
-      const targetIdx = code.indexOf(target, makeEntryIdx);
-      if (targetIdx === -1) return undefined;
-      rewritten.add(args.path);
-      const replacement = 'directory: pooled && config.type === "local" && config.cwd === undefined ? (globalThis.__openchamberMcpCwd?.(location.directory) ?? location.directory) : location.directory,';
+      if (makeEntryIdx === -1) return code === original ? undefined : { loader: 'js', contents: code };
+      const pooledIdx = code.indexOf(pooledLine, makeEntryIdx);
+      if (pooledIdx === -1) return undefined;
+      rewritten.add('defaults');
+      const pooledReplacement = 'const isChatDir = globalThis.__openchamberIsChatDirectory?.(location.directory) === true; const pooled = config.protocol !== "legacy" && (config.type === "remote" ? config.pool !== false : environment.local === true && (config.pool === true || (isChatDir && config.pool !== false)));';
       return {
         loader: 'js',
-        contents: `${code.slice(0, targetIdx)}${replacement}${code.slice(targetIdx + target.length)}`,
+        contents: `${code.slice(0, pooledIdx)}${pooledReplacement}${code.slice(pooledIdx + pooledLine.length)}`,
       };
     });
   },
@@ -226,7 +245,9 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
-  if (mcpPoolCwds.size === 0) throw new Error('Failed to rewrite MCP makeEntry pooled directory');
+  for (const part of ['defaults', 'shared-directory', 'pool-key']) {
+    if (!mcpPoolCwds.has(part)) throw new Error(`Failed to rewrite MCP pooling ${part}`);
+  }
   if (!workerUrls.has('photon-worker') || !workerUrls.has('claude-folder-worker')) {
     throw new Error(`Failed to rewrite OpenCode worker URLs (found: ${[...workerUrls].join(', ') || 'none'})`);
   }

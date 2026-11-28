@@ -55,4 +55,8 @@ test('matches canonical symlinked chat directories to the configured root', () =
     resolve('/Volumes/Data/chats/2026-11-27/session-abc'),
     '/Users/me/.config/openchamber/chats',
   );
+  assert.equal(
+    resolve('/Volumes/Data/Chats/my-project'),
+    '/Volumes/Data/Chats/my-project',
+  );
 });

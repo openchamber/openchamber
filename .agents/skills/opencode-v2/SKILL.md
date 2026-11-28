@@ -129,15 +129,18 @@ and say for each patch whether it stays:
   cause. The build cannot see a `HEAD` watch that moved to another path while
   the old text stayed, so check that `location-watcher.ts` still subscribes
   with `type: "file"`.
-- **Chat MCP `cwd` pooling** (`mcpPoolCwdPlugin` in
+- **MCP pooling defaults and chat `cwd` pooling** (`mcpPoolCwdPlugin` in
   `packages/web/scripts/prepare-opencode-server.mjs` + `packages/web/opencode-server/mcp-pool-cwd.mjs`):
-  maps `directory` to the managed chats root inside `makeEntry` only for pooled
-  (`pool: true`, non-legacy) local stdio MCP servers without an explicit `cwd`,
-  leaving unpooled servers isolated to their chat directory. Bundling fails if
-  `makeEntry` or its `directory: location.directory` line changes: port the
-  rewrite, or remove it if OpenCode stops keying pooled local stdio servers by
-  unfixed `directory`. Also check `pool.ts` to confirm `McpPool` still builds
-  its local key through `McpStdio.resolveCwd`.
+  rewrites `makeEntry` so non-legacy remote MCP servers pool unless
+  `pool: false`, non-legacy local stdio MCP servers under the managed chats root
+  pool under `<chatsRoot>` unless `pool: false` (preserving explicit `cwd`), and
+  local servers in regular projects keep `pool: false` unless opted in. Bundling
+  fails if `makeEntry`, its `pooled` expression, the shared `acquire` directory,
+  or the pool key's `McpStdio.resolveCwd` call changes: port the rewrite, or
+  remove it if OpenCode changes its default pooling and chat-directory keying.
+  The private fallback keeps the original location directory. Never rewrite the
+  `makeEntry` directory: legacy negotiation and refused shared handshakes reuse
+  it for private connections.
 - **Bundled worker threads** (`workerUrlPlugin` and `workerEntries` in
   `packages/web/scripts/prepare-opencode-server.mjs`): bundles `photon-worker`
   and `claude-folder-worker` as `.mjs` files beside `chunks/`. Bundling fails if
