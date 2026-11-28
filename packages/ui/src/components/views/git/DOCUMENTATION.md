@@ -196,6 +196,18 @@ operation contracts belong to the runtime APIs and source-control modules.
   refresh rebuilds an equal one. Each cached entry remembers the status record
   it came from: one path can briefly sit in a group twice (an optimistic stage
   of a recreated deletion), and each row shows its own record.
+- A narrow row renders its full entry only while it is within 400px of the
+  list's viewport, focused, held by the entry (an open comment, an editor
+  opening, a context expansion, a hunk action), or has been expanded at least
+  once; the first 40 rows start full. An expanded-once row keeps the state that
+  lives in the entry (unchanged context, Render anyway, the loaded staged patch,
+  Find's full-context registration) across collapse and scrolling, as it did
+  before windowing. Other rows show a placeholder of the same height with the
+  file path; a click, Enter or Space on it expands the file and focus lands on
+  the real header once it mounts. The row's wrapper, not the entry, is the
+  scroll section, so scroll-to and reveal hold a node that survives the swap.
+  `useIntersectionRows` ignores observer entries while its scroller is not
+  rendered, so a pane hidden behind another surface keeps each row as it was.
 - `GitHeader` is memoized and `GitViewBody` hands it only stable props: handlers
   through `useGitHeaderActions` (stable identities that call the latest
   handler), the scope selector and diff options menu as memoized nodes from
@@ -319,15 +331,18 @@ Measured on the production build with 60 changed files beside a 120-turn chat
 open from 62 to 72 ms down to 50 to 56 ms and the click's task from about 31 to
 26 ms.
 
-### Why the settle restyle stays and not content-visibility on rows
+### Why windowed narrow rows and not content-visibility
 
 After an open or close animation, the zone card's `inert` and pointer flip
-restyles the whole retained panel: with 60 changed files about 4,800 elements,
-over half of them the shadow trees of the rows' icon `<use>` elements, about
-10 ms on the diagnostic build in a frame of its own. `content-visibility: auto`
-on the rows did not lower the restyled count (measured 2026-11-28), and
-dropping `inert` would lose the accessibility hiding the layout module relies
-on, so the flip stays.
+restyles the whole retained panel, and the accessibility tree serializes it.
+With 60 changed files that was about 4,800 elements, over half of them the
+shadow trees of the rows' icon `<use>` elements. `content-visibility: auto` on
+the rows did not lower the restyled count (measured 2026-11-28), and dropping
+`inert` would lose the accessibility hiding the layout module relies on.
+Rendering offscreen rows as placeholders took the card from 1,835 to about
+1,040 elements. The placeholder keeps the row's exact height, so nothing moves
+when it swaps; `StackedDiffWindow`'s placeholder has its own height, which is
+why the working list does not reuse it.
 
 ### Why find keys per group entry and not per path in working changes
 
