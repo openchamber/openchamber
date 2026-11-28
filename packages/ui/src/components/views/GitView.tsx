@@ -2151,8 +2151,8 @@ const GitViewBody: React.FC<GitViewProps> = ({
     openContextPanelTab(panelDirectory ?? directory, { mode: 'walkthrough', targetDirectory: null });
   }, [currentDirectory, gitDirectory, openContextPanelTab, panelDirectory, requestWalkthroughTarget]);
 
-  const handleOpenWorkingFileInEditor = React.useCallback((filePath: string, diffData: DiffData | null, _staged: boolean) => {
-    void openEditorAtWorking(filePath, diffData);
+  const handleOpenWorkingFileInEditor = React.useCallback((filePath: string, diffData: DiffData | null, staged: boolean) => {
+    void openEditorAtWorking(filePath, diffData, staged);
   }, [openEditorAtWorking]);
 
   const effectiveDiffLayout: 'inline' | 'side-by-side' = diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline';
