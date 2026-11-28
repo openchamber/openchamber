@@ -114,13 +114,11 @@ Watched upstream issues, checked on every new tag (status with
 
 ## Patches over OpenCode's bugs
 
-The bundled server carries two fixes for OpenCode's file watching on Windows
-(`packages/web/opencode-server/windows-folder-watch.mjs`, reasons in the
-`DOCUMENTATION.md` beside it). On every new tag, read
-`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts`
+The bundled server carries patches in `packages/web/scripts/prepare-opencode-server.mjs` and `packages/web/opencode-server/` (reasons in `packages/web/opencode-server/DOCUMENTATION.md`). On every new tag, read
+`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/cli/script/build.ts`
 and say for each patch whether it stays:
 
-- **Deleted folder** (`fs.watch` wrapper): goes when `watcher.ts` itself closes
+- **Deleted folder** (`fs.watch` wrapper in `windows-folder-watch.mjs`): goes when `watcher.ts` itself closes
   a watch whose event carries an absolute path, or stops using `fs.watch` for
   folders. Nothing fails when OpenCode changes here, so only this check finds
   a patch that is no longer needed or no longer reached.
@@ -131,6 +129,19 @@ and say for each patch whether it stays:
   cause. The build cannot see a `HEAD` watch that moved to another path while
   the old text stayed, so check that `location-watcher.ts` still subscribes
   with `type: "file"`.
+- **Chat MCP `cwd` pooling** (`mcpPoolCwdPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs` + `packages/web/opencode-server/mcp-pool-cwd.mjs`):
+  maps directories under the managed chats root to the chats root itself when a
+  local stdio MCP server has no explicit `cwd`, so `McpPool` shares one process
+  across projectless chats. Bundling fails if `McpStdio.resolveCwd` changes:
+  port the rewrite, or remove it if OpenCode stops keying local stdio servers by
+  unfixed `directory`. Also check `pool.ts` to confirm `McpPool` still builds
+  its local key through `McpStdio.resolveCwd`.
+- **Bundled worker threads** (`workerUrlPlugin` and `workerEntries` in
+  `packages/web/scripts/prepare-opencode-server.mjs`): bundles `photon-worker`
+  and `claude-folder-worker` as `.mjs` files beside `chunks/`. Bundling fails if
+  either specifier or entrypoint disappears, and checking `packages/cli/script/build.ts`
+  catches any new worker thread OpenCode adds on a new tag.
 
 A patch is removed or ported only after its Windows scenario ran on the new
 tag's staged server: delete an open worktree and see idle CPU fall back to
