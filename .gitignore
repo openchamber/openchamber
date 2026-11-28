@@ -84,3 +84,4 @@ artifacts/
 # TypeScript build-mode caches: UI declarations for project references
 packages/ui/.tsbuild/
 *.tsbuildinfo
+dist-download/

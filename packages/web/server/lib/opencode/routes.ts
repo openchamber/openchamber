@@ -22,6 +22,8 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
+import { requestVexonCode, verifyVexonCode, writeVexonProviderConfig } from './vexon-providers.js';
+import { readVexonSignInFailure } from './vexon-sign-in-failure.js';
 import { readDisabledProviders, setProviderDisabled } from './providers.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
 import { isString, isBoolean } from '../shared/object-guards.js';
@@ -63,6 +65,8 @@ interface RouteInputFields {
   config?: unknown;
   scope?: unknown;
   hasCredential?: unknown;
+  email?: unknown;
+  code?: unknown;
   selection?: unknown;
   enabled?: unknown;
   content?: unknown;
@@ -86,6 +90,16 @@ const errorFields = <Value>(value: Value, property: 'message' | 'stack' = 'messa
 };
 
 const OPENCODE_INFO_TIMEOUT_MS = 3_000;
+
+const respondVexonFailure = (res: import('../shared/http-contracts.js').Response, error: Error | string) => {
+  const failure = readVexonSignInFailure(error instanceof Error ? error : new Error(String(error)));
+  if (failure.retryAfterSeconds !== undefined) res.set('Retry-After', String(failure.retryAfterSeconds));
+  return res.status(failure.statusCode).json({
+    error: failure.message || 'Vexon sign-in failed',
+    code: failure.code,
+    retryAfterSeconds: failure.retryAfterSeconds,
+  });
+};
 
 export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unknown } | null, SettingsResponse>(app: Application, dependencies: OpenCodeRouteDependencies<Settings, SettingsResponse>) => {
   const {
@@ -482,6 +496,36 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       const status = isNumber(failure?.statusCode) ? failure.statusCode : 500;
       console.error('Failed to upsert provider config:', error);
       return res.status(status).json({ error: errorFields(error).message || 'Failed to save provider config' });
+    }
+  });
+
+  app.post('/api/provider/presets/login', refuseInEnterpriseMode, async (req, res) => {
+    try {
+      const body = routeInputFields(req.body);
+      const email = isString(body?.email) ? body.email : '';
+      return res.json(await requestVexonCode({ email }));
+    } catch (error) {
+      return respondVexonFailure(res, error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+
+  app.post('/api/provider/presets/verify', refuseInEnterpriseMode, async (req, res) => {
+    try {
+      const body = routeInputFields(req.body);
+      const email = isString(body?.email) ? body.email : '';
+      const code = isString(body?.code) ? body.code : '';
+      const result = await verifyVexonCode({ email, code });
+      if (result.status !== 'connected') return res.json(result);
+      const written = [];
+      const failed = [...result.failed];
+      for (const provider of result.providers) {
+        const write = writeVexonProviderConfig({ providerID: provider.providerID, models: provider.models });
+        if (write.ok) written.push(provider);
+        else failed.push({ providerID: provider.providerID, error: write.error });
+      }
+      return res.json({ status: 'connected', providers: written, failed });
+    } catch (error) {
+      return respondVexonFailure(res, error instanceof Error ? error : new Error(String(error)));
     }
   });
 

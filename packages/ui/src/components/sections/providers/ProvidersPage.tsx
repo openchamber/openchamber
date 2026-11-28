@@ -413,9 +413,6 @@ export const ProvidersPage: React.FC = () => {
     }
   };
 
-  const handleOAuthConnected = (providerId: string) => {
-    markAuthWriteSucceeded(providerId);
-  };
 
   const handleDisconnectProvider = async (providerId: string) => {
     const busyKey = `disconnect:${providerId}`;
@@ -603,7 +600,7 @@ export const ProvidersPage: React.FC = () => {
                         directory={settingsDirectory}
                         connectKey={connectIntegrationKey}
                         onKeySaved={() => markAuthWriteSucceeded(candidateProviderId)}
-                        onSignedIn={() => handleOAuthConnected(candidateProviderId)}
+                        onSignedIn={() => markAuthWriteSucceeded(candidateProviderId)}
                       />
                     );
                   })()}
@@ -808,7 +805,8 @@ export const ProvidersPage: React.FC = () => {
             directory={settingsDirectory}
             connectKey={connectIntegrationKey}
             onKeySaved={() => markAuthWriteSucceeded(selectedProvider.id)}
-            onSignedIn={() => handleOAuthConnected(selectedProvider.id)}
+            onSignedIn={() => markAuthWriteSucceeded(selectedProvider.id)}
+            presetSignIn={enterpriseLocked ? null : { providerId: selectedProvider.id, directory: settingsDirectory, onConnected: () => markAuthWriteSucceeded(selectedProvider.id) }}
           />
         )}
 

@@ -11,6 +11,7 @@ import { useI18n } from '@/lib/i18n';
 import { ProviderAccounts } from './ProviderAccounts';
 import { ProviderApiKeyForm, type IntegrationKeyRequest } from './ProviderApiKeyForm';
 import { ProviderOAuthMethods } from './ProviderOAuthMethods';
+import { VexonPresetSignIn } from './PresetProviderSignIn';
 import { connectionNeedsAuth, type CredentialConnection, type SignInMethod } from './providerAuth';
 
 type CredentialMethod = CredentialConnection['method'];
@@ -48,6 +49,7 @@ interface ProviderAuthMethodCardsProps {
   connectKey: (request: IntegrationKeyRequest) => Promise<void>;
   onKeySaved: () => void;
   onSignedIn: () => void | Promise<void>;
+  presetSignIn?: { providerId: string; directory: string | null; onConnected: () => void } | null;
 }
 
 export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = ({
@@ -64,6 +66,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   connectKey,
   onKeySaved,
   onSignedIn,
+  presetSignIn = null,
 }) => {
   const { t } = useI18n();
   const oauthMethods = signInMethods.filter((method) => method.type === 'oauth');
@@ -168,6 +171,16 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
 
   return (
     <div className="space-y-3">
+      {presetSignIn ? (
+        <VexonPresetSignIn
+          providerId={presetSignIn.providerId}
+          directory={presetSignIn.directory}
+          onConnected={() => {
+            presetSignIn.onConnected();
+            void onSignedIn();
+          }}
+        />
+      ) : null}
       {kinds.map((kind) => {
         const stored = credentials.filter((credential) => credential.method === kind);
         const status = statusOf(kind, stored);

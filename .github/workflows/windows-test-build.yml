@@ -1,0 +1,93 @@
+name: Windows Test Build
+
+# Unsigned Windows installer for a branch, so a change can be tried on Windows
+# before a release. Artifacts are unsigned: Windows shows a SmartScreen
+# warning, and the app cannot auto-update from them. Release Windows
+# (release-windows.yml) still owns signed builds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Architecture to build
+        required: false
+        default: x64
+        type: choice
+        options:
+          - x64
+          - arm64
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows installer (${{ inputs.arch }})
+    runs-on: windows-2022
+    env:
+      OPENCHAMBER_TARGET_ARCH: ${{ inputs.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Version
+        id: version
+        shell: bash
+        run: echo "value=$(node -p "require('./packages/electron/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache bundled OpenCode server native packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/electron/.cache/opencode-server
+          key: opencode-server-${{ runner.os }}-${{ inputs.arch }}-${{ steps.version.outputs.value }}
+          restore-keys: |
+            opencode-server-${{ runner.os }}-${{ inputs.arch }}-
+
+      - name: Build web assets
+        working-directory: packages/electron
+        run: bun run build:web-assets
+
+      - name: Prepare bundled OpenCode server
+        working-directory: packages/electron
+        shell: bash
+        run: |
+          bun run prepare:opencode-server
+          bun run verify:opencode-server
+          bun run prepare:ripgrep
+
+      - name: Bundle main process
+        working-directory: packages/electron
+        run: bun run bundle:main
+
+      - name: Rebuild native modules
+        working-directory: packages/electron
+        shell: bash
+        env:
+          ELECTRON_BUILDER_ARCH: ${{ inputs.arch }}
+        run: node ./scripts/rebuild-native.mjs
+
+      - name: Package Windows installer
+        working-directory: packages/electron
+        shell: bash
+        run: node ./scripts/package.mjs --win --${{ inputs.arch }} --publish=never
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenChamber-${{ steps.version.outputs.value }}-win-${{ inputs.arch }}-unsigned
+          path: |
+            packages/electron/dist/*.exe
+            packages/electron/dist/latest.yml
+            packages/electron/dist/*.blockmap
+          if-no-files-found: error
+          retention-days: 7

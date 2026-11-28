@@ -34,6 +34,8 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - Skill installation provenance refines the Installed badge; provenance-write failure cannot fail a completed installation or deletion. Roots discovered in both user and project scope share disk reads while retaining discovery order and project precedence.
 - Skill supporting-file walks and repeated ancestor probes stay out of list enrichment because bundled environments can contain thousands of files. Skill mutation serialization and exclusive creation protect the check-then-write interval against concurrent requests and processes.
 - Installer options come only from host-owned callers. Commands, destinations, versions, URLs, and environments are never request-controlled, and installer output is discarded because it can contain registry or environment secrets. Windows extraction uses the system `tar.exe` because Git Bash tar interprets a drive-letter path as a remote host.
+- The branded build's gateway providers (`provider-presets.ts`) are added to the global config layer before every managed start, and only the ids no layer has yet: an entry the user wrote in the global, override, project or custom file is left untouched, an unparseable global file is not rewritten, and enterprise mode adds nothing. A started server is not restarted to pick them up, so the next start is when they appear.
+- The email step only asks the gateway to mail a code; the verify step exchanges that code for one key per group and writes each group's provider with the models that key lists. The keys travel to the renderer so the existing signing-in path stores them in OpenCode. A group whose key or model list fails is reported beside the connected ones, so one bad group does not undo the other two. The codes and keys are never logged.
 
 ## Decisions
 
@@ -1898,3 +1900,37 @@ starts, after failure, during shutdown, or for external OpenCode. Restart clears
 the previous result, and readers discard results from a replaced preflight.
 This checks CLI compatibility, not server health; the normal startup flow still
 owns connection readiness. Explicit user compatibility checks remain fresh.
+
+### Why the gateway providers are seeded into the user config
+
+The branded build points every install at one gateway, so the three provider
+slots (`vexon-1` to `vexon-3`, one key each) exist before the user goes looking
+for them. Seeding the global config layer reuses the provider surfaces that
+already work: each slot appears as an ordinary custom provider, and the user adds
+its key and discovers its models in the edit form that writes a custom provider
+anyway. A preset card on the Providers page was rejected because it needs its
+own strings in every locale and its own enterprise-mode refusal for a surface
+that would end in the same config write, and a form default was rejected because
+the user would still name and fill in three providers.
+
+A slot is written only when no layer holds that id, so an install that already
+has `vexon-anthropic` edited by hand keeps it, and the seed runs again on the
+next start without duplicating anything. Seeding happens where the retired
+plugin sweep runs, before the managed process starts, because OpenCode reads
+providers at start. An external OpenCode is not seeded, and neither is the VS
+Code extension host, which starts its own OpenCode and does not run this module.
+
+### Why the gateway sign-in writes the provider config on the server
+
+The gateway mails a code and only the code exchange returns keys, so the two
+steps live in one place: `POST /api/provider/presets/login` forwards the email,
+`POST /api/provider/presets/verify` forwards the code, and the verify route
+writes each group's provider with its own key's model list before answering.
+Putting the exchange in the browser would need CORS on the gateway and would
+leave the model list to a second request the user has to press.
+
+The route answers with the keys so the renderer can hand them to OpenCode
+through the same `integration.connect.key` call a pasted key uses; OpenCode owns
+credentials, and a second writer would have to reproduce its storage. A failed
+group comes back in `failed` beside the connected ones instead of failing the
+request, because the gateway issues the three keys independently.
