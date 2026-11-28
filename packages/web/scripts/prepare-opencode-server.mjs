@@ -89,15 +89,17 @@ const mcpPoolCwdPlugin = (rewritten) => ({
   setup(build) {
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
-      const pattern = /\b(var|const)\s+(resolveCwd\w*)\s*=\s*\(directory,\s*cwd\)\s*=>\s*cwd\s*\?\s*(resolvePath\w*)\(directory,\s*cwd\)\s*:\s*directory;/;
-      if (!pattern.test(code)) return undefined;
+      const anchor = 'const makeEntry = (name, config, started) => {';
+      const target = 'directory: location.directory,';
+      const makeEntryIdx = code.indexOf(anchor);
+      if (makeEntryIdx === -1) return undefined;
+      const targetIdx = code.indexOf(target, makeEntryIdx);
+      if (targetIdx === -1) return undefined;
       rewritten.add(args.path);
+      const replacement = 'directory: pooled && config.type === "local" && config.cwd === undefined ? (globalThis.__openchamberMcpCwd?.(location.directory) ?? location.directory) : location.directory,';
       return {
         loader: 'js',
-        contents: code.replace(
-          pattern,
-          '$1 $2 = (directory, cwd) => cwd ? $3(directory, cwd) : (globalThis.__openchamberMcpCwd?.(directory) ?? directory);',
-        ),
+        contents: `${code.slice(0, targetIdx)}${replacement}${code.slice(targetIdx + target.length)}`,
       };
     });
   },
@@ -224,7 +226,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
-  if (mcpPoolCwds.size === 0) throw new Error('Failed to rewrite MCP stdio resolveCwd');
+  if (mcpPoolCwds.size === 0) throw new Error('Failed to rewrite MCP makeEntry pooled directory');
   if (!workerUrls.has('photon-worker') || !workerUrls.has('claude-folder-worker')) {
     throw new Error(`Failed to rewrite OpenCode worker URLs (found: ${[...workerUrls].join(', ') || 'none'})`);
   }
@@ -250,7 +252,7 @@ export const bundleOpenCodeServer = async ({
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
     },
-    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), nativeLoaderPlugin],
+    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), workerUrlPlugin(new Set()), nativeLoaderPlugin],
   });
   if (!workerResult.success) {
     for (const message of workerResult.logs) console.error(message);

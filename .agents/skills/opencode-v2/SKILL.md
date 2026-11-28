@@ -131,10 +131,11 @@ and say for each patch whether it stays:
   with `type: "file"`.
 - **Chat MCP `cwd` pooling** (`mcpPoolCwdPlugin` in
   `packages/web/scripts/prepare-opencode-server.mjs` + `packages/web/opencode-server/mcp-pool-cwd.mjs`):
-  maps directories under the managed chats root to the chats root itself when a
-  local stdio MCP server has no explicit `cwd`, so `McpPool` shares one process
-  across projectless chats. Bundling fails if `McpStdio.resolveCwd` changes:
-  port the rewrite, or remove it if OpenCode stops keying local stdio servers by
+  maps `directory` to the managed chats root inside `makeEntry` only for pooled
+  (`pool: true`, non-legacy) local stdio MCP servers without an explicit `cwd`,
+  leaving unpooled servers isolated to their chat directory. Bundling fails if
+  `makeEntry` or its `directory: location.directory` line changes: port the
+  rewrite, or remove it if OpenCode stops keying pooled local stdio servers by
   unfixed `directory`. Also check `pool.ts` to confirm `McpPool` still builds
   its local key through `McpStdio.resolveCwd`.
 - **Bundled worker threads** (`workerUrlPlugin` and `workerEntries` in

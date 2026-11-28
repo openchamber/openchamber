@@ -203,7 +203,13 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       connection.run("DELETE FROM meta WHERE key = 'reasoning'");
     });
     const freelistAfter = Number(connection.get('PRAGMA freelist_count')?.freelist_count ?? 0);
-    if (hadReasoning || freelistBefore > 0 || freelistAfter > 0) connection.exec('VACUUM');
+    if (hadReasoning || freelistBefore > 0 || freelistAfter > 0) {
+      try {
+        connection.exec('VACUUM');
+      } catch (error) {
+        console.warn('[message-search] VACUUM skipped during schema 5 migration:', error instanceof Error ? error.message : error);
+      }
+    }
     connection.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['schema', MESSAGE_SEARCH_SCHEMA_VERSION]);
   } else if (version !== MESSAGE_SEARCH_SCHEMA_VERSION) {
     connection.transaction(() => {

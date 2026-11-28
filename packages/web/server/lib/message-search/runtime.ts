@@ -61,7 +61,18 @@ export const createMessageSearchRuntime = ({
   };
 
   const startEngine = async (opener: SqliteOpener) => {
-    const store = await openMessageSearchWorkerStore(indexPath, opener);
+    let started: { store: Awaited<ReturnType<typeof openMessageSearchWorkerStore>>; indexer: ReturnType<typeof createMessageSearchIndexer>; stop: () => Promise<void> } | null = null;
+    const store = await openMessageSearchWorkerStore(indexPath, opener, {
+      onUnexpectedExit: (error) => {
+        logger.warn?.('[message-search] worker exited unexpectedly:', error.message);
+        void enqueue(async () => {
+          if (!started || engine !== started) return;
+          engine = null;
+          failed = true;
+          await started.stop();
+        });
+      },
+    });
     const indexer = createMessageSearchIndexer({ store, createClient, getArchivedSessions, applyOwnedArchiveState, logger });
     const unsubscribeEvents = globalEventHub.subscribeEvent((event) => {
       const envelope = envelopeSchema.safeParse(event);
@@ -76,7 +87,7 @@ export const createMessageSearchRuntime = ({
       if (status?.type === 'connect') indexer.onConnected();
     });
     if (globalEventHub.isConnected?.()) indexer.onConnected();
-    return {
+    started = {
       store,
       indexer,
       stop: async () => {
@@ -87,6 +98,7 @@ export const createMessageSearchRuntime = ({
         await store.close();
       },
     };
+    return started;
   };
 
   const apply = async () => {

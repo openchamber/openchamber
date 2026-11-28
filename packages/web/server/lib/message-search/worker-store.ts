@@ -55,6 +55,7 @@ const reconstructError = (name: string | undefined, message: string): Error => {
 export const openMessageSearchWorkerStore = async (
   indexPath: string,
   fallbackOpener: SqliteOpener,
+  options?: { onUnexpectedExit?: (error: Error) => void },
 ): Promise<AsyncMessageSearchStore> => {
   const workerUrl = resolveWorkerUrl();
   if (!workerUrl) {
@@ -64,11 +65,19 @@ export const openMessageSearchWorkerStore = async (
   const worker = new Worker(workerUrl, { workerData: { indexPath }, execArgv: [] });
   let nextId = 1;
   let closed = false;
+  let closing = false;
+  let notifiedExit = false;
   const pending = new Map<number, { resolve: (reply: WorkerValueReply) => void; reject: (error: Error) => void }>();
 
   const rejectAll = (error: Error) => {
     for (const entry of pending.values()) entry.reject(error);
     pending.clear();
+  };
+
+  const notifyUnexpectedExit = (error: Error) => {
+    if (closing || notifiedExit) return;
+    notifiedExit = true;
+    options?.onUnexpectedExit?.(error);
   };
 
   await new Promise<void>((resolve, reject) => {
@@ -112,12 +121,16 @@ export const openMessageSearchWorkerStore = async (
 
   worker.on('error', (error) => {
     closed = true;
-    rejectAll(error instanceof Error ? error : new Error(String(error)));
+    const normalized = error instanceof Error ? error : new Error(String(error));
+    rejectAll(normalized);
+    notifyUnexpectedExit(normalized);
   });
 
   worker.on('exit', (code) => {
     closed = true;
-    rejectAll(new Error(`message-search worker exited (code ${code})`));
+    const exitError = new Error(`message-search worker exited (code ${code})`);
+    rejectAll(exitError);
+    notifyUnexpectedExit(exitError);
   });
 
   const send = (build: (id: number) => WorkerCall): Promise<WorkerValueReply> => {
@@ -196,6 +209,7 @@ export const openMessageSearchWorkerStore = async (
     },
     close: async () => {
       if (closed) return;
+      closing = true;
       try {
         await send((id) => ({ id, method: 'close', args: [] })).catch(() => undefined);
       } finally {
