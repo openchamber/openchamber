@@ -18,10 +18,10 @@ const MANAGED_PLUGIN_SETTINGS_KEYS = new Set(['fallbackModel', 'accountSwitchPro
 
 export const createRuntimeSettingsApplier = ({
   onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-  onMessageSearchReasoningChanged, onPermissionDefaultModeChanged, onLastDirectoryChanged,
+  onPermissionDefaultModeChanged, onLastDirectoryChanged,
 }: Required<Pick<SettingsRuntimeDependencies,
   'onManagedPluginSettingsChanged' | 'onMessageSearchEnabledChanged'
-  | 'onMessageSearchReasoningChanged' | 'onPermissionDefaultModeChanged' | 'onLastDirectoryChanged'
+  | 'onPermissionDefaultModeChanged' | 'onLastDirectoryChanged'
 >>) => async (previous: SettingsDocument, next: SettingsDocument, changedKeys: string[]) => {
   if (changedKeys.some((key) => MANAGED_PLUGIN_SETTING.test(key) || MANAGED_PLUGIN_SETTINGS_KEYS.has(key))) {
     await Promise.resolve(onManagedPluginSettingsChanged(next)).catch((error) => {
@@ -29,7 +29,6 @@ export const createRuntimeSettingsApplier = ({
     });
   }
   if (changedKeys.includes('messageSearchEnabled')) onMessageSearchEnabledChanged(isMessageSearchEnabled(next));
-  if (changedKeys.includes('messageSearchReasoningEnabled')) onMessageSearchReasoningChanged(next.messageSearchReasoningEnabled === true);
   if (changedKeys.includes('permissionDefaultMode') && next.permissionDefaultMode !== previous.permissionDefaultMode) {
     onPermissionDefaultModeChanged(next.permissionDefaultMode);
   }

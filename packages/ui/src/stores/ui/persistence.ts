@@ -406,7 +406,6 @@ const uiStorePersistOptions = {
     agentScheduleToolEnabled: state.agentScheduleToolEnabled,
     agentWebToolEnabled: state.agentWebToolEnabled,
     messageSearchEnabled: state.messageSearchEnabled,
-    messageSearchReasoningEnabled: state.messageSearchReasoningEnabled,
     browserProvider: state.browserProvider,
     agentMemoryToolEnabled: state.agentMemoryToolEnabled,
     agentKnowledgeToolEnabled: state.agentKnowledgeToolEnabled,

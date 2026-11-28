@@ -24,17 +24,16 @@ type MessageSearchOptions = {
   sessionId?: string | null;
   directories?: readonly string[];
   role?: MessageSearchRole | null;
-  includeReasoning?: boolean;
   order?: 'asc' | 'desc';
   lifecycle?: OmniLifecycle;
 };
 
 const IDLE: MessageSearchState = { status: 'idle' };
 
-export const useMessageSearch = ({ query, enabled, limit, sessionId = null, directories, role = null, includeReasoning = true, order = 'desc', lifecycle }: MessageSearchOptions) => {
+export const useMessageSearch = ({ query, enabled, limit, sessionId = null, directories, role = null, order = 'desc', lifecycle }: MessageSearchOptions) => {
   const [state, setState] = React.useState<MessageSearchState>(IDLE);
   const directoriesKey = (directories ?? []).join('\n');
-  const requestKey = `${enabled}\u0000${query}\u0000${sessionId ?? ''}\u0000${directoriesKey}\u0000${role ?? ''}\u0000${order}\u0000${limit}\u0000${includeReasoning}\u0000${lifecycle ?? ''}`;
+  const requestKey = `${enabled}\u0000${query}\u0000${sessionId ?? ''}\u0000${directoriesKey}\u0000${role ?? ''}\u0000${order}\u0000${limit}\u0000${lifecycle ?? ''}`;
   const requestKeyRef = React.useRef(requestKey);
   requestKeyRef.current = requestKey;
   const pageControllerRef = React.useRef<AbortController | null>(null);
@@ -56,7 +55,7 @@ export const useMessageSearch = ({ query, enabled, limit, sessionId = null, dire
     }
     const controller = new AbortController();
     setState((previous) => ({ status: 'loading', hits: 'hits' in previous ? previous.hits : [] }));
-    searchMessages({ query, sessionId, directories: directoriesRef.current, role, includeReasoning, order, limit, lifecycle, signal: controller.signal })
+    searchMessages({ query, sessionId, directories: directoriesRef.current, role, order, limit, lifecycle, signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted || requestKeyRef.current !== requestKey) return;
         if (result.status === 'ok') {
@@ -94,7 +93,7 @@ export const useMessageSearch = ({ query, enabled, limit, sessionId = null, dire
       if (controller.signal.aborted || requestKeyRef.current !== key) return;
       setState((latest) => (latest.status === 'ready' ? { ...latest, loadingMore: false, pageError: true } : latest));
     };
-    void searchMessages({ query, sessionId, directories: directoriesRef.current, role, includeReasoning, order, limit, lifecycle, before, signal: controller.signal })
+    void searchMessages({ query, sessionId, directories: directoriesRef.current, role, order, limit, lifecycle, before, signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted || requestKeyRef.current !== key) return;
         if (result.status !== 'ok') { failPage(); return; }
@@ -105,7 +104,7 @@ export const useMessageSearch = ({ query, enabled, limit, sessionId = null, dire
       .catch(failPage).finally(() => {
         if (pageControllerRef.current === controller) pageControllerRef.current = null;
       });
-  }, [enabled, requestKey, query, sessionId, role, includeReasoning, order, limit, lifecycle]);
+  }, [enabled, requestKey, query, sessionId, role, order, limit, lifecycle]);
 
   return { state, loadMore };
 };

@@ -45,7 +45,7 @@ beforeEach(async () => {
   ({ SidebarConversationRow } = await import('./SidebarConversationRow'));
   ({ I18nProvider } = await import('@/lib/i18n'));
   const { useUIStore } = await import('@/stores/useUIStore');
-  useUIStore.setState({ messageSearchEnabled: true, messageSearchReasoningEnabled: false, showReasoningTraces: false });
+  useUIStore.setState({ messageSearchEnabled: true, showReasoningTraces: false });
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -110,7 +110,6 @@ test('other matches use session and author scope across both lifecycles, highlig
   expect(requests[0]?.searchParams.get('session')).toBe('a-0');
   expect(requests[0]?.searchParams.get('lifecycle')).toBe('all');
   expect(requests[0]?.searchParams.get('role')).toBe('user');
-  expect(requests[0]?.searchParams.get('reasoning')).toBe('0');
   expect(document.querySelector('[data-sidebar-message-match] mark')?.textContent).toBe('needle');
   await click('[data-sidebar-message-match="another-message"]');
   await click('[data-sidebar-matches-more]');
@@ -173,20 +172,6 @@ test('titles-only policy removes message actions and does not reopen them when s
   expect(requests).toHaveLength(count);
 });
 
-test('disabling reasoning immediately removes old reasoning hits and actions', async () => {
-  const { useUIStore } = await import('@/stores/useUIStore');
-  await act(async () => useUIStore.setState({ messageSearchReasoningEnabled: true, showReasoningTraces: true }));
-  responseRole = 'reasoning';
-  await act(async () => root.render(<I18nProvider><SidebarConversationRow result={searchResult('a-0', { moreMatches: 2, excerpt: { messageId: 'reasoning', role: 'reasoning', snippet: 'needle', createdAt: 1 } })} context={EMPTY_CONVERSATION_CONTEXT} search={{ query: 'needle', author: 'any', loadMore: () => undefined, showMore: () => undefined }} /></I18nProvider>));
-  await click('[data-conversation-more-matches]');
-  expect(Boolean(document.querySelector('[data-sidebar-message-match]'))).toBe(true);
-  const count = requests.length;
-  await act(async () => useUIStore.setState({ showReasoningTraces: false }));
-  expect(Boolean(document.querySelector('[data-sidebar-other-matches]'))).toBe(false);
-  expect(Boolean(document.querySelector('[data-conversation-excerpt-action]'))).toBe(false);
-  expect(requests).toHaveLength(count);
-});
-
 test('a runtime identity change closes the old expanded matches without another message request', async () => {
   const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
   const previous = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
@@ -200,20 +185,4 @@ test('a runtime identity change closes the old expanded matches without another 
   } finally {
     await act(async () => switchRuntimeEndpoint(previous));
   }
-});
-
-test('opening a reasoning hit asks its folds to open, and a user hit clears that request', async () => {
-  const { useUIStore } = await import('@/stores/useUIStore');
-  const { isReasoningRevealTarget } = await import('@/components/chat/search/reasoningReveal');
-  await act(async () => useUIStore.setState({ messageSearchReasoningEnabled: true, showReasoningTraces: true }));
-  responseRole = 'reasoning';
-  await act(async () => root.render(<I18nProvider><SidebarConversationRow result={searchResult('a-0', { moreMatches: 2, excerpt: { messageId: 'exact-reasoning', role: 'reasoning', snippet: 'needle', createdAt: 1 } })} context={EMPTY_CONVERSATION_CONTEXT} search={{ query: 'needle', author: 'any', loadMore: () => undefined, showMore: () => undefined }} /></I18nProvider>));
-  await click('[data-conversation-excerpt-action]');
-  expect(isReasoningRevealTarget('exact-reasoning')).toBe(true);
-  await click('[data-conversation-more-matches]');
-  await click('[data-sidebar-message-match="another-message"]');
-  expect(isReasoningRevealTarget('another-message')).toBe(true);
-  await click('[data-conversation-title-action]');
-  expect(isReasoningRevealTarget('another-message')).toBe(false);
-  expect(opened).toEqual([['a-0', 'exact-reasoning'], ['a-0', 'another-message'], ['a-0', null]]);
 });

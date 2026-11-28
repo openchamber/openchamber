@@ -97,3 +97,11 @@ Installed packages still hit four limits, all gaps against Bun rather than regre
 ### Why both Claude Code flags gate the same roots
 
 The server reads `.claude` directories only for skills, so either `OPENCODE_DISABLE_CLAUDE_CODE` or `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS` disables those roots.
+
+### Why worker threads are bundled alongside chunks
+
+OpenCode spawns `photon-worker` for image resizing and `claude-folder-worker` for Claude Agent folder operations via `new URL("./<name>.js", import.meta.url)` from modules that land inside `chunks/`. `prepare-opencode-server.mjs` rewrites those specifiers to `.mjs` and bundles both worker entrypoints into `chunks/`, while `photon_rs.js` also falls back to `process.env.OPENCODE_PHOTON_WASM_PATH` because worker threads do not inherit `globalThis.__OPENCODE_PHOTON_WASM_PATH`. Bundling fails if either specifier or entrypoint disappears.
+
+### Why per-session chat directories share one local MCP `cwd`
+
+OpenChamber gives each projectless chat its own directory under `<chatsRoot>/<YYYY-MM-DD>/session-<uuid>`. OpenCode's `McpPool` keys local stdio MCP servers by `McpStdio.resolveCwd(directory, config.cwd)`, which defaults to `directory`, so opening several projectless chats otherwise spawns duplicate stdio MCP processes for each chat. `mcp-pool-cwd.mjs` installs `globalThis.__openchamberMcpCwd`, and `prepare-opencode-server.mjs` rewrites `McpStdio.resolveCwd` to map directories beneath the managed chats root to the chats root itself when `config.cwd` is omitted. Project directories and servers with an explicit `cwd` stay unchanged.

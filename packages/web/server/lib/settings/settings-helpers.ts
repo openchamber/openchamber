@@ -139,7 +139,7 @@ const sanitizeCustomProviderLogos = (value: SettingsDocument[string]) => {
 type BooleanSettingsKey =
   | 'useSystemTheme' | 'workStatusPanelEnabled' | 'workStatusHiddenSectionsExplicit' | 'workStatusSectionOrderExplicit'
   | 'desktopLanAccessEnabled' | 'desktopKeepAwakeEnabled' | 'desktopMinimizeToTrayEnabled' | 'desktopMacMenuBarEnabled'
-  | 'desktopLinuxNativeFrame' | 'messageSearchEnabled' | 'messageSearchReasoningEnabled'
+  | 'desktopLinuxNativeFrame' | 'messageSearchEnabled'
   | 'sidebarKeepWorkInPlace' | 'sidebarKeepPinnedInPlace' | 'sidebarShowChatsSection' | 'sidebarShowWorkSection'
   | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarWorktreeNameByBranch'
   | 'draftStartersVisible' | 'draftStartersCraftGoalAdded' | 'draftStartersScheduleTaskAdded'
@@ -547,9 +547,6 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     }
     if (isBoolean(candidate.messageSearchEnabled)) {
       result.messageSearchEnabled = candidate.messageSearchEnabled;
-    }
-    if (isBoolean(candidate.messageSearchReasoningEnabled)) {
-      result.messageSearchReasoningEnabled = candidate.messageSearchReasoningEnabled;
     }
     if (isString(candidate.desktopUiPassword)) {
       result.desktopUiPassword = candidate.desktopUiPassword.trim();

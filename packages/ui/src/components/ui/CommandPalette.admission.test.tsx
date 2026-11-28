@@ -387,21 +387,6 @@ test('a finished search with no message hits adds no Messages group, and a close
   expect(messageSearchRequests).toHaveLength(1);
 });
 
-test('turning reasoning display off removes retained reasoning immediately without waiting for the request', async () => {
-  respondToMessageSearch = async () => Response.json({ status: 'ok', hits: [
-    { ...contentHit('allowed', 'visible reasoning excerpt'), role: 'reasoning' },
-    contentHit('allowed', 'visible user excerpt'),
-  ], next: null, index: null });
-  await renderPalette();
-  await act(async () => useUIStore.setState({ messageSearchEnabled: true, messageSearchReasoningEnabled: true, showReasoningTraces: true }));
-  await typeQuery('needle');
-  expect(document.body.textContent).toContain('visible reasoning excerpt');
-  respondToMessageSearch = () => new Promise<Response>(() => {});
-  await act(async () => useUIStore.setState({ showReasoningTraces: false }));
-  expect(document.body.textContent).not.toContain('visible reasoning excerpt');
-  expect(document.body.textContent).toContain('visible user excerpt');
-});
-
 test('a session named what you typed ranks above a weaker project match, and a folder-only session below commands', async () => {
   await renderPalette();
   await act(async () => useGlobalSessionsStore.setState({ archivedSessions: [], activeSessions: [session('named', '/allowed', 'Allowed')] }));

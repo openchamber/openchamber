@@ -10,7 +10,6 @@ import type { IconName } from '@/components/icon/icons';
 const ROLE_ICON: Record<MessageSearchRole, IconName> = {
   user: 'user-3',
   assistant: 'chat-ai-3',
-  reasoning: 'brain-ai-3',
 };
 
 const formatHitDate = (createdAt: number): string => {
@@ -31,7 +30,7 @@ export const MessageHitItem: React.FC<{
   const title = hit.sessionTitle || t('commandPalette.session.untitled');
   const roleLabel = hit.role === 'user'
     ? t('commandPalette.messages.byYou')
-    : hit.role === 'reasoning' ? t('commandPalette.messages.inReasoning') : t('commandPalette.messages.byAgent');
+    : t('commandPalette.messages.byAgent');
   return (
     <CommandItem value={`message:${hit.role}:${hit.id}`} onSelect={() => onSelect(hit)} className="items-start">
       <Icon
@@ -44,7 +43,6 @@ export const MessageHitItem: React.FC<{
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="line-clamp-2 break-words text-foreground"><MatchHighlight segments={splitSnippet(hit.snippet)} /></span>
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground typography-micro">
-          {hit.role === 'reasoning' ? <span className="shrink-0">{t('commandPalette.messages.inReasoning')} ·</span> : null}
           <span className="min-w-0 truncate">{title}</span>
           {projectLabel ? <span className="max-w-[40%] shrink-0 truncate">· {projectLabel}</span> : null}
           {hit.archived ? <span className="shrink-0">· {t('search.omni.result.archivedTag')}</span> : null}

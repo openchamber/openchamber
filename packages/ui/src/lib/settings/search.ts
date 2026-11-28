@@ -547,13 +547,6 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['search', 'find', 'index', 'messages'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
-  {
-    id: 'chat.message-search-reasoning',
-    page: 'chat',
-    titleKey: 'settings.openchamber.messageSearch.field.reasoning',
-    keywords: ['search', 'reasoning', 'thinking', 'index'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
   ...CHAT_SENDING_SEARCH_ITEMS,
   ...SESSION_DEFAULTS_SEARCH_ITEMS,
   {

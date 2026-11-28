@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { MessageSearchRouteRuntime } from './contracts.js';
 import type { Response } from '../shared/http-contracts.js';
 
-type MessageResult = NonNullable<ReturnType<MessageSearchRouteRuntime['search']>>;
-type SessionResult = NonNullable<ReturnType<MessageSearchRouteRuntime['searchSessions']>>;
+type MessageResult = NonNullable<Awaited<ReturnType<MessageSearchRouteRuntime['search']>>>;
+type SessionResult = NonNullable<Awaited<ReturnType<MessageSearchRouteRuntime['searchSessions']>>>;
 type RouteBody = Awaited<ReturnType<MessageSearchRouteRuntime['status']>>
   | SessionResult
   | (Omit<MessageResult, 'next'> & { next: string | null })
@@ -26,8 +26,7 @@ const text = z.string().trim().catch('');
 const querySchema = z.object({
   q: text,
   session: text,
-  role: z.enum(['user', 'assistant', 'reasoning']).nullable().catch(null),
-  reasoning: z.enum(['0', '1']).catch('1'),
+  role: z.enum(['user', 'assistant']).nullable().catch(null),
   order: z.enum(['asc', 'desc']).catch('desc'),
   before: text,
   limit: z.coerce.number().int().catch(20),
@@ -37,8 +36,7 @@ const querySchema = z.object({
 
 const groupedQuerySchema = z.object({
   q: text,
-  role: z.enum(['user', 'assistant', 'reasoning']).optional(),
-  reasoning: z.enum(['0', '1']).optional(),
+  role: z.enum(['user', 'assistant']).optional(),
   lifecycle: z.enum(['active', 'archived', 'all']).optional(),
   before: text.optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -84,16 +82,15 @@ export const registerMessageSearchRoutes = (app: MessageSearchApp, { messageSear
     }
   });
 
-  app.get('/api/openchamber/message-search', (req, res) => {
+  app.get('/api/openchamber/message-search', async (req, res) => {
     const query = querySchema.parse({ role: null, ...req.query });
     const directories = directoriesFrom(query.directory);
     try {
-      const result = messageSearchRuntime.search({
+      const result = await messageSearchRuntime.search({
         query: query.q,
         sessionId: query.session || null,
         directories,
         role: query.role,
-        includeReasoning: query.reasoning === '1',
         lifecycle: query.lifecycle,
         before: parseBefore(query.before),
         limit: query.limit,
@@ -109,7 +106,7 @@ export const registerMessageSearchRoutes = (app: MessageSearchApp, { messageSear
     }
   });
 
-  app.get('/api/openchamber/message-search/sessions', (req, res) => {
+  app.get('/api/openchamber/message-search/sessions', async (req, res) => {
     const parsed = groupedQuerySchema.safeParse(req.query);
     if (!parsed.success || !Object.prototype.hasOwnProperty.call(req.query, 'q')) {
       return res.status(400).json({ error: 'Invalid message search parameters' });
@@ -120,11 +117,10 @@ export const registerMessageSearchRoutes = (app: MessageSearchApp, { messageSear
     const before = query.before ? parseSessionBefore(query.before) : null;
     if (query.before && !before) return res.status(400).json({ error: 'Invalid message search cursor' });
     try {
-      const result = messageSearchRuntime.searchSessions({
+      const result = await messageSearchRuntime.searchSessions({
         query: query.q,
         directories: directoriesFrom(query.directory),
         role: query.role ?? null,
-        includeReasoning: query.reasoning !== '0',
         lifecycle: query.lifecycle ?? 'all',
         before,
         limit: query.limit ?? 20,

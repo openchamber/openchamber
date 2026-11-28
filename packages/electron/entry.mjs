@@ -1,5 +1,5 @@
 
-import { app, protocol } from 'electron';
+import { app, crashReporter, protocol } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -80,6 +80,22 @@ if (!app.requestSingleInstanceLock()) {
   app.exit(0);
   process.exit(0);
 }
+
+try {
+  crashReporter.start({ uploadToServer: false });
+} catch (error) {
+  console.warn('[electron] crashReporter failed to start:', error);
+}
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason === 'clean-exit') return;
+  console.warn('[electron] child process exited unexpectedly', {
+    type: details.type,
+    reason: details.reason,
+    exitCode: details.exitCode,
+    serviceName: details.serviceName,
+    name: details.name,
+  });
+});
 
 deferAppEventsUntilMainLoads();
 

@@ -5,7 +5,6 @@ export const createAgentActions: UIStoreSlice<
   | 'setAgentScheduleToolEnabled'
   | 'setAgentWebToolEnabled'
   | 'setMessageSearchEnabled'
-  | 'setMessageSearchReasoningEnabled'
   | 'setBrowserProvider'
   | 'setAgentMemoryToolEnabled'
   | 'setAgentKnowledgeToolEnabled'
@@ -46,10 +45,6 @@ export const createAgentActions: UIStoreSlice<
 
   setMessageSearchEnabled: (value) => {
     set({ messageSearchEnabled: value });
-  },
-
-  setMessageSearchReasoningEnabled: (value) => {
-    set({ messageSearchReasoningEnabled: value });
   },
 
   setBrowserProvider: (value) => {
