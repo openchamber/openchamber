@@ -187,6 +187,10 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 - The Git rail badge uses the same root and nested repository selection as
   GitView. A remembered nested repository refreshes independently because the
   chat keeps only its root warm. Git activity does not leak to other surfaces.
+- Rail items are memoized and each `SortableContext` gets an id array that
+  keeps its identity until the surfaces change. dnd-kit hands a new context to
+  every sortable item when its `items` array is new, which re-rendered every
+  rail item, with its tooltip and context menu, on each panel toggle.
 - Guest badges clear when the visible panel opens, while microphone activity
   remains visible on that panel. Counts stay in accessible labels and tooltips;
   state indicators remain steady and selection remains neutral.

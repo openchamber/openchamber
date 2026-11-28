@@ -190,6 +190,22 @@ operation contracts belong to the runtime APIs and source-control modules.
   while open, since a repository's remote branches made every header render
   slow. A changed-file row mounts its hover actions on first hover or focus,
   and its stage button uses the list's delegated tooltip.
+- A narrow-layout changed-file row (`WorkingChangeRow`) re-renders only when its
+  own data changes. It takes values and one stable `actions` object that reads
+  the body's latest handlers, and keeps its `FileEntry` object while a status
+  refresh rebuilds an equal one. Each cached entry remembers the status record
+  it came from: one path can briefly sit in a group twice (an optimistic stage
+  of a recreated deletion), and each row shows its own record.
+- `GitHeader` is memoized and `GitViewBody` hands it only stable props: handlers
+  through `useGitHeaderActions` (stable identities that call the latest
+  handler), the scope selector and diff options menu as memoized nodes from
+  `useWorkingHeaderControls`, and a memoized `remotes` list. An optional action
+  is still `undefined` exactly when the action is unavailable. A new inline
+  handler or JSX prop on `GitHeader` brings back the header's re-render (about
+  100 components) on every body render.
+- Re-opening the panel for the same directory keeps the last worktree bootstrap
+  status until the probe answers, and equal answers keep the same snapshot, so
+  an open does not re-render the body twice for nothing.
 - AI Review and Walkthrough stay in the header at any width: the toolbar fit
   drops their words first and moves them into the menu only when the row
   still does not fit, so a resize never makes them appear or vanish at once.
@@ -291,6 +307,27 @@ Binding failures sit beside the identity they affect. Ineligible identities stay
 listed with their reason so an instance or transport mismatch has an explanation.
 Identity and comparison menus scroll within their available popup height because
 a low trigger and a growing list cannot assume space below the form.
+
+### Why narrow rows take values and stable actions and not inline handlers
+
+The body renders about five times per panel open or close (visibility, store
+notifications, the status refresh), and with inline handlers, a fresh
+`FileEntry` and fresh action nodes per row, every one of 60 rows rendered each
+time: about 300 `MultiFileDiffEntry` renders per toggle with no DOM change.
+Measured on the production build with 60 changed files beside a 120-turn chat
+(2026-11-28, three alternating runs a side), the rows' memo took JavaScript per
+open from 62 to 72 ms down to 50 to 56 ms and the click's task from about 31 to
+26 ms.
+
+### Why the settle restyle stays and not content-visibility on rows
+
+After an open or close animation, the zone card's `inert` and pointer flip
+restyles the whole retained panel: with 60 changed files about 4,800 elements,
+over half of them the shadow trees of the rows' icon `<use>` elements, about
+10 ms on the diagnostic build in a frame of its own. `content-visibility: auto`
+on the rows did not lower the restyled count (measured 2026-11-28), and
+dropping `inert` would lose the accessibility hiding the layout module relies
+on, so the flip stays.
 
 ### Why find keys per group entry and not per path in working changes
 

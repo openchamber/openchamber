@@ -317,7 +317,7 @@ const UpstreamStatusPill: React.FC<UpstreamStatusPillProps> = ({
   );
 };
 
-export const GitHeader: React.FC<GitHeaderProps> = ({
+const GitHeaderBody: React.FC<GitHeaderProps> = ({
   directory,
   status,
   localBranches,
@@ -683,3 +683,5 @@ export const GitHeader: React.FC<GitHeaderProps> = ({
     </header>
   );
 };
+
+export const GitHeader = React.memo(GitHeaderBody);
