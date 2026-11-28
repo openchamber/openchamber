@@ -28,8 +28,11 @@ same token.
 2. For `provider.quota`, `provider.free-limit` (OpenCode's own free tier, a
    separate type since OpenCode 2.1.2), `provider.budget-limit` and
    `provider.model-budget-limit` (an OpenCode Console spend limit of the
-   workspace or of one model, separate types since 2.2) and
-   `provider.rate-limit` the plugin
+   workspace or of one model, separate types since 2.2),
+   `provider.go-limit`, `provider.chatgpt-limit` and
+   `provider.chatgpt-workspace-limit` (OpenCode Go and ChatGPT plan limits,
+   separate types since 2.2.2; before that they arrived as quota or rate
+   limits) and `provider.rate-limit` the plugin
    posts the error with OpenCode's `retryAfterMs`,
    OpenCode's proposed decision, the provider's stored accounts and the active
    one to `POST /api/openchamber/limit-failover`.
@@ -52,6 +55,9 @@ accounts first, then moved to the fallback.
 
 ## Invariants
 
+- The plugin's error filter is generated from `LIMIT_ERROR_TYPES` in
+  `policy.ts`, the list `classifyLimitFailure` checks. When OpenCode gives a
+  limit its own error type, it goes there, or failover silently stops for it.
 - Nothing changes unless the user opted in: a provider not in
   `accountSwitchProviders` keeps its account, and an empty `fallbackModel`
   never moves a session.
@@ -60,7 +66,8 @@ accounts first, then moved to the fallback.
   the body. Short throttles stay
   OpenCode's backoff.
 - An account that hit its limit is skipped until the error's `retryAfterMs`
-  runs out, else until the reset the body names, else for the wait OpenCode
+  runs out, else until the reset the body names (at its root, under `error`,
+  or under `response.error` for a streamed `response.failed` frame), else for the wait OpenCode
   proposed, else for
   `DEFAULT_EXHAUSTION_MS`. The marks live in memory, so a server restart
   forgets them and the next failure marks the account again.
