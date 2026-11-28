@@ -675,6 +675,7 @@ export const TRACKER_PROVIDER_METHODS = [
   'items.liveSummaries',
   'states.list',
   'containers.list',
+  'filters.list',
   'comments.create',
 ] as const;
 export type TrackerProviderMethod = (typeof TRACKER_PROVIDER_METHODS)[number];
@@ -689,6 +690,7 @@ export const TRACKER_PROVIDER_IDLE_MS = 10 * 60_000;
 export const TRACKER_PROVIDER_LIST_MAX = 100;
 export const TRACKER_PROVIDER_LIVE_SUMMARIES_MAX = 50;
 export const TRACKER_PROVIDER_CONTAINERS_MAX = 500;
+export const TRACKER_PROVIDER_SAVED_FILTERS_MAX = 100;
 export const TRACKER_OUTBOUND_PATH = '/tracker/outbound';
 export const TRACKER_OUTBOUND_TIMEOUT_MS = 20_000;
 
@@ -706,6 +708,7 @@ export type TrackerProviderWorkflowState = { id: string; name: string; category:
 export type TrackerProviderLiveSummary = { identifier: string; title: string; state: { name: string; category: TrackerProviderStateCategory } };
 
 export type TrackerProviderAccount = { id: string; login: string | null };
+export type TrackerProviderSavedFilter = { id: string; name: string };
 
 export type TrackerProviderSession = {
   instance: string;
@@ -723,12 +726,14 @@ export type TrackerProviderInputs = {
     people: 'any' | 'me' | 'created';
     priority: 'all' | TrackerProviderPriority;
     containerId: string | null;
+    savedFilter?: string | null;
   };
   'items.get': { id: string };
   'items.updateState': { id: string; stateId: string };
   'items.liveSummaries': { identifiers: string[] };
   'states.list': { containerId: string };
   'containers.list': Record<string, never>;
+  'filters.list': Record<string, never>;
   'comments.create': { identifier: string; body: string };
 };
 
@@ -748,6 +753,7 @@ export type TrackerProviderItemData = { item: TrackerProviderItem | null };
 export type TrackerProviderStatesData = { states: TrackerProviderWorkflowState[] };
 export type TrackerProviderLiveSummariesData = { items: TrackerProviderLiveSummary[] };
 export type TrackerProviderContainersData = { containers: TrackerProviderContainer[] };
+export type TrackerProviderSavedFiltersData = { filters: TrackerProviderSavedFilter[] };
 export type TrackerProviderCommentData = { comment: { id: string } | null };
 
 export type TrackerProviderDataByMethod = {
@@ -759,6 +765,7 @@ export type TrackerProviderDataByMethod = {
   'items.liveSummaries': TrackerProviderLiveSummariesData;
   'states.list': TrackerProviderStatesData;
   'containers.list': TrackerProviderContainersData;
+  'filters.list': TrackerProviderSavedFiltersData;
   'comments.create': TrackerProviderCommentData;
 };
 

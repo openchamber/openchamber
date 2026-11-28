@@ -791,6 +791,8 @@ export type {
   TrackerProviderProgress,
   TrackerProviderRequest,
   TrackerProviderResult,
+  TrackerProviderSavedFilter,
+  TrackerProviderSavedFiltersData,
   TrackerProviderSession,
   TrackerProviderStateCategory,
   TrackerProviderStatesData,
