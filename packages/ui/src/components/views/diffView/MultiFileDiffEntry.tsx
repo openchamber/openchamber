@@ -78,7 +78,6 @@ interface MultiFileDiffEntryProps {
     extraFileActions?: React.ReactNode;
     hideExpandChevron?: boolean;
     isReviewed?: boolean;
-    reviewButtonAtEnd?: boolean;
     onToggleReviewed?: (path: string, diffData: DiffData | null) => void;
 }
 
@@ -119,7 +118,6 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     extraFileActions,
     hideExpandChevron = false,
     isReviewed = false,
-    reviewButtonAtEnd = false,
     onToggleReviewed,
 }) => {
     const { t } = useI18n();
@@ -438,7 +436,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
         ? { anchors: hunkAnchors, render: renderHunkActions } : undefined, [hunkAnchors, renderHunkActions]);
 
     const actionsPinned = wholeFileComment.isOpen || isOpeningInEditor;
-    const reviewAtEnd = reviewButtonAtEnd && Boolean(onToggleReviewed);
+    const reviewAtEnd = Boolean(onToggleReviewed);
     const reviewShortcut = useUIStore((state) => onToggleReviewed
         ? getEffectiveShortcutCombo('diff_review_next_file', state.shortcutOverrides)
         : undefined);
@@ -492,7 +490,6 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                     setDiffFileLayout(file.path, nextLayout);
                 }}
             />
-            {!reviewAtEnd && reviewButton}
             {extraFileActions}
         </>
     );
@@ -574,14 +571,6 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                         </span>
                     </div>
                     <div className="flex shrink-0 items-center justify-self-end gap-2">
-                        {!reviewAtEnd && isReviewed && onToggleReviewed ? (
-                            <FileReviewedButton
-                                reviewed
-                                onToggle={() => onToggleReviewed(file.path, diffData)}
-                                compact
-                                className="size-5"
-                            />
-                        ) : null}
                         <ReviewFileMark path={file.path} />
                         {formatDiffTotals(file.insertions, file.deletions)}
                         {hasTouchOnlyPointer ? <span className="hidden items-center gap-2 [@media(hover:none)]:flex">{fileActions}</span> : null}

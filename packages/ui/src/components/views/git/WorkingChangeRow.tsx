@@ -138,7 +138,6 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           hunkActionsEnabled
           contentRevision={contentRevision}
           isReviewed={isReviewed}
-          reviewButtonAtEnd
           onToggleReviewed={onToggleReviewed}
           registerViewerRef={registerViewerRef}
           onFindWordRequest={onFindWordRequest}
