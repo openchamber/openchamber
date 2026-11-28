@@ -39,6 +39,10 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Switching primary agents keeps each agent's own model and level by default. Keeping the model and level on screen instead is an opt-in setting (`keepModelOnAgentSwitch`); an agent that pins a model still brings it, and subagents keep their own ([#6058](https://github.com/openchamber/openchamber/issues/6058)).
 - A model that can't read images always gets images as saved files and their paths, with no setting. `savePastedImagesAsFiles` only adds the saved copy for models that read images (Discord report on browser annotation screenshots, 2026-11).
 
+## Chat
+
+- Chat width has two values, Default and Wider. A full-width transcript was retired (2026-11) and stored Full settings read as Wider; a request to bring it back is declined.
+
 ## Sessions and sidebar
 
 - No cross-session message bus (#3757). Agents already send to and read other sessions through the `openchamber` tool.

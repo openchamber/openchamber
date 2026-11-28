@@ -19,7 +19,7 @@ import type { LegacyZoneSizes, UIStore } from './types';
 const uiStorePersistOptions = {
   name: 'ui-store',
   storage: createDeferredSafeJSONStorage(),
-  version: 31,
+  version: 32,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
@@ -48,8 +48,12 @@ const uiStorePersistOptions = {
     }
 
     if (version < 30) {
-      state.chatWidth = state.wideChatLayoutEnabled === true ? 'full' : 'default';
+      state.chatWidth = state.wideChatLayoutEnabled === true ? 'wider' : 'default';
       delete state.wideChatLayoutEnabled;
+    }
+
+    if (version < 32 && state.chatWidth === 'full') {
+      state.chatWidth = 'wider';
     }
 
     if (version < 21 && state.workStatusHiddenSectionsExplicit !== true) {

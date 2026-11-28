@@ -343,13 +343,14 @@ describe('settings registry', () => {
       .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
   });
 
-  test('reads the old Wide chat layout switch as the Full chat width until a width is picked', () => {
+  test('reads the old Wide chat layout switch and the retired Full width as Wider', () => {
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true }))
-      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'full' });
+      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: false }))
       .toEqual({ wideChatLayoutEnabled: false, chatWidth: 'default' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true, chatWidth: 'wider' }))
       .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
+    expect(parseSettingsDocument({ chatWidth: 'full' })).toEqual({ chatWidth: 'wider' });
     expect(parseSettingsDocument({ chatWidth: 'wide' })).toEqual({});
   });
 

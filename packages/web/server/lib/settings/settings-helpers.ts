@@ -246,7 +246,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     activityRenderMode?: 'collapsed' | 'grouped' | 'summary';
     mermaidRenderingMode?: 'svg' | 'ascii';
     userMessageRenderingMode?: 'markdown' | 'plain';
-    chatWidth?: 'default' | 'wider' | 'full';
+    chatWidth?: 'default' | 'wider';
     shortcutOverrides?: Record<string, string>;
     favoriteModels?: NonNullable<ReturnType<Normalization['sanitizeModelRefs']>>;
     recentModels?: NonNullable<ReturnType<Normalization['sanitizeModelRefs']>>;
@@ -1051,8 +1051,10 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.promptNavigatorEnabled)) {
       result.promptNavigatorEnabled = candidate.promptNavigatorEnabled;
     }
-    if (candidate.chatWidth === 'default' || candidate.chatWidth === 'wider' || candidate.chatWidth === 'full') {
+    if (candidate.chatWidth === 'default' || candidate.chatWidth === 'wider') {
       result.chatWidth = candidate.chatWidth;
+    } else if (candidate.chatWidth === 'full') {
+      result.chatWidth = 'wider';
     }
     if (isBoolean(candidate.wideChatLayoutEnabled)) {
       result.wideChatLayoutEnabled = candidate.wideChatLayoutEnabled;

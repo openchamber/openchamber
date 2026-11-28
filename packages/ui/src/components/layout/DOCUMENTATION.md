@@ -204,9 +204,7 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   pin released. When the text column is at its maximum width at the start and
   the chat stays at least that wide, the text cannot re-wrap, so nothing is
   pinned and the centered column glides with the chat. A width drag clears the
-  pin until the layout settles. The "full" chat width, where the transcript
-  fills the chat but the composer keeps a cap, is not pinned: one wrapper
-  holds both, and pinning it moved the capped composer in a jump.
+  pin until the layout settles.
 - Rail items are memoized and each `SortableContext` gets an id array that
   keeps its identity until the surfaces change. dnd-kit hands a new context to
   every sortable item when its `items` array is new, which re-rendered every

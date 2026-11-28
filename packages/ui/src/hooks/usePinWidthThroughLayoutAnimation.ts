@@ -42,7 +42,6 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
     let dragging = false;
     let startWidth = 0;
     let columnCap: number | null = null;
-    let columnsDiffer = false;
     let pinnedWidth: number | null = null;
     let anchor: 'left' | 'right' = 'left';
     let siblingWatch: MutationObserver | null = null;
@@ -59,7 +58,7 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
       const growth = pendingGrowth(area);
       const end = area.width - growth.total;
       if (pinnedWidth === null) {
-        if (Math.abs(growth.total) < 1 || columnsDiffer) return;
+        if (Math.abs(growth.total) < 1) return;
         if (columnCap !== null && end >= columnCap - 0.5) return;
       }
       const nextAnchor = growth.beforeArea !== 0 && growth.afterArea === 0 ? 'right' : 'left';
@@ -82,10 +81,8 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
     const stopStart = onLayoutAnimationStart(() => {
       animating = true;
       startWidth = node.parentElement?.getBoundingClientRect().width ?? node.getBoundingClientRect().width;
-      const capOf = (width: number | null) => (width !== null && width < startWidth - 1 ? width : null);
-      columnCap = capOf(renderedWidthOf(node, '.chat-message-column'));
-      const inputWidth = renderedWidthOf(node, '.chat-input-column');
-      columnsDiffer = inputWidth !== null && (capOf(inputWidth) !== null) !== (columnCap !== null);
+      const columnWidth = renderedWidthOf(node, '.chat-message-column') ?? renderedWidthOf(node, '.chat-input-column');
+      columnCap = columnWidth !== null && columnWidth < startWidth - 1 ? columnWidth : null;
       siblingWatch?.disconnect();
       siblingWatch = typeof MutationObserver === 'undefined' ? null : new MutationObserver(repin);
       for (const sibling of document.querySelectorAll<HTMLElement>(ANIMATED_WIDTH_SIBLINGS)) {
