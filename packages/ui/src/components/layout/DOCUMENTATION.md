@@ -187,6 +187,17 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 - The Git rail badge uses the same root and nested repository selection as
   GitView. A remembered nested repository refreshes independently because the
   chat keeps only its root warm. Git activity does not leak to other surfaces.
+- During a width animation of the sidebar or a context zone, the chat column
+  keeps one width: the narrower of its start and end widths
+  (`usePinWidthThroughLayoutAnimation` on the chat's wrapper in `MainLayout`).
+  Opening a panel re-wraps the transcript once, on the click; closing re-wraps
+  it once, when the animation settles. The end width is the chat area's live
+  width minus the growth of every animating sibling (its declared width against
+  its rendered width), recomputed whenever a sibling's declared width changes
+  during the animation: a second toggle, an expanded size or the work-status
+  reservation can arrive in a later commit. The pin never exceeds the live
+  area, so the chat is never clipped. A width drag clears the pin until the
+  layout settles.
 - Rail items are memoized and each `SortableContext` gets an id array that
   keeps its identity until the surfaces change. dnd-kit hands a new context to
   every sortable item when its `items` array is new, which re-rendered every
