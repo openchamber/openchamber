@@ -41,14 +41,6 @@ function grid(root: ParentNode): HTMLElement {
 function gridHtml(node: HTMLElement): string {
     const host = document.createElement('div');
     host.append(node.cloneNode(true));
-    for (const button of host.querySelectorAll('button')) {
-        if (button.getAttribute('data-slot') === 'tooltip-trigger') {
-            button.removeAttribute('data-slot');
-            button.removeAttribute('data-base-ui-tooltip-trigger');
-            button.removeAttribute('id');
-        }
-        button.removeAttribute('data-row-tooltip');
-    }
     return parityHtml(host);
 }
 
