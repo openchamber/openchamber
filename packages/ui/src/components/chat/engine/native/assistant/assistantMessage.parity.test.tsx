@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
@@ -24,6 +24,8 @@ import { ActivityRowSkipContext } from '../../../lib/turns/activityRows';
 import type { TurnGroupingContext } from '../../../lib/turns/types';
 import { loadMarkdownRendererModule } from '../../../markdownRendererLoader';
 import { MessageSliceContext } from '../../../message/messageSliceContext';
+import { findTermRanges } from '../../../search/chatSearchHighlight';
+import { requestReasoningReveal } from '../../../search/reasoningReveal';
 import { canonicalChildren } from '../canonicalHtml';
 import { IslandHost } from '../IslandHost';
 import { IslandHub } from '../islandHub';
@@ -108,10 +110,10 @@ beforeEach(() => {
     const globals = {
         window: browser, document: browser.document, navigator: browser.navigator,
         localStorage: browser.localStorage, customElements: browser.customElements,
-        Node: browser.Node, Text: browser.Text, NodeList: browser.NodeList, Element: browser.Element,
+        Node: browser.Node, NodeFilter: browser.NodeFilter, Text: browser.Text, NodeList: browser.NodeList, Element: browser.Element,
         HTMLElement: browser.HTMLElement, SVGElement: browser.SVGElement, HTMLButtonElement: browser.HTMLButtonElement,
         HTMLAnchorElement: browser.HTMLAnchorElement, Event: browser.Event, CustomEvent: browser.CustomEvent,
-        MouseEvent: browser.MouseEvent, KeyboardEvent: browser.KeyboardEvent, Range: browser.Range,
+        MouseEvent: browser.MouseEvent, KeyboardEvent: browser.KeyboardEvent, WheelEvent: browser.WheelEvent, Range: browser.Range,
         DOMParser: browser.DOMParser, XMLSerializer: browser.XMLSerializer,
         MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
         IntersectionObserver: browser.IntersectionObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
@@ -129,7 +131,7 @@ beforeEach(() => {
     oldUi = useUIStore.getState();
     registeredRuntime = getRegisteredRuntimeAPIs();
     sessions = useGlobalSessionsStore.getState().entityById;
-    useUIStore.setState({ showReasoningTraces: true, collapsibleThinkingBlocks: true, showSplitAssistantMessageActions: false });
+    useUIStore.setState({ showReasoningTraces: true, collapsibleThinkingBlocks: true, expandReasoningWhileStreaming: false, showSplitAssistantMessageActions: false });
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -140,6 +142,7 @@ afterEach(async () => {
         root.unmount();
     });
     view = undefined;
+    requestReasoningReveal(null);
     useMessageSelectionStore.getState().end();
     useGlobalSessionsStore.setState({ entityById: sessions });
     useUIStore.setState(oldUi);
@@ -213,7 +216,7 @@ function markup(node: Element): string {
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;
-            let normalized = value.replace(/(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_|oc-error-detail-\d+)/g, 'react-id');
+            let normalized = value.replace(/(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_|oc-error-detail-\d+|oc-reasoning-\d+)/g, 'react-id');
             if (name === 'style') normalized = normalized.replace(/\s*:\s*/g, ':').replace(/\s*;\s*/g, ';').replace(/;$/, '');
             if (value !== normalized) element.setAttribute(name, normalized);
         }
@@ -257,8 +260,129 @@ test('each slice keeps its answer range, selection key and footer placement', as
 test('tool rows keep their order with text', async () => {
     await compare(assistant([tool('read'), text('A comment on the work.', 'lead'), tool('bash'), response]));
 });
-test('reasoning renders its measured disclosure', async () => {
-    await compare(assistant([reasoning, response]));
+const reasoningBlock = '[data-reasoning-block-id="reasoning"]';
+function reasoningHeader(message: Element) {
+    const header = message.querySelector(`${reasoningBlock} > [role="button"]`);
+    if (!(header instanceof HTMLElement)) throw new Error('Reasoning header did not render');
+    return header;
+}
+
+function reasoningIslands(hub: IslandHub, native: Element) {
+    const block = native.querySelector(reasoningBlock);
+    return hub.getSnapshot().filter(({ node }) => block && (block.contains(node) || node.contains(block))).length;
+}
+
+function liveReasoning() {
+    return {
+        ...assistant([{ ...reasoning, time: { start: created } }], { time: { created }, finish: undefined }),
+        isInActiveTurn: true,
+        activeStreamingPhase: 'streaming' as const,
+    };
+}
+
+async function finishReasoningClose(close: () => void | Promise<void>) {
+    jest.useFakeTimers();
+    try {
+        await act(async () => { await close(); });
+        await act(async () => { jest.advanceTimersByTime(200); });
+    } finally {
+        jest.useRealTimers();
+    }
+}
+
+test('collapsed reasoning shows its cleaned summary without an island', async () => {
+    const value = assistant([{ ...reasoning, text: '> **Checking** some `details`.\n> \n> Next line.' }, response]);
+    const { react, native, hub } = await draw(value);
+    expect(markup(native)).toBe(markup(react));
+    const header = reasoningHeader(native);
+    expect(header.querySelector('[title]')?.getAttribute('title')).toBe('Checking some details. Next line.');
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(reasoningIslands(hub, native)).toBe(0);
+});
+
+test('reasoning opens by keyboard and closes from the body line', async () => {
+    const { react, native, hub } = await draw(assistant([reasoning, response]));
+    const headers = [reasoningHeader(react), reasoningHeader(native)];
+    await act(async () => {
+        for (const header of headers) {
+            const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+            header.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+            expect(header.getAttribute('aria-controls')).toBeTruthy();
+        }
+    });
+    expect(markup(native)).toBe(markup(react));
+    expect(reasoningIslands(hub, native)).toBe(1);
+    const body = document.getElementById(headers[1].getAttribute('aria-controls') ?? '');
+    expect(body?.textContent).toContain(reasoning.text);
+    const line = body?.querySelector('[aria-hidden="true"].absolute.cursor-pointer');
+    if (!(line instanceof HTMLElement)) throw new Error('Reasoning body line did not render');
+    await finishReasoningClose(() => { line.click(); });
+    expect(headers[1].getAttribute('aria-expanded')).toBe('false');
+    expect(reasoningIslands(hub, native)).toBe(0);
+});
+
+test('streaming reasoning auto-opens and settles back to its native summary', async () => {
+    useUIStore.setState({ expandReasoningWhileStreaming: true });
+    const { react, native, hub } = await draw(liveReasoning());
+    expect(markup(native)).toBe(markup(react));
+    expect(reasoningHeader(native).getAttribute('aria-expanded')).toBe('true');
+    expect(reasoningHeader(native).querySelector('[data-busy-dots]')).not.toBeNull();
+    expect(reasoningIslands(hub, native)).toBe(1);
+    await finishReasoningClose(async () => { await draw(assistant([reasoning]), 'default', hub); });
+    expect(reasoningHeader(native).getAttribute('aria-expanded')).toBe('false');
+    expect(markup(native)).toBe(markup(react));
+    expect(reasoningIslands(hub, native)).toBe(0);
+});
+
+test('streaming reasoning with auto-expand disabled mounts no hidden body', async () => {
+    const { react, native, hub } = await draw(liveReasoning());
+    expect(markup(reasoningHeader(native))).toBe(markup(reasoningHeader(react)));
+    expect(reasoningHeader(native).getAttribute('aria-expanded')).toBe('false');
+    expect(reasoningIslands(hub, native)).toBe(0);
+});
+
+test('reopening live reasoning keeps the reader above the end', async () => {
+    const { native, hub } = await draw(liveReasoning());
+    const header = reasoningHeader(native);
+    await act(async () => { header.click(); });
+    const selector = `${reasoningBlock} [data-scrollable="true"]`;
+    const scroller = native.querySelector<HTMLElement>(selector);
+    if (!scroller) throw new Error('Reasoning scroller did not render');
+    Object.defineProperties(scroller, {
+        clientHeight: { configurable: true, value: 320 },
+        scrollHeight: { configurable: true, value: 800 },
+    });
+    await act(async () => {
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+        scroller.scrollTop = 120;
+        scroller.dispatchEvent(new Event('scroll'));
+    });
+    await finishReasoningClose(() => { header.click(); });
+    await act(async () => { header.click(); });
+    expect(native.querySelector<HTMLElement>(selector)?.scrollTop).toBe(120);
+    expect(reasoningIslands(hub, native)).toBe(1);
+});
+
+test('search reveals only its target and a new request reopens it', async () => {
+    const { react, native, hub } = await draw(assistant([reasoning, response]));
+    await act(async () => { requestReasoningReveal('another-message'); });
+    expect(reasoningHeader(native).getAttribute('aria-expanded')).toBe('false');
+    await act(async () => { requestReasoningReveal(messageId); });
+    expect(markup(native)).toBe(markup(react));
+    const header = reasoningHeader(native);
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById(header.getAttribute('aria-controls') ?? '')?.textContent).toContain(reasoning.text);
+    const block = header.parentElement;
+    if (!block) throw new Error('Reasoning block did not render');
+    expect(findTermRanges(block, ['details']).map((range) => range.toString())).toEqual(['details']);
+    await act(async () => { header.click(); });
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => { requestReasoningReveal(messageId); });
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => { requestReasoningReveal(null); });
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(reasoningIslands(hub, native)).toBe(1);
 });
 test('plain reasoning uses native text', async () => {
     useUIStore.setState({ collapsibleThinkingBlocks: false });
