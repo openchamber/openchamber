@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ToolPopupContent } from '../message/types';
+import type { ShowToolPopup, ToolPopupContent } from '../message/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
 import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
@@ -199,7 +199,7 @@ type MarkdownMediaContextValue = {
   mode: MediaOwner['mode'];
   settled: boolean;
   documentAssets?: MarkdownDocumentAssets;
-  onShowPopup?: (content: ToolPopupContent) => void;
+  onShowPopup?: ShowToolPopup;
 };
 export const MediaContext = React.createContext<MarkdownMediaContextValue | null>(null);
 export const MarkdownMediaLinkContext = React.createContext(false);

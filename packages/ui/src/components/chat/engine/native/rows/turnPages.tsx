@@ -6,6 +6,7 @@ import type { StreamPhase } from '../../../message/types';
 import { el, islandHost, patchChildren } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
+import { createMessagePopup } from '../messagePopup';
 
 export type TurnPagesInput = {
     pages: readonly ShownPart[];
@@ -22,9 +23,11 @@ type PageView = {
 
 export class TurnPagesView {
     readonly element = el('div', 'chat-message-column');
+    private readonly popup = createMessagePopup(this.element);
     private readonly views = new Map<string, PageView>();
 
     update({ pages, shownPartStreamPhase }: TurnPagesInput, context: NativeContext): void {
+        this.popup.update(context);
         const visited = new Set<string>();
         const ordered = pages.map((part) => {
             visited.add(part.id);
@@ -35,7 +38,7 @@ export class TurnPagesView {
             if (previous?.wrapped === wrapped && previous.part === part && previous.phase === phase) return previous.host;
             const card = (
                 <ShownPartStreamPhaseContext.Provider value={() => phase}>
-                    <ShownPartCard part={part} />
+                    <ShownPartCard part={part} onShowPopup={part.type === 'tool' ? this.popup.show : undefined} />
                 </ShownPartStreamPhaseContext.Provider>
             );
             if (previous?.wrapped === wrapped) {
@@ -62,6 +65,7 @@ export class TurnPagesView {
     }
 
     dispose(): void {
+        this.popup.dispose();
         for (const view of this.views.values()) view.island.dispose();
         this.views.clear();
         this.element.replaceChildren();

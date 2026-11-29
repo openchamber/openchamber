@@ -182,6 +182,17 @@ The VS Code webview retains its existing font policy and skips the CDN prefetch.
 The dialog first mounts when opened, then stays mounted for its closing
 animation. Unopened dialogs add no rendering work to streamed messages.
 
+### Why preview overlays hold the row through the close animation
+
+Closing a transcript preview clears `setImagePreviewOpen` immediately, as in
+the React message. The list overlay stays mounted through the existing exit
+motion so the same preview can finish closing and return focus to its opener
+when focus was inside. The hold anchors to the message element, which survives
+updates to individual attachment tiles and tool bodies. Disposing the message
+closes its overlay immediately. A reopened preview of the same kind starts
+closed for its first render so it can play the existing entrance motion
+without keeping the previous dialog mounted between opens.
+
 ### Why footer facts use measurement and not width breakpoints
 
 The model name's actual truncation determines whether lower-priority facts fit.

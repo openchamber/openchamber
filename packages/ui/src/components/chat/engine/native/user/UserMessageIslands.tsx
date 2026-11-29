@@ -9,27 +9,23 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { buildGuestMessageItem, guestMessageActionsFor } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
 import { useI18n } from '@/lib/i18n';
-import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import type { Session } from '@/lib/opencode/model';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
-import { useUIStore } from '@/stores/useUIStore';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { useSessionSelector } from '@/sync/sync-context';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useChatColumnActions } from '../../../chatColumnSession';
 import { UserMessageBody } from '../../../message/body/UserMessageBody';
-import type { ToolPopupContent } from '../../../message/types';
 import type { UserMessageInput } from './userMessage';
 
-const ToolOutputDialog = lazyWithChunkRecovery(() => import('../../../message/ToolOutputDialog'));
 const NO_PARTS: UserMessageInput['message']['parts'] = [];
-export type PopupRef = React.RefObject<((content: ToolPopupContent) => void) | null>;
+const ignorePopup = () => {};
 
 export function UserMessageActions({
     message, text, createdAt, historyActionsLocked, pending, isMobile, alwaysShowActions,
-    hasTouchInput, selectMessages, popupRef,
+    hasTouchInput, selectMessages,
 }: {
     message: UserMessageInput['message'];
     text: string;
@@ -40,7 +36,6 @@ export function UserMessageActions({
     alwaysShowActions: boolean;
     hasTouchInput: boolean;
     selectMessages?: () => void;
-    popupRef: PopupRef;
 }) {
     const { t } = useI18n();
     const { id, sessionID: sessionId } = message.info;
@@ -79,19 +74,7 @@ export function UserMessageActions({
         },
     })) : [], [guestActions, message, sessionId, t]);
 
-    const [popup, setPopup] = React.useState<ToolPopupContent | null>(null);
-    const showPopup = React.useCallback((content: ToolPopupContent) => {
-        setPopup(content);
-        useUIStore.getState().setImagePreviewOpen(true);
-    }, []);
-    React.useImperativeHandle(popupRef, () => showPopup, [showPopup]);
-    const setPopupOpen = React.useCallback((open: boolean) => {
-        setPopup((previous) => previous && { ...previous, open });
-        useUIStore.getState().setImagePreviewOpen(open);
-    }, []);
-
     return (
-        <>
             <UserMessageBody
                 parts={NO_PARTS}
                 isPending={pending}
@@ -104,7 +87,7 @@ export function UserMessageActions({
                 copiedMessage={copied}
                 onSaveAsSnippet={() => useSnippetsStore.getState().openQuickCreate({ content: text })}
                 onSelectMessages={selectMessages}
-                onShowPopup={showPopup}
+                onShowPopup={ignorePopup}
                 onRevert={historyActionsLocked ? undefined : () => {
                     if (sessionId && id) useSessionUIStore.getState().revertToMessage(sessionId, id);
                 }}
@@ -117,12 +100,6 @@ export function UserMessageActions({
                 userMessagePart="actions"
                 extraActions={extraActions}
             />
-            {popup && (
-                <React.Suspense fallback={null}>
-                    <ToolOutputDialog popup={popup} onOpenChange={setPopupOpen} isMobile={isMobile} />
-                </React.Suspense>
-            )}
-        </>
     );
 }
 

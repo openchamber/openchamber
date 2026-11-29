@@ -22,7 +22,8 @@ import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from '../../../messageSelection/useMess
 import { el, islandHost, setAttributes, syncAttribute, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
-import { UserMessageActions, type PopupRef } from './UserMessageIslands';
+import { createMessagePopup } from '../messagePopup';
+import { UserMessageActions } from './UserMessageIslands';
 import { createUserMessageBody } from './userMessageBody';
 
 export type UserMessageInput = {
@@ -94,8 +95,8 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     bubble.style.borderRadius = 'var(--radius-xl)';
     bubble.style.borderBottomRightRadius = 'var(--radius-sm)';
     const status = el('span', 'sr-only', { role: 'status' });
-    const popupRef: PopupRef = { current: null };
-    const body = createUserMessageBody((popup) => popupRef.current?.(popup));
+    const popup = createMessagePopup(element);
+    const body = createUserMessageBody(popup.show);
     bubble.append(body.element);
     width.append(bubble);
     shell.append(width);
@@ -244,6 +245,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         const wasHidden = hidden;
         hidden = visible.length === 0 || (!projected && isHiddenUserMessage(message));
         if (hidden) {
+            popup.dispose();
             syncAttribute(element, 'hidden', '');
             syncAttribute(element, 'id', undefined);
             syncAttribute(element, 'data-message-id', undefined);
@@ -259,6 +261,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             setWaiting(false);
             return;
         }
+        popup.update(next);
         syncAttribute(element, 'hidden', undefined);
         if (!column.parentElement) element.append(column);
         animateShell(Boolean(input.animateUserOnMount));
@@ -295,7 +298,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
                 historyActionsLocked={historyLocked} pending={pending} isMobile={isMobile}
                 alwaysShowActions={isMobile || isTablet} hasTouchInput={hasTouchInput}
                 selectMessages={key ? () => useMessageSelectionStore.getState().begin(sessionID, key) : undefined}
-                popupRef={popupRef} />;
+                />;
             if (actions) actions.update(actionElement);
             else {
                 shell.append(actionsHost);
@@ -310,6 +313,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         get hidden() { return hidden; },
         update,
         dispose() {
+            popup.dispose();
             cancelGrace?.();
             removeOutline?.();
             cancelAnimationFrame?.();

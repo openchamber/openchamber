@@ -7,7 +7,6 @@ import { assistantErrorNotice } from '@/lib/messages/assistantError';
 import { assistantTextSegments, flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { findCatalogModel, type Part } from '@/lib/opencode/model';
 import { useSelectionStore } from '@/sync/selection-store';
-import { useUIStore } from '@/stores/useUIStore';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
 import type { AssistantBodySlots } from '../../../message/body/AssistantMessageBody';
@@ -17,12 +16,13 @@ import { isHiddenUserMessage } from '../../../message/hiddenUserMessage';
 import { deriveMessageRole } from '../../../message/messageRole';
 import { filterVisibleParts, isEmptyTextPart } from '../../../message/partUtils';
 import { areRelevantTurnGroupingContextsEqual } from '../../../message/renderCompare';
-import type { StreamPhase, ToolPopupContent } from '../../../message/types';
+import type { StreamPhase } from '../../../message/types';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
 import { el, islandHost, syncAttribute, syncClass } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
-import { AssistantControls, AssistantPopup, AssistantSelectionMenu } from './assistantIslands';
+import { createMessagePopup } from '../messagePopup';
+import { AssistantControls, AssistantSelectionMenu } from './assistantIslands';
 import { createAssistantParts, type AssistantRowValues } from './assistantParts';
 import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
@@ -74,26 +74,8 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     let controlProps: ControlProps | undefined;
     const controlsHost = el('div');
     let selectionMenu: IslandHandle | undefined;
-    let popup: IslandHandle | undefined;
-    let popupContent: ToolPopupContent | undefined;
-    const popupHost = el('div');
-    let popupMobile: boolean | undefined;
-    const onPopupOpenChange = (open: boolean) => {
-        if (popupContent) updatePopup({ ...popupContent, open });
-        useUIStore.getState().setImagePreviewOpen(open);
-    };
-    function updatePopup(content: ToolPopupContent) {
-        popupMobile = context.device.isMobile;
-        popupContent = content;
-        const view = <AssistantPopup content={content} isMobile={popupMobile} onOpenChange={onPopupOpenChange} />;
-        if (popup) popup.update(view);
-        else popup = context.islands.mount(popupHost, view);
-        context.islands.requestCommit?.();
-    }
-    const showPopup = (content: ToolPopupContent) => {
-        updatePopup(content);
-        useUIStore.getState().setImagePreviewOpen(true);
-    };
+    const popup = createMessagePopup(element);
+    const showPopup = popup.show;
     const parts = createAssistantParts(content, partsEnd, showPopup);
     const actions = el('div', INLINE_MESSAGE_ACTIONS_CLASS_NAME, { 'data-message-actions': 'true' });
     const actionGroup = el('div', 'flex items-center gap-1.5', { 'data-message-action-group': 'true' });
@@ -140,6 +122,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const info = message.info;
         const { id, sessionID: sessionId } = info;
         if (messageId !== id) {
+            popup.dispose();
             errorView?.dispose();
             errorView = undefined;
             messageId = id;
@@ -148,6 +131,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             else selectionMenu = context.islands.mount(el('div'), menu);
             displayAgent = displayProvider = displayModel = undefined;
         }
+        popup.update(nextContext);
         const requestedReasoning = context.settings?.showReasoningTraces ?? true;
         if (rawParts !== message.parts || showReasoning !== requestedReasoning) {
             rawParts = message.parts;
@@ -199,7 +183,6 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         }, context);
 
         const { isMobile, isTablet, hasTouchInput } = context.device;
-        if (popup && popupContent && popupMobile !== isMobile) updatePopup(popupContent);
         const touchActions = isMobile || isTablet || hasTouchInput;
         if (showFooter) {
             if (!footer || footer.touchActions !== touchActions) {
@@ -282,8 +265,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             footer?.dispose();
             controls?.dispose();
             selectionMenu?.dispose();
-            popup?.dispose();
-            if (popupContent?.open) useUIStore.getState().setImagePreviewOpen(false);
+            popup.dispose();
             errorView?.dispose();
             filesView?.handle.dispose();
         },
