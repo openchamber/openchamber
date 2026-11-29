@@ -54,24 +54,17 @@ Proof required before landing:
 
 ### Next concrete step
 
-Engine infrastructure, in this order (coordinator):
+Engine infrastructure is committed (`feat(chat): add row holds, overlays and
+a list tooltip to the transcript engine`): counted row holds
+(`TranscriptList.hold`), overlays on `IslandHub` with their row hold (moved
+when the row holder changes), `DelegatedTooltip` on the scroll node for
+`data-row-tooltip`, and the parity harness in `native/testing/` (`dom.ts`,
+`parity.ts`, `ParityProviders.tsx`).
 
-1. Row holds: `TranscriptList.holdRows(keys)` (one global set used by the
-   selection hold) becomes counted holders, `hold(key) -> release()`; the
-   selection hold moves onto it.
-2. `OverlaySink` on `NativeContext` (`context.overlays.open(anchor, element)
-   -> { update, close }`), rendered by `IslandHost` at list level, holding the
-   anchor's row while open.
-3. `TranscriptTooltip` singleton reading `data-oc-tooltip` /
-   `data-oc-tooltip-side` through delegated listeners on the list root.
-4. `TranscriptSelectionMenu` singleton replacing the per-message
-   `AssistantSelectionMenu` island.
-5. `native/testing/parity.tsx`: one harness for parity tests (globals,
-   providers, `IslandHost` + overlays, `canonicalHtml` with hosts unwrapped,
-   store seeding).
+Still open on the coordinator's side:
 
-Then the porting units in *Porting units* run on the Linux VM, one worker
-each, each on top of the infrastructure commit.
+1. Check and pick the worker branches `engine/port-U<n>`.
+2. Phase 4.
 
 ## Porting units
 
@@ -105,7 +98,8 @@ repo root. No browser is needed. Paths are under
   (`engine/native/tools/toolDom.tsx`) and every `NativeHoverTooltip` /
   `HoverTooltip` inside native views (tool rows, patch files, changed-file
   chips, the changed-file overflow in `assistantFooter.tsx`, which becomes a
-  native button) with `data-oc-tooltip`. Proof: parity HTML plus the label
+  native button) with a `data-row-tooltip` attribute read by the list's
+  `DelegatedTooltip`. Proof: parity HTML plus the label
   and side attributes per button in `toolRows.parity.test.tsx` and
   `assistantMessage.parity.test.tsx`.
 - **U4 Dialogs to overlays.** The per-message `ToolOutputDialog` popup in
@@ -127,7 +121,7 @@ repo root. No browser is needed. Paths are under
   streaming-code test keeps passing.
 - **U7 Timeline notices native.** `message/TimelineNotice.tsx` and
   `SessionPromptNotice` native (buttons native, tooltips through
-  `data-oc-tooltip`, session reads through an environment), used by
+  `data-row-tooltip`, session reads through an environment), used by
   `engine/native/rows/timelineNotice.ts`, `turnItem.ts`, `turnFold.ts`,
   `rowView.ts`. Proof: a new `rows/timelineNotice.parity.test.tsx` covering
   every notice kind the component renders, first-row and in-turn.
@@ -147,10 +141,29 @@ repo root. No browser is needed. Paths are under
   has one test; cover every tool kind (static, expandable, apply_patch,
   shell, subagent, guest presentation, error, pending, live duration) and
   their collapsed/expanded and mobile forms. Fix any difference found.
+- **U12 One text selection menu per list.** Today each assistant message
+  mounts `AssistantSelectionMenu` (`engine/native/assistant/assistantIslands.tsx`,
+  mounted in `assistantMessage.tsx`). Change `message/TextSelectionMenu.tsx`
+  so one instance, mounted in `MessageList.tsx` next to `IslandHost`, keeps its
+  `selectionchange`, `mousedown`, `mouseup` and touch listeners on the
+  transcript scroll node for its whole life and resolves the owning answer per
+  event: the answer body is `[data-chat-quote-root][data-message-text-export-root]`,
+  its message id is the reading key, and the owner comes from the ordered
+  range (`range.startContainer`), as `message/selectionOwner.ts` expects, so a
+  backward drag across two slices of one answer stays with that answer.
+  Selections inside a shown page card (`message/parts/ShownToolCard.tsx`) stay
+  with that card's own menu. When the owning body is replaced while a quote
+  comment is open, the comment follows the new body through the existing
+  handoff (`hooks/useSelectionCommentHandoff.ts`). Then remove the
+  per-message island. Start after U5 is picked (it owns
+  `assistantMessage.tsx`). Proof: `message/TextSelectionMenu.render.test.tsx`
+  extended with two answers, a backward drag across slices, a page card, and
+  a body replaced during a comment; the coordinator runs verify
+  `chat.selection.menu` and `chat.selection.kept-text`.
 
 ## Working tree
 
-Clean after the phase-2 commit except this documentation.
+Clean after each commit; the branch is pushed to `origin/explore/transcript-engine`.
 
 ## Measurements
 

@@ -29,6 +29,7 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
     })));
     return React.useMemo<NativeContext>(() => ({
         islands: hub,
+        overlays: hub,
         i18n,
         device,
         directory,

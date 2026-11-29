@@ -10,14 +10,33 @@ export interface IslandSink {
     requestCommit?(): void;
 }
 
-export type Island = { readonly id: number; readonly node: HTMLElement; readonly element: React.ReactElement };
+export interface OverlayHandle {
+    update(element: React.ReactElement): void;
+    close(): void;
+}
 
-export class IslandHub implements IslandSink {
+export interface OverlaySink {
+    open(anchor: HTMLElement, element: React.ReactElement): OverlayHandle;
+}
+
+export type RowHolder = (anchor: HTMLElement) => () => void;
+
+export type Island = { readonly id: number; readonly node: HTMLElement; readonly element: React.ReactElement };
+export type Overlay = { readonly id: number; readonly anchor: HTMLElement; readonly element: React.ReactElement };
+
+type OpenOverlay = Overlay & { release: () => void };
+
+const noop = () => {};
+
+export class IslandHub implements IslandSink, OverlaySink {
     private readonly islands = new Map<number, Island>();
+    private readonly overlays = new Map<number, OpenOverlay>();
     private nextId = 1;
     private snapshot: readonly Island[] = [];
+    private overlaySnapshot: readonly Overlay[] = [];
     private dirty = false;
     private commitRequested = false;
+    private holdRow: RowHolder | null = null;
     private readonly listeners = new Set<() => void>();
 
     mount(node: HTMLElement, element: React.ReactElement): IslandHandle {
@@ -37,10 +56,44 @@ export class IslandHub implements IslandSink {
         };
     }
 
+    open(anchor: HTMLElement, element: React.ReactElement): OverlayHandle {
+        const id = this.nextId++;
+        this.overlays.set(id, { id, anchor, element, release: this.holdRow?.(anchor) ?? noop });
+        this.dirty = true;
+        this.requestCommit();
+        return {
+            update: (next) => {
+                const current = this.overlays.get(id);
+                if (!current || current.element === next) return;
+                this.overlays.set(id, { ...current, element: next });
+                this.dirty = true;
+                this.requestCommit();
+            },
+            close: () => {
+                const current = this.overlays.get(id);
+                if (!current) return;
+                this.overlays.delete(id);
+                current.release();
+                this.dirty = true;
+                this.requestCommit();
+            },
+        };
+    }
+
+    setRowHolder(holder: RowHolder | null): void {
+        if (this.holdRow === holder) return;
+        this.holdRow = holder;
+        for (const [id, overlay] of this.overlays) {
+            overlay.release();
+            this.overlays.set(id, { ...overlay, release: holder?.(overlay.anchor) ?? noop });
+        }
+    }
+
     commit(): void {
         if (!this.dirty) return;
         this.dirty = false;
         this.snapshot = [...this.islands.values()];
+        this.overlaySnapshot = [...this.overlays.values()].map(({ id, anchor, element }) => ({ id, anchor, element }));
         for (const listener of this.listeners) listener();
     }
 
@@ -59,4 +112,6 @@ export class IslandHub implements IslandSink {
     };
 
     readonly getSnapshot = (): readonly Island[] => this.snapshot;
+
+    readonly getOverlaySnapshot = (): readonly Overlay[] => this.overlaySnapshot;
 }
