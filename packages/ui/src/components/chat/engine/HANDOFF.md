@@ -52,19 +52,74 @@ Proof required before landing:
    into fixtures; rebase onto `bohdan/dev`; perf before/after; final review;
    land.
 
-### Next concrete step
+### State on 2026-11-30 and the next concrete step
 
-Engine infrastructure is committed (`feat(chat): add row holds, overlays and
-a list tooltip to the transcript engine`): counted row holds
-(`TranscriptList.hold`), overlays on `IslandHub` with their row hold (moved
-when the row holder changes), `DelegatedTooltip` on the scroll node for
-`data-row-tooltip`, and the parity harness in `native/testing/` (`dom.ts`,
-`parity.ts`, `ParityProviders.tsx`).
+Branch head on origin: `85414184be` (U12) plus the docs commits after it.
 
-Still open on the coordinator's side:
+- **Units picked:** U1-U12 are all on the branch (U2 and U3 included; nothing
+  left to pick from `engine/port-*`). Seams fixed while picking: shared
+  tooltip normalization (`dropTooltipWiring` in `native/testing/parity.ts`),
+  optional runtime APIs in the assistant environment, a menu trigger closing
+  its own menu (`native/overlayDismiss.ts`), browser titles kept on
+  changed-file pills, the session-notice presentation shared by React and
+  native (`message/sessionNoticePresentation.ts`).
+- **Verify units on Windows:** the lead runs V1-V13 (below) on the Windows
+  laptop with sol, in two chained queues (V1..V7 and V8..V13), branches
+  `engine/verify-V<n>`, each carrying the earlier units of its chain. Windows
+  never pushes: the lead fetches them by bundle into
+  `refs/remotes/win/engine/verify-*` and says so. Pick them with
+  `git cherry`; product bugs they find come back as reports to fix here.
+- **Scroll regression (open, top priority):** the CPU session
+  (`ses_ddb01a4c4ffe8WJihibYi49zbP`, worktree `perf-long-session-cpu`)
+  benchmarked pushed `1abb8ad1f5` against `8ae8bf4f4e` (bohdan/dev) in the
+  same packaged Electron shell, native accessibility on, 8 pairs per
+  scenario. Scroll (~33.7k px): M5 renderer CPU 25.08 -> 30.28% (paired
+  +38.4% [5.6, 76.3]); at 4x main thread 349 -> 678 ms/s, p95 frame gap
+  17.7 -> 33.3 ms, frames over 20 ms 29.5 -> 62.5; footprint 332 -> 392.5 MiB
+  (+21.3%). Leading hotspot: Blink
+  `IntersectionObserverController::computeIntersections`, 93 ms/s at 1x and
+  238 ms/s at 4x, about 43% of the main thread (126 passes/s); the base has
+  no intersection work. Streaming: 4x long tasks 24 -> 7 (-60.6%), JS heap
+  -15%, M5 CPU +8.7% [-8.3, 27.9] (not significant). V8 GC marking is most of
+  the remaining background cost (~11-17 ms/s); mapped allocation: shared UI
+  3.82 MB/s, engine 1.16 (assistantParts.update, assistantMessage,
+  nativeMarkdown.build). Raw traces: `tmp/engine-paired/` in the
+  `perf-long-session-cpu` worktree (`profile-{scroll,stream}-{1,4}/`,
+  `mapped-stream/`, `mapped-dist/`, script `map-stream.mjs`).
+- **Fix in progress (uncommitted in this worktree when written):** the
+  windows no longer use IntersectionObserver. `transcriptWindow.ts`
+  (`RowWindow`) and `TranscriptList.updateWindow` binary-search row positions
+  for the four window edges once per frame after a scroll, a resize or a
+  change of rows (after a change of rows they wait one frame, so the resize
+  observer has kept the reader in place), toggle `data-row-far` only where
+  the edges moved, and check only built rows for release. A turn's sticky
+  head counts as inside a window while any row of its turn is. The keep
+  window went from 10 to 6 viewports (footprint). `buildBesideBuilt` walks
+  only fresh rows; `rows` is cached. State when written: gate green, 382
+  test files green, `chat-history-scroll.browser.mjs` green,
+  `chat.scroll.older` and `chat.sticky.prompt` green after the sticky-head
+  fix, a full verify chat + ui-blocks running.
+- **How to ask for a rerun:** after pushing, send to the CPU session with
+  the openchamber tool (`session.send`, session
+  `ses_ddb01a4c4ffe8WJihibYi49zbP`): the pushed head, "rerun the paired
+  harness in tmp/engine-paired/ against bohdan/dev, scroll and stream, M5 and
+  4x, native AX on", and what changed. Run nothing heavy on the laptop while
+  it measures.
 
-1. Verify scenarios for *Features only parity covers* (units V1-V13 below, on the Windows laptop; the five kept by the coordinator).
-2. Phase 4.
+Next concrete step:
+
+1. Finish the scroll fix: full verify green, commit, push, ask the CPU
+   session for the paired rerun; iterate until scroll and streaming are
+   clearly below bohdan/dev on M5 and at 4x (renderer CPU, main thread,
+   frames over 20 ms, footprint). Next candidates after IntersectionObserver:
+   ResizeObserver on every carrier (unbuilt shells have a known style
+   height), layerization, GC from per-update allocations in assistant
+   parts and Markdown.
+2. The five scroll-contract scenarios kept by the coordinator (end of
+   *Verify scenario units*), then pick the V1-V13 branches as they arrive.
+3. Phase 4: runtimes (VS Code, iOS simulator, Android), scroll hook cleanup,
+   parity oracles into fixtures (VM workers), dead code (list below), rebase
+   onto bohdan/dev, final review, land.
 
 ## Porting units
 
@@ -279,7 +334,8 @@ Prototype (web stand, headless Chrome, M5, before the real engine):
 | renderer CPU, agent turn streaming | 11.7% | 6.5% |
 | renderer CPU, scrolling a long session | 20.9% | 11.3% |
 
-No numbers yet for the real engine or the packaged desktop.
+Packaged desktop, real engine at `1abb8ad1f5` vs bohdan/dev: see *State on
+2026-11-30* (the CPU session's paired harness; it supersedes `desk-bench.mjs`).
 
 How to rerun:
 - Web stand: `tmp/perf-serve/` (project, state with a 321-message session
