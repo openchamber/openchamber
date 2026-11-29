@@ -34,5 +34,15 @@ file or drop it entirely.
 A background command or a subagent can change its label or stop action while
 the row is collapsed. The same React controllers publish those values to the
 native header, so both transcripts follow the same live state. The body and
-its output remain unmounted until expansion. Tooltips use the native buttons
-as anchors and add no wrapper to the row.
+its output remain unmounted until expansion.
+
+### Why tool buttons use the list tooltip
+
+Image open, quick open, patch file, subtask and stop buttons supply their
+labels through `data-row-tooltip`. They use the list tooltip's default top
+side and mount no button or tooltip islands. The tool environment shares the
+React subtask routing so a native button still opens in the correct column,
+session or context panel.
+The expanded diff body owns its controls and their actions. When it portals
+file and diff buttons into the native header, those buttons use the list
+tooltip as well.

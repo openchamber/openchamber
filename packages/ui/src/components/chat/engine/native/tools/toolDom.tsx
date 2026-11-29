@@ -1,6 +1,5 @@
 import React from 'react';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
-import { NativeHoverTooltip } from '@/components/ui/row-tooltip';
 import { getFileTypeIconHref } from '@/lib/fileTypeIcons';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { cn } from '@/lib/utils';
@@ -97,26 +96,6 @@ export function toolIcon(parent: HTMLElement) {
             }
         },
         dispose: () => island?.dispose(),
-    };
-}
-
-export function nativeTooltip(node: HTMLElement) {
-    let handle: IslandHandle | undefined;
-    let previous: string | undefined;
-    return {
-        update(label: string | undefined, sink: IslandSink) {
-            if (label === previous) return;
-            previous = label;
-            if (label === undefined) {
-                handle?.dispose();
-                handle = undefined;
-                return;
-            }
-            const element = <NativeHoverTooltip label={label} target={node} />;
-            if (handle) handle.update(element);
-            else handle = sink.mount(node, element);
-        },
-        dispose: () => handle?.dispose(),
     };
 }
 
