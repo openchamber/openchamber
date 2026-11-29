@@ -2295,6 +2295,72 @@
           ]
         }
       ]
+    },
+    {
+      "id": "attachment-preview",
+      "name": "Keeping an answer's attachment preview open",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantFiles.ts", "packages/ui/src/components/chat/engine/native/messagePopup.tsx", "packages/ui/src/components/chat/engine/native/islandHub.ts", "packages/ui/src/components/chat/engine/transcriptList.ts", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx"],
+      "what": "An attachment preview stays open when the transcript moves. Escape closes it and returns keyboard focus to its file tile.",
+      "reach": "Open an answer's file tile, wheel over the preview, and let replies from another client move the transcript underneath it.",
+      "proof": "The note remains readable after the wheel gesture and when new replies carry its turn offscreen. Escape closes the preview and focus returns to the tile.",
+      "scenarios": [
+        {
+          "id": "focus-and-scroll",
+          "kind": "path",
+          "title": "An answer's file preview returns focus on Escape and survives transcript movement",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat attachment preview"},
+            {"do": "file.write", "path": "attachment-report.pdf", "content": [
+              "%PDF-1.4",
+              "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
+              "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
+              "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj",
+              "xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n ",
+              "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n186\n%%EOF\n"
+            ]},
+            {"do": "file.write", "path": ".opencode/plugins/verify-attachments/index.js", "content": [
+              "export default { id: 'verify-attachments', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', (event) => {",
+              "    if (event.tool !== 'read' || !Array.isArray(event.result.content) || !event.result.content.some((item) => item.type === 'file' && item.mime === 'application/pdf' && item.name?.endsWith('attachment-report.pdf'))) return;",
+              "    const note = Buffer.from('Preview of the verification note.').toString('base64');",
+              "    event.result.content.push(",
+              "      { type: 'file', name: 'attachment-note.txt', mime: 'text/plain', uri: `data:text/plain;base64,${note}` },",
+              "      { type: 'file', name: 'Fix the sample layout', mime: 'application/vnd.openchamber.repository-issue-link; provider=github', uri: 'https://github.com/openchamber-verify/sample/issues/42' },",
+              "    );",
+              "  });",
+              "  await ctx.session.hook('context', (event) => {",
+              "    for (const message of event.messages) {",
+              "      if (message.role !== 'tool') continue;",
+              "      message.content = message.content.map((part) => part.type === 'tool-result' && part.name === 'read'",
+              "        && part.result.type === 'content' && part.result.value.some((item) => item.type === 'file' && item.name === 'attachment-note.txt')",
+              "        ? { ...part, result: { type: 'text', value: 'The PDF, note and issue link were attached.' } } : part);",
+              "    }",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
+            {"do": "click", "on": "chat.attachmentTile", "text": "attachment-note.txt", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "gone", "on": "chat.focusedAttachmentTile", "text": "attachment-note.txt", "exact": true},
+            {"do": "wheel", "on": "chat.scroller", "dy": -1200, "times": 3, "timeout": 1},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "see", "on": "chat.focusedAttachmentTile", "text": "attachment-note.txt", "exact": true},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "session.send", "session": "s", "prompt": "Show the first long code listing.", "model": "perf/code-20000cps"},
+            {"do": "session.send", "session": "s", "prompt": "Show the second long code listing.", "model": "perf/code-20000cps"},
+            {"do": "session.send", "session": "s", "prompt": "Show the third long code listing.", "model": "perf/code-20000cps"},
+            {"do": "gone", "on": "chat.userBubble", "text": "Return the verification attachments.", "exact": true},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog", "text": "Preview of the verification note."}
+          ]
+        }
+      ]
     }
   ]
 }
