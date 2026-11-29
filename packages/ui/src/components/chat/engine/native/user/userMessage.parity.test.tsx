@@ -1,25 +1,33 @@
 import React, { act } from 'react';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { OpenCode } from '@opencode/client';
-import { Window } from 'happy-dom';
-import { createRoot, type Root } from 'react-dom/client';
-import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import type { Root } from 'react-dom/client';
 import type { RuntimeAPIs } from '@/lib/api/types';
-import { I18nProvider } from '@/lib/i18n';
 import { CONTEXT_METADATA_KEY, type ContextPartPayload } from '@/lib/messages/contextParts';
-import type { Part, UserMessage } from '@/lib/opencode/model';
-import { useSkillsStore } from '@/stores/useSkillsStore';
-import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
-import { useUIStore } from '@/stores/useUIStore';
-import { SyncProvider } from '@/sync/sync-context';
-import { ChatColumnSessionContext } from '../../../chatColumnSession';
-import { onRowExpand } from '../../../lib/scroll/timelineScrollIntent';
-import { loadMarkdownRendererModule } from '../../../markdownRendererLoader';
-import { MessageSliceContext } from '../../../message/messageSliceContext';
-import { IslandHub } from '../islandHub';
-import { IslandHost } from '../IslandHost';
-import { useNativeContext } from '../useNativeContext';
+import type { Part, Session, UserMessage } from '@/lib/opencode/model';
+import type { ChildStoreManager } from '@/sync/child-store';
+import { compileAst } from 'tailwindcss';
+import { installDom } from '../testing/dom';
+import type { IslandHub as IslandHubType } from '../islandHub';
 import type { NativeUserMessage, UserMessageInput } from './userMessage';
+
+const importDom = installDom();
+const { createRoot } = await import('react-dom/client');
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { I18nProvider } = await import('@/lib/i18n');
+const { useSkillsStore } = await import('@/stores/useSkillsStore');
+const { useMessageSelectionStore } = await import('@/stores/useMessageSelectionStore');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { useSnippetsStore } = await import('@/stores/useSnippetsStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { SyncProvider, useSyncRuntime } = await import('@/sync/sync-context');
+const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
+const { onRowExpand } = await import('../../../lib/scroll/timelineScrollIntent');
+const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
+const { MessageSliceContext } = await import('../../../message/messageSliceContext');
+const { IslandHub } = await import('../islandHub');
+const { IslandHost } = await import('../IslandHost');
+const { useNativeContext } = await import('../useNativeContext');
 
 const unavailable = (): never => { throw new Error('Message rendering must not call runtime APIs'); };
 const runtimeApis: RuntimeAPIs = {
@@ -40,8 +48,9 @@ const sdk = OpenCode.make({
 });
 const { default: ChatMessage } = await import('../../../ChatMessage');
 const { createNativeUserMessage } = await import('./userMessage');
-const { UserMessageActions } = await import('./UserMessageIslands');
+const { parityHtml } = await import('../testing/parity');
 const { MessageFilesDisplay } = await import('../../../FileAttachment');
+await importDom.restore();
 
 const record = { sessionID: 'session', messageID: 'prompt' };
 const text = (value: string, id = 'text'): Part => ({ ...record, id, type: 'text', text: value });
@@ -57,19 +66,19 @@ const attachments: Part[] = [
     { ...record, id: 'file', type: 'file', filename: 'note.txt', mime: 'text/plain', url: 'data:text/plain;base64,aGVsbG8=' },
 ];
 
-let browser: Window;
-let saved: Map<string, PropertyDescriptor | undefined>;
+let dom: ReturnType<typeof installDom>;
 let layoutCallbacks: Set<() => void>;
 let mountNode: HTMLDivElement;
 let root: Root;
 let written: string[];
+let childStores: ChildStoreManager;
 
 beforeEach(() => {
-    browser = new Window({ url: 'http://localhost/' });
-    windowSetup(browser);
+    dom = installDom();
     layoutCallbacks = new Set();
     written = [];
-    Object.defineProperty(browser.navigator, 'clipboard', { value: { writeText: async (value: string) => { written.push(value); } } });
+    Object.defineProperty(dom.window.navigator, 'clipboard', { value: { writeText: async (value: string) => { written.push(value); } } });
+    windowSetup();
     useUIStore.setState({ userMessageRenderingMode: 'plain', collapsibleUserMessages: true, timeFormatPreference: '24h' });
     useSkillsStore.setState({ skills: [] });
     mountNode = document.createElement('div');
@@ -77,7 +86,7 @@ beforeEach(() => {
     root = createRoot(mountNode);
 });
 
-function windowSetup(window: Window) {
+function windowSetup() {
     class ResizeObserverStub {
         private readonly callbackWrapper: () => void;
         constructor(callback: (entries: ResizeObserverEntry[]) => void) { this.callbackWrapper = () => callback([]); }
@@ -85,36 +94,22 @@ function windowSetup(window: Window) {
         unobserve() {}
         disconnect() { layoutCallbacks.delete(this.callbackWrapper); }
     }
-    const globals = {
-        window, document: window.document, navigator: window.navigator, localStorage: window.localStorage,
-        customElements: window.customElements, Node: window.Node, NodeList: window.NodeList, Element: window.Element,
-        HTMLElement: window.HTMLElement, HTMLButtonElement: window.HTMLButtonElement, SVGElement: window.SVGElement,
-        Event: window.Event, CustomEvent: window.CustomEvent, MouseEvent: window.MouseEvent, KeyboardEvent: window.KeyboardEvent,
-        ResizeObserver: ResizeObserverStub, MutationObserver: window.MutationObserver,
-        getComputedStyle: window.getComputedStyle.bind(window), requestAnimationFrame: window.requestAnimationFrame.bind(window),
-        cancelAnimationFrame: window.cancelAnimationFrame.bind(window), IS_REACT_ACT_ENVIRONMENT: true,
-    };
-    saved = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-    for (const [key, value] of Object.entries(globals)) {
-        Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-    }
+    Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, writable: true, value: ResizeObserverStub });
 }
 
 afterEach(async () => {
     await act(async () => { root.unmount(); });
     useMessageSelectionStore.getState().end();
-    await browser.happyDOM.abort();
-    for (const [key, descriptor] of saved) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-    }
+    await dom.restore();
 });
 
-function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub }) {
-    const context = useNativeContext(hub, 'session', undefined);
+function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHubType }) {
+    const context = useNativeContext(hub, 'session', '/project');
+    const sync = useSyncRuntime();
     const host = React.useRef<HTMLDivElement>(null);
     const view = React.useRef<NativeUserMessage | null>(null);
     React.useLayoutEffect(() => {
+        childStores = sync.childStores;
         const element = host.current;
         if (!element) return;
         if (view.current) view.current.update(value, context);
@@ -124,7 +119,7 @@ function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub
         }
         else view.current.element.remove();
         hub.commit();
-    }, [value, context, hub]);
+    }, [value, context, hub, sync]);
     React.useLayoutEffect(() => {
         return () => {
             view.current?.dispose();
@@ -141,7 +136,7 @@ const mount = async (value: UserMessageInput) => {
         root.render(<RuntimeAPIContext.Provider value={runtimeApis}>
             <SyncProvider sdk={sdk} directory="">
                 <I18nProvider>
-                    <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: null }}>
+                    <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
                         <div data-fixture="react">
                             <MessageSliceContext.Provider value={value.slice ?? null}>
                                 <ChatMessage message={value.message} animateUserOnMount={value.animateUserOnMount} />
@@ -160,37 +155,11 @@ const mount = async (value: UserMessageInput) => {
     };
 };
 
-// Keep every element and authored attribute. React-generated menu IDs differ
-// between roots.
-function normalized(parent: HTMLElement): string {
-    const clone = parent.cloneNode(true);
-    if (!(clone instanceof HTMLElement)) throw new Error('The message fixture must be an HTML element');
-    for (const host of clone.querySelectorAll('[data-oc-island]')) {
-        while (host.firstChild) host.before(host.firstChild);
-        host.remove();
-    }
-    for (const node of clone.querySelectorAll('*')) {
-        const attributes = [...node.attributes].map(({ name, value }) => ({
-            name,
-            value: value.replace(/(?:«r[0-9a-z]+»|:[rR][0-9a-z]+:|_[rR]_[0-9a-z]+_)/g, 'react-id'),
-        })).sort((a, b) => a.name.localeCompare(b.name));
-        for (const attr of [...node.attributes]) node.removeAttributeNode(attr);
-        for (const { name, value } of attributes) node.setAttribute(name, value);
-    }
-    const walker = document.createTreeWalker(clone, 128);
-    const comments: Node[] = [];
-    while (walker.nextNode()) comments.push(walker.currentNode);
-    for (const comment of comments) comment.parentNode?.removeChild(comment);
-    return clone.innerHTML;
-}
+const normalized = (parent: HTMLElement) => parityHtml(parent).replace(/oc-user-actions-\d+/g, 'react-id-1');
 
 const compare = async (value: UserMessageInput) => {
     const pair = await mount(value);
     expect(normalized(pair.native)).toBe(normalized(pair.react));
-    const islands = pair.hub.getSnapshot();
-    expect(islands.at(-1)?.element.type).toBe(UserMessageActions);
-    const actionsParent = pair.native.querySelector('[data-message-select-unit]') ?? pair.native.querySelector('.relative.flex.flex-col');
-    expect(islands.at(-1)?.node.parentElement === actionsParent).toBe(true);
     return pair;
 };
 
@@ -263,6 +232,15 @@ test('mobile prompt and its sheet trigger match ChatMessage', async () => {
     expect(native.querySelectorAll('[data-user-message-actions] button')).toHaveLength(1);
 });
 
+test('a touch tablet uses the sheet trigger at desktop row height', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 900 });
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 });
+    const { native } = await compare(input([text('Sent from a tablet.')]));
+    expect(native.querySelector('[data-user-message-actions]')?.classList.contains('h-8')).toBe(true);
+    expect(native.querySelectorAll('[data-user-message-actions] button')).toHaveLength(1);
+    expect(native.querySelector('[data-user-message-actions] .tabular-nums')).toBeNull();
+});
+
 test('prompt origin link matches ChatMessage', async () => {
     const { native } = await compare(input([text('A prompt from another session.')], {
         metadata: { openchamber: { promptedBy: { sessionID: 'ses_source', title: 'Source session' } } },
@@ -306,7 +284,7 @@ test('selection inserts a direct native marker with the shared checkbox', async 
     await act(async () => { useMessageSelectionStore.getState().begin('session', 'prompt:prompt'); });
     expect(normalized(native)).toBe(normalized(react));
     expect(native.querySelector('[data-message-select-unit] > [data-message-selection-mark="selected"] [role="checkbox"]')).not.toBeNull();
-    expect(native.querySelector('.typography-markdown-body')).toBe(originalText);
+    expect(native.querySelector('.typography-markdown-body') === originalText).toBe(true);
 });
 
 test('show more dispatches row-expand while still clamped; the expanded DOM matches ChatMessage', async () => {
@@ -352,4 +330,138 @@ test('copy writes the exact same text as ChatMessage and displays its copied mar
     });
     expect(written).toEqual(['First paragraph\nline two\n\nSecond paragraph', 'First paragraph\nline two\n\nSecond paragraph']);
     expect(native.querySelector('[aria-label="Copy message text"] use')?.getAttribute('href')).toBe('#oc-check');
+});
+
+test('plain prompts and prompt origins mount no idle row islands', async () => {
+    const { native, react, hub } = await mount(input([text('Prompt')], {
+        metadata: { openchamber: { promptedBy: { sessionID: 'ses_source', title: 'Source session' } } },
+    }));
+    expect(native.querySelector('button[title="Source session"]')?.textContent).toBe('Source session');
+    expect(hub.getSnapshot()).toHaveLength(0);
+    expect(hub.getOverlaySnapshot()).toHaveLength(0);
+    const source: Session = {
+        id: 'ses_source', projectID: 'project', title: '  New title  ', directory: '/source', cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
+    };
+    await act(async () => {
+        childStores.ensureChild('/source', { bootstrap: false }).setState({ session: [source] });
+    });
+    expect(native.querySelector('button[title="New title"]')?.textContent).toBe('New title');
+    expect(normalized(native)).toBe(normalized(react));
+    await act(async () => {
+        childStores.getChild('/source')?.setState({ session: [{ ...source, title: '   ' }] });
+    });
+    expect(native.querySelector('button[title="Source session"]')?.textContent).toBe('Source session');
+    expect(normalized(native)).toBe(normalized(react));
+});
+
+test('desktop More opens one overlay and Escape or Tab returns focus to its anchor', async () => {
+    const { native, hub } = await mount(input([text('Prompt')]));
+    const trigger = native.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    expect(trigger.getAttribute('data-row-tooltip')).toBe(trigger.getAttribute('aria-label'));
+    for (const [key, shiftKey] of [['Escape', false], ['Tab', false], ['Tab', true]] as const) {
+        trigger.focus();
+        await act(async () => { trigger.click(); });
+        expect(hub.getOverlaySnapshot().map(({ anchor }) => anchor === trigger)).toEqual([true]);
+        const menu = document.querySelector<HTMLElement>('[role="menu"]');
+        expect(menu?.textContent).toContain('Save as snippet');
+        menu?.focus();
+        const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true });
+        await act(async () => { menu?.dispatchEvent(event); });
+        expect(hub.getOverlaySnapshot()).toHaveLength(0);
+        expect(document.activeElement === trigger).toBe(true);
+        if (key === 'Tab') expect(event.defaultPrevented).toBe(false);
+    }
+});
+
+test('native desktop actions send the prompt to history, snippets and selection', async () => {
+    const { native, hub } = await mount(input([text('Keep my prompt')]));
+    const { forkFromMessage, revertToMessage } = useSessionUIStore.getState();
+    const history: string[][] = [];
+    useSessionUIStore.setState({
+        revertToMessage: async (...args) => { history.push(['revert', ...args]); return { filesUnchanged: true }; },
+        forkFromMessage: async (...args) => { history.push(['fork', ...args]); },
+    });
+    useSnippetsStore.getState().closeQuickCreate();
+    useMessageSelectionStore.getState().end();
+    const choose = async (label: string) => {
+        await act(async () => { native.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click(); });
+        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === label);
+        expect(item?.textContent).toBe(label);
+        await act(async () => { item?.click(); });
+        expect(hub.getOverlaySnapshot()).toHaveLength(0);
+    };
+    try {
+        await act(async () => { native.querySelector<HTMLButtonElement>('[aria-label="Revert to this message"]')?.click(); });
+        await choose('Fork from here');
+        expect(history).toEqual([['revert', 'session', 'prompt'], ['fork', 'session', 'prompt']]);
+        await choose('Save as snippet');
+        expect(useSnippetsStore.getState().quickCreate?.content).toBe('Keep my prompt');
+        await choose('Select messages');
+        expect(native.querySelector('[data-message-selection-mark]')?.getAttribute('data-message-selection-mark')).toBe('selected');
+    } finally {
+        useSessionUIStore.setState({ forkFromMessage, revertToMessage });
+        useSnippetsStore.getState().closeQuickCreate();
+    }
+});
+
+test('mobile More opens one sheet overlay and releases it on selection', async () => {
+    window.__OPENCHAMBER_SURFACE__ = 'mobile';
+    const { native, hub } = await mount(input([text('Prompt')]));
+    const trigger = native.querySelector<HTMLButtonElement>('[data-user-message-actions] button')!;
+    await act(async () => { trigger.click(); });
+    expect(hub.getOverlaySnapshot().map(({ anchor }) => anchor === trigger)).toEqual([true]);
+    const sheet = document.querySelector('[role="dialog"]');
+    const copy = [...(sheet?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === 'Copy message');
+    expect(copy?.textContent).toContain('Copy message');
+    await act(async () => { copy?.click(); });
+    expect(written).toEqual(['Prompt']);
+    expect(hub.getOverlaySnapshot()).toHaveLength(0);
+    expect(hub.getSnapshot()).toHaveLength(0);
+});
+
+test('native visibility rules expose the desktop strip on no-hover, hover or keyboard focus', async () => {
+    const { native } = await mount(input([text('Prompt')]));
+    const original = native.querySelector('[data-user-message-actions]')!;
+    const compiler = await compileAst([{ kind: 'at-rule', name: '@tailwind', params: 'utilities', nodes: [] }]);
+    const css = compiler.build([...original.firstElementChild!.classList]);
+    const style = (hover: string, pointer: string, focus: 'none' | 'mouse' | 'keyboard', hovered = false) => {
+        const fixture = original.cloneNode(true);
+        if (!(fixture instanceof HTMLElement)) throw new Error('Missing action strip');
+        const row = fixture.firstElementChild!;
+        const button = row.querySelector('button')!;
+        fixture.toggleAttribute('data-test-hovered', hovered);
+        button.toggleAttribute('data-test-focused', focus !== 'none');
+        button.toggleAttribute('data-test-focus-visible', focus === 'keyboard');
+        const result: Record<string, string | undefined> = {};
+        const visit = (nodes: typeof css) => {
+            for (const node of nodes) {
+                if (node.kind === 'rule') {
+                    const selector = node.selector.replaceAll('&', '').replaceAll(/:where\(([^)]+)\)/g, '$1')
+                        .replace(/^:is\((.*)\)$/, '$1')
+                        .replaceAll(/(?<!\\):focus-visible/g, '[data-test-focus-visible]')
+                        .replaceAll(/(?<!\\):focus-within/g, ':has([data-test-focused])')
+                        .replaceAll(/(?<!\\):hover/g, '[data-test-hovered]');
+                    if (row.matches(selector)) visit(node.nodes);
+                } else if (node.kind === 'at-rule') {
+                    const query = node.params.replaceAll(' ', '');
+                    if (query === `(hover:${hover})` || query === `(pointer:${pointer})`) visit(node.nodes);
+                } else if (node.kind === 'declaration' && (node.property === 'opacity' || node.property === 'pointer-events')) {
+                    result[node.property] = node.value;
+                }
+            }
+        };
+        visit(css);
+        return result;
+    };
+    const hidden = { opacity: '0%', 'pointer-events': 'none' };
+    const visible = { opacity: '100%', 'pointer-events': 'auto' };
+    for (const pointer of ['fine', 'coarse']) {
+        expect(style('none', pointer, 'none')).toEqual(visible);
+        expect(style('hover', pointer, 'none')).toEqual(hidden);
+        expect(style('hover', pointer, 'mouse')).toEqual(hidden);
+        expect(style('hover', pointer, 'keyboard')).toEqual(visible);
+        expect(style('hover', pointer, 'none', true)).toEqual(visible);
+        expect(style('hover', pointer, 'none')).toEqual(hidden);
+    }
 });
