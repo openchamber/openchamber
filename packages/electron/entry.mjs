@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import v8 from 'node:v8';
 import { plainChromeUserAgent } from './browser-panel-security.mjs';
 import { enableMainProcessCompileCache } from './compile-cache.mjs';
+import { startIdleHeapTrim } from './idle-heap-trim.mjs';
 import { shouldIgnoreLoopbackConnectionLimit } from './startup-url-selection.mjs';
 import { configureDevDataDir } from './dev-data-dir.mjs';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
@@ -24,6 +25,7 @@ import {
 
 recordEarlyStartupMark('electron.entry');
 v8.setFlagsFromString('--no-sparkplug');
+startIdleHeapTrim();
 widenThreadPool();
 
 const versionBeforeRename = app.getVersion();
