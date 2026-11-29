@@ -28,6 +28,8 @@ const CLASS = {
     td: 'px-4 py-2 text-sm',
 } as const;
 
+const SAFE_LINK = /^(https?:|mailto:)/i;
+
 const HEADING_TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
 const processor = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
@@ -75,7 +77,9 @@ const phrasing = (node: PhrasingContent): Node | null => {
         case 'break':
             return el('br');
         case 'link': {
-            const out = el('a', CLASS.link, { 'data-streamdown': 'link', href: node.url, target: '_blank', rel: 'noopener noreferrer' });
+            const out = SAFE_LINK.test(node.url)
+                ? el('a', CLASS.link, { 'data-streamdown': 'link', href: node.url, target: '_blank', rel: 'noopener noreferrer' })
+                : el('span', CLASS.link, { 'data-streamdown': 'link' });
             appendPhrasing(out, node.children);
             return out;
         }
