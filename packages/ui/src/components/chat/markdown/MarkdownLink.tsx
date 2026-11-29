@@ -2,6 +2,7 @@ import React from 'react';
 import type { ExtraProps } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { ensureFileTypeSymbol } from '@/lib/fileTypeIcons';
 import { getExternalFaviconUrl, isAppLinkUrl, isExternalHttpUrl, isLoopbackHttpUrl, isMailtoUrl, openMailtoUrl } from '@/lib/url';
 import { parseSessionLink } from '@/lib/sessionLinks';
 import { parseExtensionInstallLink } from '@/lib/guests/install-link';
@@ -268,6 +269,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     }
   };
   if (attachment) {
+    ensureFileTypeSymbol(attachment.iconId);
     return (
       <span
         className={attachment.openable ? INTERACTIVE_REFERENCE_CHIP_CLASS : INLINE_REFERENCE_CHIP_CLASS}
