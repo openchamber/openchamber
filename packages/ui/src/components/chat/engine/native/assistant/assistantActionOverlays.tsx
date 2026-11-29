@@ -10,6 +10,7 @@ import type { Session } from '@/lib/opencode/model';
 import { buildFooterSheetActions, type FooterSheetAction } from '../../../message/body/useFooterSheetActions';
 import type { I18nValue } from '../types';
 import type { NativeAssistantEnvironment } from './assistantEnvironment';
+import { pressOnAnchor } from '../overlayDismiss';
 import { ForkDialog, PlanDialog, type DialogArgs } from './AssistantActionDialogs';
 
 type Environment = NativeAssistantEnvironment['controls'];
@@ -53,7 +54,10 @@ export function assistantActionOverlay(kind: MenuKind, anchor: HTMLElement, clos
     const items = kind === 'branch' ? [...actions.filter(({ id }) => id === 'fork-from-here' || id === 'fork'), ...multiRunItems]
         : kind === 'guests' ? extraActions : actions.filter((action) => !action.onPointerRow);
     return (
-        <DropdownMenu defaultOpen onOpenChange={(open, details) => { if (!open) close(details.reason !== 'outside-press' && details.reason !== 'focus-out'); }}>
+        <DropdownMenu defaultOpen onOpenChange={(open, details) => {
+            if (open || pressOnAnchor(anchor, details)) return;
+            close(details.reason !== 'outside-press' && details.reason !== 'focus-out');
+        }}>
             <DropdownMenuContent anchor={anchor} align="end" finalFocus={false} aria-label={anchor.getAttribute('aria-label') ?? undefined}
                 ref={(popup) => {
                     if (!popup?.id || anchor.getAttribute('aria-controls') === popup.id) return;
