@@ -1,10 +1,10 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import type { Theme } from '@/types/theme';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { usePlayMessageTTS } from '@/hooks/useMessageTTS';
 import { useActiveReadingKey } from '@/lib/voice/activeReading';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { compileGuestProviderLogos } from '@/lib/guests/provider-logos';
 import { useGuestsStore } from '@/lib/guests/store';
@@ -62,7 +62,7 @@ function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefi
     const { sessionId: columnSessionId } = useChatSessionSelection();
     const effectiveDirectory = useEffectiveDirectory();
     const { sessionProjectRef } = useSessionProjectRef({ effectiveDirectory, canUseProjectPlanActions: true });
-    const { vscode } = useRuntimeAPIs();
+    const vscode = useContext(RuntimeAPIContext)?.vscode;
     const isVSCode = isVSCodeRuntime();
     const showTTS = useConfigStore((state) => state.showMessageTTSButtons);
     const voiceProvider = useConfigStore((state) => state.voiceProvider);
