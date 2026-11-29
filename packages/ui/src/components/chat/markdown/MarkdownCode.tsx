@@ -176,7 +176,7 @@ function MarkdownCodeBlock({ children, className, node, command, ...props }: Cod
   );
 }
 
-export function MarkdownCodeActions({ source, proposal, command }: {
+function MarkdownCodeActions({ source, proposal, command }: {
   source: string;
   proposal: boolean;
   command?: React.ReactNode;
