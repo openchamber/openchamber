@@ -290,13 +290,21 @@ describe('managed OpenCode config file', () => {
     expect((await readConfigFile()).plugins.slice(0, 2)).toEqual(['-opencode.browser', '-opencode.tool.image-generate']);
   });
 
-  it("disables OpenCode's own automations while the schedule tool is on", async () => {
+  it("disables OpenCode's own automations while the schedule or the openchamber tool is on", async () => {
     const { runtime, current, readConfigFile } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
     expect((await readConfigFile()).plugins).toContain('-opencode.tool.automation');
 
     current.settings = { agentScheduleToolEnabled: false };
+    await runtime.refreshManagedConfigFile();
+    expect((await readConfigFile()).plugins).toContain('-opencode.tool.automation');
+
+    current.settings = { agentControlToolEnabled: false };
+    await runtime.refreshManagedConfigFile();
+    expect((await readConfigFile()).plugins).toContain('-opencode.tool.automation');
+
+    current.settings = { agentScheduleToolEnabled: false, agentControlToolEnabled: false };
     await runtime.refreshManagedConfigFile();
     expect((await readConfigFile()).plugins).not.toContain('-opencode.tool.automation');
   });
