@@ -22,7 +22,6 @@ import { useUIStore } from '@/stores/useUIStore';
 import { INLINE_MESSAGE_ACTIONS_CLASS_NAME } from './messageBodyStyles';
 
 export const useAssistantRenderedParts = ({
-    disabled,
     messageId,
     sessionId,
     visibleParts,
@@ -41,7 +40,6 @@ export const useAssistantRenderedParts = ({
     shouldShowStandaloneMessageActions,
     lastRenderableTextPartIndex,
 }: {
-    disabled: boolean;
     messageId: string;
     sessionId: string | undefined;
     visibleParts: Part[];
@@ -67,7 +65,6 @@ export const useAssistantRenderedParts = ({
     const slice = React.useContext(MessageSliceContext);
 
     return React.useMemo(() => {
-        if (disabled) return null;
         const answerRendered: React.ReactNode[] = [];
         const activityRendered: React.ReactNode[] = [];
         let rendered = answerRendered;
@@ -257,7 +254,6 @@ export const useAssistantRenderedParts = ({
         }
         return answerRendered;
     }, [
-        disabled,
         activityRowSkip,
         alwaysShowMessageActions,
         hoistedPages,
