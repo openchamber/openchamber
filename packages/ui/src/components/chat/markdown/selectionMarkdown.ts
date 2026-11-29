@@ -313,6 +313,7 @@ export const renderedMarkdownHtmlToPlainText = (html: string, doc: Document): st
 
 export const normalizeMarkdownCopyContent = (root: HTMLElement): void => {
   if (root.isConnected) throw new Error('Markdown copy normalization requires a detached root');
+  for (const host of root.querySelectorAll('[data-oc-island]')) host.replaceWith(...Array.from(host.childNodes));
   const doc = root.ownerDocument;
   for (const diagram of Array.from(root.querySelectorAll('[data-streamdown="mermaid-block"]'))) {
     const pre = doc.createElement('pre');

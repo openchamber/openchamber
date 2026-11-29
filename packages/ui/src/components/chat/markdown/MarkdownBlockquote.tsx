@@ -1,25 +1,9 @@
 import type { Components } from 'streamdown';
 
 import { Icon } from '@/components/icon/Icon';
-import type { IconName } from '@/components/icon/icons';
 import { useI18n } from '@/lib/i18n';
-import { markdownAlertKind, type MarkdownAlertKind } from './remarkAlerts';
-
-const alertIconName = {
-  note: 'information',
-  tip: 'lightbulb',
-  important: 'feedback',
-  warning: 'alert',
-  caution: 'error-warning',
-} as const satisfies Record<MarkdownAlertKind, IconName>;
-
-const alertTitleKey = {
-  note: 'chat.markdown.alert.note',
-  tip: 'chat.markdown.alert.tip',
-  important: 'chat.markdown.alert.important',
-  warning: 'chat.markdown.alert.warning',
-  caution: 'chat.markdown.alert.caution',
-} as const satisfies Record<MarkdownAlertKind, string>;
+import { markdownAlertKind } from './remarkAlerts';
+import { alertIconName, alertTitleKey } from './markdownAlertPresentation';
 
 export const MarkdownBlockquote: NonNullable<Components['blockquote']> = ({ node, children, ...props }) => {
   const { t } = useI18n();

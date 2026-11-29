@@ -1,7 +1,7 @@
-import React from 'react';
+import { onEachFrame } from '@/lib/timing/onEachFrame';
 
 const deferredToolBodyMounts: Array<{ active: boolean; fn: () => void }> = [];
-let deferredToolBodyFrame: number | undefined;
+let scheduled = false;
 
 const flushDeferredToolBodyMounts = () => {
     while (deferredToolBodyMounts.length > 0) {
@@ -11,18 +11,16 @@ const flushDeferredToolBodyMounts = () => {
         }
         if (item.active) {
             item.fn();
-            deferredToolBodyFrame = deferredToolBodyMounts.length > 0
-                ? window.requestAnimationFrame(flushDeferredToolBodyMounts)
-                : undefined;
-            return;
+            break;
         }
     }
 
-    deferredToolBodyFrame = undefined;
+    scheduled = deferredToolBodyMounts.length > 0;
+    return scheduled;
 };
 
-const scheduleDeferredToolBodyMount = (fn: () => void) => {
-    if (typeof window === 'undefined') {
+export const scheduleDeferredToolBodyMount = (fn: () => void) => {
+    if (!globalThis.window) {
         fn();
         return () => undefined;
     }
@@ -30,38 +28,17 @@ const scheduleDeferredToolBodyMount = (fn: () => void) => {
     const item = { active: true, fn };
     deferredToolBodyMounts.push(item);
 
-    if (deferredToolBodyFrame === undefined) {
-        deferredToolBodyFrame = window.requestAnimationFrame(() => {
-            deferredToolBodyFrame = window.requestAnimationFrame(flushDeferredToolBodyMounts);
+    if (!scheduled) {
+        scheduled = true;
+        let firstFrame = true;
+        onEachFrame(() => {
+            if (!firstFrame) return flushDeferredToolBodyMounts();
+            firstFrame = false;
+            return true;
         });
     }
 
     return () => {
         item.active = false;
     };
-};
-
-export const useDeferredExpandedContent = (isExpanded: boolean) => {
-    const [shouldRender, setShouldRender] = React.useState(isExpanded);
-    const mountedRef = React.useRef(false);
-
-    React.useEffect(() => {
-        if (!isExpanded) {
-            mountedRef.current = true;
-            setShouldRender(false);
-            return;
-        }
-
-        if (!mountedRef.current) {
-            mountedRef.current = true;
-            setShouldRender(true);
-            return;
-        }
-
-        return scheduleDeferredToolBodyMount(() => {
-            setShouldRender(true);
-        });
-    }, [isExpanded]);
-
-    return shouldRender;
 };

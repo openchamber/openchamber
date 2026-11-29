@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Part, ToolPart as ToolPartType } from '@/lib/opencode/model';
+import type { Part } from '@/lib/opencode/model';
 import type { StreamPhase, ToolPopupContent } from '../types';
 import type { TurnGroupingContext } from '../../lib/turns/types';
 import ToolPart from '../parts/ToolPart';
@@ -22,6 +22,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { INLINE_MESSAGE_ACTIONS_CLASS_NAME } from './messageBodyStyles';
 
 export const useAssistantRenderedParts = ({
+    disabled,
     messageId,
     sessionId,
     visibleParts,
@@ -40,6 +41,7 @@ export const useAssistantRenderedParts = ({
     shouldShowStandaloneMessageActions,
     lastRenderableTextPartIndex,
 }: {
+    disabled: boolean;
     messageId: string;
     sessionId: string | undefined;
     visibleParts: Part[];
@@ -65,6 +67,7 @@ export const useAssistantRenderedParts = ({
     const slice = React.useContext(MessageSliceContext);
 
     return React.useMemo(() => {
+        if (disabled) return null;
         const answerRendered: React.ReactNode[] = [];
         const activityRendered: React.ReactNode[] = [];
         let rendered = answerRendered;
@@ -173,7 +176,7 @@ export const useAssistantRenderedParts = ({
             }
 
             if (part.type === 'tool') {
-                const toolPart = part as ToolPartType;
+                const toolPart = part;
                 const toolName = toolPart.tool?.toLowerCase() ?? '';
 
                 const notice = readSessionNoticePart(toolPart);
@@ -254,6 +257,7 @@ export const useAssistantRenderedParts = ({
         }
         return answerRendered;
     }, [
+        disabled,
         activityRowSkip,
         alwaysShowMessageActions,
         hoistedPages,

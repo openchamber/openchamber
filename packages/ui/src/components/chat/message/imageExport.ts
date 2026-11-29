@@ -36,7 +36,8 @@ const isPainted = (element: HTMLElement, root: HTMLElement): boolean => {
 
 export const widenMessageImageExportOverflow = (root: HTMLElement): { left: number; right: number } => {
     const content = root.getBoundingClientRect();
-    const elements = Array.from(root.querySelectorAll<HTMLElement>('*')).filter(element => isPainted(element, root));
+    const elements = Array.from(root.querySelectorAll<HTMLElement>('*'))
+        .filter(element => window.getComputedStyle(element).display !== 'contents' && isPainted(element, root));
     const overflowing = elements.filter(element => {
         const bounds = element.getBoundingClientRect();
         return content.left - bounds.left > 1 || bounds.right - content.right > 1;
