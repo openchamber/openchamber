@@ -8,13 +8,13 @@ export function DelegatedTooltip({ containerRef, sideOffset = 6, className }: {
   sideOffset?: number;
   className?: string;
 }) {
-  const { anchor, close } = useDelegatedTooltipAnchor(containerRef);
+  const { anchor, label, close } = useDelegatedTooltipAnchor(containerRef);
 
-  if (!anchor?.isConnected) return null;
+  if (!anchor?.isConnected || label === null) return null;
   return (
     <Tooltip open onOpenChange={close}>
       <TooltipContent anchor={anchor} side="top" sideOffset={sideOffset} className={className}>
-        {anchor.dataset.rowTooltip}
+        {label}
       </TooltipContent>
     </Tooltip>
   );
