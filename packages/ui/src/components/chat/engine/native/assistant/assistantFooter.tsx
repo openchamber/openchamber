@@ -17,7 +17,7 @@ const emptyFiles: TurnChangedFile[] = [];
 function fileChip(file: TurnChangedFile, interactive: boolean, context: NativeContext, open: (file: string) => void) {
     const node = interactive
         ? el('button', CHANGED_FILE_CHIP_BUTTON_CLASS_NAME, {
-            type: 'button', 'data-row-tooltip': file.file, 'aria-label': context.i18n.t('chat.changedFiles.actions.openFileTitle', { path: file.file }),
+            type: 'button', title: file.file, 'aria-label': context.i18n.t('chat.changedFiles.actions.openFileTitle', { path: file.file }),
         })
         : el('span', 'inline-flex h-8 max-w-full items-center', { title: file.file });
     if (interactive) {
@@ -39,7 +39,7 @@ function fileChip(file: TurnChangedFile, interactive: boolean, context: NativeCo
     use.setAttribute('href', href);
     use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href);
     icon.append(use);
-    const name = el('span', 'max-w-52 truncate text-foreground/80', interactive ? undefined : { title: file.file });
+    const name = el('span', 'max-w-52 truncate text-foreground/80', { title: file.file });
     name.textContent = getDisplayFileName(file.file);
     pill.append(icon, name);
     if (file.additions !== undefined && file.deletions !== undefined) {

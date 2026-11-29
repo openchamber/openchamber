@@ -10,7 +10,7 @@ state. Notice rows outside an assistant message still route through
 hoisting state to the same native assistant view.
 
 React mounts selection menus and checkboxes, expanded reasoning bodies,
-expanded notice details, shown cards, attachment thumbnails, changed-file overflow, and
+expanded notice details, shown cards, attachment thumbnails, and
 provider logos that require an authenticated image load. The action buttons
 and footer facts are native. Menus, the touch action sheet and dialogs use
 React primitives in list overlays. Tool bodies, attachments, and Markdown
@@ -72,13 +72,14 @@ element, such as a reasoning body, a page, an attachment
 thumbnail. These hosts add no layout box.
 Selection checkboxes can render directly into their native containers.
 
-### Why changed-file buttons use the list tooltip
+### Why changed-file pills keep browser titles
 
-Interactive pills pass the full path through `data-row-tooltip` in place of
-browser titles so users see one tooltip. Static pills retain their titles.
-The overflow keeps one native button through expand and collapse. It updates
-the tooltip with the ARIA label and scrolls the focused button into view after
-collapse, matching the React footer.
+The React pills show their full path through the browser's `title`, interactive
+or not, and only the +N overflow has a styled tooltip; the native pills keep
+exactly that, so the footer looks the same. The overflow keeps one native
+button through expand and collapse, carries its label in `data-row-tooltip`
+for the list tooltip, and scrolls the focused button into view after collapse,
+matching the React footer.
 
 ### Why only expanded session notice details mount React
 
