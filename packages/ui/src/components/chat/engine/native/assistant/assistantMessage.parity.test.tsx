@@ -242,11 +242,7 @@ function markup(node: Element): string {
             element.removeAttribute('data-base-ui-tooltip-trigger');
             element.removeAttribute('id');
         }
-        if (element.matches('[data-message-footer] > .flex-wrap button')) {
-            element.removeAttribute('title');
-            element.removeAttribute('data-row-tooltip');
-            element.querySelector('span[title]')?.removeAttribute('title');
-        }
+        if (element.matches('[data-message-footer] > .flex-wrap button[aria-expanded]')) element.removeAttribute('data-row-tooltip');
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;
@@ -280,10 +276,10 @@ test('completed answer includes duration, action buttons and native file pills',
     const expectFiles = (expanded: boolean) => {
         expect(markup(native)).toBe(markup(react));
         const triggers = [...native.querySelectorAll('[data-message-footer] > .flex-wrap button[data-row-tooltip]')];
-        expect(triggers.map((trigger) => trigger.getAttribute('data-row-tooltip'))).toEqual([
-            'src/a.ts', 'src/c.ts', 'src/d.ts', ...(expanded ? ['src/e.ts'] : []), reactOverflow.getAttribute('aria-label'),
+        expect(triggers.map((trigger) => trigger.getAttribute('data-row-tooltip'))).toEqual([reactOverflow.getAttribute('aria-label')]);
+        expect([...native.querySelectorAll('[data-message-footer] > .flex-wrap button[title]')].map((chip) => chip.getAttribute('title'))).toEqual([
+            'src/a.ts', 'src/c.ts', 'src/d.ts', ...(expanded ? ['src/e.ts'] : []),
         ]);
-        expect(triggers.every((trigger) => !trigger.hasAttribute('data-row-tooltip-side') && !trigger.querySelector('[title]') && !trigger.hasAttribute('title'))).toBe(true);
         expect(native.querySelector('[data-message-footer] span[title="src/b.ts"]')).not.toBeNull();
         expect(hub.getSnapshot().filter(({ node }) => footer?.contains(node) && !node.matches('.message-footer__facts, [data-message-action-group]'))).toHaveLength(0);
         expect(hub.getSnapshot().filter(({ node }) => !footer?.contains(node))).toHaveLength(idleIslands);
