@@ -1930,6 +1930,46 @@
           ]
         }
       ]
+    },
+    {
+      "id": "markdown-links-media",
+      "name": "Links and media in answers",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/markdown/markdownIslands.tsx", "packages/ui/src/components/chat/markdown/markdownLinkActions.ts", "packages/ui/src/components/chat/markdown/MarkdownMedia.tsx", "packages/ui/src/components/chat/markdown/MarkdownMermaid.tsx", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx"],
+      "what": "An answer can link to a project file or another session, show an image with a gallery preview, and render a Mermaid diagram.",
+      "reach": "Ask for a reply that includes a file link, a link to a second session, an embedded image and a Mermaid fence.",
+      "proof": "The diagram shows its labels, the image opens in the gallery, the file opens in Files with its contents, and the session link selects the target session.",
+      "scenarios": [
+        {
+          "id": "open",
+          "kind": "path",
+          "title": "Answer links open a file and a session, the image opens the gallery, and Mermaid renders",
+          "steps": [
+            {"do": "file.write", "path": "src/release-check.ts", "content": "export const releaseStatus = 'ready for review';\n"},
+            {"do": "session.create", "as": "target", "title": "Release discussion"},
+            {"do": "session.create", "as": "source", "title": "Release references"},
+            {"do": "open", "session": "source"},
+            {"do": "click", "on": "sidebar.row", "session": "target", "button": "right"},
+            {"do": "click", "on": "menu.item", "text": "Copy session ID"},
+            {"do": "clipboard", "equals": "{target}"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Show the release references for "},
+            {"do": "press", "key": "v", "mods": ["mod"]},
+            {"do": "click", "on": "composer.send"},
+            {"do": "see", "on": "chat.mermaidDiagram", "text": "Review release", "timeout": 60},
+            {"do": "see", "on": "chat.mermaidDiagram", "text": "Publish release"},
+            {"do": "click", "on": "chat.markdownImage", "name": "Release swatch"},
+            {"do": "see", "on": "chat.galleryImage", "name": "Release swatch", "inView": true},
+            {"do": "click", "on": "chat.galleryClose"},
+            {"do": "gone", "on": "chat.galleryImage", "name": "Release swatch"},
+            {"do": "click", "on": "chat.markdownLink", "text": "Open the release source"},
+            {"do": "see", "on": "files.tab", "text": "release-check.ts"},
+            {"do": "see", "on": "files.line", "text": "export const releaseStatus = 'ready for review';"},
+            {"do": "see", "on": "sidebar.activeRow", "session": "source"},
+            {"do": "click", "on": "chat.markdownLink", "text": "Open the release discussion"},
+            {"do": "see", "on": "sidebar.activeRow", "session": "target"}
+          ]
+        }
+      ]
     }
   ]
 }

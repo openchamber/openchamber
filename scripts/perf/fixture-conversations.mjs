@@ -786,6 +786,19 @@ const VERIFY_TURNS = [
     }],
     answer: "Releasing on the day you picked.\n",
   },
+  {
+    id: "verify_markdown_links_and_media",
+    prompt: "Show the release references for",
+    answer: (prompt) => {
+      const target = /\bses_[A-Za-z0-9_-]+/.exec(prompt)?.[0]
+      return [
+        "[Open the release source](./src/release-check.ts)",
+        target ? `[Open the release discussion](openchamber://session/${target})` : "No release discussion was supplied.",
+        "![Release swatch](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAYCAIAAAAUMWhjAAAAJElEQVR4nGNQKZ1FU8QwasGoBaMWjFowasGoBaMWjFowNCwAAEhtmS5ocEjmAAAAAElFTkSuQmCC)",
+        ["```mermaid", "flowchart LR", "  A[Review release] --> B[Publish release]", "```"].join("\n"),
+      ].join("\n\n")
+    },
+  },
 ]
 
 const TURNS = [
@@ -833,5 +846,5 @@ export const planScriptedResponse = (messages) => {
     }
     callsBefore += step.calls.length
   }
-  return { text: turn.answer, toolCalls: [] }
+  return { text: typeof turn.answer === "function" ? turn.answer(prompt) : turn.answer, toolCalls: [] }
 }
