@@ -19,7 +19,7 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 
-import type { ToolPopupContent } from './message/types';
+import type { ShowToolPopup } from './message/types';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 
@@ -151,7 +151,7 @@ const IssueLinkIcon: React.FC<{ file: { mime?: string }; kind: IssueLinkKind; cl
 
 interface MessageFilesDisplayProps {
   files: FilePart[];
-  onShowPopup?: (content: ToolPopupContent) => void;
+  onShowPopup?: ShowToolPopup;
   compact?: boolean;
   compactTilesOnly?: boolean;
   className?: string;
@@ -186,14 +186,14 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
     return target?.kind === 'popup' && !onShowPopup ? null : target;
   };
 
-  const showFilePopup = React.useCallback((file: FilePart, fileName: string) => {
+  const showFilePopup = React.useCallback((file: FilePart, fileName: string, trigger: HTMLElement) => {
     if (!onShowPopup || !file.url) {
       return;
     }
 
     const target = resolveAttachmentOpenTarget(file, [file]);
     if (target?.kind === 'popup' && !target.popup.image) {
-      onShowPopup({ ...target.popup, title: fileName });
+      onShowPopup({ ...target.popup, title: fileName }, trigger);
       return;
     }
 
@@ -206,7 +206,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
         mimeType: file.mime,
         filename: fileName,
       },
-    });
+    }, trigger);
   }, [onShowPopup]);
 
   if (fileItems.length === 0) return null;
@@ -222,7 +222,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
       const ext = fileName.includes('.') ? fileName.split('.').pop() ?? '' : '';
       const kindText = [issueLinkKind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(' · ');
       const open = openTarget
-        ? (event: React.MouseEvent) => openAttachment(openTarget, issueLinkKind ? event : undefined)
+        ? (event: React.MouseEvent<HTMLButtonElement>) => openAttachment(openTarget, issueLinkKind ? event : undefined, event.currentTarget)
         : undefined;
       return (
         <Tooltip key={`attachment-${file.url || file.filename || index}`}>
@@ -378,8 +378,8 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={() => {
-                  showFilePopup(file, fileName);
+                onClick={(event) => {
+                  showFilePopup(file, fileName, event.currentTarget);
                 }}
                 className={cn(
                   "flex items-center gap-2 p-2 rounded-lg oc-tile oc-tile-hover text-start",
@@ -416,7 +416,7 @@ MessageFilesDisplay.displayName = 'MessageFilesDisplay';
 interface ImageGalleryProps {
   urls: string[];
   caption?: string;
-  onShowPopup?: (content: ToolPopupContent) => void;
+  onShowPopup?: ShowToolPopup;
 }
 
 const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) => {
@@ -436,7 +436,7 @@ const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) =>
           <button
             key={url}
             type="button"
-            onClick={() => onShowPopup?.({
+            onClick={(event) => onShowPopup?.({
               open: true,
               title: caption || `Image ${index + 1} of ${urls.length}`,
               content: '',
@@ -445,7 +445,7 @@ const ImageGallery = memo(({ urls, caption, onShowPopup }: ImageGalleryProps) =>
                 gallery: urls.map(u => ({ url: u })),
                 index,
               },
-            })}
+            }, event.currentTarget)}
             className="relative aspect-square rounded-lg border border-edge-muted bg-muted/10 overflow-hidden group"
           >
             <img

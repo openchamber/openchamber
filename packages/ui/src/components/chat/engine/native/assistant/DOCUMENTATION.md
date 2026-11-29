@@ -12,8 +12,8 @@ hoisting state to the same native assistant view.
 React mounts into the slots for selection menus and checkboxes, expanded
 reasoning bodies, expanded notice details, shown cards, attachments, and
 the footer's facts, actions, and sheets. The existing assistant action hooks
-still own fork, plan, read-aloud, and copy feedback. The output dialog mounts
-on first use.
+still own fork, plan, read-aloud, and copy feedback. Tool bodies, attachments,
+and Markdown send preview requests through the message's list overlay.
 
 ## Invariants
 
