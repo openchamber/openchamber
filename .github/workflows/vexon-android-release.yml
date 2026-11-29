@@ -32,7 +32,7 @@ jobs:
           node-version: '26'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -54,11 +54,12 @@ jobs:
         shell: bash
         run: |
           KEYSTORE_PATH="$RUNNER_TEMP/vexon-release.keystore"
-          KEYSTORE_PASS="vexon-release-store-pass"
+          KEYSTORE_PASS="vexon-release-pass"
           KEY_ALIAS="vexon"
-          KEY_PASS="vexon-release-key-pass"
+          KEY_PASS="vexon-release-pass"
           keytool -genkeypair \
             -v \
+            -storetype PKCS12 \
             -keystore "$KEYSTORE_PATH" \
             -storepass "$KEYSTORE_PASS" \
             -alias "$KEY_ALIAS" \
