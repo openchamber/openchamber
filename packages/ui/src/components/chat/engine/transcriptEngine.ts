@@ -83,7 +83,7 @@ class TextPartView {
         this.lastReveal = performance.now();
         this.engine.stats.reveals += 1;
         const committed = commitStreamedText(this.latest);
-        if (committed.length > this.markdown.text.length || !committed.startsWith(this.markdown.text)) {
+        if (committed.length > this.markdown.text.length && committed.startsWith(this.markdown.text)) {
             this.show(committed);
         }
     }
@@ -197,6 +197,7 @@ class MessageRowView {
         const streaming = !messageCompleted(message);
         let cursor: Element | null = this.body.firstElementChild;
         let changed = false;
+        const shown = new Set<string>();
         for (const part of parts ?? []) {
             let view = this.parts.get(part.id);
             if (part.type === 'text' || part.type === 'reasoning') {
@@ -217,6 +218,7 @@ class MessageRowView {
             } else {
                 continue;
             }
+            shown.add(part.id);
             const element = view.view.element;
             if (element !== cursor) {
                 this.body.insertBefore(element, cursor);
@@ -224,6 +226,13 @@ class MessageRowView {
             } else {
                 cursor = cursor.nextElementSibling;
             }
+        }
+        for (const [id, view] of this.parts) {
+            if (shown.has(id)) continue;
+            if (view.kind === 'text') view.view.dispose();
+            view.view.element.remove();
+            this.parts.delete(id);
+            changed = true;
         }
         if (changed) this.engine.contentChanged('rows');
     }
@@ -308,11 +317,15 @@ export class TranscriptEngine {
     private grew = false;
     private textGrew = false;
     private stoppedReply: Element | null = null;
+    private landing = false;
     private firstPaint = true;
     private readonly glide: FollowGlide;
     private readonly onScroll = () => this.trackEnd();
     private readonly onWheel = (event: WheelEvent) => {
-        if (event.deltaY < 0) this.following = false;
+        if (event.deltaY >= 0) return;
+        this.following = false;
+        this.landing = false;
+        this.glide.stop();
     };
     private readonly onClick = (event: MouseEvent) => this.handleAction(event);
 
@@ -325,9 +338,9 @@ export class TranscriptEngine {
     ) {
         this.glide = createFollowGlide({
             node: scroller,
-            shouldContinue: () => this.following,
-            onSettle: () => undefined,
-            onYield: () => this.trackEnd(),
+            shouldContinue: () => this.following || this.landing,
+            onSettle: () => { this.landing = false; },
+            onYield: () => { this.landing = false; this.trackEnd(); },
             native: CSS.supports('-webkit-touch-callout', 'none'),
         });
         scroller.addEventListener('scroll', this.onScroll, { passive: true });
@@ -445,6 +458,7 @@ export class TranscriptEngine {
         const resolved = stop ? resolveFollowStop(end, stop, this.scroller.clientHeight - this.footerHeight()) : { target: end, hold: false };
         if (resolved.hold) {
             this.following = false;
+            this.landing = true;
             this.stoppedReply = stop?.reply ?? null;
         }
         this.glide.aim(resolved.target, end, instant && !resolved.hold);

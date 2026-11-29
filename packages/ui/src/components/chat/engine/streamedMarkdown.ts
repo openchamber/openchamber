@@ -1,16 +1,21 @@
 import { renderBlocks, type RenderedBlock } from './markdownDom';
 
-const CLOSED_FENCE = /(^|\n) {0,3}(`{3,}|~{3,})\s*$/;
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+
+const fenceClosed = (text: string): boolean => {
+    const lines = text.split('\n');
+    const opener = FENCE_LINE.exec(lines[0] ?? '')?.[1];
+    const closer = lines.length > 1 ? FENCE_LINE.exec(lines[lines.length - 1])?.[1] : undefined;
+    return Boolean(opener && closer && closer[0] === opener[0] && closer.length >= opener.length
+        && lines[lines.length - 1].trim() === closer);
+};
 
 const isSealed = (source: string, block: RenderedBlock): boolean => {
     const element = block.node instanceof HTMLElement ? block.node : null;
-    if (!element) return false;
+    if (!element || source.charAt(block.end) !== '\n') return false;
     const tag = element.tagName;
     if (tag === 'HR' || /^H[1-6]$/.test(tag)) return true;
-    if (element.hasAttribute('data-oc-code-source')) {
-        const text = source.slice(block.start, block.end);
-        return text.split('\n').length > 1 && CLOSED_FENCE.test(text);
-    }
+    if (element.hasAttribute('data-oc-code-source')) return fenceClosed(source.slice(block.start, block.end));
     return false;
 };
 
