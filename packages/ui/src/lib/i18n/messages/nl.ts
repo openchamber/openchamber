@@ -1675,6 +1675,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Deze pagina reageert niet meer',
   'contextPanel.browser.crashedHint': 'De pagina is meerdere keren vastgelopen. Herlaad om het opnieuw te proberen.',
   'contextPanel.browser.devServers.title': 'Actieve dev servers',
+  'contextPanel.browser.devServers.otherFolders': 'Overig',
   'projectActions.toast.multipleServers': 'Meerdere servers gestart — kies er een in het browserpaneel',
   'contextPanel.browser.devServers.justStarted': 'Net gestart',
   'contextPanel.browser.devServers.unavailable': 'Kan niet controleren welke dev servers actief zijn.',

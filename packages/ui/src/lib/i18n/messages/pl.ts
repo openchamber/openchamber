@@ -2048,6 +2048,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.crashed': 'Ta strona przestała odpowiadać',
   'contextPanel.browser.crashedHint': 'Strona kilkakrotnie uległa awarii. Odśwież, aby spróbować ponownie.',
   'contextPanel.browser.devServers.title': 'Działające serwery deweloperskie',
+  'contextPanel.browser.devServers.otherFolders': 'Inne',
   'projectActions.toast.multipleServers': 'Uruchomiło się kilka serwerów — wybierz jeden w panelu przeglądarki',
   'contextPanel.browser.devServers.justStarted': 'Właśnie uruchomione',
   'contextPanel.browser.devServers.unavailable': 'Nie udało się sprawdzić działających serwerów deweloperskich.',

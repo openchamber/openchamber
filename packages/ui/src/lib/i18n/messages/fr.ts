@@ -3590,6 +3590,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Cette page ne répond plus',
   'contextPanel.browser.crashedHint': 'La page a planté plusieurs fois de suite. Rechargez pour réessayer.',
   'contextPanel.browser.devServers.title': 'Serveurs de développement actifs',
+  'contextPanel.browser.devServers.otherFolders': 'Autres',
   'projectActions.toast.multipleServers': 'Plusieurs serveurs ont démarré — choisissez-en un dans le panneau navigateur',
   'contextPanel.browser.devServers.justStarted': 'Démarrés à l’instant',
   'contextPanel.browser.devServers.unavailable': 'Impossible de vérifier les serveurs de développement actifs.',

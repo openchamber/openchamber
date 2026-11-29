@@ -1592,6 +1592,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.crashed': 'توقفت هذه الصفحة عن الاستجابة',
   'contextPanel.browser.crashedHint': 'تعطلت الصفحة مرارًا. أعد التحميل للمحاولة مجددًا.',
   'contextPanel.browser.devServers.title': 'خوادم التطوير العاملة',
+  'contextPanel.browser.devServers.otherFolders': 'أخرى',
   'projectActions.toast.multipleServers': 'بدأ تشغيل عدة خوادم — اختر واحدًا في لوحة المتصفح',
   'contextPanel.browser.devServers.justStarted': 'بدأ للتو',
   'contextPanel.browser.devServers.unavailable': 'تعذّر التحقق من خوادم التطوير العاملة.',

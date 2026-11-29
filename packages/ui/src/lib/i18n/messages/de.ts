@@ -1420,6 +1420,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Diese Seite reagiert nicht mehr',
   'contextPanel.browser.crashedHint': 'Die Seite ist mehrfach abgestürzt. Lade neu, um es erneut zu versuchen.',
   'contextPanel.browser.devServers.title': 'Laufende Dev-Server',
+  'contextPanel.browser.devServers.otherFolders': 'Andere',
   'projectActions.toast.multipleServers': 'Mehrere Server gestartet — wähle einen im Browser-Panel',
   'contextPanel.browser.devServers.justStarted': 'Gerade gestartet',
   'contextPanel.browser.devServers.unavailable': 'Laufende Dev-Server konnten nicht geprüft werden.',

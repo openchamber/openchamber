@@ -1700,6 +1700,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.crashed': '此頁面已停止回應',
   'contextPanel.browser.crashedHint': '頁面反覆當機。請重新載入後再試。',
   'contextPanel.browser.devServers.title': '執行中的開發伺服器',
+  'contextPanel.browser.devServers.otherFolders': '其他',
   'projectActions.toast.multipleServers': '啟動了多個伺服器 — 請在瀏覽器面板中選擇',
   'contextPanel.browser.devServers.justStarted': '剛剛啟動',
   'contextPanel.browser.devServers.unavailable': '無法檢查執行中的開發伺服器。',

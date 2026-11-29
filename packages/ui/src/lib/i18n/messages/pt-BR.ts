@@ -1671,6 +1671,7 @@ export const dict: Record<I18nKey, string> = {
   "contextPanel.browser.crashed": "Esta página parou de responder",
   "contextPanel.browser.crashedHint": "A página falhou várias vezes seguidas. Recarregue para tentar de novo.",
   "contextPanel.browser.devServers.title": "Servidores de desenvolvimento em execução",
+  "contextPanel.browser.devServers.otherFolders": "Outros",
   "projectActions.toast.multipleServers": "Vários servidores iniciaram — escolha um no painel do navegador",
   "contextPanel.browser.devServers.justStarted": "Recém-iniciados",
   "contextPanel.browser.devServers.unavailable": "Não foi possível verificar os servidores de desenvolvimento em execução.",

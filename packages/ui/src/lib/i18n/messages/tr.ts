@@ -1554,6 +1554,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Bu sayfa yanıt vermeyi bıraktı',
   'contextPanel.browser.crashedHint': 'Sayfa tekrar tekrar çöktü. Tekrar denemek için yeniden yükle.',
   'contextPanel.browser.devServers.title': 'Çalışan dev server\'lar',
+  'contextPanel.browser.devServers.otherFolders': 'Diğer',
   'projectActions.toast.multipleServers': 'Birden fazla server başlatıldı — tarayıcı panelinden birini seç',
   'contextPanel.browser.devServers.justStarted': 'Az önce başlatıldı',
   'contextPanel.browser.devServers.unavailable': 'Çalışan dev server\'lar kontrol edilemedi.',

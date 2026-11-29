@@ -1680,6 +1680,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'This page stopped responding',
   'contextPanel.browser.crashedHint': 'The page crashed repeatedly. Reload to try again.',
   'contextPanel.browser.devServers.title': 'Running dev servers',
+  'contextPanel.browser.devServers.otherFolders': 'Other',
   'projectActions.toast.multipleServers': 'Several servers started — pick one in the browser panel',
   'contextPanel.browser.devServers.justStarted': 'Just started',
   'contextPanel.browser.devServers.unavailable': 'Could not check for running dev servers.',

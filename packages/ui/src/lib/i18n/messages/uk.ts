@@ -1671,6 +1671,7 @@ export const dict: Record<I18nKey, string> = {
   "contextPanel.browser.crashed": "Ця сторінка перестала відповідати",
   "contextPanel.browser.crashedHint": "Сторінка аварійно завершувалась кілька разів поспіль. Перезавантажте, щоб спробувати ще раз.",
   "contextPanel.browser.devServers.title": "Запущені dev-сервери",
+  "contextPanel.browser.devServers.otherFolders": "Інші",
   "projectActions.toast.multipleServers": "Запустилося кілька серверів — оберіть у панелі браузера",
   "contextPanel.browser.devServers.justStarted": "Щойно запущені",
   "contextPanel.browser.devServers.unavailable": "Не вдалося перевірити запущені dev-сервери.",

@@ -1591,6 +1591,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'הדף הזה הפסיק להגיב',
   'contextPanel.browser.crashedHint': 'הדף קרס שוב ושוב. אפשר לטעון מחדש כדי לנסות שוב.',
   'contextPanel.browser.devServers.title': 'שרתי פיתוח פעילים',
+  'contextPanel.browser.devServers.otherFolders': 'אחרים',
   'projectActions.toast.multipleServers': 'כמה שרתים הופעלו — יש לבחור אחד בחלונית הדפדפן',
   'contextPanel.browser.devServers.justStarted': 'הופעל זה עתה',
   'contextPanel.browser.devServers.unavailable': 'לא ניתן היה לבדוק אם יש שרתי פיתוח פעילים.',
