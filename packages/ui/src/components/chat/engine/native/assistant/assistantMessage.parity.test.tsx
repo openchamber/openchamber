@@ -9,8 +9,11 @@ import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-sys
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { I18nProvider } from '@/lib/i18n';
 import type { AssistantMessage, Part, ReasoningPart, TextPart, ToolPart } from '@/lib/opencode/model';
-import { sessionNoticePart } from '@/lib/opencode/session-notices';
+import { sessionNoticePart, type SessionNotice } from '@/lib/opencode/session-notices';
+import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
+import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { getDefaultTheme } from '@/lib/theme/themes';
+import { delay } from '@/lib/timing/delay';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -216,7 +219,7 @@ function markup(node: Element): string {
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;
-            let normalized = value.replace(/(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_|oc-error-detail-\d+|oc-reasoning-\d+)/g, 'react-id');
+            let normalized = value.replace(/(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_|oc-error-detail-\d+|oc-reasoning-\d+|oc-notice-detail-\d+)/g, 'react-id');
             if (name === 'style') normalized = normalized.replace(/\s*:\s*/g, ':').replace(/\s*;\s*/g, ';').replace(/;$/, '');
             if (value !== normalized) element.setAttribute(name, normalized);
         }
@@ -388,11 +391,129 @@ test('plain reasoning uses native text', async () => {
     useUIStore.setState({ collapsibleThinkingBlocks: false });
     await compare(assistant([reasoning, response]));
 });
-test('session notice parts remain in reading order', async () => {
-    const notice = sessionNoticePart({ id: 'notice', sessionID: sessionId, role: 'synthetic', time: { created }, text: 'Restarted' },
-        { kind: 'plugin', label: 'Plugin notice', text: 'Restarted' }, messageId, 'before');
-    await compare(assistant([notice, response]));
-    expect(host.querySelector('[data-native]')?.textContent).toContain('Plugin notice');
+const noticeInput = (notice: SessionNotice) => assistant([
+    sessionNoticePart({ id: 'notice', sessionID: sessionId, role: 'synthetic', time: { created }, text: notice.text }, notice, messageId, 'before'),
+    response,
+]);
+const requestNotice: SessionNotice = {
+    kind: 'pull-request', url: 'https://gitlab.com/acme/app/-/merge_requests/7', number: 7,
+    events: ['checks-failed', 'activity', 'queue-removed', 'behind', 'checks-passed', 'conflict', 'merged', 'closed'],
+    failedChecks: ['lint', 'unit'], authors: ['Bob'], queueRemovalReason: 'new commits', text: 'Wake envelope',
+};
+const details = '> A **Markdown** detail.\n\n- Second line.';
+const noticeCases: { name: string; notice: SessionNotice; icon: string; disclosure: boolean }[] = [
+    { name: 'plugin', notice: { kind: 'plugin', label: 'Plugin notice', text: details }, icon: 'information', disclosure: true },
+    { name: 'restart', notice: { kind: 'restart', text: details }, icon: 'information', disclosure: true },
+    { name: 'failed command', notice: { kind: 'command-failed', command: 'build', text: details }, icon: 'error-warning', disclosure: true },
+    { name: 'move with a folder', notice: { kind: 'moved', folder: 'C:\\repos\\worktree\\', text: details }, icon: 'information', disclosure: true },
+    { name: 'move without a folder', notice: { kind: 'moved', folder: null, text: details }, icon: 'information', disclosure: true },
+    { name: 'pull request', notice: requestNotice, icon: 'git-pull-request', disclosure: false },
+    { name: 'timer fired', notice: { kind: 'extension-wait', subject: 'Timer', outcome: 'fired', timerMinutes: 5, summary: details, text: 'Wake' }, icon: 'timer', disclosure: false },
+    { name: 'wait fired', notice: { kind: 'extension-wait', subject: 'Review', outcome: 'fired', summary: details, text: 'Wake' }, icon: 'timer', disclosure: true },
+    { name: 'script wait ended', notice: { kind: 'extension-wait', subject: 'Script', outcome: 'ended', scriptMinutes: 5, summary: details, text: 'Wake' }, icon: 'timer', disclosure: true },
+    { name: 'page answered', notice: { kind: 'page-answer', outcome: 'answered', title: 'Schema', summary: 'B', details, text: 'Wake' }, icon: 'survey', disclosure: true },
+    { name: 'page declined', notice: { kind: 'page-answer', outcome: 'declined', title: 'Schema', summary: '', details: '', text: 'Wake' }, icon: 'survey', disclosure: false },
+    { name: 'page not drawn', notice: { kind: 'page-answer', outcome: 'ui-not-drawn', title: 'Schema', summary: '', details, text: 'Wake' }, icon: 'error-warning', disclosure: true },
+    { name: 'lead handover', notice: { kind: 'lead-handover', title: 'Review', text: 'Wake' }, icon: 'lead', disclosure: false },
+    { name: 'single lead answer', notice: { kind: 'lead-answer', answers: [{ question: 'Ready?', answer: 'Yes' }], suggestions: [], text: 'Wake' }, icon: 'survey', disclosure: false },
+    { name: 'lead reply with suggestions', notice: { kind: 'lead-answer', answers: [{ question: 'Ready?', answer: 'Yes' }], suggestions: [{ item: 'Ship', accepted: true }, { item: 'Wait', accepted: false }], text: 'Wake' }, icon: 'survey', disclosure: true },
+];
+
+for (const { name, notice, icon, disclosure } of noticeCases) {
+    test(`session notice: ${name} keeps the React markup and needs no idle island`, async () => {
+        const { react, native } = await draw(noticeInput(notice));
+        expect(markup(native)).toBe(markup(react));
+        const row = native.querySelector(`use[href="#oc-${icon}"]`)?.closest('[data-reasoning-block-id], a, div.flex.w-full');
+        expect(Boolean(row)).toBe(true);
+        expect((row?.closest('[data-oc-island]') ?? row)?.nextElementSibling?.getAttribute('data-message-text-export-source')).toBe('true');
+        expect(row?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe(disclosure ? 'false' : undefined);
+        expect(Boolean(row?.closest('[data-oc-island]'))).toBe(false);
+        expect(Boolean(row?.querySelector('[data-oc-island]'))).toBe(false);
+    });
+}
+
+test('the notice link updates repository terminology and preserves click routing', async () => {
+    const { ordered } = useSourceControlProviderRegistry.getState();
+    const opened: unknown[][] = [];
+    Object.defineProperty(browser, 'open', { value: (...args: unknown[]) => { opened.push(args); return null; } });
+    try {
+        useSourceControlProviderRegistry.setState({ ordered: [] });
+        const value = noticeInput(requestNotice);
+        const { native, react } = await draw(value, 'mini-chat');
+        const link = native.querySelector('a');
+        const oracle = react.querySelector('a');
+        if (!link || !oracle) throw new Error('Notice link did not mount');
+        expect(link.textContent).toContain('Pull request #7');
+        await act(async () => { useSourceControlProviderRegistry.setState({ ordered: [gitlabLikeDescriptor()] }); });
+        expect(link.textContent).toContain('Merge request !7');
+        expect(markup(native)).toBe(markup(react));
+        for (const target of [link, oracle]) {
+            for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+                const event = new MouseEvent('click', { ...modifier, bubbles: true, cancelable: true });
+                target.dispatchEvent(event);
+                expect(event.defaultPrevented).toBe(false);
+            }
+            const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+            target.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+        }
+        expect(opened.filter(([, , features]) => features === 'noopener,noreferrer')).toEqual([
+            [requestNotice.url, '_blank', 'noopener,noreferrer'],
+            [requestNotice.url, '_blank', 'noopener,noreferrer'],
+        ]);
+        expect(Boolean(link.closest('[data-oc-island]'))).toBe(false);
+    } finally {
+        await act(async () => { useSourceControlProviderRegistry.setState({ ordered }); });
+    }
+});
+
+test('a notice link retains the React javascript URL guard', async () => {
+    const { native, react } = await draw(noticeInput({ ...requestNotice, url: ' \tJaVaScRiPt:\nvoid(0)' }));
+    const href = react.querySelector('a')?.getAttribute('href');
+    expect(href).toContain('blocked a javascript: URL');
+    expect(native.querySelector('a')?.getAttribute('href')).toBe(href);
+});
+
+test('a notice disclosure opens by keyboard and its line closes the measured details', async () => {
+    const { native, react, hub } = await draw(noticeInput({ kind: 'plugin', label: 'Details', text: details }));
+    const idleIslands = hub.getSnapshot().length;
+    const row = (parent: Element) => {
+        const block = parent.querySelector('[data-reasoning-block-id]');
+        const button = block?.querySelector('[role="button"]');
+        if (!block || !button) throw new Error('Notice disclosure did not mount');
+        return { block, button };
+    };
+    const rows = [row(native), row(react)];
+    let expands = 0;
+    native.addEventListener('openchamber:row-expand', () => expands++);
+    for (const key of ['Enter', ' ']) {
+        await act(async () => {
+            for (const { button } of rows) {
+                const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+                button.dispatchEvent(event);
+                expect(event.defaultPrevented).toBe(true);
+            }
+        });
+        for (const { block, button } of rows) {
+            expect(button.getAttribute('aria-expanded')).toBe('true');
+            const body = document.getElementById(button.getAttribute('aria-controls') ?? '');
+            expect(body?.parentElement === block).toBe(true);
+            expect(body?.querySelector('[data-scrollable] strong')?.textContent).toBe('Markdown');
+        }
+        await act(async () => { await delay(260); });
+        expect(markup(native)).toBe(markup(react));
+        await act(async () => {
+            for (const { block } of rows) {
+                block.querySelector('.relative.ms-2 > span')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+            }
+        });
+        expect(rows.map(({ button }) => button.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+        await act(async () => { await delay(240); });
+        expect(markup(native)).toBe(markup(react));
+    }
+    expect(expands).toBe(2);
+    expect(hub.getSnapshot().length).toBe(idleIslands);
+    expect(Boolean(rows[0].block.closest('[data-oc-island]'))).toBe(false);
 });
 test('the short error notice replaces copy text', async () => {
     const { native, react, hub } = await draw(assistant([], { finish: 'error', error: {
