@@ -64,7 +64,9 @@ when the row holder changes), `DelegatedTooltip` on the scroll node for
 Still open on the coordinator's side:
 
 1. Check and pick the worker branches `engine/port-U<n>`.
-2. Phase 4.
+2. U12 (coordinator).
+3. Verify scenarios for *Features only parity covers*.
+4. Phase 4.
 
 ## Porting units
 
@@ -160,6 +162,53 @@ repo root. No browser is needed. Paths are under
   extended with two answers, a backward drag across slices, a page card, and
   a body replaced during a comment; the coordinator runs verify
   `chat.selection.menu` and `chat.selection.kept-text`.
+
+## Features only parity covers
+
+Transcript features the engine now draws that no `bun run verify` scenario
+plays in the running app; happy-dom parity is their only proof. Before the
+branch lands, each gets a verify scenario (zone `scripts/verify/zones/chat.json`
+unless noted), so the swap is proven in the app. Add a line here whenever a
+picked unit replaces something no scenario plays, and strike it when its
+scenario lands.
+
+| Feature (source) | Scenario to add |
+|---|---|
+| Assistant attachment grid: file, PDF, issue and diagram tiles, image thumbnail with load failure (U10) | An answer with attachments shows its tiles; a file tile opens its preview, an issue tile opens the link, a diagram tile opens Files |
+| Attachment and image previews through overlays, focus back on the opener, row held while open (U4) | Opening a prompt's image chip and an answer's file tile shows the preview; Escape closes it and focus returns to the chip; scrolling while it is open keeps it |
+| Session notice parts in an answer: plugin, restart, moved, command failed, PR (link opens in chat), page answer, lead answer, extension wait; details open and close (U8) | A session with notice parts shows each line; opening details shows the Markdown body; the PR line opens the PR |
+| Long assistant error with Show more / Show less, response details with formatted JSON (U5) | A provider error longer than the preview expands and collapses; Show details shows the JSON response |
+| Reasoning disclosure opened and closed, live trace following its end, search reveal into an expanded body (U9) | Clicking a folded thinking block shows its text and folds it again; a live trace opened mid-stream keeps its end in view |
+| Tooltips on native buttons through `data-row-tooltip` (U3, U10) | Hovering a tool row's quick-open button and an attachment tile shows its label |
+| Grouped Read buttons opening their files (U11), webfetch and skill rows | A turn that read two files shows both on one row and each opens its file |
+| Markdown in answers: file reference links, session links, code block copy, a Mermaid diagram, an image gallery, a streaming code block keeping its lines (phase 2, U6) | An answer with each of these: the file link opens Files, the session link opens the session, Copy copies the code, the diagram renders, the image opens the gallery; selecting a line of a code block while it streams keeps the selection |
+| Prompt parts: attachment strip, inline attachment and reference chips, terminal and change-request context, shared page card, skill/agent/session mentions, RTL text (phase 2) | A prompt with each part renders it; chips open their targets |
+| Hoisted page cards in a turn and in the fold's live preview (phase 2) | A turn that rendered a page shows the card between its steps and keeps it while the turn runs |
+| Waiting notice in a turn head before the first step (phase 2 review) | A plugin notice sent before the first step shows under the prompt |
+| Focus kept in a sticky prompt while its answer streams (phase 2 review) | Tabbing to a sticky prompt's action during a stream keeps focus there |
+| Rows released far away and built again keep store-held state: an opened tool row, an expanded Activity, an open reasoning block (engine) | Opening a tool row, scrolling a long session far up and back shows it still open |
+| Selection kept across released rows while scrolling (engine, `useTranscriptSelectionHold`; today only `packages/ui/tests/chat-history-scroll.browser.mjs`) | Selecting from one answer, scrolling far away and back keeps the selection and copies it whole |
+| One text selection menu per list (U12, when it lands) | The existing `chat.selection.menu` and `chat.selection.kept-text`, plus a backward drag across two slices of one answer |
+
+## Dead code to remove before landing
+
+`bun run dead-code` on 225c360b4a, left by the engine work (the full gate
+fails on it; `--fast` skips it). Remove at the end, after the units that touch
+these files are picked:
+
+- Unused files: `engine/engineIcons.ts`, `engine/markdownDom.ts`,
+  `engine/streamedMarkdown.ts` (prototype leftovers).
+- Unused exports: `ISLAND_HOST_SELECTOR` (`native/dom.ts`), `diffCountElement`
+  (`native/rows/lines.ts`), `TRANSCRIPT_LIST_CLASS` and `TRANSCRIPT_ROW_CLASS`
+  (`transcriptList.ts`), `confirmMarkdownFile` (`markdown/markdownFileReferences.ts`),
+  the `useNativeToolRowsEnvironment` re-export (`native/tools/index.ts`), and
+  `createHastElement`, `addDisclosureIcon`, `addAlertTitle`
+  (`native/markdown/markdownDom.ts`).
+- Unused exported types: `NativeMarkdownOptions` (`native/markdown/index.ts`),
+  `ExpandableToolRowInput` and `StaticToolRowInput` (`native/tools/index.ts`),
+  `TranscriptListBinding` (`hooks/useTranscriptList.ts`).
+- Not ours, also reported: `packages/web/server/lib/git/credential-helper.js`,
+  `ssh-wrapper.js`.
 
 ## Working tree
 
