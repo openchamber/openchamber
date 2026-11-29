@@ -17,6 +17,7 @@ Object.assign(globalThis, {
   SVGElement: browser.SVGElement, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser,
   Event: browser.Event, MouseEvent: browser.MouseEvent, KeyboardEvent: browser.KeyboardEvent,
   Range: browser.Range, XMLSerializer: browser.XMLSerializer, IntersectionObserver: browser.IntersectionObserver,
+  CSSStyleSheet: browser.CSSStyleSheet, getComputedStyle: browser.getComputedStyle.bind(browser),
   ResizeObserver: browser.ResizeObserver, requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
 });
@@ -29,6 +30,7 @@ const sessionId = 'ses_example';
 
 let Native: typeof import('./nativeMarkdown');
 let Renderer: typeof import('../../../MarkdownRendererImpl');
+let ParityHarness: typeof import('../testing/parity')['ParityHarness'];
 let NativeMarkdownIslands: typeof import('./markdownIslands')['NativeMarkdownIslands'];
 let I18nProvider: typeof import('@/lib/i18n')['I18nProvider'];
 let SyncRuntimeContext: typeof import('@/sync/sync-runtime-context')['SyncRuntimeContext'];
@@ -47,8 +49,10 @@ beforeAll(async () => {
     if (url.pathname === '/api/fs/find-by-name') return Response.json({ paths: [] });
     if (url.pathname === '/api/location') return Response.json({ directory, project: { directory } });
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/home/test' });
-    if (url.pathname === '/api/config/settings') return Response.json({});
-    if (url.pathname === '/api/session') return Response.json({ data: [] });
+    if (url.pathname === '/api/session-warming') return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
+    if (url.pathname.includes('/event')) return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } });
+    if (url.pathname === '/api/config' || url.pathname === '/api/config/settings') return Response.json({ data: [] });
+    if (url.pathname === '/api/session') return Response.json({ data: [], cursor: {} });
     if (url.pathname === `/api/session/${sessionId}`) return Response.json({
       data: {
         id: sessionId, location: { directory }, projectID: 'project', title: 'Example',
@@ -77,6 +81,7 @@ beforeAll(async () => {
   };
   Native = await import('./nativeMarkdown');
   Renderer = await import('../../../MarkdownRendererImpl');
+  ({ ParityHarness } = await import('../testing/parity'));
   NativeMarkdownIslands = (await import('./markdownIslands')).NativeMarkdownIslands;
   I18nProvider = (await import('@/lib/i18n')).I18nProvider;
   document.body.append(reactHost, nativeHost, islandRoot);
@@ -106,6 +111,9 @@ function normalized(element: Element): NormalizedNode {
   const clone = element.cloneNode(true);
   if (!(clone instanceof Element)) throw new Error('Expected a Markdown root element');
   for (const host of clone.querySelectorAll('[data-oc-island]')) host.replaceWith(...Array.from(host.childNodes));
+  for (const button of clone.querySelectorAll('[data-streamdown="code-block-actions"] > button[data-row-tooltip]')) {
+    button.removeAttribute('data-row-tooltip');
+  }
   const serialize = (node: Node): NormalizedNode => {
     if (!(node instanceof Element)) return node.textContent;
     const attrs = node.getAttributeNames().sort().map((name) => {
@@ -124,6 +132,7 @@ const corpus = {
   links: `[named](https://example.com/path) https://example.org [mail](mailto:user@example.com) [relative](./page) [file](${filePath}) \`src/file.ts\` [session](openchamber://session/${sessionId}) [bad](javascript:alert(1))`,
   footnotes: 'Here is a footnote[^note].\n\n[^note]: The referenced note.',
   fences: '```javascript\nconst x = 1;\n```\n\n```bash\nprintf "works"\n```\n\n```unknown\none\n\nthree\n```\n\n```text\nthis one never closed',
+  proposal: '```diff\n-old\n+new\n```',
   widgets: '| Name | Count |\n| --- | ---: |\n| [`id`](https://example.com) | 1 |\n\n![remote](https://example.com/snapshot.png)',
   math: 'Inline \\(x^2 + 1\\) is here.\n\n\\[\n\\sqrt{\\frac{a}{b}}=2,\\quad\\overrightarrow{AB}\n\\]',
   script: '漢字**强调**と~~日本語~~。\n\nهذا نص عربي مع TypeScript\n\nשלום **עולם**',
@@ -178,9 +187,14 @@ async function fixture(messageId: string, source: string, streaming: boolean) {
       for (let end = stride; end < source.length; end += stride) await draw(source.slice(0, end), true);
       await draw(source, true);
       compare();
+      if (messageId.startsWith('fences')) expect(hub.getSnapshot()).toHaveLength(0);
     }
     await draw(source, false);
     compare();
+    if (messageId.startsWith('fences')) expect(hub.getSnapshot()).toHaveLength(0);
+    if (messageId.startsWith('proposal')) {
+      expect(view.element.querySelector('[data-streamdown="code-block-actions"]')?.children.length).toBe(1);
+    }
     if (enableFileReferences) {
       const refs = Array.from(view.element.querySelectorAll<HTMLElement>('[data-openchamber-file-path]'));
       expect(refs.map((ref) => ref.getAttribute('data-openchamber-file-path'))).toEqual([filePath, filePath]);
@@ -281,12 +295,141 @@ test('appending to an open code fence keeps earlier line nodes and the code cont
     const strip = controls();
     expect(lines).toHaveLength(2);
     await draw('Intro\n\n```ts\nconst a = 1;\nconst b = 2;\nconst c = 3;');
-    expect(body()).toBe(code);
-    expect(Array.from(body()?.children ?? []).slice(0, 2)).toEqual(lines);
+    expect(body() === code).toBe(true);
+    expect(lines.every((line, index) => body()?.children[index] === line)).toBe(true);
     expect(body()?.children).toHaveLength(3);
-    expect(controls()).toBe(strip);
+    expect(controls() === strip).toBe(true);
     expect(code?.closest('[data-oc-code-source]')?.getAttribute('data-oc-code-source')).toBe('const a = 1;\nconst b = 2;\nconst c = 3;');
+    const clipboard = spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    try {
+      await act(async () => strip?.querySelectorAll('button')[1]?.click());
+      expect(clipboard.mock.calls).toEqual([['const a = 1;\nconst b = 2;\nconst c = 3;']]);
+      expect(hub.getSnapshot()).toHaveLength(0);
+    } finally {
+      clipboard.mockRestore();
+    }
   } finally {
     view.dispose();
+  }
+});
+
+test('only a settled nonempty runnable reply renders Run and its stored output', async () => {
+  const { IslandHost } = await import('../IslandHost');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
+  const { createWebAPIs } = await import('../../../../../../../web/src/api/index');
+  const { replyCommandNote } = await import('@/lib/opencode/reply-command');
+  await import('../../../markdown/ReplyCommand');
+  const hub = new IslandHub();
+  const view = new Native.NativeMarkdownView({ messageId: 'runnable', sessionId, directory, theme }, hub);
+  const source = '```sh\nprintf example\n```\n\n```sh\n\n```';
+  const controls = () => view.element.querySelector('[data-streamdown="code-block-actions"]');
+  const store = sync.childStores.ensureChild(directory);
+  const { message } = store.getState();
+  const base = { sessionID: sessionId, time: { created: 1 } };
+  store.setState({ message: { ...message, [sessionId]: [
+    { ...base, id: 'note', role: 'synthetic', ...replyCommandNote({ replyMessageID: 'runnable', command: 'printf example', shellMessageID: 'shell', continuationID: 'more' }) },
+    { ...base, id: 'shell', role: 'shell', shellID: 'sh_test', command: 'printf example', status: 'exited', exit: 0,
+      output: { output: 'example', cursor: 7, size: 7, truncated: false } },
+  ] } });
+  try {
+    nativeHost.replaceChildren(view.element);
+    await act(async () => portals.render(<Providers><RuntimeAPIContext.Provider value={createWebAPIs()}>
+      <ThemeSystemProvider>
+        <Renderer.MarkdownContent content={source} directory={directory} mode="static" uiBlocks settled sessionId={sessionId} messageId="runnable" />
+        <IslandHost hub={hub} />
+      </ThemeSystemProvider>
+    </RuntimeAPIContext.Provider></Providers>));
+    view.update(source, true);
+    hub.commit();
+    expect(hub.getSnapshot()).toHaveLength(0);
+    const copy = controls()?.lastElementChild;
+    await act(async () => { view.update(source, false); hub.commit(); });
+    expect(hub.getSnapshot()).toHaveLength(1);
+    expect(view.element.querySelectorAll('[data-reply-command-run]')).toHaveLength(1);
+    expect(controls()?.querySelector('[data-reply-command-run]')).toBeTruthy();
+    const body = view.element.querySelector('[data-streamdown="code-block-body"]');
+    const output = body?.nextElementSibling?.querySelector('[data-reply-command-output]');
+    expect(output?.textContent).toContain('example');
+    const oracleActions = islandRoot.querySelector('[data-streamdown="code-block-actions"]');
+    const oracleOutput = islandRoot.querySelector('[data-reply-command-output]');
+    const nativeActions = controls();
+    if (!oracleActions || !oracleOutput || !nativeActions || !output) throw new Error('Missing runnable fence content');
+    expect(normalized(nativeActions)).toEqual(normalized(oracleActions));
+    expect(normalized(output)).toEqual(normalized(oracleOutput));
+    expect(controls()?.lastElementChild === copy).toBe(true);
+  } finally {
+    await act(async () => { view.dispose(); hub.commit(); portals.render(null); });
+    store.setState({ message });
+  }
+  expect(hub.getSnapshot()).toHaveLength(0);
+});
+
+test('a confirmed file reference in an otherwise plain fence opens by keyboard', async () => {
+  const { IslandHost } = await import('../IslandHost');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const hub = new IslandHub();
+  const view = new Native.NativeMarkdownView({ messageId: 'file-fence', directory, theme }, hub);
+  const previous = useUIStore.getState().pendingFileFocusPath;
+  try {
+    nativeHost.replaceChildren(view.element);
+    await act(async () => {
+      portals.render(<Providers><IslandHost hub={hub} /></Providers>);
+      view.update(`\`\`\`text\n${filePath}\n\`\`\``, false);
+      hub.commit();
+    });
+    const ref = view.element.querySelector('[data-openchamber-file-link="true"]');
+    expect(ref?.getAttribute('tabindex')).toBe('0');
+    useUIStore.setState({ pendingFileFocusPath: null });
+    await act(async () => ref?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(useUIStore.getState().pendingFileFocusPath).toBe(filePath);
+  } finally {
+    await act(async () => { view.dispose(); hub.commit(); portals.render(null); });
+    useUIStore.setState({ pendingFileFocusPath: previous });
+  }
+});
+
+test('native fence buttons match React copy and wrap and delegate their tooltips', async () => {
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const harness = new ParityHarness(sessionId, directory);
+  const view = new Native.NativeMarkdownView({ messageId: 'action-parity', directory, theme }, harness.hub);
+  const source = '```ansi\n\x1b[31mred\x1b[0m\n\n  indented\n```';
+  const originalWrap = useUIStore.getState().codeBlockLineWrap;
+  const clipboard = spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  const buttons = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLButtonElement>('[data-streamdown="code-block-actions"] > button'));
+  const [oracleStrip, nativeStrip] = [document.createElement('div'), document.createElement('div')];
+  const compare = (oracle: HTMLElement) => {
+    const native = buttons(view.element);
+    expect(native.map((button) => button.dataset.rowTooltip)).toEqual(native.map((button) => button.getAttribute('aria-label')));
+    oracleStrip.replaceChildren(...buttons(oracle).map((button) => button.cloneNode(true)));
+    nativeStrip.replaceChildren(...native.map((button) => button.cloneNode(true)));
+    for (const button of buttons(view.element)) expect(button.closest('[data-oc-island]') === null).toBe(true);
+    for (const button of nativeStrip.children) button.removeAttribute('data-row-tooltip');
+    expect(normalized(nativeStrip)).toEqual(normalized(oracleStrip));
+  };
+  try {
+    useUIStore.getState().setCodeBlockLineWrap(false);
+    harness.native.append(view.element);
+    await harness.render(<Renderer.MarkdownContent content={source} directory={directory} mode="static" />);
+    await harness.commit(() => view.update(source, false));
+    const oracle = document.querySelector<HTMLElement>('[data-parity-oracle]');
+    if (!oracle) throw new Error('React Markdown did not mount');
+    const [wrap, copy] = buttons(view.element);
+    const [oracleWrap, oracleCopy] = buttons(oracle);
+    await act(async () => { oracleCopy?.click(); copy?.click(); });
+    expect(clipboard.mock.calls).toEqual([['\x1b[31mred\x1b[0m\n\n  indented'], ['\x1b[31mred\x1b[0m\n\n  indented']]);
+    expect(copy?.querySelector('use')?.getAttribute('href')).toBe('#oc-check');
+    await act(async () => wrap?.click());
+    expect(useUIStore.getState().codeBlockLineWrap).toBe(true);
+    expect(oracleWrap?.getAttribute('aria-pressed')).toBe('true');
+    expect(view.element.querySelector('[data-oc-code-source]')?.getAttribute('data-code-wrap')).toBe('true');
+    expect(buttons(view.element)[0] === wrap).toBe(true);
+    compare(oracle);
+    expect(harness.hub.getSnapshot()).toHaveLength(0);
+  } finally {
+    clipboard.mockRestore();
+    view.dispose();
+    await harness.dispose();
+    useUIStore.getState().setCodeBlockLineWrap(originalWrap);
   }
 });

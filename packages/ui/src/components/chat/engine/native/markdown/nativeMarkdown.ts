@@ -12,6 +12,7 @@ import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { getDefaultTheme } from '@/lib/theme/themes';
+import { isRunnableLanguage } from '@/lib/opencode/reply-command';
 import { getExternalFaviconUrl, isLoopbackHttpUrl } from '@/lib/url';
 import { claimGuestIdentifier, guestLinksVersion } from '@/lib/guests/links';
 import { useGuestScopeStore } from '@/lib/guests/folders';
@@ -39,12 +40,13 @@ import { MarkdownDiff } from '../../../markdown/MarkdownDiff';
 import { alertTitleKey } from '../../../markdown/markdownAlertPresentation';
 import { hastString } from '../../../markdown/hastProperty';
 import { plainCodeLines, singleCodeBlock, syncCodeLines, type LiveCode } from './nativeCodeBlock';
+import { createCodeActions, syncCommandHosts } from './nativeCodeActions';
 import { markdownAlertKind } from '../../../markdown/remarkAlerts';
 import { fenceUiBlocks, loadProgramCheck, needsProgramCheck } from '../../../uiBlocks/taggedBlocks';
 import { el, iconElement, isInsideIsland, islandHost, setAttributes, syncAttribute } from '../dom';
 import type { IslandHandle, IslandSink } from '../islandHub';
 import {
-  NativeCodeActions, NativeMarkdownIslands, type IslandEntry, type IslandRenderState,
+  RunnableCodeIsland, NativeMarkdownIslands, type IslandEntry, type IslandRenderState,
 } from './markdownIslands';
 import { renderHast, writeHastProperties } from './markdownDom';
 
@@ -66,8 +68,11 @@ interface Block {
   entries: IslandEntry[];
   refresh: (() => void)[];
   refreshGuests: (() => void)[];
+  codeActions: (() => void)[];
+  cleanup: (() => void)[];
   active: boolean;
   navigation: boolean;
+  codeNavigation: number;
   code?: LiveCode;
 }
 
@@ -367,8 +372,10 @@ export class NativeMarkdownView {
       syncAttribute(element, 'data-table-wrap', String(tableCellWrap));
     }
     for (const node of this.root.querySelectorAll('[data-oc-code-source]')) syncAttribute(node, 'data-code-wrap', String(codeBlockLineWrap));
+    this.syncCodeActions();
   }
 
+  private syncCodeActions(): void { for (const block of this.blocks) for (const sync of block.codeActions) sync(); }
   private syncGuests(): void {
     for (const block of this.blocks) for (const apply of block.refreshGuests) apply();
   }
@@ -389,6 +396,7 @@ export class NativeMarkdownView {
       if (label) label.textContent = title;
     }
     this.syncGuests();
+    this.syncCodeActions();
   }
 
   private readonly publishActions = (actions: MarkdownActions | null) => { this.actions = actions; };
@@ -396,7 +404,7 @@ export class NativeMarkdownView {
   private commitIslands(): boolean {
     if (!this.state) return false;
     const entries = this.blocks.flatMap((block) => block.entries);
-    const navigation = this.blocks.some((block) => block.navigation);
+    const navigation = this.blocks.some((block) => block.navigation || block.codeNavigation > 0);
     if (!entries.length && !navigation) {
       const changed = this.island !== null;
       this.island?.dispose();
@@ -437,7 +445,7 @@ export class NativeMarkdownView {
   }
 
   private build(source: string, split: boolean, incomplete: boolean, existing: HTMLElement | null, delay: number | null): Block {
-    const block: Block = { source, wrapper: null, nodes: [], entries: [], refresh: [], refreshGuests: [], active: true, navigation: false };
+    const block: Block = { source, wrapper: null, nodes: [], entries: [], refresh: [], refreshGuests: [], codeActions: [], cleanup: [], active: true, navigation: false, codeNavigation: 0 };
     if (isInvisibleText(source)) return block;
     const tree = parseMarkdownTree(source, this.processing);
     const fragment = document.createDocumentFragment();
@@ -457,6 +465,7 @@ export class NativeMarkdownView {
 
   private removeBlock(block: Block, retained: HTMLElement | null = null): void {
     block.active = false;
+    for (const cleanup of block.cleanup) cleanup();
     for (const node of block.nodes) if (node !== retained) node.parentNode?.removeChild(node);
   }
 
@@ -696,9 +705,11 @@ export class NativeMarkdownView {
     label.textContent = title;
     header.append(label);
     const controls = el('div', 'pointer-events-none absolute top-0 end-0 flex items-center');
+    const actions = createCodeActions(proposal, () => live.source, translate);
+    controls.append(actions.element);
+    block.codeActions.push(actions.sync);
+    block.cleanup.push(actions.dispose);
     card.append(header, controls);
-    this.attachIsland(block, controls, ({ presentation }) =>
-      createElement(NativeCodeActions, { source: live.source, language, proposal, output: card, presentation }));
     if (proposal) {
       const diff = islandHost('div');
       card.append(diff);
@@ -707,6 +718,19 @@ export class NativeMarkdownView {
     } else {
       this.renderCodeBody(card, outer, live, block);
       block.code = live;
+    }
+    if (isRunnableLanguage(language)) {
+      const syncHosts = syncCommandHosts(actions.element, card, (host, output) => {
+        this.attachIsland(block, host, ({ presentation }) => presentation.settledReply && createElement(RunnableCodeIsland, {
+          reply: presentation.settledReply, directory: presentation.directory, source: live.source, language, output,
+        }));
+        return () => { block.entries = block.entries.filter((entry) => entry.host !== host); };
+      });
+      const sync = () => syncHosts(Boolean(this.state?.presentation.settledReply && live.source.trim()));
+      block.refresh.push(sync);
+      const syncBody = live.sync;
+      live.sync = () => { syncBody(); sync(); };
+      sync();
     }
     outer.append(card);
     parent.appendChild(outer);
@@ -722,10 +746,16 @@ export class NativeMarkdownView {
     card.append(body);
     let displayed: HighlightResult['tokens'] | null = null;
     let revision = 0;
+    let navigable = false;
     const paint = (result: HighlightResult) => {
-      if (result.tokens === displayed) return;
+      if (result.tokens === displayed) return false;
       syncCodeLines(code, displayed, result.tokens);
       displayed = result.tokens;
+      const next = Boolean(this.state?.presentation.fileReferences && code.querySelector('[data-openchamber-file-link="true"]'));
+      if (next === navigable) return false;
+      navigable = next;
+      block.codeNavigation += next ? 1 : -1;
+      return true;
     };
     const apply = () => {
       if (!this.state) return;
@@ -742,7 +772,7 @@ export class NativeMarkdownView {
         paint({ tokens: plainCodeLines(shown.code, displayed) });
       }
       const highlighted = plugin.highlight(input, (result) => {
-        if (block.active && current === revision) paint(result);
+        if (block.active && current === revision && paint(result) && this.commitIslands()) this.islands.requestCommit?.();
       });
       if (highlighted) paint(highlighted);
     };
@@ -755,9 +785,9 @@ export class NativeMarkdownView {
       });
     };
     if (!this.options.user) {
-      block.navigation = true;
       outer.addEventListener('click', activate);
       outer.addEventListener('keydown', activate);
+      block.cleanup.push(() => outer.removeEventListener('click', activate), () => outer.removeEventListener('keydown', activate));
     }
     block.refresh.push(apply);
     live.sync = () => {

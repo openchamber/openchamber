@@ -1,10 +1,8 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import type { PluginConfig } from 'streamdown';
-import { isRunnableLanguage } from '@/lib/opencode/reply-command';
 import { useNativeMarkdownNavigation, type MarkdownActions } from '@/hooks/useNativeMarkdownNavigation';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
-import { MarkdownCodeActions } from '../../../markdown/MarkdownCode';
 import { useReplyCommandCode } from '../../../markdown/markdownCodeSource';
 import { MarkdownMediaProvider } from '../../../markdown/MarkdownMediaContext';
 import { MarkdownPresentationContext, type MarkdownPresentation } from '../../../markdown/MarkdownPresentationContext';
@@ -62,33 +60,25 @@ export function NativeMarkdownIslands({
 
 const IslandContent = React.memo(({ entry, state }: { entry: IslandEntry; state: IslandRenderState }) => entry.render(state));
 
-function RunnableActions({ reply, directory, source, language, output, proposal }: CodeActionsProps & {
+export function RunnableCodeIsland(props: {
   reply: NonNullable<MarkdownPresentation['settledReply']>;
   directory: string;
-}) {
-  const ReplyCommandCode = useReplyCommandCode();
-  if (!ReplyCommandCode) return <MarkdownCodeActions source={source} proposal={proposal} />;
-  return (
-    <ReplyCommandCode reply={reply} directory={directory} language={language} source={source}>
-      {(command) => <>
-        <MarkdownCodeActions source={source} proposal={proposal} command={command?.button} />
-        {command?.output && createPortal(command.output, output)}
-      </>}
-    </ReplyCommandCode>
-  );
-}
-
-interface CodeActionsProps {
   source: string;
   language: string;
   output: HTMLElement;
-  proposal: boolean;
+}) {
+  return useChatSurfaceMode() === 'peek' ? null : <RunnableCode {...props} />;
 }
 
-export function NativeCodeActions({ presentation, ...props }: CodeActionsProps & { presentation: MarkdownPresentation }) {
-  const surface = useChatSurfaceMode();
-  const reply = presentation.settledReply;
-  return reply && surface !== 'peek' && isRunnableLanguage(props.language) && props.source.trim()
-    ? <RunnableActions {...props} reply={reply} directory={presentation.directory} />
-    : <MarkdownCodeActions source={props.source} proposal={props.proposal} />;
+function RunnableCode({ reply, directory, source, language, output }: React.ComponentProps<typeof RunnableCodeIsland>) {
+  const ReplyCommandCode = useReplyCommandCode();
+  if (!ReplyCommandCode) return null;
+  return (
+    <ReplyCommandCode reply={reply} directory={directory} language={language} source={source}>
+      {(command) => <>
+        {command.button}
+        {command.output && createPortal(command.output, output)}
+      </>}
+    </ReplyCommandCode>
+  );
 }
