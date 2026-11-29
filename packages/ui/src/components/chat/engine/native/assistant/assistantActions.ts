@@ -68,17 +68,24 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             entry = { node, props, listeners };
             const button = entry;
             const options = { signal: listeners.signal };
-            const click = () => {
+            let pressedWhileOpen = false;
+            const click = (fromKeyboard: boolean) => {
                 const action = button.props;
                 if (node.disabled) return;
-                if (action.menu) openMenu(node, action.menu);
+                if (action.menu) openMenu(node, action.menu, fromKeyboard && action.menu !== 'sheet' ? 'ArrowDown' : undefined);
                 else action.click?.(node);
             };
-            node.addEventListener('pointerdown', (event) => event.stopPropagation(), options);
+            node.addEventListener('pointerdown', (event) => {
+                event.stopPropagation();
+                pressedWhileOpen = overlay?.anchor === node;
+            }, options);
             node.addEventListener('click', (event) => {
                 event.stopPropagation();
                 event.preventDefault();
-                click();
+                const closedByPress = pressedWhileOpen && overlay?.anchor !== node;
+                pressedWhileOpen = false;
+                if (closedByPress) return;
+                click(event.detail === 0);
             }, options);
             node.addEventListener('keydown', (event) => {
                 if (button.props.menu && button.props.menu !== 'sheet' && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
