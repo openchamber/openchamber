@@ -34,7 +34,11 @@ React Strict Mode disposes and remounts effects, so each effect setup creates a 
 
 ### Why defer diff warmup and not initialize pools during mount
 
-Static Pierre runtime imports pull Highlights and fallback Shiki into the eager graph, and pool initialization creates workers and a main-thread highlighter before a diff is visible. Heavy modules load on demand, pool and chat Highlights warmup waits for startup idle to avoid competing with initial load, and language preloading stays small because workers load other languages on demand.
+Static Pierre runtime imports pull Highlights and fallback Shiki into the eager graph, and pool initialization creates workers and a main-thread highlighter before a diff is visible. Heavy modules load on demand, chat Highlights warmup waits for startup idle to avoid competing with initial load, and language preloading stays small because workers load other languages on demand.
+
+### Why the worker pools start with the first diff or file view and not at startup idle
+
+The chat never uses the pools; only diff and file views do (`useWorkerPool`). Warmed at startup idle, the unified pool's worker and the split pool's two held about 20 MB of the desktop window (each worker's V8 heap, its Highlights runtime and its script) for a user who only chats. A pool now starts when the first view asks for it, and stays for the rest of the session. Every request also starts the unified pool: a split diff whose expanded context grows past the large-content limit switches to the unified pool, and `useDiffSwapAfterHighlight` primes the full diff only through a pool that already exists. Until it is ready that view highlights on the main thread, which is also how inputs under the 64 KiB threshold always render.
 
 ### Why tests terminate the pools and not leave them for the process to drop
 
