@@ -50,7 +50,7 @@ const isInStuckTurnHeader = (element: HTMLElement): boolean => {
     return Boolean(header && chat && Math.abs(header.getBoundingClientRect().top - chat.getBoundingClientRect().top) < 1);
 };
 
-export function createUserMessageBody(showPopup: (content: ToolPopupContent) => void) {
+export function createUserMessageBody(showPopup: (content: ToolPopupContent, trigger?: HTMLElement) => void) {
     const element = el('div', 'relative w-full group/message');
     element.style.contain = 'layout';
     const texts = el('div', 'leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain');
@@ -144,7 +144,10 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent) => 
     };
 
     const openAttachment: TextPartDependencies['openAttachment'] = (target: AttachmentOpenTarget, event) => {
-        if (target.kind === 'popup') showPopup(target.popup);
+        if (target.kind === 'popup') {
+            const chip = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-attachment-open]') : null;
+            showPopup(target.popup, chip ?? undefined);
+        }
         else context.user?.openAttachment(target, event);
     };
 
