@@ -799,6 +799,12 @@ const VERIFY_TURNS = [
       ].join("\n\n")
     },
   },
+  {
+    id: "verify_assistant_attachments",
+    prompt: "Return the verification attachments.",
+    steps: [{ text: "Collecting the attachments.", calls: [{ name: "read", arguments: { path: "attachment-report.pdf" } }] }],
+    answer: "The verification attachments are ready.\n",
+  },
 ]
 
 const TURNS = [
