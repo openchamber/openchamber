@@ -1,4 +1,20 @@
 import { useMemo } from 'react';
+import type { Theme } from '@/types/theme';
+import { useGuestActions } from '@/hooks/useGuestSurfaces';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { usePlayMessageTTS } from '@/hooks/useMessageTTS';
+import { useActiveReadingKey } from '@/lib/voice/activeReading';
+import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
+import { compileGuestProviderLogos } from '@/lib/guests/provider-logos';
+import { useGuestsStore } from '@/lib/guests/store';
+import { guestMessageActionsFor } from '@/lib/guests/actions';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { filterVisibleAgents } from '@/stores/useAgentsStore';
+import { createAgentColorResolver } from '@/lib/agentColors';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useChatColumnActions, useChatSessionSelection } from '../../../chatColumnSession';
+import { useSessionProjectRef } from '../../../message/body/useSessionProjectRef';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useGuestLinkRules } from '@/lib/guests/links';
 import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
@@ -20,10 +36,38 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const expandReasoningWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
     const openAttachment = useOpenAttachment(undefined);
     const sourceControlDescriptorOf = useSourceControlDescriptorOf();
+    const controls = useAssistantActionsEnvironment(sessionId, theme);
     return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming,
-        openAttachment, sourceControlDescriptorOf }),
+        openAttachment, sourceControlDescriptorOf, controls }),
         [providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming,
-            openAttachment, sourceControlDescriptorOf]);
+            openAttachment, sourceControlDescriptorOf, controls]);
+}
+
+function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefined) {
+    const session = useGlobalSessionsStore((state) => state.entityById.get(sessionId));
+    const pins = useMemo(() => new Set(getContextObligatoryMessages(session).map(({ id }) => id)), [session]);
+    const guests = useGuestActions();
+    const guestActions = useMemo(() => guestMessageActionsFor(guests, 'assistant'), [guests]);
+    const installedGuests = useGuestsStore((state) => state.guests);
+    const guestLogos = useMemo(() => compileGuestProviderLogos(installedGuests), [installedGuests]);
+    const customIcons = useUIStore((state) => state.customProviderIcons);
+    const uploadedLogos = useUIStore((state) => state.customProviderLogos);
+    const agents = useConfigStore((state) => state.agents);
+    const agentColor = useMemo(() => theme ? createAgentColorResolver(theme, filterVisibleAgents(agents)) : undefined, [theme, agents]);
+    const { focusInput } = useChatColumnActions();
+    const { sessionId: columnSessionId } = useChatSessionSelection();
+    const effectiveDirectory = useEffectiveDirectory();
+    const { sessionProjectRef } = useSessionProjectRef({ effectiveDirectory, canUseProjectPlanActions: true });
+    const { vscode } = useRuntimeAPIs();
+    const isVSCode = isVSCodeRuntime();
+    const showTTS = useConfigStore((state) => state.showMessageTTSButtons);
+    const voiceProvider = useConfigStore((state) => state.voiceProvider);
+    const activeReadingKey = useActiveReadingKey();
+    const playTTS = usePlayMessageTTS();
+    return useMemo(() => ({ pins, guestActions, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
+        effectiveDirectory, sessionProjectRef, vscode, isVSCode, showTTS, voiceProvider, activeReadingKey, playTTS }),
+    [pins, guestActions, guestLogos, customIcons, uploadedLogos, agentColor, focusInput, columnSessionId,
+        effectiveDirectory, sessionProjectRef, vscode, isVSCode, showTTS, voiceProvider, activeReadingKey, playTTS]);
 }
 
 export type NativeAssistantEnvironment = ReturnType<typeof useNativeAssistantEnvironment>;

@@ -2,13 +2,14 @@ import { getFileTypeIconHref } from '@/lib/fileTypeIcons';
 import { hasTextSelectionInside } from '@/lib/textSelection';
 import { cn } from '@/lib/utils';
 import type { TurnChangedFile, TurnGroupingContext } from '../../../lib/turns/types';
-import { TURN_ACTION_GROUP_CLASS, type AssistantFooterSlots } from '../../../message/body/AssistantTurnFooter';
+import { TURN_ACTION_GROUP_CLASS } from '../../../message/body/AssistantTurnFooter';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from '../../../message/body/messageBodyStyles';
 import { ChangedFileOverflow } from '../../../message/body/TurnChangedFilePills';
 import {
     getDisplayFileName, CHANGED_FILE_CHIP_BUTTON_CLASS_NAME,
     CHANGED_FILE_CHIP_CLASS_NAME, CHANGED_FILE_CHIP_HOVER_CLASS_NAME, CHANGED_FILE_CHIP_LIMIT, CHANGED_FILE_CHIP_STYLE,
 } from '../../../message/body/changedFileChip';
+import { createAssistantFacts } from './assistantFacts';
 import { el, islandHost, patchChildren } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
@@ -60,15 +61,12 @@ export function createNativeAssistantFooter(touchActions: boolean) {
     const element = el('div', 'mt-2 mb-1 flex flex-col gap-y-1.5', { 'data-message-footer': '' });
     Object.assign(element.style, MESSAGE_FOOTER_CONTAINER_STYLE);
     const header = el('div', 'flex items-center gap-3');
-    const facts = el('div', 'message-footer__facts whitespace-nowrap typography-meta text-muted-foreground');
-    const slots: AssistantFooterSlots = {
-        facts, factsRef: { current: facts },
-        actions: touchActions ? header : el('div', TURN_ACTION_GROUP_CLASS, { 'data-message-action-group': 'true' }),
-        sheet: el('div'),
-    };
+    const factsNode = el('div', 'message-footer__facts whitespace-nowrap typography-meta text-muted-foreground');
+    const facts = createAssistantFacts(factsNode);
+    const actions = touchActions ? header : el('div', TURN_ACTION_GROUP_CLASS, { 'data-message-action-group': 'true' });
     const changed = el('div', 'flex flex-wrap items-center gap-x-2.5 gap-y-1');
-    header.append(facts);
-    if (!touchActions) header.append(slots.actions);
+    header.append(factsNode);
+    if (!touchActions) header.append(actions);
     element.append(header);
     const overflowHost = islandHost();
     let overflow: IslandHandle | undefined;
@@ -126,7 +124,7 @@ export function createNativeAssistantFooter(touchActions: boolean) {
     }
 
     return {
-        element, slots, touchActions,
+        element, facts, actions, touchActions,
         update(showChangedFiles: boolean, turn: TurnGroupingContext | undefined, nextContext: NativeContext) {
             const nextFiles = showChangedFiles ? turn?.changedFiles ?? emptyFiles : emptyFiles;
             const nextLatest = turn?.isLatestTurn === true;
@@ -149,6 +147,7 @@ export function createNativeAssistantFooter(touchActions: boolean) {
             if (needsPaint) paint();
         },
         dispose() {
+            facts.dispose();
             overflow?.dispose();
             element.remove();
         },
