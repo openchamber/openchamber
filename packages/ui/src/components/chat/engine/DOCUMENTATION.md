@@ -103,24 +103,35 @@ Three ways to put React into the transcript, chosen by what the piece is:
    `mount(host, element) -> { update(element), dispose() }` and
    `requestCommit()`. For React content that is part of a row's layout and is
    visible while the row is built.
-2. **List overlays**: `context.overlays` (`OverlaySink`):
-   `open(anchor, element) -> { update(element), close() }`. For a menu,
-   dropdown, dialog, sheet or popover opened from a row. The overlay renders at
-   list level (under `IslandHost`, outside the rows), and while it is open the
-   list keeps the anchor's row built (a hold on its row key, released by
-   `close()` or when the element reports closed through its `onOpenChange`).
-   Opening is always a user action; nothing is mounted for a closed overlay.
+2. **List overlays**: `context.overlays` (`OverlaySink`, implemented by
+   `IslandHub`): `open(anchor, element) -> { update(element), close() }`. For
+   a menu, dropdown, dialog, sheet or popover opened from a row. `IslandHost`
+   renders open overlays after the row islands, inside the scroll node, so an
+   overlay element must be a primitive that portals its content (Dialog, Menu,
+   Popover, Sheet, anchored to `anchor` where it positions). While it is open
+   the list keeps the anchor's row built: `open` takes a hold on the row that
+   contains `anchor` (`TranscriptList.hold`), `close()` releases it once. The
+   opener passes an `onOpenChange` that calls `close()` and, when focus was
+   inside the overlay, moves it back to `anchor`. Opening is always a user
+   action; nothing is mounted for a closed overlay, and a view closes the
+   overlays it opened in `dispose()`.
 3. **List singletons**: one React component per list for behavior every row
    shares, driven by DOM attributes and delegated listeners on the list root:
-   - `TranscriptTooltip`: a native element with `data-oc-tooltip="<label>"`
-     (and optional `data-oc-tooltip-side="top|bottom"`) gets the same
-     `Tooltip` as `HoverTooltip`/`NativeHoverTooltip`, opened by a delegated
-     mouse `pointerover`/`focusin` and closed on `pointerout`, `pointerdown`,
-     scroll and blur. No tooltip island per button.
-   - `TranscriptSelectionMenu`: one `TextSelectionMenu` for the list; on
-     `selectionchange` it finds the message under the selection
-     (`[data-message-id]`) and reads the reading key and container from that
-     element. No selection menu per message.
+   - Tooltips: `MessageList` mounts one `DelegatedTooltip`
+     (`components/ui/row-tooltip.tsx`) on the scroll node. A native element
+     with `data-row-tooltip="<label>"` gets the same `Tooltip` as
+     `HoverTooltip`, on top, after the same delay, opened by a mouse
+     `pointerover` or a `:focus-visible` focus and closed on leave, press,
+     key, click and scroll. No tooltip island per button.
+   - The text selection menu (planned, unit U12 in `HANDOFF.md`): one
+     `TextSelectionMenu` for the list whose gesture and selection listeners
+     stay mounted and route each event to the answer that owns the selection.
+     Until it lands, each assistant message mounts its own menu island. A
+     version that remounted the menu for the answer under the pointer was
+     tried and dropped: the new instance installs its listeners in an effect
+     after the first `mousedown`, a backward selection across two slices of
+     one answer picked the wrong owner, and a rebuilt answer body left an open
+     quote comment attached to a detached node.
 
 Rules shared by all three:
 
@@ -137,7 +148,7 @@ Rules shared by all three:
   needs React (a heavy or lazy renderer, a measured or animated component, a
   live controller of store state). Idle interactivity is never a row island:
   buttons and action strips are native, their tooltips go through
-  `data-oc-tooltip`, their menus and dialogs through `overlays.open` when the
+  `data-row-tooltip`, their menus and dialogs through `overlays.open` when the
   user opens them. A row that shows only text, tool headers and actions mounts
   zero islands.
 - A released row disposes all its islands. State that must survive a release
@@ -201,6 +212,13 @@ per row.
 
 ### Porting contract
 
+- Harness: `native/testing/dom.ts` (`installDom()`, call it before importing
+  anything that touches the DOM, then import the rest dynamically) and
+  `native/testing/parity.ts` (`ParityHarness`: the chat's providers from
+  `ParityProviders.tsx`, the native context, `IslandHost` with overlays,
+  `oracleHtml()` / `nativeHtml()` through `parityHtml`, which removes
+  comments, normalizes React ids and styles and unwraps island hosts). New parity tests use it; `islandHub.test.tsx` shows
+  the pattern.
 - Parity: each view has a `*.parity.test.tsx` that renders the React component
   and the native view for the same inputs in happy-dom and compares
   `canonicalHtml` (`native/canonicalHtml.ts`) with island hosts unwrapped. A

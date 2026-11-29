@@ -31,13 +31,15 @@ const fixedEnd = (ends: readonly SelectionEnd[], focus: SelectionEnd): Selection
 export const useTranscriptSelectionHold = (engineRef: React.RefObject<TranscriptList | null>, scroller: HTMLElement | null): void => {
     React.useEffect(() => {
         if (!scroller) return;
-        const engineAtStart = engineRef.current;
         let ends: SelectionEnd[] = [];
         let held: string[] = [];
+        let releaseHeld: (() => void) | undefined;
         const hold = (keys: string[]) => {
             if (held.join('\n') === keys.join('\n')) return;
             held = keys;
-            engineRef.current?.holdRows(keys);
+            const previous = releaseHeld;
+            releaseHeld = keys.length > 0 ? engineRef.current?.hold(keys) : undefined;
+            previous?.();
         };
         const release = () => {
             ends = [];
@@ -77,7 +79,7 @@ export const useTranscriptSelectionHold = (engineRef: React.RefObject<Transcript
         document.addEventListener('selectionchange', selectionChange);
         return () => {
             document.removeEventListener('selectionchange', selectionChange);
-            engineAtStart?.holdRows([]);
+            releaseHeld?.();
         };
     }, [engineRef, scroller]);
 };
