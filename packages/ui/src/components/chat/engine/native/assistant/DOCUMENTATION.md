@@ -3,14 +3,14 @@
 ## Ownership
 
 The native row owns the message and answer wrappers, slice attributes, live
-reply text, reasoning disclosure, tool ordering, final activity, error content, footer layout, and
+reply text, reasoning disclosure, tool ordering, final activity, session notices, error content, footer layout, and
 changed-file pills. The row input carries the timeline's slice and activity
 state. Notice rows outside an assistant message still route through
 `TimelineNotice`. The fold itself stays React and passes its trimming and
 hoisting state to the same native assistant view.
 
 React mounts into the slots for selection menus and checkboxes, expanded
-reasoning bodies, notices and shown cards, attachments, and
+reasoning bodies, expanded notice details, shown cards, attachments, and
 the footer's facts, actions, and sheets. The existing assistant action hooks
 still own fork, plan, read-aloud, and copy feedback. The output dialog mounts
 on first use.
@@ -52,10 +52,21 @@ without mounting the footer controller.
 ### Why some island hosts use `display: contents`
 
 The engine needs a stable portal target for a component that owns its root
-element, such as a reasoning body, a notice, a page, an attachment
+element, such as a reasoning body, a page, an attachment
 strip, or the changed-files overflow button. These hosts add no layout box.
 The facts, selection checkboxes, and desktop actions can
 render directly into their native containers.
+
+### Why only expanded session notice details mount React
+
+Plain lines, repository links, and disclosure headers are native. The assistant
+environment supplies the repository matcher and the chat link opener so notice
+links follow provider terminology and the same effective-directory routing as
+the React notice. Opening details mounts the shared measured scroller and its
+Markdown body. The body stays mounted through the closing animation, then the
+row drops the island. The header stays in place, including keyboard focus.
+`SessionNoticeBlock` remains the parity oracle and the timeline notice caller
+continues to use it until that caller is ported.
 
 ### Why error scrollbars mount only for expanded content
 

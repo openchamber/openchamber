@@ -1,10 +1,13 @@
 import { useMemo } from 'react';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useGuestLinkRules } from '@/lib/guests/links';
+import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useContextStore } from '@/stores/contextStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
+import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenTurnDiff } from '../../../message/useOpenTurnDiff';
 
 export function useNativeAssistantEnvironment(sessionId: string) {
@@ -16,8 +19,11 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const guestLinks = useGuestLinkRules();
     const openTurnDiff = useOpenTurnDiff();
     const expandReasoningWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
-    return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming }),
-        [providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming]);
+    const repositoryUrls = useRepositoryUrlMatcher();
+    const openNoticeLink = useOpenChatLink(useEffectiveDirectory() ?? '');
+    return useMemo(() => ({
+        providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming, repositoryUrls, openNoticeLink,
+    }), [providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming, repositoryUrls, openNoticeLink]);
 }
 
 export type NativeAssistantEnvironment = ReturnType<typeof useNativeAssistantEnvironment>;
