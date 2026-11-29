@@ -15,6 +15,19 @@ const symbolMounted = async (id: string): Promise<Element> => {
   throw new Error(`the symbol ${id} never mounted`);
 };
 
+// A page torn down while the sprite still loads (a closed window, a finished test) has no document to mount into.
+// Runs first, while the sprite is not loaded yet.
+test('a sprite that loads after the document is gone mounts nothing and throws nothing', async () => {
+  ensureFileTypeSymbol('aurelia');
+  Reflect.deleteProperty(globalThis, 'document');
+  try {
+    await import('../assets/icons/file-types/sprite.svg?raw');
+  } finally {
+    Object.assign(globalThis, { document: dom.document });
+  }
+  expect(document.getElementById('oc-file-type-icon-sprite-root')).toBeNull();
+});
+
 // iOS WebKit walks the rendered DOM on every text field focus. Rendered, the
 // sprite's thousand internal `<use>` elements added about 150 ms before the
 // keyboard could start (performance-engineering, references/ios-webkit.md).
@@ -56,3 +69,4 @@ test('only requested symbols mount, hidden, with their references and paint serv
   expect(sprite.querySelector('symbol[id="concourse"]')).not.toBeNull();
   expect(sprite.querySelectorAll('symbol')).toHaveLength(5);
 });
+

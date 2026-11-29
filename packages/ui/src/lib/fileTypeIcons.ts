@@ -84,6 +84,7 @@ const loadSprite = (): void => {
     (module) => {
       const index = indexSprite(module.default);
       symbolMarkup = index;
+      if (!hasDocument()) return;
       for (const id of pendingSymbols) mountSymbol(id, index);
       pendingSymbols.clear();
     },
