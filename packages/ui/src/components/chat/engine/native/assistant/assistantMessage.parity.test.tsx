@@ -242,6 +242,11 @@ function markup(node: Element): string {
             element.removeAttribute('data-base-ui-tooltip-trigger');
             element.removeAttribute('id');
         }
+        if (element.matches('[data-message-footer] > .flex-wrap button')) {
+            element.removeAttribute('title');
+            element.removeAttribute('data-row-tooltip');
+            element.querySelector('span[title]')?.removeAttribute('title');
+        }
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;
@@ -259,14 +264,47 @@ async function compare(value: AssistantMessageInput, surface?: ChatSurfaceMode) 
 }
 
 test('completed answer includes duration, action buttons and native file pills', async () => {
-    await compare({ ...assistant(), turnGroupingContext: {
+    const value = { ...assistant(), turnGroupingContext: {
         ...turn, earlierAssistantText: ['Previous step.'],
         changedFiles: [
             { file: 'src/a.ts', additions: 3, deletions: 1 },
             { file: 'src/b.ts', inTurnDiff: false },
             { file: 'src/c.ts' }, { file: 'src/d.ts' }, { file: 'src/e.ts' },
         ],
-    } });
+    } };
+    const { react, native, hub } = await draw(value);
+    const footer = native.querySelector('[data-message-footer]');
+    const nativeOverflow = errorButton(native, '[data-message-footer] > .flex-wrap button[aria-expanded]');
+    const reactOverflow = errorButton(react, '[data-message-footer] > .flex-wrap button[aria-expanded]');
+    const idleIslands = hub.getSnapshot().filter(({ node }) => !footer?.contains(node)).length;
+    const expectFiles = (expanded: boolean) => {
+        expect(markup(native)).toBe(markup(react));
+        const triggers = [...native.querySelectorAll('[data-message-footer] > .flex-wrap button[data-row-tooltip]')];
+        expect(triggers.map((trigger) => trigger.getAttribute('data-row-tooltip'))).toEqual([
+            'src/a.ts', 'src/c.ts', 'src/d.ts', ...(expanded ? ['src/e.ts'] : []), reactOverflow.getAttribute('aria-label'),
+        ]);
+        expect(triggers.every((trigger) => !trigger.hasAttribute('data-row-tooltip-side') && !trigger.querySelector('[title]') && !trigger.hasAttribute('title'))).toBe(true);
+        expect(native.querySelector('[data-message-footer] span[title="src/b.ts"]')).not.toBeNull();
+        expect(hub.getSnapshot().filter(({ node }) => footer?.contains(node) && !node.matches('.message-footer__facts, [data-message-action-group]'))).toHaveLength(0);
+        expect(hub.getSnapshot().filter(({ node }) => !footer?.contains(node))).toHaveLength(idleIslands);
+    };
+    expectFiles(false);
+    const scroll = spyOn(nativeOverflow, 'scrollIntoView');
+    nativeOverflow.focus();
+    for (const expanded of [true, false]) {
+        await act(async () => {
+            reactOverflow.click();
+            nativeOverflow.click();
+        });
+        expectFiles(expanded);
+        expect(nativeOverflow.getAttribute('aria-expanded')).toBe(String(expanded));
+        expect(document.activeElement === nativeOverflow).toBe(true);
+    }
+    expect(scroll.mock.calls).toEqual([[{ block: 'nearest', inline: 'nearest' }]]);
+    scroll.mockRestore();
+    await draw({ ...value, turnGroupingContext: { ...value.turnGroupingContext, changedFiles: value.turnGroupingContext.changedFiles.slice(0, 4) } }, 'default', hub);
+    expect(markup(native)).toBe(markup(react));
+    expect(nativeOverflow.isConnected).toBe(false);
 });
 test('streaming answer uses the live phase', async () => {
     const value = streaming('One finished sentence.\n\nThe next starts');

@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Tooltip, TooltipContent } from '@/components/ui/tooltip';
-import { useDelegatedTooltipAnchor, useHoverTooltipAnchor, useNativeTooltipOpen } from '@/hooks/useRowTooltip';
+import { useDelegatedTooltipAnchor, useHoverTooltipAnchor } from '@/hooks/useRowTooltip';
 
 export function DelegatedTooltip({ containerRef, sideOffset = 6, className }: {
   containerRef: React.RefObject<HTMLElement | null>;
@@ -27,16 +27,6 @@ type HoverTargetProps = {
   onFocus?: React.FocusEventHandler<HTMLElement>;
   onBlur?: React.FocusEventHandler<HTMLElement>;
 };
-
-export function NativeHoverTooltip({ label, target }: { label: React.ReactNode; target: HTMLElement }) {
-  const { open, setOpen } = useNativeTooltipOpen(target);
-
-  return open && target.isConnected ? (
-    <Tooltip open onOpenChange={setOpen}>
-      <TooltipContent anchor={target} side="top" sideOffset={6}>{label}</TooltipContent>
-    </Tooltip>
-  ) : null;
-}
 
 export function HoverTooltip({ label, side = 'top', children }: {
   label: React.ReactNode;

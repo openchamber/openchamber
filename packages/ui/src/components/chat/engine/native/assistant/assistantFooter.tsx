@@ -4,14 +4,12 @@ import { cn } from '@/lib/utils';
 import type { TurnChangedFile, TurnGroupingContext } from '../../../lib/turns/types';
 import { TURN_ACTION_GROUP_CLASS } from '../../../message/body/AssistantTurnFooter';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from '../../../message/body/messageBodyStyles';
-import { ChangedFileOverflow } from '../../../message/body/TurnChangedFilePills';
 import {
     getDisplayFileName, CHANGED_FILE_CHIP_BUTTON_CLASS_NAME,
     CHANGED_FILE_CHIP_CLASS_NAME, CHANGED_FILE_CHIP_HOVER_CLASS_NAME, CHANGED_FILE_CHIP_LIMIT, CHANGED_FILE_CHIP_STYLE,
 } from '../../../message/body/changedFileChip';
 import { createAssistantFacts } from './assistantFacts';
-import { el, islandHost, patchChildren } from '../dom';
-import type { IslandHandle } from '../islandHub';
+import { el, iconElement, patchChildren, syncAttribute, syncChildren, syncText } from '../dom';
 import type { NativeContext } from '../types';
 
 const emptyFiles: TurnChangedFile[] = [];
@@ -19,7 +17,7 @@ const emptyFiles: TurnChangedFile[] = [];
 function fileChip(file: TurnChangedFile, interactive: boolean, context: NativeContext, open: (file: string) => void) {
     const node = interactive
         ? el('button', CHANGED_FILE_CHIP_BUTTON_CLASS_NAME, {
-            type: 'button', title: file.file, 'aria-label': context.i18n.t('chat.changedFiles.actions.openFileTitle', { path: file.file }),
+            type: 'button', 'data-row-tooltip': file.file, 'aria-label': context.i18n.t('chat.changedFiles.actions.openFileTitle', { path: file.file }),
         })
         : el('span', 'inline-flex h-8 max-w-full items-center', { title: file.file });
     if (interactive) {
@@ -41,7 +39,7 @@ function fileChip(file: TurnChangedFile, interactive: boolean, context: NativeCo
     use.setAttribute('href', href);
     use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href);
     icon.append(use);
-    const name = el('span', 'max-w-52 truncate text-foreground/80', { title: file.file });
+    const name = el('span', 'max-w-52 truncate text-foreground/80', interactive ? undefined : { title: file.file });
     name.textContent = getDisplayFileName(file.file);
     pill.append(icon, name);
     if (file.additions !== undefined && file.deletions !== undefined) {
@@ -68,24 +66,30 @@ export function createNativeAssistantFooter(touchActions: boolean) {
     header.append(factsNode);
     if (!touchActions) header.append(actions);
     element.append(header);
-    const overflowHost = islandHost();
-    let overflow: IslandHandle | undefined;
+    const overflow = el('button', CHANGED_FILE_CHIP_BUTTON_CLASS_NAME, { type: 'button' });
+    const overflowPill = el('span', cn(CHANGED_FILE_CHIP_CLASS_NAME, CHANGED_FILE_CHIP_HOVER_CLASS_NAME));
+    overflowPill.style.lineHeight = CHANGED_FILE_CHIP_STYLE.lineHeight;
+    const overflowChevron = el('span', 'inline-flex h-[round(1.35em,1px)] items-center');
+    overflowChevron.append(iconElement('arrow-up-s', 'h-3.5 w-3.5'));
+    const overflowText = document.createTextNode('');
+    overflow.append(overflowPill);
     let files = emptyFiles;
     let context: NativeContext;
     let turnId: string | undefined;
     let latest = false;
     let expanded = false;
-    let overflowCount = 0;
-    let overflowExpanded = false;
     const chips = new Map<string, { file: TurnChangedFile; interactive: boolean; node: HTMLElement }>();
 
     const open = (file: string) => context.assistant?.openTurnDiff({
         directory: context.directory ?? null, file, sessionId: context.sessionId, turnId: latest ? undefined : turnId,
     });
-    const toggle = () => {
+    overflow.onclick = (event) => {
+        event.stopPropagation();
         expanded = !expanded;
         paint();
-        context.islands.requestCommit?.();
+        if (!expanded && overflow.ownerDocument.activeElement === overflow) {
+            overflow.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
     };
 
     function paint() {
@@ -107,18 +111,16 @@ export function createNativeAssistantFooter(touchActions: boolean) {
             }
         }
         if (hiddenCount > 0) {
-            nodes.push(overflowHost);
-            if (!overflow || overflowCount !== hiddenCount || overflowExpanded !== expanded) {
-                const view = <ChangedFileOverflow hiddenCount={hiddenCount} expanded={expanded} onToggle={toggle} />;
-                if (overflow) overflow.update(view);
-                else overflow = context.islands.mount(overflowHost, view);
-                overflowCount = hiddenCount;
-                overflowExpanded = expanded;
-            }
+            const { t } = context.i18n;
+            const label = expanded ? t('chat.changedFiles.actions.showFewer') : t('chat.changedFiles.actions.otherFiles', { count: hiddenCount });
+            syncAttribute(overflow, 'aria-expanded', String(expanded));
+            syncAttribute(overflow, 'aria-label', label);
+            syncAttribute(overflow, 'data-row-tooltip', label);
+            if (!expanded) syncText(overflowText, `+${hiddenCount}`);
+            syncChildren(overflowPill, [expanded ? overflowChevron : overflowText]);
+            nodes.push(overflow);
         } else {
-            overflow?.dispose();
-            overflow = undefined;
-            overflowHost.remove();
+            overflow.remove();
         }
         patchChildren(changed, nodes);
     }
@@ -148,7 +150,7 @@ export function createNativeAssistantFooter(touchActions: boolean) {
         },
         dispose() {
             facts.dispose();
-            overflow?.dispose();
+            overflow.onclick = null;
             element.remove();
         },
     };

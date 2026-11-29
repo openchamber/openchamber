@@ -7,6 +7,7 @@ import { useGuestsStore } from '@/lib/guests/store';
 import { matchGuestToolRule, rulesForCatalog } from '@/lib/guests/tool-presentation';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { useOpenChatLink } from '../../../useOpenChatLink';
+import { useOpenSubtask } from '../../../message/parts/toolRow/useOpenSubtask';
 import type { NativeContext } from '../types';
 
 export function useNativeToolRowsEnvironment(directory: string | undefined): NonNullable<NativeContext['toolRows']> {
@@ -14,6 +15,7 @@ export function useNativeToolRowsEnvironment(directory: string | undefined): Non
     const mobileActions = useMobileAppActions();
     const clockPaused = React.useContext(ClockPausedContext);
     const openChatLink = useOpenChatLink(directory ?? '');
+    const openSubtask = useOpenSubtask();
     const skills = useSkillsStore((state) => state.skills);
     const skillsByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
     const guests = useGuestsStore((state) => state.guests);
@@ -23,9 +25,10 @@ export function useNativeToolRowsEnvironment(directory: string | undefined): Non
         runtime,
         mobileActions,
         openChatLink,
+        openSubtask,
         skillsByName,
         themeVariant,
         resolvePresentation: (name) => matchGuestToolRule(rules, name),
         clockPaused,
-    }), [runtime, mobileActions, openChatLink, skillsByName, themeVariant, rules, clockPaused]);
+    }), [runtime, mobileActions, openChatLink, openSubtask, skillsByName, themeVariant, rules, clockPaused]);
 }

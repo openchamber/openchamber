@@ -87,7 +87,7 @@ const InteractiveTurnChangedFilePills = React.memo(({ files, turnId }: { files: 
     );
 });
 
-export function ChangedFileOverflow({ expanded, hiddenCount, onToggle }: { expanded: boolean; hiddenCount: number; onToggle: () => void }) {
+function ChangedFileOverflow({ expanded, hiddenCount, onToggle }: { expanded: boolean; hiddenCount: number; onToggle: () => void }) {
     const { t } = useI18n();
     const toggleRef = React.useRef<HTMLButtonElement>(null);
     useKeepFocusedElementInView(toggleRef, !expanded);

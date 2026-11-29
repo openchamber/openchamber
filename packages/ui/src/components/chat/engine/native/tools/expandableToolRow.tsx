@@ -16,7 +16,7 @@ import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
 import { isToolExpandedInCache, readExpandedToolsCache, writeExpandedToolsCache } from '../../../message/expandedToolsCache';
 import { scheduleDeferredToolBodyMount } from '../../../message/parts/toolRow/deferredExpandedContent';
 import { formatDuration } from '../../../message/parts/toolRow/formatDuration';
-import { OpenSubtaskButton } from '../../../message/parts/toolRow/OpenSubtaskButton';
+import { subtaskAgentLabel } from '../../../message/parts/toolRow/useOpenSubtask';
 import { parseDiffStats, parseWriteLineCount } from '../../../message/parts/toolRow/toolChangeSummary';
 import {
     describeOpencodeRow, describeOpenChamberRow, getToolDescription, getToolDescriptionPath, toolDisplayName,
@@ -24,12 +24,12 @@ import {
 import { TOOL_PART_ERROR_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import type { ToolPartProps, ToolRowContentProps, ToolStateWithMetadata } from '../../../message/parts/toolRow/types';
 import { createToolRowOpenActions } from '../../../message/parts/toolRow/useToolRowOpenActions';
-import { el, iconElement, islandHost, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
+import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import {
     busyTitle, DESCRIPTION_COLOR, ERROR_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR,
-    nativeTooltip, syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
+    syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
 } from './toolDom';
 import { patchFiles } from './patchFiles';
 import { ExpandedToolIsland, GuestHeaderContentCompletion, ToolBoundary, ToolControllerIsland, type ToolController } from './toolRowIslands';
@@ -134,7 +134,9 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     const quick = el('button', ICON_ACTION_CLASS, { type: 'button' });
     quick.append(iconElement('external-link', 'h-3 w-3'));
     syncColor(quick, ICON_COLOR);
-    const quickTooltip = nativeTooltip(quick);
+    const subtask = el('button', ICON_ACTION_CLASS, { type: 'button' });
+    subtask.append(iconElement('external-link', 'h-3 w-3'));
+    syncColor(subtask, ICON_COLOR);
     const label = textSpan();
     const descriptionOuter = el('div', cn('flex items-center gap-1 flex-1 min-w-0', TOOL_ROW_DESCRIPTION_CLASS));
     syncColor(descriptionOuter, DESCRIPTION_COLOR);
@@ -159,7 +161,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     })), { type: 'button', 'data-slot': 'button', 'data-size': 'xs' });
     const stopText = document.createTextNode('');
     stopButton.append(iconElement('stop', 'size-3'), stopText);
-    const stopTooltip = nativeTooltip(stopButton);
     const actionsSlot = el('span', '-my-0.5 flex flex-shrink-0 items-center gap-1 opacity-0 transition-opacity empty:hidden group-hover/tool:opacity-100 group-focus-within/tool:opacity-100 [@media(hover:none)]:opacity-100');
     descriptionOuter.append(descriptionInner, actionsSlot);
     const body = el('div');
@@ -176,11 +177,8 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     let controllerKey: string | undefined;
     const failures = new Set<'controller' | 'body'>();
     let guestCompletion: IslandHandle | undefined;
-    let subtask: IslandHandle | undefined;
-    const subtaskHost = islandHost();
     let subtaskSession: string | undefined;
-    let subtaskAgentName: string | undefined;
-    let subtaskMobile: boolean | undefined;
+    let agentLabel = '';
     let previousChevron: string | undefined;
     let rowProps: ToolRowContentProps | undefined;
     let displayPart: ToolPart | undefined;
@@ -244,6 +242,11 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     };
     iconOuter.onclick = (event) => { event.stopPropagation(); onToggle(); };
     quick.onclick = (event) => action?.handleQuickOpen(event);
+    subtask.onpointerdown = (event) => event.stopPropagation();
+    subtask.onclick = (event) => {
+        event.stopPropagation();
+        if (subtaskSession) nextContext.toolRows?.openSubtask?.(subtaskSession, agentLabel, nextContext.device.isMobile);
+    };
     stopButton.onclick = (event) => { event.stopPropagation(); stop?.(); };
 
     const readPresentation = (name: string) => nextContext.toolRows?.resolvePresentation(name) ?? null;
@@ -306,9 +309,8 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         syncAttribute(title, 'title', multi ? undefined : displayName);
         syncText(titleText, displayName);
 
+        subtaskSession = multi ? undefined : subagentSessionId;
         if (multi) {
-            quickTooltip.update(undefined, nextContext.islands);
-            stopTooltip.update(undefined, nextContext.islands);
             duration.update(undefined, undefined, false);
             if (title.parentElement !== patchHeading) patchHeading.append(title);
             syncChildren(leading, [patchHeading, ...files.update(metadata, nextContext, animate, action.openApplyPatchFile)]);
@@ -319,28 +321,16 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
             const canQuickOpen = Boolean(action.quickOpenTarget);
             const quickLabel = canQuickOpen ? t('chat.toolPart.openFile') : undefined;
             syncAttribute(quick, 'aria-label', quickLabel);
-            quickTooltip.update(quickLabel, nextContext.islands);
+            syncAttribute(quick, 'data-row-tooltip', quickLabel);
             if (canQuickOpen && quick.parentElement !== titles) titles.append(quick);
             else if (!canQuickOpen) quick.remove();
             syncClass(titles, cn('flex items-center min-w-0 flex-1', canQuickOpen || subagentSessionId ? 'gap-1' : 'gap-2'));
-            const agent = subagentAgent(toolInput);
-            const mobile = nextContext.device.isMobile;
-            if (subagentSessionId && (subagentSessionId !== subtaskSession || agent !== subtaskAgentName || mobile !== subtaskMobile)) {
-                const react = <OpenSubtaskButton sessionId={subagentSessionId} agent={agent} isMobile={mobile} />;
-                if (subtask) subtask.update(react);
-                else {
-                    titles.append(subtaskHost);
-                    subtask = nextContext.islands.mount(subtaskHost, react);
-                }
-                subtaskSession = subagentSessionId;
-                subtaskAgentName = agent;
-                subtaskMobile = mobile;
-            } else if (!subagentSessionId && subtask) {
-                subtask.dispose();
-                subtask = undefined;
-                subtaskHost.remove();
-                subtaskSession = undefined;
-            }
+            agentLabel = subtaskAgentLabel(subagentAgent(toolInput));
+            const subtaskLabel = subtaskSession ? t('chat.toolPart.openSubtask', { type: agentLabel }) : undefined;
+            syncAttribute(subtask, 'aria-label', subtaskLabel);
+            syncAttribute(subtask, 'data-row-tooltip', subtaskLabel);
+            if (subtaskSession && subtask.parentElement !== titles) titles.append(subtask);
+            else if (!subtaskSession) subtask.remove();
             const showDuration = (isShellTool(tool) || isTaskTool || part.tool === 'openchamber_image') && !header?.durationUnknown;
             const durationNode = duration.update(showDuration ? start : undefined, end, isActive && !nextContext.toolRows?.clockPaused);
             const labelText = header?.label === 'stopped' ? t('chat.toolPart.background.stoppedLabel') : t('chat.toolPart.background.label');
@@ -381,7 +371,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
             syncChildren(descriptionInner, descriptions);
             const stopLabel = header?.stop?.ariaLabel;
             syncAttribute(stopButton, 'aria-label', stopLabel);
-            stopTooltip.update(stopLabel, nextContext.islands);
+            syncAttribute(stopButton, 'data-row-tooltip', stopLabel);
             if (stopLabel) syncText(stopText, t('chat.toolPart.background.stopLabel'));
             syncChildren(descriptionOuter, [descriptionInner, ...(stopLabel ? [stopButton] : []), actionsSlot]);
             if (descriptionOuter.parentElement !== headerNode) headerNode.append(descriptionOuter);
@@ -480,11 +470,10 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
             bodyIsland?.dispose();
             controllerIsland?.dispose();
             guestCompletion?.dispose();
-            subtask?.dispose();
+            subtask.onpointerdown = null;
+            subtask.onclick = null;
             busy.dispose();
             duration.dispose();
-            quickTooltip.dispose();
-            stopTooltip.dispose();
             icon.dispose();
             patchIcon.dispose();
             files.dispose();
