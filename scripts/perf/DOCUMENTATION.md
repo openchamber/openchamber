@@ -175,6 +175,37 @@ than the user who watched the session live; wheel up until the whole history
 is loaded before measuring what scales with rows. Busy-time figures on such a
 session can flip between runs; render-probe counts are the stable proof.
 
+## Scrolling A Long Transcript
+
+No command scripts a scroll yet; a hand-driven probe over CDP has to know
+what follows.
+
+- **Scroll with `Input.synthesizeScrollGesture`, not `mouseWheel` events.**
+  Each `Input.dispatchMouseEvent` wheel is a gesture of its own, so every
+  event starts with a scroll-target hit test on the main thread
+  (`FindScrollTargetOnMainThread`), half the hit-test time of the run. A
+  trackpad or a synthesized gesture pays it once per gesture.
+- **Load the history first.** A cold open holds the last ten turns; press
+  "Load older" at the top until the record count stops growing (a 100-turn
+  agentic seed came to 901 records and 480,000 px).
+- **Headless hides costs a user pays.** It composites in software, so GPU
+  process figures mean nothing there, and it skipped the accessibility pass a
+  macOS accessibility client adds (15 ms/s of main thread while scrolling
+  headed on the maintainer's laptop). Quote process CPU from headed runs.
+- **What a scroll costs splits in two.** Scrolling back and forth over 800 px,
+  where no row mounts, cost 40 to 50 ms/s of main thread headless (0.6 ms a
+  frame); scrolling through the history at 3,000 px/s cost about twice that.
+  The difference is rows mounting: the new row's style recalc, its React
+  render and commit, forced layouts in layout effects, and Markdown parsed
+  again for every remount.
+- **Timings swing twofold between identical runs** on a laptop where other
+  agents work. Ten alternating headed pairs left a 20% main-thread change
+  undecided. Trace counts (`Layerize`, `UpdateLayoutTree` element counts,
+  paints) are stable and say whether a mechanism moved; process CPU says
+  whether it paid, and only with many pairs. Toggling a stylesheet every
+  second inside one page cancels slow drift, but its A/A read 8% lower main
+  thread in the "on" segments, so subtract an A/A run of the same length.
+
 ## OpenCode's Own Web UI Beside Ours
 
 To run the same probe against OpenCode's app on the stand's data, with
