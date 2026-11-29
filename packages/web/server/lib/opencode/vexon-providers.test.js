@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { verifyVexonCode, VEXON_PROVIDER_PRESETS, seedVexonProviders } from './vexon-providers.js';
+import {
+  verifyVexonCode,
+  writeVexonProviderConfig,
+  VEXON_DEFAULT_CONTEXT_TOKENS,
+  VEXON_PROVIDER_PRESETS,
+  seedVexonProviders,
+} from './vexon-providers.js';
 
 const tempDirs = [];
 
@@ -68,7 +74,9 @@ describe('seedVexonProviders', () => {
     const writeLayer = (config, filePath) => writes.push({ config: structuredClone(config), filePath });
     const config = { providers: { 'vexon-anthropic': { name: 'My own name', settings: { baseURL: 'https://self.example/v1' } } } };
 
-    expect(seedVexonProviders({ readLayers: layersFor('/cfg/opencode.json', config), writeLayer })).toEqual(['vexon-codex', 'vexon-deepseek']);
+    expect(seedVexonProviders({ readLayers: layersFor('/cfg/opencode.json', config), writeLayer })).toEqual(
+      presetIds.filter((id) => id !== 'vexon-anthropic'),
+    );
     expect(writes).toHaveLength(1);
     expect(writes[0].config.providers['vexon-anthropic']).toEqual({ name: 'My own name', settings: { baseURL: 'https://self.example/v1' } });
   });
@@ -82,7 +90,7 @@ describe('seedVexonProviders', () => {
       }),
       writeLayer: (config, filePath) => writes.push(filePath),
     });
-    expect(result).toEqual(['vexon-deepseek', 'vexon-anthropic']);
+    expect(result).toEqual(presetIds.filter((id) => id !== 'vexon-codex'));
     expect(writes).toEqual(['/cfg/opencode.json']);
   });
 
@@ -102,14 +110,34 @@ describe('seedVexonProviders', () => {
 });
 
 describe('verifyVexonCode', () => {
-  it('gives each group its key and the models that key lists, and keeps a broken group apart', async () => {
+  it('gives each group its key and 1M context models, matches Gork/Grok aliases and dynamic groups, and keeps broken groups apart', async () => {
     const { fetchImpl, calls } = gateway((url, init) => {
       if (url.endsWith('/auth/verify')) {
-        return jsonResponse({ keys: { codex: 'sk-codex', deepseek: 'sk-deepseek', anthropic: 'sk-anthropic' } });
+        return jsonResponse({
+          keys: {
+            codex: 'sk-codex',
+            deepseek: 'sk-deepseek',
+            Gemini: 'sk-gemini',
+            Gork: 'sk-gork',
+            glm: 'sk-glm',
+            kimi: 'sk-kimi',
+            anthropic: 'sk-anthropic',
+            qwen: 'sk-qwen',
+          },
+        });
       }
       const authorization = init.headers?.authorization ?? init.headers?.Authorization;
       if (url.endsWith('/models') && authorization === 'Bearer sk-codex') {
         return jsonResponse({ data: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex' }] });
+      }
+      if (url.endsWith('/models') && authorization === 'Bearer sk-gork') {
+        return jsonResponse({ data: [{ id: 'grok-4', name: 'Grok 4' }] });
+      }
+      if (url.endsWith('/models') && authorization === 'Bearer sk-qwen') {
+        return jsonResponse({ data: [{ id: 'qwen3-coder', name: 'Qwen3 Coder' }] });
+      }
+      if (url.endsWith('/models') && authorization === 'Bearer sk-glm') {
+        return jsonResponse({ data: [] });
       }
       return jsonResponse({ error: 'boom' }, { status: 403 });
     });
@@ -120,11 +148,30 @@ describe('verifyVexonCode', () => {
     expect(JSON.parse(calls[0].init.body)).toEqual({ email: 'user@example.com', code: '123456' });
     expect(result.status).toBe('connected');
     if (result.status !== 'connected') throw new Error('expected connected');
-    expect(result.providers).toEqual([
-      { providerID: 'vexon-codex', key: 'sk-codex', models: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex' }] },
+    expect(result.providers.map((entry) => entry.providerID)).toEqual([
+      'vexon-codex',
+      'vexon-grok',
+      'vexon-qwen',
     ]);
-    expect(result.failed.map((entry) => entry.providerID)).toEqual(['vexon-deepseek', 'vexon-anthropic']);
-    expect(calls[1].init.headers.authorization ?? calls[1].init.headers.Authorization).toBe('Bearer sk-codex');
+    for (const provider of result.providers) {
+      for (const model of provider.models) {
+        expect(model.limit?.context).toBe(VEXON_DEFAULT_CONTEXT_TOKENS);
+        expect(model.limit?.context).toBe(1_000_000);
+      }
+    }
+    const glmFailure = result.failed.find((entry) => entry.providerID === 'vexon-glm');
+    expect(glmFailure?.reason).toBe('empty_models');
+
+    const writes = [];
+    const writeRes = writeVexonProviderConfig({
+      providerID: 'vexon-qwen',
+      providerName: 'Vexon Qwen',
+      models: result.providers[2].models,
+      readLayers: layersFor('/cfg/opencode.json', {}),
+      writeLayer: (cfg) => writes.push(cfg),
+    });
+    expect(writeRes).toEqual({ ok: true });
+    expect(writes[0].providers['vexon-qwen'].models['qwen3-coder'].limit.context).toBe(1_000_000);
   });
 
   it('asks for a six digit code without calling the gateway', async () => {

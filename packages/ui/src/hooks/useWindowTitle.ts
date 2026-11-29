@@ -7,7 +7,7 @@ import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { isContextWindow } from '@/lib/contextWindow/role';
 
-const APP_TITLE = 'OpenChamber';
+const APP_TITLE = 'Vexon';
 
 const formatProjectLabel = (label: string): string => label.trim();
 

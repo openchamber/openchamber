@@ -10,7 +10,7 @@ type WorkStatusContextUsage =
   }
   | { state: 'compacted'; limit: number };
 
-export const DEFAULT_CONTEXT_LIMIT = 200_000;
+export const DEFAULT_CONTEXT_LIMIT = 1_000_000;
 
 export const computeContextUsage = (
   messages: readonly ContextFillMessage[],

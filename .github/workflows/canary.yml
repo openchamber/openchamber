@@ -12,10 +12,6 @@ name: Canary
 # under the `canary` dist-tag for servers installed from npm.
 
 on:
-  schedule:
-    # Nightly, and only when main moved since the last Canary (a manual run
-    # too, unless it is forced).
-    - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
       force:

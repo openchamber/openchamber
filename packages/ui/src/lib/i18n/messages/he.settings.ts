@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'הצג תמיד פסי גלילה',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'פסי הגלילה יישארו גלויים גם כשהסמן מחוץ לאזור הנגלל. חל על המכשיר הזה בלבד.',
   'settings.providers.presets.signIn.title': 'התחברות ל-Vexon',
-  'settings.providers.presets.signIn.description': 'התחברו עם כתובת האימייל של חשבון Vexon שלכם. נשלח קוד בן שש ספרות, ואז האפליקציה מחברת את המודלים Codex, DeepSeek ו-Anthropic לחשבון שלכם.',
+  'settings.providers.presets.signIn.description': 'התחברו עם כתובת האימייל של חשבון Vexon שלכם. נשלח קוד בן שש ספרות, ואז האפליקציה מחברת את המודלים Codex, DeepSeek, Gemini, Grok, GLM, Kimi ו-Anthropic לחשבון שלכם.',
   'settings.providers.presets.signIn.emailLabel': 'אימייל',
   'settings.providers.presets.signIn.emailPlaceholder': 'you@example.com',
   'settings.providers.presets.signIn.sendCode': 'שליחת קוד',

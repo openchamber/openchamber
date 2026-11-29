@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Bildlaufleisten immer anzeigen',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'Bildlaufleisten bleiben sichtbar, auch wenn sich der Mauszeiger außerhalb des scrollbaren Bereichs befindet. Gilt nur auf diesem Gerät.',
   'settings.providers.presets.signIn.title': 'Bei Vexon anmelden',
-  'settings.providers.presets.signIn.description': 'Melde dich mit der E-Mail-Adresse deines Vexon-Kontos an. Wir senden einen sechsstelligen Code, danach verbindet diese App die Modelle Codex, DeepSeek und Anthropic mit deinem Konto.',
+  'settings.providers.presets.signIn.description': 'Melde dich mit der E-Mail-Adresse deines Vexon-Kontos an. Wir senden einen sechsstelligen Code, danach verbindet diese App die Modelle Codex, DeepSeek, Gemini, Grok, GLM, Kimi und Anthropic mit deinem Konto.',
   'settings.providers.presets.signIn.emailLabel': 'E-Mail',
   'settings.providers.presets.signIn.emailPlaceholder': 'du@beispiel.de',
   'settings.providers.presets.signIn.sendCode': 'Code senden',

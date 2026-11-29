@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'إظهار أشرطة التمرير دائمًا',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'إبقاء أشرطة التمرير ظاهرة حتى عندما يكون المؤشر خارج المنطقة القابلة للتمرير. ينطبق على هذا الجهاز فقط.',
   'settings.providers.presets.signIn.title': 'تسجيل الدخول إلى Vexon',
-  'settings.providers.presets.signIn.description': 'سجّل الدخول بعنوان البريد الإلكتروني لحسابك في Vexon. نرسل رمزًا من ستة أرقام إلى بريدك، ثم يربط هذا التطبيق نماذج Codex وDeepSeek وAnthropic بحسابك.',
+  'settings.providers.presets.signIn.description': 'سجّل الدخول بعنوان البريد الإلكتروني لحسابك في Vexon. نرسل رمزًا من ستة أرقام إلى بريدك، ثم يربط هذا التطبيق نماذج Codex وDeepSeek وGemini وGrok وGLM وKimi وAnthropic بحسابك.',
   'settings.providers.presets.signIn.emailLabel': 'البريد الإلكتروني',
   'settings.providers.presets.signIn.emailPlaceholder': 'you@example.com',
   'settings.providers.presets.signIn.sendCode': 'إرسال الرمز',

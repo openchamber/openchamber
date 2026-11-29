@@ -519,9 +519,13 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       const written = [];
       const failed = [...result.failed];
       for (const provider of result.providers) {
-        const write = writeVexonProviderConfig({ providerID: provider.providerID, models: provider.models });
+        const write = writeVexonProviderConfig({
+          providerID: provider.providerID,
+          providerName: provider.name,
+          models: provider.models,
+        });
         if (write.ok) written.push(provider);
-        else failed.push({ providerID: provider.providerID, error: write.error });
+        else failed.push({ providerID: provider.providerID, error: write.error, reason: 'error' });
       }
       return res.json({ status: 'connected', providers: written, failed });
     } catch (error) {

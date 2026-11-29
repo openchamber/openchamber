@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Завжди показувати смуги прокручування',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'Залишати смуги прокручування видимими, навіть коли курсор поза областю прокручування. Лише на цьому пристрої.',
   'settings.providers.presets.signIn.title': 'Вхід до Vexon',
-  'settings.providers.presets.signIn.description': 'Увійдіть з адресою електронної пошти вашого облікового запису Vexon. Ми надсилаємо шестизначний код, після чого застосунок підключає моделі Codex, DeepSeek і Anthropic до вашого запису.',
+  'settings.providers.presets.signIn.description': 'Увійдіть з адресою електронної пошти вашого облікового запису Vexon. Ми надсилаємо шестизначний код, після чого застосунок підключає моделі Codex, DeepSeek, Gemini, Grok, GLM, Kimi і Anthropic до вашого запису.',
   'settings.providers.presets.signIn.emailLabel': 'Електронна пошта',
   'settings.providers.presets.signIn.emailPlaceholder': 'vy@example.com',
   'settings.providers.presets.signIn.sendCode': 'Надіслати код',

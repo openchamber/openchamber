@@ -3,6 +3,7 @@ import { getLayerError, readConfigLayers, writeConfig } from './config-files.js'
 import type { OpenCodeConfigLayer, OpenCodeConfigLayers } from './config-files.js';
 import { readSectionEntry, writeSectionEntry } from './config-v2.js';
 import { discoverProviderModels } from './model-discovery.js';
+import type { DiscoveredModelCapabilities, DiscoveredModelLimit } from './model-discovery.js';
 import {
   gatewayKeysSchema,
   readGatewayError,
@@ -10,26 +11,41 @@ import {
   vexonSignInFailure,
 } from './vexon-sign-in-failure.js';
 
-export type VexonGroup = 'codex' | 'deepseek' | 'anthropic';
+export type VexonGroup = 'codex' | 'deepseek' | 'gemini' | 'gork' | 'glm' | 'kimi' | 'anthropic';
 
 export interface VexonProviderPreset {
   providerID: string;
   name: string;
-  group: VexonGroup;
+  group: VexonGroup | string;
+  aliases?: readonly string[];
+  metadataProviderID?: string;
   baseURL: string;
 }
 
 export const VEXON_GATEWAY_BASE_URL = 'https://vexonshop.shop/v1';
+export const VEXON_DEFAULT_CONTEXT_TOKENS = 1_000_000;
 
 export const VEXON_PROVIDER_PRESETS: readonly VexonProviderPreset[] = [
-  { providerID: 'vexon-codex', name: 'Vexon Codex', group: 'codex', baseURL: VEXON_GATEWAY_BASE_URL },
-  { providerID: 'vexon-deepseek', name: 'Vexon DeepSeek', group: 'deepseek', baseURL: VEXON_GATEWAY_BASE_URL },
-  { providerID: 'vexon-anthropic', name: 'Vexon Anthropic', group: 'anthropic', baseURL: VEXON_GATEWAY_BASE_URL },
+  { providerID: 'vexon-codex', name: 'Vexon Codex', group: 'codex', aliases: ['codex', 'openai'], metadataProviderID: 'openai', baseURL: VEXON_GATEWAY_BASE_URL },
+  { providerID: 'vexon-deepseek', name: 'Vexon DeepSeek', group: 'deepseek', aliases: ['deepseek'], metadataProviderID: 'deepseek', baseURL: VEXON_GATEWAY_BASE_URL },
+  { providerID: 'vexon-gemini', name: 'Vexon Gemini', group: 'gemini', aliases: ['gemini', 'google'], metadataProviderID: 'google', baseURL: VEXON_GATEWAY_BASE_URL },
+  { providerID: 'vexon-grok', name: 'Vexon Grok', group: 'gork', aliases: ['gork', 'grok', 'xai', 'x-ai'], metadataProviderID: 'xai', baseURL: VEXON_GATEWAY_BASE_URL },
+  { providerID: 'vexon-glm', name: 'Vexon GLM', group: 'glm', aliases: ['glm', 'zhipu', 'zhipu-glm', 'zhipuai'], metadataProviderID: 'zhipuai', baseURL: VEXON_GATEWAY_BASE_URL },
+  { providerID: 'vexon-kimi', name: 'Vexon Kimi', group: 'kimi', aliases: ['kimi', 'moonshot', 'moonshotai'], metadataProviderID: 'moonshotai', baseURL: VEXON_GATEWAY_BASE_URL },
+  { providerID: 'vexon-anthropic', name: 'Vexon Anthropic', group: 'anthropic', aliases: ['anthropic', 'claude'], metadataProviderID: 'anthropic', baseURL: VEXON_GATEWAY_BASE_URL },
 ];
 
 const PRESET_PACKAGE = 'aisdk:@ai-sdk/openai-compatible';
 const GATEWAY_TIMEOUT_MS = 15_000;
-const groupId = (group: VexonGroup) => group;
+const DYNAMIC_VEXON_ID_RE = /^vexon-([a-z0-9][a-z0-9-]*)$/;
+
+const slugifyGroup = (raw: string) => raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+const formatDynamicGroupTitle = (raw: string) => {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Custom';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+};
 
 const hasProvider = (config: OpenCodeConfigLayer | undefined, providerID: string) =>
   config !== undefined && readSectionEntry(config, 'providers', providerID).value !== undefined;
@@ -84,14 +100,18 @@ const seedMissingPresets = (readLayers: () => OpenCodeConfigLayers, writeLayer: 
 export interface VexonDiscoveredModel {
   id: string;
   name: string;
+  limit?: DiscoveredModelLimit;
+  capabilities?: DiscoveredModelCapabilities;
 }
+
+export type VexonFailedReason = 'missing_key' | 'empty_models' | 'error';
 
 export type VexonVerifyResult =
   | { status: 'code-sent' }
   | {
     status: 'connected';
-    providers: Array<{ providerID: string; key: string; models: VexonDiscoveredModel[] }>;
-    failed: Array<{ providerID: string; error: string }>;
+    providers: Array<{ providerID: string; name?: string; key: string; models: VexonDiscoveredModel[] }>;
+    failed: Array<{ providerID: string; error: string; reason?: VexonFailedReason }>;
   };
 
 const gatewayRequest = async ({
@@ -206,24 +226,115 @@ export const verifyVexonCode = async ({
     throw vexonSignInFailure({ message: 'Vexon answered without keys', statusCode: 502, code: 'login_failed' });
   }
 
-  const providers: Array<{ providerID: string; key: string; models: VexonDiscoveredModel[] }> = [];
-  const failed: Array<{ providerID: string; error: string }> = [];
-  for (const preset of presets) {
-    const key = keys[preset.group];
+  const normalizedKeys = new Map<string, { rawName: string; key: string }>();
+  for (const [rawName, value] of Object.entries(keys)) {
+    const normalized = rawName.trim().toLowerCase();
+    if (normalized && value) {
+      normalizedKeys.set(normalized, { rawName, key: value });
+    }
+  }
+
+  const claimedGroups = new Set<string>();
+  const resolvePresetKey = (preset: VexonProviderPreset): string | undefined => {
+    const candidates = [preset.group, ...(preset.aliases ?? [])];
+    for (const candidate of candidates) {
+      const norm = candidate.trim().toLowerCase();
+      const hit = normalizedKeys.get(norm);
+      if (hit) {
+        claimedGroups.add(norm);
+        return hit.key;
+      }
+    }
+    return undefined;
+  };
+
+  const presetEntries: Array<{ preset: VexonProviderPreset; key: string | undefined; dynamic: boolean }> = presets.map((preset) => ({
+    preset,
+    key: resolvePresetKey(preset),
+    dynamic: false,
+  }));
+
+  for (const [normGroup, { rawName, key }] of normalizedKeys.entries()) {
+    if (claimedGroups.has(normGroup)) continue;
+    const slug = slugifyGroup(normGroup);
+    if (!slug) continue;
+    const providerID = `vexon-${slug}`;
+    if (presetEntries.some((entry) => entry.preset.providerID === providerID)) continue;
+    presetEntries.push({
+      preset: {
+        providerID,
+        name: `Vexon ${formatDynamicGroupTitle(rawName)}`,
+        group: normGroup,
+        metadataProviderID: slug,
+        baseURL: VEXON_GATEWAY_BASE_URL,
+      },
+      key,
+      dynamic: true,
+    });
+  }
+
+  const outcomes = await Promise.all(presetEntries.map(async ({ preset, key, dynamic }) => {
     if (!key) {
-      failed.push({ providerID: preset.providerID, error: `No ${preset.group} key` });
-      continue;
+      return {
+        kind: 'failed' as const,
+        entry: { providerID: preset.providerID, error: `No ${preset.group} key`, reason: 'missing_key' as const },
+      };
     }
     try {
-      const { models } = await discoverProviderModels({ baseURL: preset.baseURL, apiKey: key, metadataProviderID: groupId(preset.group) }, { fetch: fetchImpl, timeoutMs });
+      const { models } = await discoverProviderModels(
+        {
+          baseURL: preset.baseURL,
+          apiKey: key,
+          metadataProviderID: preset.metadataProviderID ?? String(preset.group),
+        },
+        { fetch: fetchImpl, timeoutMs },
+      );
       if (models.length === 0) {
-        failed.push({ providerID: preset.providerID, error: `The ${preset.group} group has no models` });
-        continue;
+        return {
+          kind: 'failed' as const,
+          entry: { providerID: preset.providerID, error: `The ${preset.group} group has no models`, reason: 'empty_models' as const },
+        };
       }
-      providers.push({ providerID: preset.providerID, key, models: models.map((model) => ({ id: model.id, name: model.name })) });
+      const mappedModels: VexonDiscoveredModel[] = models.map((model) => {
+        const outputTokens = model.limit?.output ?? model.metadata?.limit?.output;
+        const capabilities = model.capabilities ?? model.metadata?.capabilities;
+        const limit: DiscoveredModelLimit = {
+          context: VEXON_DEFAULT_CONTEXT_TOKENS,
+          ...(outputTokens ? { output: outputTokens } : {}),
+        };
+        return {
+          id: model.id,
+          name: model.metadata?.name ?? model.name,
+          limit,
+          ...(capabilities ? { capabilities } : {}),
+        };
+      });
+      return {
+        kind: 'connected' as const,
+        entry: {
+          providerID: preset.providerID,
+          ...(dynamic ? { name: preset.name } : {}),
+          key,
+          models: mappedModels,
+        },
+      };
     } catch (error) {
-      failed.push({ providerID: preset.providerID, error: error instanceof Error ? error.message : String(error) });
+      return {
+        kind: 'failed' as const,
+        entry: {
+          providerID: preset.providerID,
+          error: error instanceof Error ? error.message : String(error),
+          reason: 'error' as const,
+        },
+      };
     }
+  }));
+
+  const providers: Array<{ providerID: string; name?: string; key: string; models: VexonDiscoveredModel[] }> = [];
+  const failed: Array<{ providerID: string; error: string; reason?: VexonFailedReason }> = [];
+  for (const outcome of outcomes) {
+    if (outcome.kind === 'connected') providers.push(outcome.entry);
+    else failed.push(outcome.entry);
   }
 
   return { status: 'connected', providers, failed };
@@ -231,17 +342,23 @@ export const verifyVexonCode = async ({
 
 export const writeVexonProviderConfig = ({
   providerID,
+  providerName,
   models,
   readLayers = () => readConfigLayers(null),
   writeLayer = writeConfig,
 }: {
   providerID: string;
+  providerName?: string | undefined;
   models: readonly VexonDiscoveredModel[];
   readLayers?: () => OpenCodeConfigLayers;
   writeLayer?: typeof writeConfig;
 }): { ok: true } | { ok: false; error: string } => {
-  const preset = VEXON_PROVIDER_PRESETS.find((entry) => entry.providerID === providerID);
-  if (!preset) return { ok: false, error: `Unknown provider preset: ${providerID}` };
+  const knownPreset = VEXON_PROVIDER_PRESETS.find((entry) => entry.providerID === providerID);
+  const dynamicMatch = !knownPreset ? DYNAMIC_VEXON_ID_RE.exec(providerID) : null;
+  if (!knownPreset && !dynamicMatch) return { ok: false, error: `Unknown provider preset: ${providerID}` };
+
+  const resolvedName = knownPreset?.name ?? providerName ?? `Vexon ${formatDynamicGroupTitle(dynamicMatch?.[1] ?? providerID)}`;
+  const resolvedBaseURL = knownPreset?.baseURL ?? VEXON_GATEWAY_BASE_URL;
 
   const layers = readLayers();
   const userPath = layers.paths.userPath;
@@ -249,11 +366,25 @@ export const writeVexonProviderConfig = ({
   if (layerError) return { ok: false, error: `The OpenCode config at ${userPath} could not be read: ${layerError.message}` };
 
   const config = structuredClone(layers.userConfig);
-  writeSectionEntry(config, 'providers', preset.providerID, {
+  writeSectionEntry(config, 'providers', providerID, {
     package: PRESET_PACKAGE,
-    name: preset.name,
-    settings: { baseURL: preset.baseURL },
-    models: Object.fromEntries(models.map((model) => [model.id, { modelID: model.id, name: model.name }])),
+    name: resolvedName,
+    settings: { baseURL: resolvedBaseURL },
+    models: Object.fromEntries(models.map((model) => {
+      const outputLimit = model.limit?.output;
+      return [
+        model.id,
+        {
+          modelID: model.id,
+          name: model.name,
+          limit: {
+            context: model.limit?.context ?? VEXON_DEFAULT_CONTEXT_TOKENS,
+            ...(outputLimit ? { output: outputLimit } : {}),
+          },
+          ...(model.capabilities ? { capabilities: model.capabilities } : {}),
+        },
+      ];
+    })),
   });
   writeLayer(config, userPath);
   return { ok: true };

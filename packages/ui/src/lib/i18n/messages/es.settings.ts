@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Mostrar siempre las barras de desplazamiento',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'Mantén las barras de desplazamiento visibles incluso cuando el puntero esté fuera del área desplazable. Solo se aplica en este dispositivo.',
   'settings.providers.presets.signIn.title': 'Inicia sesión en Vexon',
-  'settings.providers.presets.signIn.description': 'Inicia sesión con el correo de tu cuenta de Vexon. Enviamos un código de seis dígitos y después esta app conecta los modelos Codex, DeepSeek y Anthropic a tu cuenta.',
+  'settings.providers.presets.signIn.description': 'Inicia sesión con el correo de tu cuenta de Vexon. Enviamos un código de seis dígitos y después esta app conecta los modelos Codex, DeepSeek, Gemini, Grok, GLM, Kimi y Anthropic a tu cuenta.',
   'settings.providers.presets.signIn.emailLabel': 'Correo',
   'settings.providers.presets.signIn.emailPlaceholder': 'tu@ejemplo.com',
   'settings.providers.presets.signIn.sendCode': 'Enviar código',

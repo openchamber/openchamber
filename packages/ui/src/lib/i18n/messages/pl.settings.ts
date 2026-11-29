@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Zawsze pokazuj paski przewijania',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'Paski przewijania pozostają widoczne nawet wtedy, gdy wskaźnik znajduje się poza przewijanym obszarem. Dotyczy tylko tego urządzenia.',
   'settings.providers.presets.signIn.title': 'Zaloguj się do Vexon',
-  'settings.providers.presets.signIn.description': 'Zaloguj się adresem e-mail swojego konta Vexon. Wysyłamy sześciocyfrowy kod, a potem ta aplikacja podłącza modele Codex, DeepSeek i Anthropic do Twojego konta.',
+  'settings.providers.presets.signIn.description': 'Zaloguj się adresem e-mail swojego konta Vexon. Wysyłamy sześciocyfrowy kod, a potem ta aplikacja podłącza modele Codex, DeepSeek, Gemini, Grok, GLM, Kimi i Anthropic do Twojego konta.',
   'settings.providers.presets.signIn.emailLabel': 'E-mail',
   'settings.providers.presets.signIn.emailPlaceholder': 'ty@przyklad.pl',
   'settings.providers.presets.signIn.sendCode': 'Wyślij kod',

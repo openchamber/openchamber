@@ -26,11 +26,11 @@ export interface FetchNotesOptions {
 const isFeedObject = (value: FeedValue): value is { [key: string]: FeedValue } => value !== null
   && typeof value === 'object' && !Array.isArray(value);
 
-const CHANGELOG_API_URL = 'https://api.openchamber.dev/v1/changelog/full';
-const CHANGELOG_INDEX_URL = 'https://raw.githubusercontent.com/openchamber/openchamber/main/changelog/index.json';
-const CANARY_NOTES_MIRROR_URL = 'https://downloads.openchamber.dev/desktop/canary/canary-notes.json';
-const CANARY_NOTES_URL = 'https://github.com/openchamber/openchamber/releases/download/canary/canary-notes.json';
-const PULL_URL = 'https://github.com/openchamber/openchamber/pull/';
+const CHANGELOG_API_URL = 'https://raw.githubusercontent.com/tranvanha-tyranno/Vexon-desktop/main/changelog/index.json';
+const CHANGELOG_INDEX_URL = 'https://raw.githubusercontent.com/tranvanha-tyranno/Vexon-desktop/main/changelog/index.json';
+const CANARY_NOTES_MIRROR_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases/download/canary/canary-notes.json';
+const CANARY_NOTES_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases/download/canary/canary-notes.json';
+const PULL_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop/pull/';
 
 const GROUPS: [GroupKey, string][] = [
   ['new', 'New'],

@@ -66,11 +66,11 @@ const isPackageManager = (value: string): value is PackageManager =>
 
 const PACKAGE_NAME = '@openchamber/web';
 const PACKAGE_PATH_SEGMENTS = PACKAGE_NAME.split('/');
-const GITHUB_RELEASES_URL = 'https://github.com/openchamber/openchamber/releases';
-const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/openchamber/openchamber/releases';
+const GITHUB_RELEASES_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases';
+const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/tranvanha-tyranno/Vexon-desktop/releases';
 let cachedDetection: { packageManager: PackageManager; reason: DetectionReason } | null = null;
 
-const UPDATE_CHECK_URL = process.env.OPENCHAMBER_UPDATE_API_URL || 'https://api.openchamber.dev/v1/update/check';
+const UPDATE_CHECK_URL = process.env.OPENCHAMBER_UPDATE_API_URL || `${GITHUB_RELEASES_API_URL}/latest`;
 
 function getOpenChamberConfigDir() {
   if (process.platform === 'win32') {
@@ -137,9 +137,9 @@ function normalizeArch(value: string | undefined) {
   return mapArch(process.arch);
 }
 
-const CANARY_MIRROR_URL = 'https://downloads.openchamber.dev/desktop/canary/';
+const CANARY_MIRROR_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases/download/canary/';
 
-const CANARY_ANDROID_APK_RE = /^OpenChamber-(\d+\.\d+\.\d+-canary\.\d+\.\d+)-\d+-android\.apk$/;
+const CANARY_ANDROID_APK_RE = /^(?:Vexon|OpenChamber)-(\d+\.\d+\.\d+-canary\.\d+\.\d+)-\d+-android\.apk$/;
 
 async function fetchCanaryAndroidApk() {
   try {
@@ -171,51 +171,52 @@ async function fetchCanaryAndroidApk() {
   }
 }
 
-async function checkForUpdatesFromApi(currentVersion: VersionValue, options: UpdateCheckOptions = {}) {
+async function checkForUpdatesFromApi(currentVersion: VersionValue, _options: UpdateCheckOptions = {}) {
   try {
-    const appType = normalizeAppType(options.appType);
-    const hostPlatform = mapPlatform(process.platform);
-    const hostArch = mapArch(process.arch);
-    const shouldTrustClientPlatform = appType === 'desktop-electron' || appType === 'vscode' || appType === 'mobile-capacitor';
-    const platform = shouldTrustClientPlatform ? normalizePlatform(options.platform) : hostPlatform;
-    const arch = shouldTrustClientPlatform ? normalizeArch(options.arch) : hostArch;
-    const reportUsage = options.reportUsage !== false && !isEnterpriseMode();
-    const payload = {
-      appType,
-      deviceClass: normalizeDeviceClass(options.deviceClass),
-      platform,
-      arch,
-      channel: /-canary\./.test(String(currentVersion)) ? 'canary' : 'stable',
-      currentVersion,
-      installId: reportUsage ? (options.installId || getOrCreateInstallId(appType)) : undefined,
-      instanceMode: options.instanceMode || 'unknown',
-      reportUsage,
-    };
-
     const response = await fetch(UPDATE_CHECK_URL, {
-      method: 'POST',
+      method: 'GET',
       headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'vexon-update-check',
       },
-      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(10000),
     });
 
+    if (response.status === 404) {
+      return {
+        available: false,
+        version: currentVersion,
+        currentVersion,
+        releaseUrl: GITHUB_RELEASES_URL,
+      };
+    }
     if (!response.ok) return null;
     const data: JsonValue = await response.json();
-    if (!hasJsonFields(data) || !isText(data.latestVersion)) return null;
+    if (!hasJsonFields(data)) return null;
+    const rawVersion = isText(data.tag_name)
+      ? data.tag_name.trim().replace(/^v/, '')
+      : isText(data.latestVersion)
+        ? data.latestVersion.trim().replace(/^v/, '')
+        : null;
+    if (!rawVersion) return null;
 
-    const versionComparison = compareVersions(data.latestVersion, currentVersion);
-    if (versionComparison < 0) return null;
+    const versionComparison = compareVersions(rawVersion, currentVersion);
+    if (versionComparison < 0) {
+      return {
+        available: false,
+        version: currentVersion,
+        currentVersion,
+        releaseUrl: GITHUB_RELEASES_URL,
+      };
+    }
 
-    const releaseUrl = `${GITHUB_RELEASES_URL}/tag/v${data.latestVersion}`;
-    const updateAvailable = Boolean(data.updateAvailable) && versionComparison > 0;
+    const releaseUrl = isText(data.html_url) ? data.html_url : `${GITHUB_RELEASES_URL}/tag/v${rawVersion}`;
+    const updateAvailable = versionComparison > 0;
     return {
       available: updateAvailable,
-      version: data.latestVersion,
+      version: rawVersion,
       currentVersion,
-      body: isText(data.releaseNotes) ? data.releaseNotes : undefined,
+      body: isText(data.body) ? data.body : isText(data.releaseNotes) ? data.releaseNotes : undefined,
       releaseUrl: isText(data.releaseNotesUrl) ? data.releaseNotesUrl : releaseUrl,
       nextSuggestedCheckInSec:
         isNumber(data.nextSuggestedCheckInSec) && Number.isFinite(data.nextSuggestedCheckInSec)
@@ -725,20 +726,26 @@ export function readUpdateChannel(currentVersion = getCurrentVersion()) {
   return isCanaryVersion(currentVersion) ? 'canary' : 'stable';
 }
 
-async function fetchDistTags() {
+async function fetchDistTags(): Promise<Record<string, VersionValue> | null> {
   try {
-    const request = resolveNpmRegistryRequest(PACKAGE_NAME);
-    const response = await fetch(request.url, {
-      headers: { Accept: 'application/json', ...request.headers },
+    const response = await fetch(`${GITHUB_RELEASES_API_URL}/latest`, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'vexon-update-check',
+      },
       signal: AbortSignal.timeout(10000),
     });
 
+    if (response.status === 404) {
+      return { latest: getCurrentVersion() };
+    }
     if (!response.ok) {
-      throw new Error(`Registry responded with ${response.status}`);
+      throw new Error(`GitHub releases responded with ${response.status}`);
     }
 
     const data: JsonValue = await response.json();
-    return (hasJsonFields(data) ? data['dist-tags'] : undefined) ?? {};
+    const tag = hasJsonFields(data) && isText(data.tag_name) ? data.tag_name.trim().replace(/^v/, '') : null;
+    return tag ? { latest: tag } : {};
   } catch {
     return null;
   }

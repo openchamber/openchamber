@@ -47,6 +47,7 @@ const BRAND_LOGO_ALIAS = new Map<string, string>([
     ['glm', 'zhipuai-coding-plan'],
     ['zhipu-ai', 'zhipuai-coding-plan'],
     ['grok', 'xai'],
+    ['gork', 'xai'],
     ['x-ai', 'xai'],
     ['kimi', 'kimi-for-coding'],
     ['moonshotai', 'kimi-for-coding'],
@@ -90,8 +91,17 @@ const buildLogoCandidates = (providerId: string | null | undefined, withBrands =
 
     const compact = normalized.replace(/[^a-z0-9_\-./:]/g, '');
     const primary = compact.split(/[/:]/)[0] || compact;
+    const vexonSuffix = compact.startsWith('vexon-') ? compact.slice('vexon-'.length) : undefined;
     const prefixAlias = compact.startsWith('exe-') ? 'exe-dev' : undefined;
-    const candidates = [prefixAlias, aliasOf(compact, withBrands), aliasOf(primary, withBrands), compact, primary]
+    const candidates = [
+        prefixAlias,
+        vexonSuffix ? aliasOf(vexonSuffix, withBrands) : undefined,
+        vexonSuffix,
+        aliasOf(compact, withBrands),
+        aliasOf(primary, withBrands),
+        compact,
+        primary,
+    ]
         .filter((value): value is string => Boolean(value && value.length > 0));
 
     return [...new Set(candidates)];

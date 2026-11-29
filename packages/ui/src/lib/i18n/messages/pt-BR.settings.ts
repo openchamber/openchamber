@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Sempre mostrar barras de rolagem',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'Mantenha as barras de rolagem visíveis mesmo quando o ponteiro estiver fora da área de rolagem. Aplica-se apenas a este dispositivo.',
   'settings.providers.presets.signIn.title': 'Entrar no Vexon',
-  'settings.providers.presets.signIn.description': 'Entre com o e-mail da sua conta Vexon. Enviamos um código de seis dígitos e, em seguida, este app conecta os modelos Codex, DeepSeek e Anthropic à sua conta.',
+  'settings.providers.presets.signIn.description': 'Entre com o e-mail da sua conta Vexon. Enviamos um código de seis dígitos e, em seguida, este app conecta os modelos Codex, DeepSeek, Gemini, Grok, GLM, Kimi e Anthropic à sua conta.',
   'settings.providers.presets.signIn.emailLabel': 'E-mail',
   'settings.providers.presets.signIn.emailPlaceholder': 'voce@exemplo.com',
   'settings.providers.presets.signIn.sendCode': 'Enviar código',

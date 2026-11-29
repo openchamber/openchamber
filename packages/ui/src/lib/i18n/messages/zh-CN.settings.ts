@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': '始终显示滚动条',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': '即使指针位于可滚动区域之外，也保持滚动条可见。仅在此设备上生效。',
   'settings.providers.presets.signIn.title': '登录 Vexon',
-  'settings.providers.presets.signIn.description': '使用 Vexon 账号的邮箱登录。我们会发送六位验证码，之后这个应用会把 Codex、DeepSeek 和 Anthropic 模型连接到你的账号。',
+  'settings.providers.presets.signIn.description': '使用 Vexon 账号的邮箱登录。我们会发送六位验证码，之后这个应用会把 Codex、DeepSeek、Gemini、Grok、GLM、Kimi 和 Anthropic 模型连接到你的账号。',
   'settings.providers.presets.signIn.emailLabel': '邮箱',
   'settings.providers.presets.signIn.emailPlaceholder': 'you@example.com',
   'settings.providers.presets.signIn.sendCode': '发送验证码',

@@ -2,30 +2,22 @@ import fs from 'node:fs';
 
 export const PRODUCTION_UPDATER_FEED = Object.freeze({
   provider: 'github',
-  owner: 'openchamber',
-  repo: 'openchamber',
+  owner: 'tranvanha-tyranno',
+  repo: 'Vexon-desktop',
 });
 
 export const CANARY_UPDATER_FEED = Object.freeze({
   provider: 'generic',
-  url: 'https://github.com/openchamber/openchamber/releases/download/canary/',
+  url: 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases/download/canary/',
 });
 
-export const STABLE_MIRROR_UPDATER_FEED = Object.freeze({
-  provider: 'generic',
-  url: 'https://downloads.openchamber.dev/desktop/stable/',
-});
+export const STABLE_MIRROR_UPDATER_FEED = PRODUCTION_UPDATER_FEED;
 
-export const CANARY_MIRROR_UPDATER_FEED = Object.freeze({
-  provider: 'generic',
-  url: 'https://downloads.openchamber.dev/desktop/canary/',
-});
+export const CANARY_MIRROR_UPDATER_FEED = CANARY_UPDATER_FEED;
 
 export const MIRROR_FAILURE_BACKOFF_MS = 60 * 60 * 1000;
 
-export const pickUpdaterSource = ({ mirrorFailedAt = null, now = Date.now() } = {}) => (
-  mirrorFailedAt === null || now - mirrorFailedAt >= MIRROR_FAILURE_BACKOFF_MS ? 'mirror' : 'github'
-);
+export const pickUpdaterSource = () => 'github';
 
 export const isUpdateChannel = (value) => value === 'stable' || value === 'canary';
 

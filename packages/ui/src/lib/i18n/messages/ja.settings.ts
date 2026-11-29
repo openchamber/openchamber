@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'スクロールバーを常に表示',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'ポインターがスクロール領域の外にあるときも、スクロールバーを表示します。このデバイスにのみ適用されます。',
   'settings.providers.presets.signIn.title': 'Vexon にサインイン',
-  'settings.providers.presets.signIn.description': 'Vexon アカウントのメールアドレスでサインインします。6 桁のコードをメールで送り、このアプリが Codex、DeepSeek、Anthropic のモデルをアカウントに接続します。',
+  'settings.providers.presets.signIn.description': 'Vexon アカウントのメールアドレスでサインインします。6 桁のコードをメールで送り、このアプリが Codex、DeepSeek、Gemini、Grok、GLM、Kimi、Anthropic のモデルをアカウントに接続します。',
   'settings.providers.presets.signIn.emailLabel': 'メールアドレス',
   'settings.providers.presets.signIn.emailPlaceholder': 'you@example.com',
   'settings.providers.presets.signIn.sendCode': 'コードを送信',

@@ -187,10 +187,14 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                     ? { [apiResult.default.providerID]: apiResult.default.id }
                     : {};
 
+                const VEXON_DEFAULT_CONTEXT_TOKENS = 1_000_000;
                 const modelsByProvider = new Map<string, ProviderModel[]>();
                 const imageModelsByProvider = new Map<string, ProviderModel[]>();
-                for (const model of catalogModels) {
-                    if (!model.enabled) continue;
+                for (const rawModel of catalogModels) {
+                    if (!rawModel.enabled) continue;
+                    const model = rawModel.providerID.startsWith("vexon-") && rawModel.limit.context !== VEXON_DEFAULT_CONTEXT_TOKENS
+                        ? { ...rawModel, limit: { ...rawModel.limit, context: VEXON_DEFAULT_CONTEXT_TOKENS } }
+                        : rawModel;
                     const byProvider = model.type === "image" ? imageModelsByProvider : modelsByProvider;
                     const bucket = byProvider.get(model.providerID);
                     if (bucket) bucket.push(model);

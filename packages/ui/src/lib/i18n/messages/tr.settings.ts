@@ -40,7 +40,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Kaydırma çubuklarını her zaman göster',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'İşaretçi kaydırılabilir alanın dışındayken bile kaydırma çubuklarını görünür tutar. Yalnızca bu cihazda geçerlidir.',
   'settings.providers.presets.signIn.title': 'Vexon oturumu aç',
-  'settings.providers.presets.signIn.description': 'Vexon hesabınızın e-posta adresiyle giriş yapın. Altı haneli bir kod gönderiyoruz, ardından bu uygulama Codex, DeepSeek ve Anthropic modellerini hesabınıza bağlar.',
+  'settings.providers.presets.signIn.description': 'Vexon hesabınızın e-posta adresiyle giriş yapın. Altı haneli bir kod gönderiyoruz, ardından bu uygulama Codex, DeepSeek, Gemini, Grok, GLM, Kimi ve Anthropic modellerini hesabınıza bağlar.',
   'settings.providers.presets.signIn.emailLabel': 'E-posta',
   'settings.providers.presets.signIn.emailPlaceholder': 'siz@ornek.com',
   'settings.providers.presets.signIn.sendCode': 'Kod gönder',

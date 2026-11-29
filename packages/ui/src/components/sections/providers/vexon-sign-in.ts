@@ -16,6 +16,7 @@ const signInAnswerSchema = z.object({
   failed: z.array(z.object({
     providerID: z.string().min(1),
     error: z.string(),
+    reason: z.enum(['missing_key', 'empty_models', 'error']).optional(),
   })).default([]),
 });
 

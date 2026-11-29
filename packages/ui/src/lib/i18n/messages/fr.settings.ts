@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Toujours afficher les barres de défilement',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'Gardez les barres de défilement visibles même lorsque le pointeur se trouve hors de la zone défilante. Uniquement sur cet appareil.',
   'settings.providers.presets.signIn.title': 'Se connecter à Vexon',
-  'settings.providers.presets.signIn.description': 'Connectez-vous avec l\'adresse e-mail de votre compte Vexon. Nous envoyons un code à six chiffres, puis cette app relie les modèles Codex, DeepSeek et Anthropic à votre compte.',
+  'settings.providers.presets.signIn.description': 'Connectez-vous avec l\'adresse e-mail de votre compte Vexon. Nous envoyons un code à six chiffres, puis cette app relie les modèles Codex, DeepSeek, Gemini, Grok, GLM, Kimi et Anthropic à votre compte.',
   'settings.providers.presets.signIn.emailLabel': 'E-mail',
   'settings.providers.presets.signIn.emailPlaceholder': 'vous@exemple.fr',
   'settings.providers.presets.signIn.sendCode': 'Envoyer le code',

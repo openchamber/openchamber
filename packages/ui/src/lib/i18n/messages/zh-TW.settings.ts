@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': '一律顯示捲軸',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': '即使指標位於可捲動區域之外，也保持捲軸可見。僅在此裝置上生效。',
   'settings.providers.presets.signIn.title': '登入 Vexon',
-  'settings.providers.presets.signIn.description': '使用 Vexon 帳號的電子郵件登入。我們會寄送六位數驗證碼，之後這個應用程式會把 Codex、DeepSeek 和 Anthropic 模型連接到你的帳號。',
+  'settings.providers.presets.signIn.description': '使用 Vexon 帳號的電子郵件登入。我們會寄送六位數驗證碼，之後這個應用程式會把 Codex、DeepSeek、Gemini、Grok、GLM、Kimi 和 Anthropic 模型連接到你的帳號。',
   'settings.providers.presets.signIn.emailLabel': '電子郵件',
   'settings.providers.presets.signIn.emailPlaceholder': 'you@example.com',
   'settings.providers.presets.signIn.sendCode': '傳送驗證碼',

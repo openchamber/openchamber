@@ -1766,7 +1766,7 @@ export const settingsDict = {
   'settings.agents.modelSelector.keyboardHints': '↑↓ navigate • Enter select • Esc close',
   'settings.providers.page.state.loading': 'Loading...',
   'settings.providers.presets.signIn.title': 'Sign in to Vexon',
-  'settings.providers.presets.signIn.description': 'Sign in with the email address of your Vexon account. We mail a six digit code, then this app connects the Codex, DeepSeek, and Anthropic models to your account.',
+  'settings.providers.presets.signIn.description': 'Sign in with the email address of your Vexon account. We mail a six digit code, then this app connects the Codex, DeepSeek, Gemini, Grok, GLM, Kimi, and Anthropic models to your account.',
   'settings.providers.presets.signIn.emailLabel': 'Email',
   'settings.providers.presets.signIn.emailPlaceholder': 'you@example.com',
   'settings.providers.presets.signIn.sendCode': 'Send code',

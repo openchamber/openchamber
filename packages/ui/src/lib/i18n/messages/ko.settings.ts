@@ -63,7 +63,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': '스크롤바 항상 표시',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': '포인터가 스크롤 영역 밖에 있어도 스크롤바를 표시합니다. 이 기기에만 적용됩니다.',
   'settings.providers.presets.signIn.title': 'Vexon에 로그인',
-  'settings.providers.presets.signIn.description': 'Vexon 계정의 이메일 주소로 로그인합니다. 6자리 코드를 메일로 보내며, 이 앱이 Codex, DeepSeek, Anthropic 모델을 계정에 연결합니다.',
+  'settings.providers.presets.signIn.description': 'Vexon 계정의 이메일 주소로 로그인합니다. 6자리 코드를 메일로 보내며, 이 앱이 Codex, DeepSeek, Gemini, Grok, GLM, Kimi, Anthropic 모델을 계정에 연결합니다.',
   'settings.providers.presets.signIn.emailLabel': '이메일',
   'settings.providers.presets.signIn.emailPlaceholder': 'you@example.com',
   'settings.providers.presets.signIn.sendCode': '코드 보내기',

@@ -65,7 +65,7 @@ export const settingsDict = {
   'settings.openchamber.visual.field.alwaysShowScrollbars': 'Scrollbalken altijd tonen',
   'settings.openchamber.visual.field.alwaysShowScrollbarsHint': 'Houd scrollbalken zichtbaar, ook als de aanwijzer buiten het scrollgebied staat. Geldt alleen voor dit apparaat.',
   'settings.providers.presets.signIn.title': 'Aanmelden bij Vexon',
-  'settings.providers.presets.signIn.description': 'Meld je aan met het e-mailadres van je Vexon-account. We sturen een code van zes cijfers, daarna koppelt deze app de modellen Codex, DeepSeek en Anthropic aan je account.',
+  'settings.providers.presets.signIn.description': 'Meld je aan met het e-mailadres van je Vexon-account. We sturen een code van zes cijfers, daarna koppelt deze app de modellen Codex, DeepSeek, Gemini, Grok, GLM, Kimi en Anthropic aan je account.',
   'settings.providers.presets.signIn.emailLabel': 'E-mail',
   'settings.providers.presets.signIn.emailPlaceholder': 'jij@voorbeeld.nl',
   'settings.providers.presets.signIn.sendCode': 'Code sturen',

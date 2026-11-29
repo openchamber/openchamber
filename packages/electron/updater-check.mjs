@@ -1,5 +1,5 @@
 const MISSING_UPDATE_FEED_RE =
-  /404|ENOTFOUND|Cannot find (?:channel|latest)|latest-linux(?:-arm64)?\.yml|HttpError:\s*404|status code 404/i;
+  /404|ENOTFOUND|Cannot find (?:channel|latest)|latest-linux(?:-arm64)?\.yml|HttpError:\s*404|status code 404|No published versions on GitHub|Unable to find latest version on GitHub/i;
 
 const isMissingUpdateFeedError = (error) => {
   const message = error instanceof Error ? error.message : String(error ?? '');
