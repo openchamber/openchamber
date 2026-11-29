@@ -64,7 +64,7 @@ const useClockStep = (active: boolean, rate: Rate): number => {
     return step;
 };
 
-export const subscribeDurationTicker = (notify: (now: number) => void): (() => void) =>
+export const subscribeDurationTicker = (notify: (now: number, step: number) => void): (() => void) =>
     subscribe({ rate: 'second', notify });
 
 export const useDurationTickerNow = (active: boolean): number => {
