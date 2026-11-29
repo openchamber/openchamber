@@ -147,6 +147,10 @@ Streaming turns create short-lived objects, and macOS compression keeps the rend
 
 `entry.mjs` sets `--no-sparkplug` through `v8.setFlagsFromString` before the server's modules load. Baseline (Sparkplug) code was over half of this process's machine code: without it the code space holds about 7 MB less (7.1 to 2.8 MB) and the JS heap about 5 MB less, and the startup peak is lower, while startup CPU time stays within noise. The server here is mostly idle I/O, so the faster tier buys little. A runtime flag is enough for this one, unlike the young generation's limit, because V8 reads it each time it decides whether to compile a function with Sparkplug.
 
+### Why zod is external to the main bundle
+
+The server imports zod from `node_modules`. Bundled into `main.mjs`, the main process held a second copy of zod's code and its module-level objects. Both resolve to the same patched package in the app's `node_modules`, which `zod` in this package's `dependencies` keeps there.
+
 ### Why a reduced tray animation cadence
 
 Tray image changes cost CPU in both the main process and WindowServer throughout long-running work. Six eased frames at five changes per second preserve the roughly two-second cycle with fewer native image updates. Linux tray images stay panel-sized because StatusNotifier hosts can drop oversized images; monochrome geometric glyphs follow native menu-bar tinting.

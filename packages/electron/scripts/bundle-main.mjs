@@ -20,6 +20,7 @@ const result = await Bun.build({
     '@openchamber/web/*',
     'bun-pty',
     'node-pty',
+    'zod',
     './main.mjs',
     './early-startup.mjs',
   ],
