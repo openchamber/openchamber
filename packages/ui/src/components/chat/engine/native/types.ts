@@ -36,6 +36,7 @@ export type NativeContext = {
         readonly runtime: RuntimeAPIs | null;
         readonly mobileActions: MobileAppActions | null;
         readonly openChatLink: (url: string) => void;
+        readonly openSubtask?: (sessionId: string, label: string, isMobile: boolean) => void;
         readonly skillsByName: ReadonlyMap<string, { path?: string }>;
         readonly themeVariant: 'light' | 'dark';
         readonly resolvePresentation: (name: string) => GuestToolRule | null;

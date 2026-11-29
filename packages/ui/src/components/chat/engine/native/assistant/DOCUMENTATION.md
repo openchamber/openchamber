@@ -69,8 +69,16 @@ use the same facts fitting logic and refit on changes in text, size or fonts.
 
 The engine needs a stable portal target for a component that owns its root
 element, such as a reasoning body, a page, an attachment
-thumbnail, or the changed-files overflow button. These hosts add no layout box.
+thumbnail. These hosts add no layout box.
 Selection checkboxes can render directly into their native containers.
+
+### Why changed-file buttons use the list tooltip
+
+Interactive pills pass the full path through `data-row-tooltip` in place of
+browser titles so users see one tooltip. Static pills retain their titles.
+The overflow keeps one native button through expand and collapse. It updates
+the tooltip with the ARIA label and scrolls the focused button into view after
+collapse, matching the React footer.
 
 ### Why only expanded session notice details mount React
 
