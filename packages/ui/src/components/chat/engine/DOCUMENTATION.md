@@ -16,10 +16,10 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   when rows above them change. It knows nothing about what a row draws.
 - `native/` owns what a row draws: `nativeRowRenderer.ts` dispatches per row
   kind (as `TimelineRow` and `TurnRow` did), `native/rows/`, `native/markdown/`,
-  `native/tools/`, `native/user/` hold the builders. `islandHub.ts` and
+  `native/tools/`, `native/user/`, `native/assistant/` hold the builders. `islandHub.ts` and
   `IslandHost.tsx` render the islands as portals into engine-owned nodes, inside
   the chat's providers.
-- `useTranscriptList.ts` binds the list to its nodes and exposes the
+- `hooks/useTranscriptList.ts` binds the list to its nodes and exposes the
   `TimelineListHandle` the scroll hook (`hooks/useChatTimelineScroll.ts`), the
   navigation handle (`timeline/useMessageListHandle.ts`) and fold motion use.
 - Scroll behaviour (following the end, follow stops, page reveal, position
@@ -64,6 +64,120 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   nothing; it keeps its rows and resumes on show.
 - A renderer writes only what changed: a view compares its input before it
   touches the DOM, and the live tail's publish reaches only the tail's rows.
+
+## Data path
+
+1. `MessageList` runs the projection hooks (`useDisplayMessages`,
+   `useTimelineRows`, the live tail) and gets `RenderRow[]` and a
+   `TimelineRowContextValue` (`env`: row callbacks, turn state, the live tail
+   store). `useNativeContext` builds the `NativeContext`: the island sink,
+   i18n, device, session, directory, the UI settings rows read, and one
+   environment per builder family (`user`, `assistant`, `toolRows`).
+2. `useTranscriptList` (in `hooks/`) creates one `TranscriptList` and one
+   `NativeRowRenderer` per mounted list and passes rows, `env` and context on
+   each render.
+3. `TranscriptList` diffs rows by key into slots, builds the slots inside the
+   build window (`renderer.build`), calls `renderer.update` for built slots
+   whose row object changed, `renderer.release` for slots leaving the release
+   window, then `renderer.commit()` once per pass.
+4. `NativeRowRenderer` holds one `RowView` per built slot. `RowView`
+   (`native/rows/rowView.ts`) dispatches on the row kind to a view; every view
+   is a `NativeView<Input>`: an `element`, `update(input, context)` that
+   compares input and writes only what changed, and `dispose()`.
+5. Live text does not go through React: the renderer subscribes to
+   `env.liveTail` and calls `refreshLive()` on built views, which read the tail
+   for their own message and part ids; then it commits the islands.
+6. A new `env` or context (settings, i18n, device change) reaches every built
+   view through `setEnvironment`, again followed by one commit.
+
+## Islands
+
+An island is a React element the engine renders into a node it owns. The
+engine owns every node; React owns only what is inside an island's host node.
+
+### API
+
+- `context.islands` is an `IslandSink`:
+  `mount(node, element) -> { update(element), dispose() }`, and
+  `requestCommit()`.
+- `mount`, `update` and `dispose` only record the change. The renderer commits
+  once after a pass (build/update/release, live tail publish, environment
+  change); `IslandHost` then renders all islands as portals, keyed by island
+  id, in one React commit. A change that does not come from a pass (an async
+  load, a timer, an endpoint check, a native click that changes an island's
+  props) calls `requestCommit()`, which commits in a microtask.
+- `update` with the same element object is a no-op; pass a new element only
+  when its props changed (views keep the last props and compare).
+- A view mounts an island only when what it draws exists (an action strip that
+  is visible, an expanded tool body, a code block with actions), and disposes
+  it in `dispose()` and when the thing goes away. A released row disposes all
+  its islands, so an island's own state is lost on release: state that must
+  survive scrolling far away lives in a store keyed by message or part id
+  (expansion, disclosure, collapse stores), as it did with LegendList.
+- The host node is engine-owned and stays where the React component's root
+  would be. When the component renders its own root element, the host is a
+  wrapper with `display: contents` (markdown widget hosts carry
+  `data-oc-markdown-island`), so layout, selection and the parity HTML see the
+  component's root where React put it. A host never moves between parents
+  while mounted.
+- Context an island needs beyond the chat's providers goes in through a
+  decorating sink that wraps each element in a provider (`rows/foldIslands.ts`
+  gives islands inside a fold `LiveActivityInteractionContext`). Islands never
+  read engine objects through module state.
+- `IslandHost` is rendered inside the scroll node, so React events from
+  islands bubble through the chat's handlers (`focusScrollContainer`).
+
+### Boundary
+
+Native (plain TypeScript in `native/`): everything a row draws from its input
+alone: row chrome, lines, turn and fold structure, message shells and bodies,
+text parts, Markdown prose and code bodies, static tool rows and tool headers,
+user bubbles and context parts, durations, notices' chrome. Native code builds
+the same tags, classes, `data-*` and ARIA the React components did, binds its
+own event listeners, and calls the same store actions and helpers.
+
+An island (React) when the piece needs one of:
+- a React UI primitive with its own portal, focus or keyboard model: menus,
+  dropdowns, dialogs, sheets, popovers, tooltips (`Tooltip`, `RowTooltip`);
+- a component that measures itself or animates through hooks (prompt collapse,
+  measured scrollbars, the activity preview motion);
+- a lazy chunk or a heavy renderer (Mermaid, HTML and UI page frames, UI
+  blocks, diffs, virtualized code, generated images);
+- a controller subscribed to stores whose output is React state (shell and
+  subagent tool controllers, guest actions, message selection, action strips,
+  `TextSelectionMenu`).
+
+The rule for a new piece: port it native when it is DOM from input; keep the
+existing React component as an island when it matches the list above, rather
+than rewriting a primitive. An island reuses the existing component; when the
+component also contains native-able parts, split them so the island covers only
+the primitive (the user actions row, the tool body, the Markdown widgets).
+
+### Porting contract
+
+- Parity: each view has a `*.parity.test.tsx` that renders the React component
+  and the native view for the same inputs in happy-dom and compares
+  `canonicalHtml` (`native/canonicalHtml.ts`). A DOM difference is a bug unless
+  the doc of that module names it.
+- Updates: a view compares its input with the last one before touching the DOM;
+  a live publish touches only views of the tail's message.
+- Files: React elements only in `.tsx` files that create island elements; the
+  views stay framework-free. Effects only in named hooks under `src/hooks`;
+  timers through `lib/timing`.
+
+## Open questions
+
+- One shared tooltip host for native elements (a `data-tooltip` attribute read
+  by a single island) instead of an island per button; decides how many
+  islands a row with many buttons mounts.
+- An island budget per row and whether islands should mount on first pointer
+  or focus instead of on build (action strips, menus).
+- `ToolOutputDialog` and similar dialogs: one per transcript instead of one per
+  message.
+- Focus inside an island when its row is released: today the list keeps a
+  focused row built; check this for every island that takes focus.
+- Event delegation: native listeners are bound per element now; one delegated
+  listener per list may be cheaper for long sessions.
 
 ## Decisions
 
