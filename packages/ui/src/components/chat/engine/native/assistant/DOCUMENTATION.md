@@ -3,14 +3,14 @@
 ## Ownership
 
 The native row owns the message and answer wrappers, slice attributes, live
-reply text, reasoning disclosure, tool ordering, final activity, error content, footer layout, and
-changed-file pills. The row input carries the timeline's slice and activity
+reply text, reasoning disclosure, tool ordering, final activity, error content, attachment tiles,
+footer layout, and changed-file pills. The row input carries the timeline's slice and activity
 state. Notice rows outside an assistant message still route through
 `TimelineNotice`. The fold itself stays React and passes its trimming and
 hoisting state to the same native assistant view.
 
 React mounts into the slots for selection menus and checkboxes, expanded
-reasoning bodies, notices and shown cards, attachments, and
+reasoning bodies, notices and shown cards, attachment thumbnails, and
 the footer's facts, actions, and sheets. The existing assistant action hooks
 still own fork, plan, read-aloud, and copy feedback. Tool bodies, attachments,
 and Markdown send preview requests through the message's list overlay.
@@ -38,6 +38,8 @@ and Markdown send preview requests through the message's list overlay.
 - Error disclosures use row-local state, as in the React message. Long text
   expands for the exact error string. Response details stay open when their
   body changes and reset when the response disappears.
+- The attachment grid appears on the last slice. A refreshed file part with
+  the same id and attachment data keeps its tile, focus and thumbnail state.
 
 ## Decisions
 
@@ -53,7 +55,7 @@ without mounting the footer controller.
 
 The engine needs a stable portal target for a component that owns its root
 element, such as a reasoning body, a notice, a page, an attachment
-strip, or the changed-files overflow button. These hosts add no layout box.
+thumbnail, or the changed-files overflow button. These hosts add no layout box.
 The facts, selection checkboxes, and desktop actions can
 render directly into their native containers.
 
@@ -78,3 +80,17 @@ when they had left the end.
 
 The current React assistant body does not render a header. The native view
 keeps the model, provider, and agent display values sticky for the footer.
+
+### Why only attachment thumbnails mount React
+
+`StatusImage` keeps lazy loading, the shared loading blink, and localized
+failure feedback. The image tile remains display-only, as in the React grid.
+File buttons use the existing message overlay and keep the same preview
+payload, including the fallback for other URL-backed files. Diagram and
+tracker buttons still route through their existing actions.
+
+File buttons carry `data-row-tooltip` for the list singleton. The attachment
+parity test compares the rest of the DOM with the React grid and checks the
+delegated labels separately. The singleton uses its list offset and supports
+mouse and keyboard focus; the React triggers use a zero offset and also
+support touch and pen long press.
