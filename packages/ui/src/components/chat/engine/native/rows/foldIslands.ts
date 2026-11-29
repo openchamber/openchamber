@@ -7,14 +7,25 @@ type Entry = { element: ReactElement; handle: IslandHandle };
 
 export class FoldIslands implements IslandSink {
     private readonly entries = new Set<Entry>();
+    private readonly listeners = new Set<() => void>();
 
     constructor(private readonly sink: IslandSink, private interaction: Interaction) {}
+
+    get pagesShown(): boolean {
+        return this.interaction.pagesShown;
+    }
 
     setPagesShown(pagesShown: boolean): void {
         if (this.interaction.pagesShown === pagesShown) return;
         this.interaction = { ...this.interaction, pagesShown };
         for (const entry of this.entries) entry.handle.update(this.wrap(entry.element));
+        for (const listener of this.listeners) listener();
     }
+
+    readonly subscribe = (listener: () => void): (() => void) => {
+        this.listeners.add(listener);
+        return () => { this.listeners.delete(listener); };
+    };
 
     private wrap(element: ReactElement): ReactElement {
         return createElement(LiveActivityInteractionContext.Provider, { value: this.interaction }, element);
