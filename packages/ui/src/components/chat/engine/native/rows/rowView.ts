@@ -1,16 +1,14 @@
-import type { Message } from '@/lib/opencode/model';
 import type { ChatMessageEntry } from '../../../lib/turns/types';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
 import type { RenderEntry, RenderRow } from '../../../timeline/types';
 import { turnMessageState } from '../../../timeline/turnMessageRows';
-import { el, islandHost, syncAttribute, syncClass } from '../dom';
-import type { IslandHandle } from '../islandHub';
+import { el, syncAttribute, syncClass } from '../dom';
 import type { NativeContext, NativeView } from '../types';
 import { createNativeAssistantMessage, type AssistantMessageInput } from '../assistant/assistantMessage';
 import { assistantRowInput, foldActivityOf, turnAssistantInputs } from '../assistant/assistantRowInput';
 import { createNativeUserMessage, type NativeUserMessage } from '../user/userMessage';
 import { EarlierLinesView, GroupLineView, TurnLineView } from './lines';
-import { timelineNoticeElement } from './timelineNotice';
+import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { TurnFoldView } from './turnFold';
 import { TurnItemView } from './turnItem';
 import { TurnPagesView } from './turnPages';
@@ -49,7 +47,7 @@ type Content =
     | { kind: 'user'; view: NativeUserMessage }
     | { kind: 'fold'; view: TurnFoldView }
     | { kind: 'pages'; view: TurnPagesView }
-    | { kind: 'notice'; island: IslandHandle; host: HTMLElement; info: Message; isFirstRow?: boolean };
+    | { kind: 'notice'; view: TimelineNoticeView };
 
 export class RowView {
     private depth = -1;
@@ -181,37 +179,34 @@ export class RowView {
             } else this.setContent({ kind: 'user', view: createNativeUserMessage(input, this.context) });
             return;
         }
-        if (this.content?.kind === 'notice' && this.content.info === message.info && this.content.isFirstRow === isFirstRow) return;
-        const notice = timelineNoticeElement(message, isFirstRow);
-        if (!notice) {
+        if (!isNoticeEntry(message)) {
             this.clearContent();
             return;
         }
+        const input = { message, isFirstRow };
         if (this.content?.kind === 'notice') {
-            this.content.island.update(notice);
-            this.content.info = message.info;
-            this.content.isFirstRow = isFirstRow;
-        } else {
-            this.clearContent();
-            const host = islandHost();
-            this.target().append(host);
-            this.content = { kind: 'notice', host, info: message.info, isFirstRow, island: this.context.islands.mount(host, notice) };
-        }
+            const { view } = this.content;
+            view.update(input, this.context);
+            if (!view.visible) view.element.remove();
+            else if (view.element.parentNode !== this.target()) this.target().append(view.element);
+        } else this.setContent({ kind: 'notice', view: new TimelineNoticeView(input, this.context) });
     }
 
-    private setContent(content: Exclude<Content, { kind: 'notice' }>): void {
+    private setContent(content: Content): void {
         this.clearContent();
         this.content = content;
-        if (content.kind !== 'user' || !content.view.hidden) this.target().appendChild(content.view.element);
+        if (this.contentElement(content)) this.target().appendChild(content.view.element);
+    }
+
+    private contentElement(content: Content): HTMLElement | null {
+        if (content.kind === 'user' && content.view.hidden) return null;
+        if (content.kind === 'notice' && !content.view.visible) return null;
+        return content.view.element;
     }
 
     private clearContent(): void {
         const content = this.content;
-        if (content?.kind === 'notice') {
-            content.island.dispose();
-            content.host.remove();
-        }
-        else if (content) {
+        if (content) {
             content.view.dispose();
             content.view.element.remove();
         }
@@ -225,8 +220,7 @@ export class RowView {
     private ensureShell(depth: number, wrapped: boolean): void {
         if (depth === this.depth && wrapped === (this.wrapper !== null) && (depth < 0 || this.inner)) return;
         const content = this.content;
-        const native = content && content.kind !== 'notice' && (content.kind !== 'user' || !content.view.hidden) ? content.view.element : null;
-        if (content?.kind === 'notice') this.clearContent();
+        const native = content ? this.contentElement(content) : null;
         if (depth < 0) {
             this.depth = depth;
             this.inner = null;
