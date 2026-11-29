@@ -1,5 +1,4 @@
 import React from 'react';
-import { createPortal } from 'react-dom';
 import { MessageFilesDisplay } from '../../FileAttachment';
 import type { StreamPhase } from '../types';
 import { cn } from '@/lib/utils';
@@ -28,7 +27,7 @@ import type { MessageBodyProps } from './messageBodyProps';
 import { CONTAIN_LAYOUT_STYLE, INLINE_MESSAGE_ACTIONS_CLASS_NAME } from './messageBodyStyles';
 import { AssistantMessageActionButtons } from './AssistantMessageActionButtons';
 import { AssistantTurnActionButtons } from './AssistantTurnActionButtons';
-import { AssistantTurnFooter, type AssistantFooterSlots } from './AssistantTurnFooter';
+import { AssistantTurnFooter } from './AssistantTurnFooter';
 import { useAssistantForkActions } from './useAssistantForkActions';
 import { useAssistantImageShare } from './useAssistantImageShare';
 import { useAssistantPlanActions } from './useAssistantPlanActions';
@@ -45,13 +44,6 @@ const formatTurnDuration = (durationMs: number): string => {
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
     return `${minutes}m ${seconds}s`;
-};
-
-export type AssistantBodySlots = {
-    contentRef: React.RefObject<HTMLDivElement | null>;
-    textRef: React.RefObject<HTMLDivElement | null>;
-    actions: HTMLElement | null;
-    footer: AssistantFooterSlots | null;
 };
 
 const AssistantErrorText = ({ text, onShowPopup }: {
@@ -124,17 +116,14 @@ export const AssistantMessageBody = React.memo(({
     footerVariant,
     extraActions,
     onSelectMessages,
-    nativeSlots,
-}: Omit<MessageBodyProps, 'isUser'> & { nativeSlots?: AssistantBodySlots }) => {
+}: Omit<MessageBodyProps, 'isUser'>) => {
     const { locale } = useI18n();
     const answerSelectionKey = turnGroupingContext?.turnId ? messageSelectionKey('answer', turnGroupingContext.turnId) : null;
     const chatSurfaceMode = useChatSurfaceMode();
     const streamPhase = _streamPhase;
     void _allowAnimation;
-    const reactContentRef = React.useRef<HTMLDivElement>(null);
-    const reactTextRef = React.useRef<HTMLDivElement>(null);
-    const messageContentRef = nativeSlots?.contentRef ?? reactContentRef;
-    const messageTextContentRef = nativeSlots?.textRef ?? reactTextRef;
+    const messageContentRef = React.useRef<HTMLDivElement>(null);
+    const messageTextContentRef = React.useRef<HTMLDivElement>(null);
     const isTouchContext = Boolean(hasTouchInput ?? isMobile);
     const alwaysShowMessageActions = Boolean(alwaysShowActions ?? isMobile);
     const awaitingMessageCompletion = !isMessageCompleted;
@@ -243,7 +232,6 @@ export const AssistantMessageBody = React.memo(({
     const shouldRenderStandaloneActionsAfterContent = shouldShowStandaloneMessageActions && isSliceEnd && lastRenderableTextPartIndex < 0;
 
     const renderedParts = useAssistantRenderedParts({
-        disabled: Boolean(nativeSlots),
         messageId,
         sessionId,
         visibleParts,
@@ -287,8 +275,7 @@ export const AssistantMessageBody = React.memo(({
         : null;
 
     const [actionSheetOpen, setActionSheetOpen] = React.useState(false);
-    const reactFactsRef = React.useRef<HTMLDivElement>(null);
-    const footerFactsRef = nativeSlots?.footer?.factsRef ?? reactFactsRef;
+    const footerFactsRef = React.useRef<HTMLDivElement>(null);
     useFactsFit(footerFactsRef);
     const { isPlaying: isFooterTTSPlaying, play: playFooterTTS, stop: stopFooterTTS } = useMessageTTS(messageId);
     const showMessageTTSButtons = useConfigStore((state) => state.showMessageTTSButtons);
@@ -345,13 +332,11 @@ export const AssistantMessageBody = React.memo(({
         />
     );
     const overlays = <>
-              {!nativeSlots && (
-                  <TextSelectionMenu
-                      containerRef={messageContentRef}
-                      readingKey={messageId}
-                      canReadAloud={!isMiniChatSurface && showMessageTTSButtons}
-                  />
-              )}
+             <TextSelectionMenu
+                 containerRef={messageContentRef}
+                 readingKey={messageId}
+                 canReadAloud={!isMiniChatSurface && showMessageTTSButtons}
+             />
              {canUseProjectPlanActions && isPlanDialogMounted ? (
                  <SaveProjectPlanDialog
                      open={isPlanDialogOpen}
@@ -374,7 +359,7 @@ export const AssistantMessageBody = React.memo(({
                  />
              ) : null}
     </>;
-    const footer = (nativeSlots ? nativeSlots.footer !== null : shouldShowTurnFooter) && (
+    const footer = shouldShowTurnFooter && (
         <AssistantTurnFooter
             footerFactsRef={footerFactsRef}
             footerModelName={footerModelName}
@@ -393,17 +378,8 @@ export const AssistantMessageBody = React.memo(({
             hasStopFinish={hasStopFinish}
             turnGroupingContext={turnGroupingContext}
             footerSheetActions={footerSheetActions}
-            nativeSlots={nativeSlots?.footer ?? undefined}
         />
     );
-    if (nativeSlots) {
-        return <>
-            {overlays}
-            {nativeSlots.actions && createPortal(messageActionButtons, nativeSlots.actions)}
-            {footer}
-        </>;
-    }
-
     return (
         <div
             ref={messageContentRef}

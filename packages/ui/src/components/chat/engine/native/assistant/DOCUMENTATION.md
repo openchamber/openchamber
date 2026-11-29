@@ -9,11 +9,12 @@ state. Notice rows outside an assistant message still route through
 `TimelineNotice`. The fold itself stays React and passes its trimming and
 hoisting state to the same native assistant view.
 
-React mounts into the slots for selection menus and checkboxes, expanded
-reasoning bodies, expanded notice details, shown cards, attachment thumbnails, and
-the footer's facts, actions, and sheets. The existing assistant action hooks
-still own fork, plan, read-aloud, and copy feedback. Tool bodies, attachments,
-and Markdown send preview requests through the message's list overlay.
+React mounts selection menus and checkboxes, expanded reasoning bodies,
+expanded notice details, shown cards, attachment thumbnails, changed-file overflow, and
+provider logos that require an authenticated image load. The action buttons
+and footer facts are native. Menus, the touch action sheet and dialogs use
+React primitives in list overlays. Tool bodies, attachments, and Markdown
+send preview requests through the message's list overlay.
 
 ## Invariants
 
@@ -43,21 +44,33 @@ and Markdown send preview requests through the message's list overlay.
 
 ## Decisions
 
-### Why controls render into native slots
+### Why action state comes from the transcript environment
 
-The footer shell and pill order are native, while tooltip measurement and
-the mobile sheet use the same components and callbacks as the React
-transcript. The controller mounts only when it has a visible action strip.
-The selection menu has its own island so a streaming row keeps text selection
-without mounting the footer controller.
+Pin state, guest actions, project eligibility, selection scope and read-aloud
+state are read once for the list. Direct listeners handle the buttons and keep
+pending and copied feedback on the row that started the action. The action
+strip mounts no idle island. The existing selection-menu island remains until
+selection ownership moves to the list.
+
+The native triggers keep the React classes, ARIA and slot names. The list
+tooltip uses `data-row-tooltip` in place of Base UI's trigger IDs and marker.
+It uses the list's shared offset and pointer/focus policy. The same sheet
+action builder supplies both renderers, so the native trigger can open the
+existing sheet and menu primitives only when requested.
+
+### Why most model marks are native
+
+Bundled, remote and custom icon marks need only the shared source lookup and
+an image error listener. Uploaded and guest marks keep `ProviderLogo` for its
+runtime asset loader, object URL lifetime and fallback behavior. Both renderers
+use the same facts fitting logic and refit on changes in text, size or fonts.
 
 ### Why some island hosts use `display: contents`
 
 The engine needs a stable portal target for a component that owns its root
 element, such as a reasoning body, a page, an attachment
 thumbnail, or the changed-files overflow button. These hosts add no layout box.
-The facts, selection checkboxes, and desktop actions can
-render directly into their native containers.
+Selection checkboxes can render directly into their native containers.
 
 ### Why only expanded session notice details mount React
 

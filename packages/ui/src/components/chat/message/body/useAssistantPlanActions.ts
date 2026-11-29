@@ -9,8 +9,10 @@ type PlanProjectRef = Parameters<ReturnType<typeof useProjectContextStore.getSta
 export const useAssistantPlanActions = ({
     assistantPlanText,
     currentProjectRef,
+    onSaved,
 }: {
     assistantPlanText: string;
+    onSaved?: () => void;
     currentProjectRef: PlanProjectRef | null;
 }) => {
     const { t } = useI18n();
@@ -55,13 +57,14 @@ export const useAssistantPlanActions = ({
                     toast.error(t('chat.messageBody.toast.savePlanFailed'));
                     return;
                 }
-                setIsPlanDialogOpen(false);
+                if (onSaved) onSaved();
+                else setIsPlanDialogOpen(false);
                 toast.success(t('chat.messageBody.toast.planSaved'));
             } finally {
                 setIsSavingPlan(false);
             }
         },
-        [assistantPlanText, currentProjectRef, t]
+        [assistantPlanText, currentProjectRef, t, onSaved]
     );
 
     return {

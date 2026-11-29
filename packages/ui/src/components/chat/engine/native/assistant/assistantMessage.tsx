@@ -1,5 +1,3 @@
-import type { ComponentProps } from 'react';
-import { shallow } from 'zustand/shallow';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { modelVariantNames } from '@/lib/modelVariants';
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
@@ -8,20 +6,20 @@ import { findCatalogModel, type FilePart, type Part } from '@/lib/opencode/model
 import { useSelectionStore } from '@/sync/selection-store';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
-import type { AssistantBodySlots } from '../../../message/body/AssistantMessageBody';
 import { INLINE_MESSAGE_ACTIONS_CLASS_NAME } from '../../../message/body/messageBodyStyles';
 import { copyAssistantText } from '../../../message/copyAssistantText';
 import { isHiddenUserMessage } from '../../../message/hiddenUserMessage';
 import { deriveMessageRole } from '../../../message/messageRole';
 import { filterVisibleParts, isEmptyTextPart } from '../../../message/partUtils';
-import { areRelevantTurnGroupingContextsEqual } from '../../../message/renderCompare';
 import type { StreamPhase } from '../../../message/types';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
 import { el, syncAttribute, syncClass } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import { createMessagePopup } from '../messagePopup';
-import { AssistantControls, AssistantSelectionMenu } from './assistantIslands';
+import { AssistantSelectionMenu } from './assistantIslands';
+import { createAssistantActions } from './assistantActions';
+import { formatTimestampForDisplay } from '../../../message/timeFormat';
 import { createAssistantParts, type AssistantRowValues } from './assistantParts';
 import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
@@ -38,16 +36,11 @@ export type AssistantMessageInput = AssistantRowValues & {
 };
 
 const emptyParts: Part[] = [];
-const sameParts = (a: readonly Part[], b: readonly Part[]) => a.length === b.length && a.every((part, index) => part === b[index]);
 
-type ControlProps = ComponentProps<typeof AssistantControls>;
-
-function sameControls(prev: ControlProps | undefined, next: ControlProps): boolean {
-    if (!prev) return false;
-    const { parts: prevParts, turnGroupingContext: prevTurn, ...prevProps } = prev;
-    const { parts: nextParts, turnGroupingContext: nextTurn, ...nextProps } = next;
-    return shallow(prevProps, nextProps) && sameParts(prevParts, nextParts)
-        && areRelevantTurnGroupingContextsEqual(prevTurn, nextTurn, next.messageId, false);
+function formatDuration(ms: number) {
+    if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+    const seconds = Math.round(ms / 1000);
+    return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 export function createNativeAssistantMessage(initial: AssistantMessageInput, initialContext: NativeContext): NativeView<AssistantMessageInput> {
@@ -69,10 +62,6 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     const contentRef = { current: body };
     let current = initial;
     let context = initialContext;
-    const readMessage = () => current.message;
-    let controls: IslandHandle | undefined;
-    let controlProps: ControlProps | undefined;
-    const controlsHost = el('div');
     let selectionMenu: IslandHandle | undefined;
     const popup = createMessagePopup(element);
     const showPopup = popup.show;
@@ -81,7 +70,6 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     const actionGroup = el('div', 'flex items-center gap-1.5', { 'data-message-action-group': 'true' });
     actions.append(actionGroup);
     let footer: ReturnType<typeof createNativeAssistantFooter> | undefined;
-    let slots: AssistantBodySlots | undefined;
 
     let rawParts: Part[] | undefined;
     let visibleParts: Part[] = emptyParts;
@@ -99,6 +87,8 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     const copyTurn = async () => (await copyAssistantText(
         [...(current.turnGroupingContext?.earlierAssistantText ?? []), readText()].filter(Boolean).join('\n\n'),
     )).ok;
+
+    const controls = createAssistantActions({ contentRef, textRef: parts.textRef, copyMessage, copyTurn });
 
     function updateFiles(isSliceEnd: boolean) {
         const files = isSliceEnd ? visibleParts.filter((part): part is FilePart => part.type === 'file' && Boolean(part.mime || part.url)) : [];
@@ -219,37 +209,20 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const variant = hasVariants ? (assistant?.variant?.trim() || turn?.assistantVariant || 'Default') : undefined;
 
         const actionSlot = actions.parentNode ? actionGroup : null;
-        const footerSlots = footer?.slots ?? null;
-        if (!slots || slots.actions !== actionSlot || slots.footer !== footerSlots) {
-            slots = { contentRef, textRef: parts.textRef, actions: actionSlot, footer: footerSlots };
-        }
-        if (!actionSlot && !footerSlots) {
-            controls?.dispose();
-            controls = undefined;
-            controlProps = undefined;
+        if (!actionSlot && !footer) {
+            controls.dispose();
             return;
         }
-        const props: ControlProps = {
-            slots, sessionId, messageId: id, slice, readMessage, onShowPopup: showPopup,
-            parts: renderableParts.filter((part) => part.type === 'text'),
-            isMessageCompleted: completed,
-            messageFinish: finish,
-            messageCompletedAt: completedAt,
-            messageCreatedAt: createdAt,
-            isMobile, alwaysShowActions: isMobile || isTablet, hasTouchInput,
-            hasTextContent: hasText, onCopyMessage: copyMessage, onCopyTurn: turn?.earlierAssistantText ? copyTurn : undefined,
-            turnGroupingContext: turn,
-            reviewTransferDirection: input.reviewTransferDirection,
-            footerProviderID: displayProvider, footerModelName: displayModel,
-            footerAgentName: displayAgent, footerVariant: variant,
-            errorMessage: error,
-        };
-        if (!controls || !sameControls(controlProps, props)) {
-            const view = <AssistantControls {...props} />;
-            if (controls) controls.update(view);
-            else controls = context.islands.mount(controlsHost, view);
-            controlProps = props;
-        }
+        const time = completed && completedAt !== undefined ? completedAt : createdAt;
+        const timestamp = time && time > 0 ? formatTimestampForDisplay(time, context.settings?.timeFormatPreference ?? 'auto') || null : null;
+        const userCreatedAt = turn?.userMessageCreatedAt;
+        const duration = stop && completedAt !== undefined && userCreatedAt !== undefined && completedAt > userCreatedAt
+            ? formatDuration(completedAt - userCreatedAt) : undefined;
+        const effort = variant && !['default', 'none'].includes(variant.toLowerCase()) ? variant[0].toLowerCase() + variant.slice(1) : undefined;
+        footer?.facts.update({ modelName: displayModel, provider: displayProvider, agentName: displayAgent, effort, duration, timestamp }, context);
+        const parent = footer?.actions ?? actionSlot;
+        if (parent) controls.update({ row: input, context, parent, footer: Boolean(footer), sheet: Boolean(footer && touchActions),
+            copyable: completed && hasText, parts: renderableParts, timestamp });
     }
 
     update(initial, initialContext);
@@ -259,7 +232,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         dispose() {
             parts.dispose();
             footer?.dispose();
-            controls?.dispose();
+            controls.dispose();
             selectionMenu?.dispose();
             popup.dispose();
             errorView?.dispose();

@@ -1,5 +1,4 @@
 import React from 'react';
-import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
@@ -12,13 +11,6 @@ import { AgentModelIcon } from './AgentModelIcon';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from './messageBodyStyles';
 import { TurnChangedFilePills } from './TurnChangedFilePills';
 import type { FooterSheetAction } from './useFooterSheetActions';
-
-export type AssistantFooterSlots = {
-    facts: HTMLDivElement;
-    factsRef: React.RefObject<HTMLDivElement | null>;
-    actions: HTMLElement;
-    sheet: HTMLElement;
-};
 
 export const AssistantTurnFooter = ({
     footerFactsRef,
@@ -38,7 +30,6 @@ export const AssistantTurnFooter = ({
     hasStopFinish,
     turnGroupingContext,
     footerSheetActions,
-    nativeSlots,
 }: {
     footerFactsRef: React.RefObject<HTMLDivElement | null>;
     footerModelName: string | undefined;
@@ -57,7 +48,6 @@ export const AssistantTurnFooter = ({
     hasStopFinish: boolean;
     turnGroupingContext: TurnGroupingContext | undefined;
     footerSheetActions: FooterSheetAction[];
-    nativeSlots?: AssistantFooterSlots;
 }) => {
     const { t } = useI18n();
     const facts = <>
@@ -149,13 +139,6 @@ export const AssistantTurnFooter = ({
             ))}
         </MobileOverlayPanel>
     );
-    if (nativeSlots) {
-        return <>
-            {createPortal(facts, nativeSlots.facts)}
-            {createPortal(actions, nativeSlots.actions)}
-            {createPortal(sheet, nativeSlots.sheet)}
-        </>;
-    }
     return (
         <div data-message-footer="" className="mt-2 mb-1 flex flex-col gap-y-1.5" style={MESSAGE_FOOTER_CONTAINER_STYLE}>
             <div className="flex items-center gap-3">

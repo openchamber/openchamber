@@ -1,40 +1,55 @@
-import { afterEach, beforeAll, beforeEach, expect, jest, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { Window } from 'happy-dom';
-import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import { getRegisteredRuntimeAPIs, registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
+import { installDom } from '../testing/dom';
+import type { ThemeContextValue } from '@/contexts/theme-system-context';
 import type { RuntimeAPIs } from '@/lib/api/types';
-import { I18nProvider } from '@/lib/i18n';
 import type { AssistantMessage, Part, ReasoningPart, TextPart, ToolPart } from '@/lib/opencode/model';
-import { sessionNoticePart, type SessionNotice } from '@/lib/opencode/session-notices';
+import type { SessionNotice } from '@/lib/opencode/session-notices';
 import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
-import { getDefaultTheme } from '@/lib/theme/themes';
 import { delay } from '@/lib/timing/delay';
-import { useUIStore } from '@/stores/useUIStore';
-import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
-import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
-import { SyncProvider } from '@/sync/sync-context';
-import { markCachedTranscript } from '@/sync/transcript-cache';
-import ChatMessage from '../../../ChatMessage';
-import { ChatColumnSessionContext } from '../../../chatColumnSession';
-import { ChatSurfaceContext, type ChatSurfaceMode } from '../../../chatSurfaceContextValue';
-import { LiveFinalActivityContext, LiveTurnHoistedPagesContext, ShownPartStreamPhaseContext } from '../../../components/liveActivityContext';
-import { ActivityRowSkipContext } from '../../../lib/turns/activityRows';
+import type { ChatSurfaceMode } from '../../../chatSurfaceContextValue';
 import type { TurnGroupingContext } from '../../../lib/turns/types';
-import { loadMarkdownRendererModule } from '../../../markdownRendererLoader';
-import { MessageSliceContext } from '../../../message/messageSliceContext';
-import { findTermRanges } from '../../../search/chatSearchHighlight';
-import { requestReasoningReveal } from '../../../search/reasoningReveal';
-import { canonicalChildren } from '../canonicalHtml';
-import { IslandHost } from '../IslandHost';
-import { IslandHub } from '../islandHub';
 import type { NativeView } from '../types';
-import { useNativeContext } from '../useNativeContext';
-import { createNativeAssistantMessage, type AssistantMessageInput } from './assistantMessage';
+import type { AssistantMessageInput } from './assistantMessage';
+
+const moduleDom = installDom();
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { getRegisteredRuntimeAPIs, registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
+const { I18nProvider } = await import('@/lib/i18n');
+const { sessionNoticePart } = await import('@/lib/opencode/session-notices');
+const { getDefaultTheme } = await import('@/lib/theme/themes');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+const { useMessageSelectionStore } = await import('@/stores/useMessageSelectionStore');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { SyncProvider } = await import('@/sync/sync-context');
+const { markCachedTranscript } = await import('@/sync/transcript-cache');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { opencodeClient } = await import('@/lib/opencode/client');
+const { useGuestsStore } = await import('@/lib/guests/store');
+const { getRuntimeKey } = await import('@/lib/runtime-switch');
+const { useGuestActionHostStore } = await import('@/lib/guests/run-action');
+const { default: ChatMessage } = await import('../../../ChatMessage');
+const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
+const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
+const { LiveFinalActivityContext, LiveTurnHoistedPagesContext, ShownPartStreamPhaseContext } = await import('../../../components/liveActivityContext');
+const { ActivityRowSkipContext } = await import('../../../lib/turns/activityRows');
+const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
+const { MessageSliceContext } = await import('../../../message/messageSliceContext');
+const { findTermRanges } = await import('../../../search/chatSearchHighlight');
+const { requestReasoningReveal } = await import('../../../search/reasoningReveal');
+const { canonicalChildren } = await import('../canonicalHtml');
+const { IslandHost } = await import('../IslandHost');
+const { IslandHub: createIslandHub } = await import('../islandHub');
+type IslandHub = InstanceType<typeof createIslandHub>;
+const { useNativeContext } = await import('../useNativeContext');
+const { createNativeAssistantMessage } = await import('./assistantMessage');
+await moduleDom.restore();
 
 const unavailable = (): never => { throw new Error('Rendering called an unexpected runtime API'); };
 const runtimeApis = (runtime: RuntimeAPIs['runtime']): RuntimeAPIs => ({
@@ -99,6 +114,7 @@ let browser: Window;
 let root: Root;
 let host: HTMLDivElement;
 let saved: Map<string, PropertyDescriptor | undefined>;
+let oldDirectory: ReturnType<typeof useDirectoryStore.getState>;
 let oldUi: ReturnType<typeof useUIStore.getState>;
 let view: NativeView<AssistantMessageInput> | undefined;
 let sessions: ReturnType<typeof useGlobalSessionsStore.getState>['entityById'];
@@ -107,6 +123,7 @@ let registeredRuntime: RuntimeAPIs | null;
 beforeAll(async () => {
     await loadMarkdownRendererModule();
     await import('../../../message/ToolOutputDialog');
+    await import('../../../markdown/renderMarkdownForExport');
 });
 beforeEach(() => {
     browser = new Window({ url: 'http://localhost/' });
@@ -125,16 +142,19 @@ beforeEach(() => {
         fetch: async (input: Request | string | URL) => {
             const pathname = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname;
             if (pathname === '/api/session-warming') return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
+            if (pathname.endsWith('/location')) return Response.json({ directory: '/project', project: { directory: '/project' } });
             if (pathname.endsWith('/home')) return Response.json({ home: '/home/test' });
             return Response.json([]);
         },
     };
     saved = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    oldDirectory = useDirectoryStore.getState();
+    useDirectoryStore.setState({ currentDirectory: '', isHomeReady: true });
     oldUi = useUIStore.getState();
     registeredRuntime = getRegisteredRuntimeAPIs();
     sessions = useGlobalSessionsStore.getState().entityById;
-    useUIStore.setState({ showReasoningTraces: true, collapsibleThinkingBlocks: true, expandReasoningWhileStreaming: false, showSplitAssistantMessageActions: false });
+    useUIStore.setState({ showReasoningTraces: true, collapsibleThinkingBlocks: true, expandReasoningWhileStreaming: false, showSplitAssistantMessageActions: false, copyMessagesAsPlainText: false });
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -149,6 +169,7 @@ afterEach(async () => {
     useMessageSelectionStore.getState().end();
     useGlobalSessionsStore.setState({ entityById: sessions });
     useUIStore.setState(oldUi);
+    useDirectoryStore.setState(oldDirectory);
     registerRuntimeAPIs(registeredRuntime);
     await browser.happyDOM.abort();
     for (const [key, descriptor] of saved) {
@@ -172,7 +193,7 @@ function NativeFixture({ value, hub }: { value: AssistantMessageInput; hub: Isla
     return <div data-native="" ref={ref}><IslandHost hub={hub} /></div>;
 }
 
-async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new IslandHub()) {
+async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub()) {
     await act(async () => {
         root.render(
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
@@ -216,6 +237,11 @@ function markup(node: Element): string {
         anchor.replaceWith(...anchor.childNodes);
     }
     for (const element of copy.querySelectorAll('*')) {
+        if (element.matches('[data-slot="tooltip-trigger"]') && element.closest('[data-message-footer] > :first-child, [data-message-actions]')) {
+            element.removeAttribute('data-row-tooltip');
+            element.removeAttribute('data-base-ui-tooltip-trigger');
+            element.removeAttribute('id');
+        }
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;
@@ -629,11 +655,140 @@ test('selected answer keeps its checkbox and highlight mark as direct children',
 test('mobile puts answer actions behind the sheet button', async () => {
     browser.happyDOM.setViewport({ width: 390, height: 800 });
     Object.defineProperty(browser.navigator, 'maxTouchPoints', { configurable: true, value: 1 });
-    await compare(assistant());
+    const { react, native, hub } = await draw(assistant());
+    expect(markup(native)).toBe(markup(react));
     const button = host.querySelector('[data-native] [data-message-footer] button[data-message-action-group]');
     if (!(button instanceof HTMLButtonElement)) throw new Error('The mobile sheet button did not mount');
     await act(async () => { button.click(); });
     expect(document.querySelector('#mobile-overlay-root [role="dialog"]')?.getAttribute('aria-label')).toBe(button.getAttribute('aria-label'));
+    expect(hub.getOverlaySnapshot().length).toBe(1);
+});
+test('tablet uses the same sheet trigger as the React footer', async () => {
+    browser.happyDOM.setViewport({ width: 900, height: 1100 });
+    Object.defineProperty(browser.navigator, 'maxTouchPoints', { configurable: true, value: 1 });
+    await compare(assistant());
+    expect(host.querySelector('[data-native] [data-message-footer] button[data-message-action-group]')?.tagName).toBe('BUTTON');
+});
+test('a completed text answer mounts no controls island and opens its branch menu only on demand', async () => {
+    const { react, native, hub } = await draw(assistant());
+    expect(markup(native)).toBe(markup(react));
+    expect(hub.getOverlaySnapshot().length).toBe(0);
+    expect(hub.getSnapshot().length).toBe(1);
+    const branch = native.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    if (!branch) throw new Error('Branch trigger did not mount');
+    expect(branch.getAttribute('data-row-tooltip')).toBe(branch.getAttribute('aria-label'));
+    const old = useSessionUIStore.getState().forkAfterMessage;
+    const calls: [string, string][] = [];
+    useSessionUIStore.setState({ forkAfterMessage: async (session, message) => { calls.push([session, message]); } });
+    try {
+        await act(async () => { branch.click(); });
+        expect(hub.getOverlaySnapshot().length).toBe(1);
+        const item = document.querySelector<HTMLElement>('[role="menuitem"]');
+        if (!item) throw new Error('Branch menu did not render');
+        await act(async () => { item.focus(); item.click(); });
+        expect(calls).toEqual([[sessionId, messageId]]);
+        expect(hub.getOverlaySnapshot().length).toBe(0);
+        await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+        expect(document.activeElement === branch).toBe(true);
+        expect(hub.getSnapshot().length).toBe(1);
+    } finally {
+        useSessionUIStore.setState({ forkAfterMessage: old });
+    }
+});
+test('copy, copy turn and copy link use the same clipboard payloads as the React actions', async () => {
+    useUIStore.setState({ showSplitAssistantMessageActions: true });
+    const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+        const value = { ...assistant([text('A finished step.')], { finish: 'tool-calls' }), turnGroupingContext: { ...turn, isLastAssistantInTurn: false } };
+        const { react, native, hub } = await draw(value);
+        for (const side of [react, native]) {
+            await act(async () => { errorButton(side, 'button[aria-label="Copy link"]').click(); });
+            await act(async () => { errorButton(side, 'button[aria-label="Copy message text"]').click(); });
+        }
+        expect(write.mock.calls.slice(0, 2)).toEqual(write.mock.calls.slice(2, 4));
+        expect(write.mock.calls[1]).toEqual(['A finished step.']);
+        const final = { ...assistant([text('Final answer.')]), turnGroupingContext: { ...turn, earlierAssistantText: ['A finished step.'] } };
+        await draw(final, 'default', hub);
+        for (const side of [react, native]) await act(async () => { errorButton(side, '[data-message-footer] button[aria-label="Copy message text"]').click(); });
+        expect(write.mock.calls.slice(4)).toEqual([['A finished step.\n\nFinal answer.'], ['A finished step.\n\nFinal answer.']]);
+        expect(native.querySelector('button[data-visible="true"] use')?.getAttribute('href')).toBe('#oc-check');
+    } finally { write.mockRestore(); }
+});
+test('the branch trigger opens at either end of the menu and does not steal outside focus', async () => {
+    const { native, hub } = await draw(assistant());
+    const branch = errorButton(native, 'button[aria-haspopup="menu"]');
+    const pin = errorButton(native, 'button[aria-pressed]');
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+        await act(async () => {
+            branch.focus();
+            branch.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        });
+        expect(hub.getOverlaySnapshot().length).toBe(1);
+        const items = document.querySelectorAll('[role="menuitem"]');
+        expect(document.activeElement === items[key === 'ArrowUp' ? items.length - 1 : 0]).toBe(true);
+        await act(async () => {
+            pin.focus();
+            branch.click();
+        });
+        expect(hub.getOverlaySnapshot().length).toBe(0);
+        expect(document.activeElement === pin).toBe(true);
+    }
+});
+test('more actions selects the answer and sends the latest message to a guest', async () => {
+    const previous = useGuestsStore.getState();
+    useGuestsStore.setState({ runtimeKey: getRuntimeKey(), guests: [{ id: 'test-export', name: 'Test export', icon: 'apps',
+        backgroundEntry: 'bg.html', capabilities: { requested: [], granted: [] },
+        actions: [{ id: 'export', where: 'message', mode: 'background', roles: ['assistant'], label: 'Export answer' }],
+    }] });
+    try {
+        const { react, native, hub } = await draw(assistant());
+        expect(markup(native)).toBe(markup(react));
+        const open = async () => { await act(async () => { errorButton(native, 'button[aria-label="More actions"]').click(); }); };
+        const select = async (label: string) => {
+            const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === label);
+            if (!item) throw new Error(`No menu entry for ${label}`);
+            await act(async () => { item.click(); });
+        };
+        await open();
+        await select('Select messages');
+        expect(native.querySelector('[data-message-selection-mark="selected"] [role="checkbox"]')?.getAttribute('aria-checked')).toBe('true');
+        await act(async () => { useMessageSelectionStore.getState().end(); });
+        await open();
+        await draw(assistant([text('Updated answer')]), 'default', hub);
+        await select('Export answer');
+        const request = useGuestActionHostStore.getState().requests[0];
+        expect(request?.item).toMatchObject({ kind: 'message', action: 'export', messageId, text: 'Updated answer' });
+    } finally {
+        useGuestActionHostStore.getState().requests.forEach((request) => request.complete({ ok: true }));
+        useGuestsStore.setState(previous);
+    }
+});
+test('the native context pin writes the assistant identity and updates the pressed state', async () => {
+    const session = { id: sessionId, projectID: 'project', directory: '/project', title: 'Parity', cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created, updated: completed }, metadata: {} };
+    const getSession = spyOn(opencodeClient, 'getSession').mockResolvedValue(session);
+    const oldFetch = globalThis.fetch;
+    const writes: unknown[] = [];
+    globalThis.fetch = async (source: Request | string | URL, init?: RequestInit) => {
+        const url = source instanceof Request ? source.url : String(source);
+        if (!url.includes('/metadata/compare-and-set')) return oldFetch(source, init);
+        const data = source instanceof Request ? await source.json() : JSON.parse(String(init?.body));
+        writes.push(data);
+        return Response.json({ conflict: false, metadata: data.patch });
+    };
+    try {
+        useGlobalSessionsStore.setState({ entityById: new Map(sessions).set(sessionId, session) });
+        const { native } = await draw(assistant());
+        const pin = errorButton(native, 'button[aria-pressed="false"]');
+        await act(async () => { pin.click(); });
+        expect(writes).toEqual([{ expected: {}, patch: { openchamber: { context_obligatory_messages: [
+            { id: messageId, createdAt: created, role: 'assistant', sessionID: sessionId },
+        ] } } }]);
+        expect(pin.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+        globalThis.fetch = oldFetch;
+        getSession.mockRestore();
+    }
 });
 test('peek omits the turn footer', async () => {
     await compare(assistant(), 'peek');
