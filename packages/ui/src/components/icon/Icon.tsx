@@ -2,23 +2,8 @@ import React from "react"
 import { cn } from "@/lib/utils"
 import { ensureSpriteSymbol } from "./iconSprite"
 import type { IconName } from "./icons"
+import { DIRECTIONAL_ICONS } from "./directionalIcons"
 
-// Icons whose meaning has a horizontal direction; index.css mirrors them in a
-// right-to-left layout. Enter-key and other keyboard glyphs stay out: keys are
-// physical, and so are the "close tabs to the left/right" icons.
-const DIRECTIONAL_ICONS: ReadonlySet<IconName> = new Set<IconName>([
-  "arrow-left",
-  "arrow-right",
-  "arrow-left-s",
-  "arrow-right-s",
-  "arrow-go-back",
-  "layout-left",
-  "layout-right",
-  "panel-left",
-  "panel-card",
-  "send-plane",
-  "send-plane-2",
-])
 
 interface IconProps extends React.ComponentPropsWithoutRef<"svg"> {
   name: IconName

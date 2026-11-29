@@ -46,7 +46,7 @@ test('quote reveal opens real folded Activity, including a source prepended from
     const values = {
         window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element,
         Node: dom.Node, localStorage: dom.localStorage, sessionStorage: dom.sessionStorage,
-        getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver, MutationObserver: dom.MutationObserver,
+        getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver, IntersectionObserver: dom.IntersectionObserver, MutationObserver: dom.MutationObserver,
         requestAnimationFrame, cancelAnimationFrame, Highlight: TestHighlight,
         CSS: { highlights, escape: (value: string) => value }, IS_REACT_ACT_ENVIRONMENT: true,
     };
@@ -178,6 +178,7 @@ test('retains real lists and Markdown while reconnecting only the selected scrol
         sessionStorage: dom.sessionStorage,
         getComputedStyle: dom.getComputedStyle.bind(dom),
         ResizeObserver: dom.ResizeObserver,
+        IntersectionObserver: dom.IntersectionObserver,
         MutationObserver: dom.MutationObserver,
         requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
         cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
@@ -242,7 +243,7 @@ test('retains real lists and Markdown while reconnecting only the selected scrol
     const render = (name: string, text = `**${name}**`) => act(async () => {
         root.render(
             <SyncProvider sdk={sdk} directory="/repo">
-                <Harness name={name} text={text} />
+                <I18nProvider><Harness name={name} text={text} /></I18nProvider>
             </SyncProvider>,
         );
     });
@@ -301,7 +302,7 @@ test('owns one anchor hold and removes its frame and input listeners on hide', a
     const values = {
         window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element,
         Node: dom.Node, localStorage: dom.localStorage, sessionStorage: dom.sessionStorage,
-        getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver, MutationObserver: dom.MutationObserver,
+        getComputedStyle: dom.getComputedStyle.bind(dom), ResizeObserver: dom.ResizeObserver, IntersectionObserver: dom.IntersectionObserver, MutationObserver: dom.MutationObserver,
         requestAnimationFrame, cancelAnimationFrame, IS_REACT_ACT_ENVIRONMENT: true,
     };
     const previous = Object.keys(values).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
@@ -315,15 +316,17 @@ test('owns one anchor hold and removes its frame and input listeners on hide', a
     const messages: [] = [];
     const render = (mode: 'visible' | 'hidden') => root.render(
         <SyncProvider sdk={sdk} directory="/repo">
-            <React.Activity mode={mode}>
-                <MessageList
-                    ref={ref}
-                    sessionKey="navigation"
-                    messages={messages}
-                    isLoadingOlder={false}
-                    scrollContainerProps={{ 'data-scrollbar': 'chat' }}
-                />
-            </React.Activity>
+            <I18nProvider>
+                <React.Activity mode={mode}>
+                    <MessageList
+                        ref={ref}
+                        sessionKey="navigation"
+                        messages={messages}
+                        isLoadingOlder={false}
+                        scrollContainerProps={{ 'data-scrollbar': 'chat' }}
+                    />
+                </React.Activity>
+            </I18nProvider>
         </SyncProvider>,
     );
     try {

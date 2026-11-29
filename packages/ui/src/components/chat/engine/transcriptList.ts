@@ -1,0 +1,706 @@
+import type { TimelineRow } from '../lib/turns/timelineRows';
+import { estimateTimelineRowSize, type RowSizeMetrics } from '../lib/turns/rowSizeEstimate';
+import { readColumnWidth, readToolLineHeight } from '../timeline/timelineMetrics';
+import { readRememberedRowHeight, rememberRowHeight } from './rowHeightMemory';
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { onEachFrame } from '@/lib/timing/onEachFrame';
+
+const DEFAULT_ROW_ESTIMATE_PX = 320;
+const BUILD_MARGIN = '300% 0px';
+const KEEP_MARGIN = '1000% 0px';
+const INITIAL_BUILD_VIEWPORTS = 3;
+const INSERT_BUILD_VIEWPORTS = 2;
+const AT_END_BAND_PX = 40;
+const TOUCH_SCROLL_REST_MS = 150;
+const TOUCH_IMMEDIATE_VIEWPORTS = 2;
+
+export const TRANSCRIPT_LIST_CLASS = 'oc-transcript-list';
+export const TRANSCRIPT_ROW_CLASS = 'oc-transcript-row';
+
+export type ListMetrics = { readonly headerSize: number; readonly footerSize: number };
+
+export interface RowRenderer {
+    build(slot: RowSlotView): void;
+    update(slot: RowSlotView): void;
+    release(slot: RowSlotView): void;
+    commit(): void;
+}
+
+export interface RowSlotView {
+    readonly key: string;
+    readonly row: TimelineRow;
+    readonly node: HTMLDivElement;
+}
+
+type Slot = {
+    key: string;
+    row: TimelineRow;
+    carrier: HTMLDivElement;
+    node: HTMLDivElement;
+    built: boolean;
+    height: number;
+    rawEstimate: number;
+    estimate: number;
+    sticky: boolean;
+    outside: boolean;
+};
+
+export type TranscriptListOptions = {
+    scroller: HTMLElement;
+    list: HTMLElement;
+    header: HTMLElement;
+    footer: HTMLElement;
+    memoryScope: string;
+    renderer: RowRenderer;
+    sizeAnchoring: () => boolean;
+    onTotalSize: () => void;
+    onIsAtEndChange: (isAtEnd: boolean) => void;
+    onMetricsChange: (metrics: ListMetrics) => void;
+    sizeMetrics: () => Pick<RowSizeMetrics, 'showReasoningTraces' | 'collapsibleThinkingBlocks'>;
+    touchLayout: () => boolean;
+};
+
+export type TranscriptListState = {
+    readonly data: readonly TimelineRow[];
+    readonly scroll: number;
+    readonly scrollLength: number;
+    readonly contentLength: number;
+    readonly positionAtIndex: (index: number) => number | undefined;
+    readonly sizeAtIndex: (index: number) => number | undefined;
+    readonly listen: (type: 'totalSize', callback: (value: number) => void) => () => void;
+};
+
+type Anchor = { slot: Slot; offset: number };
+
+const turnIdOf = (row: TimelineRow): string | null => (row.kind === 'ungrouped' ? null : row.entry.turn.turnId);
+
+const setStyleHeight = (carrier: HTMLElement, height: number | null): void => {
+    carrier.style.height = height === null ? '' : `${height}px`;
+};
+
+export class TranscriptList {
+    private readonly options: TranscriptListOptions;
+    private slots: Slot[] = [];
+    private readonly slotByKey = new Map<string, Slot>();
+    private readonly slotByCarrier = new WeakMap<Element, Slot>();
+    private readonly groups = new Map<string, HTMLDivElement>();
+    private readonly heldKeys = new Set<string>();
+    private readonly totalSizeListeners = new Set<(value: number) => void>();
+    private readonly resizeObserver: ResizeObserver;
+    private readonly listObserver: ResizeObserver;
+    private buildObserver: IntersectionObserver | null = null;
+    private keepObserver: IntersectionObserver | null = null;
+    private readonly pendingBuild = new Set<Slot>();
+    private readonly pendingRelease = new Set<Slot>();
+    private cancelBuildFrame: (() => void) | null = null;
+    private connected = false;
+    private initialized = false;
+    private atEnd = true;
+    private headerSize = 0;
+    private footerSize = 0;
+    private columnMetrics: RowSizeMetrics | null = null;
+    private disposed = false;
+    private lastScrollAt = 0;
+    private deferredShift = 0;
+    private cancelRest: (() => void) | null = null;
+    private knownListWidth = 0;
+    private anchor: Anchor | null = null;
+    private ownScrollTop: number | null = null;
+    private lastScrollTop = 0;
+
+    constructor(options: TranscriptListOptions) {
+        this.options = options;
+        options.list.classList.add(TRANSCRIPT_LIST_CLASS);
+        this.resizeObserver = new ResizeObserver((entries) => this.onRowsResized(entries));
+        this.listObserver = new ResizeObserver((entries) => this.onFrameResized(entries));
+    }
+
+    connect(): void {
+        if (this.connected || this.disposed) return;
+        this.connected = true;
+        const { scroller, list, header, footer } = this.options;
+        this.buildObserver = new IntersectionObserver((entries) => this.onBuildWindow(entries), { root: scroller, rootMargin: BUILD_MARGIN });
+        this.keepObserver = new IntersectionObserver((entries) => this.onKeepWindow(entries), { root: scroller, rootMargin: KEEP_MARGIN });
+        this.listObserver.observe(list);
+        this.listObserver.observe(header);
+        this.listObserver.observe(footer);
+        for (const slot of this.slots) this.observe(slot);
+        scroller.addEventListener('scroll', this.onScroll, { passive: true });
+        list.addEventListener('focusout', this.retryRelease);
+    }
+
+    disconnect(): void {
+        if (!this.connected) return;
+        this.connected = false;
+        this.options.scroller.removeEventListener('scroll', this.onScroll);
+        this.options.list.removeEventListener('focusout', this.retryRelease);
+        this.buildObserver?.disconnect();
+        this.keepObserver?.disconnect();
+        this.buildObserver = null;
+        this.keepObserver = null;
+        this.resizeObserver.disconnect();
+        this.listObserver.disconnect();
+        this.cancelBuildFrame?.();
+        this.cancelBuildFrame = null;
+        this.cancelRest?.();
+        this.cancelRest = null;
+        const pending = this.takeDeferredShift();
+        if (pending !== 0) this.options.scroller.scrollTop += pending;
+        this.pendingBuild.clear();
+        this.pendingRelease.clear();
+    }
+
+    dispose(): void {
+        this.disconnect();
+        this.disposed = true;
+        for (const slot of this.slots) if (slot.built) this.options.renderer.release(slot);
+        this.options.renderer.commit();
+        this.slots = [];
+        this.slotByKey.clear();
+        this.groups.clear();
+        this.options.list.textContent = '';
+    }
+
+    get rows(): readonly TimelineRow[] {
+        return this.slots.map((slot) => slot.row);
+    }
+
+    setRows(rows: readonly TimelineRow[], stickyIndices: readonly number[] | undefined): void {
+        if (this.disposed) return;
+        const sticky = new Set(stickyIndices ?? []);
+        const previous = this.slots;
+        const next: Slot[] = [];
+        const fresh = new Set<Slot>();
+        const seen = new Set<string>();
+        const renderer = this.options.renderer;
+        rows.forEach((row, index) => {
+            seen.add(row.key);
+            let slot = this.slotByKey.get(row.key);
+            if (!slot) {
+                slot = this.createSlot(row);
+                fresh.add(slot);
+            } else if (slot.row !== row) {
+                slot.row = row;
+                this.refreshShellHeight(slot);
+                if (slot.built) renderer.update(slot);
+            }
+            const shouldStick = sticky.has(index);
+            if (slot.sticky !== shouldStick) {
+                slot.sticky = shouldStick;
+                slot.carrier.toggleAttribute('data-sticky-row', shouldStick);
+            }
+            next.push(slot);
+        });
+        const removed = previous.filter((slot) => !seen.has(slot.key));
+        if (this.anchor && removed.includes(this.anchor.slot)) this.anchor = this.nearestKeptAnchor(previous, seen);
+        for (const slot of removed) this.destroySlot(slot);
+        this.slots = next;
+        this.placeSlots();
+        if (!this.initialized && next.length > 0) {
+            this.initialized = true;
+            this.buildFromEnd();
+        } else if (fresh.size > 0) {
+            this.buildBesideBuilt(fresh);
+        }
+        renderer.commit();
+    }
+
+    ensureBuilt(index: number): HTMLDivElement | null {
+        const slot = this.slots[index];
+        if (!slot) return null;
+        if (!slot.built) {
+            this.buildSlot(slot);
+            this.options.renderer.commit();
+        }
+        return slot.carrier;
+    }
+
+    nodeForKey(key: string): HTMLDivElement | null {
+        return this.slotByKey.get(key)?.node ?? null;
+    }
+
+    holdRows(keys: readonly string[]): void {
+        this.heldKeys.clear();
+        for (const key of keys) this.heldKeys.add(key);
+        for (const key of keys) {
+            const slot = this.slotByKey.get(key);
+            if (slot && !slot.built) this.buildSlot(slot);
+        }
+        this.options.renderer.commit();
+        this.retryRelease();
+    }
+
+    rowKeyOfNode(node: Node | null): string | null {
+        let element: Element | null = node instanceof Element ? node : node?.parentElement ?? null;
+        while (element && element !== this.options.list) {
+            const slot = this.slotByCarrier.get(element);
+            if (slot) return slot.key;
+            element = element.parentElement;
+        }
+        return null;
+    }
+
+    indexOfKey(key: string): number {
+        return this.slots.findIndex((slot) => slot.key === key);
+    }
+
+    getState(): TranscriptListState {
+        const { scroller } = this.options;
+        return {
+            data: this.rows,
+            scroll: scroller.scrollTop,
+            scrollLength: scroller.clientHeight,
+            contentLength: scroller.scrollHeight,
+            positionAtIndex: (index) => {
+                const slot = this.slots[index];
+                return slot ? this.carrierTop(slot) - this.listTop() : undefined;
+            },
+            sizeAtIndex: (index) => {
+                const slot = this.slots[index];
+                return slot ? slot.carrier.offsetHeight : undefined;
+            },
+            listen: (_type, callback) => {
+                this.totalSizeListeners.add(callback);
+                return () => { this.totalSizeListeners.delete(callback); };
+            },
+        };
+    }
+
+    scrollToEnd(animated: boolean): void {
+        this.flushDeferredShift();
+        const { scroller } = this.options;
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: animated ? 'smooth' : 'auto' });
+    }
+
+    scrollToOffset(offset: number, animated: boolean): void {
+        this.flushDeferredShift();
+        this.options.scroller.scrollTo({ top: offset, behavior: animated ? 'smooth' : 'auto' });
+    }
+
+    scrollToIndex(index: number, options: { animated?: boolean; viewPosition?: number; viewOffset?: number }): boolean {
+        this.flushDeferredShift();
+        const carrier = this.ensureBuilt(index);
+        if (!carrier) return false;
+        const { scroller } = this.options;
+        const top = this.carrierTop(this.slots[index]);
+        const viewPosition = options.viewPosition ?? 0;
+        const target = top - (options.viewOffset ?? 0) - viewPosition * (scroller.clientHeight - carrier.offsetHeight);
+        scroller.scrollTo({ top: target, behavior: options.animated ? 'smooth' : 'auto' });
+        return true;
+    }
+
+    readMetrics(): ListMetrics {
+        return { headerSize: this.headerSize, footerSize: this.footerSize };
+    }
+
+    private readonly onScroll = (): void => {
+        this.lastScrollAt = performance.now();
+        const { scroller } = this.options;
+        if (this.deferredShift !== 0 && scroller.scrollTop < scroller.clientHeight * TOUCH_IMMEDIATE_VIEWPORTS) this.flushDeferredShift();
+        const top = scroller.scrollTop;
+        const own = this.ownScrollTop;
+        this.ownScrollTop = null;
+        const delta = top - this.lastScrollTop;
+        this.lastScrollTop = top;
+        if (this.options.sizeAnchoring() && (own === null || Math.abs(top - own) > 1)) {
+            if (this.anchor) {
+                this.anchor.offset -= delta;
+                this.keepAnchor();
+            } else {
+                this.captureAnchor();
+            }
+        }
+        this.reportAtEnd();
+    };
+
+    private flushDeferredShift(): void {
+        const pending = this.takeDeferredShift();
+        if (pending === 0) return;
+        this.options.scroller.scrollTop += pending;
+        this.ownScrollTop = this.options.scroller.scrollTop;
+        this.lastScrollTop = this.options.scroller.scrollTop;
+    }
+
+    private readonly retryRelease = (): void => {
+        let any = false;
+        for (const slot of this.slots) {
+            if (!slot.outside || !slot.built) continue;
+            this.pendingRelease.add(slot);
+            any = true;
+        }
+        if (any) this.scheduleWindowWork();
+    };
+
+    private applyShift(viewportTop: number, shift: number): void {
+        const { scroller } = this.options;
+        const scrolling = this.options.touchLayout() && performance.now() - this.lastScrollAt < TOUCH_SCROLL_REST_MS;
+        const nearStart = viewportTop < scroller.clientHeight * TOUCH_IMMEDIATE_VIEWPORTS;
+        if (!scrolling || nearStart) {
+            const pending = this.takeDeferredShift();
+            scroller.scrollTop = viewportTop + shift + pending;
+            this.ownScrollTop = scroller.scrollTop;
+            this.lastScrollTop = scroller.scrollTop;
+            return;
+        }
+        this.deferredShift += shift;
+        this.contentNode().style.transform = `translateY(${-this.deferredShift}px)`;
+        this.scheduleRest();
+    }
+
+    private takeDeferredShift(): number {
+        const pending = this.deferredShift;
+        if (pending === 0) return 0;
+        this.deferredShift = 0;
+        this.contentNode().style.transform = '';
+        return pending;
+    }
+
+    private scheduleRest(): void {
+        this.cancelRest?.();
+        this.cancelRest = afterDelay(TOUCH_SCROLL_REST_MS, () => {
+            this.cancelRest = null;
+            if (performance.now() - this.lastScrollAt < TOUCH_SCROLL_REST_MS) {
+                this.scheduleRest();
+                return;
+            }
+            this.flushDeferredShift();
+        });
+    }
+
+    private contentNode(): HTMLElement {
+        return this.options.list.parentElement ?? this.options.list;
+    }
+
+    private reportAtEnd(): void {
+        const { scroller } = this.options;
+        const atEnd = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight) <= AT_END_BAND_PX;
+        if (atEnd === this.atEnd) return;
+        this.atEnd = atEnd;
+        this.options.onIsAtEndChange(atEnd);
+    }
+
+    private createSlot(row: TimelineRow): Slot {
+        const carrier = document.createElement('div');
+        carrier.className = TRANSCRIPT_ROW_CLASS;
+        const node = document.createElement('div');
+        node.setAttribute('data-list-row', row.key);
+        carrier.appendChild(node);
+        const slot: Slot = { key: row.key, row, carrier, node, built: false, height: -1, rawEstimate: 0, estimate: 0, sticky: false, outside: false };
+        this.slotByKey.set(row.key, slot);
+        this.slotByCarrier.set(carrier, slot);
+        this.refreshShellHeight(slot);
+        if (this.connected) this.observe(slot);
+        return slot;
+    }
+
+    private destroySlot(slot: Slot): void {
+        this.unobserve(slot);
+        if (slot.built) this.options.renderer.release(slot);
+        this.pendingBuild.delete(slot);
+        this.pendingRelease.delete(slot);
+        slot.carrier.remove();
+        this.slotByKey.delete(slot.key);
+    }
+
+    private observe(slot: Slot): void {
+        this.resizeObserver.observe(slot.carrier);
+        this.buildObserver?.observe(slot.carrier);
+        this.keepObserver?.observe(slot.carrier);
+    }
+
+    private unobserve(slot: Slot): void {
+        this.resizeObserver.unobserve(slot.carrier);
+        this.buildObserver?.unobserve(slot.carrier);
+        this.keepObserver?.unobserve(slot.carrier);
+    }
+
+    private metrics(): RowSizeMetrics {
+        if (!this.columnMetrics || this.columnMetrics.columnWidth <= 0) {
+            this.columnMetrics = {
+                columnWidth: Math.round(readColumnWidth(this.options.scroller)),
+                lineHeight: readToolLineHeight(),
+                ...this.options.sizeMetrics(),
+            };
+        }
+        return { ...this.columnMetrics, ...this.options.sizeMetrics() };
+    }
+
+    private listWidth(): number {
+        if (this.knownListWidth <= 0) this.knownListWidth = Math.round(this.options.list.clientWidth);
+        return this.knownListWidth;
+    }
+
+    private refreshShellHeight(slot: Slot): void {
+        const metrics = this.metrics();
+        slot.rawEstimate = estimateTimelineRowSize(slot.row, metrics) ?? DEFAULT_ROW_ESTIMATE_PX;
+        slot.estimate = readRememberedRowHeight(this.options.memoryScope, slot.key, this.listWidth(), slot.rawEstimate) ?? slot.rawEstimate;
+        if (!slot.built) setStyleHeight(slot.carrier, slot.estimate);
+        slot.carrier.style.containIntrinsicSize = `auto ${slot.estimate}px`;
+    }
+
+    private buildSlot(slot: Slot): void {
+        if (slot.built) return;
+        slot.built = true;
+        this.pendingRelease.delete(slot);
+        setStyleHeight(slot.carrier, null);
+        slot.carrier.setAttribute('data-row-built', '');
+        this.options.renderer.build(slot);
+    }
+
+    private releaseSlot(slot: Slot): void {
+        if (!slot.built || this.heldKeys.has(slot.key)) return;
+        if (slot.carrier.contains(document.activeElement)) return;
+        const height = slot.carrier.offsetHeight;
+        slot.built = false;
+        slot.carrier.removeAttribute('data-row-built');
+        setStyleHeight(slot.carrier, height > 0 ? height : slot.estimate);
+        this.options.renderer.release(slot);
+    }
+
+    private buildFromEnd(): void {
+        const budget = Math.max(1, this.options.scroller.clientHeight) * INITIAL_BUILD_VIEWPORTS;
+        let total = 0;
+        for (let index = this.slots.length - 1; index >= 0 && total < budget; index -= 1) {
+            const slot = this.slots[index];
+            total += slot.estimate;
+            this.buildSlot(slot);
+        }
+    }
+
+    private buildBesideBuilt(fresh: ReadonlySet<Slot>): void {
+        const budget = Math.max(1, this.options.scroller.clientHeight) * INSERT_BUILD_VIEWPORTS;
+        let start = 0;
+        while (start < this.slots.length) {
+            if (!fresh.has(this.slots[start])) {
+                start += 1;
+                continue;
+            }
+            let end = start;
+            while (end + 1 < this.slots.length && fresh.has(this.slots[end + 1])) end += 1;
+            const after = this.slots[end + 1];
+            const before = this.slots[start - 1];
+            if (before?.built) {
+                let total = 0;
+                for (let index = start; index <= end && total < budget; index += 1) {
+                    total += this.slots[index].estimate;
+                    this.buildSlot(this.slots[index]);
+                }
+            }
+            if (!after || after.built) {
+                let total = 0;
+                for (let index = end; index >= start && total < budget; index -= 1) {
+                    total += this.slots[index].estimate;
+                    this.buildSlot(this.slots[index]);
+                }
+            }
+            start = end + 1;
+        }
+    }
+
+    private groupFor(turnId: string): HTMLDivElement {
+        let group = this.groups.get(turnId);
+        if (!group) {
+            group = document.createElement('div');
+            group.setAttribute('data-transcript-turn', turnId);
+            this.groups.set(turnId, group);
+        }
+        return group;
+    }
+
+    private placeSlots(): void {
+        const list = this.options.list;
+        const usedGroups = new Set<HTMLDivElement>();
+        let listCursor: ChildNode | null = list.firstChild;
+        let index = 0;
+        while (index < this.slots.length) {
+            const turnId = turnIdOf(this.slots[index].row);
+            if (turnId === null) {
+                const carrier = this.slots[index].carrier;
+                if (carrier !== listCursor) list.insertBefore(carrier, listCursor);
+                else listCursor = listCursor.nextSibling;
+                index += 1;
+                continue;
+            }
+            let group = this.groupFor(turnId);
+            if (usedGroups.has(group)) {
+                group = document.createElement('div');
+                group.setAttribute('data-transcript-turn', turnId);
+            }
+            usedGroups.add(group);
+            if (group !== listCursor) list.insertBefore(group, listCursor);
+            else listCursor = listCursor.nextSibling;
+            let groupCursor: ChildNode | null = group.firstChild;
+            while (index < this.slots.length && turnIdOf(this.slots[index].row) === turnId) {
+                const carrier = this.slots[index].carrier;
+                if (carrier !== groupCursor) group.insertBefore(carrier, groupCursor);
+                else groupCursor = groupCursor.nextSibling;
+                index += 1;
+            }
+            while (groupCursor) {
+                const stale = groupCursor;
+                groupCursor = groupCursor.nextSibling;
+                stale.remove();
+            }
+        }
+        while (listCursor) {
+            const stale = listCursor;
+            listCursor = listCursor.nextSibling;
+            stale.remove();
+        }
+        for (const [turnId, group] of this.groups) {
+            if (!usedGroups.has(group)) this.groups.delete(turnId);
+        }
+    }
+
+    private listTop(): number {
+        const { scroller, list } = this.options;
+        return list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + this.deferredShift;
+    }
+
+    private carrierTop(slot: Slot): number {
+        const { scroller } = this.options;
+        const element = slot.sticky && slot.carrier.parentElement && slot.carrier.parentElement !== this.options.list
+            ? slot.carrier.parentElement
+            : slot.carrier;
+        return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + this.deferredShift;
+    }
+
+    private captureAnchor(): void {
+        const viewportTop = this.options.scroller.scrollTop + this.deferredShift;
+        const slots = this.slots;
+        if (slots.length === 0) {
+            this.anchor = null;
+            return;
+        }
+        if (viewportTop <= this.listTop()) {
+            this.anchor = { slot: slots[0], offset: this.carrierTop(slots[0]) - viewportTop };
+            return;
+        }
+        let low = 0;
+        let high = slots.length - 1;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            const slot = slots[middle];
+            if (this.carrierTop(slot) + slot.carrier.offsetHeight <= viewportTop) low = middle + 1;
+            else high = middle;
+        }
+        const slot = slots[low];
+        this.anchor = { slot, offset: this.carrierTop(slot) - viewportTop };
+    }
+
+    private nearestKeptAnchor(previous: readonly Slot[], kept: ReadonlySet<string>): Anchor | null {
+        const anchor = this.anchor;
+        if (!anchor) return null;
+        const index = previous.indexOf(anchor.slot);
+        for (let next = index + 1; next < previous.length; next += 1) {
+            if (kept.has(previous[next].key)) return { slot: previous[next], offset: anchor.offset + anchor.slot.height };
+        }
+        for (let back = index - 1; back >= 0; back -= 1) {
+            if (kept.has(previous[back].key)) return { slot: previous[back], offset: anchor.offset - previous[back].height };
+        }
+        return null;
+    }
+
+    private keepAnchor(): void {
+        if (!this.options.sizeAnchoring()) {
+            this.anchor = null;
+            return;
+        }
+        const anchor = this.anchor;
+        if (!anchor || !anchor.slot.carrier.isConnected) {
+            this.captureAnchor();
+            return;
+        }
+        const { scroller } = this.options;
+        const scrollTop = scroller.scrollTop;
+        const viewportTop = scrollTop + this.deferredShift;
+        const top = this.carrierTop(anchor.slot);
+        const shift = top - anchor.offset - viewportTop;
+        if (Math.abs(shift) >= 0.5) this.applyShift(scrollTop, shift);
+        if (anchor.offset + anchor.slot.carrier.offsetHeight <= 0 || anchor.offset >= scroller.clientHeight) this.captureAnchor();
+    }
+
+    private onRowsResized(entries: readonly ResizeObserverEntry[]): void {
+        let changed = false;
+        for (const entry of entries) {
+            const slot = this.slotByCarrier.get(entry.target);
+            if (!slot || this.slotByKey.get(slot.key) !== slot) continue;
+            const height = entry.borderBoxSize?.[0]?.blockSize ?? slot.carrier.offsetHeight;
+            const before = slot.height;
+            slot.height = height;
+            const width = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? 0);
+            if (slot.built && height > 0) {
+                slot.carrier.style.containIntrinsicSize = `auto ${Math.round(height)}px`;
+                if (width > 0) rememberRowHeight(this.options.memoryScope, slot.key, width, slot.rawEstimate, height);
+            }
+            if (Math.abs(height - Math.max(0, before)) >= 0.5) changed = true;
+        }
+        if (changed) this.keepAnchor();
+    }
+
+    private onFrameResized(entries: readonly ResizeObserverEntry[]): void {
+        const { list, header, footer, scroller } = this.options;
+        let totalChanged = false;
+        let metricsChanged = false;
+        for (const entry of entries) {
+            const size = entry.borderBoxSize?.[0]?.blockSize ?? (entry.target instanceof HTMLElement ? entry.target.offsetHeight : 0);
+            if (entry.target === header && size !== this.headerSize) {
+                this.headerSize = size;
+                metricsChanged = true;
+            } else if (entry.target === footer && size !== this.footerSize) {
+                this.footerSize = size;
+                metricsChanged = true;
+            } else if (entry.target === list) {
+                totalChanged = true;
+                const width = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? list.clientWidth);
+                if (width > 0 && width !== this.knownListWidth) {
+                    this.knownListWidth = width;
+                    this.columnMetrics = null;
+                }
+            }
+        }
+        if (totalChanged) this.keepAnchor();
+        if (metricsChanged) this.options.onMetricsChange(this.readMetrics());
+        if (totalChanged || metricsChanged) {
+            const total = scroller.scrollHeight;
+            for (const listener of this.totalSizeListeners) listener(total);
+            this.options.onTotalSize();
+            this.reportAtEnd();
+        }
+    }
+
+    private onBuildWindow(entries: readonly IntersectionObserverEntry[]): void {
+        for (const entry of entries) {
+            const slot = this.slotByCarrier.get(entry.target);
+            if (!slot) continue;
+            slot.carrier.toggleAttribute('data-row-far', !entry.isIntersecting);
+            if (entry.isIntersecting && !slot.built) this.pendingBuild.add(slot);
+        }
+        this.scheduleWindowWork();
+    }
+
+    private onKeepWindow(entries: readonly IntersectionObserverEntry[]): void {
+        for (const entry of entries) {
+            const slot = this.slotByCarrier.get(entry.target);
+            if (!slot) continue;
+            slot.outside = !entry.isIntersecting;
+            if (!slot.outside) this.pendingRelease.delete(slot);
+            else if (slot.built) this.pendingRelease.add(slot);
+        }
+        this.scheduleWindowWork();
+    }
+
+    private scheduleWindowWork(): void {
+        if (this.cancelBuildFrame !== null || (this.pendingBuild.size === 0 && this.pendingRelease.size === 0)) return;
+        this.cancelBuildFrame = onEachFrame(() => {
+            this.cancelBuildFrame = null;
+            if (!this.connected) return false;
+            for (const slot of this.pendingBuild) if (this.slotByKey.get(slot.key) === slot) this.buildSlot(slot);
+            for (const slot of this.pendingRelease) if (this.slotByKey.get(slot.key) === slot) this.releaseSlot(slot);
+            this.pendingBuild.clear();
+            this.pendingRelease.clear();
+            this.options.renderer.commit();
+            return false;
+        });
+    }
+}
