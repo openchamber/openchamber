@@ -34,8 +34,15 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   (`[data-transcript-turn]`); the sticky prompt row (`[data-sticky-row]`)
   sticks inside its group, so it leaves with its turn.
 - A row is built (its content exists) while it is within three viewports of the
-  scroll node; a built row more than ten viewports away is released back to a
-  shell that keeps its measured height. Rows a selection spans and a row holding
+  scroll node; a built row more than six viewports away is released back to a
+  shell that keeps its measured height. A turn's sticky prompt row counts as
+  inside a window while any row of its turn is. The windows come from the
+  list's own geometry (`transcriptWindow.ts`): after a scroll, a resize or a
+  change of rows, one frame callback binary-searches the row positions for the
+  four window edges, toggles `data-row-far` only where the edges moved and
+  checks only built rows for release. After a change of rows it waits one
+  frame, so the window is read after the resize observer has kept the reader
+  in place. Rows a selection spans and a row holding
   focus are not released; once the hold or the focus ends, rows outside the
   window are released then. New rows next to built rows are built at once, from
   both neighbours, up to two viewports from each, so an opened fold or an
@@ -346,3 +353,14 @@ and live compaction bodies reuse the measured reasoning body, including its
 close transition. The Open session button is a native child of that body's
 action slot. Session-notice lines reuse the assistant session-notice renderer;
 shell and subagent notices reuse the tool row for their output and live state.
+
+### Why the windows are not intersection observers
+
+The list first registered every row, shells included, with two
+`IntersectionObserver`s (300% and 1000% margins). Chrome recomputes every
+target's intersection on each scrolled frame: in the packaged desktop app
+with accessibility on, that was about 43% of the renderer's main thread while
+scrolling a long session (93 ms/s on an M5, 238 ms/s at 4x CPU throttle),
+and scrolling cost more CPU than the React list it replaced. Rows sit in
+normal flow, so the list finds the window edges by binary search over row
+positions, a few dozen geometry reads per frame however long the history is.
