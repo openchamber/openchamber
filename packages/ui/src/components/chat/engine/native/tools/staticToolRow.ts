@@ -149,7 +149,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
     const icon = toolIcon(iconContainer);
     const busy = busyTitle(title);
     const fallback = textSpan();
-    const readRows: ReturnType<typeof readEntry>[] = [];
+    const readRows = new Map<string, ReturnType<typeof readEntry>>();
     const searchRows: ReturnType<typeof searchEntry>[] = [];
     const fetchRows: ReturnType<typeof fetchEntry>[] = [];
     const skillRows: ReturnType<typeof skillEntry>[] = [];
@@ -164,17 +164,19 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         syncText(titleText, displayName);
         const kind = toolName.toLowerCase();
         const children: Node[] = [iconContainer, title];
-        let readCount = 0;
+        const seen = new Set<string>();
         if (kind === 'read') {
-            const seen = new Set<string>();
             for (const activity of activities) {
                 const path = getToolFilePath(activity);
                 if (!path || seen.has(path)) continue;
                 const displayPath = getRelativeFilePath(path, next.directory ?? '');
                 if (!displayPath) continue;
                 seen.add(path);
-                const row = readRows[readCount] ??= readEntry();
-                readCount++;
+                let row = readRows.get(path);
+                if (!row) {
+                    row = readEntry();
+                    readRows.set(path, row);
+                }
                 children.push(...row.update({ path, displayPath, offset: getToolReadOffset(activity) }, next, animate));
             }
         } else if (isSkillTool(kind)) {
@@ -212,7 +214,11 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
                 children.push(fallback.node);
             }
         }
-        for (const row of readRows.splice(readCount)) row.dispose();
+        for (const [path, row] of readRows) {
+            if (seen.has(path)) continue;
+            row.dispose();
+            readRows.delete(path);
+        }
         syncChildren(element, children);
     };
     update(input, context);
@@ -220,7 +226,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         element,
         update,
         dispose() {
-            for (const row of readRows) row.dispose();
+            for (const row of readRows.values()) row.dispose();
             busy.dispose();
             icon.dispose();
         },
