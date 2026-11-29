@@ -20,6 +20,7 @@ import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-sys
 import { getDefaultTheme } from '@/lib/theme/themes';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { onRowExpand } from '../../../lib/scroll/timelineScrollIntent';
+import { ChatColumnActionsContext } from '../../../chatColumnSession';
 import type { TurnActivityRecord } from '../../../lib/turns/types';
 import { StaticToolRow } from '../../../message/parts/ProgressiveGroup';
 import ToolPart from '../../../message/parts/ToolPart';
@@ -27,7 +28,7 @@ import { IslandHub } from '../islandHub';
 import { canonicalHtml } from '../canonicalHtml';
 import type { NativeContext } from '../types';
 import { writeExpandedToolsCache } from '../../../message/expandedToolsCache';
-import { createExpandableToolRow, createStaticToolRow } from './index';
+import { createExpandableToolRow, createStaticToolRow, useNativeToolRowsEnvironment } from './index';
 
 const guest: InstalledGuest = {
     id: 'parity-catalog',
@@ -65,7 +66,16 @@ function activity(part: ToolPartData): TurnActivityRecord {
 
 function normalized(markup: Element | null): string {
     if (!markup) throw new Error('Missing rendered tool row');
-    return canonicalHtml(markup).replaceAll('><', '>\n<');
+    const copy = markup.cloneNode(true);
+    if (!(copy instanceof Element)) throw new Error('Missing tool row element');
+    for (const trigger of copy.querySelectorAll('[data-row-tooltip]')) trigger.removeAttribute('data-row-tooltip');
+    return canonicalHtml(copy).replaceAll('><', '>\n<');
+}
+
+function tooltipLabels(element: HTMLElement) {
+    const triggers = [...element.querySelectorAll('button[data-row-tooltip]')];
+    for (const trigger of triggers) expect(trigger.getAttribute('data-row-tooltip-side')).toBeNull();
+    return triggers.map((trigger) => trigger.getAttribute('data-row-tooltip'));
 }
 
 function Portals({ hub }: { hub: IslandHub }) {
@@ -122,6 +132,13 @@ test('native tool rows match React markup and keep tool interactions on their or
         darkThemeId: theme.metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
     };
     const editorCalls: { file: string; line?: number }[] = [];
+    const subtaskCalls: [string, string | null][] = [];
+    const column = {
+        pinned: true,
+        openSession: (sessionId: string, directory: string | null) => { subtaskCalls.push([sessionId, directory]); },
+        openTimelineDialog: unavailable,
+        focusInput: unavailable,
+    };
     const editorRuntime: RuntimeAPIs = {
         runtime: { platform: 'web', isDesktop: false, isVSCode: false },
         editor: {
@@ -141,12 +158,13 @@ test('native tool rows match React markup and keep tool interactions on their or
         const directory = useEffectiveDirectory();
         const device = useDeviceInfo();
         const runtime = React.useContext(RuntimeAPIContext);
+        const toolRows = useNativeToolRowsEnvironment(directory);
         const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
         collected = {
             islands: hub, i18n, directory, device, sessionId: 'session-parity',
             settings: { showToolFileIcons },
             toolRows: {
-                runtime, mobileActions: null, openChatLink: () => {}, themeVariant: 'dark',
+                ...toolRows, runtime, mobileActions: null, openChatLink: () => {}, themeVariant: 'dark',
                 skillsByName: new Map(), resolvePresentation: resolveGuestToolPresentation,
             },
         };
@@ -157,7 +175,9 @@ test('native tool rows match React markup and keep tool interactions on their or
             root.render(
                 <RuntimeAPIContext.Provider value={runtime}>
                     <ThemeSystemContext.Provider value={themeContext}>
-                        <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><Capture>{children}</Capture></I18nProvider></SyncProvider>
+                        <SyncProvider sdk={sdk} directory="/repo"><I18nProvider>
+                            <ChatColumnActionsContext.Provider value={column}><Capture>{children}</Capture></ChatColumnActionsContext.Provider>
+                        </I18nProvider></SyncProvider>
                     </ThemeSystemContext.Provider>
                 </RuntimeAPIContext.Provider>,
             );
@@ -241,7 +261,21 @@ test('native tool rows match React markup and keep tool interactions on their or
                                 await attach(view.element);
                                 const label = `${part.tool}/${part.state.status} (${part.id}), mobile=${isMobile}, expanded=${isExpanded}, fileIcons=${showToolFileIcons}`;
                                 expectParity(view.element, label);
+                                if (part.state.status === 'completed' && part.state.metadata?.diff === editDiff && isExpanded) {
+                                    const labels = [context.i18n.t('chat.toolPart.openFileAtFirstChange'), context.i18n.t('chat.toolPart.openFileDiff')];
+                                    expect(tooltipLabels(view.element).filter((value) => labels.some((label) => label === value))).toEqual(labels);
+                                }
                                 if (part.tool === 'mcp_tasks_list' && !isExpanded) expect(hub.getSnapshot()).toHaveLength(0);
+                                if (part.tool === 'subagent' && !isExpanded) {
+                                    expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.openSubtask', { type: 'Explore' })]);
+                                    expect(hub.getSnapshot()).toHaveLength(1);
+                                    subtaskCalls.length = 0;
+                                    await act(async () => {
+                                        reactHost.querySelector<HTMLButtonElement>('button')?.click();
+                                        view.element.querySelector<HTMLButtonElement>('button[data-row-tooltip]')?.click();
+                                    });
+                                    expect(subtaskCalls).toEqual([['ses_child_parity', '/repo'], ['ses_child_parity', '/repo']]);
+                                }
                             } finally {
                                 await unmount(view);
                                 if (isExpanded) writeExpandedToolsCache(part.messageID, new Set());
@@ -255,6 +289,10 @@ test('native tool rows match React markup and keep tool interactions on their or
                         try {
                             await attach(view.element);
                             expectParity(view.element, `${part.tool}, mobile=${isMobile}, fileIcons=${showToolFileIcons}`);
+                            if (part === staticParts[1]) {
+                                expect(tooltipLabels(view.element)).toEqual(isMobile ? [] : [context.i18n.t('contextTooltips.chat.openImage')]);
+                                expect(hub.getSnapshot()).toHaveLength(0);
+                            }
                             if (part.tool === 'webfetch') {
                                 await act(async () => {
                                     reactHost.querySelector('img')?.dispatchEvent(new Event('error'));
@@ -297,6 +335,8 @@ test('native tool rows match React markup and keep tool interactions on their or
                     const duration = view.element.querySelector('.tabular-nums')?.firstChild;
                     expect(duration?.textContent).toBe('10s');
                     expect(view.element.querySelector('button')?.getAttribute('aria-label')).toBe(context.i18n.t('chat.toolPart.background.stop'));
+                    expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.background.stop')]);
+                    expect(hub.getSnapshot()).toHaveLength(1);
                     now += 3_000;
                     await act(async () => { for (const tick of timers.values()) tick(); });
                     expect(duration?.textContent).toBe('13s');
@@ -320,6 +360,8 @@ test('native tool rows match React markup and keep tool interactions on their or
         const editorView = createExpandableToolRow(editorPatchInput, editorContext);
         await attach(editorView.element);
         expect(normalized(editorView.element)).toBe(normalized(reactHost.firstElementChild));
+        expect(tooltipLabels(editorView.element)).toEqual([`${editorContext.i18n.t('chat.toolPart.openFileDiff')}: src/a.ts`]);
+        expect(hub.getSnapshot()).toHaveLength(0);
         editorView.element.querySelector<HTMLElement>('button')?.click();
         expect(editorCalls).toEqual([{ file: '/repo/src/a.ts', line: undefined }]);
         expect(editorView.element.lastElementChild?.getAttribute('aria-hidden')).toBe('true');
@@ -330,6 +372,8 @@ test('native tool rows match React markup and keep tool interactions on their or
         const context = await render(null);
         const view = createExpandableToolRow(input, context);
         await attach(view.element);
+        expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.openFile')]);
+        expect(hub.getSnapshot()).toHaveLength(0);
         const mutations: MutationRecord[] = [];
         const observer = new MutationObserver((records) => mutations.push(...records));
         observer.observe(view.element, { subtree: true, childList: true, attributes: true, characterData: true });

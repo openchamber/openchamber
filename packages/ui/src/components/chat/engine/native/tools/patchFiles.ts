@@ -5,7 +5,7 @@ import { getApplyPatchFileEntries } from '../../../message/parts/applyPatchFileE
 import { TOOL_ROW_DESCRIPTION_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import { el, syncAttribute, syncChildren } from '../dom';
 import type { NativeContext } from '../types';
-import { DESCRIPTION_COLOR, fileIcon, nativeTooltip, syncColor, textSpan, toolDiffCount } from './toolDom';
+import { DESCRIPTION_COLOR, fileIcon, syncColor, textSpan, toolDiffCount } from './toolDom';
 
 type PatchFile = ReturnType<typeof getApplyPatchFileEntries>[number];
 type OpenPatch = (file: Metadata, element: HTMLElement, event: MouseEvent) => void;
@@ -25,7 +25,6 @@ function patchFile() {
     const label = textSpan();
     const diff = toolDiffCount();
     const icon = fileIcon();
-    const tooltip = nativeTooltip(button);
     let current: PatchFile;
     let openFile: OpenPatch;
     button.onclick = (event) => openFile(current.file, button, event);
@@ -41,11 +40,10 @@ function patchFile() {
             const counts = file.added !== null || file.removed !== null ? diff(file.added ?? 0, file.removed ?? 0) : null;
             const node = clickable ? button : span;
             syncAttribute(button, 'aria-label', clickable ? actionLabel : undefined);
-            tooltip.update(clickable ? actionLabel : undefined, context.islands);
+            syncAttribute(button, 'data-row-tooltip', clickable ? actionLabel : undefined);
             syncChildren(node, [...(showIcon ? [icon.node] : []), label.node, ...(counts ? [counts] : [])]);
             return node;
         },
-        dispose: tooltip.dispose,
     };
 }
 
@@ -56,9 +54,8 @@ export function patchFiles() {
             const allEntries = getApplyPatchFileEntries(metadata, context.directory ?? '');
             const entries = allEntries.length > 1 ? allEntries : [];
             const present = new Set(entries.map((entry) => entry.path));
-            for (const [key, row] of rows) {
+            for (const key of rows.keys()) {
                 if (present.has(key)) continue;
-                row.dispose();
                 rows.delete(key);
             }
             return entries.map((entry) => {
@@ -71,7 +68,6 @@ export function patchFiles() {
             });
         },
         dispose() {
-            for (const row of rows.values()) row.dispose();
             rows.clear();
         },
     };

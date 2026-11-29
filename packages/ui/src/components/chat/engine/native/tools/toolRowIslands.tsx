@@ -64,6 +64,7 @@ export function ExpandedToolIsland({ part, directory, onToggle, onShowPopup, pre
         onShowPopup={onShowPopup}
         presentation={presentation}
         headerActionsSlot={headerActionsSlot}
+        delegateHeaderTooltips
         onToggle={onToggle}
         completion={completion}
     />;

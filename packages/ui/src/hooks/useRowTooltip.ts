@@ -67,41 +67,6 @@ export function useDelegatedTooltipAnchor(containerRef: React.RefObject<HTMLElem
     return { anchor, close: () => setAnchor(null) };
 }
 
-export function useNativeTooltipOpen(target: HTMLElement) {
-    const [open, setOpen] = React.useState(false);
-
-    React.useEffect(() => {
-        let cancelDelay: (() => void) | undefined;
-        const close = () => {
-            cancelDelay?.();
-            setOpen(false);
-        };
-        const enter = (event: PointerEvent) => {
-            if (event.pointerType !== 'mouse') return;
-            cancelDelay?.();
-            cancelDelay = afterDelay(OPEN_DELAY_MS, () => setOpen(true));
-        };
-        const focus = () => {
-            if (target.matches(':focus-visible')) setOpen(true);
-        };
-        target.addEventListener('pointerenter', enter);
-        target.addEventListener('pointerleave', close);
-        target.addEventListener('pointerdown', close);
-        target.addEventListener('focus', focus);
-        target.addEventListener('blur', close);
-        return () => {
-            cancelDelay?.();
-            target.removeEventListener('pointerenter', enter);
-            target.removeEventListener('pointerleave', close);
-            target.removeEventListener('pointerdown', close);
-            target.removeEventListener('focus', focus);
-            target.removeEventListener('blur', close);
-        };
-    }, [target]);
-
-    return { open, setOpen };
-}
-
 export function useHoverTooltipAnchor() {
     const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
     const cancelDelay = React.useRef<(() => void) | undefined>(undefined);

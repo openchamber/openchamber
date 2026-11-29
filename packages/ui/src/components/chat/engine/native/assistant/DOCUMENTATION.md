@@ -43,7 +43,7 @@ and Markdown send preview requests through the message's list overlay.
 
 ### Why controls render into native slots
 
-The footer shell and pill order are native, while tooltip measurement and
+The footer shell and pill order are native, while the action strip and
 the mobile sheet use the same components and callbacks as the React
 transcript. The controller mounts only when it has a visible action strip.
 The selection menu has its own island so a streaming row keeps text selection
@@ -53,9 +53,17 @@ without mounting the footer controller.
 
 The engine needs a stable portal target for a component that owns its root
 element, such as a reasoning body, a page, an attachment
-strip, or the changed-files overflow button. These hosts add no layout box.
+strip. These hosts add no layout box.
 The facts, selection checkboxes, and desktop actions can
 render directly into their native containers.
+
+### Why changed-file buttons use the list tooltip
+
+Interactive pills pass the full path through `data-row-tooltip` in place of
+browser titles so users see one tooltip. Static pills retain their titles.
+The overflow keeps one native button through expand and collapse. It updates
+the tooltip with the ARIA label and scrolls the focused button into view after
+collapse, matching the React footer.
 
 ### Why only expanded session notice details mount React
 

@@ -14,7 +14,7 @@ import { chatExternalLinkHref } from '../../../message/parts/chatExternalLinkHre
 import { el, iconElement, syncAttribute, syncChildren, syncText } from '../dom';
 import type { NativeContext, NativeView } from '../types';
 import {
-    busyTitle, DESCRIPTION_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR, nativeTooltip,
+    busyTitle, DESCRIPTION_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR,
     syncColor, textSpan, TOOL_COLOR, toolIcon, toolPath,
 } from './toolDom';
 
@@ -39,7 +39,6 @@ function readEntry() {
     imageButton.append(iconElement('fullscreen', 'h-3 w-3'));
     syncColor(button, DESCRIPTION_COLOR);
     syncColor(imageButton, ICON_COLOR);
-    const tooltip = nativeTooltip(imageButton);
     const icon = fileIcon();
     const label = toolPath({
         singleClassName: textClass,
@@ -66,12 +65,11 @@ function readEntry() {
             if (showIcon) icon.update(entry.path, context.toolRows?.themeVariant ?? 'dark');
             syncChildren(button, [...(showIcon ? [icon.node] : []), label(entry.displayPath, animate)]);
             const { t } = context.i18n;
-            tooltip.update(canOpenImage ? t('contextTooltips.chat.openImage') : undefined, context.islands);
+            syncAttribute(imageButton, 'data-row-tooltip', canOpenImage ? t('contextTooltips.chat.openImage') : undefined);
             if (!canOpenImage) return [button];
             syncAttribute(imageButton, 'aria-label', t('chat.toolPart.openImageExpanded'));
             return [imageButton, button];
         },
-        dispose: tooltip.dispose,
     };
 }
 
@@ -214,9 +212,8 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
                 children.push(fallback.node);
             }
         }
-        for (const [path, row] of readRows) {
+        for (const path of readRows.keys()) {
             if (seen.has(path)) continue;
-            row.dispose();
             readRows.delete(path);
         }
         syncChildren(element, children);
@@ -226,7 +223,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         element,
         update,
         dispose() {
-            for (const row of readRows.values()) row.dispose();
+            readRows.clear();
             busy.dispose();
             icon.dispose();
         },
