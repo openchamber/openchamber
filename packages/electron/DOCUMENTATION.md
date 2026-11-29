@@ -151,6 +151,10 @@ Streaming turns create short-lived objects, and macOS compression keeps the rend
 
 The server imports zod from `node_modules`. Bundled into `main.mjs`, the main process held a second copy of zod's code and its module-level objects. Both resolve to the same patched package in the app's `node_modules`, which `zod` in this package's `dependencies` keeps there.
 
+### Why the bundles are rewritten to one byte per character
+
+V8 keeps a script's source for the life of the process and stores it at two bytes per character when one character is above U+00FF. The translated menu, tray and update texts put `main.mjs` there: 1.6 M characters held as 3.2 MB. `bundle-main.mjs` rewrites such characters as `\uXXXX` escapes with `packages/web/scripts/one-byte-source.mjs` (its *Decisions* entry in `packages/web/DOCUMENTATION.md` says where an escape is safe and how the result is checked), and the bundle is held as 1.4 MB.
+
 ### Why a reduced tray animation cadence
 
 Tray image changes cost CPU in both the main process and WindowServer throughout long-running work. Six eased frames at five changes per second preserve the roughly two-second cycle with fewer native image updates. Linux tray images stay panel-sized because StatusNotifier hosts can drop oversized images; monochrome geometric glyphs follow native menu-bar tinting.
