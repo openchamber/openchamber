@@ -212,6 +212,10 @@ CodeMirror's measurement phase reads gutter and visible widths for unwrapped wid
 
 React owns stable thumb elements while the binding owns their attributes and styles, avoiding React renders during scrolling. Cached conversions keep the scroll path to offset reads and transform writes; a read-before-write pass coalesces signals, resize callbacks measure immediately while layout is current, and writes skip unchanged values because `:has()` gutter styles invalidate even on redundant hidden writes.
 
+### Why the thumb moves from script and not on a scroll timeline
+
+A `transform` written from script makes Chromium re-layerize the page on every frame of a scroll (`PaintArtifactCompositor::Update` 51 times a second against 7 with the thumb still, about 0.9 ms each, scrolling a 100-turn chat). Driving the vertical thumb with a `ScrollTimeline` animation removes those passes from the main thread, and was tried: headed, on a real GPU, the main thread saved 7 to 18 ms/s while the GPU process and its compositor thread spent 10 to 15 ms/s more, and over ten alternating pairs the GPU process read 23% higher with total CPU unchanged and more frames over 20 ms. The script-driven thumb stays.
+
 ### Why scroll shadows have a hook outside their wrapper
 
 The virtualized chat list owns its scroll element, so it cannot hand that element to a `ScrollShadow` wrapper. The shared hook keeps that path and the wrapper's fades consistent.
