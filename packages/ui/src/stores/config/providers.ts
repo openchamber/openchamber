@@ -17,6 +17,7 @@ import { ensureModelsMetadataFetch } from './metadata';
 import { EMPTY_PROVIDERS } from './selectors';
 import { resolveProviderModelSelection, inheritedDefaultsFor, readFallbackModelPrefs, parseModelString, modelHasVariant, variantAfterResolve, scopeDefaultCandidates } from './selectionResolution';
 import { findCatalogModel } from '@/lib/opencode/model';
+import { isHiddenVexonProviderId } from '@/components/sections/providers/vexon-providers';
 
 const PROVIDERS_RETRY_SOURCE = "loadProviders:retryAfterFailure";
 const PROVIDERS_RETRY_DELAY_MS = 3000;
@@ -201,13 +202,16 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                     else byProvider.set(model.providerID, [model]);
                 }
                 const processedProviders: ProviderWithModelList[] = providers
-                    .filter((provider) => provider.activation !== "disabled" && modelsByProvider.has(provider.id))
+                    .filter((provider) => provider.activation !== "disabled"
+                        && !isHiddenVexonProviderId(provider.id)
+                        && modelsByProvider.has(provider.id))
                     .map((provider) => ({
                         ...provider,
                         models: modelsByProvider.get(provider.id) ?? [],
                     }));
                 const settingsOnlyProviders: ProviderWithModelList[] = providers
                     .filter((provider) => provider.activation !== "disabled"
+                        && !isHiddenVexonProviderId(provider.id)
                         && !modelsByProvider.has(provider.id))
                     .map((provider) => ({
                         ...provider,

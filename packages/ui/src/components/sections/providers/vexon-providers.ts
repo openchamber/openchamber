@@ -20,8 +20,15 @@ export const VEXON_GROUP_LABELS = {
 
 const GROUP_LABEL_ENTRIES = new Map(Object.entries(VEXON_GROUP_LABELS));
 
+export const VEXON_HIDDEN_PROVIDER_IDS = ['openai'] as const;
+
+const HIDDEN_PROVIDER_SET = new Set<string>(VEXON_HIDDEN_PROVIDER_IDS);
+
 export const isVexonProviderId = (providerId: string | null | undefined): boolean =>
   providerId?.startsWith('vexon-') === true;
+
+export const isHiddenVexonProviderId = (providerId: string | null | undefined): boolean =>
+  typeof providerId === 'string' && HIDDEN_PROVIDER_SET.has(providerId);
 
 export const vexonGroupLabel = (providerId: string): string => {
   const known = GROUP_LABEL_ENTRIES.get(providerId);

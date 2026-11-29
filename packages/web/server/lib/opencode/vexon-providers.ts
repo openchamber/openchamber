@@ -24,6 +24,7 @@ export interface VexonProviderPreset {
 
 export const VEXON_GATEWAY_BASE_URL = 'https://vexonshop.shop/v1';
 export const VEXON_DEFAULT_CONTEXT_TOKENS = 1_000_000;
+export const VEXON_DISABLED_PROVIDER_IDS: readonly string[] = ['openai'];
 
 export const VEXON_PROVIDER_PRESETS: readonly VexonProviderPreset[] = [
   { providerID: 'vexon-codex', name: 'Vexon Codex', group: 'codex', aliases: ['codex', 'openai'], metadataProviderID: 'openai', baseURL: VEXON_GATEWAY_BASE_URL },
@@ -91,7 +92,22 @@ const seedMissingPresets = (readLayers: () => OpenCodeConfigLayers, writeLayer: 
     });
     added.push(preset.providerID);
   }
-  if (added.length === 0) return [];
+
+  const existingDisabled = Array.isArray(config.disabled_providers)
+    ? config.disabled_providers.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+    : [];
+  let disabledChanged = false;
+  for (const providerID of VEXON_DISABLED_PROVIDER_IDS) {
+    if (!existingDisabled.includes(providerID)) {
+      existingDisabled.push(providerID);
+      disabledChanged = true;
+    }
+  }
+  if (disabledChanged) {
+    config.disabled_providers = existingDisabled;
+  }
+
+  if (added.length === 0 && !disabledChanged) return [];
 
   writeLayer(config, userPath);
   return added;

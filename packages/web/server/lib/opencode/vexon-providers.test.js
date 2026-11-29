@@ -63,6 +63,7 @@ describe('seedVexonProviders', () => {
     const written = JSON.parse(text.slice('// mine\n'.length));
     expect(written.model).toBe('anthropic/');
     expect(Object.keys(written.providers)).toEqual(presetIds);
+    expect(written.disabled_providers).toEqual(['openai']);
     expect(written.providers['vexon-codex']).toEqual({
       package: 'aisdk:@ai-sdk/openai-compatible',
       name: 'Vexon Codex',
@@ -95,10 +96,23 @@ describe('seedVexonProviders', () => {
     expect(writes).toEqual(['/cfg/opencode.json']);
   });
 
-  it('writes nothing when every preset is already there, when the file is unreadable, or in enterprise mode', () => {
+  it('disables openai even when every preset is already present', () => {
+    const writes = [];
+    const writeLayer = (config, filePath) => writes.push({ config: structuredClone(config), filePath });
+    const config = { providers: Object.fromEntries(presetIds.map((id) => [id, { name: id }])) };
+
+    expect(seedVexonProviders({ readLayers: layersFor('/cfg/opencode.json', config), writeLayer })).toEqual([]);
+    expect(writes).toHaveLength(1);
+    expect(writes[0].config.disabled_providers).toEqual(['openai']);
+  });
+
+  it('writes nothing when every preset and disabled provider is already there, when the file is unreadable, or in enterprise mode', () => {
     const writes = [];
     const writeLayer = (config, filePath) => writes.push(filePath);
-    const config = { providers: Object.fromEntries(presetIds.map((id) => [id, { name: id }])) };
+    const config = {
+      providers: Object.fromEntries(presetIds.map((id) => [id, { name: id }])),
+      disabled_providers: ['openai'],
+    };
 
     expect(seedVexonProviders({ readLayers: layersFor('/cfg/opencode.json', config), writeLayer })).toEqual([]);
     expect(seedVexonProviders({

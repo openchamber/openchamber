@@ -1,6 +1,7 @@
 import type { I18nKey } from '@/lib/i18n';
 import type { IntegrationCatalog } from '@/lib/opencode/integration-catalog';
 import { isWebSearchIntegration } from '@/lib/opencode/websearch';
+import { isHiddenVexonProviderId } from './vexon-providers';
 
 export interface ConnectableProvider {
   id: string;
@@ -41,7 +42,8 @@ export const listConnectableProviders = (
 ): ConnectableProvider[] => listCatalogProviders({
   ...catalog,
   integrations: catalog.integrations.filter((integration) => integration.connections.length === 0
-    && !listedProviderIds.has(integration.id)),
+    && !listedProviderIds.has(integration.id)
+    && !isHiddenVexonProviderId(integration.id)),
 });
 
 interface ConnectableProviderGroups {

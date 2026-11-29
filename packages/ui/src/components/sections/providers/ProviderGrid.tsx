@@ -27,6 +27,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { openExternalUrl } from '@/lib/url';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { VexonAccountSection } from './VexonAccountSection';
+import { isHiddenVexonProviderId } from './vexon-providers';
 import { loadIntegrationCatalog } from '@/lib/opencode/integration-catalog';
 import { useConfigStore } from '@/stores/useConfigStore';
 
@@ -203,6 +204,10 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, integrati
   const filtered = rankByQuery(alphabetical, query, (provider) => [provider.name || provider.id, provider.id]);
   const hasQuery = query.trim().length > 0;
   const locked = useEnterpriseMode();
+  const visibleDisabledProviders = React.useMemo(
+    () => disabledProviders?.filter((providerId) => !isHiddenVexonProviderId(providerId)) ?? null,
+    [disabledProviders],
+  );
 
   return (
     <SettingsPageLayout
@@ -273,10 +278,10 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, integrati
         })}
       </div>
 
-      {disabledProviders && disabledProviders.length > 0 && onEnableProvider ? (
+      {visibleDisabledProviders && visibleDisabledProviders.length > 0 && onEnableProvider ? (
         <SettingsSection title={t('settings.providers.disabled.title')} info={t('settings.providers.disabled.info')}>
           <div className="space-y-1">
-            {disabledProviders.map((providerId) => (
+            {visibleDisabledProviders.map((providerId) => (
               <div key={providerId} className="flex items-center gap-2 py-1">
                 <ProviderLogo providerId={providerId} className="size-4 shrink-0 opacity-60" />
                 <span className="min-w-0 flex-1 truncate typography-ui-label text-muted-foreground">{providerId}</span>

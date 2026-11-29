@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  isHiddenVexonProviderId,
   isVexonProviderId,
   vexonGroupLabel,
   VEXON_GROUP_LABELS,
@@ -38,6 +39,15 @@ describe('Vexon preset providers', () => {
     for (const providerID of VEXON_PROVIDER_IDS) {
       expect(VEXON_GROUP_LABELS[providerID]).toBeTruthy();
     }
+  });
+
+  test('hides the built-in openai provider while keeping Vexon and OpenCode Zen visible', () => {
+    expect(isHiddenVexonProviderId('openai')).toBe(true);
+    expect(isHiddenVexonProviderId('vexon-codex')).toBe(false);
+    expect(isHiddenVexonProviderId('opencode')).toBe(false);
+    expect(isHiddenVexonProviderId('')).toBe(false);
+    expect(isHiddenVexonProviderId(null)).toBe(false);
+    expect(isHiddenVexonProviderId(undefined)).toBe(false);
   });
 });
 
