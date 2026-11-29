@@ -61,7 +61,7 @@ if (shouldIgnoreLoopbackConnectionLimit({
 // external: https://www.electronjs.org/docs/latest/api/command-line-switches#disable-renderer-backgrounding Keep agent tabs at foreground renderer priority while user tabs retain timer throttling.
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 if (!app.commandLine.hasSwitch('js-flags')) {
-  app.commandLine.appendSwitch('js-flags', '--max-semi-space-size=4');
+  app.commandLine.appendSwitch('js-flags', '--max-semi-space-size=4 --heap-growing-percent=50');
 }
 const devRemoteDebuggingPort = String(process.env.OPENCHAMBER_ELECTRON_REMOTE_DEBUGGING_PORT || '').trim();
 if (isDev && /^\d+$/.test(devRemoteDebuggingPort)) {

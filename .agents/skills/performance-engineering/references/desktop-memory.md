@@ -52,6 +52,8 @@ Outside the JS heaps, the main process holds about 43 MB of `malloc` objects and
 `packages/electron/entry.mjs` appends `js-flags` for renderers; a `--js-flags` on the command line replaces it, which is how other values are measured on the installed app.
 
 - `--max-semi-space-size=4` is set. The default young generation grows to 64 MB under churn. With the cap the window read about 300 MB after an agent turn against about 370 MB, its peak 80 MB lower, and streaming main-thread time and session-switch time were unchanged on the stand.
+- `--heap-growing-percent=50` is set. V8 lets the old generation grow to a multiple of what survived the last full GC before it marks again, and on the desktop that multiple came out near 2.3: with about 95 MB live, a fixture agent turn on a 5,652-session stand took the window's heap to 225 to 240 MB, nearly all of it garbage waiting for the next full GC. Fixed at 1.5 the turn peaked at 138 to 142 MB and the window read about 251 MB two minutes after the turn against about 269. The turn ran 4 full GCs instead of 2, which added about 7 ms of finalization and 29 ms of incremental marking on the main thread over a 30 s turn, and renderer CPU per turn did not move. Oilpan follows the same GCs, so `blink_gc` after the turn fell from about 42 to 30 MB as well. 25 lowered the peak to about 120 MB for about 17% more renderer CPU per turn; 100 left it at about 175 MB.
+- `--memory-saver-mode` held the turn's peak at about 108 MB and roughly doubled renderer CPU (idle and during the turn), so it is not set.
 - `--no-sparkplug` is not set for the window. It took the window's machine code from 18 MB to 4 MB and its footprint down by about 29 MB, for about 2% more main-thread time while streaming and 4 ms on a session switch.
 - `--optimize-for-size` lowers the peaks further and costs about 38% more renderer CPU.
 - The main process takes V8 flags only from its real command line. `v8.setFlagsFromString` after startup does not change the young generation's limit, and packaged Electron ignores `NODE_OPTIONS` for it.
@@ -109,6 +111,7 @@ What each change returned:
 |---|---|---|
 | zod 4.3.6 to 4.6.7 (methods on the prototype) | window and main | 141 MB at startup |
 | `--max-semi-space-size=4` | window | about 70 MB after an agent turn (370 to 300) |
+| `--heap-growing-percent=50` | window | turn peak of the JS heap 230 to 140 MB; about 18 MB after an agent turn (269 to 251) |
 | Retired `knowledge_context_delivered` key dropped from the session list | window | 7.5 MB of live heap |
 | No `translateZ(0)` layer per message | GPU | about 10 MB |
 | Scroll fades as bands in the sidebar, Git panel and docked work status panel | GPU | about 15 MB |
