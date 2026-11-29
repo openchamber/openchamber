@@ -207,7 +207,7 @@ export const placeDevServerCandidates = ({
 
 type GroupedFields = Pick<PlacedDevServer, 'folderPath' | 'folderName' | 'folderIsWorktree'>;
 
-export type DevServerFolderGroup<T extends GroupedFields> = {
+type DevServerFolderGroup<T extends GroupedFields> = {
   readonly folderPath: string | null;
   readonly folderName: string | null;
   readonly folderIsWorktree: boolean;

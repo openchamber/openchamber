@@ -19,7 +19,7 @@ const isAssistantMessageCompleted = (message: ChatMessageEntry): boolean => {
     return true;
 };
 
-export type TurnMessageState = {
+type TurnMessageState = {
     streamingAssistantMessageId: string | null;
     streamingMessageCompleted: boolean;
     earlierText: string[];
@@ -105,7 +105,7 @@ export const turnMessageState = (turn: TurnRecord, activeStreamingMessageId: str
     return state;
 };
 
-export type MessageRowInputs = {
+type MessageRowInputs = {
     nextMessage: ChatMessageEntry | undefined;
     turnGroupingContext: TurnGroupingContext | undefined;
     assistantHeaderMessageId: string | undefined;

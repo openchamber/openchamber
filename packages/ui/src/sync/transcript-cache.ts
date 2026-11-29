@@ -9,8 +9,8 @@ const DATABASE = "openchamber-transcripts"
 const DATABASE_VERSION = 1
 const STORE = "transcripts"
 const SAVED_AT_INDEX = "savedAt"
-export const TRANSCRIPT_CACHE_SCHEMA = 1
-export const TRANSCRIPT_CACHE_MAX_RECORDS = 30
+const TRANSCRIPT_CACHE_SCHEMA = 1
+const TRANSCRIPT_CACHE_MAX_RECORDS = 30
 
 const recordKey = (runtimeKey: string, sessionID: string): string => `${runtimeKey}\n${sessionID}`
 
@@ -196,9 +196,4 @@ export const fitPageToCachedWindow = <P extends FetchedWindow>(state: HeldSessio
   const kept = new Set(session.map((message) => message.id))
   const partsByMessageID = new Map([...page.partsByMessageID].filter(([messageID]) => kept.has(messageID)))
   return { ...page, session, partsByMessageID, cursor: olderMessagesCursor(session[0].id), complete: false }
-}
-
-export const resetTranscriptCacheForTests = (): void => {
-  databasePromise = null
-  writeChain = Promise.resolve()
 }

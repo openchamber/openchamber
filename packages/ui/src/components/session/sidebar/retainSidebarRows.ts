@@ -20,7 +20,7 @@ const sessionIdsOfRow = (row: SessionSidebarRow, showSubagentSessions: boolean):
   }
 };
 
-export const sidebarRowSessionIds = (model: SessionSidebarRowModel, showSubagentSessions = true): string[] => (
+const sidebarRowSessionIds = (model: SessionSidebarRowModel, showSubagentSessions = true): string[] => (
   [...new Set(model.rows.flatMap((row) => sessionIdsOfRow(row, showSubagentSessions)))]
 );
 
