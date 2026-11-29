@@ -31,6 +31,7 @@ import type { RenderRow, TurnEntry } from '../../../timeline/types';
 import { canonicalChildren } from '../canonicalHtml';
 import { dropTooltipWiring } from '../testing/parity';
 import { IslandHost } from '../IslandHost';
+import { TranscriptSelectionMenu } from '../TranscriptSelectionMenu';
 import { IslandHub } from '../islandHub';
 import { useNativeContext } from '../useNativeContext';
 import { RowView } from './rowView';
@@ -211,6 +212,7 @@ async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
                         <ChatColumnSessionContext.Provider value={{ sessionId, directory }}>
                             <div data-react="">{options.oracle}</div>
                             <CaptureContext />
+                            <TranscriptSelectionMenu scroller={native} sessionKey={sessionId} />
                         </ChatColumnSessionContext.Provider>
                     </I18nProvider>
                 </ThemeSystemContext.Provider>
