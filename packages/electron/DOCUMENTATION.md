@@ -99,6 +99,21 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 
 ## Decisions
 
+### Why the local window gets its token from main and never asks for the password
+
+The UI password guards the server against browsers and other devices on the
+network. Main starts that server and holds the password in its own settings, so
+the window main opens on it proves nothing by typing it. At each launch main
+issues a random client token in memory
+(`packages/web/server/lib/client-auth/desktop-local-token.ts`) and gives it to the
+local window with the rest of its runtime values. The server accepts it only
+from a loopback peer and never through the relay, does not store it, and does
+not list it among trusted devices. A token stored by an older build's password
+login stays in settings for the local server of a skipped-server launch, which
+main does not start and whose token it cannot issue. Because the token is known
+before the server starts, the window paints its cached state at once; the lock
+screen is for remote hosts, the web and mobile.
+
 ### When macOS updates use Squirrel's direct-Contents mode
 
 Squirrel.Mac asks for an administrator when the app bundle or its parent folder is not writable. Its `SquirrelMacEnableDirectContentsWrite` user default needs only the bundle: ShipIt renames `<App>.app/Contents` instead of the whole bundle ([pinned implementation for Electron 45](https://github.com/Squirrel/Squirrel.Mac/blob/fffea30e4a339a7f7d69a3391314b72548d209bd/Squirrel/SQRLUpdater.m#L413-L419), [installer](https://github.com/Squirrel/Squirrel.Mac/blob/fffea30e4a339a7f7d69a3391314b72548d209bd/Squirrel/SQRLInstaller.m#L590-L615)).

@@ -3,6 +3,7 @@ import { confirmedOptimisticIDs, isPendingInboxMessage, mergeMessages, type Opti
 import type { SessionMaterializationReason } from "./event-reducer"
 import { isSameCompletedCompaction } from "./message-ordering"
 import { toolContentShellChars } from "@/lib/opencode/toolContentShells"
+import { withoutCachedTranscript } from "./transcript-cache"
 
 const STREAMING_PART_FIELDS = ["text", "output"] as const
 const ACTIVE_TOOL_STATUSES = new Set(["pending", "running"])
@@ -33,12 +34,13 @@ export type MaterializeSessionSnapshotsResult = {
 }
 
 export function materializeFetchedSessionPage(
-  state: MaterializedState,
+  held: MaterializedState,
   sessionID: string,
   page: { session: Message[]; partsByMessageID: ReadonlyMap<string, Part[]> },
   optimistic: Map<string, OptimisticItem>,
   mode: "merge" | "prepend" | "replace" | "initial",
 ): MaterializeSessionSnapshotsResult {
+  const state = mode === "prepend" ? held : withoutCachedTranscript(held, sessionID, page)
   for (const messageID of confirmedOptimisticIDs(page, optimistic.values())) optimistic.delete(messageID)
   const pageIDs = new Set(page.session.map((message) => message.id))
   const outstanding = mode === "initial" || mode === "replace"

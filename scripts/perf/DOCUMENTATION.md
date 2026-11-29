@@ -848,7 +848,15 @@ the run.
 per launch, from navigation start, and also records every request made until
 `usable` with its bytes, grouped by endpoint. `--cache cold` (default) uses an
 empty profile per launch, a first visit; `--cache warm` reuses one profile, a
-returning user.
+returning user. `--rtt <ms>` delays every HTTP request as `profile:switch`
+does, which is where what the window paints from its own storage shows up.
+`--warmup-url <url>` loads another URL in the warm-up launches: with
+`?session=<id>` there and `--transcript`, the measured launches restore that
+session the way a returning user's launch does; a measured launch that shows
+no restored session fails. Each web launch ends with CDP `Browser.close`
+before the kill: Chrome commits localStorage about 5 s after a write, so a
+killed browser loses the last-session pointer the launch just saved and the
+next launch has nothing to restore.
 
 ```bash
 bun run profile:startup -- --url http://127.0.0.1:4599 --runs 10 --warmup 1 --cache cold

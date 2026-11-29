@@ -6,6 +6,7 @@ import {
     useSyncDirectory,
 } from '@/sync/sync-context';
 import { useSync } from '@/sync/use-sync';
+import { watchTranscriptForCache } from '@/sync/transcript-cache-sync';
 import { createTimelineRevealGate, type TimelineRevealGate } from '../timelineRevealGate';
 import type { ChatColumnSession } from '../chatColumnSession';
 
@@ -38,8 +39,14 @@ export const useChatColumnScope = ({
         : null;
     React.useLayoutEffect(() => {
         if (!currentSessionKey || !currentSessionId || !effectiveSessionDirectory) return;
-        return messageLoader.retainSessionHistory({ directory: effectiveSessionDirectory, sessionID: currentSessionId }, 'rendered');
-    }, [currentSessionKey, currentSessionId, effectiveSessionDirectory, messageLoader]);
+        const target = { directory: effectiveSessionDirectory, sessionID: currentSessionId };
+        const release = messageLoader.retainSessionHistory(target, 'rendered');
+        const stopCaching = watchTranscriptForCache({ stores: childStores, loader: messageLoader, target });
+        return () => {
+            stopCaching();
+            release();
+        };
+    }, [childStores, currentSessionKey, currentSessionId, effectiveSessionDirectory, messageLoader]);
     const revealGateRef = React.useRef<{ key: string | null; gate: TimelineRevealGate } | null>(null);
     if (revealGateRef.current?.key !== currentSessionKey) {
         revealGateRef.current = { key: currentSessionKey, gate: createTimelineRevealGate() };

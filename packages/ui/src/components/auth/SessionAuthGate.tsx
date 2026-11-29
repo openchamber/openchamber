@@ -4,21 +4,20 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
-import { invokeDesktop, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
+import { invokeDesktop, isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { syncDesktopSettings, initializeAppearancePreferences } from '@/lib/persistence';
 import { applyPersistedDirectoryPreferences } from '@/lib/directoryPersistence';
 import { ensureHomeDirectoryResolved, useDirectoryStore } from '@/stores/useDirectoryStore';
 import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
-import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { installAuthSessionFocusWatch, useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { AuthExpiredBanner } from './AuthExpiredBanner';
-import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
+import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl } from '@/lib/desktopHosts';
-import { runtimeIdentityMatches, type GateState, type RuntimeIdentity } from './sessionAuthGateState';
+import { failedCheckState, initialGateState, runtimeIdentityMatches, type GateState, type RuntimeIdentity } from './sessionAuthGateState';
 import {
   authenticateWithPasskey,
   cancelPasskeyCeremony,
@@ -241,7 +240,7 @@ const applyDesktopClientToken = async (
   return true;
 };
 
-const AuthShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AuthShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const titlebarDragStyle = React.useMemo<React.CSSProperties>(() => {
     return {
       height: 'var(--oc-wco-titlebar-height, 0px)',
@@ -276,9 +275,7 @@ const AuthShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 };
 
 const LoadingScreen: React.FC = () => (
-  <div className="flex min-h-dvh items-center justify-center bg-[var(--splash-background,var(--surface-background))] text-foreground">
-    <OpenChamberLogo width={120} height={120} variant="splash" />
-  </div>
+  <div className="min-h-dvh bg-[var(--splash-background,var(--surface-background))]" />
 );
 
 const ErrorScreen: React.FC<ErrorScreenProps> = ({ onRetry, errorType = 'network', retryAfter, children }) => {
@@ -327,8 +324,9 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   const { t } = useI18n();
   const vscodeRuntime = React.useMemo(() => isVSCodeRuntime(), []);
   const skipAuth = vscodeRuntime;
+  const localWindowTrusted = React.useCallback(() => !vscodeRuntime && isDesktopLocalOriginActive() && getRuntimeBearerTokenSync() !== '', [vscodeRuntime]);
   const showHostSwitcher = React.useMemo(() => isDesktopShell() && !vscodeRuntime, [vscodeRuntime]);
-  const [state, setState] = React.useState<GateState>(() => (skipAuth ? 'authenticated' : 'pending'));
+  const [state, setState] = React.useState<GateState>(() => initialGateState(skipAuth, localWindowTrusted()));
   const [password, setPassword] = React.useState('');
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState('');
@@ -352,9 +350,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   }, [trustDevice]);
 
   const refreshPasskeyStatus = React.useCallback(async (runtime = captureRuntimeIdentity()) => {
-    if (skipAuth) {
-      return defaultPasskeyStatus;
-    }
+    if (skipAuth) return defaultPasskeyStatus;
 
     try {
       const nextStatus = await fetchPasskeyStatus();
@@ -487,7 +483,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         return;
       }
       if (scheduleTransientRetry()) return;
-      setState('error');
+      setState(failedCheckState(localWindowTrusted()));
       setIsTunnelLocked(false);
     } catch (error) {
       if (!isRuntimeIdentityActive(runtime)) {
@@ -495,19 +491,17 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       }
       console.warn('Failed to check session status:', error);
       if (scheduleTransientRetry()) return;
-      setState('error');
+      setState(failedCheckState(localWindowTrusted()));
       setIsTunnelLocked(false);
     }
-  }, [refreshPasskeyStatus, resetTransientRetry, scheduleTransientRetry, skipAuth]);
+  }, [localWindowTrusted, refreshPasskeyStatus, resetTransientRetry, scheduleTransientRetry, skipAuth]);
 
   React.useEffect(() => {
     checkStatusRef.current = checkStatus;
   }, [checkStatus]);
 
   React.useEffect(() => {
-    if (skipAuth) {
-      return;
-    }
+    if (skipAuth) return;
     void checkStatus();
   }, [checkStatus, skipAuth]);
 
@@ -527,10 +521,10 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       setIsPasskeyBusy(false);
       resetTransientRetry();
       setHomeChecked(false);
-      setState('pending');
+      setState(initialGateState(false, localWindowTrusted()));
       void checkStatus();
     });
-  }, [checkStatus, resetTransientRetry, skipAuth]);
+  }, [checkStatus, localWindowTrusted, resetTransientRetry, skipAuth]);
 
   React.useEffect(() => {
     if (homeChecked || state !== 'authenticated') return;

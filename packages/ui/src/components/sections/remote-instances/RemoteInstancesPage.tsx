@@ -1034,7 +1034,6 @@ export const RemoteInstancesPage: React.FC = () => {
         setRemoteClients((clients) => clients.map((entry) => entry.id === client.id
           ? { ...entry, revokedAt: new Date().toISOString() }
           : entry));
-        switchRuntimeEndpoint({ apiBaseUrl: getRuntimeApiBaseUrl(), clientToken: null, runtimeKey: 'local' });
         return;
       }
       await loadRemoteClients();

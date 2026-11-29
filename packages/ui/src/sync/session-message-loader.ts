@@ -33,6 +33,7 @@ import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
 import { SESSION_CACHE_LIMIT } from "./types"
+import { fitPageToCachedWindow } from "./transcript-cache"
 
 const INITIAL_MESSAGE_PAGE_SIZE = 100
 const CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE = 50
@@ -45,7 +46,6 @@ const CONSTRAINED_INITIAL_WINDOW_MAX_RECORDS = 200
 const MAX_MESSAGE_PAGE_SIZE = 200
 const EXTENSION_ESTIMATE_HEADROOM = 1.2
 const STALE_HISTORY_TAIL_LIMIT = 30
-
 export type SessionMessageTarget = {
   directory: string
   sessionID: string
@@ -120,7 +120,7 @@ const NO_OPENCODE_STARTUP: OpenCodeStartupSignal = {
 }
 
 const isConstrainedRuntime = () => isVSCodeRuntime() || isMobileSurfaceRuntime()
-const getInitialPageSize = () => isConstrainedRuntime()
+export const getInitialPageSize = () => isConstrainedRuntime()
   ? CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE
   : INITIAL_MESSAGE_PAGE_SIZE
 const getInitialWindowMaxRecords = () => isConstrainedRuntime()
@@ -835,11 +835,11 @@ export class SessionMessageLoader {
     if (candidates.length > 0 && !isCurrent()) return
     const firstPage = await this.fetchPage(target, firstLimit, undefined, "initial-page", performance)
     if (!isCurrent()) return
-    const acceptedPage = await this.extendWindow(target, firstPage, coldNavigation
+    const extended = await this.extendWindow(target, firstPage, coldNavigation
       ? { isSatisfied: (window) => hasInitialTurns(window.session), targetTurns: INITIAL_USER_TURNS }
       : { isSatisfied: (window) => hasUserMessage(window.session), targetTurns: 1 }, isCurrent, performance)
-    if (!acceptedPage) return
-
+    if (!extended) return
+    const acceptedPage = fitPageToCachedWindow(store.getState(), target.sessionID, extended)
     dropShadowsOutsidePage(entry.optimistic, settled, acceptedPage)
     const committed = this.commitPage(target, entry, store, acceptedPage, "initial", isCurrent, new Map(), settled)
     if (!committed || !isCurrent()) return

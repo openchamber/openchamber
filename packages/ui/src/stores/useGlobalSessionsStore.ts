@@ -18,7 +18,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
-import { ensureChatsRootDirectory, getChatsRoot } from '@/lib/chatDirectories';
+import { ensureChatsRootDirectory, hasConfirmedChatsRoot } from '@/lib/chatDirectories';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import {
   applyGlobalSessionStructureMutations,
@@ -1076,7 +1076,7 @@ const persistGlobalSnapshotFrom = (state: GlobalSessionsState, previous: GlobalS
 
 useGlobalSessionsStore.subscribe((state, previous) => {
   countSyncPerformance('globalSessionPublications');
-  if (mergingSessionPage || getChatsRoot() === null) return;
+  if (mergingSessionPage || !hasConfirmedChatsRoot()) return;
   if (
     state.activeSessions !== previous.activeSessions
     || (!state.managedChatsHydrated && state.mutationRevision !== previous.mutationRevision)

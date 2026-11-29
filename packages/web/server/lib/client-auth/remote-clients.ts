@@ -1,5 +1,6 @@
 import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClient, StoreDependencies, StoredClient, StoredInput } from './contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
+import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest } from './desktop-local-token.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
 
 const STORE_VERSION = 1;
@@ -235,10 +236,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     });
   };
 
-  const authenticateBearerToken = async (token: string | null | undefined, req?: BearerRequest) => {
+  const authenticateBearerToken = async (token: string | null | undefined, req?: BearerRequest): Promise<{ ok: boolean; clientId: string; sessionToken: string; client?: RemoteClient } | null> => {
     if (!isString(token) || !token.startsWith(TOKEN_PREFIX)) {
       return null;
     }
+    if (isDesktopLocalClientRequest(token, req)) return { ok: true, clientId: DESKTOP_LOCAL_CLIENT_ID, sessionToken: DESKTOP_LOCAL_CLIENT_ID, client: desktopLocalClient() };
     const transport = hasRelayProvenance(req) ? 'relay' : 'direct';
     return withStoreMutation(async () => {
       const tokenHash = hashToken(token);

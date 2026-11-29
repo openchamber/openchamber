@@ -63,8 +63,6 @@ const flatLogoInlineMarkup = () => flatLogoInner({ color: 'currentColor', idPref
   .replace(/<path data-tier="(\d)"/g, (match, i) => `${match} data-rest="${FLAT_TIER_REST[i]}" data-lit="${FLAT_TIER_LIT[i]}"`);
 
 const INLINE_LOGO_FILES = [
-  'packages/web/index.html',
-  'packages/electron/early-startup.mjs',
   'packages/vscode/src/webviewHtml.ts',
   'packages/web/server/lib/server-frame/static-routes-runtime.ts',
 ];

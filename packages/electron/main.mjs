@@ -162,6 +162,8 @@ import { compareVersions } from '@openchamber/web/server/lib/version-order.js';
 import { applyConnectAttemptTimeout } from '@openchamber/web/server/lib/network-defaults.js';
 import { isNetworkAccessBlocked } from '@openchamber/web/server/lib/enterprise-mode.js';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
+import { issueDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
+import { createLocalRuntimePreflight } from './local-runtime-preflight.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -725,7 +727,7 @@ const buildRendererRuntimeConfig = (uiUrl, runtimeConfig = {}) => {
 };
 
 const readDesktopLocalClientToken = () => {
-  return sanitizeClientTokenForStorage(readSettingsRoot().desktopLocalClientToken) || '';
+  return localPreflight.tokenFor(sanitizeClientTokenForStorage(readSettingsRoot().desktopLocalClientToken) || '');
 };
 
 const isMachineLocalHostname = (hostname) => {
@@ -929,6 +931,7 @@ const detectLanIPv4Address = async () => {
 };
 
 const buildLocalUrl = (port) => `http://127.0.0.1:${port}`;
+const localPreflight = createLocalRuntimePreflight({ getWebRequest: () => session.defaultSession.webRequest, issueToken: issueDesktopLocalClientToken, isPortFree, pickUnusedPort, defaultPort: DEFAULT_DESKTOP_PORT, ipcMain, isMainWindowSender: (sender) => state.mainWindow?.webContents === sender });
 
 const resourceRoot = () => isDev ? path.join(__dirname, 'resources') : process.resourcesPath;
 const resolveWebDistDir = () => path.join(resourceRoot(), 'web-dist');
@@ -1380,7 +1383,7 @@ const spawnLocalServer = async () => {
   const serverStartedAt = performance.now();
   recordElectronStartupPerformance('electron.server.start');
   await inheritUserShellEnv();
-
+  await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 }).then(() => { if (state.quitInProgress) throw new Error('quit before the local server started'); });
   const settings = readSettingsRoot();
   const storedPort = Number.isFinite(settings.desktopLocalPort) ? settings.desktopLocalPort : null;
   const lanAccessEnabled = settings.desktopLanAccessEnabled === true;
@@ -1396,17 +1399,8 @@ const spawnLocalServer = async () => {
     log.warn('[desktop] LAN access was requested without a desktop UI password; starting on loopback only.');
   }
 
-  const candidates = [storedPort, DEFAULT_DESKTOP_PORT].filter((v) => Number.isFinite(v) && v > 0);
-  let chosenPort = 0;
-  for (const candidate of candidates) {
-    if (await isPortFree(candidate, bindHost)) {
-      chosenPort = candidate;
-      break;
-    }
-  }
-  if (chosenPort === 0) {
-    chosenPort = await pickUnusedPort(bindHost);
-  }
+  localPreflight.markServerOwned();
+  const chosenPort = await localPreflight.choosePort(storedPort, bindHost);
 
   if (!lanAccessBlockedByEnterprise && !lanAccessBlockedByMissingPassword) {
     delete process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON;
@@ -2582,7 +2576,14 @@ const startEarlyMainNavigation = (url) => {
   runtimeConfigGate.hold();
   const loaded = navigateWindow(mainWindow, url, { allowAbort: true });
   loaded.catch(() => {});
-  state.earlyNavigation = { window: mainWindow, url, loaded };
+  const early = { window: mainWindow, url, loaded, initScript: null };
+  state.earlyNavigation = early;
+  void localPreflight.predictOrigin(readSettingsRoot().desktopLocalPort, LOOPBACK_BIND_HOST, buildLocalUrl).then((origin) => {
+    if (state.earlyNavigation !== early || mainWindow.isDestroyed()) return;
+    const bootOutcome = computeBootOutcome({ envTargetUrl: null, probe: null, config: readDesktopHostsConfig(), localAvailable: true });
+    applyMainRuntimeConfig(url, origin, bootOutcome, { apiBaseUrl: origin, clientToken: localPreflight.ownToken(), requestHeaders: {} });
+    early.initScript = state.initScript;
+  }, (error) => log.warn('[electron] could not predict the local server address:', error));
 };
 
 const SPLASH_SHOW_WAIT_MS = 500;
@@ -2606,40 +2607,38 @@ const showMainWindowWithSplash = () => {
   });
 };
 
-const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig = {}) => {
-  state.startupResolved = true;
+const applyMainRuntimeConfig = (url, localOrigin, bootOutcome, runtimeConfig) => {
   state.localOrigin = localOrigin;
   state.apiBaseUrl = typeof runtimeConfig.apiBaseUrl === 'string' ? runtimeConfig.apiBaseUrl : state.apiBaseUrl;
   state.clientToken = typeof runtimeConfig.clientToken === 'string' ? runtimeConfig.clientToken : '';
   state.requestHeaders = sanitizeRuntimeRequestHeaders(runtimeConfig.requestHeaders || {});
   state.bootOutcome = bootOutcome ?? null;
-  const rendererRuntimeConfig = buildRendererRuntimeConfig(url, {
-    apiBaseUrl: state.apiBaseUrl || '',
-    clientToken: state.clientToken || '',
-    requestHeaders: state.requestHeaders || {},
-  });
-  state.initScript = buildInitScript(
-    localOrigin,
-    state.bootOutcome,
-    rendererRuntimeConfig.apiBaseUrl,
-    rendererRuntimeConfig.clientToken,
-    rendererRuntimeConfig.requestHeaders,
-  );
+  const rendererRuntimeConfig = buildRendererRuntimeConfig(url, { apiBaseUrl: state.apiBaseUrl || '', clientToken: state.clientToken || '', requestHeaders: state.requestHeaders || {} });
+  const { apiBaseUrl, clientToken, requestHeaders } = rendererRuntimeConfig;
+  state.initScript = buildInitScript(localOrigin, state.bootOutcome, apiBaseUrl, clientToken, requestHeaders);
   syncMainWindowInitScript(state.initScript);
-
   const mainWindow = state.mainWindow;
-  const earlyNavigation = state.earlyNavigation;
-  state.earlyNavigation = null;
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.__ocRuntimeConfig = rendererRuntimeConfig;
     mainWindow.__ocInitScript = state.initScript;
   }
   runtimeConfigGate.release();
+  return mainWindow;
+};
+
+const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig = {}) => {
+  state.startupResolved = true;
+  const earlyNavigation = state.earlyNavigation;
+  state.earlyNavigation = null;
+  const mainWindow = applyMainRuntimeConfig(url, localOrigin, bootOutcome, runtimeConfig);
+  const earlyLoaded = earlyNavigation?.window === mainWindow && earlyNavigation?.url === url
+    && (earlyNavigation.initScript === null || earlyNavigation.initScript === state.initScript);
+  localPreflight.releaseRequests(state.sidecarUrl ? new URL(state.sidecarUrl).origin : null);
   if (mainWindow && !mainWindow.isDestroyed()) {
-    if (earlyNavigation?.window === mainWindow && earlyNavigation.url === url) {
+    if (earlyLoaded) {
       await earlyNavigation.loaded;
     } else {
-      await navigateWindow(mainWindow, url, { allowAbort: true });
+      await navigateWindow(mainWindow, url, { allowAbort: true }).finally(() => localPreflight.endHold());
     }
     showWindow(mainWindow);
     mainWindow.focus();
@@ -3029,7 +3028,7 @@ const showSplashStatus = (text) => {
     if (!line) {
       line = document.createElement('div');
       line.id = 'oc-splash-status';
-      line.style.cssText = 'margin-top:16px;font-size:13px;opacity:0.7;max-width:80vw;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+      line.style.cssText = 'font-size:13px;opacity:0.7;max-width:80vw;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
       stack.appendChild(line);
     }
     line.textContent = ${JSON.stringify(text)};
@@ -3056,6 +3055,9 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
   const hmrApiUrl = `http://127.0.0.1:${hmrApiPort}`;
   const hmrUiUrl = `http://127.0.0.1:${hmrUiPort}`;
   const usePackagedUi = shouldUsePackagedUi();
+  if (onPlainLocalBoot && usePackagedUi && process.env.OPENCHAMBER_SKIP_LOCAL_SERVER !== '1' && isPlainLocalBoot()) {
+    onPlainLocalBoot(buildPackagedUiUrl('/index.html'));
+  }
   const skipLocalServer = await shouldSkipLocalServer();
   for (const line of describeStartupEnvironmentOverrides({
     skipLocalServer,
@@ -3068,9 +3070,6 @@ const resolveInitialUrl = async ({ onPlainLocalBoot = null } = {}) => {
     packagedUi: usePackagedUi,
     skipLocalServer,
   });
-  if (onPlainLocalBoot && usePackagedUi && !skipLocalServer && isPlainLocalBoot()) {
-    onPlainLocalBoot(buildPackagedUiUrl('/index.html'));
-  }
   const localUrl = skipLocalServer
     ? null
     : startupProbePlan.probeHmrApi && await waitForHealth(hmrApiUrl, 5_000, 100)
@@ -5128,14 +5127,15 @@ ipcMain.on('openchamber:take-safe-start', (event) => {
 });
 
 ipcMain.on('openchamber:read-runtime-config', (event) => {
-  event.returnValue = isRuntimeConfigFrame(event.senderFrame)
-    ? {
-      localOrigin: state.localOrigin || state.sidecarUrl || '',
-      apiBaseUrl: state.apiBaseUrl || state.sidecarUrl || '',
-      clientToken: state.clientToken || '',
-      requestHeaders: sanitizeRuntimeRequestHeaders(BrowserWindow.fromWebContents(event.sender)?.__ocRuntimeConfig?.requestHeaders || {}),
-    }
-    : null;
+  const senderWindow = BrowserWindow.fromWebContents(event.sender);
+  const windowConfig = senderWindow?.__ocRuntimeConfig;
+  event.returnValue = isRuntimeConfigFrame(event.senderFrame) ? {
+    localOrigin: state.localOrigin || state.sidecarUrl || '', apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',
+    localServerStarted: Boolean(state.sidecarUrl),
+    clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
+    requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
+    bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
+  } : null;
 });
 
 ipcMain.handle('openchamber:dialog:open', async (event, options) => {
