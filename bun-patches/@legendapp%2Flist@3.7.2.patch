@@ -471,7 +471,7 @@ index 358fcd7faa598af8a4382719b7e7198b3ce04588..ffa356f13633c8bf50c0d519a7348cec
  }
  interface AnchoredEndSpaceReadyInfo {
 diff --git a/react.js b/react.js
-index 515545471e08426fc90856256db9491db0ca4b92..e49cd4b74204034d3d506ae68f4c4b1fe61a66bb 100644
+index 515545471e08426fc90856256db9491db0ca4b92..56617975cec7a39d7d024b8f85def043af9b77f6 100644
 --- a/react.js
 +++ b/react.js
 @@ -623,7 +623,11 @@ function warnDevOnce(id, text) {
@@ -620,7 +620,53 @@ index 515545471e08426fc90856256db9491db0ca4b92..e49cd4b74204034d3d506ae68f4c4b1f
          );
          for (const allocation of availableContainerAllocations) {
            const i = allocation.itemIndex;
-@@ -6290,7 +6373,11 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
+@@ -5728,8 +5811,10 @@ function sortDOMElements(container, indexByElement) {
+     targetPositions.set(item[0], index);
+   });
+   const currentPositions = elements.map((el) => targetPositions.get(el));
+-  const lis = findLIS(currentPositions);
+-  if (lis.length === elements.length) return;
++  const longest = findLIS(currentPositions);
++  if (longest.length === elements.length) return;
++  const movesKeepState = "moveBefore" in container && typeof container.moveBefore === "function" && container.isConnected;
++  const lis = movesKeepState && elements.length <= 200 ? findHeaviestIncreasing(currentPositions, moveCosts(container, elements)) : longest;
+   const stableElements = new Set(lis.map((index) => elements[index]));
+   const focusRoot = container.getRootNode();
+   const focused = focusRoot.activeElement;
+@@ -5769,6 +5854,32 @@ function sortDOMElements(container, indexByElement) {
+     focused.focus({ preventScroll: true });
+   }
+ }
++function moveCosts(container, elements) {
++  const selection = container.ownerDocument.getSelection();
++  return elements.map((element) => {
++    const held = selection && (element.contains(selection.anchorNode) || element.contains(selection.focusNode));
++    return held ? Number.MAX_SAFE_INTEGER / 4 : element.getElementsByTagName("*").length + 1;
++  });
++}
++function findHeaviestIncreasing(arr, weights) {
++  const best = [];
++  const predecessors = [];
++  let end = -1;
++  for (let i = 0; i < arr.length; i++) {
++    best[i] = weights[i];
++    predecessors[i] = -1;
++    for (let j = 0; j < i; j++) {
++      if (arr[j] < arr[i] && best[j] + weights[i] > best[i]) {
++        best[i] = best[j] + weights[i];
++        predecessors[i] = j;
++      }
++    }
++    if (end < 0 || best[i] > best[end]) end = i;
++  }
++  const result = [];
++  for (let i = end; i >= 0; i = predecessors[i]) result.push(i);
++  return result.reverse();
++}
+ function findLIS(arr) {
+   const n = arr.length;
+   const tails = [];
+@@ -6290,7 +6401,11 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
        size: layout
      });
    };
@@ -633,7 +679,7 @@ index 515545471e08426fc90856256db9491db0ca4b92..e49cd4b74204034d3d506ae68f4c4b1f
    if (shouldDeferWebShrinkLayoutUpdate) {
      scheduleWebShrinkMeasurement(state, () => {
        var _a4;
-@@ -8098,10 +8185,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -8098,10 +8213,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
        doMaintainScrollAtEnd(ctx, { immediate: true });
      }
      checkThresholds(ctx);
@@ -648,7 +694,7 @@ index 515545471e08426fc90856256db9491db0ca4b92..e49cd4b74204034d3d506ae68f4c4b1f
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
          "height0",
-@@ -9013,6 +9100,7 @@ function normalizeMaintainVisibleContentPosition(value) {
+@@ -9013,6 +9128,7 @@ function normalizeMaintainVisibleContentPosition(value) {
    if (value && typeof value === "object") {
      return {
        data: (_a3 = value.data) != null ? _a3 : false,
@@ -656,7 +702,7 @@ index 515545471e08426fc90856256db9491db0ca4b92..e49cd4b74204034d3d506ae68f4c4b1f
        shouldRestorePosition: value.shouldRestorePosition,
        size: (_b = value.size) != null ? _b : true
      };
-@@ -9131,6 +9219,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9131,6 +9247,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedListSize,
      extraData,
      getFixedItemSize,
@@ -664,7 +710,7 @@ index 515545471e08426fc90856256db9491db0ca4b92..e49cd4b74204034d3d506ae68f4c4b1f
      getItemType,
      horizontal,
      rtl,
-@@ -9427,6 +9516,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9427,6 +9544,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      drawDistance,
      estimatedItemSize,
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
@@ -673,7 +719,7 @@ index 515545471e08426fc90856256db9491db0ca4b92..e49cd4b74204034d3d506ae68f4c4b1f
      hasExternalScroll,
      hideItemsUntilMeasured: experimental_hideItemsUntilMeasured,
 diff --git a/react.mjs b/react.mjs
-index ce08abe7ee62e8940f9c6ff169829244bd6bb736..e3aa503da2886d76a6fb4490048a35915b30abc7 100644
+index ce08abe7ee62e8940f9c6ff169829244bd6bb736..c18a66553625092aeac4c6a210cad6882f437c82 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -602,7 +602,11 @@ function warnDevOnce(id, text) {
@@ -822,7 +868,53 @@ index ce08abe7ee62e8940f9c6ff169829244bd6bb736..e3aa503da2886d76a6fb4490048a3591
          );
          for (const allocation of availableContainerAllocations) {
            const i = allocation.itemIndex;
-@@ -6269,7 +6352,11 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
+@@ -5707,8 +5790,10 @@ function sortDOMElements(container, indexByElement) {
+     targetPositions.set(item[0], index);
+   });
+   const currentPositions = elements.map((el) => targetPositions.get(el));
+-  const lis = findLIS(currentPositions);
+-  if (lis.length === elements.length) return;
++  const longest = findLIS(currentPositions);
++  if (longest.length === elements.length) return;
++  const movesKeepState = "moveBefore" in container && typeof container.moveBefore === "function" && container.isConnected;
++  const lis = movesKeepState && elements.length <= 200 ? findHeaviestIncreasing(currentPositions, moveCosts(container, elements)) : longest;
+   const stableElements = new Set(lis.map((index) => elements[index]));
+   const focusRoot = container.getRootNode();
+   const focused = focusRoot.activeElement;
+@@ -5748,6 +5833,32 @@ function sortDOMElements(container, indexByElement) {
+     focused.focus({ preventScroll: true });
+   }
+ }
++function moveCosts(container, elements) {
++  const selection = container.ownerDocument.getSelection();
++  return elements.map((element) => {
++    const held = selection && (element.contains(selection.anchorNode) || element.contains(selection.focusNode));
++    return held ? Number.MAX_SAFE_INTEGER / 4 : element.getElementsByTagName("*").length + 1;
++  });
++}
++function findHeaviestIncreasing(arr, weights) {
++  const best = [];
++  const predecessors = [];
++  let end = -1;
++  for (let i = 0; i < arr.length; i++) {
++    best[i] = weights[i];
++    predecessors[i] = -1;
++    for (let j = 0; j < i; j++) {
++      if (arr[j] < arr[i] && best[j] + weights[i] > best[i]) {
++        best[i] = best[j] + weights[i];
++        predecessors[i] = j;
++      }
++    }
++    if (end < 0 || best[i] > best[end]) end = i;
++  }
++  const result = [];
++  for (let i = end; i >= 0; i = predecessors[i]) result.push(i);
++  return result.reverse();
++}
+ function findLIS(arr) {
+   const n = arr.length;
+   const tails = [];
+@@ -6269,7 +6380,11 @@ function processContainerLayout({ containerId, ctx, rectangle, ref, state }) {
        size: layout
      });
    };
@@ -835,7 +927,7 @@ index ce08abe7ee62e8940f9c6ff169829244bd6bb736..e3aa503da2886d76a6fb4490048a3591
    if (shouldDeferWebShrinkLayoutUpdate) {
      scheduleWebShrinkMeasurement(state, () => {
        var _a4;
-@@ -8077,10 +8164,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -8077,10 +8192,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
        doMaintainScrollAtEnd(ctx, { immediate: true });
      }
      checkThresholds(ctx);
@@ -850,7 +942,7 @@ index ce08abe7ee62e8940f9c6ff169829244bd6bb736..e3aa503da2886d76a6fb4490048a3591
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
          "height0",
-@@ -8992,6 +9079,7 @@ function normalizeMaintainVisibleContentPosition(value) {
+@@ -8992,6 +9107,7 @@ function normalizeMaintainVisibleContentPosition(value) {
    if (value && typeof value === "object") {
      return {
        data: (_a3 = value.data) != null ? _a3 : false,
@@ -858,7 +950,7 @@ index ce08abe7ee62e8940f9c6ff169829244bd6bb736..e3aa503da2886d76a6fb4490048a3591
        shouldRestorePosition: value.shouldRestorePosition,
        size: (_b = value.size) != null ? _b : true
      };
-@@ -9110,6 +9198,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9110,6 +9226,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      estimatedListSize,
      extraData,
      getFixedItemSize,
@@ -866,7 +958,7 @@ index ce08abe7ee62e8940f9c6ff169829244bd6bb736..e3aa503da2886d76a6fb4490048a3591
      getItemType,
      horizontal,
      rtl,
-@@ -9406,6 +9495,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+@@ -9406,6 +9523,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
      drawDistance,
      estimatedItemSize,
      getFixedItemSize: useWrapIfItem(getFixedItemSize),
