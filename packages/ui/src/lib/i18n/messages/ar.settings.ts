@@ -650,7 +650,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': 'غير معروف',
   'settings.openchamber.about.actions.checkUpdates': 'التحقق من التحديثات',
   'settings.openchamber.about.actions.update': 'تحديث',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'تحديث OpenChamber إلى {version}',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'تحديث Vexon إلى {version}',
   'settings.openchamber.about.updateBanner.available': 'الإصدار {version} متاح',
   'settings.openchamber.about.updateBanner.appAvailable': 'إصدار التطبيق {version} متاح',
   'settings.openchamber.about.updateBanner.serverAvailable': 'إصدار الخادم {version} متاح',

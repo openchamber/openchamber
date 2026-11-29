@@ -615,7 +615,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': '未知',
   'settings.openchamber.about.actions.checkUpdates': '檢查更新',
   'settings.openchamber.about.actions.update': '更新',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': '將 OpenChamber 更新到 {version}',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': '將 Vexon 更新到 {version}',
   'settings.openchamber.about.updateBanner.available': '{version} 已可用',
   'settings.openchamber.about.updateBanner.appAvailable': '應用程式 {version} 已可用',
   'settings.openchamber.about.updateBanner.serverAvailable': '伺服器 {version} 已可用',

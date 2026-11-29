@@ -618,7 +618,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': '알 수 없음',
   'settings.openchamber.about.actions.checkUpdates': '업데이트 확인',
   'settings.openchamber.about.actions.update': '업데이트',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'OpenChamber를 {version}으로 업데이트',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'Vexon를 {version}으로 업데이트',
   'settings.openchamber.about.updateBanner.available': '{version}을 사용할 수 있습니다',
   'settings.openchamber.about.updateBanner.appAvailable': '앱 {version}을 사용할 수 있습니다',
   'settings.openchamber.about.updateBanner.serverAvailable': '서버 {version}을 사용할 수 있습니다',

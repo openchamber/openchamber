@@ -623,7 +623,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': 'bilinmiyor',
   'settings.openchamber.about.actions.checkUpdates': 'Güncellemeleri kontrol et',
   'settings.openchamber.about.actions.update': 'Güncelle',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'OpenChamber\'ı {version} sürümüne güncelle',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'Vexon\'ı {version} sürümüne güncelle',
   'settings.openchamber.about.updateBanner.available': '{version} kullanılabilir',
   'settings.openchamber.about.updateBanner.appAvailable': 'Uygulama {version} kullanılabilir',
   'settings.openchamber.about.updateBanner.serverAvailable': 'Sunucu {version} kullanılabilir',

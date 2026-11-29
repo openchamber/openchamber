@@ -2349,7 +2349,7 @@ export const dict: Record<I18nKey, string> = {
   'directoryTree.section.pinned': '已釘選',
   'directoryTree.section.browse': '瀏覽',
   'aboutDialog.versionLabel': '版本 {version}',
-  'aboutDialog.openChamberVersionLabel': 'OpenChamber 版本 {version}',
+  'aboutDialog.openChamberVersionLabel': 'Vexon 版本 {version}',
   'aboutDialog.openCodeVersionLabel': 'OpenCode 版本 {version}',
   'aboutDialog.appVersionLabel': 'App 版本 {version}',
   'aboutDialog.actions.copyDiagnostics': '複製診斷資訊',

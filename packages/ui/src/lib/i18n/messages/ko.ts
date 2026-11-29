@@ -2372,7 +2372,7 @@ export const dict: Record<I18nKey, string> = {
   'directoryTree.section.pinned': '고정됨',
   'directoryTree.section.browse': '찾아보기',
   'aboutDialog.versionLabel': '버전 {version}',
-  'aboutDialog.openChamberVersionLabel': 'OpenChamber 버전 {version}',
+  'aboutDialog.openChamberVersionLabel': 'Vexon 버전 {version}',
   'aboutDialog.openCodeVersionLabel': 'OpenCode 버전 {version}',
   'aboutDialog.appVersionLabel': '앱 버전 {version}',
   'aboutDialog.actions.copyDiagnostics': '진단 정보 복사',

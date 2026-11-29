@@ -631,7 +631,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': 'unbekannt',
   'settings.openchamber.about.actions.checkUpdates': 'Updates prüfen',
   'settings.openchamber.about.actions.update': 'Aktualisieren',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'OpenChamber auf {version} aktualisieren',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'Vexon auf {version} aktualisieren',
   'settings.openchamber.about.updateBanner.available': '{version} ist verfügbar',
   'settings.openchamber.about.updateBanner.appAvailable': 'App {version} ist verfügbar',
   'settings.openchamber.about.updateBanner.serverAvailable': 'Server {version} ist verfügbar',

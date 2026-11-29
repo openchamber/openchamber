@@ -2104,7 +2104,7 @@ export const dict = {
   'directoryTree.section.pinned': 'Angeheftet',
   'directoryTree.section.browse': 'Durchsuchen',
   'aboutDialog.versionLabel': 'Version {version}',
-  'aboutDialog.openChamberVersionLabel': 'OpenChamber Version {version}',
+  'aboutDialog.openChamberVersionLabel': 'Vexon Version {version}',
   'aboutDialog.openCodeVersionLabel': 'OpenCode Version {version}',
   'aboutDialog.appVersionLabel': 'App-Version {version}',
   'aboutDialog.actions.copyDiagnostics': 'Diagnose kopieren',

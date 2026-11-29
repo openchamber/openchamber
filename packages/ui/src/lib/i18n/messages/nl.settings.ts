@@ -651,7 +651,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': 'onbekend',
   'settings.openchamber.about.actions.checkUpdates': 'Updates controleren',
   'settings.openchamber.about.actions.update': 'Bijwerken',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'OpenChamber bijwerken naar {version}',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'Vexon bijwerken naar {version}',
   'settings.openchamber.about.updateBanner.available': '{version} is beschikbaar',
   'settings.openchamber.about.updateBanner.appAvailable': 'App {version} is beschikbaar',
   'settings.openchamber.about.updateBanner.serverAvailable': 'Server {version} is beschikbaar',

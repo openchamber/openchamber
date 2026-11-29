@@ -2372,7 +2372,7 @@ export const dict = {
   'directoryTree.section.pinned': 'Vastgezet',
   'directoryTree.section.browse': 'Verkennen',
   'aboutDialog.versionLabel': 'Versie {version}',
-  'aboutDialog.openChamberVersionLabel': 'OpenChamber-versie {version}',
+  'aboutDialog.openChamberVersionLabel': 'Vexon-versie {version}',
   'aboutDialog.openCodeVersionLabel': 'OpenCode-versie {version}',
   'aboutDialog.appVersionLabel': 'Appversie {version}',
   'aboutDialog.actions.copyDiagnostics': 'Diagnostiek kopiëren',

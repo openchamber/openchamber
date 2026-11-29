@@ -651,7 +651,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': '不明',
   'settings.openchamber.about.actions.checkUpdates': 'アップデートを確認',
   'settings.openchamber.about.actions.update': 'アップデート',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'OpenChamber を {version} にアップデート',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'Vexon を {version} にアップデート',
   'settings.openchamber.about.updateBanner.available': '{version} が利用可能です',
   'settings.openchamber.about.updateBanner.appAvailable': 'アプリ {version} が利用可能です',
   'settings.openchamber.about.updateBanner.serverAvailable': 'サーバー {version} が利用可能です',

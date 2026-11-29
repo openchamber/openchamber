@@ -650,7 +650,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.unknown': 'לא ידוע',
   'settings.openchamber.about.actions.checkUpdates': 'בדוק עדכונים',
   'settings.openchamber.about.actions.update': 'עדכן',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'עדכן את OpenChamber לגרסה {version}',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'עדכן את Vexon לגרסה {version}',
   'settings.openchamber.about.updateBanner.available': 'גרסה {version} זמינה',
   'settings.openchamber.about.updateBanner.appAvailable': 'גרסת האפליקציה {version} זמינה',
   'settings.openchamber.about.updateBanner.serverAvailable': 'גרסת השרת {version} זמינה',

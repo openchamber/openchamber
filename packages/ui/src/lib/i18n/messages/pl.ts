@@ -1482,7 +1482,7 @@ export const dict: Record<I18nKey, string> = {
   'aboutDialog.toast.diagnosticsCopied': 'Diagnostyka skopiowana',
   'aboutDialog.toast.diagnosticsNotReady': 'Diagnostyka nie jest jeszcze gotowa. Poczekaj chwilę i spróbuj ponownie.',
   'aboutDialog.versionLabel': 'Wersja {version}',
-  'aboutDialog.openChamberVersionLabel': 'Wersja OpenChamber {version}',
+  'aboutDialog.openChamberVersionLabel': 'Wersja Vexon {version}',
   'aboutDialog.openCodeVersionLabel': 'Wersja OpenCode {version}',
   'aboutDialog.appVersionLabel': 'Wersja aplikacji {version}',
   'branchPickerDialog.actions.cancelDeleteAria': 'Anuluj usuwanie gałęzi',

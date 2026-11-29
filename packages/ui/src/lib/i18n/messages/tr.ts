@@ -2234,7 +2234,7 @@ export const dict = {
   'directoryTree.section.pinned': 'Sabitlenenler',
   'directoryTree.section.browse': 'Göz at',
   'aboutDialog.versionLabel': 'Sürüm {version}',
-  'aboutDialog.openChamberVersionLabel': 'OpenChamber sürümü {version}',
+  'aboutDialog.openChamberVersionLabel': 'Vexon sürümü {version}',
   'aboutDialog.openCodeVersionLabel': 'OpenCode sürümü {version}',
   'aboutDialog.appVersionLabel': 'Uygulama sürümü {version}',
   'aboutDialog.actions.copyDiagnostics': 'Tanılamaları kopyala',

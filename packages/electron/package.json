@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/electron",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "private": true,
   "description": "Electron desktop runtime for Vexon",
   "author": "Vexon",
@@ -64,6 +64,9 @@
   "build": {
     "appId": "shop.vexon.desktop",
     "productName": "Vexon",
+    "extraMetadata": {
+      "name": "vexon-desktop"
+    },
     "asarUnpack": [
       "node_modules/7zip-bin/win/**/*",
       "node_modules/@openchamber/web/build/server/built-in-extensions/**/*",
@@ -198,6 +201,7 @@
       "afterRemove": "resources/linux/after-remove.tpl"
     },
     "nsis": {
+      "guid": "d4e8a912-7c3b-4f5e-9a1d-2b6c8e0f1a34",
       "oneClick": true,
       "perMachine": false,
       "include": "resources/installer.nsh",

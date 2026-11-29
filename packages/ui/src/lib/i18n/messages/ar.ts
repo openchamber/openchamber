@@ -2262,7 +2262,7 @@ export const dict: Record<I18nKey, string> = {
   'directoryTree.section.pinned': 'المثبّتة',
   'directoryTree.section.browse': 'استعراض',
   'aboutDialog.versionLabel': 'الإصدار {version}',
-  'aboutDialog.openChamberVersionLabel': 'إصدار OpenChamber {version}',
+  'aboutDialog.openChamberVersionLabel': 'إصدار Vexon {version}',
   'aboutDialog.openCodeVersionLabel': 'إصدار OpenCode {version}',
   'aboutDialog.appVersionLabel': 'إصدار التطبيق {version}',
   'aboutDialog.actions.copyDiagnostics': 'نسخ بيانات التشخيص',

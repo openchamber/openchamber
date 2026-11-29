@@ -521,7 +521,7 @@ export const settingsDict = {
   'settings.openchamber.about.state.upToDate': 'À jour',
   'settings.openchamber.about.actions.checkUpdates': 'Vérifier les mises à jour',
   'settings.openchamber.about.actions.update': 'Mise à jour',
-  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'Mettre à jour OpenChamber vers {version}',
+  'settings.openchamber.about.actions.updateOpenChamberToVersion': 'Mettre à jour Vexon vers {version}',
   'settings.openchamber.about.updateBanner.available': '{version} est disponible',
   'settings.openchamber.about.updateBanner.appAvailable': 'L’app {version} est disponible',
   'settings.openchamber.about.updateBanner.serverAvailable': 'Le serveur {version} est disponible',

@@ -262,7 +262,7 @@ const readAppMetadata = () => {
     try {
       const raw = fs.readFileSync(candidate, 'utf8');
       const parsed = JSON.parse(raw);
-      if (parsed?.name === '@openchamber/electron' && typeof parsed.version === 'string') {
+      if ((parsed?.name === '@openchamber/electron' || parsed?.name === 'vexon-desktop') && typeof parsed.version === 'string') {
         return { name: parsed.name, version: parsed.version };
       }
     } catch {
@@ -4527,6 +4527,9 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         downloaded: pendingUpdate?.downloaded === true,
         currentVersion,
         version: available ? nextVersion : null,
+        releaseUrl: available && nextVersion
+          ? `https://github.com/tranvanha-tyranno/Vexon-desktop/releases/tag/v${String(nextVersion).replace(/^v/, '')}`
+          : 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases',
         body: body || null,
         date:
           (typeof updateInfo?.releaseDate === 'string' && updateInfo.releaseDate) ||

@@ -2118,7 +2118,7 @@ export const dict = {
   'directoryTree.section.pinned': 'Épinglé',
   'directoryTree.section.browse': 'Parcourir',
   'aboutDialog.versionLabel': 'Version {version}',
-  'aboutDialog.openChamberVersionLabel': 'Version OpenChamber {version}',
+  'aboutDialog.openChamberVersionLabel': 'Version Vexon {version}',
   'aboutDialog.openCodeVersionLabel': 'Version OpenCode {version}',
   'aboutDialog.appVersionLabel': 'Version de l\'app {version}',
   'aboutDialog.actions.copyDiagnostics': 'Copier les diagnostics',

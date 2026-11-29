@@ -2261,7 +2261,7 @@ export const dict = {
   'directoryTree.section.pinned': 'מוצמדות',
   'directoryTree.section.browse': 'עיון',
   'aboutDialog.versionLabel': 'גרסה {version}',
-  'aboutDialog.openChamberVersionLabel': 'גרסת OpenChamber {version}',
+  'aboutDialog.openChamberVersionLabel': 'גרסת Vexon {version}',
   'aboutDialog.openCodeVersionLabel': 'גרסת OpenCode {version}',
   'aboutDialog.appVersionLabel': 'גרסת האפליקציה {version}',
   'aboutDialog.actions.copyDiagnostics': 'העתק נתוני אבחון',

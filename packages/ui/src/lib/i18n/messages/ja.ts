@@ -2368,7 +2368,7 @@ export const dict: Record<I18nKey, string> = {
   'directoryTree.section.pinned': 'ピン留め',
   'directoryTree.section.browse': '参照',
   'aboutDialog.versionLabel': 'バージョン {version}',
-  'aboutDialog.openChamberVersionLabel': 'OpenChamber バージョン {version}',
+  'aboutDialog.openChamberVersionLabel': 'Vexon バージョン {version}',
   'aboutDialog.openCodeVersionLabel': 'OpenCode バージョン {version}',
   'aboutDialog.appVersionLabel': 'アプリのバージョン {version}',
   'aboutDialog.actions.copyDiagnostics': '診断情報をコピー',

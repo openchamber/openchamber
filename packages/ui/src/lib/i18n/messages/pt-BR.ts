@@ -2340,7 +2340,7 @@ export const dict: Record<I18nKey, string> = {
   "directoryTree.section.pinned": "Fixados",
   "directoryTree.section.browse": "Explorar",
   "aboutDialog.versionLabel": "Versão {version}",
-  "aboutDialog.openChamberVersionLabel": "Versão do OpenChamber {version}",
+  "aboutDialog.openChamberVersionLabel": "Versão do Vexon {version}",
   "aboutDialog.openCodeVersionLabel": "Versão do OpenCode {version}",
   "aboutDialog.appVersionLabel": "Versão do app {version}",
   "aboutDialog.actions.copyDiagnostics": "Copiar diagnósticos",

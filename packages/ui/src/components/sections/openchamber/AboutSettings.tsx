@@ -35,8 +35,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 
 const GITHUB_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop';
-const DISCORD_URL = 'https://discord.gg/ZYRSdnwwKA';
-const X_URL = 'https://x.com/openchamber_dev';
+const WEBSITE_URL = 'https://vexonshop.shop';
 
 const MIN_CHECKING_DURATION = 800;
 
@@ -645,25 +644,15 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
             </a>
 
             <a
-              href={DISCORD_URL}
+              href={WEBSITE_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground"
             >
-              <Icon name="discord-fill" className="size-5" />
-              <span>Discord</span>
+              <Icon name="external-link" className="size-5" />
+              <span>vexonshop.shop</span>
             </a>
           </div>
-
-          <a
-            href={X_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <Icon name="twitter-xfill" className="size-5" />
-            <span>@openchamber_dev</span>
-          </a>
         </div>
 
         <p className="text-center typography-ui text-muted-foreground">
@@ -730,8 +719,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               {[
                 { href: GITHUB_URL, icon: 'github-fill' as const, label: 'GitHub' },
-                { href: DISCORD_URL, icon: 'discord-fill' as const, label: 'Discord' },
-                { href: X_URL, icon: 'twitter-xfill' as const, label: '@openchamber_dev' },
+                { href: WEBSITE_URL, icon: 'external-link' as const, label: 'vexonshop.shop' },
               ].map((link) => (
                 <a
                   key={link.href}

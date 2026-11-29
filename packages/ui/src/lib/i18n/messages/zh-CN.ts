@@ -2338,7 +2338,7 @@ export const dict: Record<I18nKey, string> = {
   'directoryTree.section.pinned': '已固定',
   'directoryTree.section.browse': '浏览',
   'aboutDialog.versionLabel': '版本 {version}',
-  'aboutDialog.openChamberVersionLabel': 'OpenChamber 版本 {version}',
+  'aboutDialog.openChamberVersionLabel': 'Vexon 版本 {version}',
   'aboutDialog.openCodeVersionLabel': 'OpenCode 版本 {version}',
   'aboutDialog.appVersionLabel': '应用版本 {version}',
   'aboutDialog.actions.copyDiagnostics': '复制诊断信息',

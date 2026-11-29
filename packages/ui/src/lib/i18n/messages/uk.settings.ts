@@ -618,7 +618,7 @@ export const settingsDict = {
   "settings.openchamber.about.state.unknown": "невідомо",
   "settings.openchamber.about.actions.checkUpdates": "Перевірити оновлення",
   "settings.openchamber.about.actions.update": "Оновити",
-  "settings.openchamber.about.actions.updateOpenChamberToVersion": "Оновити OpenChamber до {version}",
+  "settings.openchamber.about.actions.updateOpenChamberToVersion": "Оновити Vexon до {version}",
   "settings.openchamber.about.updateBanner.available": "Доступна версія {version}",
   "settings.openchamber.about.updateBanner.appAvailable": "Доступна версія застосунку {version}",
   "settings.openchamber.about.updateBanner.serverAvailable": "Доступна версія сервера {version}",
