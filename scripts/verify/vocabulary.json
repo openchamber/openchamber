@@ -444,5 +444,10 @@
   "usage.refresh": {"selector": "[role=\"dialog\"] button[aria-label=\"Refresh usage\"]", "means": "The refresh button at the top of the quota provider list."},
   "usage.unconfiguredProvider": {"selector": "[role=\"dialog\"] button:has(> span.typography-ui-label):has(> span.typography-micro)", "means": "A Usage provider row carrying the Not set mark; pair with its name."},
   "usage.password": {"selector": "[data-settings-item=\"usage.{provider}-credentials\"] input[type=\"password\"]", "means": "A masked quota credential field for the named provider."},
-  "usage.saveError": {"selector": "[data-settings-view] [aria-live=\"assertive\"]", "means": "The Save failed status in the Usage page header."}
+  "usage.saveError": {"selector": "[data-settings-view] [aria-live=\"assertive\"]", "means": "The Save failed status in the Usage page header."},
+  "chat.markdownLink": {"selector": "[data-markdown-content] a[href]", "means": "A link in an answer; pair it with its text."},
+  "chat.markdownImage": {"selector": "[data-markdown-content] button[data-oc-media-gallery][aria-label=\"{name}\"]", "means": "A loaded image in an answer that opens the gallery."},
+  "chat.galleryImage": {"selector": "img[alt=\"{name}\"]:not([data-markdown-content] img)", "means": "The displayed image in the gallery outside the answer."},
+  "chat.galleryClose": {"selector": "button[aria-label=\"Close image preview\"]", "means": "The Close button in the image gallery."},
+  "chat.mermaidDiagram": {"selector": "[data-markdown-content] [data-streamdown=\"mermaid-block\"] svg", "means": "The rendered diagram in an answer's Mermaid block."}
 }
