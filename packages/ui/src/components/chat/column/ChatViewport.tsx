@@ -6,6 +6,8 @@ import { ChatTranscriptContext } from './ChatTranscriptContext';
 import { Button } from '@/components/ui/button';
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import MessageList, { type MessageListHandle } from '../MessageList';
+import { EngineTranscript } from '../engine/EngineTranscript';
+import { transcriptEngineEnabled } from '../engine/engineFlag';
 import type { TimelineRevealGate } from '../timelineRevealGate';
 import {
     FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX,
@@ -222,6 +224,17 @@ export const ChatViewport = React.memo(({
                     >
                         <ChatTranscriptContext.Provider value={tableExpansion}>
                             <ChatColumnSessionContext.Provider value={session}>
+                                {transcriptEngineEnabled ? (
+                                    <EngineTranscript
+                                        key={currentSessionKey}
+                                        sessionId={currentSessionId}
+                                        directory={directory}
+                                        scrollRef={scrollRef}
+                                        scrollContainerProps={scrollContainerProps}
+                                        listHeader={listHeader}
+                                        listFooter={listFooter}
+                                    />
+                                ) : (
                                 <MessageList
                                     key={currentSessionKey}
                                     ref={messageListRef}
@@ -244,6 +257,7 @@ export const ChatViewport = React.memo(({
                                     listFooter={listFooter}
                                     scrollContainerProps={scrollContainerProps}
                                 />
+                                )}
                             </ChatColumnSessionContext.Provider>
                         </ChatTranscriptContext.Provider>
                     </KeepAlive>
