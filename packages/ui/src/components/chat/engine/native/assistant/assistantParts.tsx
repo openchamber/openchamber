@@ -9,7 +9,6 @@ import { LiveFinalActivityContext, ShownPartStreamPhaseContext } from '../../../
 import { ActivityRowSkipContext, isActivityRowPart, isToolRowShown } from '../../../lib/turns/activityRows';
 import type { MessageSlice } from '../../../lib/turns/timelineRows';
 import type { TurnGroupingContext } from '../../../lib/turns/types';
-import ReasoningPart from '../../../message/parts/ReasoningPart';
 import { ShownPartCard, ShownToolCard } from '../../../message/parts/ShownToolCard';
 import { isExpandableTool } from '../../../message/parts/toolRenderUtils';
 import { SessionNoticeBlock } from '../../../message/SessionNoticeBlock';
@@ -20,6 +19,7 @@ import { createExpandableToolRow, createStaticToolRow } from '../tools';
 import type { NativeContext } from '../types';
 import { createActivityCollapse, syncActivityCollapse } from '../rows/activityCollapse';
 import { createAssistantTextPart } from './assistantTextPart';
+import { createReasoningPart } from './reasoningPart';
 
 export type AssistantRowValues = {
     slice?: MessageSlice | null;
@@ -216,9 +216,11 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     const ended = part.time?.end !== undefined || (streamPhase !== 'streaming' && streamPhase !== 'cooldown');
                     if (!(ended && isInvisibleText(part.text))) {
                         if (context.settings?.collapsibleThinkingBlocks ?? true) {
-                            island(`reasoning:${part.id || index}`, target, part, streamPhase, () => (
-                                <ReasoningPart part={part} messageId={messageId} streamPhase={streamPhase} />
-                            ));
+                            const view = place(`reasoning:${part.id || index}`, target, () => createReasoningPart(messageId, part.id));
+                            if (view && !view.update(part, streamPhase, context)) {
+                                target.pop();
+                                view.node.remove();
+                            }
                         } else {
                             reasoningText(`reasoning-text:${part.id || index}`, target, part);
                         }

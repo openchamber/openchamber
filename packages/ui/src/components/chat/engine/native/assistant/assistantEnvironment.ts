@@ -3,6 +3,7 @@ import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useGuestLinkRules } from '@/lib/guests/links';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useContextStore } from '@/stores/contextStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
 import { useOpenTurnDiff } from '../../../message/useOpenTurnDiff';
 
@@ -14,8 +15,9 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const theme = useOptionalThemeSystem()?.currentTheme;
     const guestLinks = useGuestLinkRules();
     const openTurnDiff = useOpenTurnDiff();
-    return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff }),
-        [providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff]);
+    const expandReasoningWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
+    return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming }),
+        [providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming]);
 }
 
 export type NativeAssistantEnvironment = ReturnType<typeof useNativeAssistantEnvironment>;
