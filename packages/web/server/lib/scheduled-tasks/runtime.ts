@@ -1,5 +1,5 @@
 import { OpenCode } from '@opencode/client';
-import { DateTime } from 'luxon';
+import { DateTime } from '../shared/luxon.js';
 import { TASK_DUE_SLACK_MS, computeNextRunAt, sameSchedule, unstartedRunAt } from './next-run.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
