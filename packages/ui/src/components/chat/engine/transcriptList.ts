@@ -84,7 +84,7 @@ export class TranscriptList {
     private readonly slotByKey = new Map<string, Slot>();
     private readonly slotByCarrier = new WeakMap<Element, Slot>();
     private readonly groups = new Map<string, HTMLDivElement>();
-    private readonly heldKeys = new Set<string>();
+    private readonly holds = new Map<string, number>();
     private readonly totalSizeListeners = new Set<(value: number) => void>();
     private readonly resizeObserver: ResizeObserver;
     private readonly listObserver: ResizeObserver;
@@ -219,15 +219,29 @@ export class TranscriptList {
         return this.slotByKey.get(key)?.node ?? null;
     }
 
-    holdRows(keys: readonly string[]): void {
-        this.heldKeys.clear();
-        for (const key of keys) this.heldKeys.add(key);
-        for (const key of keys) {
+    hold(keys: readonly string[]): () => void {
+        const held = [...keys];
+        let built = false;
+        for (const key of held) {
+            this.holds.set(key, (this.holds.get(key) ?? 0) + 1);
             const slot = this.slotByKey.get(key);
-            if (slot && !slot.built) this.buildSlot(slot);
+            if (slot && !slot.built) {
+                this.buildSlot(slot);
+                built = true;
+            }
         }
-        this.options.renderer.commit();
-        this.retryRelease();
+        if (built) this.options.renderer.commit();
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            for (const key of held) {
+                const count = (this.holds.get(key) ?? 0) - 1;
+                if (count > 0) this.holds.set(key, count);
+                else this.holds.delete(key);
+            }
+            this.retryRelease();
+        };
     }
 
     rowKeyOfNode(node: Node | null): string | null {
@@ -448,7 +462,7 @@ export class TranscriptList {
     }
 
     private releaseSlot(slot: Slot): void {
-        if (!slot.built || this.heldKeys.has(slot.key)) return;
+        if (!slot.built || this.holds.has(slot.key)) return;
         if (slot.carrier.contains(document.activeElement)) return;
         const height = slot.carrier.offsetHeight;
         slot.built = false;

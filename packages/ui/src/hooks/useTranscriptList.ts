@@ -35,6 +35,7 @@ export type TranscriptListBinding = {
     setHeader: (node: HTMLDivElement | null) => void;
     setList: (node: HTMLDivElement | null) => void;
     setFooter: (node: HTMLDivElement | null) => void;
+    scroller: HTMLDivElement | null;
 };
 
 export const useTranscriptList = ({
@@ -115,8 +116,14 @@ export const useTranscriptList = ({
             reportData();
         }
         engine.connect();
+        const connected = engine;
+        hub.setRowHolder((anchor) => {
+            const key = connected.rowKeyOfNode(anchor);
+            return key === null ? () => {} : connected.hold([key]);
+        });
         registerList?.(listRef.current);
         return () => {
+            hub.setRowHolder(null);
             engine.disconnect();
             registerList?.(null);
         };
@@ -124,5 +131,5 @@ export const useTranscriptList = ({
 
     useTranscriptSelectionHold(engineRef, scroller);
 
-    return { setScroller, setHeader, setList, setFooter };
+    return { setScroller, setHeader, setList, setFooter, scroller };
 };
