@@ -6,6 +6,7 @@ import type { IconName } from '@/components/icon/icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow } from '@/components/ui/MobileSheetList';
+import { pressOnAnchor } from '../overlayDismiss';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 export type UserAction = {
@@ -61,6 +62,7 @@ export function UserActionOverlay({ anchor, sheet, title, timestamp, actions, cl
     return (
         <DropdownMenu open onOpenChange={(open, details) => {
             if (open) return;
+            if (pressOnAnchor(anchor, details)) return;
             const active = document.activeElement;
             const focusInMenu = active === document.body || Boolean(menuId && document.getElementById(menuId)?.contains(active));
             close(details.reason !== 'focus-out' && (details.reason !== 'outside-press' || focusInMenu));
