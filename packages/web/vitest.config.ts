@@ -27,6 +27,7 @@ export default defineConfig({
     setupFiles: ['./test/isolated-data-dir.ts', './test/loopback-supertest.js'],
     env: {
       OPENCHAMBER_ENTERPRISE_MODE: '',
+      DO_NOT_TRACK: '',
       OPENCHAMBER_RELAY_URL: '',
       OPENCHAMBER_JEV_URL: '',
       OPENCHAMBER_JEV_MODEL: '',

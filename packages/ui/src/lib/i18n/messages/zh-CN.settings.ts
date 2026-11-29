@@ -2583,6 +2583,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': '发送匿名使用报告',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': '发送匿名使用报告',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': '帮助我们了解哪些应用版本正在被积极使用，以便优先改进。仅收集应用版本、平台和运行时信息，不收集个人数据或代码。',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': '已关闭：OpenChamber 运行环境中设置了 DO_NOT_TRACK。',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': '已关闭：你所在组织的企业策略关闭了使用报告。',
   'settings.openchamber.visual.option.themeMode.system': '跟随系统',
   'settings.openchamber.visual.option.themeMode.system.description': '跟随系统设置',
   'settings.openchamber.visual.option.themeMode.light': '浅色',

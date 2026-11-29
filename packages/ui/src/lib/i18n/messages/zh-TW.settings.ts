@@ -2461,6 +2461,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': '送出匿名使用報告',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': '送出匿名使用報告',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': '協助我們了解哪些應用程式版本仍在被積極使用，以便優先改進。僅收集應用程式版本、平台與執行階段資訊，不收集個人資料或程式碼。',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': '已關閉：OpenChamber 執行環境中設定了 DO_NOT_TRACK。',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': '已關閉：你所屬組織的企業政策關閉了使用報告。',
   'settings.openchamber.visual.option.themeMode.system': '跟隨系統',
   'settings.openchamber.visual.option.themeMode.system.description': '跟隨系統設定',
   'settings.openchamber.visual.option.themeMode.light': '淺色',

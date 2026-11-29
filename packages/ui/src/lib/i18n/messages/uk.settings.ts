@@ -2583,6 +2583,8 @@ export const settingsDict = {
   "settings.openchamber.visual.field.sendAnonymousUsageReportsAria": "Надсилати анонімні звіти про використання",
   "settings.openchamber.visual.field.sendAnonymousUsageReports": "Надсилати анонімні звіти про використання",
   "settings.openchamber.visual.field.sendAnonymousUsageReportsHint": "Допомагає нам зрозуміти, які версії застосунків активно використовуються, щоб ми могли визначити пріоритети покращень. Збираються лише версія застосунку, платформа та середовище виконання – без особистих даних чи коду.",
+  "settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack": "Вимкнено: там, де працює OpenChamber, задано DO_NOT_TRACK.",
+  "settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise": "Вимкнено: корпоративна політика вашої організації вимикає звіти про використання.",
   "settings.openchamber.visual.option.themeMode.system": "Системна",
   "settings.openchamber.visual.option.themeMode.system.description": "Дотримуватися системних налаштувань",
   "settings.openchamber.visual.option.themeMode.light": "Світла",

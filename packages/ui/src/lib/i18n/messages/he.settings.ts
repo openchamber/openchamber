@@ -2597,6 +2597,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': 'שליחת דוחות שימוש אנונימיים',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': 'שליחת דוחות שימוש אנונימיים',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': 'עוזר לנו להבין באילו גרסאות של האפליקציה משתמשים בפועל, כדי לתעדף שיפורים. נאספים רק גרסת האפליקציה, הפלטפורמה וסביבת ההרצה - בלי מידע אישי ובלי קוד.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': 'כבוי: DO_NOT_TRACK מוגדר בסביבה שבה OpenChamber רץ.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': 'כבוי: מדיניות הארגון שלך מכבה את דוחות השימוש.',
   'settings.openchamber.visual.option.themeMode.system': 'מערכת',
   'settings.openchamber.visual.option.themeMode.system.description': 'לפי הגדרת המערכת',
   'settings.openchamber.visual.option.themeMode.light': 'בהיר',

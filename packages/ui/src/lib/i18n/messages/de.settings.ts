@@ -2530,6 +2530,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': 'Anonyme Nutzungsberichte senden',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': 'Anonyme Nutzungsberichte senden',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': 'Hilft uns zu verstehen, welche App-Versionen aktiv genutzt werden, damit wir Verbesserungen priorisieren können. Es werden nur die App-Version, Plattform und Laufzeit gesammelt - keine persönlichen Daten oder Code.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': 'Aus: DO_NOT_TRACK ist dort gesetzt, wo OpenChamber läuft.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': 'Aus: Die Unternehmensrichtlinie Ihrer Organisation schaltet Nutzungsberichte ab.',
   'settings.openchamber.visual.option.themeMode.system': 'System',
   'settings.openchamber.visual.option.themeMode.light': 'Hell',
   'settings.openchamber.visual.option.themeMode.dark': 'Dunkel',

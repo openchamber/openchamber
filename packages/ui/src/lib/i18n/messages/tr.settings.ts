@@ -2470,6 +2470,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': 'Anonim kullanım raporları gönder',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': 'Anonim kullanım raporları gönder',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': 'Hangi uygulama sürümlerinin etkin kullanıldığını anlamamıza ve iyileştirmelere öncelik vermemize yardımcı olur. Yalnızca uygulama sürümü, platform ve runtime toplanır - kişisel veri veya kod toplanmaz.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': 'Kapalı: OpenChamber’ın çalıştığı ortamda DO_NOT_TRACK ayarlı.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': 'Kapalı: kuruluşunuzun kurumsal politikası kullanım raporlarını kapatıyor.',
   'settings.openchamber.visual.option.themeMode.system': 'Sistem',
   'settings.openchamber.visual.option.themeMode.system.description': 'Sistem ayarını takip et',
   'settings.openchamber.visual.option.themeMode.light': 'Açık',

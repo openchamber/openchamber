@@ -7,7 +7,7 @@ import { pathToFileURL } from 'url';
 import { getWebPackagePaths } from './web-package-paths.js';
 import { fetchUpdateNotes } from './changelog/update-notes.js';
 import { compareVersions } from './version-order.js';
-import { isEnterpriseMode } from './enterprise-mode.js';
+import { isUsageReportingAllowed } from './usage-reporting.js';
 import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
 
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
@@ -179,7 +179,7 @@ async function checkForUpdatesFromApi(currentVersion: VersionValue, options: Upd
     const shouldTrustClientPlatform = appType === 'desktop-electron' || appType === 'vscode' || appType === 'mobile-capacitor';
     const platform = shouldTrustClientPlatform ? normalizePlatform(options.platform) : hostPlatform;
     const arch = shouldTrustClientPlatform ? normalizeArch(options.arch) : hostArch;
-    const reportUsage = options.reportUsage !== false && !isEnterpriseMode();
+    const reportUsage = isUsageReportingAllowed(options.reportUsage);
     const payload = {
       appType,
       deviceClass: normalizeDeviceClass(options.deviceClass),

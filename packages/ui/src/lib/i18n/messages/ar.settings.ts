@@ -2597,6 +2597,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': 'إرسال تقارير استخدام مجهولة الهوية',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': 'إرسال تقارير استخدام مجهولة الهوية',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': 'يساعدنا على معرفة إصدارات التطبيق المستخدمة فعليًا لنحدد أولويات التحسين. لا نجمع سوى إصدار التطبيق والمنصة وبيئة التشغيل - لا بيانات شخصية ولا شيفرة.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': 'متوقف: تم تعيين DO_NOT_TRACK في البيئة التي يعمل فيها OpenChamber.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': 'متوقف: سياسة مؤسستك تُوقف تقارير الاستخدام.',
   'settings.openchamber.visual.option.themeMode.system': 'النظام',
   'settings.openchamber.visual.option.themeMode.system.description': 'اتباع إعداد النظام',
   'settings.openchamber.visual.option.themeMode.light': 'فاتح',

@@ -2583,6 +2583,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': '익명 사용량 보고서 보내기',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': '익명 사용량 보고서 보내기',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': '활성 사용 앱 버전을 파악해 개선 우선순위를 정하는 데 도움이 됩니다. 앱 버전, 플랫폼, 런타임만 수집되며 개인 데이터나 코드는 수집되지 않습니다.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': '꺼짐: OpenChamber가 실행되는 환경에 DO_NOT_TRACK이 설정되어 있습니다.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': '꺼짐: 조직의 엔터프라이즈 정책이 사용량 보고서를 끕니다.',
   'settings.openchamber.visual.option.themeMode.system': 'System',
   'settings.openchamber.visual.option.themeMode.system.description': '시스템 설정 따르기',
   'settings.openchamber.visual.option.themeMode.light': 'Light',

@@ -84,6 +84,12 @@ Nadpisuje endpoint sprawdzania aktualizacji. Większość użytkowników nie pow
 
 Wymusza package manager używany do aktualizacji, gdy automatyczne wykrywanie się pomyli.
 
+## Raporty z użytkowania
+
+### `DO_NOT_TRACK`
+
+Wyłącza anonimowy raport z użytkowania, gdy ma dowolną wartość inną niż `0` lub `false`, na przykład `DO_NOT_TRACK=1`. Sprawdzanie aktualizacji działa dalej, żeby poprawki bezpieczeństwa do Ciebie docierały, ale nie wysyła już anonimowego identyfikatora instalacji. **Przesyłaj anonimowe raporty z użytkowania** w ustawieniach jest wtedy wyłączone, z podanym powodem.
+
 ## Proxy
 
 ### `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`

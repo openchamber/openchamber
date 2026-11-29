@@ -20,6 +20,7 @@ import { resolveWorkspaceFolders } from './workspaceResolver';
 import { fileSidesFromFullPatch, isFileDeletionPatch, reconstructOriginalContentFromPatch } from './patchReconstruction';
 import type { BridgeContext, BridgeResponse } from './bridge';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, publicEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
+import { isDoNotTrackSet, isUsageReportingAllowed } from '../../web/server/lib/usage-reporting.js';
 import { discoverProviderModels } from './model-discovery';
 import { openCodeTrust } from './opencodeTrust';
 import {
@@ -272,7 +273,7 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'api:openchamber:enterprise-policy': {
-      return { id, type, success: true, data: publicEnterprisePolicy() };
+      return { id, type, success: true, data: { ...publicEnterprisePolicy(), doNotTrack: isDoNotTrackSet() } };
     }
 
     case 'api:openchamber:update-check': {
@@ -293,7 +294,7 @@ export async function handleSystemBridgeMessage(
         const archRaw = typeof body.arch === 'string' && body.arch.trim().length > 0
           ? body.arch.trim()
           : os.arch();
-        const reportUsage = body.reportUsage !== false && !isEnterpriseMode();
+        const reportUsage = isUsageReportingAllowed(typeof body.reportUsage === 'boolean' ? body.reportUsage : undefined);
 
         const requestBody = {
           appType: 'vscode',

@@ -2616,6 +2616,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': '匿名使用状況レポートを送信',
   'settings.openchamber.visual.field.sendAnonymousUsageReports': '匿名使用状況レポートを送信',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': 'どのアプリバージョンがアクティブに使用されているかを把握し、改善の優先順位を決めるのに役立ちます。収集されるのはアプリバージョン、プラットフォーム、ランタイムのみで、個人データやコードは収集されません。',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': 'オフ: OpenChamber の実行環境で DO_NOT_TRACK が設定されています。',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': 'オフ: 組織のエンタープライズポリシーにより使用状況レポートは無効です。',
   'settings.openchamber.visual.option.themeMode.system': 'システム',
   'settings.openchamber.visual.option.themeMode.system.description': 'システム設定に合わせる',
   'settings.openchamber.visual.option.themeMode.light': 'ライト',

@@ -1359,6 +1359,8 @@ export const settingsDict = {
   'settings.openchamber.visual.field.sendAnonymousUsageReports': 'Przesyłaj anonimowe raporty z użytkowania',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsAria': 'Przesyłaj anonimowe raporty z użytkowania',
   'settings.openchamber.visual.field.sendAnonymousUsageReportsHint': 'Pomaga nam zrozumieć, które wersje aplikacji są aktywnie używane, co pozwala nam priorytetyzować ulepszenia. Zbierane są tylko wersja aplikacji, platforma i środowisko uruchomieniowe – żadne dane osobowe ani kod.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack': 'Wyłączone: tam, gdzie działa OpenChamber, ustawiono DO_NOT_TRACK.',
+  'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise': 'Wyłączone: polityka firmowa Twojej organizacji wyłącza raporty z użytkowania.',
   'settings.openchamber.visual.field.showDotfiles': 'Pokaż pliki ukryte',
   'settings.openchamber.visual.field.showDotfilesAria': 'Pokaż pliki ukryte',
   'settings.openchamber.visual.field.sessionRecap': 'Generuj podsumowanie sesji',
