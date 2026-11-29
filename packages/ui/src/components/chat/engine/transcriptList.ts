@@ -2,12 +2,13 @@ import type { TimelineRow } from '../lib/turns/timelineRows';
 import { estimateTimelineRowSize, type RowSizeMetrics } from '../lib/turns/rowSizeEstimate';
 import { readColumnWidth, readToolLineHeight } from '../timeline/timelineMetrics';
 import { readRememberedRowHeight, rememberRowHeight } from './rowHeightMemory';
+import { RowWindow } from './transcriptWindow';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
 
 const DEFAULT_ROW_ESTIMATE_PX = 320;
-const BUILD_MARGIN = '300% 0px';
-const KEEP_MARGIN = '1000% 0px';
+const BUILD_VIEWPORTS = 3;
+const KEEP_VIEWPORTS = 6;
 const INITIAL_BUILD_VIEWPORTS = 3;
 const INSERT_BUILD_VIEWPORTS = 2;
 const AT_END_BAND_PX = 40;
@@ -43,6 +44,7 @@ type Slot = {
     estimate: number;
     sticky: boolean;
     outside: boolean;
+    index: number;
 };
 
 export type TranscriptListOptions = {
@@ -81,6 +83,7 @@ const setStyleHeight = (carrier: HTMLElement, height: number | null): void => {
 export class TranscriptList {
     private readonly options: TranscriptListOptions;
     private slots: Slot[] = [];
+    private rowList: readonly TimelineRow[] = [];
     private readonly slotByKey = new Map<string, Slot>();
     private readonly slotByCarrier = new WeakMap<Element, Slot>();
     private readonly groups = new Map<string, HTMLDivElement>();
@@ -88,8 +91,9 @@ export class TranscriptList {
     private readonly totalSizeListeners = new Set<(value: number) => void>();
     private readonly resizeObserver: ResizeObserver;
     private readonly listObserver: ResizeObserver;
-    private buildObserver: IntersectionObserver | null = null;
-    private keepObserver: IntersectionObserver | null = null;
+    private readonly window = new RowWindow<TimelineRow, Slot>();
+    private layoutPending = false;
+    private cancelWindowFrame: (() => void) | null = null;
     private readonly pendingBuild = new Set<Slot>();
     private readonly pendingRelease = new Set<Slot>();
     private cancelBuildFrame: (() => void) | null = null;
@@ -119,14 +123,13 @@ export class TranscriptList {
         if (this.connected || this.disposed) return;
         this.connected = true;
         const { scroller, list, header, footer } = this.options;
-        this.buildObserver = new IntersectionObserver((entries) => this.onBuildWindow(entries), { root: scroller, rootMargin: BUILD_MARGIN });
-        this.keepObserver = new IntersectionObserver((entries) => this.onKeepWindow(entries), { root: scroller, rootMargin: KEEP_MARGIN });
         this.listObserver.observe(list);
         this.listObserver.observe(header);
         this.listObserver.observe(footer);
         for (const slot of this.slots) this.observe(slot);
         scroller.addEventListener('scroll', this.onScroll, { passive: true });
         list.addEventListener('focusout', this.retryRelease);
+        this.requestWindow(true);
     }
 
     disconnect(): void {
@@ -134,10 +137,8 @@ export class TranscriptList {
         this.connected = false;
         this.options.scroller.removeEventListener('scroll', this.onScroll);
         this.options.list.removeEventListener('focusout', this.retryRelease);
-        this.buildObserver?.disconnect();
-        this.keepObserver?.disconnect();
-        this.buildObserver = null;
-        this.keepObserver = null;
+        this.cancelWindowFrame?.();
+        this.cancelWindowFrame = null;
         this.resizeObserver.disconnect();
         this.listObserver.disconnect();
         this.cancelBuildFrame?.();
@@ -156,13 +157,14 @@ export class TranscriptList {
         for (const slot of this.slots) if (slot.built) this.options.renderer.release(slot);
         this.options.renderer.commit();
         this.slots = [];
+        this.rowList = [];
         this.slotByKey.clear();
         this.groups.clear();
         this.options.list.textContent = '';
     }
 
     get rows(): readonly TimelineRow[] {
-        return this.slots.map((slot) => slot.row);
+        return this.rowList;
     }
 
     setRows(rows: readonly TimelineRow[], stickyIndices: readonly number[] | undefined): void {
@@ -189,12 +191,19 @@ export class TranscriptList {
                 slot.sticky = shouldStick;
                 slot.carrier.toggleAttribute('data-sticky-row', shouldStick);
             }
+            if (slot.index !== index) {
+                slot.index = index;
+                this.window.markStale();
+            }
             next.push(slot);
         });
+        this.window.setStickyHeads(next, turnIdOf);
         const removed = previous.filter((slot) => !seen.has(slot.key));
+        if (removed.length > 0 || fresh.size > 0) this.window.markStale();
         if (this.anchor && removed.includes(this.anchor.slot)) this.anchor = this.nearestKeptAnchor(previous, seen);
         for (const slot of removed) this.destroySlot(slot);
         this.slots = next;
+        this.rowList = rows;
         this.placeSlots();
         if (!this.initialized && next.length > 0) {
             this.initialized = true;
@@ -203,6 +212,8 @@ export class TranscriptList {
             this.buildBesideBuilt(fresh);
         }
         renderer.commit();
+        this.layoutPending = true;
+        this.requestWindow();
     }
 
     ensureBuilt(index: number): HTMLDivElement | null {
@@ -325,6 +336,7 @@ export class TranscriptList {
             }
         }
         this.reportAtEnd();
+        this.requestWindow();
     };
 
     private flushDeferredShift(): void {
@@ -399,7 +411,8 @@ export class TranscriptList {
         const node = document.createElement('div');
         node.setAttribute('data-list-row', row.key);
         carrier.appendChild(node);
-        const slot: Slot = { key: row.key, row, carrier, node, built: false, height: -1, rawEstimate: 0, estimate: 0, sticky: false, outside: false };
+        const slot: Slot = { key: row.key, row, carrier, node, built: false, height: -1, rawEstimate: 0, estimate: 0, sticky: false, outside: false, index: -1 };
+        carrier.setAttribute('data-row-far', '');
         this.slotByKey.set(row.key, slot);
         this.slotByCarrier.set(carrier, slot);
         this.refreshShellHeight(slot);
@@ -409,6 +422,7 @@ export class TranscriptList {
 
     private destroySlot(slot: Slot): void {
         this.unobserve(slot);
+        this.window.forget(slot);
         if (slot.built) this.options.renderer.release(slot);
         this.pendingBuild.delete(slot);
         this.pendingRelease.delete(slot);
@@ -418,14 +432,10 @@ export class TranscriptList {
 
     private observe(slot: Slot): void {
         this.resizeObserver.observe(slot.carrier);
-        this.buildObserver?.observe(slot.carrier);
-        this.keepObserver?.observe(slot.carrier);
     }
 
     private unobserve(slot: Slot): void {
         this.resizeObserver.unobserve(slot.carrier);
-        this.buildObserver?.unobserve(slot.carrier);
-        this.keepObserver?.unobserve(slot.carrier);
     }
 
     private metrics(): RowSizeMetrics {
@@ -455,6 +465,7 @@ export class TranscriptList {
     private buildSlot(slot: Slot): void {
         if (slot.built) return;
         slot.built = true;
+        this.window.built(slot);
         this.pendingRelease.delete(slot);
         setStyleHeight(slot.carrier, null);
         slot.carrier.setAttribute('data-row-built', '');
@@ -466,6 +477,7 @@ export class TranscriptList {
         if (slot.carrier.contains(document.activeElement)) return;
         const height = slot.carrier.offsetHeight;
         slot.built = false;
+        this.window.forget(slot);
         slot.carrier.removeAttribute('data-row-built');
         setStyleHeight(slot.carrier, height > 0 ? height : slot.estimate);
         this.options.renderer.release(slot);
@@ -483,14 +495,16 @@ export class TranscriptList {
 
     private buildBesideBuilt(fresh: ReadonlySet<Slot>): void {
         const budget = Math.max(1, this.options.scroller.clientHeight) * INSERT_BUILD_VIEWPORTS;
-        let start = 0;
-        while (start < this.slots.length) {
-            if (!fresh.has(this.slots[start])) {
-                start += 1;
-                continue;
-            }
+        const indices = [...fresh].map((slot) => slot.index).sort((a, b) => a - b);
+        let cursor = 0;
+        while (cursor < indices.length) {
+            const start = indices[cursor];
             let end = start;
-            while (end + 1 < this.slots.length && fresh.has(this.slots[end + 1])) end += 1;
+            while (cursor + 1 < indices.length && indices[cursor + 1] === end + 1) {
+                cursor += 1;
+                end += 1;
+            }
+            cursor += 1;
             const after = this.slots[end + 1];
             const before = this.slots[start - 1];
             if (before?.built) {
@@ -507,7 +521,6 @@ export class TranscriptList {
                     this.buildSlot(this.slots[index]);
                 }
             }
-            start = end + 1;
         }
     }
 
@@ -649,7 +662,10 @@ export class TranscriptList {
             }
             if (Math.abs(height - Math.max(0, before)) >= 0.5) changed = true;
         }
-        if (changed) this.keepAnchor();
+        if (changed) {
+            this.keepAnchor();
+            this.requestWindow();
+        }
     }
 
     private onFrameResized(entries: readonly ResizeObserverEntry[]): void {
@@ -673,7 +689,10 @@ export class TranscriptList {
                 }
             }
         }
-        if (totalChanged) this.keepAnchor();
+        if (totalChanged) {
+            this.keepAnchor();
+            this.requestWindow();
+        }
         if (metricsChanged) this.options.onMetricsChange(this.readMetrics());
         if (totalChanged || metricsChanged) {
             const total = scroller.scrollHeight;
@@ -683,24 +702,54 @@ export class TranscriptList {
         }
     }
 
-    private onBuildWindow(entries: readonly IntersectionObserverEntry[]): void {
-        for (const entry of entries) {
-            const slot = this.slotByCarrier.get(entry.target);
-            if (!slot) continue;
-            slot.carrier.toggleAttribute('data-row-far', !entry.isIntersecting);
-            if (entry.isIntersecting && !slot.built) this.pendingBuild.add(slot);
-        }
-        this.scheduleWindowWork();
+    private requestWindow(full = false): void {
+        if (full) this.window.markStale();
+        if (this.cancelWindowFrame !== null || !this.connected) return;
+        let waited = false;
+        this.cancelWindowFrame = onEachFrame(() => {
+            if (!this.connected) {
+                this.cancelWindowFrame = null;
+                return false;
+            }
+            if (this.layoutPending && !waited) {
+                this.layoutPending = false;
+                waited = true;
+                return true;
+            }
+            this.layoutPending = false;
+            this.cancelWindowFrame = null;
+            this.updateWindow();
+            return false;
+        });
     }
 
-    private onKeepWindow(entries: readonly IntersectionObserverEntry[]): void {
-        for (const entry of entries) {
-            const slot = this.slotByCarrier.get(entry.target);
-            if (!slot) continue;
-            slot.outside = !entry.isIntersecting;
-            if (!slot.outside) this.pendingRelease.delete(slot);
-            else if (slot.built) this.pendingRelease.add(slot);
+    private indexAtOffset(offset: number): number {
+        const slots = this.slots;
+        let low = 0;
+        let high = slots.length - 1;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            const slot = slots[middle];
+            if (this.carrierTop(slot) + slot.carrier.offsetHeight <= offset) low = middle + 1;
+            else high = middle;
         }
+        return low;
+    }
+
+    private updateWindow(): void {
+        if (this.slots.length === 0) return;
+        const { scroller } = this.options;
+        const viewport = Math.max(1, scroller.clientHeight);
+        const top = scroller.scrollTop + this.deferredShift;
+        const result = this.window.update(this.slots, {
+            nearStart: this.indexAtOffset(top - viewport * BUILD_VIEWPORTS),
+            nearEnd: this.indexAtOffset(top + viewport * (1 + BUILD_VIEWPORTS)),
+            keepStart: this.indexAtOffset(top - viewport * KEEP_VIEWPORTS),
+            keepEnd: this.indexAtOffset(top + viewport * (1 + KEEP_VIEWPORTS)),
+        });
+        for (const slot of result.build) this.pendingBuild.add(slot);
+        for (const slot of result.release) this.pendingRelease.add(slot);
+        for (const slot of result.keep) this.pendingRelease.delete(slot);
         this.scheduleWindowWork();
     }
 
