@@ -5,55 +5,65 @@ import { resolveGuestToolIcon } from '@/lib/guests/icon';
 import { opencodeNamespaceTool } from '@/lib/opencode/tools';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
+import type { IconName } from '@/components/icon/icons';
 
-export const getToolIcon = (toolName: string, presentation?: GuestToolRule | null) => {
-    const iconClass = 'h-3.5 w-3.5 flex-shrink-0';
+export const TOOL_ICON_CLASS = 'h-3.5 w-3.5 flex-shrink-0';
+
+export const resolveToolIcon = (toolName: string, presentation?: GuestToolRule | null): { icon: IconName; iconSrc?: string } => {
     const guestIcon = presentation
         ? resolveGuestToolIcon(presentation.guestId, presentation.icon, getRuntimeUrlResolver().authenticatedAsset)
         : null;
-    if (guestIcon) {
-        return <GuestIcon icon={guestIcon.icon} iconSrc={guestIcon.iconSrc} className={iconClass} />;
-    }
+    return guestIcon ?? { icon: getToolIconName(toolName) };
+};
+
+export const getToolIcon = (toolName: string, presentation?: GuestToolRule | null) => {
+    const { icon, iconSrc } = resolveToolIcon(toolName, presentation);
+    return iconSrc
+        ? <GuestIcon icon={icon} iconSrc={iconSrc} className={TOOL_ICON_CLASS} />
+        : <Icon name={icon} className={TOOL_ICON_CLASS} />;
+};
+
+const getToolIconName = (toolName: string): IconName => {
     const tool = toolName.toLowerCase();
     if (tool === 'opencode' || opencodeNamespaceTool(tool)) {
-        return <Icon name="opencode" className={iconClass} />;
+        return 'opencode';
     }
 
     if (tool === 'reasoning') {
-        return <Icon name="brain-ai-3" className={iconClass} />;
+        return 'brain-ai-3';
     }
     if (tool === 'image-preview') {
-        return <Icon name="file-image" className={iconClass} />;
+        return 'file-image';
     }
     if (tool === 'mermaid-preview') {
-        return <Icon name="file-list-2" className={iconClass} />;
+        return 'file-list-2';
     }
     if (tool === 'edit' || tool === 'patch' || tool === 'str_replace' || tool === 'str_replace_based_edit_tool') {
-        return <Icon name="pencil" className={iconClass} />;
+        return 'pencil';
     }
     if (tool === 'write' || tool === 'create' || tool === 'file_write') {
-        return <Icon name="file-edit" className={iconClass} />;
+        return 'file-edit';
     }
     if (tool === 'read' || tool === 'view' || tool === 'file_read' || tool === 'cat') {
-        return <Icon name="file-text" className={iconClass} />;
+        return 'file-text';
     }
     if (tool === 'execute') {
-        return <Icon name="braces" className={iconClass} />;
+        return 'braces';
     }
     if (tool === 'shell' || tool === 'bash' || tool === 'cmd' || tool === 'terminal' || tool === 'shell_command') {
-        return <Icon name="terminal-box" className={iconClass} />;
+        return 'terminal-box';
     }
     if (tool === 'ls' || tool === 'dir' || tool === 'list_files') {
-        return <Icon name="folder-6" className={iconClass} />;
+        return 'folder-6';
     }
     if (tool === 'search' || tool === 'grep' || tool === 'find' || tool === 'ripgrep') {
-        return <Icon name="menu-search" className={iconClass} />;
+        return 'menu-search';
     }
     if (tool === 'glob') {
-        return <Icon name="file-search" className={iconClass} />;
+        return 'file-search';
     }
     if (tool === 'fetch' || tool === 'curl' || tool === 'wget' || tool === 'webfetch') {
-        return <Icon name="global" className={iconClass} />;
+        return 'global';
     }
     if (
         tool === 'web-search' ||
@@ -65,70 +75,70 @@ export const getToolIcon = (toolName: string, presentation?: GuestToolRule | nul
         tool === 'duckduckgo' ||
         tool === 'perplexity'
     ) {
-        return <Icon name="global" className={iconClass} />;
+        return 'global';
     }
     if (tool === 'structuredoutput' || tool === 'structured_output' || tool === 'todowrite') {
-        return <Icon name="list-check-2" className={iconClass} />;
+        return 'list-check-2';
     }
     if (tool === 'skill') {
-        return <Icon name="book" className={iconClass} />;
+        return 'book';
     }
     if (tool === 'subagent') {
-        return <Icon name="ai-agent" className={iconClass} />;
+        return 'ai-agent';
     }
     if (tool === 'openchamber') {
-        return <Icon name="openchamber" className={iconClass} />;
+        return 'openchamber';
     }
     if (tool === 'linear' || tool.startsWith('linear_')) {
-        return <Icon name="linear" className={iconClass} />;
+        return 'linear';
     }
     if (tool === 'cloudflare' || tool.startsWith('cloudflare_') || tool === 'claudflare' || tool.startsWith('claudflare_')) {
-        return <Icon name="cloudflare" className={iconClass} />;
+        return 'cloudflare';
     }
     if (tool === 'openchamber_web') {
-        return <Icon name="global" className={iconClass} />;
+        return 'global';
     }
     if (tool === 'openchamber_schedule') {
-        return <Icon name="calendar-schedule" className={iconClass} />;
+        return 'calendar-schedule';
     }
     if (tool === 'openchamber_notify') {
-        return <Icon name="notification-3" className={iconClass} />;
+        return 'notification-3';
     }
     if (tool === 'openchamber_actions') {
-        return <Icon name="play" className={iconClass} />;
+        return 'play';
     }
     if (tool === 'openchamber_usage') {
-        return <Icon name="bar-chart-2" className={iconClass} />;
+        return 'bar-chart-2';
     }
     if (tool === 'openchamber_render') {
-        return <Icon name="bar-chart-box" className={iconClass} />;
+        return 'bar-chart-box';
     }
     if (tool === 'openchamber_image') {
-        return <Icon name="image" className={iconClass} />;
+        return 'image';
     }
     if (tool === 'openchamber_secret') {
-        return <Icon name="shield-keyhole" className={iconClass} />;
+        return 'shield-keyhole';
     }
     if (tool === 'openchamber_knowledge') {
-        return <Icon name="sticky-note" className={iconClass} />;
+        return 'sticky-note';
     }
     if (tool === 'openchamber_memory') {
-        return <Icon name="brain-4" className={iconClass} />;
+        return 'brain-4';
     }
     if (tool === 'openchamber_workflow') {
-        return <Icon name="flow-chart" className={iconClass} />;
+        return 'flow-chart';
     }
     if (tool === 'question') {
-        return <Icon name="survey" className={iconClass} />;
+        return 'survey';
     }
     if (tool === 'plan_enter') {
-        return <Icon name="file-list-2" className={iconClass} />;
+        return 'file-list-2';
     }
     if (tool === 'plan_exit') {
-        return <Icon name="task" className={iconClass} />;
+        return 'task';
     }
     if (tool.startsWith('git')) {
-        return <Icon name="git-branch" className={iconClass} />;
+        return 'git-branch';
     }
-    return <Icon name="tools" className={iconClass} />;
+    return 'tools';
 };

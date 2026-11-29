@@ -1,5 +1,3 @@
-import React from 'react';
-
 import type { ChatMessageEntry } from '../lib/turns/types';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import type { StreamPhase } from '../message/types';
@@ -19,5 +17,3 @@ export type TimelineRowContextValue = {
     activeStreamingMessageId: string | null;
     activeStreamingPhase: StreamPhase | null;
 };
-
-export const TimelineRowContext = React.createContext<TimelineRowContextValue | null>(null);

@@ -10,7 +10,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { useMarkdownCopyFeedback } from '@/hooks/useMarkdownCopyFeedback';
+import { useMarkdownTableMeasurement } from '@/hooks/useMarkdownTableMeasurement';
 import { useUIStore } from '@/stores/useUIStore';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { isRightToLeft, useI18n } from '@/lib/i18n';
@@ -216,61 +217,47 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
   const measured = measurement?.node === node ? measurement : null;
   const [expandedTable, setExpandedTable] = React.useState<{ node: typeof node; expanded: boolean } | null>(null);
   const expanded = expandedTable !== null && expandedTable.node === node && expandedTable.expanded;
-  React.useLayoutEffect(() => {
-    const table = ref.current;
-    const container = wrapper.current?.parentElement;
-    if (!table || !container || !settled) return;
-    const view = table.ownerDocument.defaultView;
-    if (!view) return;
-    const measure = () => {
-      const style = view.getComputedStyle(container);
-      const available = Math.max(0, container.clientWidth - (parseFloat(style.paddingInlineStart) || 0) - (parseFloat(style.paddingInlineEnd) || 0) - 2);
-      const tableStyle = view.getComputedStyle(table);
-      const font = tableStyle.font;
-      const typography = `${tableStyle.getPropertyValue('--font-mono')}|${tableStyle.getPropertyValue('--text-code')}`;
-      const chat = chatTableExpansion && inMainChat && wrapper.current
-        ? chatTableGeometry(wrapper.current, view)
-        : null;
-      if (measured && (measured.font !== font || (measured.recalled && measured.typography !== typography))) {
-        setMeasurement(null);
-        return;
-      }
-      if (measured) {
-        const sameChat = measured.chat === chat
-          || (measured.chat !== null && chat !== null
-            && measured.chat.available === chat.available
-            && Math.abs(measured.chat.offset - chat.offset) < 0.5
-            && measured.chat.viewport === chat.viewport);
-        if (measured.available !== available || !sameChat) setMeasurement(rememberMeasurement({ ...measured, available, chat }));
-        return;
-      }
-      if (available <= 0) return;
-      const natural: number[] = [];
-      const rows = Array.from(table.rows);
-      const bodyRows = rows.filter((row) => row.parentElement?.tagName === 'TBODY');
-      for (const row of bodyRows.length ? bodyRows : rows) {
-        Array.from(row.cells).forEach((cell, index) => {
-          natural[index] = Math.max(natural[index] ?? 0, Math.ceil(cell.getBoundingClientRect().width));
-        });
-      }
-      const headRow = rows.find((row) => row.parentElement?.tagName === 'THEAD');
-      const headings = headRow ? Array.from(headRow.cells) : [];
-      if (bodyRows.length && headings.length && table.parentElement) {
-        headingWidths(headings, table.parentElement).forEach((width, index) => {
-          natural[index] = Math.max(natural[index] ?? 0, width);
-        });
-      }
-      setMeasurement(rememberMeasurement({ node, natural, available, font, wrap, dir: props.dir, surface, typography, chat }));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(container);
-    const chatViewport = chatTableExpansion && inMainChat
-      ? wrapper.current?.closest<HTMLElement>('[data-scrollbar="chat"]')
+  const measure = React.useCallback((table: HTMLTableElement, container: HTMLElement, view: Window) => {
+    const style = view.getComputedStyle(container);
+    const available = Math.max(0, container.clientWidth - (parseFloat(style.paddingInlineStart) || 0) - (parseFloat(style.paddingInlineEnd) || 0) - 2);
+    const tableStyle = view.getComputedStyle(table);
+    const font = tableStyle.font;
+    const typography = `${tableStyle.getPropertyValue('--font-mono')}|${tableStyle.getPropertyValue('--text-code')}`;
+    const chat = chatTableExpansion && inMainChat && wrapper.current
+      ? chatTableGeometry(wrapper.current, view)
       : null;
-    if (chatViewport) observer.observe(chatViewport);
-    return () => observer.disconnect();
-  }, [node, measured, settled, chatTableExpansion, inMainChat, props.dir, wrap, surface]);
+    if (measured && (measured.font !== font || (measured.recalled && measured.typography !== typography))) {
+      setMeasurement(null);
+      return;
+    }
+    if (measured) {
+      const sameChat = measured.chat === chat
+        || (measured.chat !== null && chat !== null
+          && measured.chat.available === chat.available
+          && Math.abs(measured.chat.offset - chat.offset) < 0.5
+          && measured.chat.viewport === chat.viewport);
+      if (measured.available !== available || !sameChat) setMeasurement(rememberMeasurement({ ...measured, available, chat }));
+      return;
+    }
+    if (available <= 0) return;
+    const natural: number[] = [];
+    const rows = Array.from(table.rows);
+    const bodyRows = rows.filter((row) => row.parentElement?.tagName === 'TBODY');
+    for (const row of bodyRows.length ? bodyRows : rows) {
+      Array.from(row.cells).forEach((cell, index) => {
+        natural[index] = Math.max(natural[index] ?? 0, Math.ceil(cell.getBoundingClientRect().width));
+      });
+    }
+    const headRow = rows.find((row) => row.parentElement?.tagName === 'THEAD');
+    const headings = headRow ? Array.from(headRow.cells) : [];
+    if (bodyRows.length && headings.length && table.parentElement) {
+      headingWidths(headings, table.parentElement).forEach((width, index) => {
+        natural[index] = Math.max(natural[index] ?? 0, width);
+      });
+    }
+    setMeasurement(rememberMeasurement({ node, natural, available, font, wrap, dir: props.dir, surface, typography, chat }));
+  }, [node, measured, chatTableExpansion, inMainChat, props.dir, wrap, surface]);
+  useMarkdownTableMeasurement(ref, wrapper, settled, chatTableExpansion && inMainChat, measure);
   const tableId = tableWidthScope && !purpose ? `${tableWidthScope}#${tableHeadings(node)}` : null;
   const [userWidths, setUserWidths] = React.useState<ColumnWidths>(() => (tableId ? loadColumnWidths(tableId) : {}));
   const [dragged, setDragged] = React.useState<{ column: number; width: number } | null>(null);
@@ -337,22 +324,14 @@ export function MarkdownTable({ node, className, children, ...props }: React.Com
     }
     return result;
   }, [node, cappedColumns]);
-  const [copied, setCopied] = React.useState(false);
-  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { copied, copy: copyText } = useMarkdownCopyFeedback();
   const { t } = useI18n();
-  React.useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
 
   useChatTableOverflow(wrapper, scrollArea, ref, chatTableExpansion && inMainChat && settled);
 
   const copy = async (format: TableFormat) => {
     if (!ref.current) return;
-    const result = await copyTextToClipboard(serializeMarkdownTable(ref.current, format));
-    if (!result.ok) return;
-    setCopied(true);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 2000);
+    await copyText(serializeMarkdownTable(ref.current, format));
   };
 
   const download = (format: 'csv' | 'md') => {
