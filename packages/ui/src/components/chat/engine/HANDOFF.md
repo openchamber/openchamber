@@ -63,12 +63,13 @@ when the row holder changes), `DelegatedTooltip` on the scroll node for
 
 Still open on the coordinator's side:
 
-1. Check and pick the worker branches `engine/port-U<n>`.
-2. U12 (coordinator).
-3. Verify scenarios for *Features only parity covers*.
-4. Phase 4.
+1. Verify scenarios for *Features only parity covers* (units V1-V13 below, on the Windows laptop; the five kept by the coordinator).
+2. Phase 4.
 
 ## Porting units
+
+All units U1-U12 have landed on the branch; the briefs below stay as the
+record of what each one covered.
 
 Every unit: read `DOCUMENTATION.md` (*Islands*, *Boundary*, *Porting
 contract*) and the module `DOCUMENTATION.md` of the folder it changes; keep the
@@ -190,6 +191,60 @@ scenario lands.
 | Rows released far away and built again keep store-held state: an opened tool row, an expanded Activity, an open reasoning block (engine) | Opening a tool row, scrolling a long session far up and back shows it still open |
 | Selection kept across released rows while scrolling (engine, `useTranscriptSelectionHold`; today only `packages/ui/tests/chat-history-scroll.browser.mjs`) | Selecting from one answer, scrolling far away and back keeps the selection and copies it whole |
 | One text selection menu per list (U12, when it lands) | The existing `chat.selection.menu` and `chat.selection.kept-text`, plus a backward drag across two slices of one answer |
+
+## Verify scenario units
+
+Each unit adds the verify scenario(s) for one row of *Features only parity
+covers*, so the swap is proven in the running app. Run on the Windows laptop
+(it runs verify; plan for 3-4x the Mac's time).
+
+Rules for every unit:
+
+- Read `scripts/verify/DOCUMENTATION.md` (*The feature map*, *Steps*,
+  *Invariants*) first. A scenario is JSON in `scripts/verify/zones/chat.json`
+  under an existing or new feature (with `what`, `reach`, `proof`, `sources`
+  naming the engine files it proves); targets are names in
+  `scripts/verify/vocabulary.json`; the model's reply is a scripted turn in
+  `VERIFY_TURNS` in `scripts/perf/fixture-conversations.mjs` (a prompt the
+  scenario sends with `session.send`, and `steps` of text, reasoning and tool
+  calls, then an `answer`).
+- Files a unit may touch: those three, plus files the scenario writes into
+  the project through `file.write`. No product code and no other verify
+  code. If the scenario needs a step `scripts/verify/steps.mjs` does not have,
+  or it finds a product bug, stop and report it with the failing step and
+  screenshot; the coordinator fixes it.
+- Units share the three files: append new entries at the end of each list,
+  never reorder, so branches merge.
+- Assert what the user sees and gets (text, an opened panel, the clipboard,
+  a file), with selectors on stable `data-*` and ARIA, never on Tailwind
+  classes.
+- Proof: `bun run verify -- chat.<feature>.<scenario>` passes three runs in a
+  row on the branch, `bun run verify -- --changed` selects it, and the
+  scenario fails when the feature is broken: show it by running it once
+  against the commit before the feature landed or with the feature's
+  behavior removed locally (not committed), and report that output.
+
+| Unit | Row it proves (source) | Scenario | Fixture and steps |
+|---|---|---|---|
+| V1 | Assistant attachment grid (U10) | An answer with attachments shows file, PDF and issue tiles; a file tile opens its preview; an issue tile opens the link | A scripted turn whose tool result returns attachments (find how OpenCode turns a tool's attachments into assistant `file` parts; the `read` tool on an image or PDF written with `file.write` does) |
+| V2 | Previews through overlays, focus return, row held (U4) | Opening an answer's file tile shows the preview; Escape closes it and focus returns to the tile; wheel-scrolling the transcript while the preview is open keeps it open | Reuses V1's turn; run after V1 |
+| V3 | Session notice parts in an answer (U8) | Each notice line shows; Show details opens the Markdown body and hides it again; a PR line opens the PR in the chat's link handling | Notice parts are `openchamber` session-notice tool parts; find how the server writes them (plugin, restart, moved, command failed, PR) and seed them through a scripted turn or `session.seedMetadata` |
+| V4 | Long error with Show more / Show less, response details (U5) | A provider error longer than the preview expands and collapses; Show details shows the formatted JSON body | Needs a fixture model that fails with a long message and a JSON response body; see how `chat.failure.provider-down` and `chat.notices.retry` produce errors |
+| V5 | Reasoning disclosure and live trace (U9) | Clicking a folded thinking block shows its text and folds it again; a trace opened while it streams keeps its last line in view | Reuse `Think the migration through first.` or add a turn with long `reasoning` streamed slowly (`perf/stream-*` models) |
+| V6 | Tooltips on native buttons (U1, U3, U10) | Hovering an answer's Copy, a tool row's quick open, the changed-files +N and an attachment tile shows each label | `hover` on each target, `see` the tooltip content (`[data-slot="tooltip-content"]`) with its text |
+| V7 | Grouped Read buttons (U11) | A turn that read two files shows both on one row and each opens its file in Files | Scripted turn with two `read` calls on files written by `file.write` |
+| V8 | Markdown links and media (phase 2) | In an answer: a file reference link opens Files at the file, a session link opens that session, an image opens the gallery, a Mermaid fence renders a diagram | Scripted answer with each element; the session link targets a session created in the scenario |
+| V9 | Code block actions (U6) | Copy on a code block puts its code on the clipboard; Wrap toggles wrapping on every block; a runnable `bash` block in a settled reply shows Run and runs it | Scripted answer with two fences, one of them `bash` with a harmless command |
+| V10 | Prompt parts (phase 2) | A prompt with an attached file, an inline attachment chip, a skill and an agent mention, and right-to-left text shows each; the attachment chip opens its preview | `chooseFiles` before sending from the composer, mentions typed in the composer |
+| V11 | Hoisted page cards (phase 2) | A turn that rendered a page shows the card between its steps while the turn runs and after it settles | Reuse the `openchamber_render` turn of `verify_workflow`-style steps without `awaitAnswer` |
+| V12 | Timeline notices beyond shell and retry (U7) | A compaction notice with its body, a prompt sent from another session with Open session, a subagent run notice; details open and close | Compaction through the session's compact command; the other prompt through `session.send` from a second session |
+| V13 | Action menus by keyboard and press (U1 and U2 fixes) | Enter on an answer's More opens the menu with the first item focused; pressing More again closes it; the same for a prompt's More | No fixture beyond a completed turn |
+
+Kept by the coordinator (they need judgement on the scroll contract): the
+waiting notice in a turn head, focus kept in a sticky prompt while its answer
+streams, rows released far away keeping store-held state, a selection kept
+across released rows, and the selection menu across two slices of one long
+answer.
 
 ## Dead code to remove before landing
 
