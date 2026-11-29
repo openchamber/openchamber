@@ -53,7 +53,7 @@ interface ManagedConfigFile {
 
 export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
 
-const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser'];
+const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.codemode-agents'];
 
 const BUILTIN_IMAGE_PLUGIN = '-opencode.tool.image-generate';
 

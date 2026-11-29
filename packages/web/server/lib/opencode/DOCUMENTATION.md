@@ -1624,7 +1624,11 @@ under a running child.
   built-in browser tools need OpenCode's own desktop app to attach a browser;
   OpenChamber does not, so they would always fail with `browser.disconnected`
   and steer agents away from `openchamber_web`. A project config listing
-  `opencode.browser` re-enables it. While `openchamber_image` is on,
+  `opencode.browser` re-enables it. `-opencode.tool.codemode-agents` always
+  follows: OpenCode 2.4.3's `agent()` and `llm()` in Code Mode (behind its
+  `codemode_agents` flag) start agents from a script, a second way to fan work
+  out beside `openchamber_workflow` that OpenChamber does not show or approve.
+  An OpenCode without that plugin ignores the entry. While `openchamber_image` is on,
   `-opencode.tool.image-generate` follows it: OpenCode's own opt-in image tool
   would give the agent a second image tool on a model the user did not pick
   in Settings. While `openchamber_schedule` or the `openchamber` tool is on,
