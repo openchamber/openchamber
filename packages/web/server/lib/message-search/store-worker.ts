@@ -1,5 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { z } from 'zod';
+import { isRecord, isString } from '../shared/object-guards.js';
 import { loadSqliteOpener } from './sqlite.js';
 import { openMessageSearchStore } from './store.js';
 import type { MessageSearchStore } from './store.js';
@@ -12,21 +12,19 @@ export type WorkerValueReply = {
   [M in keyof MessageSearchStore]: { id: number; ok: true; method: M; value: ReturnType<MessageSearchStore[M]> };
 }[keyof MessageSearchStore];
 
-const workerDataSchema = z.object({ indexPath: z.string().min(1) });
-
 const port = parentPort;
 if (!port) {
   throw new Error('message-search store-worker must run inside a worker thread');
 }
 
-const parsedData = workerDataSchema.safeParse(workerData);
+const indexPath = isRecord(workerData) && isString(workerData.indexPath) && workerData.indexPath.length > 0 ? workerData.indexPath : null;
 const opener = loadSqliteOpener();
-if (!opener || !parsedData.success) {
-  port.postMessage({ type: 'init-error', message: !parsedData.success ? 'Missing indexPath' : 'SQLite is unavailable in worker thread' });
+if (!opener || !indexPath) {
+  port.postMessage({ type: 'init-error', message: !indexPath ? 'Missing indexPath' : 'SQLite is unavailable in worker thread' });
 } else {
   let store: MessageSearchStore | null = null;
   try {
-    store = openMessageSearchStore(opener(parsedData.data.indexPath));
+    store = openMessageSearchStore(opener(indexPath));
     port.postMessage({ type: 'ready' });
   } catch (error) {
     port.postMessage({

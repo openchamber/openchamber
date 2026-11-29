@@ -21,6 +21,10 @@ stall Electron's main-process event loop. `worker-store.ts` spawns
 uncompiled Node test runners where `.ts` files import `.js` specifiers, it falls
 back to the in-process store.
 
+### Why the worker checks its input without zod
+
+`store-worker.ts` is its own isolate for as long as search is on, and anything it imports is loaded a second time there. zod alone took that isolate's heap from about 4 MB to 7 MB, for one check that `indexPath` is a non-empty string; a plain type check does the same.
+
 ### Why user text drops a trailing terminal context
 
 Older builds appended the user's terminal selection to a prompt inside
