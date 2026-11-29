@@ -159,6 +159,10 @@ of boxed strings. Exact-remote results always carry `remoteName`, even when its
 value is explicitly undefined. The SSH parser checks capture occupancy before
 using the two required regular-expression groups.
 
+### Why the GitLab client library loads on first use
+
+`@gitbeaker/rest` builds a class for every GitLab API resource when it loads: about 3 MB of heap in the process that hosts the server, which in the desktop app is the Electron main process, for every user whether or not they ever connect GitLab. `client.ts` imports only its types and `require`s the package the first time `createGitLabClient` runs, which costs about 40 ms once. The package ships a CommonJS build next to its ES module one; the server loads only the CommonJS one, so it is never held twice.
+
 ## Review drafts
 
 A review is the viewer's draft notes (`MergeRequestDraftNotes`). `/pr/review` publishes them first, then gives the verdict, so what it answers is on the merge request when it lands. GitLab refuses an unchanged line named by one side, so `/pr/review/comment` reads the file's hunks for both numbers (`pairedDiffLine`), and a range goes as its two ends with GitLab's `line_code`. A thread whose position has another `head_sha` belongs to an older push: it stays on the board. Discarding removes notes one by one, because GitLab has no call for the whole draft.
