@@ -7,7 +7,6 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { buildGuestMessageItem, guestMessageActionsFor } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
 import { useI18n } from '@/lib/i18n';
-import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -19,7 +18,6 @@ import { AssistantMessageBody, type AssistantBodySlots } from '../../../message/
 import type { MessageBodyProps, MessageExtraAction } from '../../../message/body/messageBodyProps';
 import { MessageSliceContext } from '../../../message/messageSliceContext';
 import { TextSelectionMenu } from '../../../message/TextSelectionMenu';
-import type { ToolPopupContent } from '../../../message/types';
 import { useCopyMessageLink } from '../../../message/useCopyMessageLink';
 import { useMessageSelectionEntry } from '../../../messageSelection/useMessageSelectionEntry';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
@@ -120,19 +118,5 @@ export function AssistantControls({ sessionId, messageId, slice, slots, readMess
                 onSelectMessages={onSelectMessages}
             />
         </MessageSliceContext.Provider>
-    );
-}
-
-const ToolOutputDialog = lazyWithChunkRecovery(() => import('../../../message/ToolOutputDialog'));
-
-export function AssistantPopup({ content, isMobile, onOpenChange }: { content: ToolPopupContent; isMobile: boolean; onOpenChange: (open: boolean) => void }) {
-    return (
-        <React.Suspense fallback={null}>
-            <ToolOutputDialog
-                popup={content}
-                onOpenChange={onOpenChange}
-                isMobile={isMobile}
-            />
-        </React.Suspense>
     );
 }

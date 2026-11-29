@@ -28,6 +28,7 @@ import { DiffViewToggle } from './DiffViewToggle';
 import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { useDefaultDiffViewMode } from './useDefaultDiffViewMode';
 import { usePreviewDismissLayer } from '@/hooks/usePreviewDismissLayer';
+import { useToolDialogEntry, useToolPreviewOverlayState, type ToolPreviewLifecycle } from '@/hooks/useToolPreviewOverlayState';
 import { VirtualizedCodeBlock, type CodeLine } from './parts/VirtualizedCodeBlock';
 import { JsonTreeView } from '@/components/ui/JsonTreeView';
 import { StatusImage } from '@/components/ui/status-image';
@@ -44,7 +45,8 @@ import { MermaidLoadFailure, getMermaidDataUrlSourcePromise, isCurrentMermaidLoa
 import { PIERRE_DIFF_TINT_CSS, PIERRE_SEPARATOR_CSS } from '@/lib/shiki/pierreDiffTint';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
-interface ToolOutputDialogProps {
+interface ToolOutputDialogProps extends ToolPreviewLifecycle {
+    animateEntry?: boolean;
     popup: ToolPopupContent;
     onOpenChange: (open: boolean) => void;
     isMobile: boolean;
@@ -52,7 +54,6 @@ interface ToolOutputDialogProps {
 
 const mermaidLoadFailure = (key: I18nKey, params?: I18nParams): MermaidLoadFailure => new MermaidLoadFailure(key, params);
 
-const PREVIEW_ANIMATION_MS = 150;
 const MERMAID_DIALOG_HEADER_HEIGHT = 40;
 const MERMAID_ASPECT_RETRY_DELAY_MS = 120;
 const MERMAID_ASPECT_MAX_RETRIES = 3;
@@ -188,54 +189,6 @@ const getSvgAspectRatio = (svg: SVGElement): number | null => {
     return null;
 };
 
-const usePreviewOverlayState = (open: boolean) => {
-    const [isRendered, setIsRendered] = React.useState(open);
-    const [isVisible, setIsVisible] = React.useState(open);
-    const [isTransitioning, setIsTransitioning] = React.useState(false);
-
-    React.useEffect(() => {
-        if (open) {
-            setIsRendered(true);
-            setIsTransitioning(true);
-            if (typeof window === 'undefined') {
-                setIsVisible(true);
-                return;
-            }
-
-            const raf = window.requestAnimationFrame(() => {
-                setIsVisible(true);
-            });
-
-            const doneId = window.setTimeout(() => {
-                setIsTransitioning(false);
-            }, PREVIEW_ANIMATION_MS);
-
-            return () => {
-                window.cancelAnimationFrame(raf);
-                window.clearTimeout(doneId);
-            };
-        }
-
-        setIsVisible(false);
-        setIsTransitioning(true);
-        if (typeof window === 'undefined') {
-            setIsRendered(false);
-            return;
-        }
-
-        const timeoutId = window.setTimeout(() => {
-            setIsRendered(false);
-            setIsTransitioning(false);
-        }, PREVIEW_ANIMATION_MS);
-
-        return () => {
-            window.clearTimeout(timeoutId);
-        };
-    }, [open]);
-
-    return { isRendered, isVisible, isTransitioning };
-};
-
 const usePreviewViewport = (open: boolean) => {
     const [viewport, setViewport] = React.useState<ViewportSize>(getWindowViewport);
 
@@ -276,11 +229,11 @@ const savedImageName = (filename: string | undefined, blob: Blob): string => {
     return `${name}.${EXTENSION_BY_IMAGE_MIME.get(blob.type) ?? 'png'}`;
 };
 
-const ImagePreviewDialog: React.FC<{
+const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
     popup: ToolPopupContent;
     onOpenChange: (open: boolean) => void;
     isMobile: boolean;
-}> = ({ popup, onOpenChange, isMobile }) => {
+}> = ({ popup, onOpenChange, isMobile, onOpenChangeComplete, returnFocus }) => {
     const { t, direction } = useI18n();
     const gallery = React.useMemo(() => {
         const baseImage = popup.image;
@@ -304,7 +257,7 @@ const ImagePreviewDialog: React.FC<{
 
     const [currentIndex, setCurrentIndex] = React.useState(0);
     const [imageNaturalSize, setImageNaturalSize] = React.useState<{ url: string; width: number; height: number } | null>(null);
-    const { isRendered, isVisible, isTransitioning } = usePreviewOverlayState(popup.open);
+    const { isRendered, isVisible, isTransitioning, rootRef } = useToolPreviewOverlayState(popup.open, { onOpenChangeComplete, returnFocus });
     const viewport = usePreviewViewport(popup.open);
 
     React.useEffect(() => {
@@ -411,7 +364,7 @@ const ImagePreviewDialog: React.FC<{
     }
 
     const content = (
-        <div className={cn('fixed inset-0 z-50', popup.open ? 'pointer-events-auto' : 'pointer-events-none')}>
+        <div ref={rootRef} className={cn('fixed inset-0 z-50', popup.open ? 'pointer-events-auto' : 'pointer-events-none')}>
             <div
                 aria-hidden="true"
                 className={cn(
@@ -634,16 +587,16 @@ const DialogReadContent: React.FC<{
 });
 
 DialogReadContent.displayName = 'DialogReadContent';
-const MermaidPreviewDialog: React.FC<{
+const MermaidPreviewDialog: React.FC<ToolPreviewLifecycle & {
     popup: ToolPopupContent;
     onOpenChange: (open: boolean) => void;
     isMobile: boolean;
-}> = ({ popup, onOpenChange, isMobile }) => {
+}> = ({ popup, onOpenChange, isMobile, onOpenChangeComplete, returnFocus }) => {
     const { t } = useI18n();
     const [source, setSource] = React.useState<string>(popup.mermaid?.source || '');
     const [status, setStatus] = React.useState<'idle' | 'loading' | 'ready' | 'error'>(popup.mermaid?.source ? 'ready' : 'idle');
     const [errorMessage, setErrorMessage] = React.useState<string>('');
-    const { isRendered, isVisible, isTransitioning } = usePreviewOverlayState(popup.open);
+    const { isRendered, isVisible, isTransitioning, rootRef } = useToolPreviewOverlayState(popup.open, { onOpenChangeComplete, returnFocus });
     const [diagramAspectRatio, setDiagramAspectRatio] = React.useState<number | null>(null);
     const viewport = usePreviewViewport(popup.open);
     const requestIdRef = React.useRef(0);
@@ -871,7 +824,7 @@ const MermaidPreviewDialog: React.FC<{
     }
 
     const content = (
-        <div className={cn('fixed inset-0 z-[70]', popup.open ? 'pointer-events-auto' : 'pointer-events-none')}>
+        <div ref={rootRef} className={cn('fixed inset-0 z-[70]', popup.open ? 'pointer-events-auto' : 'pointer-events-none')}>
             <div
                 aria-hidden="true"
                 className={cn(
@@ -976,11 +929,11 @@ const dataUrlBytes = (url: string): Uint8Array<ArrayBuffer> | null => {
     }
 };
 
-const DocumentPreviewDialog: React.FC<{
+const DocumentPreviewDialog: React.FC<ToolPreviewLifecycle & {
     popup: ToolPopupContent;
     onOpenChange: (open: boolean) => void;
     isMobile: boolean;
-}> = ({ popup, onOpenChange, isMobile }) => {
+}> = ({ popup, onOpenChange, isMobile, onOpenChangeComplete, returnFocus }) => {
     const pdf = popup.document;
     const [file, setFile] = React.useState<{ src: string; size: number } | null>(null);
     React.useEffect(() => {
@@ -997,8 +950,8 @@ const DocumentPreviewDialog: React.FC<{
     if (!pdf) return null;
 
     return (
-        <Dialog open={popup.open} onOpenChange={onOpenChange}>
-            <DialogContent
+        <Dialog open={popup.open} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
+            <DialogContent finalFocus={returnFocus ? { current: returnFocus } : undefined}
                 className={cn(
                     'overflow-hidden flex flex-col min-h-0 pt-3 pb-4 px-4 gap-2',
                     isMobile ? 'w-[95vw] max-w-[95vw] [&>button]:top-1.5 [&>button]:inset-e-1' : 'max-w-5xl [&>button]:top-2.5 [&>button]:inset-e-4',
@@ -1017,7 +970,8 @@ const DocumentPreviewDialog: React.FC<{
     );
 };
 
-const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange, isMobile }) => {
+const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange, isMobile, onOpenChangeComplete, returnFocus, animateEntry = false }) => {
+    const dialogOpen = useToolDialogEntry(popup.open, animateEntry);
     const { t } = useI18n();
     const defaultDiffViewMode = useDefaultDiffViewMode();
     const [diffViewMode, setDiffViewMode] = React.useState<DiffViewMode>(defaultDiffViewMode);
@@ -1030,21 +984,25 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
         setDiffViewMode(defaultDiffViewMode);
     }, [defaultDiffViewMode, popup.open, popup.title]);
 
+    const previewProps = {
+        popup: popup.open === dialogOpen ? popup : { ...popup, open: dialogOpen },
+        onOpenChange, isMobile, onOpenChangeComplete, returnFocus,
+    };
     if (popup.image) {
-        return <ImagePreviewDialog popup={popup} onOpenChange={onOpenChange} isMobile={isMobile} />;
+        return <ImagePreviewDialog {...previewProps} />;
     }
 
     if (popup.mermaid) {
-        return <MermaidPreviewDialog popup={popup} onOpenChange={onOpenChange} isMobile={isMobile} />;
+        return <MermaidPreviewDialog {...previewProps} />;
     }
 
     if (popup.document) {
-        return <DocumentPreviewDialog popup={popup} onOpenChange={onOpenChange} isMobile={isMobile} />;
+        return <DocumentPreviewDialog {...previewProps} />;
     }
 
     return (
-        <Dialog open={popup.open} onOpenChange={onOpenChange}>
-            <DialogContent
+        <Dialog open={dialogOpen} onOpenChange={onOpenChange} onOpenChangeComplete={onOpenChangeComplete}>
+            <DialogContent finalFocus={returnFocus ? { current: returnFocus } : undefined}
                 className={cn(
                     'overflow-hidden flex flex-col min-h-0 pt-3 pb-4 px-4 gap-1',
                     '[&>button]:top-1.5',
