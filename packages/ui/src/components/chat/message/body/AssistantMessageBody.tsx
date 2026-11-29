@@ -54,7 +54,7 @@ export type AssistantBodySlots = {
     footer: AssistantFooterSlots | null;
 };
 
-export const AssistantErrorText = ({ text, onShowPopup }: {
+const AssistantErrorText = ({ text, onShowPopup }: {
     text: string;
     onShowPopup: MessageBodyProps['onShowPopup'];
 }) => (
@@ -71,7 +71,7 @@ export const AssistantErrorText = ({ text, onShowPopup }: {
     </LongErrorText>
 );
 
-export const AssistantErrorContent = ({ text, responseBody, onShowPopup }: {
+const AssistantErrorContent = ({ text, responseBody, onShowPopup }: {
     text: string;
     responseBody?: string;
     onShowPopup: MessageBodyProps['onShowPopup'];

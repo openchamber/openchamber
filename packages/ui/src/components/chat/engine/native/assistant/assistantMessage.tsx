@@ -1,6 +1,5 @@
 import type { ComponentProps } from 'react';
 import { shallow } from 'zustand/shallow';
-import { ErrorResponseDetails } from '../../../ErrorResponseDetails';
 import { MessageFilesDisplay } from '../../../FileAttachment';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { modelVariantNames } from '@/lib/modelVariants';
@@ -11,7 +10,7 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { useUIStore } from '@/stores/useUIStore';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
-import { AssistantErrorText, type AssistantBodySlots } from '../../../message/body/AssistantMessageBody';
+import type { AssistantBodySlots } from '../../../message/body/AssistantMessageBody';
 import { INLINE_MESSAGE_ACTIONS_CLASS_NAME } from '../../../message/body/messageBodyStyles';
 import { copyAssistantText } from '../../../message/copyAssistantText';
 import { isHiddenUserMessage } from '../../../message/hiddenUserMessage';
@@ -20,12 +19,13 @@ import { filterVisibleParts, isEmptyTextPart } from '../../../message/partUtils'
 import { areRelevantTurnGroupingContextsEqual } from '../../../message/renderCompare';
 import type { StreamPhase, ToolPopupContent } from '../../../message/types';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
-import { el, iconElement, islandHost, syncAttribute, syncClass } from '../dom';
+import { el, islandHost, syncAttribute, syncClass } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import { AssistantControls, AssistantPopup, AssistantSelectionMenu } from './assistantIslands';
 import { createAssistantParts, type AssistantRowValues } from './assistantParts';
 import { createNativeAssistantFooter } from './assistantFooter';
+import { createAssistantError } from './assistantError';
 
 export type AssistantMessageInput = AssistantRowValues & {
     message: ChatMessageEntry;
@@ -110,61 +110,13 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     let displayModel: string | undefined;
     let messageId: string | undefined;
     let errorText: string | undefined;
-    let errorBody: string | undefined;
-    let errorView: {
-        element: HTMLElement;
-        text: IslandHandle;
-        details?: IslandHandle;
-    } | undefined;
+    let errorView: ReturnType<typeof createAssistantError> | undefined;
     let filesView: { node: HTMLElement; handle: IslandHandle; files: Part[] } | undefined;
     const readText = () => errorText && errorText.trim().length > 0 ? errorText : flattenAssistantTextParts(visibleParts);
     const copyMessage = async () => (await copyAssistantText(readText())).ok;
     const copyTurn = async () => (await copyAssistantText(
         [...(current.turnGroupingContext?.earlierAssistantText ?? []), readText()].filter(Boolean).join('\n\n'),
     )).ok;
-
-    function updateError(text: string | undefined, response: string | undefined) {
-        if (!text) {
-            errorView?.text.dispose();
-            errorView?.details?.dispose();
-            errorView?.element.remove();
-            errorView = undefined;
-            return;
-        }
-        if (!errorView) {
-            const wrapper = el('div', 'group/assistant-text relative mt-3 max-w-full break-words rounded-2xl bg-[var(--status-info-background)] px-4 py-3 text-base leading-relaxed');
-            const label = el('div', 'flex items-center gap-3');
-            const textHost = el('div', 'min-w-0 flex-1 break-words');
-            label.append(iconElement('information', 'size-4 shrink-0 text-[var(--status-info)]'), textHost);
-            wrapper.append(label);
-            errorView = {
-                element: wrapper,
-                text: context.islands.mount(textHost, <AssistantErrorText text={text} onShowPopup={showPopup} />),
-            };
-            content.append(wrapper);
-        } else if (text !== errorText) {
-            errorView.text.update(<AssistantErrorText text={text} onShowPopup={showPopup} />);
-        }
-        if (response && (!errorView.details || response !== errorBody)) {
-            const view = <ErrorResponseDetails body={response} className="mt-1 ps-7" />;
-            if (errorView.details) errorView.details.update(view);
-            else {
-                const host = islandHost();
-                errorView.element.append(host);
-                const handle = context.islands.mount(host, view);
-                errorView.details = {
-                    update: handle.update,
-                    dispose: () => {
-                        handle.dispose();
-                        host.remove();
-                    },
-                };
-            }
-        } else if (!response && errorView.details) {
-            errorView.details.dispose();
-            errorView.details = undefined;
-        }
-    }
 
     function updateFiles(isSliceEnd: boolean) {
         const files = isSliceEnd ? visibleParts.filter((part) => part.type === 'file' && (part.mime || part.url)) : emptyParts;
@@ -188,6 +140,8 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const info = message.info;
         const { id, sessionID: sessionId } = info;
         if (messageId !== id) {
+            errorView?.dispose();
+            errorView = undefined;
             messageId = id;
             const menu = <AssistantSelectionMenu contentRef={contentRef} messageId={id} />;
             if (selectionMenu) selectionMenu.update(menu);
@@ -221,9 +175,17 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
 
         const error = followed ? undefined : assistantErrorNotice(info)?.text;
         const response = error ? assistant?.error?.response?.body.trim() || undefined : undefined;
-        updateError(isSliceEnd ? error : undefined, response);
+        if (isSliceEnd && error) {
+            if (!errorView) {
+                errorView = createAssistantError(id, showPopup);
+                content.append(errorView.element);
+            }
+            errorView.update(error, response, context);
+        } else if (errorView) {
+            errorView.dispose();
+            errorView = undefined;
+        }
         errorText = error;
-        errorBody = response;
         const surface = context.assistant?.surface ?? 'default';
         const hasText = Boolean(error?.trim()) || ((completed || stop) && assistantTextSegments(visibleParts).length > 0);
         const hasFooter = Boolean(turn?.isLastAssistantInTurn && hasText && (stop || error) && surface !== 'peek');
@@ -322,8 +284,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             selectionMenu?.dispose();
             popup?.dispose();
             if (popupContent?.open) useUIStore.getState().setImagePreviewOpen(false);
-            errorView?.text.dispose();
-            errorView?.details?.dispose();
+            errorView?.dispose();
             filesView?.handle.dispose();
         },
     };
