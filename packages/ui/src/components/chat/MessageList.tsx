@@ -21,6 +21,7 @@ import { useMessageListHandle } from './timeline/useMessageListHandle';
 import { useTranscriptList } from '@/hooks/useTranscriptList';
 import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { IslandHost } from './engine/native/IslandHost';
+import { TranscriptSelectionMenu } from './engine/native/TranscriptSelectionMenu';
 import { IslandHub } from './engine/native/islandHub';
 import { useNativeContext } from './engine/native/useNativeContext';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
@@ -188,6 +189,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
                 </div>
                 <IslandHost hub={hub} />
                 <DelegatedTooltip containerRef={tooltipRoot} />
+                <TranscriptSelectionMenu scroller={transcript.scroller} sessionKey={sessionKey} />
             </div>
         </FadeInDisabledProvider>
     );

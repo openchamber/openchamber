@@ -14,10 +14,8 @@ import { filterVisibleParts, isEmptyTextPart } from '../../../message/partUtils'
 import type { StreamPhase } from '../../../message/types';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
 import { el, syncAttribute, syncClass } from '../dom';
-import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import { createMessagePopup } from '../messagePopup';
-import { AssistantSelectionMenu } from './assistantIslands';
 import { createAssistantActions } from './assistantActions';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
 import { createAssistantParts, type AssistantRowValues } from './assistantParts';
@@ -62,7 +60,6 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     const contentRef = { current: body };
     let current = initial;
     let context = initialContext;
-    let selectionMenu: IslandHandle | undefined;
     const popup = createMessagePopup(element);
     const showPopup = popup.show;
     const parts = createAssistantParts(content, partsEnd, showPopup);
@@ -112,9 +109,6 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             errorView?.dispose();
             errorView = undefined;
             messageId = id;
-            const menu = <AssistantSelectionMenu contentRef={contentRef} messageId={id} />;
-            if (selectionMenu) selectionMenu.update(menu);
-            else selectionMenu = context.islands.mount(el('div'), menu);
             displayAgent = displayProvider = displayModel = undefined;
         }
         popup.update(nextContext);
@@ -233,7 +227,6 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             parts.dispose();
             footer?.dispose();
             controls.dispose();
-            selectionMenu?.dispose();
             popup.dispose();
             errorView?.dispose();
             filesView?.dispose();

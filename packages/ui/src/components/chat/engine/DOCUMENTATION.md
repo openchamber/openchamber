@@ -123,15 +123,22 @@ Three ways to put React into the transcript, chosen by what the piece is:
      `HoverTooltip`, on top, after the same delay, opened by a mouse
      `pointerover` or a `:focus-visible` focus and closed on leave, press,
      key, click and scroll. No tooltip island per button.
-   - The text selection menu (planned, unit U12 in `HANDOFF.md`): one
-     `TextSelectionMenu` for the list whose gesture and selection listeners
-     stay mounted and route each event to the answer that owns the selection.
-     Until it lands, each assistant message mounts its own menu island. A
-     version that remounted the menu for the answer under the pointer was
-     tried and dropped: the new instance installs its listeners in an effect
-     after the first `mousedown`, a backward selection across two slices of
-     one answer picked the wrong owner, and a rebuilt answer body left an open
-     quote comment attached to a detached node.
+   - `TranscriptSelectionMenu` (`native/TranscriptSelectionMenu.tsx`): one
+     `TextSelectionMenu` in answer mode (`answerSelection`) on the scroll
+     node. Its mouse, touch and `selectionchange` listeners stay mounted, so
+     no press reaches a menu that is not listening yet. The owner of a
+     selection is the answer body (`[data-chat-quote-root]` with
+     `data-message-text-export-root`) that holds the start of the ordered
+     range and owns the range (`answerRootOfSelection`), so a backward drag
+     across two slices of one answer stays with that answer, and prompts and
+     page cards (their own quote roots) are not taken. Read aloud uses the
+     selected message. An open quote comment re-resolves its range from the
+     anchor when the answer body is drawn again (`useCommentAnchorRestore`),
+     and a menu over a folded step holds the fold's trim through the fold
+     registry (`foldInteractionOf`), as the menu inside the fold did. No
+     selection menu per message. A version that remounted one menu for the
+     answer under the pointer was tried and dropped: the new instance
+     installed its listeners after the first `mousedown`.
 
 Rules shared by all three:
 

@@ -10,6 +10,7 @@ import { foldActivityOf } from '../assistant/assistantRowInput';
 import { el, patchChildren, syncAttribute } from '../dom';
 import type { NativeContext, NativeView } from '../types';
 import { createActivityCollapse, syncActivityCollapse } from './activityCollapse';
+import { registerFoldInteraction } from '../../../components/liveActivityRegistry';
 import { FoldIslands } from './foldIslands';
 import { FoldLineView } from './foldLine';
 import { activityDescriptionNodes } from './lines';
@@ -49,6 +50,7 @@ export class TurnFoldView {
     readonly element = el('div', 'relative z-0');
     private readonly line: FoldLineView;
     private readonly islands: FoldIslands;
+    private readonly unregister: () => void;
     private readonly messages = new Map<string, MessageView>();
     private input: TurnFoldInput;
     private context: NativeContext;
@@ -65,6 +67,10 @@ export class TurnFoldView {
         this.input = input;
         this.sourceContext = context;
         this.islands = new FoldIslands(context.islands, { hold: this.hold, release: this.release, pagesShown: false });
+        const islands = this.islands;
+        this.unregister = registerFoldInteraction(this.element, {
+            hold: this.hold, release: this.release, subscribe: islands.subscribe, get pagesShown() { return islands.pagesShown; },
+        });
         this.context = { ...context, islands: this.islands };
         this.line = new FoldLineView(input.onToggle);
         this.element.append(this.line.element);
@@ -269,6 +275,7 @@ export class TurnFoldView {
 
     dispose(): void {
         this.disposed = true;
+        this.unregister();
         this.clearPreview();
         this.line.dispose();
     }

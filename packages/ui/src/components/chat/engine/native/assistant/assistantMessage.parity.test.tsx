@@ -707,7 +707,7 @@ test('a completed text answer mounts no controls island and opens its branch men
     const { react, native, hub } = await draw(assistant());
     expect(markup(native)).toBe(markup(react));
     expect(hub.getOverlaySnapshot().length).toBe(0);
-    expect(hub.getSnapshot().length).toBe(1);
+    expect(hub.getSnapshot().length).toBe(0);
     const branch = native.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
     if (!branch) throw new Error('Branch trigger did not mount');
     expect(branch.getAttribute('data-row-tooltip')).toBe(branch.getAttribute('aria-label'));
@@ -724,7 +724,7 @@ test('a completed text answer mounts no controls island and opens its branch men
         expect(hub.getOverlaySnapshot().length).toBe(0);
         await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
         expect(document.activeElement === branch).toBe(true);
-        expect(hub.getSnapshot().length).toBe(1);
+        expect(hub.getSnapshot().length).toBe(0);
     } finally {
         useSessionUIStore.setState({ forkAfterMessage: old });
     }
