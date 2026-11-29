@@ -135,7 +135,7 @@ and say for each patch whether it stays:
   `pool: false`, non-legacy local stdio MCP servers under the managed chats root
   pool under `<chatsRoot>` unless `pool: false` (preserving explicit `cwd`), and
   local servers in regular projects keep `pool: false` unless opted in. Bundling
-  fails if `makeEntry`, its `pooled` expression, the shared `acquire` directory,
+  fails if `makeEntry`, its `pooled` expression, the shared slot's `spec` in `open`,
   or the pool key's `McpStdio.resolveCwd` call changes: port the rewrite, or
   remove it if OpenCode changes its default pooling and chat-directory keying.
   The private fallback keeps the original location directory. Never rewrite the

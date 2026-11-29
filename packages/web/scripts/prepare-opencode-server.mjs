@@ -90,23 +90,24 @@ const mcpPoolCwdPlugin = (rewritten) => ({
     build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
       let code = await Bun.file(args.path).text();
       const original = code;
-      const sharedDirectory = 'input.config.type === "local" && input.config.cwd === undefined ? (globalThis.__openchamberMcpCwd?.(input.directory) ?? input.directory) : input.directory';
-      const poolAnchor = 'const acquire = Effect.fnUntraced(function* (key, input, holder) {';
+      const sharedDirectory = 'spec.target.type === "local" && spec.target.config.cwd === undefined ? (globalThis.__openchamberMcpCwd?.(spec.directory) ?? spec.directory) : spec.directory';
+      const poolAnchor = 'const open = (key, spec) => {';
       if (code.includes(poolAnchor)) {
         const start = code.indexOf(poolAnchor);
-        const field = 'directory: input.directory,';
-        const index = code.indexOf(field, start);
-        if (index === -1) throw new Error('Cannot find MCP pooled connection directory');
+        const field = /spec,(\s*endpointLoads,\s*shared: true,)/y;
+        field.lastIndex = code.indexOf('spec,', start);
+        const match = field.lastIndex === -1 ? null : field.exec(code);
+        if (!match) throw new Error('Cannot find MCP pooled connection spec');
         rewritten.add('shared-directory');
-        code = `${code.slice(0, index)}directory: ${sharedDirectory},${code.slice(index + field.length)}`;
-        const warning = 'input.config.type === "local" && input.config.cwd === undefined && !unfixed.has(input.name)';
+        code = `${code.slice(0, match.index)}spec: { ...spec, directory: ${sharedDirectory} },${match[1]}${code.slice(match.index + match[0].length)}`;
+        const warning = 'input.spec.target.type === "local" && input.spec.target.config.cwd === undefined && !unfixed.has(input.spec.name)';
         if (!code.includes(warning)) throw new Error('Cannot find MCP unfixed cwd warning');
-        code = code.replace(warning, `${warning} && globalThis.__openchamberIsChatDirectory?.(input.directory) !== true`);
+        code = code.replace(warning, `${warning} && globalThis.__openchamberIsChatDirectory?.(input.spec.directory) !== true`);
       }
-      const keyCwd = 'McpStdio.resolveCwd(input.directory, input.config.cwd)';
+      const keyCwd = 'McpStdio.resolveCwd(spec.directory, spec.target.config.cwd)';
       if (code.includes(keyCwd)) {
         rewritten.add('pool-key');
-        code = code.replace(keyCwd, `McpStdio.resolveCwd(${sharedDirectory}, input.config.cwd)`);
+        code = code.replace(keyCwd, `McpStdio.resolveCwd(${sharedDirectory}, spec.target.config.cwd)`);
       }
       const anchor = 'const makeEntry = (name, config, started) => {';
       const pooledLine = 'const pooled = config.pool === true && config.protocol !== "legacy" && (config.type === "remote" || environment.local === true);';
