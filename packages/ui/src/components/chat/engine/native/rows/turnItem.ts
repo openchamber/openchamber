@@ -1,5 +1,3 @@
-import { createElement } from 'react';
-
 import { readPromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readShellCompletion } from '@/lib/opencode/background-shell';
 import { cn } from '@/lib/utils';
@@ -7,17 +5,15 @@ import { isSkippedTimelineMessage } from '../../../lib/timelineRoles';
 import { turnHeaderCanStick } from '../../../lib/turns/stickyPrompt';
 import type { ChatMessageEntry, Turn } from '../../../lib/turns/types';
 import { isEmptyTextPart } from '../../../message/partUtils';
-import { SessionPromptNotice } from '../../../message/TimelineNotice';
-import { el, islandHost, syncAttribute, syncChildren, syncClass } from '../dom';
-import type { IslandHandle } from '../islandHub';
+import { el, syncAttribute, syncChildren, syncClass } from '../dom';
 import type { NativeContext } from '../types';
-import { timelineNoticeElement } from './timelineNotice';
+import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { createNativeUserMessage, type NativeUserMessage, type UserMessageInput } from '../user/userMessage';
 
 const STICKY_FADE_DESKTOP = '2.25rem';
 const STICKY_FADE_MOBILE = '0.75rem';
 
-type NoticeView = { kind: 'notice'; element: HTMLElement; island: IslandHandle; key: string };
+type NoticeView = { kind: 'notice'; view: TimelineNoticeView };
 type UserView = { kind: 'user'; view: NativeUserMessage };
 type MessageView = NoticeView | UserView;
 
@@ -37,7 +33,7 @@ export class TurnItemView {
     private stickyInner: HTMLDivElement | null = null;
     private noticeBox: HTMLDivElement | null = null;
     private prompt: MessageView | null = null;
-    private origin: { island: IslandHandle; element: HTMLElement } | null = null;
+    private origin: TimelineNoticeView | null = null;
     private readonly notices = new Map<string, MessageView>();
 
     constructor(input: TurnItemInput, private context: NativeContext) {
@@ -80,12 +76,9 @@ export class TurnItemView {
             children.push(this.sticky);
         } else if (origin) {
             this.releasePrompt();
-            const element = createElement(SessionPromptNotice, { message: turn.userMessage, origin });
-            if (this.origin) this.origin.island.update(element);
-            else {
-                const host = islandHost();
-                this.origin = { element: host, island: context.islands.mount(host, element) };
-            }
+            const input = { message: turn.userMessage, origin };
+            if (this.origin) this.origin.update(input, context);
+            else this.origin = new TimelineNoticeView(input, context);
             children.push(this.origin.element);
         } else {
             this.releaseOrigin();
@@ -107,13 +100,13 @@ export class TurnItemView {
             }
             for (const [id, view] of this.notices) {
                 if (seen.has(id)) continue;
-                disposeView(view);
+                view.view.dispose();
                 this.notices.delete(id);
             }
             syncChildren(this.noticeBox, nodes);
             children.push(this.noticeBox);
         } else {
-            for (const view of this.notices.values()) disposeView(view);
+            for (const view of this.notices.values()) view.view.dispose();
             this.notices.clear();
         }
         syncChildren(this.element, children);
@@ -124,20 +117,19 @@ export class TurnItemView {
     }
 
     private renderMessage(message: ChatMessageEntry, input: TurnItemInput, current: MessageView | null, keep: (view: MessageView | null) => void): Node | null {
-        const notice = timelineNoticeElement(message, false);
-        if (notice) {
+        if (isNoticeEntry(message)) {
+            const notice = { message };
             if (current?.kind === 'notice') {
-                current.island.update(notice);
-                return current.element;
+                current.view.update(notice, this.context);
+                return current.view.visible ? current.view.element : null;
             }
-            if (current) disposeView(current);
-            const host = islandHost();
-            const view: NoticeView = { kind: 'notice', element: host, island: this.context.islands.mount(host, notice), key: message.info.id };
-            keep(view);
-            return host;
+            current?.view.dispose();
+            const view = new TimelineNoticeView(notice, this.context);
+            keep({ kind: 'notice', view });
+            return view.visible ? view.element : null;
         }
         if (isHiddenRecord(message)) {
-            if (current) disposeView(current);
+            if (current) current.view.dispose();
             keep(null);
             return null;
         }
@@ -150,31 +142,26 @@ export class TurnItemView {
             current.view.update(userInput, this.context);
             return current.view.hidden ? null : current.view.element;
         }
-        if (current) disposeView(current);
+        if (current) current.view.dispose();
         const view: UserView = { kind: 'user', view: createNativeUserMessage(userInput, this.context) };
         keep(view);
         return view.view.hidden ? null : view.view.element;
     }
 
     private releasePrompt(): void {
-        if (this.prompt) disposeView(this.prompt);
+        if (this.prompt) this.prompt.view.dispose();
         this.prompt = null;
     }
 
     private releaseOrigin(): void {
-        this.origin?.island.dispose();
+        this.origin?.dispose();
         this.origin = null;
     }
 
     dispose(): void {
         this.releasePrompt();
         this.releaseOrigin();
-        for (const view of this.notices.values()) disposeView(view);
+        for (const view of this.notices.values()) view.view.dispose();
         this.notices.clear();
     }
 }
-
-const disposeView = (view: MessageView): void => {
-    if (view.kind === 'notice') view.island.dispose();
-    else view.view.dispose();
-};

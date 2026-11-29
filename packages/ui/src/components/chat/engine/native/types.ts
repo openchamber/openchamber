@@ -7,6 +7,7 @@ import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import type { NativeUserEnvironment } from './user/userEnvironment';
 import type { NativeAssistantEnvironment } from './assistant/assistantEnvironment';
+import type { NoticeEnvironment } from './rows/noticeEnvironment';
 
 export type I18nValue = ReturnType<typeof useI18n>;
 
@@ -30,6 +31,7 @@ export type NativeContext = {
     };
     readonly user?: NativeUserEnvironment;
     readonly assistant?: NativeAssistantEnvironment;
+    readonly notices?: NoticeEnvironment;
     readonly toolRows?: {
         readonly runtime: RuntimeAPIs | null;
         readonly mobileActions: MobileAppActions | null;
