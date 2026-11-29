@@ -1,5 +1,6 @@
 
 import { z } from 'zod';
+import { hasProperties } from '../shared/object-guards.js';
 
 const hiddenRecordSchema = z.object({ metadata: z.object({ hidden: z.literal(true) }) });
 
@@ -28,7 +29,8 @@ const optionalSession = <Session>(value: Session) => hasSessionFields(value) ? v
 export const createHiddenSessionRegistry = () => {
   const ids = new Set<unknown>();
 
-  const isHiddenRecord = <Record>(record: Record) => hiddenRecordSchema.safeParse(record).success;
+  const isHiddenRecord = <Record>(record: Record) => hasProperties(record) && hasProperties(record.metadata)
+    && record.metadata.hidden === true && hiddenRecordSchema.safeParse(record).success;
   const has = <SessionID, Record>(sessionID: SessionID, record?: Record) => ids.has(sessionID) || isHiddenRecord(record);
   const learn = <Session>(sessions: Session[]) => {
     for (const session of sessions) {
