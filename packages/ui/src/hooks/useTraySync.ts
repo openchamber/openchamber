@@ -462,25 +462,26 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
       };
     });
 
-  const approvals = live.approvals.map((a) => ({ ...a, sessionTitle: titleOf(a.sessionId) }));
+  const approvals: TrayApproval[] = [...live.approvals];
   const seen = new Set(approvals.map((a) => a.id));
   for (const [sessionId, pending] of useGlobalBlockingRequestsStore.getState().bySession) {
-    const sessionTitle = titleOf(sessionId);
     for (const request of pending.permissions) {
       if (seen.has(request.id)) continue;
       seen.add(request.id);
-      approvals.push({ kind: 'permission', id: request.id, sessionId, sessionTitle, label: permissionLabel(request), directory: pending.directory, canSave: canSavePermission(request.save) });
+      approvals.push({ kind: 'permission', id: request.id, sessionId, sessionTitle: '', label: permissionLabel(request), directory: pending.directory, canSave: canSavePermission(request.save) });
     }
     for (const request of [...pending.forms, ...pending.pages]) {
       if (seen.has(request.id)) continue;
       seen.add(request.id);
-      approvals.push({ kind: 'form', id: request.id, sessionId, sessionTitle, label: formLabel(request), directory: pending.directory, canSave: false });
+      approvals.push({ kind: 'form', id: request.id, sessionId, sessionTitle: '', label: formLabel(request), directory: pending.directory, canSave: false });
     }
   }
 
   return {
     sessions,
-    approvals: approvals.filter((approval) => isSessionDirectoryAdmitted(approval.directory, projects, worktreesByProject)),
+    approvals: approvals
+      .filter((approval) => isDirectoryAdmitted(approval.directory))
+      .map((approval) => ({ ...approval, sessionTitle: titleOf(approval.sessionId) })),
     instanceName, usage: buildUsage(), dockBadgeCount, dockUnreadSessions,
   };
 };
