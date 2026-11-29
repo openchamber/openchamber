@@ -29,6 +29,7 @@ import type { TimelineRowContextValue } from '../../../timeline/timelineRowConte
 import { messageRowInputs, turnMessageState } from '../../../timeline/turnMessageRows';
 import type { RenderRow, TurnEntry } from '../../../timeline/types';
 import { canonicalChildren } from '../canonicalHtml';
+import { dropTooltipWiring } from '../testing/parity';
 import { IslandHost } from '../IslandHost';
 import { IslandHub } from '../islandHub';
 import { useNativeContext } from '../useNativeContext';
@@ -251,6 +252,7 @@ function normalized(node: HTMLElement) {
     if (!(copy instanceof HTMLElement)) throw new Error('Expected an HTML fixture');
     for (const anchor of copy.querySelectorAll('[data-oc-island]')) anchor.replaceWith(...anchor.childNodes);
     for (const element of copy.querySelectorAll('*')) {
+        dropTooltipWiring(element);
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;
