@@ -5,6 +5,7 @@ import { IslandHub } from '../islandHub';
 import type { NativeContext } from '../types';
 import { ParityCapture, ParityProviders } from './ParityProviders';
 
+const GENERATED_ID = /^(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_|base-ui-_r_[a-z0-9]+_)$/;
 const REACT_ID = /(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_|base-ui-_r_[a-z0-9]+_)/g;
 
 export function parityHtml(node: Node): string {
@@ -15,6 +16,12 @@ export function parityHtml(node: Node): string {
     while (walker.nextNode()) comments.push(walker.currentNode);
     for (const comment of comments) comment.parentNode?.removeChild(comment);
     if (copy instanceof Element) for (const element of [copy, ...copy.querySelectorAll('*')]) {
+        if (element.getAttribute('data-slot') === 'tooltip-trigger') {
+            element.removeAttribute('data-slot');
+            element.removeAttribute('data-base-ui-tooltip-trigger');
+            if (GENERATED_ID.test(element.id)) element.removeAttribute('id');
+        }
+        element.removeAttribute('data-row-tooltip');
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;

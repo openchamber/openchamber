@@ -217,7 +217,10 @@ per row.
   `native/testing/parity.ts` (`ParityHarness`: the chat's providers from
   `ParityProviders.tsx`, the native context, `IslandHost` with overlays,
   `oracleHtml()` / `nativeHtml()` through `parityHtml`, which removes
-  comments, normalizes React ids and styles and unwraps island hosts). New parity tests use it; `islandHub.test.tsx` shows
+  comments, normalizes React ids and styles, unwraps island hosts, and drops
+  tooltip wiring: `data-row-tooltip` on native elements and Base UI's
+  tooltip-trigger attributes on React ones, so a test asserts tooltip labels
+  itself). New parity tests use it; `islandHub.test.tsx` shows
   the pattern.
 - Parity: each view has a `*.parity.test.tsx` that renders the React component
   and the native view for the same inputs in happy-dom and compares
