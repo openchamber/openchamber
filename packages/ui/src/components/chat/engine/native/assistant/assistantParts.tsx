@@ -12,7 +12,6 @@ import type { TurnGroupingContext } from '../../../lib/turns/types';
 import ReasoningPart from '../../../message/parts/ReasoningPart';
 import { ShownPartCard, ShownToolCard } from '../../../message/parts/ShownToolCard';
 import { isExpandableTool } from '../../../message/parts/toolRenderUtils';
-import { SessionNoticeBlock } from '../../../message/SessionNoticeBlock';
 import type { StreamPhase, ToolPopupContent } from '../../../message/types';
 import { el, islandHost, patchChildren, syncAttribute } from '../dom';
 import type { IslandHandle } from '../islandHub';
@@ -20,6 +19,7 @@ import { createExpandableToolRow, createStaticToolRow } from '../tools';
 import type { NativeContext } from '../types';
 import { createActivityCollapse, syncActivityCollapse } from '../rows/activityCollapse';
 import { createAssistantTextPart } from './assistantTextPart';
+import { createSessionNotice } from './sessionNotice';
 
 export type AssistantRowValues = {
     slice?: MessageSlice | null;
@@ -228,7 +228,11 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 if (part.type !== 'tool') continue;
                 const notice = readSessionNoticePart(part);
                 if (notice) {
-                    island(`notice:${part.id}`, target, part, undefined, () => <SessionNoticeBlock notice={notice} blockId={part.id} />);
+                    const view = place(`notice:${part.id}`, target, () => createSessionNotice(part.id));
+                    if (view) {
+                        view.update(part, notice, context);
+                        if (view.element) target.splice(target.length - 1, 0, view.element);
+                    }
                     continue;
                 }
                 if (!isToolRowShown(part)) continue;
