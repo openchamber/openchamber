@@ -143,6 +143,10 @@ Installed-app discovery shares in-flight scans and awaits bounded subprocess loo
 
 Streaming turns create short-lived objects, and macOS compression keeps the renderer's peak footprint charged after V8 returns memory. The 4 MB semi-space cap reduces that retained footprint; an explicit command-line V8 configuration still wins for measurement.
 
+### Why the main process runs without Sparkplug
+
+`entry.mjs` sets `--no-sparkplug` through `v8.setFlagsFromString` before the server's modules load. Baseline (Sparkplug) code was over half of this process's machine code: without it the code space holds about 7 MB less (7.1 to 2.8 MB) and the JS heap about 5 MB less, and the startup peak is lower, while startup CPU time stays within noise. The server here is mostly idle I/O, so the faster tier buys little. A runtime flag is enough for this one, unlike the young generation's limit, because V8 reads it each time it decides whether to compile a function with Sparkplug.
+
 ### Why a reduced tray animation cadence
 
 Tray image changes cost CPU in both the main process and WindowServer throughout long-running work. Six eased frames at five changes per second preserve the roughly two-second cycle with fewer native image updates. Linux tray images stay panel-sized because StatusNotifier hosts can drop oversized images; monochrome geometric glyphs follow native menu-bar tinting.

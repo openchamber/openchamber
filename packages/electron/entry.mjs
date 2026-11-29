@@ -3,6 +3,7 @@ import { app, crashReporter, protocol } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import v8 from 'node:v8';
 import { plainChromeUserAgent } from './browser-panel-security.mjs';
 import { enableMainProcessCompileCache } from './compile-cache.mjs';
 import { shouldIgnoreLoopbackConnectionLimit } from './startup-url-selection.mjs';
@@ -22,6 +23,7 @@ import {
 } from './early-startup.mjs';
 
 recordEarlyStartupMark('electron.entry');
+v8.setFlagsFromString('--no-sparkplug');
 widenThreadPool();
 
 const versionBeforeRename = app.getVersion();
