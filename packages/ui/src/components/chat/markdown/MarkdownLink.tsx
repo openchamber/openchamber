@@ -3,14 +3,9 @@ import type { ExtraProps } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { ensureFileTypeSymbol } from '@/lib/fileTypeIcons';
-import { getExternalFaviconUrl, isAppLinkUrl, isExternalHttpUrl, isLoopbackHttpUrl, isMailtoUrl, openMailtoUrl } from '@/lib/url';
-import { parseSessionLink } from '@/lib/sessionLinks';
-import { parseExtensionInstallLink } from '@/lib/guests/install-link';
+import { getExternalFaviconUrl, isLoopbackHttpUrl } from '@/lib/url';
 import { requestGuestInstall } from '@/lib/guests/install-request';
-import { openSessionLink } from '@/lib/router/openSessionFromRoute';
-import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
-import { getRuntimeKey } from '@/lib/runtime-switch';
-import { appOwnOrigins } from '@/lib/router/appOrigins';
+import { isDesktopShell } from '@/lib/desktop';
 import { sessionLinkKey } from '@/lib/sessionLinks';
 import { SessionMentionChipsContext } from '../message/parts/sessionMentionChips';
 import { SessionMentionChipButton } from '../message/parts/SessionMentionChipButton';
@@ -19,39 +14,20 @@ import { ReferenceLinkChipButton } from '../message/parts/ReferenceLinkChipButto
 import { useUIStore } from '@/stores/useUIStore';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
-import { parseAgentHref, parseAttachmentHref, parseSkillHref, INLINE_REFERENCE_CHIP_CLASS, INTERACTIVE_REFERENCE_CHIP_CLASS, REFERENCE_CHIP_LABEL_CLASS, buildAgentMentionUrl } from '@/lib/messages/inlineMessageLinks';
-import { openAppLinkWithConfirmation } from '../appLinkConfirmation';
+import { INLINE_REFERENCE_CHIP_CLASS, INTERACTIVE_REFERENCE_CHIP_CLASS, REFERENCE_CHIP_LABEL_CLASS, buildAgentMentionUrl } from '@/lib/messages/inlineMessageLinks';
+import { useConfirmedInlineFile, useOpenTappedMarkdownFile } from '@/hooks/useMarkdownFileLink';
 import { useOpenChatLink } from '../useOpenChatLink';
-import { useMarkdownPresentation, type FileReferenceSource } from './MarkdownPresentationContext';
-import { activateMarkdownFile, resolveMarkdownFile, useOpenMarkdownFile, useOpenTappedMarkdownFile, useRevealMarkdownPath } from './markdownFileReferences';
-import { localPathFromFileUrl } from '../fileReferenceParser';
+import { useMarkdownPresentation } from './MarkdownPresentationContext';
+import { activateMarkdownFile, resolveMarkdownFile, useOpenMarkdownFile, useRevealMarkdownPath } from './markdownFileReferences';
 import { MarkdownMediaLinkContext, useMarkdownMedia } from './markdown-media-context';
 import { openMarkdownDocumentLink } from '@/components/views/files/previews/useMarkdownLocalAssets';
-import { claimGuestIdentifier, claimGuestUrl } from '@/lib/guests/links';
-import { guestPanelOpensHere } from '@/lib/guests/phone';
+import { claimGuestIdentifier } from '@/lib/guests/links';
 import { useGuestScopeStore } from '@/lib/guests/folders';
 import { useGuestsStore } from '@/lib/guests/store';
-import { guestPanelHiddenHere, isBuiltInLink, runGuestLink } from './guestLinkClick';
-import { parseFileDownloadLink } from './fileDownloadLink';
-import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { toast } from '@/components/ui';
-
-function useConfirmedInlineFile(raw: string, inputKind: FileReferenceSource = 'path'): string | null {
-  const { directory, fileReferences, confirmFile } = useMarkdownPresentation();
-  const runtimeKey = getRuntimeKey();
-  const [confirmed, setConfirmed] = React.useState<{ raw: string; inputKind: FileReferenceSource; directory: string; runtimeKey: string; path: string } | null>(null);
-  React.useEffect(() => {
-    if (!fileReferences) return;
-    let active = true;
-    void confirmFile(raw, inputKind).then((path) => {
-      if (active && runtimeKey === getRuntimeKey()) setConfirmed(path ? { raw, inputKind, directory, runtimeKey, path } : null);
-    });
-    return () => { active = false; };
-  }, [raw, inputKind, directory, fileReferences, runtimeKey, confirmFile]);
-  return fileReferences && confirmed?.raw === raw && confirmed.inputKind === inputKind && confirmed.directory === directory && confirmed.runtimeKey === runtimeKey ? confirmed.path : null;
-}
-
-const SHORT_INLINE_CODE_CHARS = 32;
+import {
+  activateMarkdownAuxHref, activateMarkdownGuestIdentifier, activateMarkdownHref, activateTappedInlineCode,
+  classifyMarkdownHref, markdownGuestIdentifier, markdownLinkText, SHORT_INLINE_CODE_CHARS, type MarkdownActivationEvent,
+} from './markdownLinkActions';
 
 export function MarkdownInlineCode({ children, node: _node, ...props }: React.ComponentProps<'code'> & ExtraProps) {
   const raw = _node?.children.map((child) => child.type === 'text' ? child.value : '').join('') ?? '';
@@ -63,10 +39,7 @@ export function MarkdownInlineCode({ children, node: _node, ...props }: React.Co
     if (path) activateMarkdownFile(event, (external) => { void open(raw, path, external); });
   };
   const checksOnTap = fileNavigation && !fileReferences && resolveMarkdownFile(raw, directory) !== null;
-  const tap = (event: React.MouseEvent) => {
-    if (event.currentTarget.closest('a, button, [role="button"], summary')) return;
-    activateMarkdownFile(event, () => { void openTapped(raw); });
-  };
+  const tap = (event: React.MouseEvent) => activateTappedInlineCode(event, () => { void openTapped(raw); });
   return (
     <code
       {...props}
@@ -112,51 +85,24 @@ function LinkFavicon({ src }: { src: string }) {
   );
 }
 
-const textOf = (node: ExtraProps['node']): string => {
-  if (!node) return '';
-  let text = '';
-  const visit = (child: NonNullable<ExtraProps['node']>['children'][number]) => {
-    if (child.type === 'text') text += child.value;
-    else if (child.type === 'element') child.children.forEach(visit);
-  };
-  node.children.forEach(visit);
-  return text.trim();
-};
-
-const modified = (event: React.MouseEvent | React.KeyboardEvent): boolean => event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
-
 function GuestIdentifierLink({ identifier, className, children }: { identifier: string; className?: string; children: React.ReactNode }) {
   const { guestLinks, directory } = useMarkdownPresentation();
   const { t } = useI18n();
   const claim = guestLinks ? claimGuestIdentifier(guestLinks, identifier) : null;
   const guest = useGuestsStore((state) => (claim ? state.guests.find((entry) => entry.id === claim.guestId) : undefined));
-  const name = guest?.name;
   const scopePaths = useGuestScopeStore((state) => state.paths);
   const openChatLink = useOpenChatLink(directory);
-  if (!claim || !guest || !name) return <>{children}</>;
-  const pageUrl = claim.action === 'open' && (!guestPanelOpensHere(guest) || guestPanelHiddenHere(guest, scopePaths) !== null)
-    ? claim.url
-    : undefined;
-  const activate = (event: React.MouseEvent | React.KeyboardEvent) => {
-    if ('key' in event && event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (pageUrl) openChatLink(pageUrl);
-    else runGuestLink(claim, 'identifier', directory, t);
-  };
-  const label = pageUrl
-    ? pageUrl
-    : claim.action === 'open'
-      ? t('chat.guestLink.open', { identifier, name })
-      : t('chat.guestLink.attach', { identifier, name });
+  const action = markdownGuestIdentifier(claim, guest, scopePaths, t);
+  if (!action) return <>{children}</>;
+  const activate = (event: MarkdownActivationEvent) => activateMarkdownGuestIdentifier(event, action, directory, openChatLink, t);
   return (
     <a
       role="button"
       tabIndex={0}
       className={className ? `${className} cursor-pointer` : 'cursor-pointer'}
-      data-oc-guest-link={claim.guestId}
-      title={label}
-      aria-label={label}
+      data-oc-guest-link={action.claim.guestId}
+      title={action.label}
+      aria-label={action.label}
       onClick={activate}
       onKeyDown={activate}
     >
@@ -167,7 +113,7 @@ function GuestIdentifierLink({ identifier, className, children }: { identifier: 
 
 function ScreenMarkdownLink({ href, children: originalChildren, node, ...props }: React.ComponentProps<'a'> & ExtraProps) {
   if (node?.properties.dataOcGuestLink !== undefined) {
-    return <GuestIdentifierLink identifier={textOf(node)} className={props.className}>{originalChildren}</GuestIdentifierLink>;
+    return <GuestIdentifierLink identifier={markdownLinkText(node)} className={props.className}>{originalChildren}</GuestIdentifierLink>;
   }
   if (!href) {
     const { target: _target, rel: _rel, ...inert } = props;
@@ -185,104 +131,22 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const openFile = useOpenMarkdownFile();
   const media = useMarkdownMedia();
   const openLinksInBrowserPanel = useUIStore((state) => state.openLinksInBrowserPanel);
-  const text = textOf(node);
-  const skill = parseSkillHref(href);
-  const agent = parseAgentHref(href);
-  const attachment = parseAttachmentHref(href);
-  const session = isVSCodeRuntime() ? null : parseSessionLink(href, appOwnOrigins());
-  const extensionInstall = isVSCodeRuntime() ? null : parseExtensionInstallLink(href);
+  const text = markdownLinkText(node);
+  const revealPath = useRevealMarkdownPath();
+  const { skill, agent, attachment, session, extensionInstall, app, probeHref, external, desktopMailto } = classifyMarkdownHref(href, presentation, revealPath);
   const mentionChips = React.useContext(SessionMentionChipsContext);
   const mentionChip = session ? mentionChips.get(sessionLinkKey(session)) : undefined;
   const referenceLink = React.useContext(ReferenceLinkChipsContext).get(href);
-  const app = isAppLinkUrl(href);
-  const file = presentation.fileNavigation && resolveMarkdownFile(href, directory, 'click', 'href');
-  const revealPath = useRevealMarkdownPath();
-  const folder = presentation.fileNavigation && !file && revealPath ? localPathFromFileUrl(href) : null;
-  const probeHref = Boolean(file || folder || app || session || skill || agent || attachment);
   const probe = probeHref ? href : text;
   const path = useConfirmedInlineFile(probe, probeHref ? 'href' : 'path');
-  const textFile = Boolean(path && !probeHref);
-  const external = isExternalHttpUrl(href);
-  const desktopMailto = isMailtoUrl(href) && isDesktopShell();
-  const desktopFileDownload = isDesktopShell() ? parseFileDownloadLink(href, window.location.href) : null;
   const reference = node?.properties.dataOcReference !== undefined;
   const favicon = external && !path && !reference ? getExternalFaviconUrl(href) : null;
   const showPreview = presentation.loopbackPreview && isLoopbackHttpUrl(href) && directory
     && !(isDesktopShell() && openLinksInBrowserPanel);
-  const guestClaim = presentation.guestLinks && external && !session && !app && !file && !folder && !textFile && !skill && !agent && !attachment && !extensionInstall
-    ? claimGuestUrl(presentation.guestLinks, href)
-    : null;
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
-    if (media?.documentAssets && openMarkdownDocumentLink(event, media.documentAssets)) return;
-    if (textFile && path) {
-      activateMarkdownFile(event, (external) => { void openFile(text, path, external); });
-      return;
-    }
-    if (desktopFileDownload) {
-      event.preventDefault();
-      event.stopPropagation();
-      const { path: filePath, ...options } = desktopFileDownload;
-      const download = getRegisteredRuntimeAPIs()?.files.downloadFile;
-      const saved = download ? download(filePath, { ...options, directory }) : Promise.reject(new Error('File downloads are unavailable'));
-      void saved.catch((error) => {
-        console.error('Download failed:', error);
-        toast.error(t('sidebarFilesTree.toast.operationFailed'));
-      });
-      return;
-    }
-    if (session) {
-      if (!external || !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
-        event.preventDefault();
-        void openSessionLink(session.sessionId, session.messageId);
-        return;
-      }
-    }
-    if (app) {
-      event.preventDefault();
-      event.stopPropagation();
-      void openAppLinkWithConfirmation(href);
-      return;
-    }
-    if (skill) return;
-    if (file) {
-      activateMarkdownFile(event, (external) => { void openFile(href, path ?? undefined, external, 'href'); });
-      return;
-    }
-    if (folder && revealPath) {
-      activateMarkdownFile(event, () => revealPath(folder));
-      return;
-    }
-    if (href.startsWith('#') && !media?.documentAssets) {
-      event.preventDefault();
-      const fragment = href.slice(1);
-      let id: string;
-      try {
-        id = decodeURIComponent(fragment);
-      } catch {
-        id = fragment;
-      }
-      const root = event.currentTarget.closest('[data-markdown-content]');
-      const target = root ? Array.from(root.querySelectorAll<HTMLElement>('[id]')).find((element) => element.id === id) : null;
-      target?.scrollIntoView({ block: 'nearest' });
-      return;
-    }
-    if (guestClaim && !modified(event) && !isBuiltInLink(href)
-      && runGuestLink(guestClaim, 'link', directory, t)) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    if (desktopMailto) {
-      event.preventDefault();
-      event.stopPropagation();
-      void openMailtoUrl(href);
-      return;
-    }
-    if (external && !presentation.disableLinkSafety && !modified(event)) {
-      event.preventDefault();
-      event.stopPropagation();
-      openChatLink(href);
-    }
+    const assets = media?.documentAssets;
+    if (assets && openMarkdownDocumentLink(event, assets)) return;
+    activateMarkdownHref(event, href, text, path, presentation, { openFile, openChatLink, revealPath, t }, Boolean(assets));
   };
   if (attachment) {
     ensureFileTypeSymbol(attachment.iconId);
@@ -344,18 +208,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
         data-openchamber-file-ref={path ? probe : undefined}
         data-openchamber-file-path={path ?? undefined}
         onClick={handleClick}
-        onAuxClick={(event) => {
-          if (desktopMailto) {
-            if (event.button === 1) {
-              event.preventDefault();
-              void openMailtoUrl(href);
-            }
-            return;
-          }
-          if (!app) return;
-          event.preventDefault();
-          if (event.button === 1) void openAppLinkWithConfirmation(href);
-        }}
+        onAuxClick={(event) => activateMarkdownAuxHref(event, href, app, desktopMailto)}
         onDragStart={app ? (event) => event.preventDefault() : undefined}
       >
         {skill && <Icon name="book-open" className="size-[1.1em] shrink-0" />}

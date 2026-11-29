@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { z } from 'zod';
 import { useInputStore } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -132,8 +133,10 @@ interface FilePart {
   url?: string;
   filename?: string;
   size?: number;
-  source?: Record<string, unknown>;
+  source?: object;
 }
+
+const fileSourceSchema = z.object({ type: z.literal('file'), path: z.string() });
 
 const issueLinkIcon = (kind: Exclude<IssueLinkKind, 'repository-issue' | 'tracker-item'>): 'git-pull-request' | 'attachment-2' => (
   kind === 'guest-issue' ? 'attachment-2' : 'git-pull-request'
@@ -150,10 +153,11 @@ interface MessageFilesDisplayProps {
   files: FilePart[];
   onShowPopup?: (content: ToolPopupContent) => void;
   compact?: boolean;
+  compactTilesOnly?: boolean;
   className?: string;
 }
 
-export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, className }: MessageFilesDisplayProps) => {
+export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, compactTilesOnly = false, className }: MessageFilesDisplayProps) => {
   const { t } = useI18n();
   const openAttachment = useOpenAttachment(onShowPopup);
 
@@ -171,9 +175,8 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 
   const resolveDisplayName = React.useCallback((file: FilePart): string => {
     const isIssueLink = getIssueLinkKind(file) !== null;
-    if (isIssueLink && typeof file.filename === 'string' && file.filename.trim().length > 0) {
-      return file.filename.trim();
-    }
+    const issueTitle = isIssueLink ? file.filename?.trim() : undefined;
+    if (issueTitle) return issueTitle;
     return extractFilename(file.filename || file.url);
   }, []);
 
@@ -210,63 +213,63 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 
   if (compact) {
     const tileClass = 'relative flex-none snap-start h-16 rounded-lg overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-ring';
+    const tiles = fileItems.map((file, index) => {
+      const fileName = resolveDisplayName(file) || 'File';
+      const openTarget = resolveOpenTarget(file);
+      const issueLinkKind = getIssueLinkKind(file);
+      const isImage = Boolean(file.mime?.startsWith('image/') && file.url) && !issueLinkKind;
+      const sizeText = formatFileSize(file.size);
+      const ext = fileName.includes('.') ? fileName.split('.').pop() ?? '' : '';
+      const kindText = [issueLinkKind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(' · ');
+      const open = openTarget
+        ? (event: React.MouseEvent) => openAttachment(openTarget, issueLinkKind ? event : undefined)
+        : undefined;
+      return (
+        <Tooltip key={`attachment-${file.url || file.filename || index}`}>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={open}
+              disabled={!open}
+              aria-label={fileName}
+              className={cn(tileClass, isImage
+                ? 'w-16 bg-muted/10 cursor-zoom-in'
+                : 'oc-tile flex w-36 flex-col justify-between px-2 py-1 text-start enabled:hover:text-foreground disabled:cursor-default')}
+            >
+              {isImage && file.url ? (
+                <StatusImage
+                  src={file.url}
+                  alt={fileName}
+                  variant="thumbnail"
+                  className="absolute inset-0 h-full w-full"
+                  imgClassName="h-full w-full object-cover"
+                  lazy
+                />
+              ) : (
+                <>
+                  <span dir="auto" className="line-clamp-2 [overflow-wrap:anywhere] typography-meta leading-tight text-foreground">{fileName}</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    {issueLinkKind ? (
+                      <IssueLinkIcon file={file} kind={issueLinkKind} className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <FileTypeIcon filePath={fileName} extension={ext} className="h-3 w-3 shrink-0" />
+                    )}
+                    {kindText ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{kindText}</span> : null}
+                  </span>
+                </>
+              )}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={6} className="typography-meta px-2 py-1">
+            {fileName}{sizeText ? ` (${sizeText})` : ''}
+          </TooltipContent>
+        </Tooltip>
+      );
+    });
+    if (compactTilesOnly) return <>{tiles}</>;
     return (
       <ScrollableOverlay outerClassName={cn('overlay-scrollbar-wrapper--no-gutter -mx-1 w-auto', className ?? 'mt-1.5')} className="px-1 py-0.5" fillContainer={false}>
-        <div className="flex snap-x snap-mandatory gap-1.5">
-          {fileItems.map((file, index) => {
-            const fileName = resolveDisplayName(file) || 'File';
-            const openTarget = resolveOpenTarget(file);
-            const issueLinkKind = getIssueLinkKind(file);
-            const isImage = Boolean(file.mime?.startsWith('image/') && file.url) && !issueLinkKind;
-            const sizeText = formatFileSize(file.size);
-            const ext = fileName.includes('.') ? fileName.split('.').pop() ?? '' : '';
-            const kindText = [issueLinkKind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(' · ');
-            const open = openTarget
-              ? (event: React.MouseEvent) => openAttachment(openTarget, issueLinkKind ? event : undefined)
-              : undefined;
-            return (
-              <Tooltip key={`attachment-${file.url || file.filename || index}`}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={open}
-                    disabled={!open}
-                    aria-label={fileName}
-                    className={cn(tileClass, isImage
-                      ? 'w-16 bg-muted/10 cursor-zoom-in'
-                      : 'oc-tile flex w-36 flex-col justify-between px-2 py-1 text-start enabled:hover:text-foreground disabled:cursor-default')}
-                  >
-                    {isImage && file.url ? (
-                      <StatusImage
-                        src={file.url}
-                        alt={fileName}
-                        variant="thumbnail"
-                        className="absolute inset-0 h-full w-full"
-                        imgClassName="h-full w-full object-cover"
-                        lazy
-                      />
-                    ) : (
-                      <>
-                        <span dir="auto" className="line-clamp-2 [overflow-wrap:anywhere] typography-meta leading-tight text-foreground">{fileName}</span>
-                        <span className="flex min-w-0 items-center gap-1">
-                          {issueLinkKind ? (
-                            <IssueLinkIcon file={file} kind={issueLinkKind} className="h-3 w-3 shrink-0 text-muted-foreground" />
-                          ) : (
-                            <FileTypeIcon filePath={fileName} extension={ext} className="h-3 w-3 shrink-0" />
-                          )}
-                          {kindText ? <span className="min-w-0 truncate typography-micro text-muted-foreground">{kindText}</span> : null}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6} className="typography-meta px-2 py-1">
-                  {fileName}{sizeText ? ` (${sizeText})` : ''}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </div>
+        <div className="flex snap-x snap-mandatory gap-1.5">{tiles}</div>
       </ScrollableOverlay>
     );
   }
@@ -334,10 +337,8 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
           );
         }
 
-        const source = file.source;
-        const sourceType = typeof source?.type === 'string' ? source.type : undefined;
-        const sourcePath = source && typeof (source as Record<string, unknown>).path === 'string' ? (source as Record<string, unknown>).path as string : undefined;
-        const filePath = sourceType === 'file' && sourcePath ? sourcePath : (file.url || '');
+        const source = file.source && fileSourceSchema.safeParse(file.source).data;
+        const filePath = source?.path || file.url || '';
         const opensInDiagramEditor = filePath && (isDrawioFile(filePath) || isExcalidrawFile(filePath));
 
         if (opensInDiagramEditor) {

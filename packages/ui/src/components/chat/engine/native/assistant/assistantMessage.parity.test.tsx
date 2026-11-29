@@ -1,0 +1,388 @@
+import { afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { OpenCode } from '@opencode/client';
+import { Window } from 'happy-dom';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { getRegisteredRuntimeAPIs, registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
+import type { RuntimeAPIs } from '@/lib/api/types';
+import { I18nProvider } from '@/lib/i18n';
+import type { AssistantMessage, Part, ReasoningPart, TextPart, ToolPart } from '@/lib/opencode/model';
+import { sessionNoticePart } from '@/lib/opencode/session-notices';
+import { getDefaultTheme } from '@/lib/theme/themes';
+import { useUIStore } from '@/stores/useUIStore';
+import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { SyncProvider } from '@/sync/sync-context';
+import { markCachedTranscript } from '@/sync/transcript-cache';
+import ChatMessage from '../../../ChatMessage';
+import { ChatColumnSessionContext } from '../../../chatColumnSession';
+import { ChatSurfaceContext, type ChatSurfaceMode } from '../../../chatSurfaceContextValue';
+import { LiveFinalActivityContext, LiveTurnHoistedPagesContext, ShownPartStreamPhaseContext } from '../../../components/liveActivityContext';
+import { ActivityRowSkipContext } from '../../../lib/turns/activityRows';
+import type { TurnGroupingContext } from '../../../lib/turns/types';
+import { loadMarkdownRendererModule } from '../../../markdownRendererLoader';
+import { MessageSliceContext } from '../../../message/messageSliceContext';
+import { canonicalChildren } from '../canonicalHtml';
+import { IslandHost } from '../IslandHost';
+import { IslandHub } from '../islandHub';
+import type { NativeView } from '../types';
+import { useNativeContext } from '../useNativeContext';
+import { createNativeAssistantMessage, type AssistantMessageInput } from './assistantMessage';
+
+const unavailable = (): never => { throw new Error('Rendering called an unexpected runtime API'); };
+const runtimeApis = (runtime: RuntimeAPIs['runtime']): RuntimeAPIs => ({
+    runtime,
+    get terminal() { return unavailable(); },
+    get git() { return unavailable(); },
+    files: { listDirectory: unavailable, search: unavailable, createDirectory: unavailable },
+    get settings() { return unavailable(); },
+    get permissions() { return unavailable(); },
+    get notifications() { return unavailable(); },
+    get sourceControl() { return unavailable(); },
+});
+const runtime = runtimeApis({ platform: 'web', isDesktop: false, isVSCode: false });
+const theme = getDefaultTheme(false);
+const themeContext: ThemeContextValue = {
+    currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
+    setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
+    deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+    themeMode: 'light', setThemeMode: unavailable, lightThemeId: theme.metadata.id,
+    darkThemeId: getDefaultTheme(true).metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
+};
+const sdk = OpenCode.make({
+    baseUrl: 'http://localhost',
+    fetch: async (request) => new URL(String(request)).pathname.includes('event')
+        ? new Response(new ReadableStream({}), { headers: { 'Content-Type': 'text/event-stream' } })
+        : Response.json([]),
+});
+const sessionId = 'assistant-parity';
+const messageId = 'answer';
+const record = { messageID: messageId, sessionID: sessionId };
+const created = 1_700_000_000_000;
+const completed = created + 3_000;
+const turn: TurnGroupingContext = {
+    turnId: 'prompt', snapshotTurnId: 'prompt', isFirstAssistantInTurn: true, isLastAssistantInTurn: true,
+    isLatestTurn: true, isWorking: false, hasTools: false, hasReasoning: false,
+    opensAnswerText: true, userMessageCreatedAt: created - 2_000,
+};
+const text = (value: string, id = 'text', settled = true): TextPart => ({
+    ...record, type: 'text', id, text: value, time: { start: created, end: settled ? completed : undefined },
+});
+const reasoning: ReasoningPart = {
+    ...record, type: 'reasoning', id: 'reasoning', text: 'Checking some details.', time: { start: created, end: completed },
+};
+function tool(name: string): ToolPart {
+    return {
+        ...record, id: `tool-${name}`, callID: `call-${name}`, type: 'tool', tool: name,
+        state: { status: 'completed', input: { filePath: '/project/src/a.ts', command: 'git status' }, output: 'Done', time: { start: created, end: completed } },
+    };
+}
+const response = text('## Answer\n\nThe result is ready.');
+const assistant = (parts: Part[] = [response], extra: Partial<AssistantMessage> = {}): AssistantMessageInput => ({
+    message: { info: { id: messageId, sessionID: sessionId, role: 'assistant', agent: 'build', providerID: 'openai',
+        modelID: 'model-parity', time: { created, completed }, finish: 'stop', ...extra }, parts },
+    turnGroupingContext: turn,
+});
+const streaming = (value: string): AssistantMessageInput => ({
+    ...assistant([tool('read'), text(value, 'text', false)], { time: { created }, finish: undefined }),
+    isInActiveTurn: true, activeStreamingPhase: 'cooldown',
+});
+
+let browser: Window;
+let root: Root;
+let host: HTMLDivElement;
+let saved: Map<string, PropertyDescriptor | undefined>;
+let oldUi: ReturnType<typeof useUIStore.getState>;
+let view: NativeView<AssistantMessageInput> | undefined;
+let sessions: ReturnType<typeof useGlobalSessionsStore.getState>['entityById'];
+let registeredRuntime: RuntimeAPIs | null;
+
+beforeAll(async () => {
+    await loadMarkdownRendererModule();
+    await import('../../../message/ToolOutputDialog');
+});
+beforeEach(() => {
+    browser = new Window({ url: 'http://localhost/' });
+    const globals = {
+        window: browser, document: browser.document, navigator: browser.navigator,
+        localStorage: browser.localStorage, customElements: browser.customElements,
+        Node: browser.Node, Text: browser.Text, NodeList: browser.NodeList, Element: browser.Element,
+        HTMLElement: browser.HTMLElement, SVGElement: browser.SVGElement, HTMLButtonElement: browser.HTMLButtonElement,
+        HTMLAnchorElement: browser.HTMLAnchorElement, Event: browser.Event, CustomEvent: browser.CustomEvent,
+        MouseEvent: browser.MouseEvent, KeyboardEvent: browser.KeyboardEvent, Range: browser.Range,
+        DOMParser: browser.DOMParser, XMLSerializer: browser.XMLSerializer,
+        MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
+        IntersectionObserver: browser.IntersectionObserver, getComputedStyle: browser.getComputedStyle.bind(browser),
+        requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
+        cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser), IS_REACT_ACT_ENVIRONMENT: true,
+        fetch: async (input: Request | string | URL) => {
+            const pathname = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname;
+            if (pathname === '/api/session-warming') return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
+            if (pathname.endsWith('/home')) return Response.json({ home: '/home/test' });
+            return Response.json([]);
+        },
+    };
+    saved = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+    for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    oldUi = useUIStore.getState();
+    registeredRuntime = getRegisteredRuntimeAPIs();
+    sessions = useGlobalSessionsStore.getState().entityById;
+    useUIStore.setState({ showReasoningTraces: true, collapsibleThinkingBlocks: true, showSplitAssistantMessageActions: false });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(async () => {
+    await act(async () => {
+        view?.dispose();
+        root.unmount();
+    });
+    view = undefined;
+    useMessageSelectionStore.getState().end();
+    useGlobalSessionsStore.setState({ entityById: sessions });
+    useUIStore.setState(oldUi);
+    registerRuntimeAPIs(registeredRuntime);
+    await browser.happyDOM.abort();
+    for (const [key, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+    }
+});
+
+function NativeFixture({ value, hub }: { value: AssistantMessageInput; hub: IslandHub }) {
+    const context = useNativeContext(hub, sessionId, undefined);
+    const ref = React.useRef<HTMLDivElement>(null);
+    React.useLayoutEffect(() => {
+        if (view) {
+            view.update(value, context);
+        } else {
+            view = createNativeAssistantMessage(value, context);
+            ref.current?.append(view.element);
+        }
+        hub.commit();
+    }, [context, hub, value]);
+    return <div data-native="" ref={ref}><IslandHost hub={hub} /></div>;
+}
+
+async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new IslandHub()) {
+    await act(async () => {
+        root.render(
+            <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
+                <SyncProvider sdk={sdk} directory="">
+                    <ThemeSystemContext.Provider value={themeContext}>
+                        <I18nProvider>
+                            <ChatColumnSessionContext.Provider value={{ sessionId, directory: null }}>
+                                <ChatSurfaceContext.Provider value={surface}>
+                                    <div data-react="">
+                                        <MessageSliceContext.Provider value={value.slice ?? null}>
+                                            <LiveFinalActivityContext.Provider value={value.liveFinalActivity ?? null}>
+                                                <LiveTurnHoistedPagesContext.Provider value={value.hoistedPages ?? null}>
+                                                    <ShownPartStreamPhaseContext.Provider value={value.shownPartStreamPhase ?? (() => 'completed')}>
+                                                        <ActivityRowSkipContext.Provider value={value.activityRowSkip ?? null}>
+                                                            <ChatMessage {...value} />
+                                                        </ActivityRowSkipContext.Provider>
+                                                    </ShownPartStreamPhaseContext.Provider>
+                                                </LiveTurnHoistedPagesContext.Provider>
+                                            </LiveFinalActivityContext.Provider>
+                                        </MessageSliceContext.Provider>
+                                    </div>
+                                    <NativeFixture value={value} hub={hub} />
+                                </ChatSurfaceContext.Provider>
+                            </ChatColumnSessionContext.Provider>
+                        </I18nProvider>
+                    </ThemeSystemContext.Provider>
+                </SyncProvider>
+            </RuntimeAPIContext.Provider>,
+        );
+    });
+    const react = host.querySelector('[data-react]');
+    const native = host.querySelector('[data-native]');
+    if (!react || !native) throw new Error('Fixture failed to mount');
+    return { react, native, hub };
+}
+
+function markup(node: Element): string {
+    const copy = node.cloneNode(true);
+    if (!(copy instanceof Element)) throw new Error('The fixture must be an element');
+    for (const anchor of copy.querySelectorAll('[data-oc-island]')) {
+        anchor.replaceWith(...anchor.childNodes);
+    }
+    for (const element of copy.querySelectorAll('*')) {
+        for (const name of element.getAttributeNames()) {
+            const value = element.getAttribute(name);
+            if (value === null) continue;
+            let normalized = value.replace(/(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_)/g, 'react-id');
+            if (name === 'style') normalized = normalized.replace(/\s*:\s*/g, ':').replace(/\s*;\s*/g, ';').replace(/;$/, '');
+            if (value !== normalized) element.setAttribute(name, normalized);
+        }
+    }
+    return canonicalChildren(copy);
+}
+
+async function compare(value: AssistantMessageInput, surface?: ChatSurfaceMode) {
+    const { react, native } = await draw(value, surface);
+    expect(markup(native)).toBe(markup(react));
+}
+
+test('completed answer includes duration, action buttons and native file pills', async () => {
+    await compare({ ...assistant(), turnGroupingContext: {
+        ...turn, earlierAssistantText: ['Previous step.'],
+        changedFiles: [
+            { file: 'src/a.ts', additions: 3, deletions: 1 },
+            { file: 'src/b.ts', inTurnDiff: false },
+            { file: 'src/c.ts' }, { file: 'src/d.ts' }, { file: 'src/e.ts' },
+        ],
+    } });
+});
+test('streaming answer uses the live phase', async () => {
+    const value = streaming('One finished sentence.\n\nThe next starts');
+    await compare(value);
+    expect(host.querySelector('[data-native] [data-streaming-reply]')?.textContent).toContain('One finished sentence.');
+});
+test('step actions follow the text without inserting a turn footer', async () => {
+    useUIStore.setState({ showSplitAssistantMessageActions: true });
+    await compare({ ...assistant([response, tool('bash')], { finish: 'tool-calls' }),
+        turnGroupingContext: { ...turn, isLastAssistantInTurn: false } });
+});
+test('each slice keeps its answer range, selection key and footer placement', async () => {
+    const value = assistant([text(`${'A paragraph. '.repeat(160)}\n\nSecond paragraph.`)]);
+    const boundary = { partId: 'text', offset: 12 * 80 };
+    const first = await draw({ ...value, slice: { to: boundary, index: 0, count: 2 } });
+    expect(markup(first.native)).toBe(markup(first.react));
+    const last = await draw({ ...value, slice: { from: boundary, index: 1, count: 2 } }, 'default', first.hub);
+    expect(markup(last.native)).toBe(markup(last.react));
+});
+test('tool rows keep their order with text', async () => {
+    await compare(assistant([tool('read'), text('A comment on the work.', 'lead'), tool('bash'), response]));
+});
+test('reasoning renders its measured disclosure', async () => {
+    await compare(assistant([reasoning, response]));
+});
+test('plain reasoning uses native text', async () => {
+    useUIStore.setState({ collapsibleThinkingBlocks: false });
+    await compare(assistant([reasoning, response]));
+});
+test('session notice parts remain in reading order', async () => {
+    const notice = sessionNoticePart({ id: 'notice', sessionID: sessionId, role: 'synthetic', time: { created }, text: 'Restarted' },
+        { kind: 'plugin', label: 'Plugin notice', text: 'Restarted' }, messageId, 'before');
+    await compare(assistant([notice, response]));
+    expect(host.querySelector('[data-native]')?.textContent).toContain('Plugin notice');
+});
+test('the short error notice replaces copy text', async () => {
+    await compare(assistant([], { finish: 'error', error: { type: 'APIError', message: 'Something went wrong' } }));
+    expect(host.querySelector('[data-native]')?.textContent).toContain('Something went wrong');
+});
+test('long error and response details retain disclosure controls', async () => {
+    await compare(assistant([], { finish: 'error', error: {
+        type: 'APIError', message: 'A long error. '.repeat(80), response: { body: '{ "failure": true }' },
+    } }));
+    expect(host.querySelector('[data-native] .ps-7 button')).not.toBeNull();
+});
+test('collapsed final activity leaves the answer and suppresses earlier tool rows', async () => {
+    const value = {
+        ...assistant([tool('bash'), reasoning, response]),
+        liveFinalActivity: { messageId, expanded: false, contentId: 'fold', pages: [] },
+    };
+    const { react, native, hub } = await draw(value);
+    expect(markup(native)).toBe(markup(react));
+    expect(native.querySelector('[data-live-activity-content]')?.getAttribute('aria-hidden')).toBe('true');
+    const opened = await draw({ ...value, liveFinalActivity: { ...value.liveFinalActivity, expanded: true } }, 'default', hub);
+    expect(markup(opened.native)).toBe(markup(opened.react));
+    expect(opened.native.querySelector('[data-live-activity-content]')?.getAttribute('aria-hidden')).toBe('false');
+});
+test('activity and hoisted page entries already drawn elsewhere stay out of the answer row', async () => {
+    const hiddenPage = text('Already visible above the answer.', 'page-text');
+    const value = {
+        ...assistant([tool('bash'), reasoning, hiddenPage, response]),
+        hoistedPages: new Set([hiddenPage.id]),
+        activityRowSkip: { messageId, rows: 1 },
+    };
+    await compare(value);
+    expect(host.querySelector('[data-native]')?.textContent).not.toContain(hiddenPage.text);
+});
+test('a cached transcript record keeps the same rendered answer actions', async () => {
+    const value = assistant();
+    markCachedTranscript([value.message]);
+    await compare(value);
+});
+test('an answer pinned into context shows the pressed action', async () => {
+    useGlobalSessionsStore.setState({ entityById: new Map(sessions).set(sessionId, {
+        id: sessionId, projectID: 'project', directory: '/project', title: 'Parity',
+        cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+        time: { created, updated: completed },
+        metadata: { openchamber: { context_obligatory_messages: [{ id: messageId, createdAt: created, role: 'assistant' }] } },
+    }) });
+    await compare(assistant());
+    expect(host.querySelector('[data-native] [data-message-footer] button[aria-pressed="true"]')).not.toBeNull();
+});
+test('selected answer keeps its checkbox and highlight mark as direct children', async () => {
+    useMessageSelectionStore.getState().begin(sessionId, 'answer:prompt');
+    const { native, react } = await draw(assistant());
+    expect(markup(native)).toBe(markup(react));
+    expect(native.querySelector('[data-message-select-unit] > [data-message-selection-mark="selected"] [role="checkbox"]')).not.toBeNull();
+});
+test('mobile puts answer actions behind the sheet button', async () => {
+    browser.happyDOM.setViewport({ width: 390, height: 800 });
+    Object.defineProperty(browser.navigator, 'maxTouchPoints', { configurable: true, value: 1 });
+    await compare(assistant());
+    const button = host.querySelector('[data-native] [data-message-footer] button[data-message-action-group]');
+    if (!(button instanceof HTMLButtonElement)) throw new Error('The mobile sheet button did not mount');
+    await act(async () => { button.click(); });
+    expect(document.querySelector('#mobile-overlay-root [role="dialog"]')?.getAttribute('aria-label')).toBe(button.getAttribute('aria-label'));
+});
+test('peek omits the turn footer', async () => {
+    await compare(assistant(), 'peek');
+    expect(host.querySelector('[data-native] [data-message-footer]')).toBeNull();
+});
+test('VS Code omits the pin and keeps its desktop actions', async () => {
+    registerRuntimeAPIs(runtimeApis({ platform: 'vscode', isDesktop: false, isVSCode: true }));
+    await compare(assistant());
+    const actions = host.querySelector('[data-native] [data-message-footer] [data-message-action-group]');
+    expect(actions?.tagName).toBe('DIV');
+    expect(actions?.querySelector('[aria-pressed]')).toBeNull();
+});
+test('streamed growth mutates only the answer text and never reveals a shorter snapshot', async () => {
+    const oldText = 'First completed paragraph.\n\nIn progress';
+    const expanded = 'First completed paragraph.\n\nSecond completed paragraph.\n\nIn progress';
+    const originalNow = Date.now;
+    let now = created;
+    Date.now = () => now;
+    let observer: MutationObserver | undefined;
+    try {
+        const { native, hub } = await draw(streaming(oldText));
+        const target = native.querySelector('[data-streaming-reply]');
+        if (!target) throw new Error('The streaming part did not mount');
+        const original = target.textContent;
+        const updates: MutationRecord[] = [];
+        const emitted = new Promise<MutationRecord[]>((resolve) => {
+            observer = new MutationObserver((records) => {
+                updates.push(...records);
+                if (target.textContent?.includes('Second completed paragraph.')) resolve(updates);
+            });
+            observer.observe(native, { subtree: true, attributes: true, childList: true, characterData: true });
+        });
+        await draw(streaming(expanded), 'default', hub);
+        expect(target.textContent).toBe(original);
+        await act(async () => {
+            const mutations = await emitted;
+            expect(mutations.length).toBeGreaterThan(0);
+            expect(mutations.every((mutation) => target.contains(mutation.target))).toBe(true);
+        });
+        const revealed = target.textContent;
+        now = created + 401;
+        await draw(streaming('Short.\n\nStill growing'), 'default', hub);
+        expect(target.textContent).toBe(revealed);
+
+        const finalText = `${expanded} and then settled.`;
+        const final = streaming(finalText);
+        await draw({ ...final, message: { ...final.message, parts: [tool('read'), text(finalText)] } },
+            'default', hub);
+        expect(target.hasAttribute('data-streaming-reply')).toBe(false);
+        expect(target.textContent).toContain('and then settled.');
+    } finally {
+        observer?.disconnect();
+        Date.now = originalNow;
+    }
+});

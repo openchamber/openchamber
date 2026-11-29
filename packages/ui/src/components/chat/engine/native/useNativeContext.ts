@@ -6,16 +6,26 @@ import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 import type { IslandHub } from './islandHub';
 import type { NativeContext } from './types';
+import { useNativeToolRowsEnvironment } from './tools/useNativeToolRowsEnvironment';
+import { useNativeUserEnvironment } from './user/userEnvironment';
+import { useNativeAssistantEnvironment } from './assistant/assistantEnvironment';
 
 export const useNativeContext = (hub: IslandHub, sessionId: string, directory: string | undefined): NativeContext => {
     const i18n = useI18n();
     const device = useDeviceInfo();
+    const toolRows = useNativeToolRowsEnvironment(directory);
+    const user = useNativeUserEnvironment(directory);
+    const assistant = useNativeAssistantEnvironment(sessionId);
     const settings = useUIStore(useShallow((state) => ({
         showToolFileIcons: state.showToolFileIcons,
         showReasoningTraces: state.showReasoningTraces,
+        showLiveActivityPreview: state.showLiveActivityPreview,
+        collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,
+        showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
         collapsibleUserMessages: state.collapsibleUserMessages,
         userMessageRenderingMode: state.userMessageRenderingMode,
         timeFormatPreference: state.timeFormatPreference,
+        stickyUserHeader: state.stickyUserHeader,
     })));
     return React.useMemo<NativeContext>(() => ({
         islands: hub,
@@ -24,5 +34,8 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
         directory,
         sessionId,
         settings,
-    }), [device, directory, hub, i18n, sessionId, settings]);
+        toolRows,
+        user,
+        assistant,
+    }), [assistant, device, directory, hub, i18n, sessionId, settings, toolRows, user]);
 };

@@ -1836,7 +1836,7 @@ diffs-container {
   }
   [data-user-message-collapsed] > .markdown-content [data-oc-streamdown] > *,
   [data-user-message-collapsed] > .markdown-content [data-oc-markdown-block] > *,
-  [data-user-message-collapsed] > .markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-markdown-island]) > * {
+  [data-user-message-collapsed] > .markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-island]) > * {
     margin-block: 0 !important;
   }
   [data-user-message-collapsed] > .markdown-content [data-streamdown='code-block'] {
@@ -1876,7 +1876,7 @@ diffs-container {
 
 .markdown-content [data-oc-streamdown] > :where(:not([data-oc-markdown-block])),
 .markdown-content [data-oc-markdown-block] > *,
-.markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-markdown-island]) > * {
+.markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-island]) > * {
   --oc-block-margin-start: var(--markdown-paragraph-spacing);
   --oc-block-margin-end: var(--markdown-paragraph-spacing);
   margin-block-start: var(--markdown-paragraph-spacing);
@@ -1902,12 +1902,12 @@ diffs-container {
 }
 
 .markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]),
-.markdown-content [data-oc-streamdown] > :where([data-oc-markdown-island]):first-child > :first-child {
+.markdown-content [data-oc-streamdown] > :where([data-oc-island]):first-child > :first-child {
   margin-block-start: 0 !important;
 }
 
 .markdown-content [data-oc-streamdown] > :last-child:not([data-oc-markdown-block]),
-.markdown-content [data-oc-streamdown] > :where([data-oc-markdown-island]):last-child > :last-child {
+.markdown-content [data-oc-streamdown] > :where([data-oc-island]):last-child > :last-child {
   margin-block-end: 0 !important;
 }
 
@@ -1931,7 +1931,7 @@ diffs-container {
 }
 
 .markdown-content [data-oc-markdown-block] > :first-child,
-.markdown-content [data-oc-markdown-block] > :where([data-oc-markdown-island]):first-child > :first-child {
+.markdown-content [data-oc-markdown-block] > :where([data-oc-island]):first-child > :first-child {
   margin-block-start: var(--oc-block-edge-start, var(--oc-block-margin-start)) !important;
 }
 
@@ -1943,12 +1943,12 @@ diffs-container {
 }
 
 [data-answer-continues] .markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]),
-[data-answer-continues] .markdown-content [data-oc-streamdown] > :where([data-oc-markdown-island]):first-child > :first-child {
+[data-answer-continues] .markdown-content [data-oc-streamdown] > :where([data-oc-island]):first-child > :first-child {
   margin-block-start: var(--oc-block-margin-start) !important;
 }
 
 .markdown-content [data-oc-markdown-block] > :last-child,
-.markdown-content [data-oc-markdown-block] > :where([data-oc-markdown-island]):last-child > :last-child {
+.markdown-content [data-oc-markdown-block] > :where([data-oc-island]):last-child > :last-child {
   margin-block-end: var(--oc-block-edge-end, var(--oc-block-margin-end)) !important;
 }
 
