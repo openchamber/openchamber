@@ -19,11 +19,11 @@ import { filterVisibleParts, normalizeParts } from '../../../message/partUtils';
 import { steerOutlinePath, STEER_OUTLINE_DASHARRAY, STEER_OUTLINE_STROKE } from '../../../message/steerOutlinePath';
 import type { AgentMentionInfo } from '../../../message/types';
 import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from '../../../messageSelection/useMessageSelectionClicks';
-import { el, islandHost, setAttributes, syncAttribute, syncClass, syncText } from '../dom';
+import { el, setAttributes, syncAttribute, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import { createMessagePopup } from '../messagePopup';
-import { UserMessageActions } from './UserMessageIslands';
+import { createUserActions } from './userActions';
 import { createUserMessageBody } from './userMessageBody';
 
 export type UserMessageInput = {
@@ -103,8 +103,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
 
     let context = initialContext;
     let hidden = true;
-    let actions: IslandHandle | undefined;
-    const actionsHost = islandHost();
+    let actions: ReturnType<typeof createUserActions> | undefined;
     let selectionMark: HTMLElement | undefined;
     let selectionCheckbox: IslandHandle | undefined;
     let selectionKey: string | undefined;
@@ -254,7 +253,6 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             syncAttribute(element, 'data-message-continues', undefined);
             column.remove();
             actions?.dispose();
-            actionsHost.remove();
             actions = undefined;
             if (!wasHidden) body.dispose();
             syncSelection(undefined, undefined, true, sessionID);
@@ -265,7 +263,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         syncAttribute(element, 'hidden', undefined);
         if (!column.parentElement) element.append(column);
         animateShell(Boolean(input.animateUserOnMount));
-        const { isMobile, isTablet, hasTouchInput } = next.device;
+        const { isMobile } = next.device;
         const surface = next.user?.surface ?? 'default';
         const sliceName = slice?.from ? `${slice.from.partId}:${slice.from.offset}` : undefined;
         syncAttribute(element, 'id', sliceName ? undefined : `message-${id}`);
@@ -285,26 +283,9 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         setWaiting(pending);
         body.update({ parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
 
-        const actionPropsChanged = !oldInput || oldInput.message.info !== message.info || oldInput.message.parts !== message.parts
-            || oldInput.isPending !== input.isPending || oldInput.historyActionsLocked !== input.historyActionsLocked
-            || oldInput.messageCreatedAt !== input.messageCreatedAt || oldContext?.device !== next.device
-            || (oldContext?.user?.surface ?? 'default') !== surface
-            || (oldContext?.user ? oldContext.user.sessionId : oldContext?.sessionId) !== (next.user ? next.user.sessionId : next.sessionId)
-            || oldInput.visibleParts !== input.visibleParts || oldContext?.settings?.showReasoningTraces !== next.settings?.showReasoningTraces
-            || oldContext?.user?.descriptorOf !== next.user?.descriptorOf;
-        if (!actions || actionPropsChanged) {
-            const historyLocked = input.historyActionsLocked ?? (pending || isCachedTranscriptRecord(message.info));
-            const actionElement = <UserMessageActions message={message} text={text} createdAt={creation}
-                historyActionsLocked={historyLocked} pending={pending} isMobile={isMobile}
-                alwaysShowActions={isMobile || isTablet} hasTouchInput={hasTouchInput}
-                selectMessages={key ? () => useMessageSelectionStore.getState().begin(sessionID, key) : undefined}
-                />;
-            if (actions) actions.update(actionElement);
-            else {
-                shell.append(actionsHost);
-                actions = context.islands.mount(actionsHost, actionElement);
-            }
-        }
+        actions ??= createUserActions(shell);
+        actions.update({ message, text, createdAt: creation, pending, selectionKey: key,
+            historyLocked: input.historyActionsLocked ?? (pending || isCachedTranscriptRecord(message.info)) }, next);
     };
     update(initial, initialContext);
 
@@ -318,7 +299,6 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             removeOutline?.();
             cancelAnimationFrame?.();
             actions?.dispose();
-            actionsHost.remove();
             selectionCheckbox?.dispose();
             body.dispose();
         },

@@ -18,18 +18,28 @@ origin. The transcript owns the row, its position and its lifetime.
 - Native row views receive live presentation state through `NativeContext`.
   Attachment citations and the attachment tiles resolve the same preview
   target before opening a file, navigating to an item, or showing a dialog.
-  The row owns the preview overlay; its action portal handles no preview state.
+  The row owns the preview overlay separately from the action strip.
 - A caller can pass already projected `visibleParts`. During collapse,
   unchanged parts keep their DOM nodes so text selection and focus survive.
-- The actions portal renders last in the shell. The title portal renders
-  no DOM and publishes the source session title to the native footer.
+- The native action strip renders last in the shell. A text prompt and its
+  origin link mount no row islands when the menu or sheet is closed.
+- The origin title follows the newest live source session across directories,
+  with the title carried by the prompt as a fallback. The row subscribes only
+  while it shows an origin and unsubscribes when that origin changes or leaves.
 
 ## Decisions
 
-### Why action and file controls stay React
+### Why the action strip opens React overlays
 
-The actions row uses the existing dropdown and mobile sheet, and its island
-keeps the copy and pin feedback together. The attachment strip's box and
-scroller are native, with the tooltip-wrapped tiles and measured scrollbar
-as portals into those existing elements. The selection checkbox likewise
-mounts into the native marker so selection CSS keeps its direct child.
+Native buttons keep the existing visibility classes and send tooltip labels
+to the list singleton. The desktop dropdown uses the native button as an
+explicit anchor so it keeps the shared positioning, keyboard navigation and
+menu items. Tab closes the portalled menu and resumes sequential focus from
+the native trigger. Tablet and mobile keep the shared sheet. Pin state is
+read from the store when the overlay opens and watched while it is open.
+
+### Which user content still uses row islands
+
+The attachment box and scroller are native. The existing attachment tiles,
+measured scrollbar, and selection checkbox still mount in their slots. Shared
+page and rich context previews keep their own renderers.
