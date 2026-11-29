@@ -210,6 +210,7 @@
     "bun-pty@0.6.0": "bun-patches/bun-pty@0.6.0.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
     "@legendapp/list@3.7.2": "bun-patches/@legendapp%2Flist@3.7.2.patch",
-    "zod@4.6.7": "bun-patches/zod@4.6.7.patch"
+    "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
+    "streamdown@2.7.1": "bun-patches/streamdown@2.7.1.patch"
   }
 }

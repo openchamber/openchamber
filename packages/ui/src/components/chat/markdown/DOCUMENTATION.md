@@ -55,6 +55,10 @@ This module owns shared Markdown parsing, sanitization, presentation, code highl
 
 ## Decisions
 
+### Why a remounted block reuses its parsed tree
+
+Streamdown parsed and transformed every block again whenever the block rendered, and the transcript remounts a row each time it scrolls back into view. Our patch (`bun-patches/streamdown@2.7.1.patch`, `ocParsed` in the block renderer) keeps the tree `runSync` returns per processor and source text, at most 400 blocks or 200,000 tree nodes per processor, oldest first out. A block over 32,000 characters or 50,000 nodes is parsed every time and never admitted, so one long file preview cannot flush the chat's entries, and the budget counts nodes because math expands a few characters into many. Streamdown already shares one processor between renderers whose plugins have the same names and serializable options, so the same source through the same processor gives the same tree; the plugins here read nothing but the source and their options. The tree is never handed out for mutation: when a block asks for URL transforms or element filtering, which rewrite the tree in place, it is parsed afresh. React elements are still built per render, because the components object is new per renderer. Scrolling back and forth through a long chat, parsing fell from 1.1 to 1.9 ms/s to under 0.1. Carry the patch over when bumping streamdown.
+
 ### Why renderer identity stays fixed for a mount
 
 A renderer uses the already loaded implementation synchronously when available,

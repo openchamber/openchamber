@@ -500,6 +500,7 @@
     "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
     "bun-pty@0.6.0": "bun-patches/bun-pty@0.6.0.patch",
     "@legendapp/list@3.7.2": "bun-patches/@legendapp%2Flist@3.7.2.patch",
+    "streamdown@2.7.1": "bun-patches/streamdown@2.7.1.patch",
   },
   "overrides": {
     "@codemirror/autocomplete": "6.20.4",
