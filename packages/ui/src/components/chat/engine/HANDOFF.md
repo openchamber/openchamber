@@ -35,62 +35,122 @@ Proof required before landing:
    replay), `packages/ui/tests/chat-history-scroll.browser.mjs` green, unit tests
    `MessageList.navigation`, `lines.parity`, `LiveTurnActivity`,
    `useChatTimelineScroll` 66 pass. Phase-1 review (9 findings) fixed.
-2. **Native rows.** In progress, uncommitted in the working tree (see below).
-3. **Runtimes and proof.** VS Code webview, iOS simulator (`serve-sim` skill),
-   Android; scroll hook cleanup of LegendList-era code; rebase onto
-   `bohdan/dev`; perf before/after; final review; land.
+2. **Native rows.** Committed (`feat(chat): build transcript rows natively`).
+   Row kinds, Markdown, tool rows, user and assistant messages, the turn fold,
+   pages and notices are native views; the remaining React pieces are row
+   islands. Proven on the committed tree: gate green, verify chat + ui-blocks
+   90/90, every `native/**/*.parity.test.tsx` green when run alone. Reviewed
+   on gpt-6.2-sol; the 7 findings (waiting notices, sticky prompt focus,
+   streaming code lines, unpublished shared-page card, export overflow from
+   island hosts, loopback preview setting, island hosts sharing native
+   parents) are fixed with tests.
+3. **Island API to the decided shape** (`DOCUMENTATION.md`, *Islands*):
+   engine infrastructure, kept by the coordinator (it touches the list and the
+   scroll contract), then porting units for sol workers. See below.
+4. **Runtimes and proof.** VS Code webview, iOS simulator (`serve-sim` skill),
+   Android; scroll hook cleanup of LegendList-era code; parity oracles turned
+   into fixtures; rebase onto `bohdan/dev`; perf before/after; final review;
+   land.
 
 ### Next concrete step
 
-The maintainer's order: fix the island boundary and API first (written in
-`DOCUMENTATION.md`, *Islands*), settle its *Open questions* (at least the
-tooltip host and lazy mounting of action strips), and only then hand
-mechanical island porting to sol workers on the Linux VM (`workers-pool`
-skill). Then:
+Engine infrastructure, in this order (coordinator):
 
-1. Read the pause reply of the TurnFold worker (session
-   `ses_dd8095ac5ffe5PAiv7uD5BRs01`) for half-done files.
-2. Integrate phase 2: check every native module against the API in
-   `DOCUMENTATION.md` (lazy islands, `display: contents` hosts, no state in
-   islands that must survive release), run all `native/**/*.parity.test.tsx`,
-   `bun check -b` in `packages/ui`, both oxlint configs.
-3. `review-changes` on phase 2, fix, verify chat + ui-blocks, commit.
+1. Row holds: `TranscriptList.holdRows(keys)` (one global set used by the
+   selection hold) becomes counted holders, `hold(key) -> release()`; the
+   selection hold moves onto it.
+2. `OverlaySink` on `NativeContext` (`context.overlays.open(anchor, element)
+   -> { update, close }`), rendered by `IslandHost` at list level, holding the
+   anchor's row while open.
+3. `TranscriptTooltip` singleton reading `data-oc-tooltip` /
+   `data-oc-tooltip-side` through delegated listeners on the list root.
+4. `TranscriptSelectionMenu` singleton replacing the per-message
+   `AssistantSelectionMenu` island.
+5. `native/testing/parity.tsx`: one harness for parity tests (globals,
+   providers, `IslandHost` + overlays, `canonicalHtml` with hosts unwrapped,
+   store seeding).
 
-## Working tree (uncommitted phase 2)
+Then the porting units in *Porting units* run on the Linux VM, one worker
+each, each on top of the infrastructure commit.
 
-Written by sol workers (`openai/gpt-6.2-sol`), each with a parity test and a
-module `DOCUMENTATION.md`; their own nested reviews could not run, so none of
-it has been reviewed:
+## Porting units
 
-- `native/markdown/`: native Markdown from Streamdown's HAST, incremental
-  while streaming; widgets (code actions, tables, Mermaid, media) are islands.
-  Needs `bun-patches/streamdown@2.7.1.patch` (modified in the working tree) to
-  export `parseMarkdownTree`, `renderMarkdownTree`, `prepareStreamingMarkdown`,
-  `hasIncompleteCodeFence`, `suppressMarkdownCaret`; `bun install
-  --frozen-lockfile` applies it. Worker session `ses_dd819b945ffelhhCV7oH2ESSGz`.
-- `native/tools/`: static and expandable tool rows; bodies and shell/subagent
-  controllers are islands. `ses_dd81947f6ffejyirViD5kzlczL`.
-- `native/user/`: user message, body, text and context parts.
-  `ses_dd818ef06ffew47g7hYiqjBnRK`.
-- `native/assistant/`: assistant message, parts, footer; controls and
-  selection menu are islands. `ses_dd8095ac5ffe5PAiv7uD5BRs01`.
-- `native/rows/turnItem.ts` (turn head with the native user message),
-  `turnFold.ts`, `activityCollapse.ts`, `foldIslands.ts`, `turnPages.tsx`,
-  `timelineNotice.ts`, `turnFold.parity.test.tsx`: the TurnFold port, paused
-  mid-work. In the working tree it already deleted `RowContentIsland.tsx`,
-  `timeline/TurnRow.tsx`, `TimelineRow.tsx`, `MessageRow.tsx`,
-  `UngroupedMessageRow.tsx`, `useTurnMessageRenderer.tsx`,
-  `turnMessageRows.test.ts` and `components/useActivityRowGlide.ts`.
-- Many React components under `components/chat/markdown`, `message/` and new
-  hooks in `src/hooks` changed so native views can share their helpers (split
-  pure helpers out, e.g. `markdownCodeSource.ts`, `changedFileChip.ts`,
-  `formatDuration.ts`).
-- `native/types.ts` and `native/useNativeContext.ts` in the working tree carry
-  the phase-2 fields (`user`, `assistant`, `toolRows`, more `settings`); the
-  committed versions are trimmed to phase 1.
+Every unit: read `DOCUMENTATION.md` (*Islands*, *Boundary*, *Porting
+contract*) and the module `DOCUMENTATION.md` of the folder it changes; keep the
+DOM identical to the React component (parity test), mount zero row islands for
+idle interactivity, run its parity files alone with `bun test <file>` in
+`packages/ui`, `bun check -b`, and `bun run check:changed -- --fast` from the
+repo root. No browser is needed. Paths are under
+`packages/ui/src/components/chat/`.
 
-At the time of writing `bun check -b` in `packages/ui` passes on the working
-tree; lint, parity tests and verify were not run on the combined tree.
+- **U1 Assistant action strip native.** Replace the `AssistantControls` row
+  island (`engine/native/assistant/assistantIslands.tsx`, mounted in
+  `assistantMessage.tsx`) with native buttons and footer meta built from
+  `message/body/AssistantMessageBody.tsx` and `message/body/AssistantTurnFooter.tsx`:
+  copy, copy turn, copy link, fork/revert entries, context pin, select
+  messages, guest actions, model/agent/duration labels. Menus and the mobile
+  action sheet (`message/body/useFooterSheetActions.tsx`) open through
+  `context.overlays.open`. Store reads (pin state, guest actions, selection
+  entry) come from `useNativeAssistantEnvironment`. Proof: extend
+  `assistantMessage.parity.test.tsx` with desktop, tablet and mobile strips,
+  each button's store call, the menu and sheet opening as overlays, and zero
+  row islands for a completed text-only message.
+- **U2 User action strip native.** Same for `UserMessageActions` and
+  `PromptOriginTitle` (`engine/native/user/UserMessageIslands.tsx`, mounted in
+  `userMessage.tsx` and `userMessageBody.tsx`); reference behavior in
+  `message/MessageBody.userActionsRow.test.tsx`. Proof:
+  `userMessage.parity.test.tsx` plus the scenarios of that test against the
+  native view.
+- **U3 Tooltips to the singleton.** Replace `nativeTooltip`
+  (`engine/native/tools/toolDom.tsx`) and every `NativeHoverTooltip` /
+  `HoverTooltip` inside native views (tool rows, patch files, changed-file
+  chips, the changed-file overflow in `assistantFooter.tsx`, which becomes a
+  native button) with `data-oc-tooltip`. Proof: parity HTML plus the label
+  and side attributes per button in `toolRows.parity.test.tsx` and
+  `assistantMessage.parity.test.tsx`.
+- **U4 Dialogs to overlays.** The per-message `ToolOutputDialog` popup in
+  `assistantMessage.tsx` (`AssistantPopup`), the user message popup and image
+  previews, and every `onShowPopup` from tool bodies go through
+  `context.overlays.open`. Proof: opening mounts one overlay and holds the
+  row, closing releases both, `setImagePreviewOpen` keeps its current calls.
+- **U5 Assistant error content native.** `AssistantErrorText`,
+  `LongErrorText` and `ErrorResponseDetails` (`message/body/AssistantMessageBody.tsx`)
+  rendered natively, with the error text through `NativeMarkdownView`. Proof:
+  parity against `AssistantErrorContent` for short, long (expand) and
+  response-body errors.
+- **U6 Code block actions native.** `MarkdownCodeActions`
+  (`markdown/MarkdownCode.tsx`: copy, wrap, proposal actions) native inside
+  `engine/native/markdown/nativeMarkdown.ts`; only the runnable reply command
+  (`ReplyCommandCode` in `engine/native/markdown/markdownIslands.tsx`) stays a
+  row island, for settled runnable blocks. Proof: `nativeMarkdown.parity.test.tsx`
+  fences corpus static and streamed, copy writes the same text, the
+  streaming-code test keeps passing.
+- **U7 Timeline notices native.** `message/TimelineNotice.tsx` and
+  `SessionPromptNotice` native (buttons native, tooltips through
+  `data-oc-tooltip`, session reads through an environment), used by
+  `engine/native/rows/timelineNotice.ts`, `turnItem.ts`, `turnFold.ts`,
+  `rowView.ts`. Proof: a new `rows/timelineNotice.parity.test.tsx` covering
+  every notice kind the component renders, first-row and in-turn.
+- **U8 Session notice block native.** `message/SessionNoticeBlock.tsx`
+  (mounted from `engine/native/assistant/assistantParts.tsx`) native, with the
+  repository URL matcher and chat link opener from an environment. Proof:
+  parity per notice kind.
+- **U9 Reasoning header native.** `message/parts/ReasoningPart.tsx`: the
+  collapsed disclosure and header native; the expanded body with
+  `ScrollableOverlay` stays a row island mounted only while expanded. Proof:
+  parity collapsed, expanded, streaming, and the search reveal
+  (`search/reasoningReveal`).
+- **U10 Assistant file attachments native.** `MessageFilesDisplay` in
+  `assistantMessage.tsx` native tiles; previews open through overlays (after
+  U4). Proof: parity with image and file attachments.
+- **U11 Tool row parity coverage.** `engine/native/tools/toolRows.parity.test.tsx`
+  has one test; cover every tool kind (static, expandable, apply_patch,
+  shell, subagent, guest presentation, error, pending, live duration) and
+  their collapsed/expanded and mobile forms. Fix any difference found.
+
+## Working tree
+
+Clean after the phase-2 commit except this documentation.
 
 ## Measurements
 
@@ -145,6 +205,8 @@ How to rerun:
   components (named hooks in `src/hooks`); timers via `lib/timing`; no
   `mock.module` in tests; file-size ratchet (`useChatTimelineScroll` may not
   grow, hence `useActiveTurnSpy`, `useTranscriptSelectionHold`).
+- When `expect(node).toBe(otherNode)` fails on happy-dom nodes, bun hangs
+  printing them until the test times out; compare `a === b` instead.
 - Nested subagents cannot start `review-changes`; run reviews from the
   coordinating session.
 - Laptop: one heavy job of this work at a time, at most two across sessions;
