@@ -57,7 +57,6 @@ type FolderCatalog = {
   agents: TestAgent[];
   loaded: boolean;
 };
-let folderCatalogs = new Map<string, FolderCatalog>();
 /** Every folder a catalog load was asked for, as `resource:folder`. */
 const catalogLoads: string[] = [];
 /** Models and agents another directory's catalog lists, for the display fallback. */
@@ -75,6 +74,7 @@ const lastSelectedWrites: string[] = [];
 const pendingModelWrites: string[] = [];
 
 type ConfigState = {
+  directoryScoped: Record<string, FolderCatalog>;
   providers: typeof provider[];
   agents: TestAgent[];
   providersLoaded: boolean;
@@ -107,6 +107,7 @@ type ConfigState = {
 };
 
 const useConfigStore = create<ConfigState>((set, get) => ({
+  directoryScoped: {},
   providers: [provider],
   agents: [agent],
   providersLoaded: true,
@@ -329,13 +330,13 @@ mock.module('@/stores/useConfigStore', () => ({
   selectIsModelMissingFromCatalog: () => false,
   selectCatalogLoadedForDirectory: (state: ConfigState, resource: 'models' | 'agents', directory?: string | null) => (directory == null
     ? (resource === 'models' ? state.providersLoaded : state.agentsLoaded)
-    : folderCatalogs.get(directory)?.loaded ?? false),
+    : state.directoryScoped[directory]?.loaded ?? false),
   selectConfigAgentsForDirectory: (state: ConfigState, directory?: string | null) => (directory == null
     ? state.agents
-    : folderCatalogs.get(directory)?.agents ?? []),
+    : state.directoryScoped[directory]?.agents ?? []),
   selectProvidersForDirectory: (state: ConfigState, directory?: string | null) => (directory == null
     ? state.providers
-    : folderCatalogs.get(directory)?.providers ?? []),
+    : state.directoryScoped[directory]?.providers ?? []),
   // The active catalog first, then what other directories' catalogs know.
   selectKnownCatalogModel: (state: ConfigState, providerId: string, modelId: string) =>
     state.providers.find((provider) => provider.id === providerId)?.models.find((entry) => entry.id === modelId)
@@ -1609,7 +1610,7 @@ describe('ModelControls in a pinned column', () => {
     useSelectionStore.setState({ savedVariant: undefined, sessionAgentSelections: new Map() });
     useUIStore.setState({ isMobile: false, isModelSelectorOpen: false, lastUsedEfforts: {} });
     useConfigStore.setState({ providers: [provider], agents: [agent], providersLoaded: true, agentsLoaded: true });
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [pinnedProvider], agents: [agent, stockAgent], loaded: true }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [pinnedProvider], agents: [agent, stockAgent], loaded: true } } });
   });
 
   // The main chat's folder lacks `stock` and the pinned model; the pinned
@@ -1640,7 +1641,7 @@ describe('ModelControls in a pinned column', () => {
   test('arrow keys cycle the efforts its own folder gives the model', async () => {
     // Same provider and model id in both folders, with other efforts in the pinned one.
     const pinnedVariantModel = { ...model, variants: { max: {} } };
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [{ ...provider, models: [pinnedVariantModel] }], agents: [agent], loaded: true }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [{ ...provider, models: [pinnedVariantModel] }], agents: [agent], loaded: true } } });
     const { dom, cleanup } = await renderModelControls({
       selection: { agent: AGENT, model: { providerId: PROVIDER_ID, modelId: MODEL_ID }, variant: undefined },
       sessionId: 'ses_pinned',
@@ -1708,7 +1709,7 @@ describe('ModelControls in a pinned column', () => {
   });
 
   test('loads the pinned folder catalog when it has not loaded', async () => {
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [], agents: [], loaded: false }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [], agents: [], loaded: false } } });
     const { cleanup } = await renderModelControls({ selection: pinnedSelection, sessionId: 'ses_pinned' }, column);
     try {
       expect(catalogLoads).toEqual([`models:${PINNED_FOLDER}`, `agents:${PINNED_FOLDER}`]);

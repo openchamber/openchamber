@@ -4,6 +4,7 @@ import { materializeFetchedSessionPage } from "./materialization"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
 import { fitPageToCachedWindow, isCachedTranscriptRecord, markCachedTranscript } from "./transcript-cache"
 import { OpencodeApiError } from "@/lib/opencode/client"
+import { getRuntimeKey } from "@/lib/runtime-switch"
 import { buildCachedTranscript, settleSessionRead } from "./transcript-cache-sync"
 
 const user = (id: string, created: number): Message => ({ id, sessionID: "ses_1", role: "user", time: { created } })
@@ -170,7 +171,7 @@ describe("a session read that fails", () => {
       },
       store: { getState: () => ({ message: { ses_1: messages } }) },
       target,
-      runtimeKey: "local",
+      runtimeKey: getRuntimeKey(),
       onMissing: ({ sessionId }) => dropped.push(sessionId),
       schedule: (ms, run) => {
         scheduled.push(ms)

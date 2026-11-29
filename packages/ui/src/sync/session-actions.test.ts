@@ -515,6 +515,7 @@ mock.module("./global-session-status", () => ({
 }))
 
 mock.module("./session-message-loader", () => ({
+  getInitialPageSize: () => 100,
   getImperativeSessionMessageLoader: () => ({
     invalidateSession: () => {},
     ensure: async () => {},
