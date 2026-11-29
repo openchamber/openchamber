@@ -7,14 +7,13 @@ import { activityRowParts, LIVE_ACTIVITY_VISIBLE_ROWS, planActivityTrim } from '
 import type { ChatMessageEntry, TurnRecord } from '../../../lib/turns/types';
 import { createNativeAssistantMessage, type AssistantMessageInput } from '../assistant/assistantMessage';
 import { foldActivityOf } from '../assistant/assistantRowInput';
-import { el, islandHost, patchChildren, syncAttribute } from '../dom';
-import type { IslandHandle } from '../islandHub';
+import { el, patchChildren, syncAttribute } from '../dom';
 import type { NativeContext, NativeView } from '../types';
 import { createActivityCollapse, syncActivityCollapse } from './activityCollapse';
 import { FoldIslands } from './foldIslands';
 import { FoldLineView } from './foldLine';
 import { activityDescriptionNodes } from './lines';
-import { timelineNoticeElement } from './timelineNotice';
+import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { TurnPagesView, type TurnPagesInput } from './turnPages';
 
 export type TurnFoldInput = Pick<TurnPagesInput, 'shownPartStreamPhase'> & {
@@ -29,7 +28,7 @@ export type TurnFoldInput = Pick<TurnPagesInput, 'shownPartStreamPhase'> & {
 
 type MessageView =
     | { kind: 'assistant'; view: NativeView<AssistantMessageInput>; element: HTMLElement }
-    | { kind: 'notice'; info: ChatMessageEntry['info']; island: IslandHandle; element: HTMLElement };
+    | { kind: 'notice'; view: TimelineNoticeView; element: HTMLElement };
 
 type Preview = {
     floor: HTMLDivElement;
@@ -42,8 +41,7 @@ type Preview = {
 };
 
 function releaseMessage(message: MessageView): void {
-    if (message.kind === 'assistant') message.view.dispose();
-    else message.island.dispose();
+    message.view.dispose();
     message.element.remove();
 }
 
@@ -232,19 +230,16 @@ export class TurnFoldView {
             this.messages.set(id, { kind: 'assistant', view, element: view.element });
             return view.element;
         }
-        if (previous?.kind === 'notice' && previous.info === message.info) return previous.element;
-        const notice = timelineNoticeElement(message);
-        if (!notice) return;
+        if (!isNoticeEntry(message)) return;
+        const input = { message };
         if (previous?.kind === 'notice') {
-            previous.info = message.info;
-            previous.island.update(notice);
-            return previous.element;
+            previous.view.update(input, this.context);
+            return previous.view.visible ? previous.element : undefined;
         }
         if (previous) releaseMessage(previous);
-        const element = islandHost();
-        const island = this.context.islands.mount(element, notice);
-        this.messages.set(id, { kind: 'notice', info: message.info, island, element });
-        return element;
+        const view = new TimelineNoticeView(input, this.context);
+        this.messages.set(id, { kind: 'notice', view, element: view.element });
+        return view.visible ? view.element : undefined;
     }
 
     private createPreview(): Preview {

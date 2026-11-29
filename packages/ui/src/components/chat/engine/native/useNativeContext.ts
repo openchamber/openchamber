@@ -9,6 +9,7 @@ import type { NativeContext } from './types';
 import { useNativeToolRowsEnvironment } from './tools/useNativeToolRowsEnvironment';
 import { useNativeUserEnvironment } from './user/userEnvironment';
 import { useNativeAssistantEnvironment } from './assistant/assistantEnvironment';
+import { useNoticeEnvironment } from './rows/noticeEnvironment';
 
 export const useNativeContext = (hub: IslandHub, sessionId: string, directory: string | undefined): NativeContext => {
     const i18n = useI18n();
@@ -16,6 +17,7 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
     const toolRows = useNativeToolRowsEnvironment(directory);
     const user = useNativeUserEnvironment(directory);
     const assistant = useNativeAssistantEnvironment(sessionId);
+    const notices = useNoticeEnvironment();
     const settings = useUIStore(useShallow((state) => ({
         showToolFileIcons: state.showToolFileIcons,
         showReasoningTraces: state.showReasoningTraces,
@@ -38,5 +40,6 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
         toolRows,
         user,
         assistant,
-    }), [assistant, device, directory, hub, i18n, sessionId, settings, toolRows, user]);
+        notices,
+    }), [assistant, device, directory, hub, i18n, notices, sessionId, settings, toolRows, user]);
 };

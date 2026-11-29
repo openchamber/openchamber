@@ -322,3 +322,20 @@ walk children (child combinators in CSS, selection to Markdown, table
 measurement) still see the host element. With one attribute, `data-oc-island`,
 each reader handles hosts once, and a new island kind does not need its own
 CSS or reader change.
+
+### Why timeline notices use the column's session environment
+
+Prompt origins and subagent runs resolve the latest live session across
+directories, with the saved origin title and message time as fallbacks. The
+column shares that lookup, surface mode, and session actions across its notices.
+Changes to session activity timestamps alone leave the environment unchanged.
+The React notice components stay as parity oracles. Delegated tooltip labels
+replace Base UI's private trigger marker and generated trigger ID.
+
+### Why timeline notice bodies keep their shared renderers
+
+The notice disclosure and session action buttons are native. Expanded details
+and live compaction bodies reuse the measured reasoning body, including its
+close transition. The Open session button is a native child of that body's
+action slot. Session-notice lines reuse the assistant session-notice renderer;
+shell and subagent notices reuse the tool row for their output and live state.
