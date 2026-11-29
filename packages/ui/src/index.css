@@ -1048,6 +1048,35 @@ html:not(.dark) .chat-scroll {
   content-visibility: auto;
 }
 
+/* A transcript row (components/chat/engine/transcriptList.ts). Paint
+   containment keeps a row's content inside it, as the fold motion's clipping
+   expects. A row further than the list's build window (three viewports) skips
+   style, layout and paint at its last measured size; the list starts that size
+   (`contain-intrinsic-size`) from the row's estimate or a height remembered
+   from an earlier list. Rows inside the window always render, so a row whose
+   content changed while it was skipped takes its new size there, off screen,
+   where the list keeps the reader in place in the same frame. A shell (a row
+   not built) carries its height inline. */
+.oc-transcript-row {
+  contain: layout style paint;
+}
+
+.oc-transcript-row[data-row-far] {
+  content-visibility: auto;
+}
+
+/* The sticky prompt: the row sticks inside its turn's group, so it leaves
+   with the turn's last row. */
+.oc-transcript-row[data-sticky-row] {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+}
+
+.oc-transcript-content {
+  position: relative;
+}
+
 /* Hide native scrollbars for overlay targets (all browsers) */
 .overlay-scrollbar-target {
   scrollbar-width: none !important;
@@ -1791,7 +1820,8 @@ diffs-container {
     margin-block: 0;
   }
   [data-user-message-collapsed] > .markdown-content [data-oc-streamdown] > *,
-  [data-user-message-collapsed] > .markdown-content [data-oc-markdown-block] > * {
+  [data-user-message-collapsed] > .markdown-content [data-oc-markdown-block] > *,
+  [data-user-message-collapsed] > .markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-markdown-island]) > * {
     margin-block: 0 !important;
   }
   [data-user-message-collapsed] > .markdown-content [data-streamdown='code-block'] {
@@ -1830,7 +1860,8 @@ diffs-container {
 }
 
 .markdown-content [data-oc-streamdown] > :where(:not([data-oc-markdown-block])),
-.markdown-content [data-oc-markdown-block] > * {
+.markdown-content [data-oc-markdown-block] > *,
+.markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-markdown-island]) > * {
   --oc-block-margin-start: var(--markdown-paragraph-spacing);
   --oc-block-margin-end: var(--markdown-paragraph-spacing);
   margin-block-start: var(--markdown-paragraph-spacing);
@@ -1855,11 +1886,13 @@ diffs-container {
   margin-block-end: 0.5rem;
 }
 
-.markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]) {
+.markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]),
+.markdown-content [data-oc-streamdown] > :where([data-oc-markdown-island]):first-child > :first-child {
   margin-block-start: 0 !important;
 }
 
-.markdown-content [data-oc-streamdown] > :last-child:not([data-oc-markdown-block]) {
+.markdown-content [data-oc-streamdown] > :last-child:not([data-oc-markdown-block]),
+.markdown-content [data-oc-streamdown] > :where([data-oc-markdown-island]):last-child > :last-child {
   margin-block-end: 0 !important;
 }
 
@@ -1882,7 +1915,8 @@ diffs-container {
   --oc-block-edge-end: 0px;
 }
 
-.markdown-content [data-oc-markdown-block] > :first-child {
+.markdown-content [data-oc-markdown-block] > :first-child,
+.markdown-content [data-oc-markdown-block] > :where([data-oc-markdown-island]):first-child > :first-child {
   margin-block-start: var(--oc-block-edge-start, var(--oc-block-margin-start)) !important;
 }
 
@@ -1893,11 +1927,13 @@ diffs-container {
   --oc-block-edge-start: initial;
 }
 
-[data-answer-continues] .markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]) {
+[data-answer-continues] .markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]),
+[data-answer-continues] .markdown-content [data-oc-streamdown] > :where([data-oc-markdown-island]):first-child > :first-child {
   margin-block-start: var(--oc-block-margin-start) !important;
 }
 
-.markdown-content [data-oc-markdown-block] > :last-child {
+.markdown-content [data-oc-markdown-block] > :last-child,
+.markdown-content [data-oc-markdown-block] > :where([data-oc-markdown-island]):last-child > :last-child {
   margin-block-end: var(--oc-block-edge-end, var(--oc-block-margin-end)) !important;
 }
 
