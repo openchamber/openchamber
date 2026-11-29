@@ -19,7 +19,7 @@ const MAX_LIMIT = 200;
 const envelopeSchema = z.object({ directory: z.string().nullish() });
 const payloadDirectorySchema = z.object({ properties: z.object({ directory: z.string() }) });
 
-interface MessageSearchRuntimeOptions extends Pick<IndexerOptions, 'getArchivedSessions' | 'applyOwnedArchiveState' | 'logger'> {
+interface MessageSearchRuntimeOptions extends Pick<IndexerOptions, 'getArchivedSessions' | 'listRootSessions' | 'applyOwnedArchiveState' | 'logger'> {
   dataDir: string;
   buildOpenCodeUrl: (path: string, prefixOverride: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -36,6 +36,7 @@ export const createMessageSearchRuntime = ({
   getOpenCodeAuthHeaders,
   globalEventHub,
   getArchivedSessions = async () => null,
+  listRootSessions,
   applyOwnedArchiveState = (session) => session,
   readSettings,
   logger = console,
@@ -73,7 +74,7 @@ export const createMessageSearchRuntime = ({
         });
       },
     });
-    const indexer = createMessageSearchIndexer({ store, createClient, getArchivedSessions, applyOwnedArchiveState, logger });
+    const indexer = createMessageSearchIndexer({ store, createClient, getArchivedSessions, listRootSessions, applyOwnedArchiveState, logger });
     const unsubscribeEvents = globalEventHub.subscribeEvent((event) => {
       const envelope = envelopeSchema.safeParse(event);
       const directory = envelope.success && envelope.data.directory !== 'global' ? envelope.data.directory ?? '' : '';

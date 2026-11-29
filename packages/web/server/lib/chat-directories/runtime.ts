@@ -11,6 +11,7 @@ export interface ChatDirectoryCleanupOptions<Owner> {
   roots: string[];
   createClient: () => { session: Pick<ReturnType<typeof createOpenCodeClient>['session'], 'list' | 'get'> };
   getOwner: () => Owner | null;
+  readIndexedInventory?: () => Promise<Map<string, string> | null>;
   logger?: Pick<Console, 'warn'>;
 }
 
@@ -133,7 +134,7 @@ const captureDirectory = async (directory: string, roots: string[]): Promise<Cap
   return null;
 };
 
-export const createChatDirectoryCleanupRuntime = <Owner>({ roots, createClient, getOwner, logger = console }: ChatDirectoryCleanupOptions<Owner>) => {
+export const createChatDirectoryCleanupRuntime = <Owner>({ roots, createClient, getOwner, readIndexedInventory = async () => null, logger = console }: ChatDirectoryCleanupOptions<Owner>) => {
   const managedRoots = [...new Set(roots.map((root) => path.resolve(root)))];
   const controller = new AbortController();
   let owner: Owner | null = null;
@@ -183,11 +184,12 @@ export const createChatDirectoryCleanupRuntime = <Owner>({ roots, createClient, 
     return sessions;
   };
 
-  const readInventory = async () => {
+  const readInventory = async (source: 'index' | 'walk') => {
     const client = createClient();
     touched = new Set();
     try {
-      const sessions = await listSessions(client);
+      const indexed = source === 'index' ? await readIndexedInventory() : null;
+      const sessions = indexed ? new Map([...indexed].map(([id, directory]) => [id, path.resolve(directory)])) : await listSessions(client);
       for (const id of touched) {
         if (sessions.has(id)) continue;
         try {
@@ -288,7 +290,7 @@ export const createChatDirectoryCleanupRuntime = <Owner>({ roots, createClient, 
           }
           if (!isCurrent()) { retry(); continue; }
           if (pending.size === 0 && reason !== 'connect') continue;
-          const sessions = await readInventory();
+          const sessions = await readInventory(reason === 'connect' && pending.size === 0 ? 'index' : 'walk');
           if (!isCurrent()) { retry(); continue; }
           directoriesBySession = sessions;
           for (const [id, entry] of forkReads) {
@@ -318,7 +320,7 @@ export const createChatDirectoryCleanupRuntime = <Owner>({ roots, createClient, 
           if (claims.length === 0) continue;
           if (!isCurrent()) { retry(); continue; }
 
-          const fresh = await resolveReferences(await readInventory());
+          const fresh = await resolveReferences(await readInventory('walk'));
           while (claims.length > 0) {
             if (!isCurrent()) { retry(); break; }
             const next = claims.shift();

@@ -351,6 +351,29 @@ describe.skipIf(!open)('message search index', () => {
     expect(store.readSession('a')).toMatchObject({ archived_at: 123, lifecycle_known: 1 });
   });
 
+  it('takes the root sessions from the session index instead of walking the list', async () => {
+    const client = {
+      session: {
+        get: async () => { throw new Error('no record read expected'); },
+        list: async () => { throw new Error('the list must not be walked'); },
+        message: { get: async () => { throw new Error('message does not exist'); } },
+      },
+      message: { list: async () => ({ data: [], cursor: {} }) },
+    };
+    indexer = createMessageSearchIndexer({
+      store,
+      createClient: () => client,
+      getArchivedSessions: async () => ({}),
+      listRootSessions: async () => [{ id: 'root', title: 'Root', location: { directory: '/repo' }, time: { created: 1, updated: 2 } }],
+      liveDebounceMs: 0,
+      backfillPauseMs: 0,
+      logger: { warn: () => {} },
+    });
+    indexer.onConnected();
+    await indexer.idle();
+    expect(store.readSession('root')).toMatchObject({ title: 'Root', directory: '/repo', lifecycle_known: 1 });
+  });
+
   it('keeps the effective active state while an archive event waits for an explicit restore overlay', async () => {
     const overlayRequested = Promise.withResolvers();
     let resolveOverlay;

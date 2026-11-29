@@ -17,12 +17,6 @@ const wireSessionSchema = z.object({
 const sessionPageSchema = z.object({ data: z.array(z.unknown()) }).passthrough();
 const activeMapSchema = z.record(z.string(), z.unknown());
 const activeAnswerSchema = z.object({ data: activeMapSchema }).passthrough();
-const listPageSchema = z.object({
-  data: z.array(z.object({ id: z.string() }).passthrough()),
-  cursor: z.object({ next: z.string().nullish() }).partial().nullish(),
-});
-
-const SEED_PAGES = 10;
 const hasSessionFields = (value: unknown): value is { id?: unknown } => value != null;
 const optionalSession = <Session>(value: Session) => hasSessionFields(value) ? value : undefined;
 
@@ -72,16 +66,6 @@ export const createHiddenSessionRegistry = () => {
       if (wrapped.success) return { ...wrapped.data, data: visibleActive(wrapped.data.data) };
       const bare = activeMapSchema.safeParse(body);
       return bare.success ? visibleActive(bare.data) : body;
-    },
-    async seed<Page>(readPage: (cursor: string | null) => Promise<Page>) {
-      let cursor: string | null = null;
-      for (let page = 0; page < SEED_PAGES; page += 1) {
-        const parsed = listPageSchema.safeParse(await readPage(cursor));
-        if (!parsed.success) return;
-        learn(parsed.data.data);
-        cursor = parsed.data.cursor?.next ?? null;
-        if (!cursor) return;
-      }
     },
   };
 };

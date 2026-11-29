@@ -35,18 +35,6 @@ describe('hidden sessions', () => {
     expect(hidden.isHiddenPayload({ type: 'session.created', data: { sessionID: 'ses_other', metadata: { hidden: false } } })).toBe(false);
   });
 
-  test('learns hidden sessions that already exist from the session list', async () => {
-    const hidden = createHiddenSessionRegistry();
-    const pages = [
-      { data: [{ id: 'ses_a', metadata: { hidden: true } }, { id: 'ses_b' }], cursor: { next: 'c2' } },
-      { data: [{ id: 'ses_c', metadata: { hidden: true } }], cursor: { next: null } },
-    ];
-    await hidden.seed(async (cursor) => (cursor ? pages[1] : pages[0]));
-    expect(hidden.has('ses_a')).toBe(true);
-    expect(hidden.has('ses_c')).toBe(true);
-    expect(hidden.has('ses_b')).toBe(false);
-  });
-
   test('leaves registered sessions out of the running map', () => {
     const hidden = createHiddenSessionRegistry();
     hidden.add('ses_dream');

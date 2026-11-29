@@ -64,6 +64,7 @@ const archivedEventSchema = z.object({
 
 type StoredIdentifier = NonNullable<SQLOutputValue>;
 type Session = z.output<typeof sessionSchema>;
+export type IndexerSession = Session;
 type Message = z.output<typeof messageSchema>;
 type AssistantMessage = Extract<Message, { type: 'assistant' }>;
 type ArchiveTimes = Record<string, number | null> | null;
@@ -84,6 +85,7 @@ export interface IndexerOptions {
   liveDebounceMs?: number;
   backfillPauseMs?: number;
   getArchivedSessions?: () => Promise<ArchiveTimes>;
+  listRootSessions?: (() => Promise<IndexerSession[] | null>) | undefined;
   applyOwnedArchiveState?: typeof applyOwnedArchiveState<Session>;
   logger?: Pick<Console, 'warn'>;
 }
@@ -132,6 +134,7 @@ export const createMessageSearchIndexer = ({
   liveDebounceMs = LIVE_DEBOUNCE_MS,
   backfillPauseMs = BACKFILL_PAUSE_MS,
   getArchivedSessions = async () => null,
+  listRootSessions,
   applyOwnedArchiveState = (session) => session,
   logger = console,
 }: IndexerOptions) => {
@@ -374,16 +377,24 @@ export const createMessageSearchIndexer = ({
     const client = createClient('');
     const listed = new Map<SQLOutputValue | undefined, Session>();
     let cursor: string | null = null;
+    const addRoot = (session: Session) => {
+      if (!sessionParentId(session)) listed.set(session.id, session);
+    };
     try {
-      for (;;) {
-        const page: z.output<typeof sessionPageSchema> = sessionPageSchema.parse(await client.session.list({ parentID: null, limit: SESSION_PAGE_SIZE, ...(cursor ? { cursor } : { order: 'desc' }) }));
-        for (const record of page.data) {
-          const session = sessionSchema.safeParse(record);
-          if (session.success && !sessionParentId(session.data)) listed.set(session.data.id, session.data);
+      const indexed = listRootSessions ? await listRootSessions() : null;
+      if (indexed) {
+        for (const session of indexed) addRoot(session);
+      } else {
+        for (;;) {
+          const page: z.output<typeof sessionPageSchema> = sessionPageSchema.parse(await client.session.list({ parentID: null, limit: SESSION_PAGE_SIZE, ...(cursor ? { cursor } : { order: 'desc' }) }));
+          for (const record of page.data) {
+            const session = sessionSchema.safeParse(record);
+            if (session.success) addRoot(session.data);
+          }
+          const next = page.cursor?.next ?? null;
+          if (!next || page.data.length < SESSION_PAGE_SIZE) break;
+          cursor = next;
         }
-        const next = page.cursor?.next ?? null;
-        if (!next || page.data.length < SESSION_PAGE_SIZE) break;
-        cursor = next;
       }
     } catch (error) {
       logger.warn?.('[message-search] could not list sessions:', (hasMessage(error) ? error.message : undefined) ?? error);
