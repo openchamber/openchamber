@@ -81,8 +81,9 @@ height estimates.
   open until attention leaves, the user writes next, or the session is opened
   again, and a selection or open comment in it holds it longer
   (`timeline/useSupersededTurns.ts`). A line the user opened stays open.
-- `depth` counts the folds a row sits in (an opened group, reply line or Activity);
-  `NestedRow` draws its indent and lines. Turn rows keep that wrapper at depth 0,
+- `depth` counts the folds a row sits in (an opened group or reply line);
+  `NestedRow` draws its indent and lines. Collapsed's Activity fold adds no
+  depth: its rows stay at the turn's indent, with no side line. Turn rows keep that wrapper at depth 0,
   so a live call joining a group is not remounted.
 - `keepEarlierReplies` folds nothing: replaced turns stay whole in every activity
   mode, with their wake rows.

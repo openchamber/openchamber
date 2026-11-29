@@ -5,7 +5,6 @@ import type { TurnGroupingContext } from '../../lib/turns/types';
 import ToolPart from '../parts/ToolPart';
 import AssistantTextPart from '../parts/AssistantTextPart';
 import ReasoningPart from '../parts/ReasoningPart';
-import { isEmptyTextPart } from '../partUtils';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { FadeInOnReveal } from '../FadeInOnReveal';
 import { SessionNoticeBlock } from '../SessionNoticeBlock';
@@ -14,7 +13,6 @@ import { StaticToolRow } from '../parts/ProgressiveGroup';
 import { isExpandableTool } from '../parts/toolRenderUtils';
 import { ShownPartCard, ShownToolCard } from '../parts/ShownToolCard';
 import { isShownInPlace } from '@/lib/opencode/tools';
-import { NestedBlock } from '../../components/NestedRow';
 import { LiveActivityCollapse } from '../../components/LiveActivityCollapse';
 import { ActivityRowSkipContext, isActivityRowPart, isToolRowShown } from '../../lib/turns/activityRows';
 import { LiveFinalActivityContext, LiveTurnHoistedPagesContext } from '../../components/liveActivityContext';
@@ -32,7 +30,6 @@ export const useAssistantRenderedParts = ({
     answerSelectionKey,
     effectiveStreamPhase,
     hasStopFinish,
-    isLastAssistantInTurn,
     turnGroupingContext,
     showReasoningTraces,
     expandedTools,
@@ -51,7 +48,6 @@ export const useAssistantRenderedParts = ({
     answerSelectionKey: string | null;
     effectiveStreamPhase: StreamPhase;
     hasStopFinish: boolean;
-    isLastAssistantInTurn: boolean;
     turnGroupingContext: TurnGroupingContext | undefined;
     showReasoningTraces: boolean;
     expandedTools: Set<string>;
@@ -74,17 +70,6 @@ export const useAssistantRenderedParts = ({
         let rendered = answerRendered;
         const splitLiveActivity = liveFinalActivity?.messageId === messageId && hasStopFinish;
         let hasRenderedAnswerText = false;
-        const isFinalLiveAnswer = isLastAssistantInTurn && hasStopFinish;
-        const hasEarlierVisibleActivity = isFinalLiveAnswer && Boolean(turnGroupingContext?.activityParts?.some((activity) => {
-            if (activity.messageId === messageId) {
-                return false;
-            }
-            if (activity.part.type === 'tool') {
-                return isToolRowShown(activity.part);
-            }
-            return showReasoningTraces && !isEmptyTextPart(activity.part);
-        }));
-
         let rowsToSkip = activityRowSkip?.messageId === messageId ? activityRowSkip.rows : 0;
         let sliceStarted = !slice?.from;
         const firstTextPartId = visibleParts.find((candidate) => candidate.type === 'text')?.id;
@@ -116,18 +101,10 @@ export const useAssistantRenderedParts = ({
                 if (textStart > 0 || (slice?.from && part.id !== firstTextPartId)) {
                     hasRenderedAnswerText = true;
                 }
-                const divider = !hasRenderedAnswerText && isFinalLiveAnswer && (rendered.length > 0 || activityRendered.length > 0 || hasEarlierVisibleActivity || turnGroupingContext?.earlierAssistantText) ? (
-                    <div
-                        key={`final-answer-divider-${messageId}`}
-                        aria-hidden="true"
-                        className="mt-1.5 mb-3 h-px w-full bg-muted-foreground/20"
-                    />
-                ) : null;
                 const pages = splitLiveActivity && !hasRenderedAnswerText && textStart === 0
                     ? (liveFinalActivity?.pages ?? []).map((pagePart) => <ShownPartCard key={`page-${pagePart.id}`} part={pagePart} onShowPopup={onShowPopup} />)
                     : [];
-                const lead = [divider, ...pages];
-                for (const node of lead) if (node) rendered.push(node);
+                rendered.push(...pages);
                 hasRenderedAnswerText = true;
                 rendered.push(
                     <div
@@ -270,7 +247,7 @@ export const useAssistantRenderedParts = ({
             return [
                 <LiveActivityCollapse key="final-message-activity" expanded={liveFinalActivity.expanded}
                     id={slice?.from ? undefined : liveFinalActivity.contentId}>
-                    <NestedBlock>{activityRendered}</NestedBlock>
+                    {activityRendered}
                 </LiveActivityCollapse>,
                 ...answerRendered,
             ];
@@ -284,7 +261,6 @@ export const useAssistantRenderedParts = ({
         expandedTools,
         isMobile,
         liveFinalActivity,
-        isLastAssistantInTurn,
         hasStopFinish,
         lastRenderableTextPartIndex,
         messageId,

@@ -10,7 +10,6 @@ import {
 import type { ChatMessageEntry, TurnRecord } from '../lib/turns/types';
 import { getShownPages } from '../lib/turns/liveActivity';
 import { FoldLine } from './FoldLine';
-import { NestedRow } from './NestedRow';
 import { LiveActivityCollapse } from './LiveActivityCollapse';
 import { ShownPartCard } from '../message/parts/ShownToolCard';
 import { useActivityRowGlide, useLiveRowsFloor } from './useActivityRowGlide';
@@ -111,23 +110,21 @@ export function TurnFold({ turn, hasLaterAssistant, expanded, closed, finalMessa
                     <div ref={previewFloorRef}>
                         <div ref={previewRef}>
                             <LiveActivityCollapse expanded={isExpanded} id={contentId}>
-                                <NestedRow depth={1}><div ref={rowsRef}>
+                                <div ref={rowsRef}>
                                     <ActivityRowSkipContext.Provider value={rowSkip}>
                                         {messagesAbovePages.map((message) => (
                                             <React.Fragment key={message.info.id}>{renderMessage(message)}</React.Fragment>
                                         ))}
                                     </ActivityRowSkipContext.Provider>
-                                </div></NestedRow>
+                                </div>
                             </LiveActivityCollapse>
                             {pagesShown ? <TurnPages pages={pages} /> : null}
                             {messagesBelowPages.length > 0 && (isExpanded || (settled && !closed)) ? (
-                                <NestedRow depth={1}>
-                                    <ActivityRowSkipContext.Provider value={rowSkip}>
-                                        {messagesBelowPages.map((message) => (
-                                            <React.Fragment key={message.info.id}>{renderMessage(message)}</React.Fragment>
-                                        ))}
-                                    </ActivityRowSkipContext.Provider>
-                                </NestedRow>
+                                <ActivityRowSkipContext.Provider value={rowSkip}>
+                                    {messagesBelowPages.map((message) => (
+                                        <React.Fragment key={message.info.id}>{renderMessage(message)}</React.Fragment>
+                                    ))}
+                                </ActivityRowSkipContext.Provider>
                             ) : null}
                         </div>
                     </div>

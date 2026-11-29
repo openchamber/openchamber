@@ -208,11 +208,9 @@ const turnRows = (entry: TurnEntry, options: TimelineRowsOptions): TimelineRow[]
             const pages = finalMessage ? [] : getShownPages(turn.assistantMessages);
             const lastPageMessageId = pages[pages.length - 1]?.messageID;
             const split = lastPageMessageId ? activityMessages.findIndex((message) => message.info.id === lastPageMessageId) + 1 : 0;
-            const start = rows.length;
             activityMessages.slice(0, split > 0 ? split : activityMessages.length).forEach((message) => addMessage(message));
             if (pages.length > 0) rows.push({ kind: 'turn-pages', key: `pages:${turn.turnId}`, ...fields });
             if (split > 0) activityMessages.slice(split).forEach((message) => addMessage(message));
-            for (const row of rows.slice(start)) if (row.kind !== 'ungrouped') row.depth = 1;
         }
         if (finalMessage) addMessage(finalMessage, true);
     } else {

@@ -559,8 +559,8 @@ was removed; a stored `chatRenderMode: 'sorted'` reads as Collapsed Activity
 timeline without a turn disclosure. Collapsed adds one Activity header after
 completion or interruption while preserving the original rows, their order, and
 their individual controls. The header is one line naming what the turn did; the word
-Activity stands there only while nothing can be named. Opened, its rows are
-indented behind a side line, without tool subgroups, height cap or inner scroller. Subagent calls alone do not make a turn collapsible. Grouped
+Activity stands there only while nothing can be named. Opened, its rows stand
+at the turn's own indent, with no side line, tool subgroups, height cap or inner scroller. Subagent calls alone do not make a turn collapsible. Grouped
 draws one line per phase of work instead (turn projection, *Why Grouped splits by
 phase and not only by text*).
 
@@ -697,13 +697,13 @@ type its title out. Opening a session whose live turn had over a hundred
 tool calls started an animation for each of them, and the switch felt heavy.
 Rows now appear as they are, and no list of revealed calls is kept per message.
 
-### Why empty reasoning does not separate the answer
+### Why the final answer has no divider
 
-`MessageBody` omits reasoning containing only whitespace or default-ignorable
-characters before adding its React element. The final-answer divider counts
-preceding rendered elements, so adding a reasoning element whose child returns
-`null` would leave a divider above a direct answer. Visible reasoning and tool
-rows keep their divider.
+A line between the turn's work and its final answer could show only once the
+turn ended (`hasStopFinish`): until then the text might be a note before more
+tool calls. With room of its own it pushed the finished answer down the moment
+the turn ended; drawn in the gap the row above leaves, it sat pressed against
+the text. Neither looked right, so the answer follows the work with no line.
 
 ### Why media reconnects in layout setup
 
