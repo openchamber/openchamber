@@ -1,12 +1,19 @@
-import React from 'react';
-
+import type { Message } from '@/lib/opencode/model';
+import type { ChatMessageEntry } from '../../../lib/turns/types';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
 import type { RenderEntry, RenderRow } from '../../../timeline/types';
-import { el, syncClass } from '../dom';
+import { turnMessageState } from '../../../timeline/turnMessageRows';
+import { el, islandHost, syncAttribute, syncClass } from '../dom';
 import type { IslandHandle } from '../islandHub';
-import type { NativeContext } from '../types';
+import type { NativeContext, NativeView } from '../types';
+import { createNativeAssistantMessage, type AssistantMessageInput } from '../assistant/assistantMessage';
+import { assistantRowInput, foldActivityOf, turnAssistantInputs } from '../assistant/assistantRowInput';
+import { createNativeUserMessage, type NativeUserMessage } from '../user/userMessage';
 import { EarlierLinesView, GroupLineView, TurnLineView } from './lines';
-import { TurnRowContent, UngroupedRowContent, type TurnKindRow } from './RowContentIsland';
+import { timelineNoticeElement } from './timelineNotice';
+import { TurnFoldView } from './turnFold';
+import { TurnItemView } from './turnItem';
+import { TurnPagesView } from './turnPages';
 
 const INDENT_PX = 20;
 const LINE_OFFSET_PX = 8;
@@ -37,22 +44,18 @@ type Content =
     | { kind: 'line'; view: TurnLineView }
     | { kind: 'group'; view: GroupLineView }
     | { kind: 'earlier'; view: EarlierLinesView }
-    | { kind: 'island'; island: IslandHandle };
-
-const contentKind = (row: RenderRow, entry: RenderEntry): Content['kind'] => {
-    if (row.kind === 'ungrouped' || entry.kind === 'ungrouped') return 'island';
-    if (row.kind === 'turn-line') return 'line';
-    if (row.kind === 'turn-group') return 'group';
-    if (row.kind === 'earlier-lines') return 'earlier';
-    return 'island';
-};
+    | { kind: 'head'; view: TurnItemView }
+    | { kind: 'assistant'; view: NativeView<AssistantMessageInput> }
+    | { kind: 'user'; view: NativeUserMessage }
+    | { kind: 'fold'; view: TurnFoldView }
+    | { kind: 'pages'; view: TurnPagesView }
+    | { kind: 'notice'; island: IslandHandle; host: HTMLElement; info: Message; isFirstRow?: boolean };
 
 export class RowView {
     private depth = -1;
     private inner: HTMLDivElement | null = null;
     private wrapper: HTMLDivElement | null = null;
     private content: Content | null = null;
-    private contentHost: HTMLElement | null = null;
 
     constructor(private readonly element: HTMLElement, private row: RenderRow, private env: TimelineRowContextValue, private context: NativeContext) {
         this.render(this.entry());
@@ -81,72 +84,138 @@ export class RowView {
 
     private render(entry: RenderEntry): void {
         const { row } = this;
-        const kind = contentKind(row, entry);
-        if (row.kind === 'ungrouped' || entry.kind === 'ungrouped') {
-            this.ensureShell(0, false);
-            if (entry.kind !== 'ungrouped') {
-                this.clearContent();
-                return;
-            }
-            this.renderIsland(React.createElement(UngroupedRowContent, { entry, env: this.env, live: this.isLive() }));
+        const live = this.isLive();
+        if (entry.kind === 'ungrouped') {
+            this.ensureShell(-1, false);
+            this.renderMessage(entry.message, assistantRowInput(row, entry, this.env, live), entry.isFirstRow);
             return;
         }
-        const turnRow: TurnKindRow = row;
-        this.ensureShell(turnRow.depth, turnRow.kind !== 'turn-head');
-        if (this.wrapper) {
-            syncClass(this.wrapper, turnRow.gapBelow ? 'relative w-full pb-2' : 'relative w-full');
-            this.wrapper.setAttribute('data-turn-row', entry.turn.turnId);
-            this.wrapper.setAttribute('data-row-key', turnRow.key);
+        if (row.kind === 'ungrouped') {
+            this.clearContent();
+            return;
         }
-        const toggleRow = () => this.env.onToggleTurnActivity(turnRow.key);
-        if (kind === 'line' && turnRow.kind === 'turn-line') {
-            const input = { turn: entry.turn, wake: turnRow.wake, open: turnRow.open, unread: turnRow.unread, onToggle: toggleRow };
+        this.ensureShell(row.depth, row.kind !== 'turn-head');
+        if (this.wrapper) {
+            syncClass(this.wrapper, row.gapBelow ? 'relative w-full pb-2' : 'relative w-full');
+            syncAttribute(this.wrapper, 'data-turn-row', entry.turn.turnId);
+            syncAttribute(this.wrapper, 'data-row-key', row.key);
+        }
+        const toggleRow = () => this.env.onToggleTurnActivity(row.key);
+        if (row.kind === 'turn-message') {
+            const assistant = assistantRowInput(row, entry, this.env, live);
+            const message = assistant?.message ?? turnMessageState(entry.turn, live ? this.env.activeStreamingMessageId : null).assistantById.get(row.messageId);
+            if (message) this.renderMessage(message, assistant);
+            else this.clearContent();
+            return;
+        }
+        if (row.kind === 'turn-line') {
+            const input = { turn: entry.turn, wake: row.wake, open: row.open, unread: row.unread, onToggle: toggleRow };
             if (this.content?.kind === 'line') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'line', view: new TurnLineView(input, this.context) });
             return;
         }
-        if (kind === 'group' && turnRow.kind === 'turn-group') {
-            const input = { turn: entry.turn, parts: turnRow.parts, open: turnRow.open, onToggle: toggleRow };
+        if (row.kind === 'turn-group') {
+            const input = { turn: entry.turn, parts: row.parts, open: row.open, onToggle: toggleRow };
             if (this.content?.kind === 'group') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'group', view: new GroupLineView(input, this.context) });
             return;
         }
-        if (kind === 'earlier' && turnRow.kind === 'earlier-lines') {
-            const input = { count: turnRow.hiddenTurnIds.length, open: turnRow.open, onToggle: toggleRow };
+        if (row.kind === 'earlier-lines') {
+            const input = { count: row.hiddenTurnIds.length, open: row.open, onToggle: toggleRow };
             if (this.content?.kind === 'earlier') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'earlier', view: new EarlierLinesView(input, this.context) });
             return;
         }
-        this.renderIsland(React.createElement(TurnRowContent, { row: turnRow, entry, env: this.env, live: this.isLive() }));
-    }
-
-    private renderIsland(element: React.ReactElement): void {
-        const target = this.target();
-        if (this.content?.kind === 'island' && this.contentHost === target) {
-            this.content.island.update(element);
+        if (row.kind === 'turn-head') {
+            const input = {
+                turn: entry.turn,
+                gapBelow: row.gapBelow,
+                sessionPrompt: row.sessionPrompt,
+                animateUserOnMount: this.env.shouldAnimateUserMessage,
+                onUserAnimationConsumed: this.env.onUserAnimationConsumed,
+            };
+            if (this.content?.kind === 'head') this.content.view.update(input, this.context);
+            else this.setContent({ kind: 'head', view: new TurnItemView(input, this.context) });
             return;
         }
-        this.clearContent();
-        this.contentHost = target;
-        this.content = { kind: 'island', island: this.context.islands.mount(target, element) };
+        const { messageInputs, shownPartStreamPhase } = turnAssistantInputs(entry, this.env, live);
+        if (row.kind === 'turn-fold') {
+            const { turn } = entry;
+            const expansion = this.env.turnExpansion.get(turn.turnId);
+            const input = {
+                turn, expanded: expansion === true, closed: expansion === false,
+                hasLaterAssistant: entry.hasLaterAssistant === true, finalMessageId: row.finalMessageId,
+                onToggle: () => this.env.onToggleTurnActivity(turn.turnId), messageInputs, shownPartStreamPhase,
+            };
+            if (this.content?.kind === 'fold') this.content.view.update(input, this.context);
+            else this.setContent({ kind: 'fold', view: new TurnFoldView(input, this.context) });
+            return;
+        }
+        const { pages } = foldActivityOf(entry.turn);
+        if (pages.length === 0) {
+            this.clearContent();
+            return;
+        }
+        const input = { pages, shownPartStreamPhase };
+        if (this.content?.kind === 'pages') this.content.view.update(input, this.context);
+        else {
+            const view = new TurnPagesView();
+            view.update(input, this.context);
+            this.setContent({ kind: 'pages', view });
+        }
     }
 
-    private setContent(content: Exclude<Content, { kind: 'island' }>): void {
+    private renderMessage(message: ChatMessageEntry, assistant?: AssistantMessageInput, isFirstRow?: boolean): void {
+        if (assistant) {
+            if (this.content?.kind === 'assistant') this.content.view.update(assistant, this.context);
+            else this.setContent({ kind: 'assistant', view: createNativeAssistantMessage(assistant, this.context) });
+            return;
+        }
+        if (message.info.role === 'user') {
+            const input = { message, animateUserOnMount: this.env.shouldAnimateUserMessage(message), onUserAnimationConsumed: this.env.onUserAnimationConsumed };
+            if (this.content?.kind === 'user') {
+                const { view } = this.content;
+                view.update(input, this.context);
+                if (view.hidden) view.element.remove();
+                else if (view.element.parentNode !== this.target()) this.target().append(view.element);
+            } else this.setContent({ kind: 'user', view: createNativeUserMessage(input, this.context) });
+            return;
+        }
+        if (this.content?.kind === 'notice' && this.content.info === message.info && this.content.isFirstRow === isFirstRow) return;
+        const notice = timelineNoticeElement(message, isFirstRow);
+        if (!notice) {
+            this.clearContent();
+            return;
+        }
+        if (this.content?.kind === 'notice') {
+            this.content.island.update(notice);
+            this.content.info = message.info;
+            this.content.isFirstRow = isFirstRow;
+        } else {
+            this.clearContent();
+            const host = islandHost();
+            this.target().append(host);
+            this.content = { kind: 'notice', host, info: message.info, isFirstRow, island: this.context.islands.mount(host, notice) };
+        }
+    }
+
+    private setContent(content: Exclude<Content, { kind: 'notice' }>): void {
         this.clearContent();
         this.content = content;
-        this.contentHost = content.view.element;
-        this.target().appendChild(content.view.element);
+        if (content.kind !== 'user' || !content.view.hidden) this.target().appendChild(content.view.element);
     }
 
     private clearContent(): void {
         const content = this.content;
-        if (content?.kind === 'island') content.island.dispose();
+        if (content?.kind === 'notice') {
+            content.island.dispose();
+            content.host.remove();
+        }
         else if (content) {
             content.view.dispose();
             content.view.element.remove();
         }
         this.content = null;
-        this.contentHost = null;
     }
 
     private target(): HTMLElement {
@@ -154,9 +223,17 @@ export class RowView {
     }
 
     private ensureShell(depth: number, wrapped: boolean): void {
-        if (depth === this.depth && wrapped === (this.wrapper !== null)) return;
-        const native = this.content && this.content.kind !== 'island' ? this.content.view.element : null;
-        if (this.content?.kind === 'island') this.clearContent();
+        if (depth === this.depth && wrapped === (this.wrapper !== null) && (depth < 0 || this.inner)) return;
+        const content = this.content;
+        const native = content && content.kind !== 'notice' && (content.kind !== 'user' || !content.view.hidden) ? content.view.element : null;
+        if (content?.kind === 'notice') this.clearContent();
+        if (depth < 0) {
+            this.depth = depth;
+            this.inner = null;
+            this.wrapper = null;
+            this.element.replaceChildren(...(native ? [native] : []));
+            return;
+        }
         const { outer, inner } = nestedRow(depth);
         this.depth = depth;
         this.inner = inner;

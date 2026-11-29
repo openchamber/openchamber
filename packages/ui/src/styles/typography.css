@@ -407,7 +407,8 @@
 
 /* What the export leaves out steps back: tool rows, thinking, the footers,
    rows of a turn that hold no text to share. */
-[data-message-selecting] .message-content-text > :not([data-message-select-unit]),
+[data-message-selecting] .message-content-text > :not([data-message-select-unit], [data-oc-island]),
+[data-message-selecting] .message-content-text > :where([data-oc-island]) > *,
 [data-message-selecting] [data-message-footer],
 [data-message-selecting] [data-turn-row]:not(:has([data-message-select-unit])),
 [data-message-selecting] .oc-recap-hint {

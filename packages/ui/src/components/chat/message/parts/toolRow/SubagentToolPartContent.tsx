@@ -8,11 +8,11 @@ import { subagentDescription } from '@/lib/opencode/tools';
 import { toBackgroundSubagentPart, toStoppedSubagentPart, type BackgroundSubagentPhase } from '../backgroundSubagentPart';
 import { findSubagentCancellation, findSubagentRun, readBackgroundSubagentChildID } from '@/lib/opencode/subagent-run';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
-import type { ToolPartProps, ToolRowHeader } from './types';
+import type { ToolRowControllerProps, ToolRowHeader } from './types';
 import { useSubagentChildSessionId } from './subagentChildSession';
 import { ToolPartContent } from './ToolPartContent';
 
-export const SubagentToolPartContent: React.FC<ToolPartProps> = (props) => {
+export const SubagentToolPartContent: React.FC<ToolRowControllerProps> = ({ Content = ToolPartContent, ...props }) => {
     const { t } = useI18n();
     const directory = useEffectiveDirectory();
     const childSessionID = useSubagentChildSessionId(props.part, directory ?? '');
@@ -69,5 +69,5 @@ export const SubagentToolPartContent: React.FC<ToolPartProps> = (props) => {
             : undefined,
     };
 
-    return <ToolPartContent {...props} part={part} header={header} subagentSessionId={childSessionID} />;
+    return <Content {...props} part={part} header={header} subagentSessionId={childSessionID} />;
 };

@@ -12,7 +12,7 @@ import { getShownPages } from '../lib/turns/liveActivity';
 import { FoldLine } from './FoldLine';
 import { LiveActivityCollapse } from './LiveActivityCollapse';
 import { ShownPartCard } from '../message/parts/ShownToolCard';
-import { useActivityRowGlide, useLiveRowsFloor } from './useActivityRowGlide';
+import { useActivityRowGlide, useLiveRowsFloor } from '@/hooks/useActivityPreviewMotion';
 import { foldContentId, finalActivityContentId, useTurnFold } from './useTurnFold';
 import { LiveActivityInteractionContext } from './liveActivityContext';
 import { renderedPage } from '@/lib/opencode/tools';

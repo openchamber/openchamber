@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { MessageFilesDisplay } from '../../FileAttachment';
 import type { StreamPhase } from '../types';
 import { cn } from '@/lib/utils';
@@ -27,7 +28,7 @@ import type { MessageBodyProps } from './messageBodyProps';
 import { CONTAIN_LAYOUT_STYLE, INLINE_MESSAGE_ACTIONS_CLASS_NAME } from './messageBodyStyles';
 import { AssistantMessageActionButtons } from './AssistantMessageActionButtons';
 import { AssistantTurnActionButtons } from './AssistantTurnActionButtons';
-import { AssistantTurnFooter } from './AssistantTurnFooter';
+import { AssistantTurnFooter, type AssistantFooterSlots } from './AssistantTurnFooter';
 import { useAssistantForkActions } from './useAssistantForkActions';
 import { useAssistantImageShare } from './useAssistantImageShare';
 import { useAssistantPlanActions } from './useAssistantPlanActions';
@@ -45,6 +46,48 @@ const formatTurnDuration = (durationMs: number): string => {
     const seconds = totalSeconds % 60;
     return `${minutes}m ${seconds}s`;
 };
+
+export type AssistantBodySlots = {
+    contentRef: React.RefObject<HTMLDivElement | null>;
+    textRef: React.RefObject<HTMLDivElement | null>;
+    actions: HTMLElement | null;
+    footer: AssistantFooterSlots | null;
+};
+
+export const AssistantErrorText = ({ text, onShowPopup }: {
+    text: string;
+    onShowPopup: MessageBodyProps['onShowPopup'];
+}) => (
+    <LongErrorText text={text}>
+        {(visibleText) => (
+            <SimpleMarkdownRenderer
+                singleTilde={false}
+                content={visibleText}
+                onShowPopup={onShowPopup}
+                className="[&_.markdown-content>*:first-child]:mt-0 [&_.markdown-content>*:last-child]:mb-0"
+                enableFileReferences={false}
+            />
+        )}
+    </LongErrorText>
+);
+
+export const AssistantErrorContent = ({ text, responseBody, onShowPopup }: {
+    text: string;
+    responseBody?: string;
+    onShowPopup: MessageBodyProps['onShowPopup'];
+}) => (
+    <FadeInOnReveal>
+        <div className="group/assistant-text relative mt-3 max-w-full break-words rounded-2xl bg-[var(--status-info-background)] px-4 py-3 text-base leading-relaxed">
+            <div className="flex items-center gap-3">
+                <Icon name="information" className="size-4 shrink-0 text-[var(--status-info)]" />
+                <div className="min-w-0 flex-1 break-words">
+                    <AssistantErrorText text={text} onShowPopup={onShowPopup} />
+                </div>
+            </div>
+            {responseBody ? <ErrorResponseDetails body={responseBody} className="mt-1 ps-7" /> : null}
+        </div>
+    </FadeInOnReveal>
+);
 
 export const AssistantMessageBody = React.memo(({
     sessionId,
@@ -81,14 +124,17 @@ export const AssistantMessageBody = React.memo(({
     footerVariant,
     extraActions,
     onSelectMessages,
-}: Omit<MessageBodyProps, 'isUser'>) => {
+    nativeSlots,
+}: Omit<MessageBodyProps, 'isUser'> & { nativeSlots?: AssistantBodySlots }) => {
     const { locale } = useI18n();
     const answerSelectionKey = turnGroupingContext?.turnId ? messageSelectionKey('answer', turnGroupingContext.turnId) : null;
     const chatSurfaceMode = useChatSurfaceMode();
     const streamPhase = _streamPhase;
     void _allowAnimation;
-    const messageContentRef = React.useRef<HTMLDivElement>(null);
-    const messageTextContentRef = React.useRef<HTMLDivElement>(null);
+    const reactContentRef = React.useRef<HTMLDivElement>(null);
+    const reactTextRef = React.useRef<HTMLDivElement>(null);
+    const messageContentRef = nativeSlots?.contentRef ?? reactContentRef;
+    const messageTextContentRef = nativeSlots?.textRef ?? reactTextRef;
     const isTouchContext = Boolean(hasTouchInput ?? isMobile);
     const alwaysShowMessageActions = Boolean(alwaysShowActions ?? isMobile);
     const awaitingMessageCompletion = !isMessageCompleted;
@@ -197,6 +243,7 @@ export const AssistantMessageBody = React.memo(({
     const shouldRenderStandaloneActionsAfterContent = shouldShowStandaloneMessageActions && isSliceEnd && lastRenderableTextPartIndex < 0;
 
     const renderedParts = useAssistantRenderedParts({
+        disabled: Boolean(nativeSlots),
         messageId,
         sessionId,
         visibleParts,
@@ -219,16 +266,16 @@ export const AssistantMessageBody = React.memo(({
     const turnDurationText = React.useMemo(() => {
         if (!isLastAssistantInTurn || !hasStopFinish) return undefined;
         const userCreatedAt = turnGroupingContext?.userMessageCreatedAt;
-        if (typeof userCreatedAt !== 'number' || typeof messageCompletedAt !== 'number') return undefined;
+        if (userCreatedAt === undefined || messageCompletedAt === undefined) return undefined;
         if (messageCompletedAt <= userCreatedAt) return undefined;
         return formatTurnDuration(messageCompletedAt - userCreatedAt);
     }, [isLastAssistantInTurn, hasStopFinish, turnGroupingContext?.userMessageCreatedAt, messageCompletedAt]);
 
     const footerTimestamp = React.useMemo(() => {
         void locale;
-        const timestamp = typeof messageCompletedAt === 'number' && messageCompletedAt > 0
+        const timestamp = messageCompletedAt !== undefined && messageCompletedAt > 0
             ? messageCompletedAt
-            : (typeof messageCreatedAt === 'number' && messageCreatedAt > 0 ? messageCreatedAt : null);
+            : (messageCreatedAt !== undefined && messageCreatedAt > 0 ? messageCreatedAt : null);
         if (timestamp === null) return null;
 
         const formatted = formatTimestampForDisplay(timestamp, timeFormatPreference);
@@ -240,7 +287,8 @@ export const AssistantMessageBody = React.memo(({
         : null;
 
     const [actionSheetOpen, setActionSheetOpen] = React.useState(false);
-    const footerFactsRef = React.useRef<HTMLDivElement>(null);
+    const reactFactsRef = React.useRef<HTMLDivElement>(null);
+    const footerFactsRef = nativeSlots?.footer?.factsRef ?? reactFactsRef;
     useFactsFit(footerFactsRef);
     const { isPlaying: isFooterTTSPlaying, play: playFooterTTS, stop: stopFooterTTS } = useMessageTTS(messageId);
     const showMessageTTSButtons = useConfigStore((state) => state.showMessageTTSButtons);
@@ -296,23 +344,14 @@ export const AssistantMessageBody = React.memo(({
             setAskOtherModelsSession={setAskOtherModelsSession}
         />
     );
- 
-      return (
-
-         <div
-              ref={messageContentRef}
-              data-message-text-export-root="true"
-              data-chat-quote-root="true"
-              className={cn(
-                 'relative w-full group/message'
-             )}
-              style={CONTAIN_LAYOUT_STYLE}
-          >
-              <TextSelectionMenu
-                  containerRef={messageContentRef}
-                  readingKey={messageId}
-                  canReadAloud={!isMiniChatSurface && showMessageTTSButtons}
-              />
+    const overlays = <>
+              {!nativeSlots && (
+                  <TextSelectionMenu
+                      containerRef={messageContentRef}
+                      readingKey={messageId}
+                      canReadAloud={!isMiniChatSurface && showMessageTTSButtons}
+                  />
+              )}
              {canUseProjectPlanActions && isPlanDialogMounted ? (
                  <SaveProjectPlanDialog
                      open={isPlanDialogOpen}
@@ -334,33 +373,53 @@ export const AssistantMessageBody = React.memo(({
                      onConfirm={handleConfirmFork}
                  />
              ) : null}
-              <div>
+    </>;
+    const footer = (nativeSlots ? nativeSlots.footer !== null : shouldShowTurnFooter) && (
+        <AssistantTurnFooter
+            footerFactsRef={footerFactsRef}
+            footerModelName={footerModelName}
+            footerProviderID={footerProviderID}
+            footerAgentName={footerAgentName}
+            footerEffortLabel={footerEffortLabel}
+            turnDurationText={turnDurationText}
+            footerTimestamp={footerTimestamp}
+            alwaysShowMessageActions={alwaysShowMessageActions}
+            isTouchContext={isTouchContext}
+            actionSheetOpen={actionSheetOpen}
+            setActionSheetOpen={setActionSheetOpen}
+            actionButtons={finalTurnActionButtons}
+            isMiniChatSurface={isMiniChatSurface}
+            isLastAssistantInTurn={isLastAssistantInTurn}
+            hasStopFinish={hasStopFinish}
+            turnGroupingContext={turnGroupingContext}
+            footerSheetActions={footerSheetActions}
+            nativeSlots={nativeSlots?.footer ?? undefined}
+        />
+    );
+    if (nativeSlots) {
+        return <>
+            {overlays}
+            {nativeSlots.actions && createPortal(messageActionButtons, nativeSlots.actions)}
+            {footer}
+        </>;
+    }
+
+    return (
+        <div
+            ref={messageContentRef}
+            data-message-text-export-root="true"
+            data-chat-quote-root="true"
+            className={cn('relative w-full group/message')}
+            style={CONTAIN_LAYOUT_STYLE}
+        >
+            {overlays}
+            <div>
                  <div
                      className="message-content-text leading-relaxed overflow-hidden text-foreground/90 [&_p:last-child]:mb-0 [&_ul:last-child]:mb-0 [&_ol:last-child]:mb-0"
                  >
                     {renderedParts}
                     {showErrorMessage && (
-                        <FadeInOnReveal key="assistant-error">
-                            <div className="group/assistant-text relative mt-3 max-w-full break-words rounded-2xl bg-[var(--status-info-background)] px-4 py-3 text-base leading-relaxed">
-                                <div className="flex items-center gap-3">
-                                    <Icon name="information" className="size-4 shrink-0 text-[var(--status-info)]" />
-                                    <div className="min-w-0 flex-1 break-words">
-                                        <LongErrorText text={errorMessage ?? ''}>
-                                            {(visibleText) => (
-                                                <SimpleMarkdownRenderer
-                                                    singleTilde={false}
-                                                    content={visibleText}
-                                                    onShowPopup={onShowPopup}
-                                                    className="[&_.markdown-content>*:first-child]:mt-0 [&_.markdown-content>*:last-child]:mb-0"
-                                                    enableFileReferences={false}
-                                                />
-                                            )}
-                                        </LongErrorText>
-                                    </div>
-                                </div>
-                                {errorResponseBody ? <ErrorResponseDetails body={errorResponseBody} className="mt-1 ps-7" /> : null}
-                            </div>
-                        </FadeInOnReveal>
+                        <AssistantErrorContent text={errorMessage ?? ''} responseBody={errorResponseBody} onShowPopup={onShowPopup} />
                     )}
                 </div>
                 {isSliceEnd ? <MessageFilesDisplay files={parts} onShowPopup={onShowPopup} /> : null}
@@ -371,27 +430,7 @@ export const AssistantMessageBody = React.memo(({
                         </div>
                     </div>
                 )}
-                {shouldShowTurnFooter && (
-                    <AssistantTurnFooter
-                        footerFactsRef={footerFactsRef}
-                        footerModelName={footerModelName}
-                        footerProviderID={footerProviderID}
-                        footerAgentName={footerAgentName}
-                        footerEffortLabel={footerEffortLabel}
-                        turnDurationText={turnDurationText}
-                        footerTimestamp={footerTimestamp}
-                        alwaysShowMessageActions={alwaysShowMessageActions}
-                        isTouchContext={isTouchContext}
-                        actionSheetOpen={actionSheetOpen}
-                        setActionSheetOpen={setActionSheetOpen}
-                        actionButtons={finalTurnActionButtons}
-                        isMiniChatSurface={isMiniChatSurface}
-                        isLastAssistantInTurn={isLastAssistantInTurn}
-                        hasStopFinish={hasStopFinish}
-                        turnGroupingContext={turnGroupingContext}
-                        footerSheetActions={footerSheetActions}
-                    />
-                )}
+                {footer}
 
 
             </div>

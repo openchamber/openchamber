@@ -11,3 +11,27 @@ index 3fbae1b8fc03d51f15dd6d25bd90fe19114a3257..eb2bc4c8aeb74eff2f7217c7766b69d9
  
  `,bi=e=>{for(let t=e.length-3;t>=0;t-=1)if(e[t].endsWith(gi))return t+1;return 0},or=e=>` ${e}`.slice(1),rr=e=>e.map(or),sr=e=>{let t=[],n=[],o=false;for(let r of e){let s=r.raw,a=t.length;if(n.length>0){t[a-1]+=s;let i=n.at(-1),l=er(s,i),c=tr(s,i);for(let d=0;d<l;d+=1)n.push(i);for(let d=0;d<c;d+=1)n.length>0&&n.at(-1)===i&&n.pop();continue}if(r.type==="html"&&r.block){let i=s.match(li);if(i){let l=i[1],c=er(s,l),d=tr(s,l);c>d&&n.push(l);}}if(r.type==="space"&&a>0){t[a-1]+=s;continue}if(a>0&&!o){let i=t[a-1];if(pi(i)%2===1){t[a-1]=i+s;continue}}t.push(s),r.type!=="space"&&(o=r.type==="code");}return t},hi=(e,t)=>{if(t.length<=e.input.length||t.slice(0,e.input.length)!==e.input||ci.test(t))return null;let n=bi(e.blocks);if(n===0)return null;let o=e.verifiedCount,r=e.verifiedLength;if(o>n){o=n,r=0;for(let i=0;i<o;i+=1)r+=e.blocks[i].length;}for(;o<n&&t.startsWith(e.blocks[o],r);)r+=e.blocks[o].length,o+=1;if(o!==n)return null;let s=nr(t.slice(r));if(s.hasLinkDefinitions)return null;let a=rr(sr(s.tokens));return {input:t,blocks:e.blocks.slice(0,n).concat(a),verifiedCount:o,verifiedLength:r}},tn=e=>{let t=ai.test(e),n=ii.test(e);if(t||n)return [e];let o=e.includes("\r")?e.replace(fi,`
  `):e;if((xe==null?void 0:xe.input)===o)return xe.blocks;let s=xe?hi(xe,o):null;if(!s){let{tokens:a,hasLinkDefinitions:i}=nr(o);s={input:o,blocks:i?[or(o)]:rr(sr(a)),verifiedCount:0,verifiedLength:0};}return xe=s,s.blocks};var yi=/^\n*/,Ci=/\n*$/,nn=/\n\n/g,wi=(e,t,n)=>{if(!t.includes(`
+@@ -40,0 +41,9 @@
++function parseMarkdownTree(source, options) { return ocParsed(Ya(options), options, source); }
++function renderMarkdownTree(tree, overrides, incomplete, plugins, streaming) {
++  const { inlineCode, ...rest } = overrides;
++  const components = { ...Jt, ...rest };
++  if (inlineCode) components.code = props => createElement("data-block" in props ? rest.code ?? Jt.code : inlineCode, props);
++  return jsx(dt.Provider, { value: plugins, children: jsx(R.Provider, { value: { ...Ki, controls: false, codeBlockMaxHeight: 0, tableMaxHeight: 0, isAnimating: streaming, linkSafety: { enabled: false } }, children: jsx(Nt.Provider, { value: incomplete, children: ri(tree, { components }) }) }) });
++}
++function suppressMarkdownCaret(source) { return Ut(source) || qo(source); }
++export { parseMarkdownTree, renderMarkdownTree, zi as prepareStreamingMarkdown, Ut as hasIncompleteCodeFence, suppressMarkdownCaret };
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,0 +2 @@
++export{parseMarkdownTree,renderMarkdownTree,prepareStreamingMarkdown,hasIncompleteCodeFence,suppressMarkdownCaret}from'./chunk-7TTQLYRW.js';
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -731,0 +732,5 @@
++export function parseMarkdownTree(source: string, options: Pick<StreamdownProps, 'remarkPlugins' | 'rehypePlugins'>): import('hast').Root;
++export function renderMarkdownTree(tree: import('hast').Root, components: Components, incomplete: boolean, plugins: PluginConfig, streaming: boolean): react.ReactNode;
++export function prepareStreamingMarkdown(source: string, options?: RemendOptions): string;
++export function hasIncompleteCodeFence(source: string): boolean;
++export function suppressMarkdownCaret(source: string): boolean;
