@@ -1,5 +1,5 @@
 import React from 'react';
-import type { LegendListRef } from '@legendapp/list/react';
+import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 
 import { uiPageMessageId } from '../lib/turns/liveActivity';
 import { isReasoningRevealTarget } from '../search/reasoningReveal';
@@ -27,7 +27,7 @@ export const useMessageListHandle = (
         expandTurnActivity,
     }: {
         sessionKey: string;
-        listRef: React.MutableRefObject<LegendListRef | null>;
+        listRef: React.RefObject<TimelineListHandle | null>;
         rows: readonly unknown[];
         projection: TurnProjection;
         defaultActivityExpanded: boolean;

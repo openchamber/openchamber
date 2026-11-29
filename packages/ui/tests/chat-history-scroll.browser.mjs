@@ -1,5 +1,5 @@
 // Run with: bun packages/ui/tests/chat-history-scroll.browser.mjs
-// Uses production React and the installed LegendList in a real Chromium page.
+// Uses production React and the transcript list (components/chat/engine) in a real Chromium page.
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +27,11 @@ const modes = [
 const fixture = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { TimelineList } from '@/components/chat/timeline/TimelineList';
+import { useTranscriptList } from '@/hooks/useTranscriptList';
+import { IslandHost } from '@/components/chat/engine/native/IslandHost';
+import { IslandHub } from '@/components/chat/engine/native/islandHub';
+import { useNativeContext } from '@/components/chat/engine/native/useNativeContext';
+import { createLiveTailStore } from '@/components/chat/timeline/liveTailStore';
 import { I18nProvider } from '@/lib/i18n';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
 import { ChildStoreManager } from '@/sync/child-store';
@@ -46,6 +50,10 @@ document.documentElement.classList.toggle('mobile-pointer', params.get('touch') 
 // the real row renderer, estimator, selection hold and list run unchanged.
 const sizing = document.createElement('style');
 document.head.append(sizing);
+// The row rules from index.css, which the fixture does not load.
+const rowRules = document.createElement('style');
+rowRules.textContent = '.oc-transcript-row { contain: layout style paint; } .oc-transcript-row[data-row-far] { content-visibility: auto; } .oc-transcript-content { position: relative; }';
+document.head.append(rowRules);
 const heights = new Map();
 const paintHeights = () => {
     sizing.textContent = [...heights].map(([key, height]) =>
@@ -77,21 +85,53 @@ const rowsFrom = (from, count, older = false) => Array.from({ length: count }, (
 });
 const noop = () => {};
 let list;
-const registerList = value => { list = value; };
+// The chat opens a session at its end (useChatTimelineScroll's entry pin).
+const registerList = value => {
+    if (value && !list) value.scrollToEnd({ animated: false });
+    list = value;
+};
+const rowContext = {
+    sessionIsWorking: false, turnExpansion: new Map(), onToggleTurnActivity: noop,
+    shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
+    streamingTailKey: null, liveTail: createLiveTailStore(), activeStreamingMessageId: null, activeStreamingPhase: null,
+};
+const hub = new IslandHub();
+const listRef = { current: null };
+function Transcript({ rows, footerHeight }) {
+    const nativeContext = useNativeContext(hub, 'history-fixture', undefined);
+    const transcript = useTranscriptList({
+        sessionKey: 'history-fixture', rows, stickyRowIndices: undefined, endPinningReleased: true,
+        showReasoningTraces: false, collapsibleThinkingBlocks: false, registerList,
+        listRef, hub, rowContext, nativeContext,
+    });
+    // The chat's fixed 48 px "Load older" slot (ChatContainer.tsx). With
+    // nothing above the rows, a reader at scrollTop 0 is at the list's
+    // start, and the list shows a prepend from the top in any version.
+    return <>
+        <div ref={transcript.setScroller} style={{ height: 600, width: 800, overflow: 'auto', overflowAnchor: 'none' }}>
+            <div className="oc-transcript-content">
+                <div ref={transcript.setHeader}><div style={{ height: 48 }} /></div>
+                <div ref={transcript.setList} />
+                <div ref={transcript.setFooter}><div style={{ height: footerHeight }} /></div>
+            </div>
+        </div>
+        <IslandHost hub={hub} />
+    </>;
+}
 function App() {
     const [rows, setRows] = React.useState(() => rowsFrom(20, 60));
     const [footerHeight, setFooterHeight] = React.useState(50);
     window.runScenario = async (moveWhileLoading) => {
         await frames(40);
+        document.documentElement.classList.toggle('mobile-pointer', params.get('touch') === 'true');
         const scroller = list.getScrollableNode();
         const moveTo = top => {
             scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -500, bubbles: true }));
             scroller.scrollTop = top;
         };
-        // A reader scrolls up in steps. The list holds the end it opened at
-        // (initialScrollAtEnd) until a scroll it counts as the user's, and a
-        // single jump can land while its initial scroll is still settling;
-        // the hold then brings the end back with the prepend.
+        // A reader scrolls up in steps from the end.
+        scroller.scrollTop = scroller.scrollHeight;
+        await frames(10);
         moveTo(1200);
         await frames(10);
         moveTo(moveWhileLoading ? 600 : 0);
@@ -116,13 +156,24 @@ function App() {
         const samples = [];
         setRows(current => [...rowsFrom(0, 20, true), ...current]);
         const started = performance.now();
+        // Sample what each frame paints: rows are in normal flow, so a read
+        // in a task between frames forces a layout that already holds the
+        // next growth (each older row grows on its own timer) before the
+        // list's resize observer moved the viewport for it. An observer made
+        // after the list's runs after it in the same frame, before paint.
+        const probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;top:0;left:0;height:1px;width:1px';
+        document.body.append(probe);
+        let sampling = true;
+        const sampler = new ResizeObserver(() => { if (sampling) samples.push(read()); });
+        sampler.observe(probe);
         for (let i = 0; i < 70; i++) {
+            probe.style.width = (i % 2 ? 1 : 2) + 'px';
             await frames(1);
-            // Read after the frame's layout/ResizeObserver work, not halfway
-            // through the pre-paint measurement and scroll compensation pass.
-            await new Promise(resolve => setTimeout(resolve, 0));
-            samples.push(read());
         }
+        sampling = false;
+        sampler.disconnect();
+        probe.remove();
         const elapsed = performance.now() - started;
         const after = read();
         setFooterHeight(500);
@@ -138,12 +189,17 @@ function App() {
         };
     };
     // A steady scroll toward older rows, far from the start, through rows
-    // whose estimate exceeds its painted content. Each one measured above the reader
-    // is a size correction. Every frame checks whether the list moved
-    // scrollTop on its own; on touch that has to wait until the scroll stops.
+    // whose estimate exceeds its painted content. The list builds rows three
+    // viewports ahead, so the scroll runs past that window: each row built
+    // above the reader is a size correction. Every frame checks whether the
+    // list moved scrollTop on its own; on touch that has to wait until the
+    // scroll stops.
     window.runScrollScenario = async () => {
         await frames(40);
+        document.documentElement.classList.toggle('mobile-pointer', params.get('touch') === 'true');
         const scroller = list.getScrollableNode();
+        scroller.scrollTop = scroller.scrollHeight;
+        await frames(10);
         const set = top => {
             scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -30, bubbles: true }));
             scroller.scrollTop = top;
@@ -155,8 +211,18 @@ function App() {
         let expected = scroller.scrollTop;
         const startTop = expected;
         const corrections = [];
-        for (let i = 0; i < 60; i++) {
-            expected -= 30;
+        for (let i = 0; i < 150; i++) {
+            if (i % 15 === 7) {
+                // Rows above the reader take a new size mid-scroll, as an
+                // image or a late highlight does: each is a correction.
+                const rows = [...scroller.querySelectorAll('[data-turn-row]')];
+                const first = rows.findIndex(node => node.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top);
+                for (const node of rows.slice(Math.max(0, first - 4), Math.max(0, first - 1))) {
+                    heights.set(node.dataset.turnRow, (heights.get(node.dataset.turnRow) ?? 180) + 40);
+                }
+                paintHeights();
+            }
+            expected -= 40;
             set(expected);
             await frames(1);
             await new Promise(resolve => setTimeout(resolve, 0));
@@ -183,22 +249,7 @@ function App() {
             restShift: read() === null ? null : read() - atStop,
         };
     };
-    return <TimelineList
-        rows={rows} stickyRowIndices={undefined} showReasoningTraces={false} collapsibleThinkingBlocks={false}
-        registerList={registerList} endPinningReleased={true}
-        composerOverlayHeight={0} onIsAtEndChange={noop} onListMetricsChange={noop}
-        onTimelineDataChange={noop} rowContext={{
-            sessionIsWorking: false, turnExpansion: new Map(), onToggleTurnActivity: noop,
-            shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
-            streamingTailKey: null, activeStreamingMessageId: null, activeStreamingPhase: null,
-        }}
-        // The chat's fixed 48 px "Load older" slot (ChatContainer.tsx). With
-        // nothing above the rows, a reader at scrollTop 0 is at the list's
-        // start, and the list shows a prepend from the top in any version.
-        listHeader={<div style={{ height: 48 }} />}
-        listFooter={<div style={{ height: footerHeight }} />}
-        scrollContainerProps={{ style: { height: 600, width: 800, overflow: 'auto', overflowAnchor: 'none' } }}
-    />;
+    return <Transcript rows={rows} footerHeight={footerHeight} />;
 }
 createRoot(document.getElementById('root')).render(
     <SyncRuntimeContext.Provider value={{ childStores }}>
