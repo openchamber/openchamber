@@ -213,7 +213,7 @@ function markup(node: Element): string {
         for (const name of element.getAttributeNames()) {
             const value = element.getAttribute(name);
             if (value === null) continue;
-            let normalized = value.replace(/(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_)/g, 'react-id');
+            let normalized = value.replace(/(?:«r[a-z0-9]+»|:[rR][a-z0-9]+:|_[rR]_[a-z0-9]+_|oc-error-detail-\d+)/g, 'react-id');
             if (name === 'style') normalized = normalized.replace(/\s*:\s*/g, ':').replace(/\s*;\s*/g, ';').replace(/;$/, '');
             if (value !== normalized) element.setAttribute(name, normalized);
         }
@@ -271,14 +271,72 @@ test('session notice parts remain in reading order', async () => {
     expect(host.querySelector('[data-native]')?.textContent).toContain('Plugin notice');
 });
 test('the short error notice replaces copy text', async () => {
-    await compare(assistant([], { finish: 'error', error: { type: 'APIError', message: 'Something went wrong' } }));
-    expect(host.querySelector('[data-native]')?.textContent).toContain('Something went wrong');
-});
-test('long error and response details retain disclosure controls', async () => {
-    await compare(assistant([], { finish: 'error', error: {
-        type: 'APIError', message: 'A long error. '.repeat(80), response: { body: '{ "failure": true }' },
+    const { native, react, hub } = await draw(assistant([], { finish: 'error', error: {
+        type: 'APIError', message: 'Something **went wrong** with ~provider~ `src/a.ts`',
     } }));
-    expect(host.querySelector('[data-native] .ps-7 button')).not.toBeNull();
+    expect(markup(native)).toBe(markup(react));
+    expect(native.querySelector('.markdown-content strong')?.textContent).toBe('went wrong');
+    expect(native.querySelector('.markdown-content')?.textContent).toContain('~provider~');
+    expect(native.querySelector('.markdown-content code')?.getAttribute('role')).toBeNull();
+    expect(errorIslandCount(native, hub)).toBe(0);
+});
+
+function errorIslandCount(native: Element, hub: IslandHub) {
+    const error = native.querySelector('.group\\/assistant-text');
+    return hub.getSnapshot().filter(({ node }) => error?.contains(node)).length;
+}
+
+function errorButton(root: Element, selector: string) {
+    const button = root.querySelector(selector);
+    if (!(button instanceof HTMLButtonElement)) throw new Error('The error disclosure did not mount');
+    return button;
+}
+
+async function clickDisclosure(react: Element, native: Element, selector: string) {
+    await act(async () => {
+        errorButton(react, selector).click();
+        errorButton(native, selector).click();
+    });
+    expect(markup(native)).toBe(markup(react));
+}
+
+test('a long error reveals full Markdown in its focusable scroller and collapses to the preview', async () => {
+    const error = { type: 'APIError', message: `${'A long error. '.repeat(80)}\n\n**Full detail**` };
+    const { react, native, hub } = await draw(assistant([], { finish: 'error', error }));
+    const selector = '[aria-live="off"] > button';
+    expect(markup(native)).toBe(markup(react));
+    expect(native.querySelector('.markdown-content')?.textContent).not.toContain('Full detail');
+    const idleIslands = errorIslandCount(native, hub);
+    await clickDisclosure(react, native, selector);
+    const button = errorButton(native, selector);
+    const target = document.getElementById(button.getAttribute('aria-controls') ?? '');
+    expect(target?.getAttribute('tabindex')).toBe('0');
+    expect(target?.querySelector('strong')?.textContent).toBe('Full detail');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await clickDisclosure(react, native, selector);
+    expect(errorButton(native, selector).getAttribute('aria-expanded')).toBe('false');
+    expect(target?.hasAttribute('tabindex')).toBe(false);
+    expect(native.querySelector('.markdown-content')?.textContent).not.toContain('Full detail');
+    expect(errorIslandCount(native, hub)).toBe(0);
+    expect(idleIslands).toBe(0);
+});
+
+test('response disclosure shows formatted JSON or literal text and unmounts its scroller when closed', async () => {
+    const message = 'Request failed';
+    const value = (body: string) => assistant([], { finish: 'error', error: { type: 'APIError', message, response: { body } } });
+    const { react, native, hub } = await draw(value(' { "failure": true } '));
+    const selector = '.ps-7 > button';
+    expect(markup(native)).toBe(markup(react));
+    const idleIslands = errorIslandCount(native, hub);
+    await clickDisclosure(react, native, selector);
+    expect(native.querySelector('pre')?.textContent).toBe('{\n  "failure": true\n}');
+    const updated = await draw(value('<strong>Provider text</strong>'), 'default', hub);
+    expect(markup(updated.native)).toBe(markup(updated.react));
+    expect(native.querySelector('pre')?.textContent).toBe('<strong>Provider text</strong>');
+    await clickDisclosure(react, native, selector);
+    expect(native.querySelector('pre')).toBeNull();
+    expect(errorIslandCount(native, hub)).toBe(0);
+    expect(idleIslands).toBe(0);
 });
 test('collapsed final activity leaves the answer and suppresses earlier tool rows', async () => {
     const value = {
