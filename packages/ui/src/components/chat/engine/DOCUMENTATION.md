@@ -97,87 +97,132 @@ engine owns every node; React owns only what is inside an island's host node.
 
 ### API
 
-- `context.islands` is an `IslandSink`:
-  `mount(node, element) -> { update(element), dispose() }`, and
-  `requestCommit()`.
-- `mount`, `update` and `dispose` only record the change. The renderer commits
-  once after a pass (build/update/release, live tail publish, environment
-  change); `IslandHost` then renders all islands as portals, keyed by island
-  id, in one React commit. A change that does not come from a pass (an async
-  load, a timer, an endpoint check, a native click that changes an island's
-  props) calls `requestCommit()`, which commits in a microtask.
-- `update` with the same element object is a no-op; pass a new element only
-  when its props changed (views keep the last props and compare).
-- A view mounts an island only when what it draws exists (an action strip that
-  is visible, an expanded tool body, a code block with actions), and disposes
-  it in `dispose()` and when the thing goes away. A released row disposes all
-  its islands, so an island's own state is lost on release: state that must
-  survive scrolling far away lives in a store keyed by message or part id
-  (expansion, disclosure, collapse stores), as it did with LegendList.
-- The host node is engine-owned and stays where the React component's root
-  would be. When the component renders its own root element, the host is a
-  wrapper with `display: contents` (markdown widget hosts carry
-  `data-oc-markdown-island`), so layout, selection and the parity HTML see the
-  component's root where React put it. A host never moves between parents
-  while mounted.
+Three ways to put React into the transcript, chosen by what the piece is:
+
+1. **Row islands**: `context.islands` (`IslandSink`):
+   `mount(host, element) -> { update(element), dispose() }` and
+   `requestCommit()`. For React content that is part of a row's layout and is
+   visible while the row is built.
+2. **List overlays**: `context.overlays` (`OverlaySink`):
+   `open(anchor, element) -> { update(element), close() }`. For a menu,
+   dropdown, dialog, sheet or popover opened from a row. The overlay renders at
+   list level (under `IslandHost`, outside the rows), and while it is open the
+   list keeps the anchor's row built (a hold on its row key, released by
+   `close()` or when the element reports closed through its `onOpenChange`).
+   Opening is always a user action; nothing is mounted for a closed overlay.
+3. **List singletons**: one React component per list for behavior every row
+   shares, driven by DOM attributes and delegated listeners on the list root:
+   - `TranscriptTooltip`: a native element with `data-oc-tooltip="<label>"`
+     (and optional `data-oc-tooltip-side="top|bottom"`) gets the same
+     `Tooltip` as `HoverTooltip`/`NativeHoverTooltip`, opened by a delegated
+     mouse `pointerover`/`focusin` and closed on `pointerout`, `pointerdown`,
+     scroll and blur. No tooltip island per button.
+   - `TranscriptSelectionMenu`: one `TextSelectionMenu` for the list; on
+     `selectionchange` it finds the message under the selection
+     (`[data-message-id]`) and reads the reading key and container from that
+     element. No selection menu per message.
+
+Rules shared by all three:
+
+- `mount`, `update`, `dispose`, `open` and `close` only record the change. The
+  renderer commits once after a pass (build/update/release, live tail publish,
+  environment change); `IslandHost` renders row islands and overlays as
+  portals, keyed by id, in one React commit. A change that does not come from
+  a pass (an async load, a timer, an endpoint check, a native click that
+  changes an island's props) calls `requestCommit()`, which commits in a
+  microtask.
+- `update` with the same element object is a no-op; views keep the last props,
+  compare, and pass a new element only when they changed.
+- Island budget: a built row mounts a row island only for visible content that
+  needs React (a heavy or lazy renderer, a measured or animated component, a
+  live controller of store state). Idle interactivity is never a row island:
+  buttons and action strips are native, their tooltips go through
+  `data-oc-tooltip`, their menus and dialogs through `overlays.open` when the
+  user opens them. A row that shows only text, tool headers and actions mounts
+  zero islands.
+- A released row disposes all its islands. State that must survive a release
+  lives in a store keyed by message or part id (expansion, disclosure,
+  collapse, pin state), as it did with LegendList. The list keeps a row built
+  while focus is inside it, while an overlay anchored in it is open and while a
+  selection hold covers it, so focus and open menus are never lost to a
+  release.
+- Hosts: a row island mounts into `islandHost(tag?)` from `native/dom.ts`, an
+  engine-owned `div` or `span` with `data-oc-island` and `display: contents`,
+  placed where the React component's root would be. The one exception is a
+  native element whose whole content is the island (a tool body, a result
+  card slot): it may be the host itself. A native element that also holds
+  native children never is; the island gets its own `islandHost()` inside it.
+  A host never moves between parents while mounted. DOM readers that walk children (CSS child
+  combinators, selection to Markdown, table measurement, image export) treat
+  `[data-oc-island]` as transparent; `isInsideIsland(node, root)` tells native
+  code whether a node belongs to an island under its own root.
 - Context an island needs beyond the chat's providers goes in through a
   decorating sink that wraps each element in a provider (`rows/foldIslands.ts`
   gives islands inside a fold `LiveActivityInteractionContext`). Islands never
   read engine objects through module state.
 - `IslandHost` is rendered inside the scroll node, so React events from
   islands bubble through the chat's handlers (`focusScrollContainer`).
+- Events: native views bind listeners on their own elements and remove them in
+  `dispose()`. Delegation on the list root is used only by the singletons
+  above; per-element listeners are cheap next to the DOM they belong to, and a
+  measurement must show otherwise before more delegation is added.
 
 ### Boundary
 
 Native (plain TypeScript in `native/`): everything a row draws from its input
 alone: row chrome, lines, turn and fold structure, message shells and bodies,
 text parts, Markdown prose and code bodies, static tool rows and tool headers,
-user bubbles and context parts, durations, notices' chrome. Native code builds
-the same tags, classes, `data-*` and ARIA the React components did, binds its
-own event listeners, and calls the same store actions and helpers.
+user bubbles and context parts, durations, notices' chrome, action strips and
+footers (buttons, copy feedback, model and agent labels, changed-file chips).
+Native code builds the same tags, classes, `data-*` and ARIA the React
+components did, binds its own event listeners, and calls the same store
+actions and helpers.
 
-An island (React) when the piece needs one of:
-- a React UI primitive with its own portal, focus or keyboard model: menus,
-  dropdowns, dialogs, sheets, popovers, tooltips (`Tooltip`, `RowTooltip`);
+A row island when the piece is visible and needs one of:
 - a component that measures itself or animates through hooks (prompt collapse,
   measured scrollbars, the activity preview motion);
 - a lazy chunk or a heavy renderer (Mermaid, HTML and UI page frames, UI
-  blocks, diffs, virtualized code, generated images);
-- a controller subscribed to stores whose output is React state (shell and
-  subagent tool controllers, guest actions, message selection, action strips,
-  `TextSelectionMenu`).
+  blocks, diffs, virtualized code, generated images, received page cards);
+- a live controller subscribed to stores whose output is React state (shell
+  and subagent tool controllers, guest completions).
+
+An overlay: every React UI primitive with its own portal, focus or keyboard
+model (menus, dropdowns, dialogs, sheets, popovers), opened from a native
+trigger. A list singleton: tooltips and the text selection menu.
 
 The rule for a new piece: port it native when it is DOM from input; keep the
-existing React component as an island when it matches the list above, rather
-than rewriting a primitive. An island reuses the existing component; when the
-component also contains native-able parts, split them so the island covers only
-the primitive (the user actions row, the tool body, the Markdown widgets).
+existing React component as an island or overlay when it matches the lists
+above, rather than rewriting a primitive. When a component mixes both, split
+it so React covers only the primitive (the trigger button is native, the menu
+is the overlay). Store subscriptions an action strip needs (pin state, guest
+actions, selection mode) reach native views through `NativeContext`
+environments built by hooks in `useNativeContext`, not through a React island
+per row.
 
 ### Porting contract
 
 - Parity: each view has a `*.parity.test.tsx` that renders the React component
   and the native view for the same inputs in happy-dom and compares
-  `canonicalHtml` (`native/canonicalHtml.ts`). A DOM difference is a bug unless
-  the doc of that module names it.
+  `canonicalHtml` (`native/canonicalHtml.ts`) with island hosts unwrapped. A
+  DOM difference is a bug unless the doc of that module names it. Behavior
+  that HTML does not show (a click calling a store action, keyboard handling,
+  focus, a tooltip label, an overlay opening) gets its own assertion in the
+  same test. Each test file runs alone (`bun test <file>` in `packages/ui`; the
+  repo runs test files isolated), and a test that touches stores seeds them
+  right before it acts. Compare DOM nodes as `expect(a === b).toBe(true)`:
+  when `toBe(node)` fails, bun prints the happy-dom node and the test hangs
+  until its timeout.
+- The React component a view replaces stays as the parity oracle while the
+  branch is open. When the branch lands, an oracle with no product importer is
+  deleted and its test keeps the canonical HTML it produced as a fixture.
 - Updates: a view compares its input with the last one before touching the DOM;
   a live publish touches only views of the tail's message.
-- Files: React elements only in `.tsx` files that create island elements; the
-  views stay framework-free. Effects only in named hooks under `src/hooks`;
-  timers through `lib/timing`.
-
-## Open questions
-
-- One shared tooltip host for native elements (a `data-tooltip` attribute read
-  by a single island) instead of an island per button; decides how many
-  islands a row with many buttons mounts.
-- An island budget per row and whether islands should mount on first pointer
-  or focus instead of on build (action strips, menus).
-- `ToolOutputDialog` and similar dialogs: one per transcript instead of one per
-  message.
-- Focus inside an island when its row is released: today the list keeps a
-  focused row built; check this for every island that takes focus.
-- Event delegation: native listeners are bound per element now; one delegated
-  listener per list may be cheaper for long sessions.
+- Dispose: a view removes its listeners, observers, animations, timers, row
+  islands and open overlays.
+- Files: React elements only in `.tsx` files that create island or overlay
+  elements; the views stay framework-free. Effects only in named hooks under
+  `src/hooks`; timers through `lib/timing`. No comments in product code
+  except `// external:` and `// SAFETY:`.
 
 ## Decisions
 
@@ -229,3 +274,30 @@ One `IslandHost` per transcript renders every island; an island whose element
 did not change is skipped by React. Portals keep the chat's providers (theme,
 i18n, the column session, runtime APIs) without wrapping each island in them,
 and a commit from a layout effect or an animation frame renders before paint.
+
+### Why idle interactivity is not a row island
+
+In the React transcript every message carried its action strip, selection
+menu and tooltip roots as components subscribed to stores, mounted whether or
+not anyone hovered them. As row islands they would keep that cost per built
+row, and the build window holds dozens of rows. Native buttons cost a few
+elements; menus and dialogs exist only while open, as overlays; tooltips and
+the selection menu are one component per list. The cost of React then scales
+with what the reader opens, not with the length of the session.
+
+### Why overlays hold their row
+
+A menu or dialog anchored in a row loses its anchor, focus and state if the
+row is released while it is open (a scroll, a long stream pushing the row out
+of the release window). The list already keeps focused rows and selection
+holds built; an open overlay is one more holder of its row key, counted
+together with the others, so closing one holder never releases a row another
+still needs.
+
+### Why one island host attribute
+
+Hosts with `display: contents` keep layout identical, but DOM readers that
+walk children (child combinators in CSS, selection to Markdown, table
+measurement) still see the host element. With one attribute, `data-oc-island`,
+each reader handles hosts once, and a new island kind does not need its own
+CSS or reader change.
