@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/electron",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "private": true,
   "description": "Electron desktop runtime for Vexon",
   "author": "Vexon",

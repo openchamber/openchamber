@@ -25,21 +25,19 @@ recordEarlyStartupMark('electron.entry');
 widenThreadPool();
 
 const versionBeforeRename = app.getVersion();
-app.setName('OpenChamber');
+app.setName('Vexon');
 // external: https://github.com/electron/electron/blob/main/default_app/main.ts Preserve the version before renaming an unpackaged app; Electron default_app uses setVersion for package versions.
 if (app.getVersion() !== versionBeforeRename) {
   app.setVersion(versionBeforeRename);
 }
 if (process.platform === 'linux') {
-  app.setDesktopName('openchamber.desktop');
+  app.setDesktopName('vexon.desktop');
   // external: https://www.electronjs.org/docs/latest/api/command-line-switches#enable-speech-dispatcher-linux Linux speech synthesis requires the opt-in speech-dispatcher backend.
   app.commandLine.appendSwitch('enable-speech-dispatcher');
 }
 // external: https://www.electronjs.org/docs/latest/api/app#appuseragentfallback Set the worker user agent before any window loads so workers and panel pages present the same browser identity.
 app.userAgentFallback = plainChromeUserAgent(app.userAgentFallback);
-if (isDev) {
-  app.setPath('userData', path.join(app.getPath('appData'), 'OpenChamber Dev'));
-}
+app.setPath('userData', path.join(app.getPath('appData'), isDev ? 'Vexon Dev' : 'Vexon'));
 const userDataOverride = String(process.env.OPENCHAMBER_DESKTOP_USER_DATA_DIR || '').trim();
 if (userDataOverride) {
   app.setPath('userData', userDataOverride);
@@ -108,8 +106,8 @@ app.whenReady().then(async () => {
     if (shellEnv?.OPENCHAMBER_DATA_DIR?.trim()) {
       process.env.OPENCHAMBER_DATA_DIR = shellEnv.OPENCHAMBER_DATA_DIR;
     }
-    configureDevDataDir(process.env, false);
   }
+  configureDevDataDir(process.env, app.isPackaged);
   return import('./main.mjs');
 }).catch((error) => {
   console.error('[electron] startup failed before the main module loaded:', error);

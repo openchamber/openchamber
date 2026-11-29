@@ -31,6 +31,7 @@ import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
+import { configureDevDataDir } from './dev-data-dir.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
 import { parseExternalUrl } from './external-url-policy.mjs';
 import { createBrowserPanelDriver } from './browser-panel-driver.mjs';
@@ -273,7 +274,7 @@ const readAppMetadata = () => {
 const APP_METADATA = readAppMetadata();
 const APP_VERSION = APP_METADATA.version;
 
-const DEFAULT_DESKTOP_PORT = 57123;
+const DEFAULT_DESKTOP_PORT = 57124;
 const LOOPBACK_BIND_HOST = '127.0.0.1';
 const LAN_BIND_HOST = '0.0.0.0';
 const MINI_CHAT_WINDOW_WIDTH = 520;
@@ -936,8 +937,8 @@ const initialStartup = Promise.withResolvers();
 
 const injectRuntimeConfigIntoHtml = (html) => injectRuntimeConfig(html, { pending: runtimeConfigGate.isHeld() });
 
-const BROWSER_PANEL_PARTITION = 'persist:openchamber-browser';
-const BROWSER_AGENT_PARTITION = 'persist:openchamber-browser-agent';
+const BROWSER_PANEL_PARTITION = 'persist:vexon-browser';
+const BROWSER_AGENT_PARTITION = 'persist:vexon-browser-agent';
 const BROWSING_PARTITIONS = [BROWSER_PANEL_PARTITION, BROWSER_AGENT_PARTITION];
 const isBrowsingSession = (candidate) => BROWSING_PARTITIONS.some((partition) => candidate === session.fromPartition(partition));
 
@@ -970,7 +971,7 @@ const browserPanelWindowOpen = createBrowserPanelWindowOpen({ BrowserWindow, log
 const isBrowserPanelPopup = browserPanelWindowOpen.isBrowserPanelPopup;
 const browserAgentActionSchema = z.object({ active: z.boolean(), sessionId: z.string().min(1).max(256).nullable().optional() });
 
-const BROWSER_UPLOAD_ROOT = path.join(app.getPath('temp'), 'openchamber-browser-uploads');
+const BROWSER_UPLOAD_ROOT = path.join(app.getPath('temp'), 'vexon-browser-uploads');
 const BROWSER_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 const BROWSER_UPLOAD_KEEP_MS = 24 * 60 * 60 * 1000;
 let browserUploadsPruned = false;
@@ -1287,7 +1288,7 @@ const maybeShowNativeNotification = (rawInput) => {
 
   const title = typeof payload.title === 'string' && payload.title.trim()
     ? payload.title.trim()
-    : 'OpenChamber';
+    : 'Vexon';
   const body = typeof payload.body === 'string' ? payload.body : '';
   const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim()
     ? payload.sessionId.trim()
@@ -1375,6 +1376,7 @@ const spawnLocalServer = async () => {
   const serverStartedAt = performance.now();
   recordElectronStartupPerformance('electron.server.start');
   await inheritUserShellEnv();
+  configureDevDataDir(process.env, app.isPackaged);
 
   const settings = readSettingsRoot();
   const storedPort = Number.isFinite(settings.desktopLocalPort) ? settings.desktopLocalPort : null;
@@ -4150,6 +4152,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
           const jumpList = buildUnreadJumpList(args, {
             execPath: process.execPath, locale: normalizeMenuLocale(readPreferredLocale()),
             removedItems: app.getJumpListSettings().removedItems,
+            protocol: DEEP_LINK_PROTOCOL,
           });
           const key = JSON.stringify(jumpList);
           if (key !== lastJumpListKey) {
