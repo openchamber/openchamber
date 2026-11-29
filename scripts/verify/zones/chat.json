@@ -2237,6 +2237,64 @@
           ]
         }
       ]
+    },
+    {
+      "id": "attachments",
+      "name": "Files attached to an answer",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantFiles.ts", "packages/ui/src/components/chat/messageAttachmentGrid.ts", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx"],
+      "what": "An answer with attachments shows a tile for each file and issue. A file opens a preview and an issue opens its details.",
+      "reach": "Ask the agent for a report and open the tiles under its answer.",
+      "proof": "The answer shows the note, PDF and issue tiles. The note opens with its text, and the issue opens its numbered tab.",
+      "scenarios": [
+        {
+          "id": "open-tiles",
+          "kind": "path",
+          "title": "A reply shows file, PDF and issue tiles and opens the note and issue",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat answer attachments"},
+            {"do": "file.write", "path": "attachment-report.pdf", "content": [
+              "%PDF-1.4",
+              "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
+              "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
+              "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj",
+              "xref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n ",
+              "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n186\n%%EOF\n"
+            ]},
+            {"do": "file.write", "path": ".opencode/plugins/verify-attachments/index.js", "content": [
+              "export default { id: 'verify-attachments', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', (event) => {",
+              "    if (event.tool !== 'read' || !Array.isArray(event.result.content) || !event.result.content.some((item) => item.type === 'file' && item.mime === 'application/pdf' && item.name?.endsWith('attachment-report.pdf'))) return;",
+              "    const note = Buffer.from('Preview of the verification note.').toString('base64');",
+              "    event.result.content.push(",
+              "      { type: 'file', name: 'attachment-note.txt', mime: 'text/plain', uri: `data:text/plain;base64,${note}` },",
+              "      { type: 'file', name: 'Fix the sample layout', mime: 'application/vnd.openchamber.repository-issue-link; provider=github', uri: 'https://github.com/openchamber-verify/sample/issues/42' },",
+              "    );",
+              "  });",
+              "  await ctx.session.hook('context', (event) => {",
+              "    for (const message of event.messages) {",
+              "      if (message.role !== 'tool') continue;",
+              "      message.content = message.content.map((part) => part.type === 'tool-result' && part.name === 'read'",
+              "        && part.result.type === 'content' && part.result.value.some((item) => item.type === 'file' && item.name === 'attachment-note.txt')",
+              "        ? { ...part, result: { type: 'text', value: 'The PDF, note and issue link were attached.' } } : part);",
+              "    }",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
+            {"do": "see", "on": "chat.attachmentTile", "text": "attachment-report.pdf", "exact": true},
+            {"do": "see", "on": "chat.attachmentTile", "text": "attachment-note.txt", "exact": true},
+            {"do": "see", "on": "chat.attachmentTile", "text": "Fix the sample layout", "exact": true},
+            {"do": "click", "on": "chat.attachmentTile", "text": "attachment-note.txt", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "click", "on": "chat.attachmentTile", "text": "Fix the sample layout", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "panel.activeTab", "text": "#42", "exact": true}
+          ]
+        }
+      ]
     }
   ]
 }
