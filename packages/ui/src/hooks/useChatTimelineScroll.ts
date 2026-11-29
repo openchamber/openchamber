@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { MessageFreshnessDetector } from '@/lib/messageFreshness';
-import { createScrollSpy } from '@/components/chat/lib/scroll/scrollSpy';
+import { useActiveTurnSpy } from './useActiveTurnSpy';
 import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, onWidthDragStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { createKeyboardFollowGlide, type KeyboardFollowGlide } from '@/components/chat/lib/scroll/keyboardFollowGlide';
 import { createFollowGlide, type FollowGlide } from '@/components/chat/lib/scroll/followGlide';
@@ -294,6 +294,7 @@ export const useChatTimelineScroll = ({
         const atEndNow = (listState ? resolveTimelineIsAtEnd(listState) : undefined) ?? isAtEndRef.current;
         isAtEndRef.current = atEndNow;
         if (!atEndNow) {
+            setIsPinned(false);
             cancelShowButtonTimer();
             setShowScrollButton(true);
         }
@@ -578,7 +579,7 @@ export const useChatTimelineScroll = ({
             if (!list && sessionKey !== listSessionKeyRef.current) return;
         }
         const previousNode = scrollRef.current;
-        // SAFETY: LegendList's web renderer mounts its scroll container as a div.
+        // SAFETY: the transcript list scrolls a div (MessageList).
         const node = (list?.getScrollableNode() as HTMLDivElement | null) ?? null;
         if (previousNode && previousNode !== node) {
             rememberOutgoingPosition(previousNode, listRef.current);
@@ -1299,71 +1300,7 @@ export const useChatTimelineScroll = ({
         restoreRef.current?.cancel();
     }, [cancelShowButtonTimer, clearGoToBottomReasserts]);
 
-    React.useEffect(() => {
-        if (!onActiveTurnChange) return;
-        const container = scrollNode;
-        if (!container) return;
-
-        let lastActiveTurnId: string | null = null;
-        const spy = createScrollSpy({
-            onActive: (turnId) => {
-                if (turnId === lastActiveTurnId) return;
-                lastActiveTurnId = turnId;
-                onActiveTurnChange(turnId);
-            },
-        });
-        spy.setContainer(container);
-
-        const TURN_ROW_SELECTOR = '[data-turn-id], [data-turn-row]';
-        const turnIdOfRow = (node: HTMLElement) => node.dataset.turnId ?? node.dataset.turnRow;
-        const registerTurnNode = (node: HTMLElement) => {
-            const turnId = turnIdOfRow(node);
-            if (!turnId) return false;
-            spy.register(node, turnId);
-            return true;
-        };
-        const unregisterTurnNode = (node: HTMLElement) => {
-            spy.unregister(node);
-            return true;
-        };
-        const collectTurnNodes = (node: Node): HTMLElement[] => {
-            if (!(node instanceof HTMLElement)) return [];
-            const collected: HTMLElement[] = [];
-            if (node.matches(TURN_ROW_SELECTOR)) collected.push(node);
-            node.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR).forEach((el) => collected.push(el));
-            return collected;
-        };
-
-        container.querySelectorAll<HTMLElement>(TURN_ROW_SELECTOR).forEach(registerTurnNode);
-        spy.markDirty();
-
-        const mutationObserver = new MutationObserver((records) => {
-            let changed = false;
-            records.forEach((record) => {
-                record.removedNodes.forEach((node) => {
-                    collectTurnNodes(node).forEach((turnNode) => {
-                        if (unregisterTurnNode(turnNode)) changed = true;
-                    });
-                });
-                record.addedNodes.forEach((node) => {
-                    collectTurnNodes(node).forEach((turnNode) => {
-                        if (registerTurnNode(turnNode)) changed = true;
-                    });
-                });
-            });
-            if (changed) spy.markDirty();
-        });
-        mutationObserver.observe(container, { subtree: true, childList: true });
-
-        const onScroll = () => spy.onScroll();
-        container.addEventListener('scroll', onScroll, { passive: true });
-
-        return () => {
-            container.removeEventListener('scroll', onScroll);
-            mutationObserver.disconnect();
-            spy.destroy();
-        };
-    }, [onActiveTurnChange, scrollNode]);
+    useActiveTurnSpy(scrollNode, onActiveTurnChange);
 
     return {
         scrollRef,
