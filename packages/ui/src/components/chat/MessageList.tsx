@@ -19,6 +19,7 @@ import { useTimelineRowIndexes } from './timeline/useTimelineRowIndexes';
 import { useFoldMotion } from '@/hooks/useFoldMotion';
 import { useMessageListHandle } from './timeline/useMessageListHandle';
 import { useTranscriptList } from '@/hooks/useTranscriptList';
+import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { IslandHost } from './engine/native/IslandHost';
 import { IslandHub } from './engine/native/islandHub';
 import { useNativeContext } from './engine/native/useNativeContext';
@@ -172,6 +173,8 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         nativeContext,
     });
 
+    const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);
+
     return (
         <FadeInDisabledProvider disabled>
             <RowsSnapshot rows={rows} onBeforeChange={captureSelfClosing} />
@@ -184,6 +187,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
                     <div ref={transcript.setFooter} data-list-row="footer">{footerWithApprovals}</div>
                 </div>
                 <IslandHost hub={hub} />
+                <DelegatedTooltip containerRef={tooltipRoot} />
             </div>
         </FadeInDisabledProvider>
     );
