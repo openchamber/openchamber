@@ -1,11 +1,10 @@
 import type { ComponentProps } from 'react';
 import { shallow } from 'zustand/shallow';
-import { MessageFilesDisplay } from '../../../FileAttachment';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { modelVariantNames } from '@/lib/modelVariants';
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
 import { assistantTextSegments, flattenAssistantTextParts } from '@/lib/messages/messageText';
-import { findCatalogModel, type Part } from '@/lib/opencode/model';
+import { findCatalogModel, type FilePart, type Part } from '@/lib/opencode/model';
 import { useSelectionStore } from '@/sync/selection-store';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
@@ -18,7 +17,7 @@ import { filterVisibleParts, isEmptyTextPart } from '../../../message/partUtils'
 import { areRelevantTurnGroupingContextsEqual } from '../../../message/renderCompare';
 import type { StreamPhase } from '../../../message/types';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
-import { el, islandHost, syncAttribute, syncClass } from '../dom';
+import { el, syncAttribute, syncClass } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import { createMessagePopup } from '../messagePopup';
@@ -26,6 +25,7 @@ import { AssistantControls, AssistantSelectionMenu } from './assistantIslands';
 import { createAssistantParts, type AssistantRowValues } from './assistantParts';
 import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
+import { createAssistantFiles } from './assistantFiles';
 
 export type AssistantMessageInput = AssistantRowValues & {
     message: ChatMessageEntry;
@@ -93,7 +93,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     let messageId: string | undefined;
     let errorText: string | undefined;
     let errorView: ReturnType<typeof createAssistantError> | undefined;
-    let filesView: { node: HTMLElement; handle: IslandHandle; files: Part[] } | undefined;
+    let filesView: ReturnType<typeof createAssistantFiles> | undefined;
     const readText = () => errorText && errorText.trim().length > 0 ? errorText : flattenAssistantTextParts(visibleParts);
     const copyMessage = async () => (await copyAssistantText(readText())).ok;
     const copyTurn = async () => (await copyAssistantText(
@@ -101,17 +101,13 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     )).ok;
 
     function updateFiles(isSliceEnd: boolean) {
-        const files = isSliceEnd ? visibleParts.filter((part) => part.type === 'file' && (part.mime || part.url)) : emptyParts;
+        const files = isSliceEnd ? visibleParts.filter((part): part is FilePart => part.type === 'file' && Boolean(part.mime || part.url)) : [];
         if (!files.length) {
-            filesView?.handle.dispose();
-            filesView?.node.remove();
+            filesView?.dispose();
             filesView = undefined;
-        } else if (!filesView) {
-            const node = islandHost();
-            filesView = { files, node, handle: context.islands.mount(node, <MessageFilesDisplay files={files} onShowPopup={showPopup} />) };
-        } else if (!sameParts(filesView.files, files)) {
-            filesView.files = files;
-            filesView.handle.update(<MessageFilesDisplay files={files} onShowPopup={showPopup} />);
+        } else {
+            filesView ??= createAssistantFiles(showPopup, context);
+            filesView.update(files, context);
         }
     }
 
@@ -196,7 +192,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         }
         updateFiles(isSliceEnd);
         const tail = [];
-        if (filesView) tail.push(filesView.node);
+        if (filesView) tail.push(filesView.element);
         if (showActions && isSliceEnd && lastTextIndex < 0) tail.push(actions);
         else if (actions.parentNode === inner) actions.remove();
         if (footer) tail.push(footer.element);
@@ -267,7 +263,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             selectionMenu?.dispose();
             popup.dispose();
             errorView?.dispose();
-            filesView?.handle.dispose();
+            filesView?.dispose();
         },
     };
 }

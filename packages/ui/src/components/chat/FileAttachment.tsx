@@ -1,12 +1,10 @@
 import React, { memo } from 'react';
-import { z } from 'zod';
 import { useInputStore } from '@/sync/input-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { toast } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { formatFileSize } from '@/lib/fileSize';
-import { isDrawioFile, isExcalidrawFile } from '@/lib/toolHelpers';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { getIssueLinkKind, getRepositoryIssueLinkProvider, getTrackerItemLinkProvider, resolveAttachmentOpenTarget, type IssueLinkKind } from '@/lib/messages/attachmentPreview';
 import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
@@ -18,6 +16,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
+import { attachmentDiagramPath, attachmentTileName, attachmentTilePopup } from './messageAttachmentGrid';
 
 import type { ShowToolPopup } from './message/types';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -136,8 +135,6 @@ interface FilePart {
   source?: object;
 }
 
-const fileSourceSchema = z.object({ type: z.literal('file'), path: z.string() });
-
 const issueLinkIcon = (kind: Exclude<IssueLinkKind, 'repository-issue' | 'tracker-item'>): 'git-pull-request' | 'attachment-2' => (
   kind === 'guest-issue' ? 'attachment-2' : 'git-pull-request'
 );
@@ -163,50 +160,15 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 
   const fileItems = files.filter(f => f.type === 'file' && (f.mime || f.url));
 
-  const extractFilename = (path?: string): string => {
-    if (!path) return 'Unnamed file';
-
-    const normalized = path.replace(/\\/g, '/');
-    const parts = normalized.split('/');
-    const filename = parts[parts.length - 1];
-
-    return filename || path;
-  };
-
-  const resolveDisplayName = React.useCallback((file: FilePart): string => {
-    const isIssueLink = getIssueLinkKind(file) !== null;
-    const issueTitle = isIssueLink ? file.filename?.trim() : undefined;
-    if (issueTitle) return issueTitle;
-    return extractFilename(file.filename || file.url);
-  }, []);
-
-
   const resolveOpenTarget = (file: FilePart) => {
     const target = resolveAttachmentOpenTarget(file, fileItems);
     return target?.kind === 'popup' && !onShowPopup ? null : target;
   };
 
   const showFilePopup = React.useCallback((file: FilePart, fileName: string, trigger: HTMLElement) => {
-    if (!onShowPopup || !file.url) {
-      return;
-    }
-
-    const target = resolveAttachmentOpenTarget(file, [file]);
-    if (target?.kind === 'popup' && !target.popup.image) {
-      onShowPopup({ ...target.popup, title: fileName }, trigger);
-      return;
-    }
-
-    onShowPopup({
-      open: true,
-      title: fileName,
-      content: '',
-      image: {
-        url: file.url,
-        mimeType: file.mime,
-        filename: fileName,
-      },
-    }, trigger);
+    if (!onShowPopup) return;
+    const popup = attachmentTilePopup(file, fileName);
+    if (popup) onShowPopup(popup, trigger);
   }, [onShowPopup]);
 
   if (fileItems.length === 0) return null;
@@ -214,7 +176,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
   if (compact) {
     const tileClass = 'relative flex-none snap-start h-16 rounded-lg overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-ring';
     const tiles = fileItems.map((file, index) => {
-      const fileName = resolveDisplayName(file) || 'File';
+      const fileName = attachmentTileName(file) || 'File';
       const openTarget = resolveOpenTarget(file);
       const issueLinkKind = getIssueLinkKind(file);
       const isImage = Boolean(file.mime?.startsWith('image/') && file.url) && !issueLinkKind;
@@ -280,7 +242,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
       compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
     )}>
       {fileItems.map((file, index) => {
-        const fileName = resolveDisplayName(file);
+        const fileName = attachmentTileName(file);
         const isImage = file.mime?.startsWith('image/');
         const sizeText = formatFileSize(file.size);
         const issueLinkKind = getIssueLinkKind(file);
@@ -337,11 +299,8 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
           );
         }
 
-        const source = file.source && fileSourceSchema.safeParse(file.source).data;
-        const filePath = source?.path || file.url || '';
-        const opensInDiagramEditor = filePath && (isDrawioFile(filePath) || isExcalidrawFile(filePath));
-
-        if (opensInDiagramEditor) {
+        const filePath = attachmentDiagramPath(file);
+        if (filePath) {
           return (
             <Tooltip key={file.url || `${fileName}-${index}`}>
               <TooltipTrigger asChild>
