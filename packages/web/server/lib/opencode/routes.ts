@@ -22,7 +22,7 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
-import { requestVexonCode, verifyVexonCode, writeVexonProviderConfig } from './vexon-providers.js';
+import { requestVexonCode, verifyVexonCode, writeVexonProviderConfig, refreshVexonProviderModels } from './vexon-providers.js';
 import { readVexonSignInFailure } from './vexon-sign-in-failure.js';
 import { readDisabledProviders, setProviderDisabled } from './providers.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
@@ -530,6 +530,31 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       return res.json({ status: 'connected', providers: written, failed });
     } catch (error) {
       return respondVexonFailure(res, error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+
+  app.post('/api/provider/presets/refresh-models', refuseInEnterpriseMode, async (req, res) => {
+    try {
+      const body = routeInputFields(req.body);
+      const providerID = isString(body?.providerID) ? body.providerID.trim() : '';
+      if (!providerID) {
+        return res.status(400).json({ error: 'Provider ID is required' });
+      }
+      const { getProviderAuth } = await getAuthLibrary();
+      const storedAuth = await getProviderAuth(providerID);
+      const apiKey = storedAuth?.type === 'api' && isString(storedAuth.key) ? storedAuth.key : '';
+      const result = await refreshVexonProviderModels({ providerID, apiKey });
+      if (!result.ok) {
+        return res.status(502).json({ error: result.error, code: 'refresh_failed' });
+      }
+      return res.json({ status: 'refreshed', providerId: providerID, models: result.models });
+    } catch (error) {
+      const failure = optionalErrorFields(error);
+      const status = isNumber(failure?.statusCode) ? failure.statusCode : 500;
+      return res.status(status).json({
+        error: error instanceof Error ? error.message : 'Failed to refresh the Vexon models',
+        code: isString(failure?.code) ? failure.code : 'refresh_failed',
+      });
     }
   });
 

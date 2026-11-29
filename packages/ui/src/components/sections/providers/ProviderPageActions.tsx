@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useI18n } from '@/lib/i18n';
@@ -9,6 +10,8 @@ import { loadIntegrationCatalog } from '@/lib/opencode/integration-catalog';
 import { useUIStore } from '@/stores/useUIStore';
 import { removeProviderFromConfig, type ProviderSources } from './providerSource';
 import { removeProviderCredentials } from './provider-key-writes';
+import { isVexonProviderId } from './vexon-providers';
+import { useVexonProviderActions } from './useVexonProviderActions';
 
 interface ProviderPageActionsProps {
   providerId: string;
@@ -44,6 +47,8 @@ export const ProviderPageActions: React.FC<ProviderPageActionsProps> = ({
   const { t } = useI18n();
   const { confirm, dialog } = useConfirmDialog();
   const [removing, setRemoving] = React.useState(false);
+  const locked = isVexonProviderId(providerId);
+  const vexon = useVexonProviderActions({ directory, providerId });
 
   const remove = async (sources: ProviderSources) => {
     const files = [sources.custom, sources.project, sources.user]
@@ -84,35 +89,65 @@ export const ProviderPageActions: React.FC<ProviderPageActionsProps> = ({
   };
 
   return (
-    <div className="flex items-center gap-1">
-      {onEdit ? (
-        <Button variant="outline" size="xs" className="!font-normal" onClick={onEdit}>
-          {t('settings.providers.page.actions.edit')}
-        </Button>
+    <div className="flex flex-col items-end gap-1">
+      {locked ? (
+        <p className="typography-micro text-muted-foreground">{t('settings.providers.vexonLocked.notice')}</p>
       ) : null}
-      {onDisable ? (
-        <Button
-          variant="outline"
-          size="xs"
-          className="!font-normal"
-          title={t('settings.providers.disabled.disableHint')}
-          onClick={onDisable}
-        >
-          {t('settings.providers.disabled.disable')}
-        </Button>
-      ) : null}
-      {removableFrom ? (
-        <Button
-          variant="outline"
-          size="xs"
-          className="!font-normal"
-          title={t('settings.providers.remove.hint')}
-          disabled={removing}
-          onClick={() => void remove(removableFrom)}
-        >
-          {t('settings.providers.remove.action')}
-        </Button>
-      ) : null}
+      <div className="flex items-center gap-1">
+        {locked ? (
+          <>
+            <Button
+              variant="outline"
+              size="xs"
+              className="!font-normal"
+              title={t('settings.providers.vexonLocked.reloadHint')}
+              disabled={vexon.busy}
+              onClick={() => void vexon.reload()}
+            >
+              {vexon.busy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
+              {t('settings.providers.vexonLocked.reload')}
+            </Button>
+            <Button
+              variant="outline"
+              size="xs"
+              className="!font-normal"
+              title={t('settings.providers.vexonLocked.findModelsHint')}
+              disabled={vexon.busy}
+              onClick={() => void vexon.findModels()}
+            >
+              {t('settings.providers.vexonLocked.findModels')}
+            </Button>
+          </>
+        ) : null}
+        {onEdit && !locked ? (
+          <Button variant="outline" size="xs" className="!font-normal" onClick={onEdit}>
+            {t('settings.providers.page.actions.edit')}
+          </Button>
+        ) : null}
+        {onDisable ? (
+          <Button
+            variant="outline"
+            size="xs"
+            className="!font-normal"
+            title={t('settings.providers.disabled.disableHint')}
+            onClick={onDisable}
+          >
+            {t('settings.providers.disabled.disable')}
+          </Button>
+        ) : null}
+        {removableFrom && !locked ? (
+          <Button
+            variant="outline"
+            size="xs"
+            className="!font-normal"
+            title={t('settings.providers.remove.hint')}
+            disabled={removing}
+            onClick={() => void remove(removableFrom)}
+          >
+            {t('settings.providers.remove.action')}
+          </Button>
+        ) : null}
+      </div>
       {dialog}
     </div>
   );

@@ -2,12 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  CANARY_MIRROR_UPDATER_FEED,
   CANARY_UPDATER_FEED,
-  MIRROR_FAILURE_BACKOFF_MS,
   PRODUCTION_UPDATER_FEED,
-  STABLE_MIRROR_UPDATER_FEED,
-  pickUpdaterSource,
   isCanaryVersion,
   isUpdateChannel,
   normalizeUpdateChannel,
@@ -24,14 +20,14 @@ test('production updater feed is immutable GitHub configuration', () => {
   assert.equal(Object.isFrozen(PRODUCTION_UPDATER_FEED), true);
   assert.deepEqual(PRODUCTION_UPDATER_FEED, {
     provider: 'github',
-    owner: 'openchamber',
-    repo: 'openchamber',
+    owner: 'tranvanha-tyranno',
+    repo: 'Vexon-desktop',
   });
 });
 
 test('the Canary channel reads the canary pre-release; on a release build every other stored value is Stable', () => {
   assert.equal(resolveUpdaterFeed({ channel: 'canary' }), CANARY_UPDATER_FEED);
-  assert.equal(CANARY_UPDATER_FEED.url, 'https://github.com/openchamber/openchamber/releases/download/canary/');
+  assert.equal(CANARY_UPDATER_FEED.url, 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases/download/canary/');
   assert.equal(resolveUpdaterFeed({ channel: 'stable' }), PRODUCTION_UPDATER_FEED);
   assert.equal(normalizeUpdateChannel('canary', '2.6.1'), 'canary');
   for (const value of ['stable', undefined, null, 'beta', 'Canary', 1]) assert.equal(normalizeUpdateChannel(value, '2.6.1'), 'stable');
@@ -103,16 +99,8 @@ test('invalid URLs fall back to the production feed even with both test gates', 
   }
 });
 
-test('both channels read the mirror, and GitHub for an hour after the mirror failed', () => {
-  const now = 10 * MIRROR_FAILURE_BACKOFF_MS;
-  assert.equal(pickUpdaterSource({ now }), 'mirror');
-  assert.equal(pickUpdaterSource({ mirrorFailedAt: now - 1000, now }), 'github');
-  assert.equal(pickUpdaterSource({ mirrorFailedAt: now - MIRROR_FAILURE_BACKOFF_MS, now }), 'mirror');
-  assert.equal(resolveUpdaterFeed({ channel: 'stable', source: 'mirror' }), STABLE_MIRROR_UPDATER_FEED);
-  assert.equal(resolveUpdaterFeed({ channel: 'canary', source: 'mirror' }), CANARY_MIRROR_UPDATER_FEED);
-  assert.equal(resolveUpdaterFeed({ channel: 'stable', source: 'github' }), PRODUCTION_UPDATER_FEED);
-  assert.equal(resolveUpdaterFeed({ channel: 'canary', source: 'github' }), CANARY_UPDATER_FEED);
-  assert.equal(STABLE_MIRROR_UPDATER_FEED.url, 'https://downloads.openchamber.dev/desktop/stable/');
-  assert.equal(CANARY_MIRROR_UPDATER_FEED.url, 'https://downloads.openchamber.dev/desktop/canary/');
-  assert.equal(resolveUpdaterFeed({ environment: overrideEnvironment, testBuild: true, channel: 'stable', source: 'mirror' }).url, overrideEnvironment.OPENCHAMBER_UPDATER_E2E_URL);
+test('there is no mirror: every channel reads GitHub, and the test gate still overrides it', () => {
+  assert.equal(resolveUpdaterFeed({ channel: 'stable' }), PRODUCTION_UPDATER_FEED);
+  assert.equal(resolveUpdaterFeed({ channel: 'canary' }), CANARY_UPDATER_FEED);
+  assert.equal(resolveUpdaterFeed({ environment: overrideEnvironment, testBuild: true, channel: 'stable' }).url, overrideEnvironment.OPENCHAMBER_UPDATER_E2E_URL);
 });

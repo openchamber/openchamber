@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  refreshVexonProviderModels,
   verifyVexonCode,
   writeVexonProviderConfig,
   VEXON_DEFAULT_CONTEXT_TOKENS,
@@ -196,5 +197,71 @@ describe('verifyVexonCode', () => {
     const { fetchImpl } = gateway(() => jsonResponse({ error: 'login_failed' }, { status: 500 }));
     await expect(verifyVexonCode({ email: 'a@b.com', code: '123456', fetchImpl }))
       .rejects.toMatchObject({ statusCode: 502, code: 'gateway_unavailable', message: 'Vexon sign-in is unavailable right now' });
+  });
+});
+
+describe('refreshVexonProviderModels', () => {
+  it('reads the models again from the gateway and writes them back with 1M context', async () => {
+    const { fetchImpl, calls } = gateway((url, init) => {
+      if (url.endsWith('/models')) {
+        expect(init.headers?.Authorization).toBe('Bearer sk-codex');
+        return jsonResponse({ data: [{ id: 'gpt-5-codex', name: 'GPT-5 Codex' }] });
+      }
+      return jsonResponse({ error: 'boom' }, { status: 404 });
+    });
+
+    const writes = [];
+    const result = await refreshVexonProviderModels({
+      providerID: 'vexon-codex',
+      apiKey: 'sk-codex',
+      readLayers: layersFor('/cfg/opencode.json', {}),
+      writeLayer: (config) => writes.push(config),
+      fetchImpl,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(calls[0].url).toBe('https://vexonshop.shop/v1/models');
+    expect(writes[0].providers['vexon-codex'].models['gpt-5-codex'].limit.context).toBe(VEXON_DEFAULT_CONTEXT_TOKENS);
+    expect(writes[0].providers['vexon-codex'].settings.baseURL).toBe('https://vexonshop.shop/v1');
+  });
+
+  it('refuses a provider that is not a Vexon preset', async () => {
+    const { fetchImpl, calls } = gateway(() => jsonResponse({ data: [] }));
+    const result = await refreshVexonProviderModels({
+      providerID: 'anthropic',
+      apiKey: 'sk-ant',
+      readLayers: layersFor('/cfg/opencode.json', {}),
+      writeLayer: () => { throw new Error('should not write'); },
+      fetchImpl,
+    });
+    expect(result.ok).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it('reports an empty model list instead of wiping the provider', async () => {
+    const { fetchImpl } = gateway(() => jsonResponse({ data: [] }));
+    const writes = [];
+    const result = await refreshVexonProviderModels({
+      providerID: 'vexon-codex',
+      apiKey: 'sk-codex',
+      readLayers: layersFor('/cfg/opencode.json', {}),
+      writeLayer: (config) => writes.push(config),
+      fetchImpl,
+    });
+    expect(result.ok).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
+  it('reports a missing stored key without calling the gateway', async () => {
+    const { fetchImpl, calls } = gateway(() => jsonResponse({ data: [] }));
+    const result = await refreshVexonProviderModels({
+      providerID: 'vexon-codex',
+      apiKey: '   ',
+      readLayers: layersFor('/cfg/opencode.json', {}),
+      writeLayer: () => { throw new Error('should not write'); },
+      fetchImpl,
+    });
+    expect(result.ok).toBe(false);
+    expect(calls).toEqual([]);
   });
 });

@@ -104,6 +104,20 @@ export interface VexonDiscoveredModel {
   capabilities?: DiscoveredModelCapabilities;
 }
 
+export interface VexonConfigModelEntry {
+  modelID: string;
+  name: string;
+  limit: DiscoveredModelLimit;
+  capabilities?: DiscoveredModelCapabilities;
+}
+
+export interface VexonConnectedProvider {
+  providerID: string;
+  name?: string;
+  key: string;
+  models: VexonDiscoveredModel[];
+}
+
 export type VexonFailedReason = 'missing_key' | 'empty_models' | 'error';
 
 export type VexonVerifyResult =
@@ -298,26 +312,23 @@ export const verifyVexonCode = async ({
       const mappedModels: VexonDiscoveredModel[] = models.map((model) => {
         const outputTokens = model.limit?.output ?? model.metadata?.limit?.output;
         const capabilities = model.capabilities ?? model.metadata?.capabilities;
-        const limit: DiscoveredModelLimit = {
-          context: VEXON_DEFAULT_CONTEXT_TOKENS,
-          ...(outputTokens ? { output: outputTokens } : {}),
-        };
-        return {
+        const limit: DiscoveredModelLimit = { context: VEXON_DEFAULT_CONTEXT_TOKENS };
+        if (outputTokens) limit.output = outputTokens;
+        const mapped: VexonDiscoveredModel = {
           id: model.id,
           name: model.metadata?.name ?? model.name,
           limit,
-          ...(capabilities ? { capabilities } : {}),
         };
+        if (capabilities) mapped.capabilities = capabilities;
+        return mapped;
       });
-      return {
-        kind: 'connected' as const,
-        entry: {
-          providerID: preset.providerID,
-          ...(dynamic ? { name: preset.name } : {}),
-          key,
-          models: mappedModels,
-        },
+      const connected: VexonConnectedProvider = {
+        providerID: preset.providerID,
+        key,
+        models: mappedModels,
       };
+      if (dynamic) connected.name = preset.name;
+      return { kind: 'connected' as const, entry: connected };
     } catch (error) {
       return {
         kind: 'failed' as const,
@@ -330,7 +341,7 @@ export const verifyVexonCode = async ({
     }
   }));
 
-  const providers: Array<{ providerID: string; name?: string; key: string; models: VexonDiscoveredModel[] }> = [];
+  const providers: VexonConnectedProvider[] = [];
   const failed: Array<{ providerID: string; error: string; reason?: VexonFailedReason }> = [];
   for (const outcome of outcomes) {
     if (outcome.kind === 'connected') providers.push(outcome.entry);
@@ -338,6 +349,74 @@ export const verifyVexonCode = async ({
   }
 
   return { status: 'connected', providers, failed };
+};
+
+export const isVexonPresetId = (providerID: string): boolean =>
+  VEXON_PROVIDER_PRESETS.some((preset) => preset.providerID === providerID)
+  || DYNAMIC_VEXON_ID_RE.test(providerID);
+
+export const refreshVexonProviderModels = async ({
+  providerID,
+  apiKey,
+  readLayers = () => readConfigLayers(null),
+  writeLayer = writeConfig,
+  fetchImpl = fetch,
+  timeoutMs = GATEWAY_TIMEOUT_MS,
+}: {
+  providerID: string;
+  apiKey: string;
+  readLayers?: () => OpenCodeConfigLayers;
+  writeLayer?: typeof writeConfig;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<
+  | { ok: true; models: VexonDiscoveredModel[] }
+  | { ok: false; error: string }
+> => {
+  if (!isVexonPresetId(providerID)) return { ok: false, error: `Unknown provider preset: ${providerID}` };
+  const key = apiKey.trim();
+  if (!key) return { ok: false, error: 'The Vexon account has no stored key for this provider' };
+
+  const knownPreset = VEXON_PROVIDER_PRESETS.find((entry) => entry.providerID === providerID);
+  const dynamicMatch = knownPreset ? null : DYNAMIC_VEXON_ID_RE.exec(providerID);
+  const baseURL = knownPreset?.baseURL ?? VEXON_GATEWAY_BASE_URL;
+  const metadataProviderID = knownPreset?.metadataProviderID ?? dynamicMatch?.[1] ?? null;
+
+  let models: VexonDiscoveredModel[];
+  try {
+    const discovered = await discoverProviderModels(
+      { baseURL, apiKey: key, metadataProviderID: metadataProviderID ?? undefined },
+      { fetch: fetchImpl, timeoutMs },
+    );
+    if (discovered.models.length === 0) {
+      return { ok: false, error: 'The Vexon gateway returned no models for this provider' };
+    }
+    models = discovered.models.map((model) => {
+      const outputTokens = model.limit?.output ?? model.metadata?.limit?.output;
+      const capabilities = model.capabilities ?? model.metadata?.capabilities;
+      const limit: DiscoveredModelLimit = { context: VEXON_DEFAULT_CONTEXT_TOKENS };
+      if (outputTokens) limit.output = outputTokens;
+      const mapped: VexonDiscoveredModel = {
+        id: model.id,
+        name: model.metadata?.name ?? model.name,
+        limit,
+      };
+      if (capabilities) mapped.capabilities = capabilities;
+      return mapped;
+    });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+
+  const written = writeVexonProviderConfig({
+    providerID,
+    providerName: knownPreset?.name,
+    models,
+    readLayers,
+    writeLayer,
+  });
+  if (!written.ok) return written;
+  return { ok: true, models };
 };
 
 export const writeVexonProviderConfig = ({
@@ -372,18 +451,15 @@ export const writeVexonProviderConfig = ({
     settings: { baseURL: resolvedBaseURL },
     models: Object.fromEntries(models.map((model) => {
       const outputLimit = model.limit?.output;
-      return [
-        model.id,
-        {
-          modelID: model.id,
-          name: model.name,
-          limit: {
-            context: model.limit?.context ?? VEXON_DEFAULT_CONTEXT_TOKENS,
-            ...(outputLimit ? { output: outputLimit } : {}),
-          },
-          ...(model.capabilities ? { capabilities: model.capabilities } : {}),
-        },
-      ];
+      const limit: DiscoveredModelLimit = { context: model.limit?.context ?? VEXON_DEFAULT_CONTEXT_TOKENS };
+      if (outputLimit) limit.output = outputLimit;
+      const entry: VexonConfigModelEntry = {
+        modelID: model.id,
+        name: model.name,
+        limit,
+      };
+      if (model.capabilities) entry.capabilities = model.capabilities;
+      return [model.id, entry];
     })),
   });
   writeLayer(config, userPath);

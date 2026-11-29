@@ -10,12 +10,26 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
 
+/** The scripts a bump needs, copied into a checkout that has them. */
+const copyScripts = async (root, names) => {
+  await fs.mkdir(path.join(root, 'scripts'), { recursive: true });
+  for (const name of names) {
+    await fs.copyFile(new URL(`./${name}`, import.meta.url), path.join(root, 'scripts', name));
+  }
+  // The bun resolver the version scripts share: an npm install leaves only
+  // `bun.cmd` on the Windows PATH, which Node cannot spawn without a shell.
+  await fs.mkdir(path.join(root, 'scripts', 'lib'), { recursive: true });
+  await fs.copyFile(
+    new URL('./lib/bun-executable.mjs', import.meta.url),
+    path.join(root, 'scripts/lib/bun-executable.mjs'),
+  );
+};
+
 test('a release bump packs workspace dependencies at the new version after a frozen install', async () => {
   // The real path: on Windows it also expands an 8.3 TEMP such as C:\Users\BOHDAN~1, which bun's workspace links need.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'oc-release-pack-')));
   roots.push(root);
-  await fs.mkdir(path.join(root, 'scripts'));
-  await fs.copyFile(new URL('./bump-version.mjs', import.meta.url), path.join(root, 'scripts/bump-version.mjs'));
+  await copyScripts(root, ['bump-version.mjs', 'auto-version.mjs']);
   for (const file of RELEASE_PACKAGE_FILES) {
     const directory = path.dirname(file);
     await fs.mkdir(path.join(root, directory), { recursive: true });

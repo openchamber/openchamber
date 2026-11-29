@@ -1,5 +1,4 @@
 import { spawnSync } from 'child_process';
-import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -7,7 +6,6 @@ import { pathToFileURL } from 'url';
 import { getWebPackagePaths } from './web-package-paths.js';
 import { fetchUpdateNotes } from './changelog/update-notes.js';
 import { compareVersions } from './version-order.js';
-import { isEnterpriseMode } from './enterprise-mode.js';
 import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
 
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
@@ -72,38 +70,6 @@ let cachedDetection: { packageManager: PackageManager; reason: DetectionReason }
 
 const UPDATE_CHECK_URL = process.env.OPENCHAMBER_UPDATE_API_URL || `${GITHUB_RELEASES_API_URL}/latest`;
 
-function getOpenChamberConfigDir() {
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA;
-    if (appData) return path.join(appData, 'openchamber');
-  }
-
-  return path.join(os.homedir(), '.config', 'openchamber');
-}
-
-function sanitizeInstallScope(scope: string) {
-  if (scope === 'desktop-electron' || scope === 'vscode' || scope === 'web' || scope === 'mobile-capacitor') return scope;
-  return 'web';
-}
-
-function getOrCreateInstallId(scope = 'web') {
-  const configDir = getOpenChamberConfigDir();
-  const normalizedScope = sanitizeInstallScope(scope);
-  const idPath = path.join(configDir, `install-id-${normalizedScope}`);
-
-  try {
-    const existing = fs.readFileSync(idPath, 'utf8').trim();
-    if (existing) return existing;
-  } catch {
-    void 0;
-  }
-
-  const installId = crypto.randomUUID();
-  fs.mkdirSync(configDir, { recursive: true });
-  fs.writeFileSync(idPath, `${installId}\n`, { encoding: 'utf8', mode: 0o600 });
-  return installId;
-}
-
 function mapPlatform(value: string) {
   if (value === 'darwin') return 'macos';
   if (value === 'win32') return 'windows';
@@ -111,30 +77,14 @@ function mapPlatform(value: string) {
   return 'web';
 }
 
-function mapArch(value: string) {
-  if (value === 'arm64' || value === 'aarch64') return 'arm64';
-  if (value === 'x64' || value === 'amd64') return 'x64';
-  return 'unknown';
-}
-
 function normalizeAppType(value: string | undefined) {
   if (value === 'web' || value === 'desktop-electron' || value === 'vscode' || value === 'mobile-capacitor') return value;
   return 'web';
 }
 
-function normalizeDeviceClass(value: string | undefined) {
-  if (value === 'mobile' || value === 'tablet' || value === 'desktop' || value === 'unknown') return value;
-  return 'unknown';
-}
-
 function normalizePlatform(value: string | undefined) {
   if (value === 'macos' || value === 'windows' || value === 'linux' || value === 'web' || value === 'android' || value === 'ios') return value;
   return mapPlatform(process.platform);
-}
-
-function normalizeArch(value: string | undefined) {
-  if (value === 'arm64' || value === 'x64' || value === 'unknown') return value;
-  return mapArch(process.arch);
 }
 
 const CANARY_MIRROR_URL = 'https://github.com/tranvanha-tyranno/Vexon-desktop/releases/download/canary/';

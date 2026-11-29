@@ -26,6 +26,9 @@ import { useRoutingStore } from '@/stores/useRoutingStore';
 import { opencodeClient } from '@/lib/opencode/client';
 import { openExternalUrl } from '@/lib/url';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
+import { VexonAccountSection } from './VexonAccountSection';
+import { loadIntegrationCatalog } from '@/lib/opencode/integration-catalog';
+import { useConfigStore } from '@/stores/useConfigStore';
 
 const PROVIDER_POLICIES_DOCS_URL = 'https://opencode.ai/v2/docs/policies/';
 
@@ -208,6 +211,17 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, integrati
       className="[&>section:first-of-type]:pt-8"
     >
       {locked ? <EnterpriseProvidersNotice directory={directory} integrations={integrations} /> : null}
+      <VexonAccountSection
+        directory={directory}
+        onChanged={() => {
+          void loadIntegrationCatalog(directory).catch(() => null);
+          void useConfigStore.getState().loadProviders({
+            directory: directory ?? undefined,
+            source: 'settings:providers',
+            fresh: true,
+          });
+        }}
+      />
       <SettingsCardToolbar
         search={providers.length > 0 ? { value: query, onChange: setQuery, placeholder: t('settings.providers.grid.searchPlaceholder') } : null}
         actions={<SettingsProjectSelector className="min-w-0 w-56" />}

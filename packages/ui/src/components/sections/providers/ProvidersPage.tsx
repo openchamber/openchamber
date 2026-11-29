@@ -1,22 +1,12 @@
-import { rankByQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
-import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { selectSettingsOnlyProvidersForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
-import { Icon } from "@/components/icon/Icon";
-import type { IconName } from "@/components/icon/icons";
-import { cn } from '@/lib/utils';
-import { useDeviceInfo } from '@/lib/device';
-import type { ModelMetadata } from '@/types';
 import { useI18n } from '@/lib/i18n';
-import { formatCompactNumber } from '@/lib/numberFormat';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { opencodeClient } from '@/lib/opencode/client';
@@ -72,24 +62,14 @@ import {
   type StoredProviderSource,
 } from './custom-provider-form';
 import { connectProviderKey, removeProviderCredentials, storeCustomProviderKey } from './provider-key-writes';
-
-const formatTokens = (value?: number | null) => {
-  if (typeof value !== 'number' || Number.isNaN(value)) {
-    return null;
-  }
-  if (value === 0) {
-    return '0';
-  }
-  const formatted = formatCompactNumber(value);
-  return formatted.endsWith('.0') ? formatted.slice(0, -2) : formatted;
-};
+import { vexonProviderPageState } from './vexon-provider-page';
+import { ProviderModelsSection } from './ProviderModelsSection';
 
 const ADD_PROVIDER_ID = '__add_provider__';
 const CLASSIFICATION_PAGE_ID = '__classification__';
 
 export const ProvidersPage: React.FC = () => {
   const { t } = useI18n();
-  const { isMobile } = useDeviceInfo();
   const settingsDirectory = useSettingsDirectory();
   const chatProviders = useConfigStore((state) => selectProvidersForDirectory(state, settingsDirectory));
   const settingsOnlyProviders = useConfigStore((state) => selectSettingsOnlyProvidersForDirectory(state, settingsDirectory));
@@ -117,15 +97,10 @@ export const ProvidersPage: React.FC = () => {
     setSelectedProvider(openRequested);
     setOpenRequested(null);
   }, [openRequested, setOpenRequested]);
-  const getModelMetadata = useConfigStore((state) => state.getModelMetadata);
-  const hiddenModels = useUIStore((state) => state.hiddenModels);
   const customProviderIcons = useUIStore((state) => state.customProviderIcons);
   const setCustomProviderIcon = useUIStore((state) => state.setCustomProviderIcon);
   const customProviderLogos = useUIStore((state) => state.customProviderLogos);
   const setCustomProviderLogo = useUIStore((state) => state.setCustomProviderLogo);
-  const toggleHiddenModel = useUIStore((state) => state.toggleHiddenModel);
-  const hideAllModels = useUIStore((state) => state.hideAllModels);
-  const showAllModels = useUIStore((state) => state.showAllModels);
 
   const loadProviders = useConfigStore((state) => state.loadProviders);
   const catalogReloadRevision = useConfigStore((state) => state.catalogReloadRevision);
@@ -171,7 +146,6 @@ export const ProvidersPage: React.FC = () => {
   const authLoading = catalog === null && !integrationsLoadFailed;
   const [authBusyKey, setAuthBusyKey] = React.useState<string | null>(null);
   const [accountBusyId, setAccountBusyId] = React.useState<string | null>(null);
-  const [modelQuery, setModelQuery] = React.useState('');
   const [candidateProviderId, setCandidateProviderId] = React.useState('');
   const [providerSources, setProviderSources] = React.useState<Record<string, ProviderSources>>({});
   const [storedProviderConfigs, setStoredProviderConfigs] = React.useState<Record<string, StoredProviderSource | null>>({});
@@ -628,7 +602,11 @@ export const ProvidersPage: React.FC = () => {
   }
 
   const providerModels = Array.isArray(selectedProvider.models) ? selectedProvider.models : [];
-  const canHideModels = !settingsOnlyProviders.includes(selectedProvider);
+  const { locked: isVexonPreset, canHideModels, isEditableCustomProvider } = vexonProviderPageState({
+    providerId: selectedProvider.id,
+    isConfigDefinedCustomProvider: isConfigDefinedCustomProvider(selectedProvider, selectedSources),
+    isSettingsOnlyProvider: settingsOnlyProviders.includes(selectedProvider),
+  });
   const selectedIntegration = findIntegrationForProvider(integrations ?? [], selectedProvider.id);
   const signInMethods = getSignInMethods(
     findIntegrationForProvider(integrations ?? [], getSignInIntegrationId(selectedProvider.id)),
@@ -636,7 +614,6 @@ export const ProvidersPage: React.FC = () => {
   const showApiKeyAuth = shouldShowApiKeyAuth(selectedIntegration);
   const integrationsLoaded = integrations !== null;
   const sourcesLoaded = Boolean(selectedSources);
-  const isEditableCustomProvider = isConfigDefinedCustomProvider(selectedProvider, selectedSources);
   const hasCredentials = providerHasCredentials({
     connections: getProviderConnections(integrations ?? [], selectedProvider.id),
     optionsApiKey: readProviderApiKeySetting(selectedProvider),
@@ -645,7 +622,7 @@ export const ProvidersPage: React.FC = () => {
   const sections = providerPageSections({
     canBeConfigDefined: isCustomOpenAICompatibleProvider(selectedProvider), isEditableCustomProvider,
     sources: sourcesLoaded ? 'loaded' : sourcesFailedFor === selectedProvider.id ? 'failed' : 'loading',
-    canUploadLogo: providerLogoUploadSupported(), locked: enterpriseLocked,
+    canUploadLogo: providerLogoUploadSupported(), locked: enterpriseLocked || isVexonPreset,
   });
   const showModelsSection = sections.models && shouldShowModelsSection({
     modelCount: providerModels.length, integrationsLoaded,
@@ -697,11 +674,6 @@ export const ProvidersPage: React.FC = () => {
   const modelCountAccessory = (
     <span className="typography-micro text-muted-foreground font-normal">({providerModels.length})</span>
   );
-
-  const filteredModels = rankByQuery(providerModels, modelQuery, (model) => [
-    typeof model?.name === 'string' ? model.name : '',
-    typeof model?.id === 'string' ? model.id : '',
-  ]);
 
   if (isCustomEditMode && isEditableCustomProvider && editingCustomFormInitial) {
     return (
@@ -847,138 +819,12 @@ export const ProvidersPage: React.FC = () => {
       ) : null}
 
       {showModelsSection ? (
-      <SettingsSection
-        title={t('settings.providers.page.models.title')}
-        titleAccessory={modelCountAccessory}
-        headerAction={canHideModels ? (
-          <div className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="xs"
-              className="!font-normal"
-              onClick={() => {
-                const allIds = providerModels
-                  .map((model) => (typeof model?.id === 'string' ? model.id : ''))
-                  .filter((id) => id.length > 0);
-                hideAllModels(selectedProvider.id, allIds);
-              }}
-            >
-              {t('settings.providers.page.actions.hideAll')}
-            </Button>
-            <Button
-              variant="outline"
-              size="xs"
-              className="!font-normal"
-              onClick={() => showAllModels(selectedProvider.id)}
-            >
-              {t('settings.providers.page.actions.showAll')}
-            </Button>
-          </div>
-        ) : undefined}
-        settingsItem="providers.models"
-      >
-            <div className="relative mb-2">
-              <Icon name="search" className="absolute inset-s-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-              <Input
-                value={modelQuery}
-                onChange={(event) => setModelQuery(event.target.value)}
-                placeholder={t('settings.providers.page.models.filterPlaceholder')}
-                className="h-7 ps-8 w-full"
-              />
-            </div>
-
-            {filteredModels.length === 0 ? (
-              <p className="typography-meta text-muted-foreground py-4 text-center">{t('settings.providers.page.models.noModelsMatchFilter')}</p>
-            ) : (
-              <div className="divide-y divide-[var(--surface-subtle)]">
-                {filteredModels.map((model) => {
-                  const modelId = typeof model?.id === 'string' ? model.id : '';
-                  const modelName = typeof model?.name === 'string' ? model.name : modelId;
-                  const metadata = modelId ? getModelMetadata(selectedProvider.id, modelId) as ModelMetadata | undefined : undefined;
-                  const isHidden = canHideModels && hiddenModels.some(
-                    (item) => item.providerID === selectedProvider.id && item.modelID === modelId
-                  );
-
-                  const contextTokens = formatTokens(metadata?.limit?.context);
-                  const outputTokens = formatTokens(metadata?.limit?.output);
-                  const tokenSummary = [
-                    contextTokens ? `${contextTokens} ${t('settings.providers.page.models.tokenBadge.context')}` : null,
-                    outputTokens ? `${outputTokens} ${t('settings.providers.page.models.tokenBadge.output')}` : null,
-                  ].filter(Boolean).join(' · ');
-
-                  const capabilityIcons: Array<{ key: string; icon: IconName; label: string }> = [];
-                  if (metadata?.tool_call) capabilityIcons.push({ key: 'tools', icon: "tools", label: t('settings.providers.page.models.capability.toolCalling') });
-                  if (metadata?.reasoning) capabilityIcons.push({ key: 'reasoning', icon: "brain-ai-3", label: t('settings.providers.page.models.capability.reasoning') });
-                  if (metadata?.attachment) capabilityIcons.push({ key: 'image', icon: "file-image", label: t('settings.providers.page.models.capability.imageInput') });
-
-                  return (
-                    <div key={modelId} className="py-1.5">
-                      <div
-                        className={cn(
-                          "flex items-center gap-3",
-                          isHidden && 'opacity-50',
-                        )}
-                      >
-                      <span className="typography-meta font-medium text-foreground truncate flex-1 min-w-0">
-                        {modelName}
-                      </span>
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        {isMobile ? (
-                          (tokenSummary || capabilityIcons.length > 0) ? (
-                            <SettingsInfoHint className="h-6 w-6">
-                              <div className="space-y-1.5">
-                                {tokenSummary ? <div className="font-medium">{tokenSummary}</div> : null}
-                                {capabilityIcons.map(({ key, icon: iconName, label }) => (
-                                  <div key={key} className="flex items-center gap-1.5">
-                                    <Icon name={iconName} className="h-3.5 w-3.5" />
-                                    {label}
-                                  </div>
-                                ))}
-                              </div>
-                            </SettingsInfoHint>
-                          ) : null
-                        ) : (
-                          <>
-                        {tokenSummary ? (
-                          <span className="typography-micro text-muted-foreground flex-shrink-0 oc-tile-inset px-1.5 py-0.5 rounded">
-                            {tokenSummary}
-                          </span>
-                        ) : null}
-                        {capabilityIcons.length > 0 && (
-                          <div className="flex items-center gap-1 flex-shrink-0">
-                            {capabilityIcons.map(({ key, icon: iconName, label }) => (
-                              <span
-                                key={key}
-                                className="flex h-5 w-5 rounded items-center justify-center text-muted-foreground oc-tile-inset"
-                                title={label}
-                                aria-label={label}
-                              >
-                                <Icon name={iconName} className="h-3 w-3" />
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                          </>
-                        )}
-                        {canHideModels ? (
-                        <button
-                          type="button"
-                          onClick={() => toggleHiddenModel(selectedProvider.id, modelId)}
-                          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-[var(--interactive-hover)]/50"
-                          title={isHidden ? t('settings.providers.page.models.actions.showModelInSelectors') : t('settings.providers.page.models.actions.hideModelFromSelectors')}
-                          aria-label={isHidden ? t('settings.providers.page.models.actions.showModel') : t('settings.providers.page.models.actions.hideModel')}
-                        >
-                          {isHidden ? <Icon name="eye-off" className="h-3.5 w-3.5" /> : <Icon name="eye" className="h-3.5 w-3.5" />}
-                        </button>
-                        ) : null}
-                      </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-      </SettingsSection>
+        <ProviderModelsSection
+          providerId={selectedProvider.id}
+          models={providerModels}
+          canHideModels={canHideModels}
+          modelCountAccessory={modelCountAccessory}
+        />
       ) : null}
     </SettingsPageLayout>
   );

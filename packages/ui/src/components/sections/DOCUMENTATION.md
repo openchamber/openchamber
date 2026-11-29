@@ -189,6 +189,51 @@ integrations after every attempt for that reason. In the other order a failed cr
 delete leaves OpenCode holding a key for a provider no page shows, with no
 control left to delete it.
 
+### The Vexon account and the locked Vexon providers
+
+The Providers grid starts with a Vexon account section
+(`providers/VexonAccountSection.tsx`). It reads the integration list for the
+`vexon-*` integrations and their stored credentials, so it knows whether the
+account is signed in without asking for a key
+(`useVexonCredentialIds`). Signed out, it mounts the shared
+`PresetProviderSignIn` inline; signed in, it offers "Sign out", which deletes
+every stored `vexon-*` credential and announces the change so
+`VexonLoginGate` asks for a sign-in again. The credential list route itself
+never reaches the browser (`isCredentialListRequest` in
+`packages/web/server/lib/enterprise-mode.ts`), so the credential IDs come from
+the integration catalog.
+
+The Vexon presets (`vexon-codex`, `vexon-deepseek`, `vexon-gemini`,
+`vexon-grok`, `vexon-glm`, `vexon-kimi`, `vexon-anthropic`, and any group the
+gateway adds later) are managed by Vexon, so their provider pages are locked:
+Edit and Remove are gone, the logo is not editable, and their models cannot
+be hidden. `isVexonProviderId` in `providers/vexon-providers.ts` is the one
+place that decides this, and `providers/vexon-provider-page.ts` turns it into
+the page's three decisions (locked, models hideable, editable).
+`ProviderPageActions` reads the same check itself, so the page cannot offer
+Edit or Remove for a Vexon provider even if a caller forgets. The presets use
+`aisdk:@ai-sdk/openai-compatible` with a `baseURL`, so they look like
+config-defined custom providers; the id check is what keeps them apart from a
+provider the user made, which stays editable and removable.
+
+A locked provider page offers two actions instead:
+
+- **Reload** invalidates the provider cache and reads the provider and model
+  list from OpenCode again (`useVexonProviderActions` in
+  `providers/useVexonProviderActions.ts`).
+- **Find models** asks the gateway for the provider's models with the stored
+  key through `POST /api/provider/presets/refresh-models`, and writes them
+  into the OpenCode config with the 1M context the Vexon presets use
+  (`refreshVexonProviderModels` in
+  `packages/web/server/lib/opencode/vexon-providers.ts`). It refuses a
+  provider that is not a Vexon preset, and an empty model list leaves the
+  stored models alone instead of wiping them.
+
+This is not the custom-provider discovery path. Discovery there is a one-time
+prefill the user reviews before saving; here the provider is already saved and
+locked, so the models are replaced in place from the one source that owns
+them.
+
 The custom-provider form can discover models before save through
 `POST /api/provider/discover-models`. Discovery is a one-time prefill the user
 starts with "Find models": they pick which returned models to add, the review

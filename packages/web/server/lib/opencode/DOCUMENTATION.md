@@ -1934,3 +1934,14 @@ through the same `integration.connect.key` call a pasted key uses; OpenCode owns
 credentials, and a second writer would have to reproduce its storage. A failed
 group comes back in `failed` beside the connected ones instead of failing the
 request, because the gateway issues the three keys independently.
+
+### Why the model refresh is a route of its own
+
+`POST /api/provider/presets/refresh-models` re-reads one Vexon provider's
+model list from the gateway with the stored key and writes it back into the
+OpenCode config. It is a route of its own rather than another shape of
+`/api/provider/discover-models` because the key never reaches the browser: the
+server reads it from the credential store, and the browser never sees a Vexon
+key. `refreshVexonProviderModels` refuses a provider that is not a Vexon
+preset, and an empty model list leaves the stored models alone, so a gateway
+that answers with nothing cannot wipe a provider that works.

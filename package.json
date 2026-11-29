@@ -1,6 +1,6 @@
 {
   "name": "openchamber-monorepo",
-  "version": "1.1.0",
+  "version": "1.1.3",
   "description": "OpenChamber monorepo workspace for web, ui, and desktop runtimes",
   "private": true,
   "type": "module",
@@ -87,6 +87,8 @@
     "themes:port:opencode": "bun scripts/port-opencode-theme.ts",
     "themes:port:opencode:test": "bun test ./scripts/port-opencode-theme.integration.ts",
     "version:bump": "node scripts/bump-version.mjs",
+    "version:auto": "node scripts/auto-version.mjs --write",
+    "version:next": "node scripts/auto-version.mjs",
     "release:prepare": "bun run changelog:check && bun run build && bun run type-check && bun run lint",
     "release:test": "./scripts/test-release-build.sh",
     "release:test:intel": "./scripts/test-release-build.sh x86_64",

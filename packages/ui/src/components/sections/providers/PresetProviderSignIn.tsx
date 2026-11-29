@@ -27,21 +27,7 @@ import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { providerHoldsStoredLogin } from './providerAuth';
 import { connectProviderKey, storeKeyAfterConfigWrite } from './provider-key-writes';
 import { requestVexonCode, verifyVexonCode } from './vexon-sign-in';
-
-const GROUP_LABELS = {
-  'vexon-codex': 'Codex',
-  'vexon-deepseek': 'DeepSeek',
-  'vexon-gemini': 'Gemini',
-  'vexon-grok': 'Grok',
-  'vexon-glm': 'GLM',
-  'vexon-kimi': 'Kimi',
-  'vexon-anthropic': 'Anthropic',
-} satisfies Record<string, string>;
-
-const VEXON_PROVIDER_IDS = Object.keys(GROUP_LABELS);
-const VEXON_PRESETS_SHOWN = new Set(VEXON_PROVIDER_IDS);
-const isVexonProviderId = (providerId: string | null | undefined): boolean =>
-  typeof providerId === 'string' && (VEXON_PRESETS_SHOWN.has(providerId) || providerId.startsWith('vexon-'));
+import { isVexonProviderId, VEXON_GROUP_LABELS, VEXON_PROVIDER_IDS, vexonGroupLabel } from './vexon-providers';
 
 const FAILURE_KEYS = {
   email_invalid: 'settings.providers.presets.signIn.emailInvalid',
@@ -51,15 +37,7 @@ const FAILURE_KEYS = {
   gateway_unreachable: 'settings.providers.presets.signIn.unreachable',
 } satisfies Record<string, I18nKey>;
 
-const labelOf = (providerID: string) => {
-  const known = Object.entries(GROUP_LABELS).find(([id]) => id === providerID)?.[1];
-  if (known) return known;
-  if (providerID.startsWith('vexon-')) {
-    const raw = providerID.slice('vexon-'.length);
-    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : providerID;
-  }
-  return providerID;
-};
+const labelOf = (providerID: string) => vexonGroupLabel(providerID);
 
 const failureKeyOf = (code: string) => Object.entries(FAILURE_KEYS).find(([name]) => name === code)?.[1] ?? null;
 
@@ -101,7 +79,7 @@ interface PresetProviderSignInProps {
   requireSpecificProvider?: boolean;
 }
 
-const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
+export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
   providerId = 'vexon-codex',
   directory,
   onConnected,
@@ -340,7 +318,7 @@ export const VexonLoginGate: React.FC = () => {
               {t('settings.providers.presets.signIn.title')}
             </h1>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-              {Object.entries(GROUP_LABELS).map(([id, label]) => (
+              {Object.entries(VEXON_GROUP_LABELS).map(([id, label]) => (
                 <span
                   key={id}
                   className="rounded-md border border-[var(--interactive-border)] bg-[var(--surface-subtle)] px-2 py-0.5 typography-micro text-muted-foreground"

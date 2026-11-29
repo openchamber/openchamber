@@ -16,6 +16,22 @@
 
 An npm install can put only `bun.cmd` and `bunx.cmd` on the Windows `PATH`. Node cannot spawn these shims directly. The gate, its server lint step, and `deslop` use the shared resolver and run oxlint with `bun x`.
 
+### Why the version scripts share the Bun resolver
+
+`auto-version.mjs` and `bump-version.mjs` both refresh the lockfile by spawning Bun. The resolver finds `bun.exe` when an install left only `bun.cmd` on the Windows `PATH`, which Node cannot spawn without a shell.
+
+### Why the next version comes from the app's manifest
+
+`auto-version.mjs` derives the next version from `packages/electron/package.json`, the manifest of the thing being built, rather than from the highest version among the release manifests. A checkout can carry a mixture: a fork that moved some manifests and not others. Taking the highest would jump the app's own line to whatever an untouched manifest still said, which is a different product line entirely.
+
+### Why every release manifest moves together
+
+The app checks the version of the server it connects to, the SDK and the server are published at the app's version, and the extension engine floor is derived from the running app's version. A set of manifests that disagree describes an app nobody built.
+
+### Why the lockfile is refreshed after a version write
+
+Bun packs a workspace dependency at the version in the lockfile, not the one in the manifest, so a manifest that moved without the lockfile publishes the old version. The refresh runs with `--lockfile-only --ignore-scripts` so it neither touches `node_modules` nor runs install hooks.
+
 ### Why Knip runs in a temporary source snapshot
 
 Knip 5.80.0 passes absolute package entry patterns to fast-glob with relative gitignore patterns. The repository's `*.local` rule then matches the `.local` ancestor of OpenCode worktrees and loses package source mappings. A root symlink also produces incorrect results because resolvers canonicalize paths back into the original checkout.
