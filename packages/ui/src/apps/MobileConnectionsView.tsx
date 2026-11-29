@@ -25,6 +25,7 @@ import {
 } from './mobileConnections';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
+import { subscribePairingDeepLink } from './deepLinkNavigation';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
 import { buildMobileHeaderValues, createMobileHeaderDrafts, type MobileHeaderDraft } from './mobileRequestHeaders';
 
@@ -41,9 +42,6 @@ type FormTarget = { kind: 'add' } | { kind: 'edit'; id: string };
 
 const isRelayOnly = (connection: { candidates: ReadonlyArray<{ kind: string }> }): boolean =>
   !connection.candidates.some((candidate) => candidate.kind === 'direct');
-
-const hasAnyHeader = (headers: MobileHeaderDraft[]): boolean =>
-  headers.some(({ name, value }) => name.trim() || value.trim());
 
 export const MobileConnectionsView: React.FC<Props> = (props) => {
   const { mode, onConnected } = props;
@@ -115,16 +113,12 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   };
 
   const handleUrlChange = (value: string) => {
-    if (mode === 'welcome' && /^openchamber:\/\//i.test(value.trim())) {
-      const payload = parseConnectionPayload(value);
-      if (payload) {
-        if ('pairing' in payload) {
-          void conn.redeemPairingConnection(payload.pairing);
-          return;
-        }
-        setUrl(payload.url);
-        if (payload.label) setLabel(payload.label);
-        if (payload.clientToken) setClientToken(payload.clientToken);
+    const trimmed = value.trim();
+    if (/^(?:vexon|openchamber):\/\//i.test(trimmed)) {
+      const payload = parseConnectionPayload(trimmed);
+      if (payload && 'pairing' in payload) {
+        closeForm();
+        void conn.redeemPairingConnection(payload.pairing);
         return;
       }
     }
@@ -133,13 +127,14 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
 
   const submitForm = (event: React.FormEvent) => {
     event.preventDefault();
-    if (mode === 'welcome' && formTarget?.kind === 'add') {
-      void connect({
-        url,
-        clientToken,
-        label,
-        requestHeaders: hasAnyHeader(headers) ? buildMobileHeaderValues(headers) : undefined,
-      });
+    if (formTarget?.kind === 'add') {
+      const payload = parseConnectionPayload(url);
+      if (!payload || !('pairing' in payload)) {
+        setError(t('mobile.connect.scan.invalid'));
+        return;
+      }
+      closeForm();
+      void conn.redeemPairingConnection(payload.pairing);
       return;
     }
     if (isSaving) return;
@@ -207,6 +202,13 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       }
     }
   };
+
+  React.useEffect(() => {
+    return subscribePairingDeepLink((pairing) => {
+      closeForm();
+      void conn.redeemPairingConnection(pairing);
+    });
+  }, [closeForm, conn]);
 
   React.useEffect(() => () => {
     scanAbortRef.current?.abort();
@@ -475,58 +477,47 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         onClose={closeForm}
       >
         <form className="flex flex-col gap-3 px-1 pb-1" onSubmit={submitForm}>
-          {editingRelayOnly ? null : (
+          {formTarget?.kind === 'add' ? (
             <label className="flex flex-col gap-1.5">
               <span className="px-1 typography-meta text-muted-foreground">{t('mobile.connect.url.label')}</span>
               <input
                 {...mobileInputKeyboardProps}
                 value={url}
                 onChange={(event) => handleUrlChange(event.target.value)}
-                placeholder={t('mobile.connect.url.placeholder')}
-                type="url"
+                placeholder="vexon://connect?v=2&p=..."
+                type="text"
                 inputMode="url"
                 autoCapitalize="none"
                 className={mobileConnectionInputClass}
               />
             </label>
+          ) : (
+            <>
+              <label className="flex flex-col gap-1.5">
+                <span className="px-1 typography-meta text-muted-foreground">{t('mobile.instances.label.label')}</span>
+                <input
+                  value={label}
+                  onChange={(event) => setLabel(event.target.value)}
+                  placeholder={t('mobile.instances.label.placeholder')}
+                  autoComplete="off"
+                  autoCapitalize="words"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className={mobileConnectionInputClass}
+                />
+              </label>
+              {editingRelayOnly ? null : <MobileConnectionHeaders value={headers} onChange={setHeaders} disabled={isSaving || isBusy} />}
+            </>
           )}
-          <label className="flex flex-col gap-1.5">
-            <span className="px-1 typography-meta text-muted-foreground">{t('mobile.instances.label.label')}</span>
-            <input
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
-              placeholder={t('mobile.instances.label.placeholder')}
-              autoComplete="off"
-              autoCapitalize="words"
-              autoCorrect="off"
-              spellCheck={false}
-              className={mobileConnectionInputClass}
-            />
-          </label>
-          {editingRelayOnly ? null : (
-            <label className="flex flex-col gap-1.5">
-              <span className="px-1 typography-meta text-muted-foreground">{t('mobile.connect.token.label')}</span>
-              <input
-                {...mobileInputKeyboardProps}
-                value={clientToken}
-                onChange={(event) => setClientToken(event.target.value)}
-                placeholder={t('mobile.connect.token.placeholder')}
-                autoCapitalize="none"
-                className={mobileConnectionInputClass}
-              />
-              <span className="px-1 typography-micro text-muted-foreground">{t('mobile.connect.token.hint')}</span>
-            </label>
-          )}
-          {editingRelayOnly ? null : <MobileConnectionHeaders value={headers} onChange={setHeaders} disabled={isSaving || isBusy} />}
           {error ? <p className="px-1 typography-meta text-[var(--status-error-text)]">{error}</p> : null}
           <div className="flex justify-end">
-            {mode === 'welcome' && formTarget?.kind === 'add' ? (
+            {formTarget?.kind === 'add' ? (
               <Button type="submit" disabled={isBusy || isScanning || !url.trim()}>
                 {isBusy ? t('mobile.connect.connecting') : t('mobile.connect.connectButton')}
               </Button>
             ) : (
               <Button type="submit" disabled={isSaving}>
-                {editingConnection ? t('mobile.instances.saveEdit') : t('mobile.instances.saveNew')}
+                {t('mobile.instances.saveEdit')}
               </Button>
             )}
           </div>
@@ -562,7 +553,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           {leadConnection || pendingConnection ? (
             <header className="flex items-center gap-2 px-1 pb-4 pt-2">
               {logo(24)}
-              <span className="typography-ui-label font-semibold">OpenChamber</span>
+              <span className="typography-ui-label font-semibold">Vexon</span>
             </header>
           ) : null}
           {body}

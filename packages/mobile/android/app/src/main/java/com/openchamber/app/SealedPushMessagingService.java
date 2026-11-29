@@ -53,7 +53,7 @@ public class SealedPushMessagingService extends MessagingService {
             return;
         }
 
-        String title = data.containsKey("title") ? data.get("title") : "OpenChamber";
+        String title = data.containsKey("title") ? data.get("title") : "Vexon";
         String body = "";
         String url = null;
         String opened = PushSealKey.open(this, sealed);
@@ -65,7 +65,7 @@ public class SealedPushMessagingService extends MessagingService {
                 // The app's own link a tap follows, such as the pull request a notification
                 // names. It travels sealed because it names a repository.
                 String link = content.optString("url", "");
-                if (link.startsWith("openchamber://")) url = link;
+                if (link.startsWith("vexon://") || link.startsWith("openchamber://")) url = link;
             } catch (Exception error) {
                 // Keep the generic title.
             }

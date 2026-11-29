@@ -116,7 +116,7 @@ final class WidgetRenderer {
         view.setInt(R.id.widget_refresh_icon, "setColorFilter", palette.muted);
         view.setContentDescription(R.id.widget_refresh, labels.get("refresh", "Refresh"));
         view.setOnClickPendingIntent(R.id.widget_header, open(context,
-            usage ? "openchamber://settings/usage" : "openchamber://sessions?filter=recent", widgetId * 100));
+            usage ? "vexon://settings/usage" : "vexon://sessions?filter=recent", widgetId * 100));
 
         // Refresh stays on the home screen: the receiver queues it and the app does the fetch.
         Intent refresh = new Intent(context, WidgetRefreshReceiver.class);
@@ -140,7 +140,7 @@ final class WidgetRenderer {
             }
             return prefs.getBoolean("refresh_client_available", false)
                 ? labels.get("refreshing", "Refreshing…")
-                : labels.get("queued", "Open OpenChamber to refresh");
+                : labels.get("queued", "Open Vexon to refresh");
         }
         String updated = clean(data.optString("updated"), 40);
         return updated.isEmpty() ? context.getString(R.string.widget_open_to_sync)
@@ -151,7 +151,7 @@ final class WidgetRenderer {
 
     private static void renderSessions(Context context, RemoteViews view, JSONObject data,
                                        Palette palette, Labels labels, int widgetId) {
-        view.setTextViewText(R.id.widget_title, labels.get("sessionsTitle", "OpenChamber"));
+        view.setTextViewText(R.id.widget_title, labels.get("sessionsTitle", "Vexon"));
         int attention = data.optInt("attentionCount", 0);
         view.setViewVisibility(R.id.widget_attention, attention > 0 ? View.VISIBLE : View.GONE);
         view.setTextViewText(R.id.widget_attention, String.valueOf(attention));
@@ -161,12 +161,12 @@ final class WidgetRenderer {
         view.setInt(R.id.widget_new_session_icon, "setColorFilter", palette.foreground);
         view.setContentDescription(R.id.widget_new_session, labels.get("newSession", "New session"));
         view.setOnClickPendingIntent(R.id.widget_new_session,
-            open(context, "openchamber://new", widgetId * 1000 + 99));
+            open(context, "vexon://new", widgetId * 1000 + 99));
 
         // The list scrolls inside a RemoteViewsService; the header and footer stay put.
         Intent adapter = new Intent(context, WidgetSessionsService.class);
         adapter.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
-        adapter.setData(Uri.parse("openchamber://widget/sessions/" + widgetId));
+        adapter.setData(Uri.parse("vexon://widget/sessions/" + widgetId));
         view.setRemoteAdapter(R.id.widget_sessions_list, adapter);
         view.setEmptyView(R.id.widget_sessions_list, R.id.widget_sessions_empty);
         view.setTextColor(R.id.widget_sessions_empty, palette.muted);
@@ -221,7 +221,7 @@ final class WidgetRenderer {
         if (statusColor != 0) row.setTextColor(R.id.widget_session_status, statusColor);
 
         Intent fillIn = new Intent();
-        fillIn.setData(Uri.parse("openchamber://session/" + Uri.encode(item.optString("id"))));
+        fillIn.setData(Uri.parse("vexon://session/" + Uri.encode(item.optString("id"))));
         row.setOnClickFillInIntent(R.id.widget_session_root, fillIn);
         return row;
     }
@@ -236,7 +236,7 @@ final class WidgetRenderer {
 
     private static void renderUsage(Context context, RemoteViews view, JSONObject data,
                                     Palette palette, Labels labels, int widgetId) {
-        view.setTextViewText(R.id.widget_title, labels.get("usageTitle", "OpenChamber"));
+        view.setTextViewText(R.id.widget_title, labels.get("usageTitle", "Vexon"));
         view.setTextColor(R.id.widget_subtitle, palette.muted);
         boolean known = data.has("providers");
         view.setTextViewText(R.id.widget_subtitle, !known ? "" : "used".equals(data.optString("mode"))
@@ -245,7 +245,7 @@ final class WidgetRenderer {
         // The list scrolls inside a RemoteViewsService; the header and footer stay put.
         Intent adapter = new Intent(context, WidgetUsageService.class);
         adapter.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
-        adapter.setData(Uri.parse("openchamber://widget/usage/" + widgetId));
+        adapter.setData(Uri.parse("vexon://widget/usage/" + widgetId));
         view.setRemoteAdapter(R.id.widget_usage_list, adapter);
         view.setEmptyView(R.id.widget_usage_list, R.id.widget_usage_empty);
         view.setTextColor(R.id.widget_usage_empty, palette.muted);
@@ -347,8 +347,8 @@ final class WidgetRenderer {
 
     private static Intent providerLink(String providerId) {
         Intent fillIn = new Intent();
-        fillIn.setData(Uri.parse(providerId.isEmpty() ? "openchamber://settings/usage"
-            : "openchamber://settings/usage?provider=" + Uri.encode(providerId)));
+        fillIn.setData(Uri.parse(providerId.isEmpty() ? "vexon://settings/usage"
+            : "vexon://settings/usage?provider=" + Uri.encode(providerId)));
         return fillIn;
     }
 

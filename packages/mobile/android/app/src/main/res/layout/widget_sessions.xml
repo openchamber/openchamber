@@ -20,7 +20,7 @@
             <TextView android:id="@+id/widget_title"
                 android:layout_width="0dp" android:layout_weight="1"
                 android:layout_height="wrap_content" android:layout_marginStart="8dp"
-                android:text="OpenChamber" android:textColor="#dbd7cc"
+                android:text="Vexon" android:textColor="#dbd7cc"
                 android:textSize="16sp" android:textStyle="bold"
                 android:maxLines="1" android:ellipsize="end"/>
             <TextView android:id="@+id/widget_attention"

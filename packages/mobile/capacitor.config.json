@@ -1,6 +1,6 @@
 {
-  "appId": "com.openchamber.app",
-  "appName": "OpenChamber",
+  "appId": "shop.vexon.app",
+  "appName": "Vexon",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

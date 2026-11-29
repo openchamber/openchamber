@@ -1,5 +1,23 @@
 [
   {
+    "version": "1.1.7",
+    "date": "2026-11-30",
+    "title": "Vexon Android App & vexon:// Pairing Protocol",
+    "intro": null,
+    "app": {
+      "new": [
+        "Vexon Android app (shop.vexon.app) with QR code scanning and vexon://connect pairing link login"
+      ],
+      "improvements": [
+        "Switch device pairing links and QR codes to the vexon://connect protocol",
+        "Enforce QR-only and vexon:// pairing link login on Android"
+      ],
+      "fixes": [],
+      "sdk": [],
+      "misc": []
+    }
+  },
+  {
     "version": "1.1.6",
     "date": "2026-11-30",
     "title": "Standalone Vexon Installer & Clean Updater Separation",

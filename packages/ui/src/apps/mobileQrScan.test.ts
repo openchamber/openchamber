@@ -7,9 +7,9 @@ import { parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 const hostEncPubJwk = { kty: 'EC', crv: 'P-256', x: 'eHhY', y: 'eVlZ' } as const;
 
 describe('parseConnectionPayload', () => {
-  test('parses bare http(s) URLs', () => {
-    expect(parseConnectionPayload('https://oc.example')).toEqual({ url: 'https://oc.example' });
-    expect(parseConnectionPayload('  http://192.168.1.10:2606 ')).toEqual({ url: 'http://192.168.1.10:2606' });
+  test('rejects bare http(s) URLs because Android only accepts vexon:// pairing links', () => {
+    expect(parseConnectionPayload('https://oc.example')).toBeNull();
+    expect(parseConnectionPayload('  http://192.168.1.10:2606 ')).toBeNull();
   });
 
   test('parses a v2 pairing link with direct + relay candidates', () => {
@@ -30,12 +30,12 @@ describe('parseConnectionPayload', () => {
   });
 
   test('accepts a pasted pairing link when the WebView URL parser loses its host', () => {
-    // Android WebView 124 parses openchamber://connect?... with hostname "" and pathname
+    // Android WebView 124 parses vexon://connect?... with hostname "" and pathname
     // "//connect". The paste handler in MobileConnectionWelcome calls this function directly.
     const OriginalURL = globalThis.URL;
     class OldWebViewURL extends OriginalURL {
       override get hostname() {
-        return this.protocol === 'openchamber:' ? '' : super.hostname;
+        return (this.protocol === 'vexon:' || this.protocol === 'openchamber:') ? '' : super.hostname;
       }
     }
     const url = encodePairingConnectionPayload(buildPairingConnectionPayload({
@@ -75,6 +75,11 @@ describe('scanConnectionQr on Android', () => {
   });
 
   test('uses the bundled startScan flow and cleans up after a result', async () => {
+    const url = encodePairingConnectionPayload(buildPairingConnectionPayload({
+      pairingId: 'pair_scan',
+      secret: 'one-time',
+      candidates: [{ type: 'lan', url: 'http://192.168.1.20:57124', priority: 10 }],
+    }));
     const listeners = new Map<string, (event: { barcodes?: Array<{ rawValue?: string }> }) => void>();
     let removeCalls = 0;
     let stopCalls = 0;
@@ -85,7 +90,7 @@ describe('scanConnectionQr on Android', () => {
     const scan = async () => { scanCalls += 1; return { barcodes: [] }; };
     const startScan = async (options?: unknown) => {
       startOptions = options;
-      listeners.get('barcodesScanned')?.({ barcodes: [{ rawValue: 'https://oc.example' }] });
+      listeners.get('barcodesScanned')?.({ barcodes: [{ rawValue: url }] });
     };
     const plugin = {
       requestPermissions: mock(async () => ({ camera: 'granted' })),
@@ -102,7 +107,8 @@ describe('scanConnectionQr on Android', () => {
       value: { Capacitor: { getPlatform: () => 'android', Plugins: { BarcodeScanner: plugin } } },
     });
 
-    expect(await scanConnectionQr()).toEqual({ status: 'ok', url: 'https://oc.example' });
+    const scanResult = await scanConnectionQr();
+    expect(scanResult.status).toBe('pairing');
     expect(startOptions).toEqual({ formats: ['QR_CODE'] });
     expect(scanCalls).toBe(0);
     expect(stopCalls).toBe(1);
@@ -110,7 +116,7 @@ describe('scanConnectionQr on Android', () => {
   });
 
   test('falls back to string parsing when the WebView URL parser rejects the link (old Android WebView)', async () => {
-    // Old Android WebViews resolve openchamber://connect?... with hostname "" and
+    // Old Android WebViews resolve vexon://connect?... with hostname "" and
     // pathname "//connect", so the URL-based parse fails on an intact string. The test
     // runtime's URL parser handles the canonical form fine, so simulate the rejection
     // with a case variant the URL parser refuses while the string parser accepts.
@@ -119,7 +125,7 @@ describe('scanConnectionQr on Android', () => {
       secret: 'one-time',
       candidates: [{ type: 'lan', url: 'http://192.168.1.20:4096', priority: 10 }],
     }));
-    const mixedCase = url.replace('openchamber://connect', 'OpenChamber://CONNECT');
+    const mixedCase = url.replace('vexon://connect', 'Vexon://CONNECT');
     const listeners = new Map<string, (event: { barcodes?: Array<{ rawValue?: string }> }) => void>();
     const plugin = {
       requestPermissions: mock(async () => ({ camera: 'granted' })),

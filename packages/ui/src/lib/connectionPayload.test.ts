@@ -25,8 +25,15 @@ describe('connection payload helpers', () => {
 
     const encoded = encodePairingConnectionPayload(payload);
 
-    expect(encoded.startsWith('openchamber://connect?v=2&p=')).toBe(true);
+    expect(encoded.startsWith('vexon://connect?v=2&p=')).toBe(true);
     expect(parsePairingConnectionPayload(encoded)).toEqual({
+      ...payload,
+      candidates: [
+        { type: 'lan', url: 'http://192.168.1.20:4096', priority: 20 },
+        { type: 'tunnel', url: 'https://runtime.example', priority: 10 },
+      ],
+    });
+    expect(parsePairingConnectionPayload(encoded.replace(/^vexon:/, 'openchamber:'))).toEqual({
       ...payload,
       candidates: [
         { type: 'lan', url: 'http://192.168.1.20:4096', priority: 20 },
@@ -217,17 +224,17 @@ describe('parsePairingConnectionPayloadString (Android WebView fallback)', () =>
   });
 
   test('recovers a link whose scheme/host case the URL parser would reject', () => {
-    const mixedCase = encoded.replace('openchamber://connect', 'OpenChamber://CONNECT');
+    const mixedCase = encoded.replace('vexon://connect', 'Vexon://CONNECT');
     expect(parsePairingConnectionPayload(mixedCase)).toBeNull();
     expect(parsePairingConnectionPayloadString(mixedCase)).toEqual(parsePairingConnectionPayload(encoded));
   });
 
   test('tolerates a trailing slash and reordered query params', () => {
-    const trailingSlash = encoded.replace('openchamber://connect?', 'openchamber://connect/?');
+    const trailingSlash = encoded.replace('vexon://connect?', 'vexon://connect/?');
     expect(parsePairingConnectionPayloadString(trailingSlash)).toEqual(parsePairingConnectionPayload(encoded));
 
     const p = encoded.slice(encoded.indexOf('p=') + 2);
-    expect(parsePairingConnectionPayloadString(`openchamber://connect?p=${p}&v=2`)).toEqual(parsePairingConnectionPayload(encoded));
+    expect(parsePairingConnectionPayloadString(`vexon://connect?p=${p}&v=2`)).toEqual(parsePairingConnectionPayload(encoded));
   });
 
   test('still rejects non-pairing and malformed payloads', () => {

@@ -18,9 +18,40 @@ import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { openSession } from '@/lib/router/openSessionFromRoute';
 import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
+import {
+  parsePairingConnectionPayload,
+  parsePairingConnectionPayloadString,
+  type PairingConnectionPayload,
+} from '@/lib/connectionPayload';
 
 import { parseDeepLink, type DeepLinkIntent, type SessionsFilter, type ViewTarget } from './deepLinks';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
+
+type PairingDeepLinkListener = (payload: PairingConnectionPayload) => void;
+const pairingListeners = new Set<PairingDeepLinkListener>();
+let pendingPairingPayload: PairingConnectionPayload | null = null;
+
+export const subscribePairingDeepLink = (listener: PairingDeepLinkListener): (() => void) => {
+  pairingListeners.add(listener);
+  if (pendingPairingPayload) {
+    const payload = pendingPairingPayload;
+    pendingPairingPayload = null;
+    queueMicrotask(() => listener(payload));
+  }
+  return () => {
+    pairingListeners.delete(listener);
+  };
+};
+
+export const emitPairingDeepLink = (payload: PairingConnectionPayload): void => {
+  if (pairingListeners.size > 0) {
+    for (const listener of pairingListeners) {
+      listener(payload);
+    }
+  } else {
+    pendingPairingPayload = payload;
+  }
+};
 
 
 interface DeepLinkHandlers {
@@ -218,6 +249,13 @@ const applyDeepLinkIntent = (intent: NavigationIntent): void => {
 };
 
 const applyDeepLinkUrl = (raw: string | null | undefined): void => {
+  if (typeof raw === 'string' && raw.trim()) {
+    const pairing = parsePairingConnectionPayload(raw) ?? parsePairingConnectionPayloadString(raw);
+    if (pairing) {
+      emitPairingDeepLink(pairing);
+      return;
+    }
+  }
   const intent = parseDeepLink(raw);
   if (intent) {
     applyDeepLinkIntent(intent);

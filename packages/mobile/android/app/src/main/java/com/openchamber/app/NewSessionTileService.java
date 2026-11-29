@@ -19,7 +19,7 @@ import android.service.quicksettings.TileService;
  */
 public class NewSessionTileService extends TileService {
 
-    private static final String NEW_SESSION_URL = "openchamber://new";
+    private static final String NEW_SESSION_URL = "vexon://new";
 
     @Override
     public void onStartListening() {

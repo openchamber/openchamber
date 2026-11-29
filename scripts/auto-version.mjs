@@ -39,6 +39,7 @@ export const RELEASE_PACKAGE_FILES = [
   'packages/web/package.json',
   'packages/sdk/package.json',
   'packages/electron/package.json',
+  'packages/mobile/package.json',
   'packages/vscode/package.json',
 ];
 

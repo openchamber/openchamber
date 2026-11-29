@@ -140,7 +140,7 @@ function createCliPairingRuntime() {
 
 function encodePairingConnectUrl(payload: ReturnType<typeof buildPairingPayload>) {
   const encoded = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
-  return `openchamber://connect?v=2&p=${encoded}`;
+  return `vexon://connect?v=2&p=${encoded}`;
 }
 
 function buildPairingPayload({ pairing, label, candidates }: PairingPayloadInput) {

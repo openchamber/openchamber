@@ -9,7 +9,7 @@ const BLOCKED_APP_LINK_SCHEMES: ReadonlySet<string> = new Set([
   'ws', 'wss', 'ftp', 'ftps',
   'intent',
   'ms-msdt', 'search-ms', 'shell',
-  'openchamber', 'openchamber-ui', 'capacitor',
+  'openchamber', 'openchamber-ui', 'vexon', 'capacitor',
 ]);
 
 const EDITOR_BLOCKED_APP_LINK_SCHEMES: ReadonlySet<string> = new Set(['command', 'vscode', 'vscode-insiders']);

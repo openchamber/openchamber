@@ -1,0 +1,118 @@
+name: Vexon Android Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional GitHub release tag to upload APK to (e.g. v1.1.7)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Build & Publish Vexon Android APK
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./packages/electron/package.json').version")
+          VERSION_CODE=$(node -e "const [maj,min,pat]=process.argv[1].split('.').map(Number);console.log((maj||1)*10000+(min||0)*100+(pat||0))" "$VERSION")
+          echo "value=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Android signing keystore
+        id: keystore
+        shell: bash
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/vexon-release.keystore"
+          KEYSTORE_PASS="vexon-release-store-pass"
+          KEY_ALIAS="vexon"
+          KEY_PASS="vexon-release-key-pass"
+          keytool -genkeypair \
+            -v \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass "$KEYSTORE_PASS" \
+            -alias "$KEY_ALIAS" \
+            -keypass "$KEY_PASS" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Vexon, OU=Mobile, O=Vexon, L=HCMC, ST=HCMC, C=VN"
+          echo "path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+          echo "store_pass=$KEYSTORE_PASS" >> "$GITHUB_OUTPUT"
+          echo "alias=$KEY_ALIAS" >> "$GITHUB_OUTPUT"
+          echo "key_pass=$KEY_PASS" >> "$GITHUB_OUTPUT"
+
+      - name: Build web assets & sync Capacitor Android
+        working-directory: packages/mobile
+        run: |
+          bun run build
+          npx cap sync android
+
+      - name: Build signed Android Release APK
+        working-directory: packages/mobile/android
+        env:
+          OPENCHAMBER_ANDROID_VERSION_NAME: ${{ steps.version.outputs.value }}
+          OPENCHAMBER_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          OPENCHAMBER_ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          OPENCHAMBER_ANDROID_KEYSTORE_PASSWORD: ${{ steps.keystore.outputs.store_pass }}
+          OPENCHAMBER_ANDROID_KEY_ALIAS: ${{ steps.keystore.outputs.alias }}
+          OPENCHAMBER_ANDROID_KEY_PASSWORD: ${{ steps.keystore.outputs.key_pass }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Vexon-${{ steps.version.outputs.value }}-android.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Vexon-${{ steps.version.outputs.value }}-android
+          path: Vexon-${{ steps.version.outputs.value }}-android.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        shell: bash
+        run: |
+          TAG="${{ inputs.release_tag || github.ref_name }}"
+          APK="Vexon-${{ steps.version.outputs.value }}-android.apk"
+          for i in 1 2 3 4 5; do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$APK" --clobber
+              exit 0
+            fi
+            sleep 5
+          done
+          gh release create "$TAG" "$APK" \
+            --title "Vexon $TAG" \
+            --generate-notes

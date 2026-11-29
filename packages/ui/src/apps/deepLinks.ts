@@ -1,7 +1,7 @@
 
 import { isLinkIdentifier } from '@/lib/router/messageFocus';
 
-const DEEP_LINK_SCHEME = 'openchamber';
+const DEEP_LINK_SCHEMES = new Set(['vexon:', 'openchamber:']);
 
 export type SessionsFilter = 'all' | 'attention' | 'recent';
 export type ViewTarget = 'files' | 'mcp' | 'instances' | 'update';
@@ -38,7 +38,7 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
     return null;
   }
 
-  if (url.protocol !== `${DEEP_LINK_SCHEME}:`) {
+  if (!DEEP_LINK_SCHEMES.has(url.protocol)) {
     return null;
   }
 
