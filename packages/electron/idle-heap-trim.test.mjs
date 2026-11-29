@@ -87,6 +87,7 @@ test('measures slack against what is left when the interval ends, not the last t
   harness.advance(IDLE_HEAP_TRIM_QUIET_MS);
   assert.equal(harness.collections, 1);
   harness.slack = 4 * MB;
+  harness.clock += 1;
   harness.gc();
   harness.advance(IDLE_HEAP_TRIM_QUIET_MS);
   harness.slack = 36 * MB;
@@ -102,6 +103,7 @@ test('waits the minimum interval before collecting again', () => {
   harness.advance(IDLE_HEAP_TRIM_QUIET_MS);
   assert.equal(harness.collections, 1);
   harness.slack = IDLE_HEAP_TRIM_MIN_SLACK_BYTES * 2;
+  harness.clock += 1;
   harness.gc();
   harness.advance(IDLE_HEAP_TRIM_QUIET_MS);
   assert.equal(harness.collections, 1);
