@@ -25,8 +25,9 @@ Preview, file and other Markdown surfaces keep `MarkdownContent`.
   and selection copy to the same helpers as `MarkdownContent`.
 - Widget mount points carry `data-oc-island` and `display: contents`.
   Markdown edge spacing, table measurement and rich clipboard normalization
-  account for those mount points. The existing code action wrapper is reused
-  as its island mount point.
+  account for those mount points. The code action wrapper and its Copy and
+  Wrap buttons are native. `data-row-tooltip` supplies the list tooltip label
+  without changing the accessible button or mounting another component.
 
 ## Decisions
 
@@ -44,5 +45,23 @@ components don't expose these intermediate values or private providers.
 ### Why one island groups a part's widget portals
 
 The media owner batches the part's image grants and coordinates the gallery.
-One provider groups the code actions, tables, diagrams and media portals while
-keeping their stable hosts in the native tree. Plain prose needs no island.
+One provider groups reply commands, diff bodies, tables, diagrams and media
+portals while keeping their stable hosts in the native tree. Plain prose and
+ordinary fences without confirmed file links need no island.
+
+### Why only a settled runnable fence gets command hosts
+
+The command controller subscribes to the session and renders live output.
+Only a nonempty runnable fence in a settled reply needs it. Its button and
+output have separate hosts so the native buttons keep their position and
+identity through settlement. The diff preview stays in React for its lazy
+renderer; a proposal strip still has Copy without Wrap.
+
+### Why code actions follow the Markdown block lifetime
+
+The Copy handler reads the current fence source at click time, including ANSI
+escapes. An appended line keeps the existing button and its feedback, while a
+removed block cancels feedback and ignores a clipboard result that arrives
+after disposal. Wrap and translated labels use the view's existing appearance
+subscription. The file navigation controller mounts for a code fence only
+after highlighting confirms a clickable file reference.
