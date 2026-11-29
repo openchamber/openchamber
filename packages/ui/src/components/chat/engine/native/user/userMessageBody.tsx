@@ -17,7 +17,6 @@ import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 import { buildUserContextPart } from './userContextPart';
 import { inlineButtonStyle } from './userInlineText';
-import { PromptOriginTitle } from './UserMessageIslands';
 import { buildUserTextPart, type TextPartDependencies } from './userTextPart';
 
 const NO_REFERENCES: ReferenceLinkChips = new Map();
@@ -69,7 +68,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
     let filesIsland: IslandHandle | undefined;
     let filesScrollbar: IslandHandle | undefined;
     let origin: PromptOrigin | undefined;
-    let titleIsland: IslandHandle | undefined;
+    let stopTitle: (() => void) | undefined;
     let liveTitle: string | undefined;
     let originLink: HTMLElement | undefined;
     let previousInput: BodyInput | undefined;
@@ -244,19 +243,17 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
     };
 
     const watchOrigin = () => {
-        titleIsland?.dispose();
+        stopTitle?.();
         liveTitle = undefined;
-        if (!origin) {
-            titleIsland = undefined;
-            return;
-        }
-        const id = origin.sessionID;
-        titleIsland = context.islands.mount(footer, <PromptOriginTitle sessionId={id} onTitle={(title) => {
-            if (origin?.sessionID !== id || liveTitle === title) return;
+        let subscribing = true;
+        stopTitle = origin && context.user?.watchOriginTitle(origin.sessionID, (title) => {
+            if (liveTitle === title) return;
             liveTitle = title;
+            if (subscribing) return;
             drawOrigin();
             syncCollapse();
-        }} />);
+        });
+        subscribing = false;
     };
 
     return {
@@ -277,7 +274,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             if (contentChanged) renderParts(input);
 
             let originChanged = false;
-            if (origin?.sessionID !== input.origin?.sessionID) {
+            if (origin?.sessionID !== input.origin?.sessionID || user?.watchOriginTitle !== oldUser?.watchOriginTitle) {
                 origin = input.origin;
                 watchOrigin();
                 drawOrigin();
@@ -296,8 +293,8 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
         dispose() {
             disposeParts();
             removeFiles();
-            titleIsland?.dispose();
-            titleIsland = undefined;
+            stopTitle?.();
+            stopTitle = undefined;
             origin = undefined;
             originLink = undefined;
             expanded = false;

@@ -134,7 +134,7 @@ function DropdownMenuTrigger({
 }
 
 type ContentProps = {
-  anchor?: HTMLElement;
+  anchor?: React.ComponentProps<typeof BaseMenu.Positioner>["anchor"];
   sideOffset?: number;
   align?: "start" | "center" | "end";
   side?: "top" | "right" | "bottom" | "left";
@@ -197,7 +197,7 @@ function DropdownMenuContent({
   };
 
   return (
-    <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (anchor ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
+    <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (anchor instanceof HTMLElement ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
       <BaseMenu.Positioner
         anchor={anchor}
         sideOffset={sideOffset}
