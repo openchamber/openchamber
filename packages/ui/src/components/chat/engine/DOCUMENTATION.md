@@ -11,8 +11,8 @@ The engine owns the transcript's rows inside the chat scroll node: building
 them from the directory store, updating them as parts stream, revealing a
 reply a block at a time, and following the end while a reply grows.
 `EngineTranscript` (React) owns the scroll node itself, the list header and
-footer (React islands mounted through portals into engine-owned nodes), and
-the theme's syntax variables. Sync, the store and the event pipeline are
+footer (React siblings around the engine's list node), and the theme's syntax
+variables. Sync, the store and the event pipeline are
 unchanged: the engine reads the same per-session change feed
 (`subscribeDirectorySessionMessages`) the React hooks read.
 
@@ -37,8 +37,14 @@ unchanged: the engine reads the same per-session change feed
   (`contain-intrinsic-size: auto`). Text stays in the DOM, so native selection,
   Cmd+F and the accessibility tree keep working.
 - The follow glide is the production spring (`lib/scroll/followGlide.ts`), aimed
-  once per frame in which content grew; a wheel up releases it, returning
-  within 40 px of the end resumes it.
+  once per frame in which text grew; new rows land as instant jumps, as the
+  React path's list hold does. A reply taller than the viewport stops the
+  follow at its start (`resolveFollowStop`), and the landing finishes on its
+  own state. A wheel up releases both; returning within 40 px of the end
+  resumes following.
+- Links get an `href` only for `http`, `https` and `mailto`.
+- Streaming text never shrinks on screen: a reveal shows a commit only when it
+  extends what is shown.
 
 ## Decisions
 
@@ -72,10 +78,11 @@ loader already bounds it to a window of turns.
 ### Why the header and footer stay React
 
 They hold interactive, stateful UI (Load older, session errors, forms in the
-chat, the composer inset spacer) that changes rarely. Portals keep them as
-React islands inside engine-owned nodes, the pattern every interactive part
-of a row (tool expansion, permission prompts, UI blocks) uses in the full
-design.
+chat, the composer inset spacer) that changes rarely. They render as React
+siblings of the list node rather than portals into detached nodes: the
+footer's composer inset reader registers on mount and has to be connected
+then. Interactive parts inside rows (tool expansion, permission prompts, UI
+blocks) are the case for portals into engine-owned row nodes.
 
 ## Prototype gaps
 
@@ -84,5 +91,9 @@ Not drawn yet: reasoning parts, file and image parts, the turn footer
 controls and the code block's wrap toggle, user message actions beyond the
 timestamp, Activity Grouped and Collapsed folds, sticky prompts, the
 scroll-to-bottom pill and session scroll memory (the column's scroll hook is
-not registered), and "Load older" paging. The plan for each is in the report
+not registered), "Load older" paging, the revert cutoff (a staged revert
+does not hide reverted turns), the external-link confirmation, streaming
+state from the streaming store (the engine reads `time.completed`, so a
+record a hard stop left open keeps its last paragraph held), and the
+follow stop for a reply whose final block makes it too tall. The plan for each is in the report
 that introduced this module.
