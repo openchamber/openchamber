@@ -3,14 +3,14 @@
 ## Ownership
 
 The native row owns the message and answer wrappers, slice attributes, live
-reply text, tool ordering, final activity, error layout, footer layout, and
+reply text, tool ordering, final activity, error content, footer layout, and
 changed-file pills. The row input carries the timeline's slice and activity
 state. Notice rows outside an assistant message still route through
 `TimelineNotice`. The fold itself stays React and passes its trimming and
 hoisting state to the same native assistant view.
 
 React mounts into the slots for selection menus and checkboxes, measured
-reasoning, notice and shown-card bodies, attachments, error disclosures, and
+reasoning, notice and shown-card bodies, attachments, and
 the footer's facts, actions, and sheets. The existing assistant action hooks
 still own fork, plan, read-aloud, and copy feedback. The output dialog mounts
 on first use.
@@ -30,6 +30,9 @@ on first use.
 - A cached assistant answer keeps the same action availability as a loaded
   assistant answer. The pending-steer and cached history action restrictions
   belong to prompt rows.
+- Error disclosures use row-local state, as in the React message. Long text
+  expands for the exact error string. Response details stay open when their
+  body changes and reset when the response disappears.
 
 ## Decisions
 
@@ -46,8 +49,15 @@ without mounting the footer controller.
 The engine needs a stable portal target for a component that owns its root
 element, such as a reasoning disclosure, a notice, a page, an attachment
 strip, or the changed-files overflow button. These hosts add no layout box.
-The facts, error disclosures, selection checkboxes, and desktop actions can
+The facts, selection checkboxes, and desktop actions can
 render directly into their native containers.
+
+### Why error scrollbars mount only for expanded content
+
+The long-error preview has no height cap. It keeps the scroller's gutter and
+hidden thumb markup without mounting an observer. Expanded text and an open
+response body keep the shared measured scrollbar for scrolling and dragging.
+The disclosure buttons and the text remain native throughout.
 
 ### Why there is no assistant header element
 
