@@ -93,6 +93,7 @@ export class TranscriptList {
     private readonly listObserver: ResizeObserver;
     private readonly window = new RowWindow<TimelineRow, Slot>();
     private layoutPending = false;
+    private windowTop = Number.NaN;
     private cancelWindowFrame: (() => void) | null = null;
     private readonly pendingBuild = new Set<Slot>();
     private readonly pendingRelease = new Set<Slot>();
@@ -254,7 +255,7 @@ export class TranscriptList {
                 else this.holds.delete(key);
             }
             this.retryRelease();
-            this.requestWindow(true);
+            this.requestWindow();
         };
     }
 
@@ -719,7 +720,6 @@ export class TranscriptList {
                 return false;
             }
             if (this.layoutPending && !waited) {
-                this.layoutPending = false;
                 waited = true;
                 return true;
             }
@@ -754,6 +754,8 @@ export class TranscriptList {
             keepStart: this.indexAtOffset(top - viewport * KEEP_VIEWPORTS),
             keepEnd: this.indexAtOffset(top + viewport * (1 + KEEP_VIEWPORTS)),
         });
+        this.windowTop = top;
+        this.pendingBuild.clear();
         for (const slot of result.build) this.pendingBuild.add(slot);
         for (const slot of result.release) this.pendingRelease.add(slot);
         for (const slot of result.keep) this.pendingRelease.delete(slot);
@@ -765,11 +767,13 @@ export class TranscriptList {
         this.cancelBuildFrame = onEachFrame(() => {
             this.cancelBuildFrame = null;
             if (!this.connected) return false;
-            // A window pass still waiting (a jump or a resize since this work
-            // was queued) decides it again first; releases wait while the
-            // resize observer has yet to keep the reader in place.
-            if (this.cancelWindowFrame !== null && !this.layoutPending) {
-                this.cancelWindowFrame();
+            // A window pass still waiting, or a scroll since the last one (a
+            // jump written in an animation frame before its scroll event),
+            // decides this work again first; releases wait while the resize
+            // observer has yet to keep the reader in place.
+            const moved = this.options.scroller.scrollTop + this.deferredShift !== this.windowTop;
+            if ((this.cancelWindowFrame !== null || moved) && !this.layoutPending) {
+                this.cancelWindowFrame?.();
                 this.cancelWindowFrame = null;
                 this.updateWindow(false);
             }
