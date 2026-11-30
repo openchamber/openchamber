@@ -135,7 +135,7 @@ const scheduleLinkRetry = (target: WindowState) => {
   })
 }
 
-export function loadSessionChildLinks(): Promise<boolean> {
+function loadSessionChildLinks(): Promise<boolean> {
   const target = current()
   if (target.linksLoad && target.linksLoadGap === target.gap) return target.linksLoad
   if (target.linksLoad) return target.linksLoad.then(() => loadSessionChildLinks())
@@ -171,7 +171,7 @@ export function loadSessionChildLinks(): Promise<boolean> {
 
 export const getIndexedParentId = (sessionId: string): string | null => current().links.parentOf(sessionId)
 
-export const getIndexedChildIds = (parentId: string): readonly string[] => current().links.childrenOf(parentId)
+const getIndexedChildIds = (parentId: string): readonly string[] => current().links.childrenOf(parentId)
 
 const touch = (target: WindowState, sessionId: string) => {
   target.touchSeq += 1
