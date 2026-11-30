@@ -139,7 +139,22 @@ Next concrete step:
    Android (emulator `ocpush` read-only, debug APK, `profile:serve` server)
    streams the plan, scrolls it forward and back to the prompt with no blank
    area.
-5. Phase 4: scroll hook cleanup,
+5. Scroll hook cleanup, first pass (uncommitted until verify after the CPU
+   pair): the measured end rebuilt from rows (`resolveRealContentEndOffset`),
+   the past-the-last-row snap, the `undefined` at-end fallbacks and the
+   duplicated glide end are gone. Kept on purpose, from an `analyze` map and
+   a review: the 150/400/800 ms return-to-end reasserts (a row the engine
+   builds in a queued frame can grow the end after the jump while streaming
+   auto-follow is off), `confirmEndArrived`, the restore frame loop, the
+   animation end correction, the `listen('totalSize')` channel (it offers the
+   return pill; moving that to the content observer is its own change).
+   Known bug, not fixed: on touch the engine's `reportAtEnd` reads
+   `scrollTop` without the pending `deferredShift`, so an at-end report
+   during a deferred correction can be off by the correction; a fix must use
+   one visual end distance in `reportAtEnd` and the hook's
+   `confirmEndArrived`, and account for a downward transform extending
+   `scrollHeight`.
+6. Phase 4: scroll hook cleanup,
    parity oracle units P1-P4 below (VM workers), dead code (list below), rebase
    onto bohdan/dev, final review, land. On Windows,
    `scripts/verify/browser.test.mjs:74` sees the temporary Chrome profile
