@@ -1714,7 +1714,7 @@
             {"do": "press", "key": "Enter"},
             {"do": "see", "on": "chat.anyToolRow", "text": "Shell"},
             {"do": "see", "on": "chat.scroller", "text": "verify-42", "count": 0, "timeout": 1},
-            {"do": "click", "on": "chat.anyToolRow", "text": "echo verify-attachments"},
+            {"do": "click", "on": "chat.anyToolRow", "text": "Shell"},
             {"do": "see", "on": "chat.scroller", "text": "verify-42"}
           ]
         },
