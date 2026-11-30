@@ -340,6 +340,9 @@ export class Page {
     const text = isChar && !(mask & (MODIFIERS.meta | MODIFIERS.ctrl)) ? key : key === "Enter" && !(mask & ~MODIFIERS.shift) ? "\r" : undefined
     const down = { type: text ? "keyDown" : "rawKeyDown", ...base }
     if (text) down.text = text
+    // On macOS Cmd+V reaches the page as a bare key event: Chrome runs the
+    // paste only when the event names the editing command.
+    if (MOD === "meta" && key.toLowerCase() === "v" && mask === MODIFIERS.meta) down.commands = ["paste"]
     await this.client.send("Input.dispatchKeyEvent", down)
     await this.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...base })
   }
