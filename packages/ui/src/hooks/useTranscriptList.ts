@@ -30,7 +30,7 @@ type TranscriptListInput = {
     nativeContext: NativeContext;
 };
 
-export type TranscriptListBinding = {
+type TranscriptListBinding = {
     setScroller: (node: HTMLDivElement | null) => void;
     setHeader: (node: HTMLDivElement | null) => void;
     setList: (node: HTMLDivElement | null) => void;

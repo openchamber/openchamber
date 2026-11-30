@@ -3,7 +3,7 @@ import React from 'react';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { findChatQuoteRoots, findUiRenderQuoteRoot, resolveChatQuoteAnchor, resolveChatQuoteRanges, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 
-export type CommentScope = 'ui' | 'answers' | null;
+type CommentScope = 'ui' | 'answers' | null;
 
 type PendingRange = { range?: Range };
 
@@ -17,7 +17,7 @@ interface CommentAnchorRestoreOptions {
   onRestored: (rect: DOMRect) => void;
 }
 
-export const answerQuoteRange = (scope: Element, messageId: string, anchor: ChatQuoteAnchor): Range | null => {
+const answerQuoteRange = (scope: Element, messageId: string, anchor: ChatQuoteAnchor): Range | null => {
   const roots = findChatQuoteRoots(scope, messageId);
   const ranges = roots.length ? resolveChatQuoteRanges(roots, anchor) : null;
   const first = ranges?.[0];

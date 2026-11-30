@@ -1,1 +1,1 @@
-export { NativeMarkdownView, type NativeMarkdownOptions } from './nativeMarkdown';
+export { NativeMarkdownView } from './nativeMarkdown';

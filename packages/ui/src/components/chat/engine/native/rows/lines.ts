@@ -28,7 +28,7 @@ const wakeTitleNodes = (title: string, name: string): Node[] => {
     return [document.createTextNode(before), bdi, document.createTextNode(after)];
 };
 
-export const diffCountElement = (added: number, removed: number): HTMLSpanElement => {
+const diffCountElement = (added: number, removed: number): HTMLSpanElement => {
     const box = el('span', 'inline-flex shrink-0 items-baseline gap-1 whitespace-nowrap tabular-nums');
     const plus = el('span', 'text-[var(--status-success)]');
     plus.append(document.createTextNode('+'), document.createTextNode(String(added)));
