@@ -4,6 +4,7 @@ import { toast } from '@/components/ui';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import type { SourceControlDeviceFlowStart } from '@/lib/api/types';
+import { focusDesktopWindow } from '@/lib/desktop';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n } from '@/lib/i18n';
 import { SettingsFieldRow } from '@/components/sections/shared/SettingsSection';
@@ -132,6 +133,7 @@ export const GitHubComAccountSection: React.FC = () => {
           if (!isCurrentRuntime()) return;
           await refreshInstances(sourceControl, { force: true });
           if (!isCurrentRuntime()) return;
+          void focusDesktopWindow();
           toast.success(t('settings.github.page.toast.connected'));
           return;
         }

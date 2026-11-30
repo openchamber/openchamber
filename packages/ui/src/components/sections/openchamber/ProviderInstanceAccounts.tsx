@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { focusDesktopWindow } from '@/lib/desktop';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n } from '@/lib/i18n';
 import { getManagedCredentialSourceLabelKey } from '@/lib/source-control/identity';
@@ -155,6 +156,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
           if (!isCurrentRuntime()) return;
           await refreshInstances(sourceControl, { force: true });
           if (!isCurrentRuntime()) return;
+          void focusDesktopWindow();
           onSaved?.();
           setOperationFailed(false);
           return;

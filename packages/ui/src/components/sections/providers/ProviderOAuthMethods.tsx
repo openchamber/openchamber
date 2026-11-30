@@ -7,6 +7,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
+import { focusDesktopWindow } from '@/lib/desktop';
 import { openExternalUrl } from '@/lib/url';
 import { getIntegrationClient } from '@/lib/opencode/integration-catalog';
 import {
@@ -118,6 +119,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   const succeed = async (successKey: I18nKey = 'settings.providers.page.toast.oauthCompleted') => {
     activeAttemptRef.current = null;
     setFlow(IDLE);
+    void focusDesktopWindow();
     toast.success(t(successKey));
     await onConnected();
   };

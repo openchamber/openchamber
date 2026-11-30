@@ -1197,17 +1197,35 @@ const isAnyWindowFocused = () =>
     (window) => !window.isDestroyed() && window.isFocused(),
   );
 
+const bringWindowToFront = (target) => {
+  if (!target || target.isDestroyed()) return false;
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  if (target.isMinimized()) target.restore();
+  showWindow(target);
+  if (process.platform === 'win32') {
+    const wasAlwaysOnTop = typeof target.isAlwaysOnTop === 'function' ? target.isAlwaysOnTop() : false;
+    if (!wasAlwaysOnTop && typeof target.setAlwaysOnTop === 'function') {
+      target.setAlwaysOnTop(true);
+    }
+    if (typeof target.moveTop === 'function') target.moveTop();
+    target.focus();
+    if (!wasAlwaysOnTop && typeof target.setAlwaysOnTop === 'function') {
+      target.setAlwaysOnTop(false);
+    }
+  } else {
+    target.focus();
+    if (typeof target.moveTop === 'function') target.moveTop();
+  }
+  return true;
+};
+
 const focusForegroundWindow = () => {
   const windows = BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed());
   if (windows.length === 0) return;
   const target = state.mainWindow && !state.mainWindow.isDestroyed()
     ? state.mainWindow
     : windows.find((window) => window.isVisible()) || windows[0];
-  if (process.platform === 'darwin') app.focus({ steal: true });
-  if (target.isMinimized()) target.restore();
-  showWindow(target);
-  target.focus();
-  if (typeof target.moveTop === 'function') target.moveTop();
+  bringWindowToFront(target);
 };
 
 // external: https://blog.bloomca.me/2025/02/22/electron-mac-notifications Keep notifications referenced until click or close so macOS click events survive garbage collection.
@@ -1943,11 +1961,7 @@ const dispatchDeepLink = (link) => {
     const target = state.mainWindow && !state.mainWindow.isDestroyed()
       ? state.mainWindow
       : BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
-    if (target) {
-      if (target.isMinimized()) target.restore();
-      showWindow(target);
-      target.focus();
-    }
+    bringWindowToFront(target);
     emitToAllWindows('openchamber:deep-link-focus', { reason: link.value || null });
     return;
   }
@@ -3662,12 +3676,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const target = browserWindow && !browserWindow.isDestroyed()
         ? browserWindow
         : (state.mainWindow && !state.mainWindow.isDestroyed() ? state.mainWindow : null);
-      if (!target) return false;
-      if (target.isMinimized()) target.restore();
-      showWindow(target);
-      target.focus();
-      app.focus?.({ steal: true });
-      return true;
+      return bringWindowToFront(target);
     }
 
     case 'desktop_is_window_fullscreen':

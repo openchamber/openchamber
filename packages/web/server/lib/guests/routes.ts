@@ -173,7 +173,7 @@ export const renderOauthCallbackPage = <Message>({ title, message }: { title: st
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} — OpenChamber</title>
+<title>${escapeHtml(title)} — Vexon</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
@@ -182,12 +182,15 @@ export const renderOauthCallbackPage = <Message>({ title, message }: { title: st
   main { max-width: 34rem; padding: 2.5rem 2rem; text-align: center; }
   h1 { font-size: 1.25rem; margin: 0 0 0.75rem; }
   p { margin: 0; line-height: 1.5; opacity: 0.85; }
+  a.return { display: inline-block; margin-top: 1.5rem; padding: 0.5rem 1.25rem; border-radius: 0.5rem;
+             border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); color: inherit; text-decoration: none; }
 </style>
 </head>
 <body>
 <main>
 <h1>${escapeHtml(title)}</h1>
 <p>${escapeHtml(message)}</p>
+<a class="return" href="vexon://focus/oauth">Return to Vexon</a>
 </main>
 </body>
 </html>`;
@@ -704,7 +707,7 @@ export const registerGuestRoutes = (app: Application, {
         error: queryValue(req, 'error'),
         errorDescription: queryValue(req, 'error_description'),
       });
-      finish(200, 'Connected', 'You can close this tab and return to OpenChamber.');
+      finish(200, 'Connected', 'You can close this tab and return to Vexon.');
     } catch (error) {
       if (error instanceof GuestOAuthError) {
         return finish(400, 'Could not connect', error.message);

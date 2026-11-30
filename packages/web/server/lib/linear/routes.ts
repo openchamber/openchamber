@@ -62,7 +62,7 @@ function renderLinearOAuthCallbackPage({ title, message, desktopReturn }: Callba
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} — OpenChamber</title>
+<title>${escapeHtml(title)} — Vexon</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
@@ -79,8 +79,8 @@ function renderLinearOAuthCallbackPage({ title, message, desktopReturn }: Callba
 <main>
 <h1>${escapeHtml(title)}</h1>
 <p>${escapeHtml(message)}</p>
-${desktopReturn ? `<a class="return" href="openchamber://focus/linear-auth">Return to OpenChamber</a>
-<script>window.location.href = 'openchamber://focus/linear-auth';</script>` : ''}
+${desktopReturn ? `<a class="return" href="vexon://focus/linear-auth">Return to Vexon</a>
+<script>window.location.href = 'vexon://focus/linear-auth';</script>` : ''}
 </main>
 </body>
 </html>`;
