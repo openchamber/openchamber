@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { readOpenCodeInfo } from './compatibility.js';
-import { linuxLaunchFingerprint, readLinuxManagedEnvironment } from './linux-managed-process.js';
-import type { ManagedProcessCandidate, ManagedProcessRegistry } from './managed-process-registry.js';
+import type { ManagedProcessCandidate, ManagedProcessRecovery, ManagedProcessRegistry } from './managed-process-registry.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLifecycleDependencies } from './lifecycle.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
@@ -14,6 +16,17 @@ interface AdoptionTarget {
   previousDirectory: string;
   password: string | null;
 }
+
+export const managedLaunchFingerprint = async (binary: string, args: string[]) => {
+  const { APPDIR, APPIMAGE } = process.env;
+  const mountedPath = (file: string) => APPIMAGE && APPDIR && file.startsWith(`${APPDIR}/`);
+  const normalize = (file: string) => mountedPath(file) ? path.relative(APPDIR ?? '', file) : file;
+  const files = await Promise.all([binary, ...args.filter(arg => arg.startsWith('/'))].map(async file => {
+    const stat = await fs.stat(mountedPath(file) && APPIMAGE ? APPIMAGE : file, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  }));
+  return createHash('sha256').update(JSON.stringify([normalize(binary), args.map(normalize), files])).digest('hex');
+};
 
 export const managedUserEnvironmentKeyList = 'OPENCHAMBER_MANAGED_USER_ENV_KEYS';
 export const managedLaunchEnvironmentKeys = (env: ProcessEnvironment, userEnvironment: ProcessEnvironment) => [...new Set([
@@ -31,10 +44,10 @@ export interface ManagedOpenCodeAdoptionOptions {
   restore: (options: { directory: string; password: string; callbackToken: string | undefined }) => void;
 }
 
-const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target: AdoptionTarget, hostname: string) => {
+const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target: AdoptionTarget, hostname: string, readWorker: ManagedProcessRecovery['readWorker']) => {
   const { pid, port, launchFingerprint } = candidate;
-  if (launchFingerprint !== await linuxLaunchFingerprint(target.launch.binary, target.args)) return null;
-  const worker = await readLinuxManagedEnvironment(pid, port, target.cwd, hostname);
+  if (launchFingerprint !== await managedLaunchFingerprint(target.launch.binary, target.args)) return null;
+  const worker = await readWorker(pid, port, target.cwd, hostname, target.launch.binary);
   if (!worker) return null;
   const { env, origin } = worker;
   const password = env.OPENCODE_PASSWORD;
@@ -77,6 +90,8 @@ export const recoverManagedOpenCode = async ({
   registry, adoption, allowAdoption, env, state, prepareTarget, serveArgs,
   setOpenCodePort, setDetectedOpenCodeApiPrefix, syncToHmrState, diagnosticJournal, publishEnvironment,
 }: RecoveryDependencies) => {
+  if (!registry.recovery) return false;
+  const { readWorker } = registry.recovery;
   const hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME;
   const { adopted, portOwnedByAnotherListener } = await registry.recoverOrphanedProcess(async (candidate) => {
     if (!allowAdoption || !adoption || !candidate.instanceId || candidate.appVersion !== adoption.appVersion) return null;
@@ -94,7 +109,7 @@ export const recoverManagedOpenCode = async ({
       instanceDirectory,
       previousDirectory,
       password: adoption.configuredPassword,
-    }, hostname);
+    }, hostname, readWorker);
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
     return verified ? { ...verified, directory: previousDirectory, port: candidate.port } : null;
   }, { log: console.log, callbackUrl: adoption?.callbackUrl?.(), requestedPort: env.ENV_CONFIGURED_OPENCODE_PORT });
@@ -109,13 +124,22 @@ export const recoverManagedOpenCode = async ({
 
   const { env: childEnv, password, origin, directory, port } = adopted.value;
   let closing: Promise<void> | null = null;
+  let exited = false;
+  const verifyAlive = adopted.verifyAlive;
   state.openCodeProcess = {
     pid: adopted.pid,
     url: origin,
-    get exitCode() { return adopted.isAlive() ? null : 1; },
+    get exitCode() { return !exited && adopted.isAlive() ? null : 1; },
     signalCode: null,
     stderrTail: '',
-    close: () => (closing ??= adopted.close()),
+    ...(verifyAlive && { verifyAlive: async () => {
+      exited = !await verifyAlive();
+      return !exited;
+    } }),
+    close: () => (closing ??= adopted.close().catch(error => {
+      closing = null;
+      throw error;
+    })),
   };
   adoption.restore({ directory, password, callbackToken: childEnv.OPENCHAMBER_AGENT_TOOL_TOKEN });
   publishEnvironment(childEnv);

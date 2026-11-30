@@ -5,8 +5,7 @@ import net from 'node:net';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { assignInjectedEnv } from '../injected-env.js';
 import type { ManagedProcessRegistry } from './managed-process-registry.js';
-import { linuxLaunchFingerprint } from './linux-managed-process.js';
-import { managedLaunchEnvironmentKeys, managedUserEnvironmentKeyList, recoverManagedOpenCode, type ManagedOpenCodeAdoptionOptions } from './managed-process-adoption.js';
+import { managedLaunchFingerprint, managedLaunchEnvironmentKeys, managedUserEnvironmentKeyList, recoverManagedOpenCode, type ManagedOpenCodeAdoptionOptions } from './managed-process-adoption.js';
 import { waitForManagedPortRelease } from './network-runtime.js';
 import { hasChildProcessExited, isManagedOpenCodeProcessAlive, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
 import { prepareManagedOpenCodeEnv } from './managed-opencode-env.js';
@@ -31,6 +30,7 @@ export interface ManagedOpenCodeProcess {
   signalCode: NodeJS.Signals | null;
   stderrTail: string;
   close: () => Promise<void>;
+  verifyAlive?: () => Promise<boolean>;
 }
 
 export interface ManagedOpenCodeProcessSnapshot {
@@ -469,7 +469,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     };
     console.log('[OpenCode] Launching managed server', state.lastOpenCodeLaunchDiagnostics);
 
-    const launchFingerprint = managedProcessRegistry?.supportsRecovery ? await linuxLaunchFingerprint(binary, args).catch(() => null) : null;
+    const launchFingerprint = managedProcessRegistry?.supportsRecovery ? await managedLaunchFingerprint(binary, args).catch(() => null) : null;
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
     const child = spawn(binary, args, {
       cwd,
@@ -644,7 +644,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   };
 
   const probeOpenCodeHealthDetailed = async (): Promise<OpenCodeHealthResult> => {
-    if (hasChildProcessExited(state.openCodeProcess) || !state.openCodePort) {
+    if (hasChildProcessExited(state.openCodeProcess) || !state.openCodePort || await state.openCodeProcess?.verifyAlive?.() === false) {
       return {
         healthy: false,
         failure: {
@@ -972,6 +972,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     if (state.isShuttingDown) return false;
     if (whileStopped && state.isExternalOpenCode) throw new Error('An external OpenCode server cannot be stopped by OpenChamber.');
 
+    const { openCodeProcess: previousProcess, isOpenCodeReady: wasReady, openCodeNotReadySince: previousNotReadySince } = state;
     const whileStoppedError: LifecycleFailure = { cause: null };
     const runWhileStopped = async () => {
       try { await whileStopped?.(); } catch (error) { whileStoppedError.cause = error; }
@@ -1017,7 +1018,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       if (!leavingShared) {
         if (state.openCodeProcess) {
           console.log('Stopping existing OpenCode process...');
-          await state.openCodeProcess.close().catch((error) => console.warn('Error closing OpenCode process:', error));
+          await state.openCodeProcess.close();
           state.openCodeProcess = null; syncToHmrState();
         }
         await killProcessOnPort(portToKill);
@@ -1069,10 +1070,13 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       if (!state.isExternalOpenCode) diagnosticJournal.record('managed restart failed');
       console.error(`Failed to restart OpenCode: ${errorFields(error).message}`);
       state.lastOpenCodeError = errorFields(error).message;
-      if (!env.ENV_EFFECTIVE_PORT) {
+      if (previousProcess && state.openCodeProcess === previousProcess) {
+        state.isOpenCodeReady = wasReady;
+        state.openCodeNotReadySince = previousNotReadySince;
+      } else if (!env.ENV_EFFECTIVE_PORT) {
         state.openCodePort = null;
-        syncToHmrState();
       }
+      syncToHmrState();
       state.openCodeApiPrefixDetected = true;
       state.openCodeApiPrefix = '';
       throw error;
