@@ -406,9 +406,9 @@ export function useSessionRecordRefresh(
 export function usePrefetchSessionMessages() {
   const { messageLoader, runtimeKey } = useSyncRuntime()
 
-  return useCallback(async ({ directory, sessionID }: { directory: string; sessionID: string }) => {
+  return useCallback(async ({ directory, sessionID }: { directory: string; sessionID: string }, options?: { opening?: boolean }) => {
     if (getRuntimeKey() !== runtimeKey) return
-    await messageLoader.prefetch({ directory, sessionID })
+    await messageLoader.prefetch({ directory, sessionID }, options)
   }, [messageLoader, runtimeKey])
 }
 

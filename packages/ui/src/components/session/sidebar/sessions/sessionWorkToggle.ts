@@ -18,9 +18,11 @@ export const toggleSessionWork = async (
       return;
     }
     if (!await settleRunningOperatorChildren(inWork.map((entry) => entry.id))) return;
-    for (const entry of inWork) {
-      await setSessionWorkState(entry.id, normalizePath(entry.directory ?? null) ?? directory, 'done');
-    }
+    const outcomes = await Promise.allSettled(inWork.map((entry) => (
+      setSessionWorkState(entry.id, normalizePath(entry.directory ?? null) ?? directory, 'done')
+    )));
+    const failed = outcomes.find((outcome) => outcome.status === 'rejected');
+    if (failed) throw failed.reason;
     leaveFinishedSessions(inWork.map((entry) => entry.id));
   } catch {
     toast.error(t('sessions.sidebar.session.work.updateFailed'));
