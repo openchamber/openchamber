@@ -359,6 +359,12 @@ export const fetchBypassingRuntimeBridge = (input: RequestInfo | URL, init?: Req
   (fetchBypassingRuntimeBridgeImpl ?? globalThis.fetch.bind(globalThis))(input, init)
 );
 
+export const readBundledTextAsset = async (url: string): Promise<string> => {
+  const response = await fetchBypassingRuntimeBridge(url);
+  if (!response.ok) throw new Error(`bundled asset answered ${response.status}`);
+  return response.text();
+};
+
 export const installRuntimeFetchBridge = (): void => {
   if (runtimeFetchBridgeInstalled || typeof window === 'undefined') return;
   runtimeFetchBridgeInstalled = true;
