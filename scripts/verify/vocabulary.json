@@ -468,5 +468,8 @@
   "chat.noticeEmphasis": {"selector": "[data-message-id] [data-reasoning-block-id] strong", "means": "Bold Markdown in the details of a session notice."},
   "chat.noticeLine": {"selector": "[data-message-id] span[title]", "means": "A plain session notice line in an answer; pair it with its visible text."},
   "chat.noticePullRequest": {"selector": "[data-message-id] a[href=\"{url}\"]", "means": "The pull request link in an answer's session notice."},
-  "chat.renderedPage": {"selector": "iframe[title=\"{title}\"]", "means": "A rendered page card in the transcript, by its accessible title."}
+  "chat.renderedPage": {"selector": "iframe[title=\"{title}\"]", "means": "A rendered page card in the transcript, by its accessible title."},
+  "chat.errorToggle": {"selector": "[data-message-id] button[aria-expanded=\"{expanded}\"]", "means": "A failed reply's disclosure by its expanded state and visible label."},
+  "chat.errorText": {"selector": "[data-message-id] [aria-live=\"off\"]:has(> button[aria-controls]) [data-markdown-content]", "means": "The rendered message of a failed reply with a long error."},
+  "chat.errorResponse": {"selector": "[data-message-id] div:has(> button[aria-expanded]:not([aria-controls])) > div > pre", "means": "The opened provider response in a failed reply."}
 }
