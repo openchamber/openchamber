@@ -148,12 +148,8 @@ Next concrete step:
    auto-follow is off), `confirmEndArrived`, the restore frame loop, the
    animation end correction, the `listen('totalSize')` channel (it offers the
    return pill; moving that to the content observer is its own change).
-   Known bug, not fixed: on touch the engine's `reportAtEnd` reads
-   `scrollTop` without the pending `deferredShift`, so an at-end report
-   during a deferred correction can be off by the correction; a fix must use
-   one visual end distance in `reportAtEnd` and the hook's
-   `confirmEndArrived`, and account for a downward transform extending
-   `scrollHeight`.
+   The touch at-end bug is fixed on perf/engine-polish (one visual end
+   distance in `reportAtEnd` and `getState()`, engine DOCUMENTATION).
 6. Phase 4: scroll hook cleanup,
    parity oracle units P1-P4 below (VM workers), dead code (list below), rebase
    onto bohdan/dev, final review, land. On Windows,
