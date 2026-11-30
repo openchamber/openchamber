@@ -125,7 +125,7 @@ export const useSkillsCatalogStore = create<SkillsCatalogState>()(
           try {
             const refresh = options?.refresh ? '?refresh=true' : '';
             const controller = new AbortController();
-            const timeoutId = window.setTimeout(() => controller.abort(), 3000);
+            const timeoutId = window.setTimeout(() => controller.abort(), 5000);
 
             try {
               const response = await runtimeFetch(`/api/config/skills/catalog${refresh}`, {

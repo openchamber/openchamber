@@ -6,7 +6,7 @@ This module provides skill discovery, scanning, and installation capabilities fo
 ## Entrypoints and structure
 - `packages/web/server/lib/skills-catalog/`: Skills catalog module directory containing all skill-related functionality.
   - `cache.ts`: In-memory cache for scan results with TTL support.
-  - `curated-sources.ts`: Predefined skill sources (Anthropic, OpenAI, Cursor, Matt Pocock).
+  - `curated-sources.ts`: Predefined curated GitHub skill repositories (Anthropic, OpenAI, Cursor, Matt Pocock, Superpowers, UI/UX Pro Max, Vercel, Google, Microsoft, Cloudflare, Supabase, Expo, Hugging Face, Trail of Bits, Remotion, Stripe, Agent Toolkit, Marketing Skills).
   - `disk-cache.ts`: Shared disk persistence and cache-entry validation.
   - `github-meta.ts`: Best-effort GitHub repository metadata (stars, last push) with in-memory TTL cache.
   - `git.ts`: Git operations helpers for cloning and auth error detection.

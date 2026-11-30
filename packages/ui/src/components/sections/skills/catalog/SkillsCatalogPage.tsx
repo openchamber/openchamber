@@ -30,7 +30,7 @@ import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { AddCatalogDialog } from './AddCatalogDialog';
 import { InstallSkillDialog } from './InstallSkillDialog';
 import { SkillsCatalogRows } from './SkillsCatalogRows';
-import { skillCatalogUrl } from './skillCatalogUrl';
+import { skillCatalogRepoUrl, skillCatalogUrl } from './skillCatalogUrl';
 
 type SkillsMode = 'manual' | 'external';
 
@@ -96,54 +96,76 @@ const SourceCard: React.FC<{
 }> = ({ source, isActive, isLoading, skillsCount, onSelect, t }) => {
   const stars = source.stars ?? null;
   const updated = source.repoUpdatedAt ? formatRelativeShort(source.repoUpdatedAt) : null;
+  const repoUrl = skillCatalogRepoUrl(source.source, source.defaultSubpath);
+  const showDescription = Boolean(source.description && source.description.trim() && source.description.trim() !== source.source.trim());
 
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={isActive}
-      className={cn(
-        'oc-tile w-full min-h-24 text-start rounded-lg p-3.5 flex gap-3 items-start',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        isActive
-          ? 'bg-interactive-selection text-interactive-selection-foreground'
-          : 'oc-tile-hover'
-      )}
-    >
-      <span className="min-w-0 flex-1 block">
-        <span className="flex items-center gap-2">
-          <span className="typography-ui-label font-medium text-foreground truncate">{source.label}</span>
-          {isLoading ? (
-            <Icon name="refresh" className="h-3 w-3 animate-spin text-muted-foreground shrink-0" />
-          ) : (
-            skillsCount !== null && (
-              <span className="typography-micro text-muted-foreground shrink-0">
-                {t('settings.skills.catalog.page.source.skillsCount', { count: skillsCount })}
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={isActive}
+        className={cn(
+          'oc-tile w-full min-h-24 text-start rounded-lg p-3.5 flex gap-3 items-start',
+          repoUrl && 'pe-9',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          isActive
+            ? 'bg-interactive-selection text-interactive-selection-foreground'
+            : 'oc-tile-hover'
+        )}
+      >
+        <span className="min-w-0 flex-1 block">
+          <span className="flex items-center gap-2">
+            <span className="typography-ui-label font-medium text-foreground truncate">{source.label}</span>
+            {isLoading ? (
+              <Icon name="refresh" className="h-3 w-3 animate-spin text-muted-foreground shrink-0" />
+            ) : (
+              skillsCount !== null && (
+                <span className="typography-micro text-muted-foreground shrink-0">
+                  {t('settings.skills.catalog.page.source.skillsCount', { count: skillsCount })}
+                </span>
+              )
+            )}
+          </span>
+          <span className="typography-micro font-mono text-muted-foreground block mt-0.5 truncate">{source.source}</span>
+          {showDescription && (
+            <span className="typography-micro text-muted-foreground block mt-0.5 truncate">
+              {source.description}
+            </span>
+          )}
+          <span className="flex items-center gap-3 mt-1">
+            {stars !== null && (
+              <span
+                className="typography-micro text-muted-foreground flex items-center gap-1"
+                title={t('settings.skills.catalog.page.source.stars', { count: stars })}
+              >
+                <Icon name="star" className="h-3 w-3" />
+                {formatStars(stars)}
               </span>
-            )
-          )}
+            )}
+            {updated && (
+              <span className="typography-micro text-muted-foreground">
+                {updated.key === 'common.relative.justNow'
+                  ? t(updated.key)
+                  : t('settings.skills.catalog.page.source.updated', { time: t(updated.key, { count: updated.count }) })}
+              </span>
+            )}
+          </span>
         </span>
-        <span className="typography-micro font-mono text-muted-foreground block mt-0.5 truncate">{source.source}</span>
-        <span className="flex items-center gap-3 mt-1">
-          {stars !== null && (
-            <span
-              className="typography-micro text-muted-foreground flex items-center gap-1"
-              title={t('settings.skills.catalog.page.source.stars', { count: stars })}
-            >
-              <Icon name="star" className="h-3 w-3" />
-              {formatStars(stars)}
-            </span>
-          )}
-          {updated && (
-            <span className="typography-micro text-muted-foreground">
-              {updated.key === 'common.relative.justNow'
-                ? t(updated.key)
-                : t('settings.skills.catalog.page.source.updated', { time: t(updated.key, { count: updated.count }) })}
-            </span>
-          )}
-        </span>
-      </span>
-    </button>
+      </button>
+      {repoUrl && (
+        <a
+          href={repoUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={t('settings.skills.catalog.page.source.viewRepo')}
+          title={t('settings.skills.catalog.page.source.viewRepo')}
+          className="absolute top-2.5 inset-e-2.5 flex items-center justify-center h-6 w-6 rounded text-muted-foreground hover:text-foreground hover:bg-interactive-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Icon name="external-link" className="h-3.5 w-3.5" />
+        </a>
+      )}
+    </div>
   );
 };
 

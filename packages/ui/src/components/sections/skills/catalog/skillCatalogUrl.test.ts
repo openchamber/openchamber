@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { SkillsCatalogItem } from '@/lib/api/types';
 
-import { skillCatalogUrl } from './skillCatalogUrl';
+import { skillCatalogRepoUrl, skillCatalogUrl } from './skillCatalogUrl';
 
 const item = (overrides: Partial<SkillsCatalogItem>): SkillsCatalogItem => ({
   sourceId: 'openai',
@@ -41,5 +41,24 @@ describe('skillCatalogUrl', () => {
     // to open, and a guessed URL would 404.
     expect(skillCatalogUrl(item({ repoSource: 'git@github.com:openai/skills.git' }))).toBeNull();
     expect(skillCatalogUrl(item({ repoSource: '/home/me/skills' }))).toBeNull();
+  });
+});
+
+describe('skillCatalogRepoUrl', () => {
+  test('links a GitHub shorthand source and optional subpath', () => {
+    expect(skillCatalogRepoUrl('obra/superpowers', 'skills'))
+      .toBe('https://github.com/obra/superpowers/tree/HEAD/skills');
+    expect(skillCatalogRepoUrl('mattpocock/skills'))
+      .toBe('https://github.com/mattpocock/skills');
+  });
+
+  test('links an HTTPS GitHub repository URL', () => {
+    expect(skillCatalogRepoUrl('https://github.com/vercel-labs/agent-skills.git', 'skills'))
+      .toBe('https://github.com/vercel-labs/agent-skills/tree/HEAD/skills');
+  });
+
+  test('returns null for non-GitHub or SSH sources', () => {
+    expect(skillCatalogRepoUrl('git@github.com:openai/skills.git')).toBeNull();
+    expect(skillCatalogRepoUrl('/local/skills')).toBeNull();
   });
 });
