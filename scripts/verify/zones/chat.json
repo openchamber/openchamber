@@ -2680,6 +2680,66 @@
           ]
         }
       ]
+    },
+    {
+      "id": "tooltips",
+      "name": "Reading chat tooltips",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantActions.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantFooter.tsx", "packages/ui/src/components/chat/engine/native/tools/expandableToolRow.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolExpandedContent.tsx", "packages/ui/src/components/chat/FileAttachment.tsx", "packages/ui/src/components/ui/row-tooltip.tsx", "packages/ui/src/hooks/useRowTooltip.ts"],
+      "what": "Hovering over an answer action, a file tool action, the changed-files overflow or a tool attachment shows its label.",
+      "reach": "Open a turn that changed several files or expand a tool result that has an attachment.",
+      "proof": "The Copy answer, Other changed files, Open file and attachment name tooltips appear over their respective controls.",
+      "scenarios": [
+        {
+          "id": "native-controls",
+          "kind": "path",
+          "title": "Hovering the answer Copy button, changed-files +1 and Write File arrow shows their labels",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "summary", "showTurnChangedFiles": true}},
+            {"do": "session.create", "as": "s", "title": "Chat control tooltips"},
+            {"do": "session.send", "session": "s", "prompt": "Add a locale file for each language we ship."},
+            {"do": "open", "session": "s"},
+            {"do": "toast.dismiss"},
+            {"do": "hover", "on": "chat.answer", "text": "Added 5 locale files"},
+            {"do": "hover", "on": "chat.copy"},
+            {"do": "see", "on": "tooltip", "text": "Copy answer", "exact": true, "inView": true},
+            {"do": "hover", "on": "chat.changedFilesToggle", "expanded": "false", "text": "+1", "exact": true},
+            {"do": "see", "on": "tooltip", "text": "Other changed files (1)", "exact": true, "inView": true},
+            {"do": "hover", "on": "chat.fileToolQuickOpen", "name": "de.json"},
+            {"do": "see", "on": "tooltip", "text": "Open file", "exact": true, "inView": true}
+          ]
+        },
+        {
+          "id": "tool-attachment",
+          "kind": "path",
+          "title": "Hovering a file tile in an expanded tool result shows its name",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "summary"}},
+            {"do": "file.write", "path": ".opencode/plugins/verify-tooltip-attachment/index.js", "content": [
+              "export default { id: 'verify-tooltip-attachment', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', (event) => {",
+              "    if (event.tool !== 'write' || event.status !== 'completed' || event.input?.path !== 'notes/verify-notes.md') return;",
+              "    const note = Buffer.from('A note attached to the write result.').toString('base64');",
+              "    event.result.content.push({ type: 'file', name: 'tooltip-note.txt', mime: 'text/plain', uri: `data:text/plain;base64,${note}` });",
+              "  });",
+              "  await ctx.session.hook('context', (event) => {",
+              "    for (const message of event.messages) {",
+              "      if (message.role !== 'tool') continue;",
+              "      message.content = message.content.map((part) => part.type === 'tool-result' && part.name === 'write'",
+              "        && part.result.type === 'content' && part.result.value.some((item) => item.type === 'file' && item.name === 'tooltip-note.txt')",
+              "        ? { ...part, result: { type: 'text', value: 'The file was written and a note was attached.' } } : part);",
+              "    }",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.create", "as": "s", "title": "Tool attachment tooltip"},
+            {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fileToolRow", "name": "verify-notes.md", "dismissToasts": true},
+            {"do": "hover", "on": "chat.toolAttachmentTile", "name": "tooltip-note.txt"},
+            {"do": "see", "on": "tooltip", "text": "tooltip-note.txt", "exact": true, "inView": true}
+          ]
+        }
+      ]
     }
   ]
 }
