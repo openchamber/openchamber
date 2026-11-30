@@ -86,19 +86,20 @@ Branch head on origin: `85414184be` (U12) plus the docs commits after it.
   nativeMarkdown.build). Raw traces: `tmp/engine-paired/` in the
   `perf-long-session-cpu` worktree (`profile-{scroll,stream}-{1,4}/`,
   `mapped-stream/`, `mapped-dist/`, script `map-stream.mjs`).
-- **Fix in progress (uncommitted in this worktree when written):** the
-  windows no longer use IntersectionObserver. `transcriptWindow.ts`
-  (`RowWindow`) and `TranscriptList.updateWindow` binary-search row positions
-  for the four window edges once per frame after a scroll, a resize or a
-  change of rows (after a change of rows they wait one frame, so the resize
-  observer has kept the reader in place), toggle `data-row-far` only where
-  the edges moved, and check only built rows for release. A turn's sticky
-  head counts as inside a window while any row of its turn is. The keep
-  window went from 10 to 6 viewports (footprint). `buildBesideBuilt` walks
-  only fresh rows; `rows` is cached. State when written: gate green, 382
-  test files green, `chat-history-scroll.browser.mjs` green,
-  `chat.scroll.older` and `chat.sticky.prompt` green after the sticky-head
-  fix, a full verify chat + ui-blocks running.
+- **Fixes pushed:** `f76054c44d` replaced the list's two IntersectionObservers
+  with `RowWindow` (`transcriptWindow.ts`; binary search over row positions
+  once per frame, keep window 10 -> 6 viewports, sticky heads kept, one frame
+  of wait after a change of rows). The CPU session's rerun of it: M5 stream
+  CPU 15.31 -> 13.50% (-7.1%, not significant), 4x stream long tasks -59.6%;
+  M5 scroll still +39.5% [28.5, 68.3] (main 173 -> 280 ms/s), footprint
+  +19.8%, and `computeIntersections` still 103 ms/s at 1x, 203 ms/s at 4x.
+  Cause: Chromium watches every `content-visibility: auto` element with an
+  internal intersection observer, and every shell carried `data-row-far`.
+  `dcc9b8539c` limits the skip to built rows (`[data-row-far][data-row-built]`
+  in `index.css`). Its paired rerun was requested; the next costs in the
+  f76054c44d traces are Layerize (23 ms/s at 1x, 89 at 4x), style (24 / 63)
+  and `updateWindow` (10 ms/s inclusive, likely forced layout in its geometry
+  reads).
 - **How to ask for a rerun:** after pushing, send to the CPU session with
   the openchamber tool (`session.send`, session
   `ses_ddb01a4c4ffe8WJihibYi49zbP`): the pushed head, "rerun the paired
@@ -108,18 +109,27 @@ Branch head on origin: `85414184be` (U12) plus the docs commits after it.
 
 Next concrete step:
 
-1. Finish the scroll fix: full verify green, commit, push, ask the CPU
-   session for the paired rerun; iterate until scroll and streaming are
-   clearly below bohdan/dev on M5 and at 4x (renderer CPU, main thread,
-   frames over 20 ms, footprint). Next candidates after IntersectionObserver:
-   ResizeObserver on every carrier (unbuilt shells have a known style
-   height), layerization, GC from per-update allocations in assistant
-   parts and Markdown.
-2. The five scroll-contract scenarios kept by the coordinator (end of
-   *Verify scenario units*), then pick the V1-V13 branches as they arrive.
-3. Phase 4: runtimes (VS Code, iOS simulator, Android), scroll hook cleanup,
+1. Read the CPU session's numbers for `dcc9b8539c`; iterate until scroll and
+   streaming are clearly below bohdan/dev on M5 and at 4x (renderer CPU,
+   main thread, frames over 20 ms, footprint). Candidates: Layerize, style,
+   `updateWindow` geometry reads, ResizeObserver on every carrier (unbuilt
+   shells have a known style height), GC from per-update allocations in
+   assistant parts and Markdown.
+2. Scroll-contract scenarios: `chat.window.keeps-opened` (released rows keep
+   store state), `chat.window.keeps-selection` (selection across released
+   rows) and `chat.window.keeps-focus` (focus in a sticky prompt while its
+   answer streams) are on the branch; the waiting notice in a turn head and
+   the selection menu across two slices of one answer remain.
+3. Verify units picked: V1, V2 (rewritten: a tool's attachments show as
+   compact tiles in its opened row, as on bohdan/dev; read never opens),
+   V8, V9. On macOS the verify browser now sends Cmd+V with the paste
+   command, or nothing pastes.
+4. Phase 4: runtimes (VS Code, iOS simulator, Android), scroll hook cleanup,
    parity oracles into fixtures (VM workers), dead code (list below), rebase
-   onto bohdan/dev, final review, land.
+   onto bohdan/dev, final review, land. On Windows,
+   `scripts/verify/browser.test.mjs:74` sees the temporary Chrome profile
+   right after shutdown with no process left (a teardown race in the verify
+   harness, Windows only); look at it when the net runs there.
 
 ## Porting units
 
