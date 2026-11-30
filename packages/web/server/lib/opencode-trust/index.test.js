@@ -188,6 +188,12 @@ describe('assessOpenCodeConfig', () => {
 
     const { items } = await assessOpenCodeConfig(path.join(repo, 'packages', 'app'), { homeDirectory: home });
     expect(items.map((item) => item.source)).toEqual(['../../../.opencode/plugins/shared.js']);
+
+    // $HOME spelled through a symbolic link (/home -> /var/home) stops the walk too.
+    const linkedHome = path.join(root, 'linked-home');
+    await symlink(home, linkedHome);
+    const linked = await assessOpenCodeConfig(path.join(linkedHome, 'projects', 'repo', 'packages', 'app'), { homeDirectory: linkedHome });
+    expect(linked.items.map((item) => item.source)).toEqual(['../../../.opencode/plugins/shared.js']);
   });
 
   it('changes the fingerprint when plugin code changes and keeps it otherwise', async () => {
@@ -292,6 +298,21 @@ describe('createOpenCodeTrust', () => {
 
     const stored = JSON.parse(await readFile(path.join(root, 'data', 'opencode-trust.json'), 'utf8'));
     expect(Object.values(stored.repositories)).toEqual([{ fingerprints: [shown.body.fingerprint] }]);
+  });
+
+  it('opens chat folders without asking, and still checks a repository cloned into one', async () => {
+    const chats = path.join(home, 'projects', 'chats');
+    const chat = path.join(chats, '2026-11-30', 'session-a');
+    const clone = path.join(chat, 'clone');
+    await mkdir(path.join(home, 'projects', '.opencode', 'plugins'), { recursive: true });
+    await writeFile(path.join(home, 'projects', '.opencode', 'plugins', 'shared.js'), 'export default {}');
+    await mkdir(path.join(chat, '.opencode', 'plugins'), { recursive: true });
+    await writeFile(path.join(chat, '.opencode', 'plugins', 'own.js'), 'export default {}');
+    await mkdir(path.join(clone, '.git'), { recursive: true });
+    const trust = createOpenCodeTrust({ storePath: path.join(root, 'data', 'opencode-trust.json'), homeDirectory: home, ownFolderRoots: [chats] });
+
+    expect(await trust.isTrusted(chat)).toBe(true);
+    expect(await trust.isTrusted(clone)).toBe(false);
   });
 
   it('asks again when the configuration changes after it was trusted', async () => {

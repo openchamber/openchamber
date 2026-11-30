@@ -96,6 +96,10 @@ Where the check runs:
   answers, and a worktree whose configuration differs from every trusted one
   asks. The latest 20 fingerprints per repository are kept, so switching
   between branches that each carry trusted plugins does not ask again.
+- A folder under a Chats root (`ownFolderRoots`, on the server and in VS
+  Code) that is not inside a repository opens without asking. A repository
+  cloned into a chat folder, or a Chats root placed inside a repository, is
+  checked as usual.
 - The projects already in the user's list when the check first runs are
   trusted as they are, once (`seeded` in the answers file). OpenCode ran
   their configuration before the check existed, so a prompt for each would
@@ -106,7 +110,8 @@ Where the check runs:
   and one that takes over 2 seconds (a network share that stopped answering)
   is left out and asks when opened.
 - The walk reads `opencode.json(c)` at every level from the folder up to the
-  filesystem root and stops below the user's home. A level that is one of
+  filesystem root and stops below the user's home, compared by real path so a
+  home reached through a symbolic link (`/home` -> `/var/home`) stops it. A level that is one of
   OpenCode's global configuration directories is skipped, because OpenCode
   reads no project configuration there; those directories, `~/.opencode`,
   `OPENCODE_CONFIG` and `OPENCODE_CONFIG_CONTENT` supply only the user's own
@@ -268,6 +273,16 @@ because OpenCode may still read it.
 Levels from the user's home up hold the user's own setup and OpenCode's global
 configuration, which no repository writes. Counting them would ask about the
 user's own plugins in every project.
+
+### Why chat folders open without a prompt
+
+The prompt guards against code a cloned repository or a pull request brings
+along. OpenChamber creates every chat folder itself, empty, under the user's
+own data folder, so nothing in it or above it came from someone else, and
+anything written into it later came from an agent in the user's own session,
+which can run commands anyway. Asking there protected nothing and broke
+scheduled runs in Chats: each run gets a new folder, nobody is there to
+answer, and an answer keyed by folder never carried to the next run.
 
 ### Why the server guards `fetch` globally
 

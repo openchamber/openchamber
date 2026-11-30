@@ -539,10 +539,10 @@ export const assessOpenCodeConfig = async (directory: string, {
   if (!resolved) {
     return { directory, repositoryKey: path.resolve(directory), fingerprint: null, items: [] };
   }
-  const globalDirectories = new Set(await Promise.all(globalConfigDirectories.map((candidate) => (
-    fsPromises.realpath(path.resolve(candidate)).catch(() => path.resolve(candidate))
-  ))));
-  const items = await configItems(fsPromises, resolved, homeDirectory, globalDirectories);
+  const realPathOf = (candidate: string) => fsPromises.realpath(path.resolve(candidate)).catch(() => path.resolve(candidate));
+  const globalDirectories = new Set(await Promise.all(globalConfigDirectories.map(realPathOf)));
+  const home = homeDirectory ? await realPathOf(homeDirectory) : homeDirectory;
+  const items = await configItems(fsPromises, resolved, home, globalDirectories);
   return {
     directory: resolved,
     repositoryKey: await repositoryKey(fsPromises, resolved),
