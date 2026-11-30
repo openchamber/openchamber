@@ -1,6 +1,36 @@
 import { readOpenCodeInfo, isSupportedOpenCodeVersion } from './compatibility.js';
 import net from 'node:net';
 import type { OpenCodeLifecycleState } from './lifecycle.js';
+import { isString } from '../shared/object-guards.js';
+
+export const resolveManagedOpenCodePort = async (requestedPort: number, hostname = '127.0.0.1') => {
+  if (Number.isFinite(requestedPort) && requestedPort > 0) return requestedPort;
+
+  return new Promise<number>((resolve, reject) => {
+    const server = net.createServer();
+    const cleanup = () => {
+      server.removeAllListeners('error');
+      server.removeAllListeners('listening');
+    };
+    server.once('error', (error) => {
+      cleanup();
+      reject(error);
+    });
+    server.once('listening', () => {
+      const address = server.address();
+      const port = address && !isString(address) ? address.port : 0;
+      server.close(() => {
+        cleanup();
+        if (port > 0) {
+          resolve(port);
+          return;
+        }
+        reject(new Error('Failed to allocate OpenCode port'));
+      });
+    });
+    server.listen(0, hostname);
+  });
+};
 
 export const waitForManagedPortRelease = (port: number | null, timeoutMs: number, hostname: string) => {
   if (!port) return Promise.resolve(true);

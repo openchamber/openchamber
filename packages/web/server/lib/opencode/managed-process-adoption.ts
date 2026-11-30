@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readOpenCodeInfo } from './compatibility.js';
+import { waitForManagedPortRelease } from './network-runtime.js';
 import type { ManagedProcessCandidate, ManagedProcessRecovery, ManagedProcessRegistry } from './managed-process-registry.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLifecycleDependencies } from './lifecycle.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
@@ -93,7 +94,7 @@ export const recoverManagedOpenCode = async ({
   if (!registry.recovery) return false;
   const { readWorker } = registry.recovery;
   const hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME;
-  const { adopted, portOwnedByAnotherListener } = await registry.recoverOrphanedProcess(async (candidate) => {
+  const { adopted, portOwnedByAnotherListener, legacyPortPid } = await registry.recoverOrphanedProcess(async (candidate) => {
     if (!allowAdoption || !adoption || !candidate.instanceId || candidate.appVersion !== adoption.appVersion) return null;
     if (!['127.0.0.1', 'localhost', '0.0.0.0', '::', '[::]', '::1', '[::1]'].includes(hostname)) return null;
     if (env.ENV_CONFIGURED_OPENCODE_PORT && candidate.port !== env.ENV_CONFIGURED_OPENCODE_PORT) return null;
@@ -113,8 +114,13 @@ export const recoverManagedOpenCode = async ({
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
     return verified ? { ...verified, directory: previousDirectory, port: candidate.port } : null;
   }, { log: console.log, callbackUrl: adoption?.callbackUrl?.(), requestedPort: env.ENV_CONFIGURED_OPENCODE_PORT });
-  if (!adopted && allowAdoption && portOwnedByAnotherListener) {
-    throw new Error(`OpenCode port ${env.ENV_CONFIGURED_OPENCODE_PORT} is reserved by a different OpenChamber listener`);
+  if (!adopted && !env.ENV_CONFIGURED_OPENCODE_HOST && !env.ENV_SKIP_OPENCODE_START) {
+    if (portOwnedByAnotherListener) {
+      throw new Error(`OpenCode port ${env.ENV_CONFIGURED_OPENCODE_PORT} is reserved by a different OpenChamber listener`);
+    }
+    if (legacyPortPid && !await waitForManagedPortRelease(env.ENV_CONFIGURED_OPENCODE_PORT, 0, hostname)) {
+      throw new Error(`OpenCode port ${env.ENV_CONFIGURED_OPENCODE_PORT} is in use and has an unverified legacy registry entry. Free the port or choose a different port.`);
+    }
   }
   if (!adopted || !adoption) return false;
   if (!adopted.isAlive() || state.isShuttingDown) {
