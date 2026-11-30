@@ -10,8 +10,7 @@ const takenByNested = (scroller: HTMLElement, event: WheelEvent): boolean => {
     for (let node = event.target instanceof Element ? event.target : null; node && node !== scroller; node = node.parentElement) {
         if (node.scrollHeight <= node.clientHeight) continue;
         const { overflowY } = getComputedStyle(node);
-        if (overflowY !== 'auto' && overflowY !== 'scroll') continue;
-        if (event.deltaY > 0 ? node.scrollTop + node.clientHeight < node.scrollHeight - 1 : node.scrollTop > 0) return true;
+        if (overflowY === 'auto' || overflowY === 'scroll') return true;
     }
     return false;
 };
