@@ -1,10 +1,12 @@
-export type ChildLink = { parentID: string; archived: boolean; linked: boolean }
+export type ChildLink = { parentID: string; directory?: string; archived: boolean; linked: boolean }
 
 export type ChildLinkChange =
   | { kind: "set"; childId: string; link: ChildLink }
+  | { kind: "link"; childId: string; parentID: string; directory?: string; archived: boolean }
   | { kind: "remove"; childId: string }
   | { kind: "unlink"; childId: string }
   | { kind: "archive"; childId: string; archived: boolean }
+  | { kind: "move"; childId: string; directory: string }
 
 export class ChildLinkMap {
   private links = new Map<string, ChildLink>()
@@ -56,8 +58,15 @@ export class ChildLinkMap {
   private change(change: ChildLinkChange): void {
     const current = this.links.get(change.childId)
     if (change.kind === "set") this.put(change.childId, change.link)
+    else if (change.kind === "link" && (!current || current.linked)) this.put(change.childId, {
+      parentID: change.parentID,
+      directory: current?.directory ?? change.directory,
+      archived: current?.archived ?? change.archived,
+      linked: true,
+    })
     else if (change.kind === "remove" || (change.kind === "unlink" && current?.linked)) this.drop(change.childId)
     else if (change.kind === "archive" && current) this.links.set(change.childId, { ...current, archived: change.archived })
+    else if (change.kind === "move" && current) this.links.set(change.childId, { ...current, directory: change.directory })
   }
 
   private put(childId: string, link: ChildLink): void {

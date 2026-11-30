@@ -3,6 +3,7 @@ import type { SessionIndex } from './index.js';
 
 interface ChildLink {
   parentID: string;
+  directory: string;
   kind: string | null;
   archived: boolean;
 }
@@ -11,7 +12,7 @@ export const childLinksOf = (index: Pick<SessionIndex, 'entries'>, isHidden: (se
   const links = new Map<string, ChildLink>();
   for (const entry of index.entries()) {
     if (!entry.parentID || entry.hidden || isHidden(entry.id)) continue;
-    links.set(entry.id, { parentID: entry.parentID, kind: entry.kind, archived: entry.archived !== null });
+    links.set(entry.id, { parentID: entry.parentID, directory: entry.directory, kind: entry.kind, archived: entry.archived !== null });
   }
   return links;
 };

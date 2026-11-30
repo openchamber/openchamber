@@ -9,6 +9,7 @@ import { sessionParentID } from "@/lib/opencode/projection"
 import { runSessionListNetworkTask } from "@/lib/background-network"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
+import { isSpaceDirectory } from "@/lib/spaces/space-route"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { listGlobalSessionPages } from "@/stores/globalSessions"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -25,7 +26,7 @@ import { ChildLinkMap, type ChildLink } from "./session-child-links"
 const LINKED_KINDS = new Set(["workflow-agent", "operator-child"])
 
 const linksSchema = z.object({
-  children: z.record(z.string(), z.object({ parentID: z.string().min(1), kind: z.string().nullish(), archived: z.boolean() })),
+  children: z.record(z.string(), z.object({ parentID: z.string().min(1), directory: z.string().optional(), kind: z.string().nullish(), archived: z.boolean() })),
 })
 
 const LINK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
@@ -43,6 +44,7 @@ type WindowState = {
   retryAttempt: number
   cancelRetry: (() => void) | null
   loading: Map<string, Promise<boolean>>
+  recordsLoading: Map<string, Promise<Session | null>>
   probing: Set<string>
   probeRejected: Set<string>
   probeFilter: string | null
@@ -63,6 +65,7 @@ const createState = (runtimeKey: string): WindowState => ({
   retryAttempt: 0,
   cancelRetry: null,
   loading: new Map(),
+  recordsLoading: new Map(),
   probing: new Set(),
   probeRejected: new Set(),
   probeFilter: null,
@@ -121,6 +124,7 @@ const readLinks = async (): Promise<Map<string, ChildLink> | null> => {
   if (!parsed.success) return null
   return new Map(Object.entries(parsed.data.children).map(([childId, entry]) => [childId, {
     parentID: entry.parentID,
+    directory: entry.directory,
     archived: entry.archived,
     linked: LINKED_KINDS.has(entry.kind ?? ""),
   }]))
@@ -187,7 +191,7 @@ export function noteSessionChildEvent(event: SyncEvent): void {
   if (event.type === "session.created") {
     const { info } = event.properties
     touch(target, info.id)
-    if (info.parentID) target.links.apply({ kind: "set", childId: info.id, link: { parentID: info.parentID, archived: Boolean(info.time?.archived), linked: metadataParent(info) === info.parentID } })
+    if (info.parentID) target.links.apply({ kind: "set", childId: info.id, link: { parentID: info.parentID, directory: info.directory, archived: Boolean(info.time?.archived), linked: metadataParent(info) === info.parentID } })
     return
   }
   if (event.type === "session.deleted") {
@@ -202,12 +206,14 @@ export function noteSessionChildEvent(event: SyncEvent): void {
     const linkedParent = metadataParent({ metadata: patch.metadata })
     const link = target.links.get(sessionID)
     if (linkedParent && (!link || link.linked)) {
-      target.links.apply({ kind: "set", childId: sessionID, link: { parentID: linkedParent, archived: link?.archived ?? Boolean(heldSession(sessionID)?.time?.archived), linked: true } })
+      const held = heldSession(sessionID)
+      target.links.apply({ kind: "link", childId: sessionID, parentID: linkedParent, directory: held?.directory, archived: Boolean(held?.time?.archived) })
     } else if (!linkedParent) {
       target.links.apply({ kind: "unlink", childId: sessionID })
       if (link?.linked) target.windowLoaded.delete(sessionID)
     }
   }
+  if (patch.directory !== undefined) target.links.apply({ kind: "move", childId: sessionID, directory: patch.directory })
   if (patch.time && "archived" in patch.time) target.links.apply({ kind: "archive", childId: sessionID, archived: Boolean(patch.time.archived) })
 }
 
@@ -215,6 +221,17 @@ const listChildPages = (options: { parentID?: string; pageSize: number }) => lis
   (page) => opencodeClient.listSessionsPage(page),
   options,
 )
+
+const readWindowChildRecord = (target: WindowState, id: string, isCurrent: () => boolean): Promise<Session | null> => {
+  const key = `${target.gap}:${id}`
+  const pending = target.recordsLoading.get(key)
+  if (pending) return pending
+  const read = runSessionListNetworkTask(() => isCurrent() ? opencodeClient.getSessionUnscoped(id) : Promise.resolve(null))
+    .then((record) => record ?? null, () => null)
+    .finally(() => target.recordsLoading.delete(key))
+  target.recordsLoading.set(key, read)
+  return read
+}
 
 const readRecords = async (ids: readonly string[], isCurrent: () => boolean): Promise<Session[] | null> => {
   const records: Session[] = []
@@ -278,7 +295,7 @@ const publishOnce = (reader: Reader, records: readonly Session[]): string[] => {
     if (!isWindowedChildSession(session) || !session.parentID) continue
     const link = target.links.get(session.id)
     const archived = Boolean(session.time?.archived)
-    if (!link || link.parentID !== session.parentID) target.links.apply({ kind: "set", childId: session.id, link: { parentID: session.parentID, archived, linked: metadataParent(session) === session.parentID } })
+    if (!link || link.parentID !== session.parentID || link.directory !== session.directory) target.links.apply({ kind: "set", childId: session.id, link: { parentID: session.parentID, directory: session.directory, archived, linked: metadataParent(session) === session.parentID } })
     else if (link.archived !== archived) target.links.apply({ kind: "archive", childId: session.id, archived })
   }
   if (!reader.keep) for (const session of fresh) target.windowLoaded.add(session.id)
@@ -595,18 +612,82 @@ export function useHeldChildren(scope: string | null | false): HeldChildrenState
 }
 
 const holdWithAncestors = async (ids: Iterable<string>) => {
-  if (!areChildSessionsWindowed()) return
+  if (!areChildSessionsWindowed()) return true
   const target = current()
-  if (!target.links.ready) return
+  if (!target.links.ready) return false
   const wanted = new Set<string>()
   for (const id of ids) {
     if (!getIndexedParentId(id)) continue
-    for (const candidate of [id, ...ancestorsOf(id)]) if (!heldSession(candidate)) wanted.add(candidate)
+    for (const candidate of [id, ...ancestorsOf(id)]) {
+      const held = heldSession(candidate)
+      const link = target.links.get(candidate)
+      if (link && (!held || Boolean(held.time?.archived) !== link.archived
+        || (link.directory && normalizePath(held.directory) !== normalizePath(link.directory)))) wanted.add(candidate)
+    }
   }
-  if (wanted.size === 0) return
-  const reader = startReading(target, false)
-  const records = await readRecords([...wanted], reader.isCurrent)
-  if (records) await publish(reader, records)
+  if (wanted.size === 0) return true
+  const reader = { ...startReading(target, false), refresh: true }
+  const records: Session[] = []
+  for (const id of wanted) {
+    const record = await readWindowChildRecord(target, id, reader.isCurrent)
+    if (!reader.isCurrent() || !record) return false
+    records.push(record)
+  }
+  return publish(reader, records)
+}
+
+async function readDirectoryWindowChildren(
+  directory: string,
+  activeIds: readonly string[],
+): Promise<Session[] | null> {
+  if (!areChildSessionsWindowed() || isSpaceDirectory(directory)) return []
+  const isCurrent = captureRuntimeInstance()
+  const scope = normalizePath(directory)
+  const selected = useSessionUIStore.getState()
+  const openId = normalizePath(selected.currentSessionDirectory) === scope
+    ? selected.currentSessionId
+    : null
+  if (!openId && activeIds.length === 0) return []
+  const target = current()
+  if ((!target.links.ready || target.linksStale) && !(await loadSessionChildLinks())) {
+    if (!openId) return null
+    throw new Error("Session child index unavailable (503)")
+  }
+  if (!isCurrent() || state !== target) throw new Error("Session child window changed")
+  const gap = target.gap
+  const activeChildren = activeIds.filter((id) => {
+    const link = target.links.get(id)
+    return link && !link.archived && (!link.directory || normalizePath(link.directory) === scope)
+  })
+  const [activeReady] = await Promise.all([
+    holdWithAncestors(openId ? [...activeChildren, openId] : activeChildren),
+    openId ? loadSubtrees([openId], false) : Promise.resolve(true),
+  ])
+  if (!isCurrent() || state !== target || target.gap !== gap || !activeReady) {
+    throw new Error("Session child records unavailable (503)")
+  }
+
+  const ids = new Set<string>()
+  for (const id of activeChildren) {
+    const link = target.links.get(id)
+    const session = heldSession(id)
+    if (link && (!session || Boolean(session.time?.archived) !== link.archived
+      || (link.directory && normalizePath(resolveGlobalSessionDirectory(session)) !== normalizePath(link.directory)))) {
+      throw new Error("Active child record unavailable (503)")
+    }
+    for (const candidate of [id, ...ancestorsOf(id)]) ids.add(candidate)
+  }
+  if (openId) {
+    for (const id of [openId, ...ancestorsOf(openId), ...subtreeOf(openId)]) ids.add(id)
+  }
+  const result: Session[] = []
+  for (const id of ids) {
+    const session = heldSession(id)
+    if (session && !session.time?.archived && normalizePath(resolveGlobalSessionDirectory(session)) === scope) {
+      result.push(session)
+    }
+  }
+  return result
 }
 
 const loadOpenSession = (sessionId: string | null) => {
@@ -658,4 +739,8 @@ function ensureStarted(): void {
 }
 
 setSessionParentResolver((sessionId) => useGlobalSessionsStore.getState().entityById.get(sessionId)?.parentID ?? getIndexedParentId(sessionId) ?? undefined)
-setSessionLineageLoaders({ children: ensureChildrenLoaded, lineage: ensureLineageLoaded })
+setSessionLineageLoaders({
+  children: ensureChildrenLoaded,
+  lineage: ensureLineageLoaded,
+  directoryChildren: readDirectoryWindowChildren,
+})

@@ -58,9 +58,9 @@ describe('session index', () => {
     });
     await index.rebuild();
     expect(Object.fromEntries(childLinksOf(index, (id) => id === 'hiddenLater'))).toEqual({
-      sub: { parentID: 'root', kind: null, archived: false },
-      worker: { parentID: 'root', kind: 'operator-child', archived: false },
-      gone: { parentID: 'root', kind: null, archived: true },
+      sub: { parentID: 'root', directory: '/repo', kind: null, archived: false },
+      worker: { parentID: 'root', directory: '/repo', kind: 'operator-child', archived: false },
+      gone: { parentID: 'root', directory: '/repo', kind: null, archived: true },
     });
   });
 

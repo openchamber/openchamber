@@ -68,4 +68,26 @@ describe("child link map", () => {
     expect(map.get("child")).toEqual(native("root", true))
     expect(map.childrenOf("root")).toEqual(["child"])
   })
+
+  test("a move during a map read keeps the child's current directory", () => {
+    const child = { ...native("root"), directory: "/old" }
+    const map = readMap({ child })
+    map.beginRead()
+    map.apply({ kind: "move", childId: "child", directory: "/new" })
+    map.finishRead(new Map([["child", child]]))
+
+    expect(map.get("child")).toEqual({ ...child, directory: "/new" })
+    expect(map.childrenOf("root")).toEqual(["child"])
+  })
+
+  test("a metadata link update preserves the directory and archive state from the index", () => {
+    const old = { ...linked("before"), directory: "/old" }
+    const current = { ...old, directory: "/new", archived: true }
+    const map = readMap({ child: old })
+    map.beginRead()
+    map.apply({ kind: "link", childId: "child", parentID: "after", directory: "/old", archived: false })
+    map.finishRead(new Map([["child", current]]))
+
+    expect(map.get("child")).toEqual({ ...current, parentID: "after" })
+  })
 })

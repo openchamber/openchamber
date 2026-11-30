@@ -1126,7 +1126,11 @@ children would read as their deletion and clear their tabs, folders and drafts.
   too, so an old proxy cannot leak them). Isolated spaces are not covered by the
   server's index, so their sessions, children included, stay complete: a
   space-directory list never asks for roots only, and its bootstrap merges it as
-  a complete list.
+  a complete list. After the roots arrive, directory initialization resolves
+  the active children in that directory and the open session's lineage before
+  filtering the active-status snapshot. Labels, parent navigation and pending
+  requests can then use the directory's session records without loading its
+  whole history. A failed active-child read leaves status readiness unset.
 - **What is known without records.** The server's session index answers every
   child's parent and archived state (`/api/openchamber/session-index/children`).
   The map is read after the first complete load, again after a stream gap, and

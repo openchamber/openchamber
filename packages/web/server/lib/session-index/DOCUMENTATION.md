@@ -15,11 +15,12 @@ sessions, the chat-folder cleanup's inventory on connect).
 event stream and hands its answers to the consumers; `routes.ts` serves them to
 clients (`GET /api/openchamber/session-index/children`, capability
 `api.session-index.v1` in `/api/version`): `{ children: { [childId]:
-{ parentID, kind, archived } } }` for every visible child, or 503 `{ state }` when
+{ parentID, directory, kind, archived } } }` for every visible child, or 503 `{ state }` when
 the index is not ready. It answers once the pending by-id refreshes have
 settled, so a session created just before the read is in the answer and the
 client does not prune a record it already holds. The client derives chevrons, child counts and the parent
-chain from it without holding the children's records (`packages/ui/src/sync`,
+chain from it without holding the children's records. Directory bootstrap uses
+the directory to resolve only the active children in its own scope (`packages/ui/src/sync`,
 *Child sessions on demand*).
 
 ## Invariants
