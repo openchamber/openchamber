@@ -336,12 +336,6 @@
               "model": "perf/agent-40tools-20000cps"
             },
             {
-              "do": "session.send",
-              "session": "s",
-              "prompt": "Third turn",
-              "model": "perf/code-20000cps"
-            },
-            {
               "do": "open",
               "session": "s"
             },
@@ -447,12 +441,6 @@
               "session": "s",
               "prompt": "Agent turn",
               "model": "perf/agent-40tools-20000cps"
-            },
-            {
-              "do": "session.send",
-              "session": "s",
-              "prompt": "Third turn",
-              "model": "perf/code-20000cps"
             },
             {
               "do": "open",
