@@ -46,6 +46,7 @@ import { listArchivedSubsessions } from './archived-subsessions.js';
 import { createStartDirectoryResolver, type StartDirectoryResult } from './worktree-start-directory.js';
 import { assertExistingBranchAvailable, resolvePullRequestInput, resolveWorktreeInput, worktreeFields } from './worktree-input.js';
 import { hasMessage } from './contracts.js';
+import { readPromptOrigin, readSessionTitle } from './session-title.js';
 import type { AgentInfo, ModelInfo, SessionPromptInput, SessionForkInput, SessionSwitchModelInput } from '@opencode/client';
 import type { SessionClient } from './opencode-client-contract.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
@@ -450,15 +451,6 @@ const forkSession = async ({ client, sessionID, messageID }: { client: SessionCl
   const session = await client.session.fork(input);
   if (!asNonEmptyString(session?.id)) throw new Error('failed to fork session');
   return session;
-};
-
-const readPromptOrigin = async (client: SessionClient, sessionID: string) => {
-  try {
-    const title = asNonEmptyString((await client.session.get({ sessionID }))?.title);
-    return title ? { sessionID, title } : { sessionID };
-  } catch {
-    return { sessionID };
-  }
 };
 
 const listMessages = async ({ client, sessionID, limit }: { client: SessionClient; sessionID: string; limit: number }) => {
@@ -1432,7 +1424,8 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         dispatchedAsCommand: dispatch.dispatchedAsCommand,
       };
       if (action === 'fork') result.sourceSessionId = sourceSessionID;
-      if (targetSession?.title) result.title = targetSession.title;
+      const title = action === 'fork' ? asNonEmptyString(targetSession?.title) : await readSessionTitle(client, targetSessionID);
+      if (title) result.title = title;
       if (baselineAssistantMessageId) result.baselineAssistantMessageId = baselineAssistantMessageId;
       if (baselineIdleRecordId !== undefined) result.baselineIdleRecordId = baselineIdleRecordId;
       if (dispatch.agent) result.agent = dispatch.agent;
@@ -1453,7 +1446,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
               dispatchedAsCommand: dispatch.dispatchedAsCommand,
               createdAt: Date.now(),
             };
-            if (targetSession?.title) event.title = targetSession.title;
+            if (title) event.title = title;
             if (dispatch.agent) event.agent = dispatch.agent;
             if (dispatch.variant) event.variant = dispatch.variant;
             if (goalInput.enabled) event.goalEnabled = true;
