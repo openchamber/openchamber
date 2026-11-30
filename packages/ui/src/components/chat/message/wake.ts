@@ -20,7 +20,7 @@ interface Wake {
     name: string;
 }
 
-export const shellWakeTitleKey = (completion: ShellCompletion): I18nKey => {
+const shellWakeTitleKey = (completion: ShellCompletion): I18nKey => {
     if (completion.state === 'cancelled') return 'chat.exchange.commandStopped';
     return shellCompletionFailed(completion) ? 'chat.exchange.commandFailed' : 'chat.exchange.commandFinished';
 };

@@ -66,24 +66,22 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 
 - `ReasoningPart.tsx`
   - Thinking block UI (`ReasoningTimelineBlock`), summary + optional duration.
-  - Assistant rows in the DOM transcript draw their own disclosure header. They share text cleanup, summary formatting and the measured `ReasoningBody` with the React disclosure. Notice callers keep the React disclosure and their custom presentation.
+  - Assistant and notice rows in the DOM transcript draw their own disclosure headers. They share text cleanup, summary formatting and the measured `ReasoningBody` with the React disclosure.
   - Live reasoning displays throttled partial paragraphs, so an expanded trace does not stay empty until a paragraph finishes. The 100 ms throttle limits updates; assistant answer text retains its block-level reveal.
   - The collapsed header keeps up to 400 characters of the summary in the DOM; CSS truncates at the real row width. A per-row measured character budget was rejected because a ResizeObserver per row would re-render the chat on every frame of a sidebar animation, the cost `useWorkStatusVisibility` records.
   - Presentation titles accept inline content. `TimelineNotice` uses this for completed compactions, appending the recorded `providerID/id` in the description color (also on empty-summary rows). Attribution comes from the stored compaction message or `session.compaction.ended`, never the current session selection. Running, failed, and older model-less compactions have no attribution. Custom presentation headers can shrink and wrap long identifiers; ordinary thinking rows retain their existing layout.
 
-- `components/LiveTurnActivity.tsx` (relative to the chat folder)
+- `engine/native/rows/turnFold.ts` (relative to the chat folder)
   - Owns the optional turn disclosure. `MessageList` enables it when Activity
     Default is Collapsed and the turn has visible Activity content.
   - The turn's rows (`lib/turns/timelineRows.ts`) are the fold's header,
-    the steps once it is opened, and the final answer; `TurnFold` draws the
-    header and, folded, what stays in view. `components/LiveActivityCollapse.tsx`
-    shows or hides the folded content at once; `components/liveActivityContext.ts` scopes the final message's non-text
-    disclosure without changing message context or tool rendering.
+    the steps once it is opened, and the final answer. The native fold draws
+    the header and the collapsed preview; the final row receives its own
+    activity input for the final message's non-text disclosure.
   - `lib/turns/liveActivity.ts` owns final-answer and interruption boundaries.
   - `lib/turns/liveActivitySummary.ts` derives the changed files and line counts
     from tool results. The fold's header says what the turn did the way a group
-    line in Grouped does (`ActivityDescriptionText` in
-    `components/ActivityGroupLine.tsx`), counted over every call of the turn,
+    line in Grouped does (`engine/native/rows/lines.ts`), counted over every call of the turn,
     the answer's own included, except notices and the pages hoisted to the
     answer, also while it runs.
 
@@ -115,7 +113,7 @@ Use this doc when you ask an agent to change tool/header/description behavior.
   - Full screen opens the page in a dialog, inset from its edges and as tall as the page up to the window, past which the page scrolls. Download saves the page with the theme it was viewed in; on Capacitor it goes through the native share sheet, and VS Code shows no download because its bridge has no save route for HTML.
   - A page can name an image file on the machine by its absolute path (`renderPageImages.ts`). The page cannot read files, so before drawing it the chat asks the image grant route for the paths the page names (the server checks them against the call's stored HTML; see `packages/web/server/lib/markdown-image-grants/`), reads each through `/api/fs/raw` as a data URL and puts it in place of the path. A data URL, not the asset URL: the asset URL carries the URL auth token, which the page's script would see. The page is drawn once its images are in, never before and again after, since a second draw reloads it and drops what the user typed; meanwhile its reserved space shows a loading line and full screen is hidden, since the dialog would draw the page twice too. The wait has one 30 s deadline for the grant request and every read together, the same as chat markdown's document image reads: past it the page draws with the images that arrived, so a request that never answers cannot leave a waiting page blank with nothing to answer on. A page drawn at the deadline is not remembered, so scrolling back to it tries its images again. The deadline is a plain timer on its own controller (`runBeforeDeadline`), not `AbortSignal.any` or `AbortSignal.timeout`: iOS WebViews before 17.4 lack them, and the throw there would draw every such page without images. The chat sends every path the page names in one request with the page's call id, and the server shows them in page order while their files add up to 25 MB; the agent's tool result names the rest. An image that does not load keeps its path. VS Code reads workspace images through its file bridge, one by one in page order up to the same 25 MB, since no server weighs the page there, and has no temporary-directory images. A page that scrolls away is remembered with its images in place so it comes back without reading them again; remembered pages are bounded by their total length, 100 MB of characters (about a byte each), and past it the oldest go and read their images again when scrolled back to.
   - VS Code's webview CSP allows inline scripts but no remote ones, and a `srcdoc` page inherits that policy, so the tool description tells agents to draw with inline SVG or their own script.
-  - With Activity collapsed, a page is never folded away, and neither is the text of an earlier step that holds a UI block (`ShownPartCard` draws either). `LiveTurnActivity` collects the turn's pages (`getShownPages`) and `LiveTurnHoistedPagesContext` keeps their rows out of the fold, so an opened fold does not draw them twice. While the turn works, and in a turn that ended without a final answer (stopped, failed), the pages sit right below the fold, and what the agent did after the last page (more steps, the reply it is still writing) is drawn below them, so the page stays put while new work appears under it; once the final answer arrives, the final message draws them above its first answer text. With Activity expanded there is no fold, and a page sits where its call ran.
+  - With Activity collapsed, a page is never folded away, and neither is the text of an earlier step that holds a UI block (`ShownPartCard` draws either). The native fold collects the turn's pages (`getShownPages`) and passes their IDs to assistant rows so they are drawn once. While the turn works, and in a turn that ended without a final answer (stopped, failed), the pages sit right below the fold, and what the agent did after the last page (more steps, the reply it is still writing) is drawn below them, so the page stays put while new work appears under it; once the final answer arrives, the final message draws them above its first answer text. With Activity expanded, a page sits where its call ran.
   - A completed UI page hoisted outside a message body gets the chat column's selection menu; a waiting form keeps its existing behavior. Its quotes carry the source message and render part as their rendering identity, with offsets inside that page. The highlight layer finds the same page after it moves; reveal maps its source to the final message row when one draws it, without rewriting sent messages. The column owns the menu so an open comment survives the page moving or the fold changing rows.
 
 - `BlockLine.tsx`
@@ -568,13 +566,12 @@ phase and not only by text*).
 The active turn has its Activity header from the first step. Folded, it shows
 only the latest 7 rows (a text, a reasoning block or a tool call each;
 `lib/turns/activityRows.ts`); the header counts the earlier ones ("+N more")
-and opens them all. `LiveTurnActivity` leaves out the messages entirely above
-the cut and tells the message it cuts into, through
-`ActivityRowSkipContext`, how many of its first rows `MessageBody` skips; both
-count with the same rule. When the cut moves down, `useActivityRowGlide`
+and opens them all. The native fold leaves out messages entirely above
+the cut and passes a row skip to the assistant message it cuts into; both
+count with the same rule. When the cut moves down, `glideActivityRows`
 replays the jump as a 220 ms glide of the rows (FLIP, `transform` only, skipped
 with reduced motion). While the turn works what stays in view (the rows
-above and below its pages) never shrinks (`useLiveRowsFloor`): it keeps the
+above and below its pages) never shrinks (`observeLiveRowsFloor`): it keeps the
 tallest height it has had, its rows right under the header and the space it
 keeps below the newest row, where the next step lands (kept above the rows, it
 read as a hole under the header). Rows differ in height (a one-line text, a tool row), so a step that
