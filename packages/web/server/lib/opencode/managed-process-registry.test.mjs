@@ -6,7 +6,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
 import { createManagedProcessRegistry } from './managed-process-registry.js';
-import { linuxLaunchFingerprint } from './linux-managed-process.js';
+import { linuxManagedProcessRecovery } from './linux-managed-process.js';
+import { managedLaunchFingerprint } from './managed-process-adoption.js';
 
 // The registry takes its filesystem and child-process helpers as dependencies,
 // so these tests inject fakes instead of mocking node builtins.
@@ -327,7 +328,7 @@ describe('unregisterManagedProcess', () => {
   });
 });
 
-it.skipIf(process.platform !== 'linux')('does not hand off a worker when the ownership write fails', async () => {
+it.skipIf(process.platform !== 'linux')('separates a successful claim and stop from failed registry writes and cleanup', async () => {
   restoreKill();
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-claim-'));
   const owner = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -335,20 +336,29 @@ it.skipIf(process.platform !== 'linux')('does not hand off a worker when the own
   const ownerExit = once(owner, 'exit');
   const workerExit = once(worker, 'exit');
   try {
-    const registry = createManagedProcessRegistry({ directory, recoverOnLinux: true });
+    let failCleanup = false;
+    const recovery = {
+      ...linuxManagedProcessRecovery,
+      withLock: (dir, run) => {
+        if (failCleanup) return Promise.reject(new Error('registry unavailable'));
+        return linuxManagedProcessRecovery.withLock(dir, run);
+      },
+    };
+    const registry = createManagedProcessRegistry({ directory, recovery });
     await registry.registerManagedProcess({
       pid: worker.pid, ownerPid: owner.pid, port: 4096, binary: process.execPath, launchFingerprint: 'fixture',
     });
     owner.kill('SIGKILL');
     await ownerExit;
     const interrupted = createManagedProcessRegistry({
-      directory, recoverOnLinux: true,
+      directory, recovery: linuxManagedProcessRecovery,
       fs: { ...fs, rename: async () => { throw new Error('read-only registry'); } },
     });
     await expect(interrupted.recoverOrphanedProcess(async () => true)).rejects.toThrow('Could not claim');
     expect(process.kill(worker.pid, 0)).toBe(true);
     const { adopted } = await registry.recoverOrphanedProcess(async () => true);
     expect(adopted.pid).toBe(worker.pid);
+    failCleanup = true;
     await adopted.close();
     await workerExit;
   } finally {
@@ -368,7 +378,7 @@ it.skipIf(process.platform !== 'linux')('recognizes a fresh mount of the same Ap
     const fingerprint = async (mount) => {
       const appDir = path.join(directory, mount);
       vi.stubEnv('APPDIR', appDir);
-      return linuxLaunchFingerprint(path.join(appDir, 'openchamber'), [path.join(appDir, 'resources', 'serve.mjs'), 'serve']);
+      return managedLaunchFingerprint(path.join(appDir, 'openchamber'), [path.join(appDir, 'resources', 'serve.mjs'), 'serve']);
     };
     const previous = await fingerprint('old-mount');
     expect(await fingerprint('new-mount')).toBe(previous);

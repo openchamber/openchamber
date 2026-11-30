@@ -1813,10 +1813,11 @@ const openCodeLifecycleState = {
   set resolvedWslDistro(value: typeof resolvedWslDistro) { resolvedWslDistro = value; },
 };
 
-const managedInstanceId = process.platform === 'linux' ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
+const managedProcessRegistry = createWebManagedProcessRegistry(OPENCHAMBER_DATA_DIR);
+const managedInstanceId = managedProcessRegistry.supportsRecovery ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
 const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   state: openCodeLifecycleState,
-  managedProcessRegistry: createWebManagedProcessRegistry(OPENCHAMBER_DATA_DIR),
+  managedProcessRegistry,
   managedAdoption: {
     appVersion: OPENCHAMBER_VERSION,
     configuredPassword: userProvidedOpenCodePassword,
@@ -3109,7 +3110,7 @@ async function main(options: WebUiServerOptions = {}) {
     getManagedOpenCodePreflight: () => openCodeLifecycleRuntime.getManagedOpenCodePreflight(),
     restartOpenCode: () => restartOpenCode(),
     getOpenCodeProcessInfo: () => {
-      const managed = process.platform !== 'linux' && Boolean((openCodeProcess || openCodePort) && !ENV_SKIP_OPENCODE_START && !isExternalOpenCode);
+      const managed = !managedProcessRegistry.supportsRecovery && Boolean((openCodeProcess || openCodePort) && !ENV_SKIP_OPENCODE_START && !isExternalOpenCode);
       return {
         managed,
         pid: managed && isNumber(openCodeProcess?.pid) ? openCodeProcess.pid : null,

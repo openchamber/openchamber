@@ -221,8 +221,8 @@ describe('shared-service', () => {
     expect(state.openCodeProcess).not.toBeNull();
   });
 
-  it('attaches shared service state and stops the previous managed process only after connecting', async () => {
-    const close = vi.fn(async () => {});
+  it('keeps the managed credentials until the previous process stops', async () => {
+    const close = vi.fn(async () => {}).mockRejectedValueOnce(new Error('managed stop incomplete'));
     const setOpenCodePort = vi.fn();
     const setAuthPassword = vi.fn(() => 'pw');
     const killProcessOnPort = vi.fn();
@@ -259,7 +259,7 @@ describe('shared-service', () => {
       expressApp: {},
     };
 
-    await attachSharedService(connector, {
+    const target = {
       state,
       setOpenCodePort,
       recordDiagnostic,
@@ -269,9 +269,14 @@ describe('shared-service', () => {
       setupProxy,
       ensureOpenCodeApiPrefix,
       onOpenCodeRestarted,
-    }, { stopManaged: true });
+    };
+    await expect(attachSharedService(connector, target, { stopManaged: true })).rejects.toThrow('managed stop incomplete');
+    expect(setAuthPassword).not.toHaveBeenCalled();
+    expect(state.openCodeProcess).toEqual({ close });
+    expect(state.openCodePort).toBe(4096);
 
-    expect(close).toHaveBeenCalledTimes(1);
+    await attachSharedService(connector, target, { stopManaged: true });
+    expect(close).toHaveBeenCalledTimes(2);
     expect(killProcessOnPort).toHaveBeenCalledWith(4096);
     expect(setAuthPassword).toHaveBeenCalledWith('pw', 'shared-service');
     expect(setOpenCodePort).toHaveBeenCalledWith(49374);

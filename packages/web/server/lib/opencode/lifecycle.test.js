@@ -1752,6 +1752,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
   const createSharedService = (connect) => ({
     isEnabled: vi.fn(async () => true),
     connect: vi.fn(connect),
+    useEndpointAuth: vi.fn(),
   });
 
   const sharedEndpoint = (replaced) => ({ origin: 'http://127.0.0.1:49374', port: 49374, password: null, replaced });
@@ -1801,6 +1802,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
         sharedService: {
           isEnabled: vi.fn(async () => sharedEnabled),
           connect: vi.fn(async () => sharedEndpoint(true)),
+          useEndpointAuth: vi.fn(),
         },
       },
       {},
