@@ -161,6 +161,7 @@ export class Page {
   }
 
   async point(target, timeoutMs, onCovered) {
+    const allowedCover = JSON.stringify(target.allowCover ?? null)
     const locate = `(() => {
       const element = ${this.query(target)}[${target.index ?? 0}]
       if (!element) return null
@@ -171,7 +172,8 @@ export class Page {
       const hit = element.getRootNode().elementFromPoint?.(x, y) ?? document.elementFromPoint(x, y)
       const same = globalThis.__verifyPointTarget?.deref() === element
       globalThis.__verifyPointTarget = new WeakRef(element)
-      return { x, y, same, hits: Boolean(hit && (element === hit || element.contains(hit) || hit.contains(element))) }
+      const cover = ${allowedCover}
+      return { x, y, same, hits: Boolean(hit && (element === hit || element.contains(hit) || hit.contains(element) || (cover && hit.matches(cover)))) }
     })()`
     const deadline = Date.now() + timeoutMs
     let previous = null
@@ -194,7 +196,7 @@ export class Page {
   }
 
   // A point another element still covers when the wait ends comes back
-  // unused: pressing there would act on whatever lies on top.
+  // unused unless the click explicitly allows that cover to receive the press.
   async hover(target, timeoutMs, modifiers = [], onCovered) {
     const point = await this.point(target, timeoutMs, onCovered)
     if (!point?.hits) return point
