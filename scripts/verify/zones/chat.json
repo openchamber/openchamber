@@ -1876,6 +1876,23 @@
             {"do": "click", "on": "chat.paragraph", "text": "Step 1 of 20", "clicks": 2},
             {"do": "see", "on": "chat.selectionMenu", "text": "Comment", "count": 1}
           ]
+        },
+        {
+          "id": "across-slices",
+          "kind": "path",
+          "title": "A backward drag across two slices of one long answer shows one selection menu",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat selection across slices"},
+            {"do": "session.send", "session": "s", "prompt": "Write the long migration plan."},
+            {"do": "open", "session": "s"},
+            {"do": "wheel", "on": "chat.scroller", "dy": -9000, "times": 8},
+            {"do": "see", "on": "chat.paragraph", "text": "Step 3 of the migration", "inView": true},
+            {"do": "wheel", "on": "chat.scroller", "dy": 1200},
+            {"do": "see", "on": "chat.paragraph", "text": "Step 24 of the migration", "inView": true},
+            {"do": "see", "on": "chat.paragraph", "text": "Step 27 of the migration", "inView": true},
+            {"do": "drag", "on": "chat.paragraph", "text": "Step 27 of the migration", "to": {"on": "chat.paragraph", "text": "Step 24 of the migration"}},
+            {"do": "see", "on": "chat.selectionMenu", "text": "Comment", "count": 1}
+          ]
         }
       ]
     },

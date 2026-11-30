@@ -118,11 +118,13 @@ Next concrete step:
 2. Scroll-contract scenarios: `chat.window.keeps-opened` (released rows keep
    store state), `chat.window.keeps-selection` (selection across released
    rows) and `chat.window.keeps-focus` (focus in a sticky prompt while its
-   answer streams) are on the branch; the waiting notice in a turn head and
-   the selection menu across two slices of one answer remain.
+   answer streams), `chat.notices.waiting` (a plugin notice before the
+   first step under its prompt) and `chat.selection.across-slices` (a
+   backward drag across the Step 25/26 slice cut of the long plan) are on
+   the branch; the five are done.
 3. Verify units picked: V1, V2 (rewritten: a tool's attachments show as
    compact tiles in its opened row, as on bohdan/dev; read never opens),
-   V8, V9. On macOS the verify browser now sends Cmd+V with the paste
+   V8, V9, V10. On macOS the verify browser now sends Cmd+V with the paste
    command, or nothing pastes.
 4. Phase 4: runtimes (VS Code, iOS simulator, Android), scroll hook cleanup,
    parity oracles into fixtures (VM workers), dead code (list below), rebase
