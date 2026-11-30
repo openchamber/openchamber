@@ -6,7 +6,7 @@ import { useScrollHoverPause } from './useScrollHoverPause';
 const dom = new Window({ url: 'http://scroll-hover-pause.test' });
 const originals = new Map<string, PropertyDescriptor | undefined>();
 for (const [name, value] of Object.entries({
-  window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node, Event: dom.Event,
+  window: dom, document: dom.document, getComputedStyle: dom.getComputedStyle.bind(dom), navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node, Event: dom.Event,
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -45,7 +45,7 @@ const mount = async () => {
 let clock = 1000;
 const wheelScroll = (fire: (type: string, init?: Record<string, unknown>) => void, buttons = 0) => {
   clock += 16;
-  fire('wheel', { buttons, timeStamp: clock });
+  fire('wheel', { buttons, deltaY: 40, deltaX: 0, timeStamp: clock });
   fire('scroll', { timeStamp: clock + 4 });
 };
 
@@ -73,11 +73,41 @@ test('a wheel that scrolls a nested scroller, or a scroll long after the wheel, 
   const { scroller, fire, unmount } = await mount();
   const inner = document.createElement('div');
   scroller.append(inner);
-  fire('wheel', { buttons: 0, timeStamp: (clock += 500), target: inner });
+  fire('wheel', { buttons: 0, deltaY: 40, deltaX: 0, timeStamp: (clock += 500), target: inner });
   fire('scroll', { timeStamp: clock + 4, target: inner });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
   fire('scroll', { timeStamp: clock + 400 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  await unmount();
+});
+
+test('a wheel a nested scroller takes, then a scroll the app makes, does not pause', async () => {
+  const { scroller, fire, unmount } = await mount();
+  const inner = document.createElement('div');
+  inner.style.overflowY = 'auto';
+  scroller.append(inner);
+  Object.defineProperty(inner, 'scrollHeight', { value: 500 });
+  Object.defineProperty(inner, 'clientHeight', { value: 100 });
+  fire('wheel', { buttons: 0, deltaY: 40, deltaX: 0, timeStamp: (clock += 500), target: inner });
+  fire('scroll', { timeStamp: clock + 4 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  fire('wheel', { buttons: 0, deltaY: 2, deltaX: 40, timeStamp: (clock += 500) });
+  fire('scroll', { timeStamp: clock + 4 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  await unmount();
+});
+
+test('a move or a press between the wheel and its scroll keeps the pause off', async () => {
+  const { scroller, fire, unmount } = await mount();
+  fire('wheel', { buttons: 0, deltaY: 40, deltaX: 0, timeStamp: (clock += 500) });
+  fire('pointermove', { movementX: 3, movementY: 0 });
+  fire('scroll', { timeStamp: clock + 4 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  fire('wheel', { buttons: 0, deltaY: 40, deltaX: 0, timeStamp: (clock += 500) });
+  fire('pointerdown');
+  fire('scroll', { timeStamp: clock + 4 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  fire('pointerup');
   await unmount();
 });
 
