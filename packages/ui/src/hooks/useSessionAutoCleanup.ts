@@ -1,4 +1,5 @@
 import React from 'react';
+import { useHeldChildren } from '@/sync/session-children-window';
 import type { Session } from '@/lib/opencode/model';
 import { ensureGlobalSessionsLoaded, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -73,6 +74,10 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
     void ensureGlobalSessionsLoaded();
   }, [needsGlobalSessions, autoRun, autoDeleteLastRunAt, workAutoDoneActive, activityTick]);
 
+  const holdsEveryChild = enabled && !autoRun && status === 'ready';
+  const childrenHeld = useHeldChildren(holdsEveryChild ? null : false);
+  const shownStatus = childrenHeld === 'ready' ? status : childrenHeld;
+
   const candidates = React.useMemo(() => {
     const now = Date.now();
     return buildSessionRetentionCandidates({
@@ -111,7 +116,7 @@ export const useSessionAutoCleanup = ({ autoRun = true, enabled = true }: Cleanu
   return {
     candidates,
     isRunning,
-    status,
+    status: shownStatus,
     runCleanup: runSessionRetentionCleanup,
     keepRecentCount: RETENTION_KEEP_RECENT,
     action,

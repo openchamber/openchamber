@@ -37,11 +37,11 @@ import { subscribeControlStreamSync } from "./control-stream-sync"
 import { subscribeSpaceCatalogs } from "./space-catalog-sync"
 import { subscribeSpaceSessionProject } from "./space-session-project"
 import { useConfigStore } from "@/stores/useConfigStore"
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { spaceIdOfDirectory } from "@/lib/spaces/space-route"
+import { areChildSessionsWindowed, learnChildSessionsWindow, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { isSpaceDirectory, spaceIdOfDirectory } from "@/lib/spaces/space-route"
 import { isDirectoryOfKnownSpace, isSpaceDirectoryStopped, isSpaceStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spacesRuntimeGeneration, useSpacesStore } from "@/lib/spaces/spaces-store"
 import { toast } from "@/components/ui"
-import { applyGlobalSessionStatusSnapshot, getDirectoryOwnedSessionIds, setSessionParentResolver, useGlobalSessionStatusStore } from "./global-session-status"
+import { applyGlobalSessionStatusSnapshot, getDirectoryOwnedSessionIds, useGlobalSessionStatusStore } from "./global-session-status"
 import { settledPageKeys, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { requestHostTurnStarts } from "./host-session-status-seed"
 import { setHostTurnStartRequester } from "./session-activity-timing"
@@ -92,7 +92,6 @@ useGlobalBlockingRequestsStore.subscribe((state, previous) => {
   }
 })
 
-setSessionParentResolver((sessionId) => useGlobalSessionsStore.getState().entityById.get(sessionId)?.parentID)
 
 setHostTurnStartRequester(requestHostTurnStarts)
 
@@ -386,6 +385,7 @@ export function SyncProvider(props: {
                 await listGlobalSessionPages(listSessionPage, {
                   directory: dir,
                   pageSize: 500,
+                  rootsOnly: await learnChildSessionsWindow(),
                   onPage: (page) => {
                     if (!isCurrent()) return
                     const { active } = splitGlobalSessionsByArchived(page)
@@ -411,7 +411,7 @@ export function SyncProvider(props: {
               if (!isCurrent()) return
 
               const current = store.getState()
-              const { sessions, rootCount } = mergeBootstrapSessions(rootSessions, allSessions, current.session, {
+              const { sessions, rootCount } = mergeBootstrapSessions(rootSessions, areChildSessionsWindowed() && !isSpaceDirectory(dir) ? null : allSessions, current.session, {
                 baselineRevision,
                 eventRevision: current.sessionEventRevision,
                 deletedRevision: current.sessionDeletedRevision,

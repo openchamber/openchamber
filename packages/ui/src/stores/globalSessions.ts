@@ -55,6 +55,7 @@ export async function listGlobalSessionPages(
     options: {
         directory?: string;
         parentID?: string;
+        rootsOnly?: boolean;
         pageSize: number;
         onPage?: (sessions: GlobalSessionRecord[]) => void;
         stopAfterPage?: (sessions: GlobalSessionRecord[]) => boolean;
@@ -82,6 +83,7 @@ export async function listGlobalSessionPages(
                 return await listPage({
                     ...(options.directory ? { directory: options.directory } : { global: true }),
                     parentID: options.parentID,
+                    rootsOnly: options.rootsOnly,
                     limit: options.pageSize,
                     ...(cursor !== undefined ? { cursor } : {}),
                 });
@@ -117,7 +119,7 @@ export async function listGlobalSessionPages(
 
         const next = page.cursor.next;
         if (!next) break;
-        if (seenCursors.has(next) || accepted.length === 0) {
+        if (seenCursors.has(next) || (accepted.length === 0 && !options.rootsOnly)) {
             throw new Error("Session pagination did not advance; retaining the previous snapshot");
         }
         seenCursors.add(next);

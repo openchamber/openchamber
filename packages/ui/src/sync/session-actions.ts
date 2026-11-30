@@ -35,6 +35,8 @@ import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { toJsonRecord } from "@/lib/opencode/json"
 import { ascendingId } from "@/lib/opencode/ids"
 import { mergeSessionDirectoryMetadata, resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { ensureChildrenLoaded, ensureLineageLoaded } from "./session-children-window"
+import { readDescendantSessions, type DescendantSession } from "./session-descendants"
 import { findWorktreeHoldingDirectory } from "@/lib/worktrees/worktreePaths"
 import { createMessageQueueTarget, useMessageQueueStore } from "@/stores/messageQueueStore"
 import { followSessionTabMove } from "@/lib/sessionTabs"
@@ -479,11 +481,6 @@ type SessionListSnapshot = {
 
 type DirectoryStoreApi = ReturnType<ChildStoreManager["ensureChild"]>
 
-type DescendantSession = {
-  session: Session
-  directory: string
-}
-
 export type SessionLiveActivity = "unknown" | "idle" | "active"
 
 export function getSessionLiveActivity(sessionId: string): SessionLiveActivity {
@@ -540,29 +537,7 @@ async function abortDescendantIfBusy(sessionId: string, directory: string): Prom
   }
 }
 
-function getDescendantSessions(rootId: string): DescendantSession[] {
-  const stores = _childStores
-  if (!stores) return []
-
-  const sessionsById = new Map<string, DescendantSession>()
-  for (const [storeDirectory, store] of stores.children) {
-    const state = store.getState()
-    for (const session of state.session) {
-      const directory = session.directory || storeDirectory
-      const current = sessionsById.get(session.id)
-      if (!current || session.directory) sessionsById.set(session.id, { session, directory })
-    }
-  }
-
-  const subtreeIds = computeSubtreeIds(
-    [...sessionsById.values()].map(({ session }) => session),
-    rootId,
-  )
-  subtreeIds.delete(rootId)
-  return [...subtreeIds]
-    .map((id) => sessionsById.get(id))
-    .filter((entry): entry is DescendantSession => !!entry)
-}
+const getDescendantSessions = (rootId: string): DescendantSession[] => readDescendantSessions(_childStores, rootId)
 
 function firstUserMessageAtOrAfter(messages: Message[], cutoff: number): Message | null {
   let target: Message | null = null
@@ -625,6 +600,7 @@ export function clearStagedRevert(sessionId: string): Promise<void> {
 
 async function clearStagedRevertNow(sessionId: string): Promise<void> {
   const { directory } = dirStoreForSession(sessionId)
+  if (!(await ensureChildrenLoaded([sessionId]))) throw new Error("Could not load the session's subsessions")
   for (const descendant of getDescendantSessions(sessionId)) {
     if (!descendant.session.revert) continue
     try {
@@ -1650,6 +1626,8 @@ async function restoreSessionTree(
   rootId: string,
   expectedRuntimeKey: string,
 ): Promise<{ restoredIds: string[]; failedIds: string[] }> {
+  if (!(await ensureLineageLoaded([rootId]))) return { restoredIds: [], failedIds: [rootId] }
+  if (isStaleRuntime(expectedRuntimeKey)) return { restoredIds: [], failedIds: [rootId] }
   const { entityById } = useGlobalSessionsStore.getState()
   const root = entityById.get(rootId)
   if (root && !isRestorableOnItsOwn(root, entityById)) {
@@ -2589,6 +2567,8 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
 
   try {
+    if (!(await ensureChildrenLoaded([sessionId]))) throw new Error("Could not load the session's subsessions")
+    assertRuntime()
     await cascadeRevertToDescendants(getDescendantSessions(sessionId), descendantRevertCutoff(state, targetMessage), assertRuntime)
     const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, directory, assertRuntime)
     const updated = [...store.getState().session]

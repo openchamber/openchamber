@@ -461,7 +461,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   if (!data.ready) {
     return (
       <div className="flex h-full items-center justify-center text-muted-foreground typography-ui-label">
-        {t('sessions.sidebar.group.empty.loadingSessions')}
+        {data.failed ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.loadingSessions')}
       </div>
     );
   }

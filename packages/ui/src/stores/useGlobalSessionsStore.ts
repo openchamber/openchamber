@@ -1,4 +1,7 @@
 import { create } from 'zustand';
+import { areChildSessionsWindowed, keepHeldChildren, learnChildSessionsWindow } from './childSessionsWindow';
+export { areChildSessionsWindowed, learnChildSessionsWindow } from './childSessionsWindow';
+import { normalizeDirectorySet, replaceSessionsForDirectories, sortSessionsByUpdated } from './globalSessionsMerge';
 import type { Session } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { addUnlistedLiveSessions, filterManagedChatsForRuntime, listGlobalSessionPages, splitGlobalSessionsByArchived, type SessionPageLister } from '@/stores/globalSessions';
@@ -225,58 +228,6 @@ const sameSessionList = (prev: Session[], next: Session[]): boolean => {
   return true;
 };
 
-const getSessionUpdatedAt = (session: Session): number => {
-  const updatedAt = session.time?.updated;
-  if (typeof updatedAt === 'number' && Number.isFinite(updatedAt)) {
-    return updatedAt;
-  }
-  const createdAt = session.time?.created;
-  return typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : 0;
-};
-
-const sortSessionsByUpdated = (sessions: Session[]): Session[] => {
-  return [...sessions].sort((left, right) => {
-    const timeDelta = getSessionUpdatedAt(right) - getSessionUpdatedAt(left);
-    if (timeDelta !== 0) return timeDelta;
-    return right.id.localeCompare(left.id);
-  });
-};
-
-const normalizeDirectorySet = (directories: Iterable<string>): Set<string> => {
-  const next = new Set<string>();
-  for (const directory of directories) {
-    const normalized = normalizePath(directory);
-    if (normalized) next.add(normalized);
-  }
-  return next;
-};
-
-const replaceSessionsForDirectories = (
-  existing: Session[],
-  incoming: Session[],
-  directories: Set<string>,
-): Session[] => {
-  if (directories.size === 0) {
-    return existing;
-  }
-
-  const existingById = new Map(existing.map((session) => [session.id, session]));
-  const incomingById = new Map<string, Session>();
-
-  for (const session of incoming) {
-    if (!session?.id) continue;
-    incomingById.set(session.id, mergeSessionDirectoryMetadata(session, existingById.get(session.id)));
-  }
-
-  const kept = existing.filter((session) => {
-    if (incomingById.has(session.id)) return false;
-    const directory = resolveGlobalSessionDirectory(session);
-    return !directory || !directories.has(directory);
-  });
-
-  return sortSessionsByUpdated([...incomingById.values(), ...kept]);
-};
-
 type DirectoryPageResult = {
   directories: Set<string>;
   sessions: Session[];
@@ -304,7 +255,7 @@ const fetchDirectoryPages = async (
           directory,
           sessions: await withDirectorySessionRefreshSlot(() => {
             if (!isCurrent()) throw new Error('Runtime instance changed');
-            return listGlobalSessionPages(listSessionPage, { directory, pageSize: PAGE_SIZE });
+            return listGlobalSessionPages(listSessionPage, { directory, pageSize: PAGE_SIZE, rootsOnly: areChildSessionsWindowed() });
           }),
         },
       };
@@ -752,10 +703,13 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
         if (generation !== loadGeneration) return { activeSessions: [], archivedSessions: [] };
         rootsReady = true;
         get().rehydrateManagedChatSessions();
+        const windowed = await learnChildSessionsWindow();
+        if (generation !== loadGeneration) return { activeSessions: [], archivedSessions: [] };
         let firstPageMerged = false;
         let spaceMarks: SpaceMark[] = [];
         const allSessions = await listGlobalSessionPages(listSessionPage, {
           pageSize: PAGE_SIZE,
+          rootsOnly: windowed,
           onSpaces: (spaces) => { spaceMarks = spaces ?? []; },
           onPage: (page) => {
             if (firstPageMerged || generation !== loadGeneration) return;
@@ -776,7 +730,8 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
         const { active, archived } = splitGlobalSessionsByArchived(allSessions);
         useSpacesStore.getState().applyMarks(spaceMarks);
         set((state) => {
-          const reconciled = overlayMutationsSince(state, active, archived, baselineRevision);
+          const withChildren = keepHeldChildren({ active, archived }, state, allSessions, windowed);
+          const reconciled = overlayMutationsSince(state, withChildren.active, withChildren.archived, baselineRevision);
           return applySnapshot(state, reconciled.activeSessions, reconciled.archivedSessions, 'ready');
         });
         const committed = get();
@@ -835,6 +790,7 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
         let spaceMarks: SpaceMark[] = [];
         const sessions = await listGlobalSessionPages(listSessionPage, {
           pageSize: HEAD_PAGE_SIZE,
+          rootsOnly: areChildSessionsWindowed(),
           onSpaces: (spaces) => { spaceMarks = spaces ?? []; },
           stopAfterPage: (page) => page.some((session) => {
             const existing = known.get(session.id);

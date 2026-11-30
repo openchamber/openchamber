@@ -170,6 +170,10 @@ A stream without content length needs transfer encoding or OpenCode can read an 
 
 OpenCode can add heavy session fields without a client change. An allowlist bounds repeatedly fetched list records, while dropping obsolete delivered-knowledge metadata avoids transferring signatures no consumer reads.
 
+### Why a roots-only list is filtered here and not with `parentID=null`
+
+A client that holds only root sessions sends `x-openchamber-roots-only: 1` (capability `api.session-roots-only.v1`). OpenCode's `parentID=null` filter keeps metadata-linked children (workflow agents and operator children, which carry their parent in `metadata.openchamber`), so the proxy drops every record with a parent by `sessionParentId` (`session-list-records.ts`). It filters the host page before the isolated-spaces merge: the session index does not cover spaces, so a space's list stays complete and its children stay visible.
+
 ### Why proxy records retain unchecked fields
 
 The session allowlist copies fields without validating their values, so

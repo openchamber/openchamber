@@ -12,6 +12,7 @@ import { useUIStore, type SessionRetentionAction } from '@/stores/useUIStore';
 import { useSessionUIStore } from './session-ui-store';
 import { useGlobalSessionStatusStore } from './global-session-status';
 import { archiveSession, deleteSession } from './session-actions';
+import { holdEveryChild } from './session-children-window';
 
 const DAY_MS = 86_400_000;
 export const RETENTION_KEEP_RECENT = 5;
@@ -221,12 +222,16 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
   const unsubscribe = subscribeRuntimeEndpointWillChange(() => { runtimeChanged = true; });
   const isCurrentRuntime = () => !runtimeChanged && getRuntimeKey() === runtimeKey;
   useSessionRetentionRunStore.setState({ isRunning: true });
+  let releaseChildren: (() => void) | null = null;
   try {
     await useGlobalSessionsStore.getState().loadSessions();
     if (!isCurrentRuntime()) return { ...result, skippedReason: 'runtime-changed' };
     if (useGlobalSessionsStore.getState().status !== 'ready') {
       throw new Error('Session retention requires a complete session list');
     }
+    releaseChildren = await holdEveryChild();
+    if (!isCurrentRuntime()) return { ...result, skippedReason: 'runtime-changed' };
+    if (!releaseChildren) throw new Error('Session retention requires a complete session list');
     const candidateIds = buildSessionRetentionCandidates({
       sessions: [...useGlobalSessionsStore.getState().entityById.values()],
       currentSessionId: useSessionUIStore.getState().currentSessionId,
@@ -293,6 +298,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
     }
     return result;
   } finally {
+    releaseChildren?.();
     if (isCurrentRuntime()) {
       const ranAt = Date.now();
       settings.setAutoDeleteLastRunAt(ranAt);

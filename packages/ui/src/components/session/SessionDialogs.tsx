@@ -20,10 +20,10 @@ import { canDeleteWorktreeBranch, canDeleteWorktreeWithoutConfirm, getWorktreeSt
 import { getWorktreeDisplayName, removeProjectWorktree } from '@/lib/worktrees/worktreeManager';
 import { leaveFinishedSessions } from '@/lib/sessionTabs';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
-import { archiveSessionsThenRemoveWorktree, deleteWithoutTeardownToast, isWorktreeTeardownFailure } from '@/lib/worktrees/worktreeRemovalFlow';
+import { deleteWithoutTeardownToast, isWorktreeTeardownFailure } from '@/lib/worktrees/worktreeRemovalFlow';
 import { describeWorktreeKeepError, moveWorktreeSessionsThenRemove } from '@/lib/worktrees/sessionWorktreeMove';
 import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
-import { readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
+import { archiveWorktreeSessionsThenRemove, readSessionsInWorktree, subscribeSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
 import { useSyncRuntime } from '@/sync/sync-context';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import * as sessionActions from '@/sync/session-actions';
@@ -151,7 +151,7 @@ export const SessionDialogs: React.FC = () => {
     const deleteLocalOptionDisabled = isProcessingDelete || !isWorktreeDelete;
     const keepCandidatePath = isWorktreeDelete ? branchCheckPath : undefined;
     const subscribeKeepSessions = React.useCallback((notify: () => void) => (
-        keepCandidatePath ? subscribeSessionsInWorktree(childStores, notify) : () => {}
+        keepCandidatePath ? subscribeSessionsInWorktree(childStores, notify, keepCandidatePath) : () => {}
     ), [childStores, keepCandidatePath]);
     const keepSessionCount = React.useSyncExternalStore(
         subscribeKeepSessions,
@@ -444,7 +444,7 @@ export const SessionDialogs: React.FC = () => {
                     });
                     return;
                 }
-                const result = await archiveSessionsThenRemoveWorktree({
+                const result = await archiveWorktreeSessionsThenRemove(worktree.path, {
                     sessionIds: attemptSessionIds,
                     removeWorktree: () => removeSelectedWorktree(worktree, deleteLocalBranch, toastId, skipTeardown),
                     restoreSessions: (ids) => unarchiveSessions(ids, { undo: true }),

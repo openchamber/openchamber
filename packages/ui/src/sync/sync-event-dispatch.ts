@@ -53,6 +53,7 @@ import { reconcileActivityAfterGap } from "./session-reconnect-recovery"
 import { enqueueSessionMaterialization } from "./session-materialization-recovery"
 import { maybePollStatusAfterMessageCompletion } from "./session-status-recovery"
 import { interruptedTurnToolParts } from "./interrupted-turn-recovery"
+import { noteSessionChildEvent } from "./session-children-window"
 
 const isPartEvent = (type: SyncEvent["type"]): boolean => (
   type === "message.part.updated"
@@ -168,6 +169,8 @@ export function handleEvent(
     && expectedRuntimeKey === getRuntimeKey()
     ? resolveCachedSessionDirectory(payload.properties.sessionID)
     : null
+
+  if (!globalEffectsAlreadyApplied && expectedRuntimeKey === getRuntimeKey()) noteSessionChildEvent(payload)
 
   if (!globalEffectsAlreadyApplied) {
     const heldForAutoAnswer = payload.type === "permission.asked"

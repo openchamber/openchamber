@@ -1,8 +1,9 @@
 import { setSidebarRetainedSessionIds } from '@/lib/sidebarRetainedSessions';
 import { persistSidebarProjection } from '@/sync/sidebar-snapshot';
+import { requestSidebarChildren, type SidebarChildrenRequest } from '@/sync/session-children-window';
 import type { SessionSidebarRow, SessionSidebarRowModel } from './sessionSidebarRowModel';
 import type { SessionNode } from './types';
-import { listedChildren } from './listedChildren';
+import { isListedChildSession, listedChildren } from './listedChildren';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { isSessionPinnedInMetadata } from '@/lib/sessionPins';
 
@@ -44,8 +45,21 @@ const sidebarRowSessionIds = (model: SessionSidebarRowModel, showSubagentSession
   model.rows.flatMap((row) => [...rowSessionIds(row, showSubagentSessions), ...collapsedSectionMembers(row, liveSectionKeys)]),
 )];
 
+const sidebarChildrenRequest = (model: SessionSidebarRowModel, showSubagentSessions: boolean): SidebarChildrenRequest => {
+  const expanded: string[] = [];
+  const collapsed: { id: string; archived: boolean }[] = [];
+  for (const row of model.rows) {
+    if (row.kind !== 'session') continue;
+    if (row.expanded === true) expanded.push(row.node.session.id);
+    else collapsed.push({ id: row.node.session.id, archived: row.archived });
+  }
+  return { expanded, collapsed, listed: (session) => isListedChildSession(session, showSubagentSessions), filterKey: showSubagentSessions ? 'all' : 'no-subagents' };
+};
+
 export const retainSidebarRows = (model: SessionSidebarRowModel, options: RetainOptions = {}): SessionSidebarRowModel => {
   if (model.search || options.temporary) return model;
-  if (setSidebarRetainedSessionIds(sidebarRowSessionIds(model, options.showSubagentSessions ?? true, options.liveSectionKeys ?? new Set()))) persistSidebarProjection();
+  const ids = sidebarRowSessionIds(model, options.showSubagentSessions ?? true, options.liveSectionKeys ?? new Set());
+  requestSidebarChildren(sidebarChildrenRequest(model, options.showSubagentSessions ?? true));
+  if (setSidebarRetainedSessionIds(ids)) persistSidebarProjection();
   return model;
 };

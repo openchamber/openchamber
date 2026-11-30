@@ -1106,6 +1106,99 @@ cannot act on a foreign id, so nothing crosses the boundary; the action fails
 where it used to succeed by luck. Making those actions fail before the request
 is a later stage.
 
+### Child sessions on demand
+
+Children are most of a long-lived install (4,438 of 5,652 sessions on the
+measured stand), and a window that holds every one of them pays for it in heap
+and startup work without showing them: a collapsed parent draws one chevron.
+When the server advertises `api.session-roots-only.v1`, the window holds every
+root and only the children it needs (`sync/session-children-window.ts`,
+`stores/childSessionsWindow.ts`). VS Code and servers without the capability
+keep the complete list; `areChildSessionsWindowed()` is the one switch every
+caller reads. The mode is decided once per runtime and does not change inside
+it (a capability check that times out decides "complete"): the missed-deletion
+baseline compares lists of one coverage, so a list that suddenly left out
+children would read as their deletion and clear their tabs, folders and drafts.
+
+- **What is listed.** The global snapshot, the head check, the per-directory
+  refresh and the directory bootstrap ask for roots only (the
+  `x-openchamber-roots-only` header; the client drops children from the answer
+  too, so an old proxy cannot leak them). Isolated spaces are not covered by the
+  server's index, so their sessions, children included, stay complete: a
+  space-directory list never asks for roots only, and its bootstrap merges it as
+  a complete list.
+- **What is known without records.** The server's session index answers every
+  child's parent and archived state (`/api/openchamber/session-index/children`).
+  The map is read after the first complete load, again after a stream gap, and
+  kept current from `session.created`, `session.deleted` and `session.patched`
+  (archive state, and metadata links set, moved or removed: taking over an
+  operator child unlinks it, a native parent stays); events that arrive while a
+  read is in flight are replayed on its answer (`sync/session-child-links.ts`). A failed read retries after 1, 2, 4, 8, 15 and 30
+  seconds; every successful read applies the open and live sessions' demand
+  again, and a read that a stream gap overtook is followed by another before
+  its callers go on. The status parent resolver falls back to the map, so a busy child
+  marks its collapsed ancestors without its record.
+- **What is held.** Every child already held survives a reload: a roots-only
+  list never proves a child deleted, so the missed-deletion baseline
+  (`authoritativeSessions`) is the loaded list plus the held children, and a
+  session the server's index still lists as a child is never reported deleted:
+  evicting a record, or a root becoming a child between two lists, is not a
+  deletion (host children in windowed mode only; complete lists and spaces keep
+  the plain rule). An evicted child that later leaves the map is cleaned up as
+  deleted from the folder it was evicted from, once a read by id confirms it
+  is gone (a take-over in another window leaves it a root, not deleted); a read
+  that fails keeps it for the next map refresh. Children missing from the map are dropped when the map arrives,
+  which the next baseline then reports. The sidebar publishes its
+  demand on every row-model build: all children of an expanded row, and one
+  listed child of a collapsed row (its chevron; children that fail the row's
+  filter are not inserted). The open session's ancestors and subtree, and every
+  live (busy or blocking) session with its ancestors, are held too. Records
+  loaded for this demand are evicted once nothing above needs them. A record is
+  published only while the runtime instance that asked is current and no
+  stream gap happened since its read began; a record
+  whose session saw an event after its read began is read again, and an
+  otherwise fresh record corrects the map (parent, archived state). Probe
+  rejections are forgotten when the sidebar's filter changes or the session
+  changes.
+- **What loads everything it acts on.** A lineage action loads its lineage
+  first and stops when that fails. `ensureChildrenLoaded` resolves true only
+  when every indexed child down the tree is held (false for a failed list, a
+  failed read of a still-linked child, or more than 32 levels);
+  `ensureLineageLoaded` repeats it over the lineage the action walks, review
+  edges included, until no new session appears. After a stream gap the map is
+  stale until a read that started after the gap succeeds: display keeps using
+  it, an action waits for that read and stops when it fails. Before walking
+  the lineage, held children whose parent differs from the map are read again,
+  and the action takes its descendants from that lineage, not from the rows
+  (archived state included, so Restore sees children archived meanwhile, and a
+  held root the map now links is read again; a move carries only the verified
+  active lineage). A subtree load that a stream gap overtakes fails. The revert cascade takes only active
+  descendants:
+  archive and delete, single and bulk, resolve the subtree before the
+  confirmation counts it; archive-all, moving a tree, export, revert, clearing a
+  revert and restoring a tree do the same. Records loaded for an action stay
+  held. Whole-set readers hold every child, or every child inside a directory,
+  for as long as they run: the retention run and its Settings preview, Overview (which shows
+  loading, or the load error, until the hold is complete),
+  worktree delete and keep-sessions removal, merged-worktree cleanup and the
+  take-over menu (`holdEveryChild`, `holdChildrenInDirectory`,
+  `useHeldChildren`, which reports loading, ready or error and retries a
+  failed hold every 5 seconds while mounted). A hold that a stream gap
+  overtakes fails. A hold also corrects every held child the fresh list
+  shows differently (folder, parent, archived state, update time, metadata such
+  as pins and In work), inside its scope or not, unless the held record is
+  newer (a rename the list page predates stays). A child the reconciliation
+  confirms deleted (404 by id, no newer event) goes through the regular
+  deletion cleanup. A hold that cannot read the list
+  stops the operation. A
+  worktree removal then archives the dialog's sessions still inside the
+  worktree plus every active session now inside it, and merged-worktree
+  cleanup, Overview removal and Done-with-archive check activity again after
+  the hold. A parent with more than 40 unlisted linked children reads them
+  from one complete list instead of one request each.
+- **Worktree use.** A busy session that is not held counts for a worktree only
+  when its own record is inside it; a failed read answers `unknown`.
+
 ### Session retention
 
 `session-retention.ts` owns eligibility and cleanup execution;

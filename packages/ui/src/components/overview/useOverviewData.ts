@@ -1,4 +1,5 @@
 import React from 'react';
+import { useHeldChildren } from '@/sync/session-children-window';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues } from '@/lib/linkedIssues';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
@@ -59,6 +60,7 @@ export type OverviewWorktree = OverviewWorktreeTarget & { pr: OverviewWorktreeFa
 
 export type OverviewData = {
   ready: boolean;
+  failed: boolean;
   sections: OverviewSessionSections;
   leftOut: OverviewSessionSections['working'];
   cleanup: OverviewCleanupRow[];
@@ -199,6 +201,7 @@ const trackerStateOf = (state: TrackerLiveSummary | null): OverviewIssueState =>
 };
 
 export function useOverviewData(): OverviewData {
+  const childrenHeld = useHeldChildren(null);
   const sessions = useGlobalSessionsStore((state) => state.activeSessions);
   const entityById = useGlobalSessionsStore((state) => state.entityById);
   const sessionsStatus = useGlobalSessionsStore((state) => state.status);
@@ -403,7 +406,8 @@ export function useOverviewData(): OverviewData {
   }, [projects, spaceMarks, spacesJourney, worktreesByProject]);
 
   return {
-    ready: hasLoaded || sessionsStatus === 'ready',
+    ready: (hasLoaded || sessionsStatus === 'ready') && childrenHeld === 'ready',
+    failed: childrenHeld === 'error',
     sections,
     leftOut: overviewLeftOutOfDone(sections),
     cleanup,
