@@ -133,6 +133,7 @@ The shared renderer classifies and confirms local references before opening them
 - Ordinary local hrefs bypass prose-only filename filters. External schemes and protocol-relative URLs are rejected before decoding.
 - An identifier an extension claims (`remarkGuestLinks`) is a link with no href and `data-oc-guest-link`, which only that parser sets (`rehypeMarkdownPolicy` drops it from authored HTML). `MarkdownLink` draws it before any file, anchor or browser branch, so it never reaches file-reference classification; a claimed https link is checked against the app's own link readers at click (`guestLinkClick.ts`). The contract is in `packages/sdk/DOCUMENTATION.md`, *Links in messages*.
 - Encoded edge spaces remain part of the filename during resolution, existence checks, and file-tab navigation.
+- In the desktop shell, a link to `/api/fs/raw?download=true` on the window's own protocol and host saves the file through the runtime files API's `downloadFile`, the Files view's save path, so it uses the active runtime and its credentials. A link whose text names an existing project file still opens that file first, as on the web. Other runtimes leave the link to the browser, which follows it to the server's attachment answer.
 - A drag that starts on an inline-code or fenced-code file reference selects text as it does in surrounding prose, and the click at the end of that drag opens nothing (`activateMarkdownFile`), also when the pointer moved more than a few pixels at any point of the press but the browser selected nothing. Only a click a pointer produced ends a press (`detail > 0`), so `element.click()` and keyboard activation still open the file after a press released elsewhere. A file reference has no chip padding, so its edge starts a selection like the text around it. A plain click focuses the reference before opening it, as before, so Enter or Space works on it next. The code reference gives up its tab stop for the press (`releaseFileReferenceTabStop`), because Chromium moves focus to a tab stop on mousedown and a drag from a focused element never becomes a selection. A file reference drawn as a link keeps the browser's link behavior: a drag from it starts a link drag.
 
 ## Decisions
@@ -156,6 +157,10 @@ A link target can contain repeated spaces, angle brackets, or encoded `://` in i
 ### Why decoded href paths preserve whitespace
 
 Text references are trimmed as prose, but an href's encoded edge spaces identify a different file. Href resolution opts out of trimming, and stat checks and absolute file-tab targets retain those spaces.
+
+### Why the desktop saves a download link in the renderer and not in Electron main
+
+A desktop window sends a `target="_blank"` link to main's popup handler, which used to refuse it, and in packaged builds the relative link points at `openchamber-ui://app`, where no API answers. Main could download it, but main only knows the address and token the window was created with: a host switch inside the window does not tell it, so the file would come from the previous server, and a relay window has no address at all. Main also cannot tell the app's own click from a sandboxed HTML preview that opens the same URL. The renderer's `downloadFile` follows the active runtime, attaches its credentials, works over relay, and a preview frame cannot call it.
 
 ### Why a code file reference drops its tab stop while the pointer is down
 
