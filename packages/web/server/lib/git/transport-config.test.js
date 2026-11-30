@@ -41,8 +41,7 @@ describe('effective Git transport configuration', () => {
     expect(execFileImpl).toHaveBeenCalledWith('/usr/bin/git', expect.arrayContaining([
       'config', '--includes', '--show-origin', '--show-scope', '--null', '--get-regexp',
     ]), {
-      cwd: '/repository', encoding: null, stdio: ['ignore', 'pipe', 'pipe'], timeout: 321,
-      maxBuffer: 654, shell: false, windowsHide: true,
+      cwd: '/repository', encoding: 'buffer', timeout: 321, maxBuffer: 654, windowsHide: true,
     });
     const pattern = execFileImpl.mock.calls[0][1].at(-1);
     for (const key of [

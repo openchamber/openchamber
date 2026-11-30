@@ -17,6 +17,13 @@ event loop delay fell from 115 to 154 ms p99 to 9 to 20 ms.
 
 - `index.ts` holds the helper program, the host that talks to it, and
   `execGit` / `spawnGit`, which callers use in place of `execFile` / `spawn`.
+  `StartGit` is the type of a function that starts git; code that takes its
+  spawn as a dependency, such as the network operations, takes a `StartGit`
+  and gets `spawnGit` by default.
+- Every git the server starts goes through here: the git service, simple-git,
+  network operations (push, fetch, clone, checkout hydration and their
+  `safe.directory` read), Change-Id lookups, the transport configuration
+  revision, extension installs and update checks, and the skills catalog.
 - `../git/simple-git-loader.ts` points simple-git's own `spawn` at `spawnGit`.
 - `globals.d.ts` types the two global names that bridge simple-git to this
   module.
@@ -32,8 +39,14 @@ answers (`../directory-reachability`) before starting git.
   `signal` and `cmd`, plus `stdout` and `stderr`. The helper runs Node's own
   `execFile`, so timeouts, `maxBuffer` and encodings behave exactly as before.
 - `spawnGit` returns an object with a `ChildProcess`'s streams, `pid` (set once
-  the helper reports it), `kill()`, and its `error`, `exit` and `close` events
-  in Node's order: `close` fires after both output streams ended.
+  the helper reports it), `exitCode`, `signalCode`, `kill()`, and its `error`,
+  `exit` and `close` events in Node's order: `close` fires after both output
+  streams ended. `detached` works as in Node, so `process.kill(-pid)` from the
+  server stops the whole group.
+- Pausing an output stream pauses the stream in the helper, so git stops
+  writing as it would on a pipe. What the server buffers is bounded by the
+  messages already on their way, about 20 MB in a test that read 300 MB slowly,
+  where a plain stream would have held all of it.
 - A git command never waits forever on a helper that died or answered with
   something unreadable. When the helper's channel closes, every running
   `execGit` rejects with code `EGITHELPER`, every `spawnGit` closes (with an

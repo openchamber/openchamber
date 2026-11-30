@@ -2,7 +2,6 @@ import { resolveHydrationSource } from './hydration-source.js';
 import { isGitString as isString } from './input-guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
@@ -18,7 +17,7 @@ import { createLfsFileScanner, discoverLfs, scanLfsPushObjects, resolveLfsPushCo
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
-import type { ChildProcess } from 'node:child_process';
+import { spawnGit, type GitProcess, type StartGit } from '../git-process/index.js';
 import type { Stats } from 'node:fs';
 import type { BinaryLike } from 'node:crypto';
 import type { LfsEndpoint, LfsObjectEntry } from './lfs-discovery.js';
@@ -265,14 +264,14 @@ const gitConfigValue = (value: string) => `"${value.replace(/\\/g, '\\\\').repla
 export const createTrustedDirectoriesConfig = ({
   gitBinary = 'git',
   inheritedEnv = process.env,
-  spawnImpl = spawn,
+  spawnImpl = spawnGit,
   fsImpl = fs,
   pathImpl = path,
   tmpdir = os.tmpdir,
 }: TrustedDirectoriesOptions = {}) => {
   let directory: string | null = null;
   const readValues = () => new Promise<string[]>((resolve) => {
-    let child: ReturnType<typeof spawn> & { stdout: NonNullable<ChildProcess['stdout']> };
+    let child: GitProcess;
     try {
       child = spawnImpl(gitBinary, ['config', '--null', '--includes', '--get-all', 'safe.directory'], {
         cwd: tmpdir(), env: { ...inheritedEnv }, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
@@ -284,7 +283,7 @@ export const createTrustedDirectoriesConfig = ({
     const chunks: Buffer[] = [];
     const timer = setTimeout(() => child.kill(), TRUSTED_DIRECTORIES_READ_TIMEOUT_MS);
     timer.unref?.();
-    child.stdout.on('data', (chunk) => chunks.push(chunk));
+    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
     child.once('error', () => {
       clearTimeout(timer);
       resolve([]);
@@ -350,39 +349,33 @@ const configResetValue = (key: string) => {
   return undefined;
 };
 
-const terminateProcessTree = (child: ChildProcess, { platform, spawnImpl, escalationMs }: {
-  platform: NodeJS.Platform; spawnImpl: typeof spawn; escalationMs: number;
+const terminateProcessTree = (child: GitProcess, options: {
+  platform: NodeJS.Platform; spawnImpl: StartGit; escalationMs: number;
 }) => {
   if (!child || child.exitCode !== null || child.signalCode) return;
-  try {
-    if (platform === 'win32' && Number.isInteger(child.pid)) {
-      const killer = spawnImpl('taskkill', ['/pid', String(child.pid), '/t'], {
-        shell: false, windowsHide: true, stdio: 'ignore',
-      });
-      killer.unref?.();
-    } else if (Number.isInteger(child.pid)) {
-      try { process.kill(-occupied(child.pid), 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { void 0; } }
-    } else {
-      try { child.kill('SIGTERM'); } catch { void 0; }
-    }
-  } catch { void 0; }
-  const timer = setTimeout(() => {
-    if (child.exitCode !== null || child.signalCode) return;
+  const { platform, spawnImpl, escalationMs } = options;
+  const pid = child.pid;
+  if (pid === undefined || !Number.isInteger(pid)) {
+    child.once('spawn', () => terminateProcessTree(child, options));
+    return;
+  }
+  const signalTree = (force: boolean) => {
     try {
-      if (platform === 'win32' && Number.isInteger(child.pid)) {
-        const killer = spawnImpl('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+      if (platform === 'win32') {
+        spawnImpl('taskkill', ['/pid', String(pid), '/t', ...(force ? ['/f'] : [])], {
           shell: false, windowsHide: true, stdio: 'ignore',
-        });
-        killer.unref?.();
-      } else if (Number.isInteger(child.pid)) {
-        try { process.kill(-occupied(child.pid), 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { void 0; } }
-      } else {
-        try { child.kill('SIGKILL'); } catch { void 0; }
+        }).unref?.();
+        return;
       }
+      try { process.kill(-pid, force ? 'SIGKILL' : 'SIGTERM'); } catch { child.kill(force ? 'SIGKILL' : 'SIGTERM'); }
     } catch { void 0; }
+  };
+  signalTree(false);
+  const timer = setTimeout(() => {
+    if (child.exitCode === null && !child.signalCode) signalTree(true);
   }, escalationMs);
   timer.unref?.();
-  child.once?.('close', () => clearTimeout(timer));
+  child.once('close', () => clearTimeout(timer));
 };
 
 const appendBounded = (chunks: Buffer[], chunk: Buffer, state: { bytes: number }, limit: number) => {
@@ -473,7 +466,7 @@ export function createNetworkOperations({
   runtimeIdentity,
   credentialBroker,
   registry,
-  spawnImpl = spawn,
+  spawnImpl = spawnGit,
   fsImpl = fs,
   pathImpl = path,
   gitBinary = 'git',
@@ -508,7 +501,7 @@ export function createNetworkOperations({
     return env;
   };
 
-  const cancelChild = (child: ChildProcess) => terminateProcessTree(child, { platform, spawnImpl, escalationMs });
+  const cancelChild = (child: GitProcess) => terminateProcessTree(child, { platform, spawnImpl, escalationMs });
   const registryOptions = { cancelChild, store: operationStore };
   const operationRegistry = registry ?? createNetworkOperationRegistry(registryOptions);
   if (auditStore && (!(auditStore.plan instanceof Function)

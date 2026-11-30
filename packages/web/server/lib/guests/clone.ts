@@ -1,10 +1,9 @@
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { ChildProcess } from 'node:child_process';
+import { spawnGit, type GitProcess } from '../git-process/index.js';
 import { createGitCredentialBroker } from '../git/credential-broker.js';
 import { createHttpsCredentialReference, normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
 import { managedEnvironment } from '../git/network-operations.js';
@@ -183,9 +182,9 @@ const KILL_GRACE_MS = 3_000;
 
 export const runGit = (args: string[], { gitBinary = 'git', cwd, timeoutMs = CLONE_TIMEOUT_MS, capture = false, env = {}, baseEnv = process.env }: GitOptions = {}) => (
   new Promise<GitResult>((resolve) => {
-    let child: ChildProcess;
+    let child: GitProcess;
     try {
-      child = spawn(
+      child = spawnGit(
         gitBinary,
         args,
         {

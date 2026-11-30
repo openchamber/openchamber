@@ -1,11 +1,10 @@
 
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import nodePath from 'node:path';
-import type { spawn as nodeSpawn, ChildProcessByStdio } from 'node:child_process';
-import type { Readable } from 'node:stream';
+import type { GitProcess, StartGit } from '../git-process/index.js';
 
 interface WorkspaceFileNameIndexOptions {
-  spawn: typeof nodeSpawn;
+  spawn: StartGit;
   resolveGitBinary: () => string;
   ttlMs?: number;
   timeoutMs?: number;
@@ -36,7 +35,7 @@ export const createWorkspaceFileNameIndex = ({
   const workspaces = new Map<string, WorkspaceListing>();
 
   const listFiles = (directory: string) => new Promise<string | null>((resolve) => {
-    let child: ChildProcessByStdio<null, Readable, null>;
+    let child: GitProcess;
     try {
       child = spawn(resolveGitBinary(), gitArgsIn(directory, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']), {
         cwd: GIT_LAUNCH_DIRECTORY,
@@ -60,7 +59,7 @@ export const createWorkspaceFileNameIndex = ({
       child.kill();
       finish(null);
     }, timeoutMs);
-    child.stdout.on('data', (data: Buffer) => {
+    child.stdout?.on('data', (data: Buffer) => {
       bytes += data.length;
       if (bytes > maxOutputBytes) {
         child.kill();

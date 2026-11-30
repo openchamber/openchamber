@@ -1,6 +1,5 @@
-import { execFile } from 'child_process';
 import { randomUUID } from 'node:crypto';
-import { promisify } from 'util';
+import { execGit } from '../git-process/index.js';
 import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from '../git/credential-broker.js';
 import { normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
 import { managedSshCommand } from '../git/network-operations.js';
@@ -32,7 +31,6 @@ export interface GitResult {
 
 const isExitCode = (value: unknown): value is number => Number.isInteger(value);
 
-const execFileAsync = promisify(execFile);
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BUFFER = 4 * 1024 * 1024;
@@ -148,7 +146,7 @@ export async function runGit(args: string[], options: CatalogGitOptions = {}): P
       return { ok: false, stdout: '', stderr: '', message: 'Selected Git identity is unavailable' };
     }
 
-    const { stdout, stderr } = await execFileAsync('git', normalizedArgs, {
+    const { stdout, stderr } = await execGit('git', normalizedArgs, {
       cwd,
       env,
       windowsHide: true,

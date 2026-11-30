@@ -433,7 +433,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       persistSettings,
       persistResolvedSettings,
       createFsSearchRuntime,
-      spawn,
       resolveGitBinaryForSpawn,
     });
 
@@ -792,7 +791,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         bootstrapStore: worktreeBootstrapStore,
         disposeInstance: createWorktreeInstanceDisposer({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
       }),
-      spawnImpl: spawnOutsideProjects(gitBinary, spawn),
+      spawnImpl: spawnOutsideProjects(gitBinary),
       fsImpl: fsPromises,
       pathImpl: path,
       gitBinary,
