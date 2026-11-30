@@ -1679,6 +1679,7 @@ export const settingsDict = {
 
   'settings.providers.page.custom.models.title': '模型',
   'settings.providers.page.custom.models.idLabel': '模型 ID',
+  'settings.providers.page.custom.models.upstreamID': '供應商模型 ID（選填）',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': '模型名稱',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

@@ -525,7 +525,58 @@ describe('provider edit helpers', () => {
     expect(state.protocol).toBe('anthropic-messages');
     expect(state.baseURL).toBe('https://llm.example.edu/v1');
     expect(state.headers[0]).toEqual({ row: state.headers[0].row, key: 'X-Campus', value: '1' });
-    expect(state.models[0]).toEqual({ ...MODEL_ROW_DEFAULTS, row: state.models[0].row, id: 'fast-model', name: 'Fast', variants: '', savedVariants: {} });
+    expect(state.models[0]).toEqual({ ...MODEL_ROW_DEFAULTS, row: state.models[0].row, id: 'fast', upstreamModelID: 'fast-model', name: 'Fast', variants: '', savedVariants: {} });
+  });
+
+  test('updates one upstream ID through the stored-entry edit path and preserves the other picker mappings', () => {
+    const fable = 'cc/claude-fable-5-2-high';
+    // The Settings edit path parses the stored entry first; the parse carries
+    // only the fields the form manages, so a sibling's model-level `settings`
+    // is absent from the form and from the payload. The server merge restores
+    // such fields from the file on disk (providers.test.js asserts the disk
+    // result), and this test pins the payload half of that contract.
+    const parsed = storedProviderEntrySchema.parse({
+      name: 'Gateway',
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      env: ['GATEWAY_KEY'],
+      settings: { baseURL: 'https://api.example.com/v1' },
+      models: {
+        [fable]: { name: 'Fable 5.2 (High)', modelID: fable },
+        sibling: {
+          name: 'Sibling',
+          modelID: 'other/upstream-model',
+          settings: { reasoningEffort: 'medium' },
+          limit: { context: 128000, input: 922000 },
+          capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
+        },
+        'same-base': { name: 'Other effort', modelID: 'cc/claude-fable-5-2' },
+      },
+    });
+    const form = providerToEditFormState({
+      id: 'gateway',
+      name: 'Gateway',
+      settings: { baseURL: 'https://api.example.com/v1' },
+      models: [],
+    }, parsed);
+    expect(form.models.map((model) => [model.id, model.upstreamModelID])).toEqual([
+      [fable, undefined],
+      ['sibling', 'other/upstream-model'],
+      ['same-base', 'cc/claude-fable-5-2'],
+    ]);
+    form.models[0] = { ...form.models[0], upstreamModelID: ' cc/claude-fable-5-2 ' };
+    expect(validateCustomProvider({ form, t, existingProviderIDs: new Set() }).result?.config.models).toEqual({
+      [fable]: { name: 'Fable 5.2 (High)', modelID: 'cc/claude-fable-5-2', variants: [] },
+      // The untouched sibling's payload: managed fields round-trip, `settings`
+      // and `limit.input` are not form fields and stay out by design.
+      sibling: {
+        name: 'Sibling',
+        modelID: 'other/upstream-model',
+        limit: { context: 128000 },
+        capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
+        variants: [],
+      },
+      'same-base': { name: 'Other effort', modelID: 'cc/claude-fable-5-2', variants: [] },
+    });
   });
 
   test('a v2 provider with only a known package still reads as custom', () => {

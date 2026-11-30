@@ -1801,6 +1801,7 @@ export const settingsDict = {
 
   'settings.providers.page.custom.models.title': '모델',
   'settings.providers.page.custom.models.idLabel': '모델 ID',
+  'settings.providers.page.custom.models.upstreamID': '제공업체 모델 ID(선택 사항)',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': '모델 이름',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

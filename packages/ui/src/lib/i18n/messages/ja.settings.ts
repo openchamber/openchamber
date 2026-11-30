@@ -1834,6 +1834,7 @@ export const settingsDict = {
 
   'settings.providers.page.custom.models.title': 'モデル',
   'settings.providers.page.custom.models.idLabel': 'モデル ID',
+  'settings.providers.page.custom.models.upstreamID': 'プロバイダー側のモデル ID（任意）',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'モデル名',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

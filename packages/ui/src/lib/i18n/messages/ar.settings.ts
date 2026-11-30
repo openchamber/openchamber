@@ -1843,6 +1843,7 @@ export const settingsDict = {
   'settings.providers.page.custom.discovery.source.provider-api': 'مملوء من الموفر',
   'settings.providers.page.custom.discovery.source.models.dev': 'مملوء من models.dev',
   'settings.providers.page.custom.models.idLabel': 'معرّف النموذج',
+  'settings.providers.page.custom.models.upstreamID': 'معرّف النموذج لدى المزوّد (اختياري)',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'اسم النموذج',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

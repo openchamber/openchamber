@@ -1845,6 +1845,7 @@ export const settingsDict = {
   'settings.providers.page.custom.discovery.source.provider-api': 'Filled in from the provider',
   'settings.providers.page.custom.discovery.source.models.dev': 'Filled in from models.dev',
   'settings.providers.page.custom.models.idLabel': 'Model ID',
+  'settings.providers.page.custom.models.upstreamID': 'Provider model ID (optional)',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'Model name',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

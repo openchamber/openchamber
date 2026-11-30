@@ -105,6 +105,55 @@ describe('custom provider config persistence', () => {
     }
   });
 
+  test('saves one upstream model ID without rekeying or changing sibling models', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const fable = 'cc/claude-fable-5-2-high';
+    const sibling = {
+      name: 'Sibling',
+      modelID: 'other/upstream-model',
+      limit: { context: 128000, input: 922000 },
+      capabilities: { tools: true, input: ['text', 'image'], output: ['text'] },
+      settings: { reasoningEffort: 'medium' },
+    };
+    const provider = {
+      name: 'Gateway',
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      env: ['GATEWAY_KEY'],
+      settings: { baseURL: 'https://api.example.com/v1' },
+      models: {
+        [fable]: { name: 'Fable 5.2 (High)', modelID: fable, settings: { reasoningEffort: 'high' } },
+        sibling,
+      },
+    };
+    writeJson(configPath, { providers: { gateway: provider } });
+
+    // The sibling payload is what the Settings form sends for a row it loaded
+    // and did not touch: the fields it manages (name, modelID, the limit it
+    // shows, its capabilities, its variant list), nothing else. Unmanaged
+    // fields (`limit.input`, `settings`) survive the merge from disk.
+    upsertProviderConfig('gateway', {
+      ...provider,
+      models: {
+        [fable]: { name: 'Fable 5.2 (High)', modelID: ' cc/claude-fable-5-2 ' },
+        sibling: { ...sibling, limit: { context: 128000 }, variants: [] },
+      },
+    }, projectDir, 'project');
+
+    const saved = { providers: { gateway: {
+      ...provider,
+      models: { ...provider.models, [fable]: { ...provider.models[fable], modelID: 'cc/claude-fable-5-2' } },
+    } } };
+    expect(readJson(configPath)).toEqual(saved);
+
+    for (const invalidID of [' ', 123]) {
+      expect(() => upsertProviderConfig('gateway', {
+        ...provider,
+        models: { [fable]: { name: 'Fable 5.2 (High)', modelID: invalidID } },
+      }, projectDir, 'project')).toThrow('requires a non-empty upstream model ID');
+      expect(readJson(configPath)).toEqual(saved);
+    }
+  });
+
   test('a form save keeps a built-in model package when reasoning levels change', () => {
     const configPath = path.join(projectDir, '.opencode', 'opencode.json');
     writeJson(configPath, {
