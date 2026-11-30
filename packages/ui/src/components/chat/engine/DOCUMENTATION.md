@@ -51,11 +51,12 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   appended reply never shows an empty shell.
 - Every built row renders; no row skips rendering with `content-visibility`
   (see *Why rows do not use content-visibility*).
-- Only built rows are under the resize observer. A shell's height is written
-  by the list (from the estimate, or the measured height at release) and kept
-  on the slot with the write; a change to it reaches the anchor through the
-  list's own resize. Chromium checks every observed element on every frame,
-  and a long history has thousands of shells.
+- Built rows stay under the resize observer; a shell is observed only from
+  the moment the list writes its height (created, re-estimated, released)
+  until the observer's next report, which keeps the anchor in place in that
+  frame even when the list's total height did not change (one shell grew
+  above the reader as another shrank below). Chromium checks every observed
+  element on every frame, and a long history has thousands of shells.
 - A shell's height comes from the
   row's estimate (`lib/turns/rowSizeEstimate.ts`) or, when the estimate is the
   same as when it was measured, the height measured in an earlier list of the

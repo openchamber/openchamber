@@ -129,7 +129,7 @@ export class TranscriptList {
         this.listObserver.observe(header);
         this.listObserver.observe(footer);
         this.listObserver.observe(scroller);
-        for (const slot of this.slots) if (slot.built) this.observe(slot);
+        for (const slot of this.slots) this.observe(slot);
         scroller.addEventListener('scroll', this.onScroll, { passive: true });
         list.addEventListener('focusout', this.retryRelease);
         this.requestWindow();
@@ -461,7 +461,7 @@ export class TranscriptList {
 
     private setShellHeight(slot: Slot, height: number): void {
         setStyleHeight(slot.carrier, height);
-        slot.height = height;
+        if (this.connected) this.observe(slot);
     }
 
     private buildSlot(slot: Slot): void {
@@ -664,6 +664,7 @@ export class TranscriptList {
                 if (width > 0) rememberRowHeight(this.options.memoryScope, slot.key, width, slot.rawEstimate, height);
             }
             if (Math.abs(height - Math.max(0, before)) >= 0.5) changed = true;
+            if (!slot.built) this.unobserve(slot);
         }
         if (changed) {
             this.keepAnchor();
