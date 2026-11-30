@@ -2580,7 +2580,83 @@
             {"do": "above", "on": "chat.paragraph", "text": "Reading the release notes first.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
             {"do": "above", "on": "chat.paragraph", "text": "Checking the release gate next.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
             {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "The release checks are complete."}},
-            {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1}
+              {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "timeline-notices",
+      "name": "Compaction, prompt origin and subagent notices",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/rows/turnItem.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/timelineNotice.ts", "packages/ui/src/components/chat/engine/native/rows/noticeDisclosure.ts", "packages/ui/src/components/chat/engine/native/rows/noticeBodyIsland.tsx"],
+      "what": "The transcript shows when a conversation was compacted, another session sent a prompt, or a subagent reported back.",
+      "reach": "Run /compact in a session with history, have another session send a follow-up to an ongoing conversation, or let a delegated subagent finish.",
+      "proof": "Each notice shows its own details on demand and hides them again. Open session on a cross-session prompt returns to its sender.",
+      "scenarios": [
+        {
+          "id": "compaction",
+          "kind": "path",
+          "title": "Compacting a conversation adds a notice whose summary opens and closes",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Compaction notice"},
+            {"do": "session.send", "session": "s", "prompt": "Record the release checklist for compaction."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The release checklist is ready to summarize."},
+            {"do": "click", "on": "composer.editor", "dismissToasts": true},
+            {"do": "type", "text": "/compact"},
+            {"do": "press", "key": "Escape"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show summary", "text": "Conversation compacted", "timeout": 60},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show summary", "text": "Conversation compacted", "dismissToasts": true},
+            {"do": "see", "on": "chat.timelineBody", "text": "The release checklist is complete."},
+            {"do": "see", "on": "chat.timelineBody", "text": "Review the changelog."},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide summary", "text": "Conversation compacted", "dismissToasts": true},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show summary", "text": "Conversation compacted"}
+          ]
+        },
+        {
+          "id": "prompt-origin",
+          "kind": "path",
+          "title": "A prompt from another session can be read and links back to its sender",
+          "steps": [
+            {"do": "session.create", "as": "recipient", "title": "Notice recipient"},
+            {"do": "session.create", "as": "sender", "title": "Notice sender"},
+            {"do": "session.send", "session": "recipient", "prompt": "Start a release notes review."},
+            {"do": "open", "session": "recipient"},
+            {"do": "see", "on": "chat.answer", "text": "Ready to review the release notes."},
+            {"do": "session.send", "session": "sender", "prompt": "Send the review request to the notice recipient."},
+            {"do": "see", "on": "chat.answer", "text": "The release notes have no missing entries.", "timeout": 60},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show what the agent received", "text": "From session Notice sender", "timeout": 60},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show what the agent received", "text": "From session Notice sender", "dismissToasts": true},
+            {"do": "see", "on": "chat.timelineBody", "text": "Review the release notes for missing entries."},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide what the agent received", "text": "From session Notice sender", "dismissToasts": true},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "gone", "on": "chat.timelineOpenSession", "text": "Open session"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show what the agent received", "text": "From session Notice sender", "dismissToasts": true},
+            {"do": "click", "on": "chat.timelineOpenSession", "text": "Open session", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.answer", "text": "The sender finished dispatching the review request."}
+          ]
+        },
+        {
+          "id": "subagent-report",
+          "kind": "path",
+          "title": "A subagent that finishes after the parent replies adds an expandable report",
+          "steps": [
+            {"do": "session.create", "as": "parent", "title": "Subagent report notice"},
+            {"do": "open", "session": "parent"},
+            {"do": "session.send", "session": "parent", "prompt": "Delegate the release checklist to a subagent."},
+            {"do": "see", "on": "chat.answer", "text": "The release checklist is with the subagent."},
+            {"do": "file.write", "path": "subagent-notice.ready", "content": "ready"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness", "timeout": 60},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness", "dismissToasts": true},
+            {"do": "see", "on": "chat.timelineBody", "text": "The changelog and release checklist agree."},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide answer", "text": "Subagent finished: Check release readiness", "dismissToasts": true},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness"}
           ]
         }
       ]
