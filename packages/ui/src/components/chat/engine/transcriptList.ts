@@ -102,6 +102,7 @@ export class TranscriptList {
     private atEnd = true;
     private headerSize = 0;
     private footerSize = 0;
+    private scrollerSize = 0;
     private columnMetrics: RowSizeMetrics | null = null;
     private disposed = false;
     private lastScrollAt = 0;
@@ -126,6 +127,7 @@ export class TranscriptList {
         this.listObserver.observe(list);
         this.listObserver.observe(header);
         this.listObserver.observe(footer);
+        this.listObserver.observe(scroller);
         for (const slot of this.slots) this.observe(slot);
         scroller.addEventListener('scroll', this.onScroll, { passive: true });
         list.addEventListener('focusout', this.retryRelease);
@@ -252,6 +254,7 @@ export class TranscriptList {
                 else this.holds.delete(key);
             }
             this.retryRelease();
+            this.requestWindow(true);
         };
     }
 
@@ -672,6 +675,7 @@ export class TranscriptList {
         const { list, header, footer, scroller } = this.options;
         let totalChanged = false;
         let metricsChanged = false;
+        let windowChanged = false;
         for (const entry of entries) {
             const size = entry.borderBoxSize?.[0]?.blockSize ?? (entry.target instanceof HTMLElement ? entry.target.offsetHeight : 0);
             if (entry.target === header && size !== this.headerSize) {
@@ -680,6 +684,11 @@ export class TranscriptList {
             } else if (entry.target === footer && size !== this.footerSize) {
                 this.footerSize = size;
                 metricsChanged = true;
+            } else if (entry.target === scroller) {
+                if (size !== this.scrollerSize) {
+                    this.scrollerSize = size;
+                    windowChanged = true;
+                }
             } else if (entry.target === list) {
                 totalChanged = true;
                 const width = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? list.clientWidth);
@@ -689,10 +698,8 @@ export class TranscriptList {
                 }
             }
         }
-        if (totalChanged) {
-            this.keepAnchor();
-            this.requestWindow();
-        }
+        if (totalChanged) this.keepAnchor();
+        if (totalChanged || metricsChanged || windowChanged) this.requestWindow();
         if (metricsChanged) this.options.onMetricsChange(this.readMetrics());
         if (totalChanged || metricsChanged) {
             const total = scroller.scrollHeight;
@@ -736,7 +743,7 @@ export class TranscriptList {
         return low;
     }
 
-    private updateWindow(): void {
+    private updateWindow(schedule = true): void {
         if (this.slots.length === 0) return;
         const { scroller } = this.options;
         const viewport = Math.max(1, scroller.clientHeight);
@@ -750,7 +757,7 @@ export class TranscriptList {
         for (const slot of result.build) this.pendingBuild.add(slot);
         for (const slot of result.release) this.pendingRelease.add(slot);
         for (const slot of result.keep) this.pendingRelease.delete(slot);
-        this.scheduleWindowWork();
+        if (schedule) this.scheduleWindowWork();
     }
 
     private scheduleWindowWork(): void {
@@ -758,10 +765,20 @@ export class TranscriptList {
         this.cancelBuildFrame = onEachFrame(() => {
             this.cancelBuildFrame = null;
             if (!this.connected) return false;
+            // A window pass still waiting (a jump or a resize since this work
+            // was queued) decides it again first; releases wait while the
+            // resize observer has yet to keep the reader in place.
+            if (this.cancelWindowFrame !== null && !this.layoutPending) {
+                this.cancelWindowFrame();
+                this.cancelWindowFrame = null;
+                this.updateWindow(false);
+            }
             for (const slot of this.pendingBuild) if (this.slotByKey.get(slot.key) === slot) this.buildSlot(slot);
-            for (const slot of this.pendingRelease) if (this.slotByKey.get(slot.key) === slot) this.releaseSlot(slot);
             this.pendingBuild.clear();
-            this.pendingRelease.clear();
+            if (this.cancelWindowFrame === null) {
+                for (const slot of this.pendingRelease) if (this.slotByKey.get(slot.key) === slot) this.releaseSlot(slot);
+                this.pendingRelease.clear();
+            }
             this.options.renderer.commit();
             return false;
         });
