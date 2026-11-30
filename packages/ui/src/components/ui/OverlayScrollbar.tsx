@@ -33,6 +33,15 @@ function setStyle(element: HTMLElement, property: "height" | "width", value: str
   if (element.style[property] !== value) element.style[property] = value;
 }
 
+function toDevicePixel(value: number): number {
+  const ratio = globalThis.devicePixelRatio || 1;
+  return Math.round(value * ratio) / ratio;
+}
+
+function setTransform(element: HTMLElement, value: string) {
+  if (element.style.transform !== value) element.style.transform = value;
+}
+
 function calculateThumb(viewportLength: number, contentLength: number, minThumbSize: number, trackStart = 0) {
   const trackLength = Math.max(viewportLength - TRACK_INSET * 2 - trackStart, 0);
   const scrollRange = Math.max(contentLength - viewportLength, 0);
@@ -139,10 +148,12 @@ function bindScrollbar(
 
   const positionThumbs = () => {
     if (!verticalThumb.hidden) {
-      verticalThumb.style.transform = `translate3d(0, ${TRACK_INSET + options.verticalTrackStart + container.scrollTop * verticalThumbPixelsPerScrollPixel}px, 0)`;
+      const y = toDevicePixel(TRACK_INSET + options.verticalTrackStart + container.scrollTop * verticalThumbPixelsPerScrollPixel);
+      setTransform(verticalThumb, `translate3d(0, ${y}px, 0)`);
     }
     if (!horizontalThumb.hidden) {
-      horizontalThumb.style.transform = `translate3d(${TRACK_INSET + (horizontalScrollOrigin + container.scrollLeft) * horizontalThumbPixelsPerScrollPixel}px, 0, 0)`;
+      const x = toDevicePixel(TRACK_INSET + (horizontalScrollOrigin + container.scrollLeft) * horizontalThumbPixelsPerScrollPixel);
+      setTransform(horizontalThumb, `translate3d(${x}px, 0, 0)`);
     }
   };
 
