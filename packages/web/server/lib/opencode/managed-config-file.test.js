@@ -18,10 +18,11 @@ const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirect
   temporaryDirectories.push(dataDir);
   const agentToolRuntime = {
     pluginDirectory: path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'),
-    materializePlugin: vi.fn(async (flags) => {
-      await fs.mkdir(agentToolRuntime.pluginDirectory, { recursive: true });
-      await fs.writeFile(path.join(agentToolRuntime.pluginDirectory, 'flags.json'), JSON.stringify(flags));
-      return agentToolRuntime.pluginDirectory;
+    materializePlugin: vi.fn(async (flags, target = dataDir) => {
+      const directory = path.join(target, 'agent-tool', 'openchamber-agent-tool');
+      await fs.mkdir(directory, { recursive: true });
+      await fs.writeFile(path.join(directory, 'flags.json'), JSON.stringify(flags));
+      return directory;
     }),
     createChildEnv: vi.fn(() => ({
       OPENCHAMBER_AGENT_TOOL_URL: 'http://127.0.0.1:3901/api/openchamber/agent-tool',
@@ -62,6 +63,22 @@ describe('managed OpenCode config file', () => {
       skills: [path.join(dataDir, 'skills')],
       commands: { 'new-extension': { description: expect.any(String), template: expect.stringContaining(path.join(dataDir, 'skills', 'openchamber-extensions', 'SKILL.md')) } },
     });
+  });
+
+  it('compares the generated config and refreshes the surviving worker files', async () => {
+    const previous = await createHarness();
+    const current = await createHarness();
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(true);
+
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+    current.current.settings = { agentImageToolEnabled: true };
+    await current.runtime.refreshManagedConfigFile();
+    expect((await previous.readConfigFile()).plugins).toContain('-opencode.tool.image-generate');
+    expect((await current.readConfigFile()).plugins).not.toContain('-opencode.tool.image-generate');
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(false);
+    expect((await current.runtime.buildManagedChildEnv()).OPENCODE_CONFIG).toBe(path.join(current.dataDir, MANAGED_CONFIG_FILE_NAME));
   });
 
   it('writes the extension-writing skill where OpenCode can scan it, out of the agent\'s own reach', async () => {
@@ -237,7 +254,7 @@ describe('managed OpenCode config file', () => {
     await runtime.refreshManagedConfigFile();
 
     expect((await readConfigFile()).plugins).toHaveLength(4);
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toEqual({
       includeControl: false,
       includeSchedule: false,
       includeWeb: true,
@@ -261,16 +278,16 @@ describe('managed OpenCode config file', () => {
       process.env.OPENCHAMBER_ENTERPRISE_MODE = '';
       const { runtime, agentToolRuntime } = await createHarness({ settings: {} });
       await runtime.buildManagedChildEnv();
-      expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: true, includeShare: true }));
+      expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: true, includeShare: true });
 
       process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
       process.env.OPENCHAMBER_RELAY_URL = '';
       await runtime.refreshManagedConfigFile();
-      expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: true, includeShare: false }));
+      expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: true, includeShare: false });
 
       process.env.OPENCHAMBER_RELAY_URL = 'wss://relay.acme.test/ws';
       await runtime.refreshManagedConfigFile();
-      expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeShare: true }));
+      expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeShare: true });
     } finally {
       process.env.OPENCHAMBER_ENTERPRISE_MODE = saved.mode ?? '';
       process.env.OPENCHAMBER_RELAY_URL = saved.relay ?? '';
@@ -281,12 +298,12 @@ describe('managed OpenCode config file', () => {
     const { runtime, current, agentToolRuntime, readConfigFile } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeImage: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeImage: false });
     expect((await readConfigFile()).plugins).not.toContain('-opencode.tool.image-generate');
 
     current.settings = { agentImageToolEnabled: true };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeImage: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeImage: true });
     expect((await readConfigFile()).plugins.slice(0, 3)).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.image-generate']);
   });
 
@@ -313,33 +330,33 @@ describe('managed OpenCode config file', () => {
     const { runtime, current, agentToolRuntime } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeKnowledge: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeKnowledge: true });
 
     current.settings = { agentKnowledgeToolEnabled: false };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeKnowledge: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeKnowledge: false });
   });
 
   it('injects the schedule tool by default and leaves it out once switched off', async () => {
     const { runtime, current, agentToolRuntime } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeSchedule: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeSchedule: true });
 
     current.settings = { agentScheduleToolEnabled: false };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeControl: true, includeSchedule: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeControl: true, includeSchedule: false });
   });
 
   it('injects the render tool by default and leaves it out once switched off', async () => {
     const { runtime, current, agentToolRuntime } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: true });
 
     current.settings = { agentRenderToolEnabled: false };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: false });
   });
 
   it('injects the notify tool only when it is switched on', async () => {
@@ -349,7 +366,7 @@ describe('managed OpenCode config file', () => {
 
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toEqual({
       includeControl: false,
       includeSchedule: false,
       includeWeb: false,
@@ -370,14 +387,14 @@ describe('managed OpenCode config file', () => {
   it('injects the usage tool only when it is switched on, also as the only tool', async () => {
     const off = await createHarness({ settings: {} });
     await off.runtime.buildManagedChildEnv();
-    expect(off.agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeUsage: false }));
+    expect(off.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeUsage: false });
 
     const { runtime, agentToolRuntime } = await createHarness({
       settings: { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false, agentUsageToolEnabled: true },
     });
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toEqual({
       includeControl: false,
       includeSchedule: false,
       includeWeb: false,
@@ -398,27 +415,27 @@ describe('managed OpenCode config file', () => {
   it('injects the terminal tool only when it is switched on, also as the only tool', async () => {
     const off = await createHarness({ settings: {} });
     await off.runtime.buildManagedChildEnv();
-    expect(off.agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeTerminal: false }));
+    expect(off.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeTerminal: false });
 
     const { runtime, agentToolRuntime } = await createHarness({
       settings: { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false, agentTerminalToolEnabled: true },
     });
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeTerminal: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeTerminal: true });
   });
 
   it('injects the project actions tool only when it is switched on, also as the only tool', async () => {
     const off = await createHarness({ settings: {} });
     await off.runtime.buildManagedChildEnv();
-    expect(off.agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeActions: false }));
+    expect(off.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeActions: false });
 
     const { runtime, agentToolRuntime } = await createHarness({
       settings: { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false, agentActionsToolEnabled: true },
     });
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeActions: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeActions: true });
   });
 
   it('leaves a config file the user owns alone and keeps the restart requirement', async () => {
@@ -459,7 +476,7 @@ describe('managed OpenCode config file', () => {
 
     const on = await createHarness({ settings: { ...toolsOff, agentMemoryToolEnabled: true } });
     await on.runtime.buildManagedChildEnv();
-    expect(on.agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeMemory: true }));
+    expect(on.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeMemory: true });
   });
 
   it('injects the workflow tool only once the user turns it on', async () => {
@@ -470,7 +487,7 @@ describe('managed OpenCode config file', () => {
 
     const present = await createHarness({ settings: { ...toolsOff, agentWorkflowToolEnabled: true } });
     await present.runtime.buildManagedChildEnv();
-    expect(present.agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeWorkflow: true }));
+    expect(present.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeWorkflow: true });
     // The answer tool is denied everywhere; a workflow agent's session allows it.
     expect((await present.readConfigFile()).permissions).toEqual([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' }]);
 

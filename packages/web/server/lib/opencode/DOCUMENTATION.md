@@ -23,8 +23,8 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - A managed OpenCode, in the web server and the VS Code extension alike, starts with `OPENCODE_CLIENT=openchamber` (`managed-opencode-env.ts`), so its model requests carry `x-opencode-client: openchamber` and the `openchamber` user-agent suffix, and OpenCode can tell OpenChamber's traffic apart. An external OpenCode keeps its own name.
 - An external connection requires explicit host, port, or skip-start configuration. Automatic attachment to a default port can take over a user's independent OpenCode instance and couple unrelated lifecycles.
 - A pending restart with a stopped-process task runs that task in its own restart, even if another restart is already in flight. Task failure is reported after the managed server starts again so a failed upgrade does not leave it stopped.
-- Process-registry cleanup reads only the current host's scoped directory, verifies the recorded child's current executable and known port against PID reuse, and requires evidence that the owner is gone. EPERM means a PID still exists; an identity that cannot be verified stays untouched.
-- Instance-directory cleanup assumes a shared PID namespace. Registry storage and reaping also have a VS Code implementation that must retain the same on-disk contract.
+- Registry ownership is scoped to the runtime's own directory. On Linux web and desktop, both the worker and its current owner have a recorded process birth identity. Only the matching worker can be signaled, and only after its recorded owner exits or that owner's PID is reused. An unreadable live identity stays untouched.
+- Instance-directory cleanup assumes a shared PID namespace. All web and desktop scopes may protect a live worker's assets from deletion. They can only adopt or reap workers in their own scope.
 - Message shells keep subagent results whole because older OpenCode versions put the child-session reference there. File-edit results also stay whole because their useful diff is already in metadata and shelling their short text saves no meaningful bytes. Shelled OpenChamber envelopes retain the outcome as well as the action so failed calls cannot read as successful actions.
 - Pending permissions and forms are seeded from the upstream stream because reading a directory's pending list can initialize that location. Replies without a request ID clear that kind's unverifiable pending request; turn end clears permissions and waiting pages, and restart clears all pending requests.
 - Running-image checks stop counting jobs older than OpenCode's image timeout plus a minute. An interrupted generation can remain listed after an OpenCode restart and otherwise hold a goal indefinitely.
@@ -86,7 +86,13 @@ relationship with the input.
 
 ### Why process records are per child and not one shared file
 
-Hosts share the registry implementation. Web and desktop keep records under their OpenChamber data directory; desktop adds an installation and profile key. VS Code supplies its own scope. One file per spawned PID avoids a shared read-modify-write race. Each record carries its scope so a copied data directory cannot claim the original server. Old records have no scope and cannot be adopted. Same-scope cleanup preserves the existing owner-restart behavior; a surviving server may still have active sessions until that restart.
+Hosts share the registry implementation. Web and desktop keep records under their OpenChamber data directory; desktop adds an installation and profile key. VS Code supplies its own scope. One file per spawned PID avoids a shared read-modify-write race. Each record carries its scope so a copied data directory cannot claim the original server.
+
+### Why Linux startup claims a surviving worker before spawning
+
+A detached worker can keep running turns when OpenChamber is killed. Linux web and desktop, including the server used by both mobile clients, reuse it when the OpenChamber version, launch files, OpenCode version, working directory, generated config and plugins, launch-time config and Settings environment, and callback address still match. AppImage uses the archive's identity across remounts. Unchanged launch wrappers can add their own environment, such as Nix disabling auto-updates. The normal OpenCode config files keep their existing live-watch behavior. The authenticated health request uses the worker's `/proc` environment and its verified IPv4 or IPv6 loopback listener. Neither the OpenCode password nor the callback token goes in the registry. The new owner keeps writing the worker's watched config in its original instance directory, and uses the original callback token on the same listener. Linux gives each launch a unique directory so a reused owner PID cannot overwrite those files during verification.
+
+A Linux abstract Unix socket serializes registry recovery and transfers ownership before publishing readiness. The kernel releases the socket on a crash. Startup stops verified incompatible workers. An inconclusive probe leaves the process running for the next bootstrap retry. A different OpenChamber listener sharing the data directory leaves the worker available to the listener that can serve its callbacks and reports a conflict if it requested the worker's fixed OpenCode port. Records without a birth identity cannot authorize killing a live PID. Managed shutdown and restart stop the registered process. If Electron cannot finish Linux shutdown, the registry remains available for recovery and the detached fallback does not signal a bare PID or port. External and shared-service connections keep their existing selection rules. Windows managed web and desktop workers use a stdin lease, so losing the parent normally ends them. macOS and VS Code keep their existing startup cleanup.
 
 ### Why conversion inputs keep unchecked fields
 
@@ -316,7 +322,7 @@ OpenCode 2 loads the user config, then `OPENCODE_CONFIG`, then project `opencode
 - `packages/web/server/lib/opencode/plugin-switches.js`: OpenChamber's own record of the plugins switched off in its UI, stored under `<data-dir>/plugin-switches.json` and applied only to the managed OpenCode child.
 - `packages/web/server/lib/opencode/session-title-plugin.ts`: the plugin that gives OpenCode's hidden `title` agent OpenChamber's title style and names a session started with attached context alone from that context. See "Session title prompt" below.
 - `packages/web/server/lib/opencode/directory-canonicalization.ts`: the session-directory canonicalizer for the write paths (proxy create/move bodies, control-tool creates, worktree moves, workflow agent starts), active only while OpenCode shares this filesystem, and the proxy's `directory=` read rewrite. See "Why session-directory writes resolve and reads keep their spelling" above.
-- `packages/web/server/lib/opencode/instance-dir.js`: this server's own folder under `<data-dir>/run/instances/<pid>/` for the files its managed OpenCode reads, and removal of folders left by servers that are gone.
+- `packages/web/server/lib/opencode/instance-dir.js`: this server's own folder under `<data-dir>/run/instances/<instance-id>/` for files its managed OpenCode reads, and removal of folders that have neither a live host nor a surviving worker.
 
 ### Managed plugins on OpenCode 2.x
 A configured plugin must be a DIRECTORY holding a `package.json` that resolves an
@@ -1605,7 +1611,7 @@ OpenChamber injects its own OpenCode plugins through a file it owns rather than
 through the process environment, because an environment variable cannot change
 under a running child.
 
-- Contract: the managed child gets `OPENCODE_CONFIG=<data-dir>/run/instances/<server-pid>/opencode.managed.json`.
+- Contract: the managed child gets `OPENCODE_CONFIG=<data-dir>/run/instances/<instance-id>/opencode.managed.json`.
   Each server writes the file and the agent-tool plugin in its own folder
   (`instance-dir.js`): several servers can share one data dir, and with shared
   paths each overwrote the other's files, so an agent saw tools from one server

@@ -57,7 +57,8 @@ import {
 } from './lib/event-stream/index.js';
 import { createFsSearchRuntime as createFsSearchRuntimeFactory } from './lib/fs/search.js';
 import { createOpenCodeLifecycleRuntime, type OpenCodeLifecycleState } from './lib/opencode/lifecycle.js';
-import { createWebManagedProcessRegistry } from './lib/opencode/managed-process-registry.js';
+import { createWebManagedProcessRegistry, protectedManagedInstanceIds } from './lib/opencode/managed-process-registry.js';
+import { readWarmupDirectories } from './lib/opencode/default-directory.js';
 import { createOpenCodeEnvRuntime, type OpenCodeEnvState } from './lib/opencode/env-runtime.js';
 import { providedLoginShellEnvSnapshot } from './lib/opencode/login-shell-env.js';
 import { resolveOpenCodeEnvConfig, resolveProxyRequestTimeoutMs } from './lib/opencode/env-config.js';
@@ -1812,9 +1813,23 @@ const openCodeLifecycleState = {
   set resolvedWslDistro(value: typeof resolvedWslDistro) { resolvedWslDistro = value; },
 };
 
+const managedInstanceId = process.platform === 'linux' ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
 const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   state: openCodeLifecycleState,
   managedProcessRegistry: createWebManagedProcessRegistry(OPENCHAMBER_DATA_DIR),
+  managedAdoption: {
+    appVersion: OPENCHAMBER_VERSION,
+    configuredPassword: userProvidedOpenCodePassword,
+    callbackUrl: () => agentToolRuntime?.ensureBridgeCredentials()?.url,
+    instanceId: managedInstanceId,
+    instanceDirectory: (id) => path.join(OPENCHAMBER_DATA_DIR, 'run', 'instances', id),
+    matchesConfig: async (directory) => await managedConfigRuntime?.managedChildMatches(directory) ?? false,
+    restore: ({ directory, password, callbackToken }) => {
+      managedConfigRuntime?.useManagedChildDirectory(directory);
+      if (callbackToken) agentToolRuntime?.useChildToken(callbackToken);
+      openCodeAuthStateRuntime.setOpenCodeAuthState(password, 'adopted');
+    },
+  },
   env: {
     ENV_CONFIGURED_OPENCODE_PORT,
     ENV_CONFIGURED_OPENCODE_HOST,
@@ -1841,28 +1856,7 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   buildManagedOpenCodePath,
   getManagedOpenCodeShellEnvSnapshot: getLoginShellEnvSnapshot,
   getActiveSessionCount,
-  getWarmupDirectories: async () => {
-    const settings = await readSettingsFromDiskMigrated().catch(() => null);
-    if (!settings) return [];
-    const directories = [];
-    if (isString(settings.lastDirectory) && settings.lastDirectory) {
-      directories.push(settings.lastDirectory);
-    }
-    const projects = Array.isArray(settings.projects) ? [...settings.projects] : [];
-    projects.sort((a, b) => (b?.lastOpenedAt ?? 0) - (a?.lastOpenedAt ?? 0));
-    for (const project of projects) {
-      if (isString(project?.path) && project.path) {
-        directories.push(project.path);
-      }
-    }
-    const existing = await Promise.all([...new Set(directories)].map(async (directory) => (
-      await openCodeTrust.isTrusted(directory).catch(() => false)
-        && (await fs.promises.stat(directory).catch(() => null))?.isDirectory()
-        ? directory
-        : null
-    )));
-    return existing.filter(Boolean);
-  },
+  getWarmupDirectories: () => readWarmupDirectories({ readSettings: readSettingsFromDiskMigrated, isTrusted: openCodeTrust.isTrusted }),
   noProjectDirectory: OPENCHAMBER_CHATS_DIR,
   // external: #2638 A managed restart can change the upstream port, so event readers reconnect to the current endpoint.
   onOpenCodeRestarted: () => {
@@ -2385,7 +2379,10 @@ async function main(options: WebUiServerOptions = {}) {
     || (isString(process.env.OPENCHAMBER_HOST) && process.env.OPENCHAMBER_HOST.trim().length > 0
       ? process.env.OPENCHAMBER_HOST.trim()
       : '127.0.0.1');
-  const instanceDir = await prepareInstanceDir({ fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR });
+  const instanceDir = await prepareInstanceDir({
+    fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR, instanceId: managedInstanceId,
+    getProtectedIds: () => protectedManagedInstanceIds(OPENCHAMBER_DATA_DIR),
+  });
   agentToolRuntime = createAgentToolRuntime({
     crypto,
     fsPromises,
@@ -3112,7 +3109,7 @@ async function main(options: WebUiServerOptions = {}) {
     getManagedOpenCodePreflight: () => openCodeLifecycleRuntime.getManagedOpenCodePreflight(),
     restartOpenCode: () => restartOpenCode(),
     getOpenCodeProcessInfo: () => {
-      const managed = Boolean((openCodeProcess || openCodePort) && !ENV_SKIP_OPENCODE_START && !isExternalOpenCode);
+      const managed = process.platform !== 'linux' && Boolean((openCodeProcess || openCodePort) && !ENV_SKIP_OPENCODE_START && !isExternalOpenCode);
       return {
         managed,
         pid: managed && isNumber(openCodeProcess?.pid) ? openCodeProcess.pid : null,
