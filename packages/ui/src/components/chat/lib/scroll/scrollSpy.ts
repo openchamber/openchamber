@@ -1,9 +1,11 @@
 import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { runNextTask } from '@/lib/timing/runNextTask';
 
 type ScrollSpyInput = {
     onActive: (id: string) => void;
     raf?: (cb: FrameRequestCallback) => number;
     caf?: (id: number) => void;
+    afterFrame?: (run: () => void) => void;
     ResizeObserver?: typeof globalThis.ResizeObserver;
     MutationObserver?: typeof globalThis.MutationObserver;
 };
@@ -43,6 +45,7 @@ const pickTurnAt = (ordered: readonly HTMLElement[], cutoff: number): number => 
 export const createScrollSpy = (input: ScrollSpyInput) => {
     const raf = input.raf ?? requestAnimationFrame;
     const caf = input.caf ?? cancelAnimationFrame;
+    const afterFrame = input.afterFrame ?? runNextTask;
     const CtorRO = input.ResizeObserver ?? globalThis.ResizeObserver;
     const CtorMO = input.MutationObserver ?? globalThis.MutationObserver;
 
@@ -65,8 +68,12 @@ export const createScrollSpy = (input: ScrollSpyInput) => {
             return;
         }
         frame = raf(() => {
-            frame = undefined;
-            update();
+            const mine = frame;
+            afterFrame(() => {
+                if (frame !== mine) return;
+                frame = undefined;
+                update();
+            });
         });
     };
 
