@@ -156,8 +156,12 @@ operation contracts belong to the runtime APIs and source-control modules.
   active view without overwriting the saved default.
 - The sidebar's change tree uses the file tree's rows (`ChangesTreeRows`): whole
   names, sideways scroll, the status letter in the end lane and the stage and
-  revert buttons in a lane over it on hover. It shows no line counts; the open
-  diff's header has them.
+  revert buttons in a lane after it that fades in on hover. It shows no line
+  counts; the open diff's header has them.
+- A changed file's stage button is the last control in its row, in both
+  layouts: after the "Reviewed" mark in a diff header, after the status letter
+  in the sidebar tree. The expand chevron and the click area that opens a diff
+  never hold it.
 - Commits and pull requests drill down the same way (`GitDrillHeader`). Wide:
   the sidebar lists commits or pull requests, picking one turns the sidebar
   into that item's file tree under a header with an icon-only back button, and
@@ -343,6 +347,18 @@ Rendering offscreen rows as placeholders took the card from 1,835 to about
 1,040 elements. The placeholder keeps the row's exact height, so nothing moves
 when it swaps; `StackedDiffWindow`'s placeholder has its own height, which is
 why the working list does not reuse it.
+
+### Why the stage button ends the row and not starts it
+
+Staging asks nothing, and the row start is where people reach for the expand
+chevron. With the stage button first and the chevron 8px after it, a click
+meant to open a diff staged the file instead (#7869). The sidebar tree had the
+same trap at the other end: its stage lane faded in over the status letter,
+inside the row's open-diff area, as the Files tree's hover menu does. There the
+lane now takes its own width after the row button, and the row's end lane
+sticks that far from the pane's end, so a long name scrolled sideways still
+shows its status letter. The lane paints the row's fill at rest and only its
+buttons fade, so a selected row keeps one unbroken highlight.
 
 ### Why find keys per group entry and not per path in working changes
 
