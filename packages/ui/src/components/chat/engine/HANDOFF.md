@@ -135,8 +135,10 @@ Next concrete step:
    build window; wheel jumps of up to 40 notches either way leave no unbuilt
    or empty row on screen. iOS simulator (iPhone Duo folded, WKWebView,
    connected to a `verify --keep` stand) scrolls the 300-step plan across
-   its slices and jumps back to the end with no blank area. Android not
-   checked yet.
+   its slices and jumps back to the end with no blank area.
+   Android (emulator `ocpush` read-only, debug APK, `profile:serve` server)
+   streams the plan, scrolls it forward and back to the prompt with no blank
+   area.
 5. Phase 4: scroll hook cleanup,
    parity oracle units P1-P4 below (VM workers), dead code (list below), rebase
    onto bohdan/dev, final review, land. On Windows,
@@ -434,8 +436,11 @@ How to rerun:
   anchor model in `DOCUMENTATION.md` replaced it. A scroll moves the anchor's
   offset by the scroll delta instead of reading positions, or it absorbs
   pending size changes.
-- `content-visibility: auto` on rows inside the build window paints one frame
-  with the reader's row moved; it applies only to `[data-row-far]`.
+- `content-visibility: auto` on rows costs more than it saves: inside the
+  build window it paints one frame with the reader's row moved, and switched
+  on rows crossing the window it restyles whole subtrees and puts every
+  skipped row under Chromium's internal intersection observation. Rows skip
+  nothing (`9a5fc729c4`).
 - Gate rules that bite ported code: no comments in product code except
   `// external:` and `// SAFETY:`; no `as` without `SAFETY`; no effects in
   components (named hooks in `src/hooks`); timers via `lib/timing`; no
