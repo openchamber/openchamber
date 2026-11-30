@@ -15,6 +15,7 @@ import { GuestServiceError, proxyGuestServiceRequest } from '../guests/service.j
 import { isSourceControlString as isString, isSourceControlInteger } from './input-guards.js';
 import { isSourceControlProviderGuest } from './extension-providers.js';
 import { createPatAccountAuth } from './pat-account-auth.js';
+import { normalizeSshUrl, parseSshUrl } from './ssh-url.js';
 import { isProviderUsername } from './provider-id.js';
 import { createStandardMutations, isThreadId } from './standard-mutations.js';
 import type { z } from 'zod';
@@ -281,7 +282,7 @@ export function createExtensionProvider({
     })).data.user,
     listInstances: async () => [...descriptor.instance.defaultInstances],
   } : null;
-  const accounts = createPatAccountAuth({ descriptor, store, events, verify, probe, classifyFailure, cli });
+  const accounts = createPatAccountAuth({ descriptor, store, events, verify, probe, classifyFailure, cli, normalizeSshUrl, parseSshUrl });
 
   const userOf = async (session: ProviderSession) => {
     const account: SessionAccount | null = session.persisted

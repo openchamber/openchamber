@@ -32,6 +32,7 @@ function registerGitLabRoutes(app, options = {}) {
     oauthFlowRegistry: options.oauthFlowRegistry,
   });
   return {
+    providers,
     readCurrentAccountId: async (instance) => (await providers.implementation('gitlab')).auth.readCurrentAccountId({ instance }),
     readChangeRequestHead: shell.readChangeRequestHead,
     resolveChangeRequestSource: shell.resolveChangeRequestSource,
@@ -47,8 +48,9 @@ function makeStore(account = null) {
     providerUserId: `${origin}#${account.user.id}`, ...account,
   } : null;
   let current = storedAccount ? { activeAccountId: storedAccount.id, accounts: [storedAccount], cliDisabled: false, cliActive: false } : { activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false };
+  let sshUrl = null;
   return {
-    readInstance: vi.fn(async () => current),
+    readInstance: vi.fn(async () => (sshUrl ? { ...current, sshUrl } : current)),
     setAccount: vi.fn(async (instance, value) => {
       const id = `${instance}#${value.user.id}`;
       const entry = {
@@ -68,6 +70,9 @@ function makeStore(account = null) {
     }),
     setCliDisabled: vi.fn(async (_instance, disabled) => { current = { ...current, cliDisabled: disabled, cliActive: disabled ? false : current.cliActive }; return disabled; }),
     setCliActive: vi.fn(async (_instance, active) => { current = { ...current, cliActive: active }; return active; }),
+    setSshUrl: vi.fn(async (_instance, value) => { sshUrl = value ?? null; return sshUrl; }),
+    listSshUrls: vi.fn(async () => (sshUrl ? { [origin]: sshUrl } : {})),
+    listInstances: vi.fn(async () => [origin]),
   };
 }
 
@@ -222,6 +227,40 @@ function canonicalMutationOptions(overrides = {}) {
 }
 
 describe('GitLab routes', () => {
+  it('stores the instance SSH address and recognises remotes and hosts on it', async () => {
+    const store = makeStore();
+    const app = express();
+    app.use(express.json());
+    const { providers } = registerGitLabRoutes(app, {
+      authFile: '/unused/source-control-auth.json',
+      store,
+      validateMutationContext: undefined,
+      mutationExecutor: { execute: vi.fn() },
+    });
+    const impl = await providers.implementation('gitlab');
+    const sshUrl = 'ssh://ssh.gitlab.example.com:2222';
+    const url = '/api/source-control/gitlab/auth/ssh-url';
+
+    const saved = await request(app).post(url).query({ instance: origin })
+      .send({ sshUrl: 'ssh://git@ssh.gitlab.example.com:2222' }).expect(200);
+    expect(saved.body).toEqual({ sshUrl });
+    expect(store.setSshUrl).toHaveBeenCalledWith(origin, sshUrl);
+    await expect(impl.auth.readSshUrl({ instance: origin })).resolves.toBe(sshUrl);
+    await expect(impl.auth.listSshHosts()).resolves.toEqual([{ instance: origin, sshUrl }]);
+
+    const knownSshHosts = [{ instance: origin, sshUrl }];
+    expect(impl.auth.ownsHost({ host: 'ssh.gitlab.example.com', sshPort: 2222, knownInstances: [], knownSshHosts })).toBe(origin);
+    expect(impl.auth.ownsHost({ host: 'ssh.gitlab.example.com', sshPort: 22, knownInstances: [], knownSshHosts })).toBeNull();
+
+    const refused = await request(app).post(url).query({ instance: origin })
+      .send({ sshUrl: 'https://ssh.gitlab.example.com' }).expect(400);
+    expect(refused.body.code).toBe('INVALID_SSH_URL');
+
+    const cleared = await request(app).post(url).query({ instance: origin }).send({ sshUrl: null }).expect(200);
+    expect(cleared.body).toEqual({ sshUrl: null });
+    await expect(impl.auth.listSshHosts()).resolves.toEqual([]);
+  });
+
   it.each([['SOURCE_CONTROL_LOCK_BUSY', 503], ['SOURCE_CONTROL_LOCK_FAILED', 500], ['INVALID_SOURCE_CONTROL_AUTH', 500]])('preserves actionable %s auth inventory failures', async (code, status) => {
     const message = code === 'INVALID_SOURCE_CONTROL_AUTH'
       ? 'Source control auth storage is invalid'

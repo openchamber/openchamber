@@ -144,10 +144,14 @@ describe('source control provider descriptors', () => {
       delete features.absoluteProjectUploads;
       if (descriptor.id === 'github') features.projectUploads = false;
       delete urls.discussion;
+      // GitLab gained its instance SSH address later than the fallback mirrors.
+      const settings = descriptor.id === 'gitlab'
+        ? { fields: descriptor.settings.fields.filter((field) => field.id !== 'sshUrl') }
+        : descriptor.settings;
       // A server old enough for the fallback publishes no capabilities at all.
       const rest = { ...descriptor };
       delete rest.capabilities;
-      return { ...rest, features, urls };
+      return { ...rest, features, urls, settings };
     };
     const published = sourceControlProviderDescriptors.list().map((descriptor, order) => withoutDiscussions(publicProviderDescriptor(descriptor, order)));
     expect(published.slice(0, BUILT_IN_SOURCE_CONTROL_PROVIDERS.length)).toEqual(BUILT_IN_SOURCE_CONTROL_PROVIDERS);

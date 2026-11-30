@@ -34,3 +34,19 @@ export function ownedOriginInstance({ host, port, knownInstances }: { host: stri
     return url.hostname === name && (port === undefined || webPort(url) === port);
   }) ?? null;
 }
+
+export function ownedSshInstance({ host, port, sshPort, knownSshHosts, parseSshUrl }: {
+  host: string;
+  port?: number;
+  sshPort?: number;
+  knownSshHosts?: Array<{ instance: string; sshUrl: string }>;
+  parseSshUrl?: ((value: string | null | undefined) => { host: string; port: number } | null) | null;
+}) {
+  if (port !== undefined || sshPort === undefined || !Array.isArray(knownSshHosts) || !(parseSshUrl instanceof Function)) return null;
+  const name = String(host ?? '').toLowerCase().replace(/\.$/, '');
+  for (const entry of knownSshHosts) {
+    const parsed = parseSshUrl(entry?.sshUrl);
+    if (parsed && parsed.host === name && parsed.port === sshPort) return entry.instance;
+  }
+  return null;
+}

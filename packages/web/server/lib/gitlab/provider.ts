@@ -10,7 +10,7 @@ import { isString } from './validation.js';
 import { gitlabDescriptor } from './descriptor.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { changeRequestWriteEntries } from './change-request-writes.js';
-import { ownedOriginInstance } from '../source-control/origin-instance.js';
+import { createGitLabInstanceSshAddressAuth, gitLabResourceOptions, withInstanceSshUrl } from './instance-ssh-address.js';
 import { accountView, cliAccountView } from './account-views.js';
 import type { SourceControlJson, SourceControlJsonObject, SourceControlMutationTarget } from '@openchamber/sdk';
 import type { AccountEvents, AccountIdentity, ProviderDescriptor, ProviderMutationContext, ProviderReadContext, ProviderSession } from '../source-control/provider-contract.js';
@@ -681,7 +681,7 @@ export function createProvider(options: GitLabProviderOptions) {
       throw error;
     }
     if (active) secretKind = active.source === 'pat' ? 'pat' : 'oauth';
-    return sessionWith({ instance: origin, accountId, credentialRevision, providerUserId, secretKind, persisted }, token);
+    return withInstanceSshUrl(sessionWith({ instance: origin, accountId, credentialRevision, providerUserId, secretKind, persisted }, token), instance.sshUrl ?? null);
   };
 
   const services = new WeakMap<ProviderSession, Service>();
@@ -698,7 +698,7 @@ export function createProvider(options: GitLabProviderOptions) {
       providerUserId: session.providerUserId,
     };
     if (resolveProjects) resourceOptions.resolveProjects = resolveProjects;
-    const service = createResourceService(resourceOptions);
+    const service = createResourceService(gitLabResourceOptions(resourceOptions, session));
     const identity = identityFor(session.instance, session.accountId);
     const methods: Record<string, (...args: never[]) => Promise<object | void>> = service;
     for (const method of Object.keys(methods)) {
@@ -824,6 +824,7 @@ export function createProvider(options: GitLabProviderOptions) {
         return instance.accounts.find((account) => account.id === instance.activeAccountId && account.status !== 'invalid')?.id ?? null;
       },
       listInstances: async () => (await store.listInstances?.()) ?? [],
+      ...createGitLabInstanceSshAddressAuth(store),
       listConnectedAccounts: async () => {
         const connected = [];
         for (const origin of (await store.listInstances?.()) ?? []) {
@@ -838,7 +839,6 @@ export function createProvider(options: GitLabProviderOptions) {
         }
         return connected;
       },
-      ownsHost: ownedOriginInstance,
     }),
     transport: Object.freeze({
       readCredential: async ({ instance, credentialId, credentialRevision }: Instance & { credentialId: string; credentialRevision?: number }) => {

@@ -72,6 +72,36 @@ describe('GitLab repository resolution', () => {
     expect(exact.projects).toEqual([{ projectPath: 'team/repo', url: 'https://gitlab.example.com/team/repo', remoteName: 'origin' }]);
   });
 
+  it('reads a remote on the instance separate SSH address, and only that host and port', async () => {
+    const instance = 'https://gitlab.example.com';
+    // A `git@host:group/repo.git` remote names no port, so it reaches the address on 22.
+    expect(parseGitLabRemoteUrl('git@ssh.gitlab.example.com:group/team/repo.git', instance, null, 'ssh://ssh.gitlab.example.com'))
+      .toEqual({ projectPath: 'group/team/repo', url: 'https://gitlab.example.com/group/team/repo' });
+    // An address on another port names another service.
+    expect(parseGitLabRemoteUrl('git@ssh.gitlab.example.com:group/team/repo.git', instance, null, 'ssh://ssh.gitlab.example.com:2222'))
+      .toBeNull();
+    expect(parseGitLabRemoteUrl('ssh://git@ssh.gitlab.example.com:2222/group/team/repo.git', instance, null, 'ssh://ssh.gitlab.example.com:2222'))
+      .toEqual({ projectPath: 'group/team/repo', url: 'https://gitlab.example.com/group/team/repo' });
+    expect(parseGitLabRemoteUrl('ssh://git@ssh.gitlab.example.com/group/team/repo.git', instance, null, 'ssh://ssh.gitlab.example.com:2222'))
+      .toBeNull();
+    // Without an address the same remote belongs to no instance.
+    expect(parseGitLabRemoteUrl('git@ssh.gitlab.example.com:group/team/repo.git', instance)).toBeNull();
+    // And an address never claims a web remote.
+    expect(parseGitLabRemoteUrl('https://ssh.gitlab.example.com/group/team/repo.git', instance, null, 'ssh://ssh.gitlab.example.com'))
+      .toBeNull();
+  });
+
+  it('resolves a directory clone from the instance separate SSH address', async () => {
+    const remotes = [{ name: 'origin', fetchUrl: 'git@ssh.gitlab.example.com:team/repo.git', pushUrl: 'git@ssh.gitlab.example.com:team/repo.git' }];
+    const options = { getStatus: async () => ({ current: 'main', tracking: 'origin/main' }), getRemotes: async () => remotes };
+    const resolved = await resolveGitLabProjectsFromDirectory('/repo', 'https://gitlab.example.com', undefined, {
+      ...options, sshUrl: 'ssh://ssh.gitlab.example.com',
+    });
+    expect(resolved.projects).toEqual([{ projectPath: 'team/repo', url: 'https://gitlab.example.com/team/repo', remoteName: 'origin' }]);
+    const withoutAddress = await resolveGitLabProjectsFromDirectory('/repo', 'https://gitlab.example.com', undefined, options);
+    expect(withoutAddress.projects).toEqual([]);
+  });
+
   it('deduplicates projects while preserving the highest-ranked remote', async () => {
     const result = await resolveGitLabProjectsFromDirectory('/repo', 'gitlab.example.com', 'fork', {
       getStatus: async () => ({ current: 'topic', tracking: 'origin/topic' }),
