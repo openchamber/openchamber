@@ -340,22 +340,9 @@
               "session": "s"
             },
             {
-              "do": "see",
-              "on": "chat.fold"
-            },
-            {
-              "do": "wheel",
-              "on": "chat.scroller",
-              "dy": -300
-            },
-            {
-              "do": "pause",
-              "ms": 500
-            },
-            {
               "do": "probe",
               "name": "place",
-              "js": "(async () => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const h = document.querySelector('[data-live-turn-activity] button[aria-expanded]'); if (!h) return { error: 'no fold' }; const top = () => h.getBoundingClientRect().top - s.getBoundingClientRect().top; s.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true })); s.scrollTop += top() - 150; for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame); return { top: top(), st: s.scrollTop, sh: s.scrollHeight }; })()"
+              "js": "(async () => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const frame = () => new Promise(requestAnimationFrame); let h = null; for (let i = 0; i < 60 && !(h = document.querySelector('[data-live-turn-activity] button[aria-expanded]')); i++) { s.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, bubbles: true })); s.scrollTop -= 600; for (let f = 0; f < 4; f++) await frame(); } if (!h) return { error: 'no fold' }; const top = () => h.getBoundingClientRect().top - s.getBoundingClientRect().top; for (let k = 0; k < 3; k++) { s.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true })); s.scrollTop += top() - 150; for (let f = 0; f < 6; f++) await frame(); } return { top: top(), st: s.scrollTop, sh: s.scrollHeight }; })()"
             },
             {
               "do": "click",
@@ -447,22 +434,9 @@
               "session": "s"
             },
             {
-              "do": "see",
-              "on": "chat.fold"
-            },
-            {
-              "do": "wheel",
-              "on": "chat.scroller",
-              "dy": -300
-            },
-            {
-              "do": "pause",
-              "ms": 500
-            },
-            {
               "do": "probe",
               "name": "place",
-              "js": "(async () => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const h = document.querySelector('[data-live-turn-activity] button[aria-expanded]'); if (!h) return { error: 'no fold' }; const top = () => h.getBoundingClientRect().top - s.getBoundingClientRect().top; s.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true })); s.scrollTop += top() - 150; for (let i = 0; i < 10; i++) await new Promise(requestAnimationFrame); return { top: top(), st: s.scrollTop, sh: s.scrollHeight }; })()"
+              "js": "(async () => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const frame = () => new Promise(requestAnimationFrame); let h = null; for (let i = 0; i < 60 && !(h = document.querySelector('[data-live-turn-activity] button[aria-expanded]')); i++) { s.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, bubbles: true })); s.scrollTop -= 600; for (let f = 0; f < 4; f++) await frame(); } if (!h) return { error: 'no fold' }; const top = () => h.getBoundingClientRect().top - s.getBoundingClientRect().top; for (let k = 0; k < 3; k++) { s.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true })); s.scrollTop += top() - 150; for (let f = 0; f < 6; f++) await frame(); } return { top: top(), st: s.scrollTop, sh: s.scrollHeight }; })()"
             },
             {
               "do": "click",
