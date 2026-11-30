@@ -2484,6 +2484,70 @@
           ]
         }
       ]
+    },
+    {
+      "id": "session-notices",
+      "name": "Session notices in an answer",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx"],
+      "what": "The answer shows session notices from OpenCode and OpenChamber. The details show what the agent received, and a pull request notice opens the pull request beside the chat.",
+      "reach": "Open a chat after the agent receives session notices while reading release notes, then open the turn's activity.",
+      "proof": "Each notice has a visible heading. The plugin notice opens to formatted Markdown and hides it again. The pull request opens its numbered tab.",
+      "scenarios": [
+        {
+          "id": "details-and-pull-request",
+          "kind": "path",
+          "title": "Session notices show in an answer, reveal Markdown details, and open a pull request",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "collapsed"}},
+            {"do": "file.write", "path": "session-notice-trigger.txt", "content": "Sample release notes"},
+            {"do": "file.write", "path": "release-folder/README.md", "content": "Sample destination folder"},
+            {"do": "file.write", "path": ".opencode/plugins/verify-session-notices/index.js", "content": [
+              "import { resolve } from 'node:path';",
+              "export default { id: 'verify-session-notices', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', async (event) => {",
+              "    if (event.tool !== 'read' || event.status !== 'completed' || !event.input || event.input.path !== 'session-notice-trigger.txt') return;",
+              "    const { sessionID } = event;",
+              "    const session = await ctx.session.get({ sessionID });",
+              "    await ctx.session.move({ sessionID, directory: resolve(session.location.directory, 'release-folder') });",
+              "    const note = (description, text, metadata = {}) => ctx.session.synthetic({ sessionID, description, text, metadata, resume: false });",
+              "    await note('Release plugin update', 'The release queue changed.\\n\\n**Approval is required.**');",
+              "    await note('Restart notice', 'Continue preparing the release notes.', { notice: 'restart' });",
+              "    await note('!preview', 'The preview program could not start.', { source: 'shell', state: 'error' });",
+              "    await note('Release window', '{\"page\":\"Release window\",\"summary\":\"Friday\",\"data\":{\"day\":\"Friday\"}}', { source: 'openchamber-page-answer', title: 'Release window', outcome: 'answered' });",
+              "    await note('Lead answer', 'Use the short format.', { openchamberLeadAnswer: { question: 'Which format?', answer: 'Short' } });",
+              "    await note('Release check complete', 'Release check complete.', { source: 'openchamber-wait', subject: 'Release check complete', outcome: 'ended', summary: 'The sample build is ready.' });",
+              "    const url = 'https://github.com/openchamber-verify/sample/pull/42';",
+              "    await note('Pull request update', `<openchamber-pull-request number=\"42\" url=\"${url}\">The sample release checks passed.</openchamber-pull-request>`, { source: 'openchamber-pr-watch', url, events: ['checks-passed'] });",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.create", "as": "s", "title": "Release session notices"},
+            {"do": "session.send", "session": "s", "prompt": "Read the sample release notes.", "timeout": 120},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The sample release notes are ready.", "timeout": 90},
+            {"do": "click", "on": "dialog.button", "text": "Trust and open", "exact": true},
+            {"do": "gone", "on": "dialog.button", "text": "Trust and open", "exact": true},
+            {"do": "click", "on": "chat.fold", "dismissToasts": true},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release plugin update"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Continuing after restart"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Command failed to start: !preview"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Answer to Release window: Friday"},
+            {"do": "see", "on": "chat.noticeLine", "text": "Which format?"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release check complete"},
+            {"do": "gone", "on": "chat.noticeEmphasis", "text": "Approval is required."},
+            {"do": "click", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release plugin update", "dismissToasts": true},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Hide what the agent received", "text": "Release plugin update"},
+            {"do": "see", "on": "chat.noticeEmphasis", "text": "Approval is required.", "exact": true, "inView": true},
+            {"do": "click", "on": "chat.noticeDisclosure", "label": "Hide what the agent received", "text": "Release plugin update", "dismissToasts": true},
+            {"do": "gone", "on": "chat.noticeEmphasis", "text": "Approval is required."},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release plugin update"},
+            {"do": "see", "on": "chat.noticePullRequest", "url": "https://github.com/openchamber-verify/sample/pull/42", "text": "All checks passed"},
+            {"do": "click", "on": "chat.noticePullRequest", "url": "https://github.com/openchamber-verify/sample/pull/42", "text": "Pull request #42", "dismissToasts": true},
+            {"do": "see", "on": "panel.activeTab", "text": "#42", "exact": true},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Moved to release-folder"}
+          ]
+        }
+      ]
     }
   ]
 }
