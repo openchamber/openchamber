@@ -132,7 +132,7 @@ export class TranscriptList {
         for (const slot of this.slots) this.observe(slot);
         scroller.addEventListener('scroll', this.onScroll, { passive: true });
         list.addEventListener('focusout', this.retryRelease);
-        this.requestWindow(true);
+        this.requestWindow();
     }
 
     disconnect(): void {
@@ -194,15 +194,11 @@ export class TranscriptList {
                 slot.sticky = shouldStick;
                 slot.carrier.toggleAttribute('data-sticky-row', shouldStick);
             }
-            if (slot.index !== index) {
-                slot.index = index;
-                this.window.markStale();
-            }
+            slot.index = index;
             next.push(slot);
         });
         this.window.setStickyHeads(next, turnIdOf);
         const removed = previous.filter((slot) => !seen.has(slot.key));
-        if (removed.length > 0 || fresh.size > 0) this.window.markStale();
         if (this.anchor && removed.includes(this.anchor.slot)) this.anchor = this.nearestKeptAnchor(previous, seen);
         for (const slot of removed) this.destroySlot(slot);
         this.slots = next;
@@ -416,7 +412,6 @@ export class TranscriptList {
         node.setAttribute('data-list-row', row.key);
         carrier.appendChild(node);
         const slot: Slot = { key: row.key, row, carrier, node, built: false, height: -1, rawEstimate: 0, estimate: 0, sticky: false, outside: false, index: -1 };
-        carrier.setAttribute('data-row-far', '');
         this.slotByKey.set(row.key, slot);
         this.slotByCarrier.set(carrier, slot);
         this.refreshShellHeight(slot);
@@ -463,7 +458,6 @@ export class TranscriptList {
         slot.rawEstimate = estimateTimelineRowSize(slot.row, metrics) ?? DEFAULT_ROW_ESTIMATE_PX;
         slot.estimate = readRememberedRowHeight(this.options.memoryScope, slot.key, this.listWidth(), slot.rawEstimate) ?? slot.rawEstimate;
         if (!slot.built) setStyleHeight(slot.carrier, slot.estimate);
-        slot.carrier.style.containIntrinsicSize = `auto ${slot.estimate}px`;
     }
 
     private buildSlot(slot: Slot): void {
@@ -661,7 +655,6 @@ export class TranscriptList {
             slot.height = height;
             const width = Math.round(entry.borderBoxSize?.[0]?.inlineSize ?? 0);
             if (slot.built && height > 0) {
-                slot.carrier.style.containIntrinsicSize = `auto ${Math.round(height)}px`;
                 if (width > 0) rememberRowHeight(this.options.memoryScope, slot.key, width, slot.rawEstimate, height);
             }
             if (Math.abs(height - Math.max(0, before)) >= 0.5) changed = true;
@@ -710,8 +703,7 @@ export class TranscriptList {
         }
     }
 
-    private requestWindow(full = false): void {
-        if (full) this.window.markStale();
+    private requestWindow(): void {
         if (this.cancelWindowFrame !== null || !this.connected) return;
         let waited = false;
         this.cancelWindowFrame = onEachFrame(() => {

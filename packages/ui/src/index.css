@@ -1065,23 +1065,16 @@ html:not(.dark) .chat-scroll {
 
 /* A transcript row (components/chat/engine/transcriptList.ts). Paint
    containment keeps a row's content inside it, as the fold motion's clipping
-   expects. A row further than the list's build window (three viewports) skips
-   style, layout and paint at its last measured size; the list starts that size
-   (`contain-intrinsic-size`) from the row's estimate or a height remembered
-   from an earlier list. Rows inside the window always render, so a row whose
-   content changed while it was skipped takes its new size there, off screen,
-   where the list keeps the reader in place in the same frame. A shell (a row
-   not built) carries its height inline and has nothing to skip, so only built
-   rows take the skip: Chromium watches every `content-visibility: auto`
-   element with an internal intersection observer, and with every shell of a
-   long history skipped that pass was about 100 ms/s of a scrolling frame
-   budget on an M5 with accessibility on. */
+   expects. Rows do not skip rendering with `content-visibility`: a built row
+   far from the screen is at most six viewports away and costs nothing while
+   it does not change, whereas switching the skip on and off as rows crossed
+   the build window restyled, relaid and repainted their whole subtree, and
+   Chromium watched every skipped row with an intersection observer. On an M5
+   with accessibility on, scrolling without the skip took 24% less main
+   thread time, and 27-36% less with 4x CPU throttle. A shell (a row not
+   built) carries its height inline. */
 .oc-transcript-row {
   contain: layout style paint;
-}
-
-.oc-transcript-row[data-row-far][data-row-built] {
-  content-visibility: auto;
 }
 
 /* The sticky prompt: the row sticks inside its turn's group, so it leaves
