@@ -24,9 +24,17 @@ This module provides Git repository operations for the web server runtime, inclu
    - `ssh-host-alias.js`: reads the server user's SSH configuration with `ssh -G`, passing the remote's explicit user through `-l` so `Match user` evaluates the same destination as Git. It answers whether a remote's host reaches an instance's host name (`sshHostReaches`, `sshRemoteUrlsReaching` for a list of remote addresses) and which host an alias names (`sshHostNameOf`), so a remote written with an alias (`forgejo:owner/repo.git`, `git@gh-work:owner/repo.git`) can be matched to the origin it reaches. Answers are cached for a minute by lowercase host and case-sensitive user; the configuration is only read for hosts that are not already the instance's own. Resolver instances can select an isolated SSH configuration with `configFile`; the server singleton uses the server user's normal configuration.
   - `redaction.js`: bounded Git output and error redaction.
   - `helper-launch.js`: how Git reaches this module's helper scripts through `sh`, telling Electron to run as Node inside the command itself.
+  - `simple-git-loader.js`: the one runtime import of simple-git. It loads simple-git so that its git processes start in the helper process of `../git-process`; import `simpleGit` from here, never from `simple-git`. `execFileAsync` in `reachable-disk.js` and the untracked-file listing start git through the same helper.
   - `repository-credential-runtime.js` and `repository-credential-helper.js`: the credential helper a repository's own `.git/config` names, so `git push` from any shell acts as the identity the repository was given.
 
 ## Invariants
+
+- `ssh-auth-sock.js` asks `gpgconf` for the gpg-agent SSH socket path once per
+  process and then only checks that the path is a socket. A server started
+  without `SSH_AUTH_SOCK`, such as a systemd unit, otherwise started `gpgconf`
+  from the server's own thread before every git command, which on Linux costs
+  as much as starting git there (#7872). A `gpgconf` that timed out is asked
+  again next time.
 
 - Source TypeScript retains `.js` import specifiers. The Git helper bootstraps
   register the source resolver before loading their runtime modules; emitted

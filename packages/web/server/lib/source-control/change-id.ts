@@ -1,5 +1,5 @@
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
-import { execFile } from 'node:child_process';
+import { execGit } from '../git-process/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasSourceControlErrorCode, isSourceControlString as isString } from './input-guards.js';
@@ -26,17 +26,16 @@ const refArgument = (value: string, name: string) => {
   return text;
 };
 
-export const runGit: GitCommand = (directory, args, { input = '', env = {} } = {}) => new Promise<string>((resolve, reject) => {
-  const child = execFile('git', gitArgsIn(directory, args), {
+export const runGit: GitCommand = async (directory, args, { input = '', env = {} } = {}) => {
+  const { stdout } = await execGit('git', gitArgsIn(directory, args), {
     cwd: GIT_LAUNCH_DIRECTORY,
-    windowsHide: true,
     timeout: 10_000,
     maxBuffer: 8 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', ...env },
-  }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
-  child.stdin?.on('error', () => {});
-  child.stdin?.end(input);
-});
+    input,
+  });
+  return stdout;
+};
 
 async function changeIdOfMessage(directory: string, message: string, git: GitCommand) {
   const trailers = await git(directory, ['interpret-trailers', '--parse', '--no-divider'], { input: message });

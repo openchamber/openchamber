@@ -1,6 +1,6 @@
 import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITORY, GIT_PATH_IS_UNTRACKED_DIRECTORY, GIT_PATH_NOT_FOUND, resolveDirectoryEntry } from './directory-entry.js';
 import { z } from 'zod';
-import { simpleGit } from 'simple-git';
+import { simpleGit } from './simple-git-loader.js';
 import { createSerialRefresh } from './serial-refresh.js';
 import { stripAppImageLauncherEnv } from '../inherited-env.js';
 import fs from 'fs';
@@ -18,6 +18,7 @@ import { readStatusLayoutSeparately, runRepositoryProbe } from './status-layout.
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn, launchesFrom } from './git-launch.js';
 import { assertLinkedRepositoryReachable, assertPathReachable, assertRepositoryReachable, directoryExists, execFileAsync, realpathOf } from './reachable-disk.js';
+import { spawnGit, type GitExecOptions, type GitProcess } from '../git-process/index.js';
 import { readWorktreeTopologyFingerprint } from './worktree-fingerprint.js';
 import { createWorktreeRegistry } from './worktree-registry.js';
 import { overlayEnvironment } from '../environment/variables.js';
@@ -1041,7 +1042,7 @@ const isMissingDirectoryError = <Failure>(error: Failure) => {
 export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0 }: GitCommandOptions = {}): Promise<GitCommandResult> => {
   try {
     await directoryReachability.assertReachable(cwd);
-    const options: import('node:child_process').ExecFileOptionsWithStringEncoding = {
+    const options: GitExecOptions & { encoding?: BufferEncoding } = {
       cwd,
       env: envOverride || await buildGitEnv(cwd),
       windowsHide: true,
@@ -2462,7 +2463,7 @@ const GIT_STATUS_STALL_TIMEOUT_MS = 120_000;
 const GIT_UNTRACKED_LISTING_STALL_TIMEOUT_MS = 60_000;
 const GIT_PROBE_TIMEOUT_MS = 30_000;
 
-const killProcessTree = (child: ChildProcess) => {
+const killProcessTree = (child: GitProcess) => {
   if (!child.pid) return;
   if (process.platform === 'win32') {
     try {
@@ -2479,10 +2480,9 @@ const listUntrackedFilesBounded = async (repoRoot: string, dirPath: string, limi
   const env = await buildGitEnv(repoRoot);
   await directoryReachability.assertReachable(repoRoot);
   return new Promise<{ paths: string[]; truncated: boolean }>((resolve, reject) => {
-    const child = spawn(getGitBinary(), gitArgsIn(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z', '--', dirPath]), {
+    const child = spawnGit(getGitBinary(), gitArgsIn(repoRoot, ['ls-files', '--others', '--exclude-standard', '-z', '--', dirPath]), {
       cwd: GIT_LAUNCH_DIRECTORY,
       env,
-      windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     const paths: string[] = [];
@@ -2508,7 +2508,7 @@ const listUntrackedFilesBounded = async (repoRoot: string, dirPath: string, limi
       }, GIT_UNTRACKED_LISTING_STALL_TIMEOUT_MS);
     };
     armStallTimer();
-    child.stdout.on('data', (chunk) => {
+    child.stdout?.on('data', (chunk) => {
       armStallTimer();
       if (truncated) return;
       pending += chunk.toString('utf8');

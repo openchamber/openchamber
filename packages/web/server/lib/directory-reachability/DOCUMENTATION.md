@@ -35,7 +35,9 @@ folder, and `../git/service.ts` checks before it starts git.
   process waits for its working directory on the calling thread on every
   platform. Git that runs on its own never starts in the project at all: it
   starts in the temporary folder with `-C` (`../git/git-launch.ts`), so a share
-  that drops between the check and the start holds only the git process.
+  that drops between the check and the start holds only the git process. Most
+  of the git service's processes start in the helper of `../git-process`,
+  which keeps the same temporary folder and `-C`.
 
 ## Decisions
 
