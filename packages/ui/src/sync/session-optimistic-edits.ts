@@ -58,6 +58,7 @@ function createFieldEdits<T>(lens: FieldLens<T>) {
     const entry: PendingField<T> = existing && existing.isCurrentRuntime()
       ? existing
       : { count: 0, writes: 0, base: lens.read(held), shown: lens.read(held), confirmed: null, isCurrentRuntime }
+    if (entry === existing && lens.read(held) !== entry.shown) entry.base = lens.read(held)
     entry.count += 1
     entry.writes += 1
     const write = entry.writes
