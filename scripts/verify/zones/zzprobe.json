@@ -302,6 +302,10 @@
               "on": "sidebar.settings"
             },
             {
+              "do": "pause",
+              "ms": 800
+            },
+            {
               "do": "click",
               "on": "dialog.button",
               "text": "Chat",
@@ -338,6 +342,14 @@
             {
               "do": "open",
               "session": "s"
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller"
+            },
+            {
+              "do": "pause",
+              "ms": 800
             },
             {
               "do": "probe",
@@ -396,6 +408,10 @@
               "on": "sidebar.settings"
             },
             {
+              "do": "pause",
+              "ms": 800
+            },
+            {
               "do": "click",
               "on": "dialog.button",
               "text": "Chat",
@@ -432,6 +448,14 @@
             {
               "do": "open",
               "session": "s"
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller"
+            },
+            {
+              "do": "pause",
+              "ms": 800
             },
             {
               "do": "probe",
