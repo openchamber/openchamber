@@ -143,7 +143,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           onFindWordRequest={onFindWordRequest}
           onFullContextChange={onFullContextChange}
           findReveal={findReveal}
-          leadingAction={
+          trailingAction={
             <StageActionButton
               symbol={actionSymbol}
               label={actionLabel}
@@ -204,7 +204,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           }}
           className="flex min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-muted-foreground"
         >
-          <span aria-hidden className="size-6 shrink-0" />
+          <span aria-hidden className="size-5 shrink-0" />
           <span dir="auto" className="min-w-0 flex-1 truncate typography-ui-label">{path}</span>
         </div>
       )}

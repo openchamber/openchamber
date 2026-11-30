@@ -40,6 +40,7 @@ const FILE_ACTIONS_MASK_ON_REVEAL_CLASS = [
     'group-has-[:focus-visible]/header:[mask-image:var(--file-actions-mask)]',
     'group-focus-visible/header:[mask-image:var(--file-actions-mask)]',
 ].join(' ');
+const END_SLOTS_OFFSET = ['end-0 pe-3', 'end-11', 'end-19'] as const;
 const FILE_ACTIONS_REVEAL_CLASS = 'pointer-events-none opacity-0 group-hover/header:pointer-events-auto group-hover/header:opacity-100 group-has-[:focus-visible]/header:pointer-events-auto group-has-[:focus-visible]/header:opacity-100 group-focus-visible/header:pointer-events-auto group-focus-visible/header:opacity-100';
 interface MultiFileDiffEntryProps {
     visible?: boolean;
@@ -74,7 +75,7 @@ interface MultiFileDiffEntryProps {
     onFindWordRequest?: (path: string, request: DiffFindWordRequest) => void;
     onFullContextChange?: (path: string, full: boolean) => void;
     findReveal?: DiffFindReveal | null;
-    leadingAction?: React.ReactNode;
+    trailingAction?: React.ReactNode;
     extraFileActions?: React.ReactNode;
     hideExpandChevron?: boolean;
     isReviewed?: boolean;
@@ -114,7 +115,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     onFindWordRequest,
     onFullContextChange,
     findReveal = null,
-    leadingAction,
+    trailingAction,
     extraFileActions,
     hideExpandChevron = false,
     isReviewed = false,
@@ -534,12 +535,11 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                     <div className={cn(
                         'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-2',
                         FILE_ACTIONS_MASK,
-                        reviewAtEnd && '[--file-actions-end-padding:0rem]',
+                        (reviewAtEnd || trailingAction) && '[--file-actions-end-padding:0rem]',
                         actionsPinned ? '[mask-image:var(--file-actions-mask)]' : FILE_ACTIONS_MASK_ON_REVEAL_CLASS,
                         '[@media(hover:none)]:![mask-image:none]',
                     )}>
                     <div className="relative flex min-w-0 flex-1 items-center gap-2">
-                        {leadingAction}
                         {!hideExpandChevron && (
                             <span className="flex size-5 items-center justify-center opacity-70 group-hover/header:opacity-100">
                                 {isExpanded ? (
@@ -580,7 +580,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                         ref={setFileActionsElement}
                         className={cn(
                             'absolute inset-y-0 z-10 flex items-center gap-2 transition-opacity [@media(hover:none)]:hidden',
-                            reviewAtEnd ? 'end-11' : 'end-0 pe-3',
+                            END_SLOTS_OFFSET[(reviewAtEnd ? 1 : 0) + (trailingAction ? 1 : 0)],
                             !actionsPinned && FILE_ACTIONS_REVEAL_CLASS,
                         )}
                     >
@@ -594,6 +594,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                             {isReviewed || actionsArmed || actionsPinned || hasTouchOnlyPointer ? reviewButton : null}
                         </span>
                     )}
+                    {trailingAction ? <span className="ms-2 flex w-6 shrink-0 items-center">{trailingAction}</span> : null}
                 </div>
                 {wholeFileComment.editor}
             </div>
