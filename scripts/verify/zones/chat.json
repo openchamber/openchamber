@@ -2453,7 +2453,7 @@
             {"do": "type", "text": " בבקשה קראו את ההערות לפני הסקירה $prompt-guide"},
             {"do": "see", "on": "composer.popup", "text": "Prompt checklist"},
             {"do": "press", "key": "Tab"},
-            {"do": "type", "text": "@prompt-helper"},
+            {"do": "type", "text": "@prompt-hel"},
             {"do": "click", "on": "composer.agentSuggestion", "text": "@prompt-helper", "exact": true},
             {"do": "click", "on": "composer.send"},
             {"do": "see", "on": "chat.answer", "text": "The review prompt arrived.", "timeout": 60},
