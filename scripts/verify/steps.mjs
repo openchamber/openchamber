@@ -529,6 +529,13 @@ const ACTIONS = {
     await ctx.page.screenshot(join(ctx.dir, `${String(++ctx.shots).padStart(2, "0")}-${step.name}.png`))
     ctx.artifacts.push(`${String(ctx.shots).padStart(2, "0")}-${step.name}.png`)
   },
+  async probe(step, ctx) {
+    const value = await ctx.page.evaluate(step.js)
+    const name = `probe-${++ctx.shots}-${step.name ?? "value"}.json`
+    writeFileSync(join(ctx.dir, name), JSON.stringify(value, null, 2))
+    ctx.artifacts.push(name)
+    console.log(`PROBE ${step.name ?? ""} ${JSON.stringify(value).slice(0, 4000)}`)
+  },
   async inspect(step, ctx) {
     const found = await ctx.page.evaluate(`${DEEP_QUERY}(${JSON.stringify(step.selector)}).slice(0, ${step.limit ?? 30}).map((element) => ({
       tag: element.tagName.toLowerCase(),
