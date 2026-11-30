@@ -2740,6 +2740,37 @@
           ]
         }
       ]
+    },
+    {
+      "id": "read-files",
+      "name": "Opening files the agent read",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/engine/native/tools/staticToolRow.ts", "packages/ui/src/components/chat/message/parts/staticToolDetails.ts"],
+      "what": "The files the agent read are clickable in the transcript.",
+      "reach": "Open a turn that read two files and click their names in the Read File rows.",
+      "proof": "Both file buttons show. Each click selects the corresponding tab in Files and shows that file's content.",
+      "scenarios": [
+        {
+          "id": "open-files",
+          "kind": "path",
+          "title": "Both Read File buttons open their own file in Files",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "summary"}},
+            {"do": "file.write", "path": "arrival.md", "content": "# Arrival starts at dawn\n"},
+            {"do": "file.write", "path": "departure.md", "content": "# Departure leaves at dusk\n"},
+            {"do": "session.create", "as": "s", "title": "Read two files"},
+            {"do": "session.send", "session": "s", "prompt": "Read the two verification notes."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.readFileButton", "name": "arrival.md", "text": "arrival.md", "exact": true, "count": 1},
+            {"do": "see", "on": "chat.readFileButton", "name": "departure.md", "text": "departure.md", "exact": true, "count": 1},
+            {"do": "click", "on": "chat.readFileButton", "name": "arrival.md", "dismissToasts": true},
+            {"do": "see", "on": "panel.activeTab", "text": "arrival.md", "exact": true},
+            {"do": "see", "on": "files.preview", "text": "Arrival starts at dawn"},
+            {"do": "click", "on": "chat.readFileButton", "name": "departure.md", "dismissToasts": true},
+            {"do": "see", "on": "panel.activeTab", "text": "departure.md", "exact": true},
+            {"do": "see", "on": "files.preview", "text": "Departure leaves at dusk"}
+          ]
+        }
+      ]
     }
   ]
 }
