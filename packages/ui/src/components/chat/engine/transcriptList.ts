@@ -129,7 +129,7 @@ export class TranscriptList {
         this.listObserver.observe(header);
         this.listObserver.observe(footer);
         this.listObserver.observe(scroller);
-        for (const slot of this.slots) this.observe(slot);
+        for (const slot of this.slots) if (slot.built) this.observe(slot);
         scroller.addEventListener('scroll', this.onScroll, { passive: true });
         list.addEventListener('focusout', this.retryRelease);
         this.requestWindow();
@@ -415,7 +415,6 @@ export class TranscriptList {
         this.slotByKey.set(row.key, slot);
         this.slotByCarrier.set(carrier, slot);
         this.refreshShellHeight(slot);
-        if (this.connected) this.observe(slot);
         return slot;
     }
 
@@ -457,7 +456,12 @@ export class TranscriptList {
         const metrics = this.metrics();
         slot.rawEstimate = estimateTimelineRowSize(slot.row, metrics) ?? DEFAULT_ROW_ESTIMATE_PX;
         slot.estimate = readRememberedRowHeight(this.options.memoryScope, slot.key, this.listWidth(), slot.rawEstimate) ?? slot.rawEstimate;
-        if (!slot.built) setStyleHeight(slot.carrier, slot.estimate);
+        if (!slot.built) this.setShellHeight(slot, slot.estimate);
+    }
+
+    private setShellHeight(slot: Slot, height: number): void {
+        setStyleHeight(slot.carrier, height);
+        slot.height = height;
     }
 
     private buildSlot(slot: Slot): void {
@@ -468,6 +472,7 @@ export class TranscriptList {
         setStyleHeight(slot.carrier, null);
         slot.carrier.setAttribute('data-row-built', '');
         this.options.renderer.build(slot);
+        if (this.connected) this.observe(slot);
     }
 
     private releaseSlot(slot: Slot): void {
@@ -477,7 +482,8 @@ export class TranscriptList {
         slot.built = false;
         this.window.forget(slot);
         slot.carrier.removeAttribute('data-row-built');
-        setStyleHeight(slot.carrier, height > 0 ? height : slot.estimate);
+        this.unobserve(slot);
+        this.setShellHeight(slot, height > 0 ? height : slot.estimate);
         this.options.renderer.release(slot);
     }
 
