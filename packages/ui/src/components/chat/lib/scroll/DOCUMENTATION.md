@@ -42,6 +42,18 @@ detach and Markdown cache capture in a microtask, then clears only a detached
 node that is no longer current, because ref reattachment and Strict Mode can
 reuse it during the commit.
 
+### Why the scroll spy reads turn positions live
+
+The active turn (`scrollSpy.ts`) is the last turn whose top is above the
+reading line. The spy keeps its turn nodes in document order, which in normal
+flow is vertical order, and finds that turn with a binary search over live
+`getBoundingClientRect` reads: a few dozen reads per frame however many turns
+are mounted. It used to cache every turn's offset, re-measure all of them
+after any change below the scroll node and observe each turn's size; while
+scrolling or streaming a long session that was about 9 ms/s of forced layout
+reads on an M5. Only the scroll node's size and its mutations schedule a
+check; a register or unregister re-sorts the nodes.
+
 ### Why keyboard glide targets wait for geometry
 
 The next frame observes the keyboard strip, composer slot and tail spacer after
