@@ -15,6 +15,8 @@ const CLAUDE_CACHE_LIFETIME_MS = 5 * 60 * 1000;
 const AFTER_CACHE_MS = 30 * 1000;
 const READ_TIMEOUT_MS = 10 * 1000;
 const PENDING_TTL_MS = 2 * 60 * 1000;
+const INVENTORY_RETRY_MS = 1000;
+const INVENTORY_MAX_RETRY_MS = 60_000;
 
 export interface LeadChild {
   id: string;
@@ -39,7 +41,7 @@ export interface SessionLeadRuntimeOptions {
   readModel: (sessionId: string, directory: string) => Promise<LeadModel | null>;
   isSessionWarm?: ((sessionId: string, cacheLifetimeMs: number) => boolean) | undefined;
   listChildren: (sessionId: string) => Promise<LeadChild[]>;
-  listLeads: () => Promise<{ id: string; directory: string }[]>;
+  listLeads: (signal: AbortSignal) => Promise<{ id: string; directory: string }[]>;
   clearInherited: (sessionId: string, parentId: string, directory: string) => Promise<{ changed: boolean }>;
   quiet?: Pick<QuietCompaction, 'mark' | 'unmark'> | undefined;
   fetchImpl?: typeof fetch;
@@ -128,6 +130,8 @@ export const createSessionLeadRuntime = ({
   const generations = new Map<string, number>();
   const pending = new Map<string, { at: number; digest: LeadDigest | undefined }>();
   const idles = new Map<string, number>();
+  let resumeController: AbortController | null = null;
+  let resumeRetry: ReturnType<typeof setTimeout> | null = null;
 
   const nextGeneration = (sessionId: string) => {
     const generation = (generations.get(sessionId) ?? 0) + 1;
@@ -203,13 +207,13 @@ export const createSessionLeadRuntime = ({
     }
   };
 
-  const arm = async (sessionId: string, directory: string, idleSince: () => Promise<number>) => {
+  const arm = async (sessionId: string, directory: string, idleSince: () => Promise<number>, isResumeCurrent = () => true) => {
     const seen = generations.get(sessionId) ?? 0;
     const lead = readLead(await readSessionMetadata(sessionId, { directory }).catch(() => undefined));
     if (!lead) return;
     const lifetime = sleepLifetime(await readModel(sessionId, directory).catch(() => null));
     const idleAt = await idleSince();
-    if (!isCurrent(sessionId, seen)) return;
+    if (!isCurrent(sessionId, seen) || !isResumeCurrent()) return;
     cancel(sessionId);
     const generation = generations.get(sessionId) ?? 0;
     timers.set(sessionId, setTimer(() => {
@@ -220,11 +224,30 @@ export const createSessionLeadRuntime = ({
     }, Math.max(0, idleAt + lifetime + AFTER_CACHE_MS - now())));
   };
 
-  const resumeSleep = async () => {
-    const leads = await listLeads().catch((error: Error) => {
-      warn('[session-lead] could not list leads to resume sleep compaction:', error.message);
-      return [];
-    });
+  const pauseResume = () => {
+    resumeController?.abort();
+    resumeController = null;
+    if (resumeRetry !== null) clearTimer(resumeRetry);
+    resumeRetry = null;
+  };
+
+  const restoreTimers = async (signal: AbortSignal, retryDelay: number) => {
+    const current = () => !signal.aborted;
+    let leads;
+    try {
+      leads = await listLeads(signal);
+    } catch (error) {
+      if (!current()) return;
+      warn('[session-lead] could not list leads to resume sleep compaction:', error instanceof Error ? error.message : String(error));
+      resumeRetry = setTimer(() => {
+        if (!current()) return;
+        resumeRetry = null;
+        return restoreTimers(signal, Math.min(retryDelay * 2, INVENTORY_MAX_RETRY_MS));
+      }, retryDelay);
+      resumeRetry.unref?.();
+      return;
+    }
+    if (!current()) return;
     for (const { id, directory } of leads) {
       const idleSince = async () => {
         const turn = await lastTurn(id, directory).catch(() => null);
@@ -232,8 +255,14 @@ export const createSessionLeadRuntime = ({
         const latest = Math.max(turn.endedAt ?? -Infinity, idles.get(id) ?? -Infinity);
         return Number.isFinite(latest) ? latest : now();
       };
-      void arm(id, directory, idleSince);
+      void arm(id, directory, idleSince, current);
     }
+  };
+
+  const resumeSleep = () => {
+    pauseResume();
+    resumeController = new AbortController();
+    return restoreTimers(resumeController.signal, INVENTORY_RETRY_MS);
   };
 
   const processPayload = (payload: TranslatedEvent, directory: string) => {
@@ -271,8 +300,9 @@ export const createSessionLeadRuntime = ({
   };
 
   const stop = () => {
+    pauseResume();
     for (const sessionId of [...timers.keys()]) cancel(sessionId);
   };
 
-  return { processPayload, resumeSleep, sleepSummary, isBusy, stop };
+  return { processPayload, resumeSleep, pauseResume, sleepSummary, isBusy, stop };
 };

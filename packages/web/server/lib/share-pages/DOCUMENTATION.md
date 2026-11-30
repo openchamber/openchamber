@@ -89,7 +89,9 @@ Every change to a group is broadcast on the OpenChamber control stream as
   the error and leaves the others; uploads within a group run one at a time.
 - The poller makes one batched `/p/states` call per relay per minute (50 ids
   per request) while any share is open or locked, and keeps ticking while an
-  answer is undelivered or an ack is pending. It polls at once on start, after
+  answer is undelivered or an ack is pending. It starts the heartbeat for live
+  work restored from disk or created by an upload, and clears it when the
+  last work settles. It polls at once on start, after
   OpenCode's event hub connects, after a wake (a 15 s heartbeat that fires more
   than 45 s late means the clock jumped), and on the relay's control-socket
   nudge `{ type: 'share-state', shareId }` while the private relay host runs
