@@ -13,10 +13,13 @@ import { topUpV1Migration } from './v1-migration-topup.js';
 import { attachSharedService, restoreSharedServiceState, type SharedOpenCodeServiceConnector } from './shared-service.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { stopWindowsProcessesListeningOnPort } from './windows-port-processes.js';
+import type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
 import type { ChildProcess } from 'node:child_process';
 import type { Application } from '../shared/http-contracts.js';
 import type { DiagnosticJournal } from '../diagnostics/contracts.js';
 import type { EnvironmentVariables, ProcessEnvironment } from '../environment/variables.js';
+
+export type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
 
 export interface ManagedOpenCodeProcess {
   url: string | null | undefined;
@@ -32,20 +35,6 @@ export interface ManagedOpenCodeProcessSnapshot {
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
   stderrTail: string;
-}
-
-export interface OpenCodeHealthFailure {
-  class: string;
-  detail: string;
-}
-
-export interface OpenCodeHealthResult {
-  healthy: boolean;
-  failure: OpenCodeHealthFailure | null;
-}
-
-export interface OpenCodeHealthProbeResult extends OpenCodeHealthResult {
-  at: number;
 }
 
 export interface OpenCodeLaunchDiagnostics {
@@ -976,8 +965,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const sharedServiceTarget = () => ({ state, setOpenCodePort, recordDiagnostic: (event: string) => diagnosticJournal.record(event), syncToHmrState, killProcessOnPort, waitForPortRelease, setupProxy: () => state.expressApp && setupProxy(state.expressApp), ensureOpenCodeApiPrefix, onOpenCodeRestarted });
 
+  const skipStartWithoutTarget = env.ENV_SKIP_OPENCODE_START && !env.ENV_EFFECTIVE_PORT;
+  const missingSkipStartTarget = 'Skip-start mode requires OPENCODE_HOST or OPENCODE_PORT to identify the external OpenCode server.';
+
   const restartOpenCode = async (reason = 'managed-restart', { whileStopped }: { whileStopped?: () => Promise<void> } = {}): Promise<boolean> => {
     if (state.isShuttingDown) return false;
+    if (skipStartWithoutTarget) throw new Error(missingSkipStartTarget);
     while (state.currentRestartPromise || bootstrapRetryRun) {
       if (state.currentRestartPromise && !whileStopped) return state.currentRestartPromise;
       await (state.currentRestartPromise ?? bootstrapRetryRun)?.catch(() => {});
@@ -1292,6 +1285,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       }
 
       syncFromHmrState();
+      if (skipStartWithoutTarget) throw new Error(missingSkipStartTarget);
+
       const markExternalConnected = (message: string) => {
         console.log(message);
         state.openCodeBaseUrl = env.ENV_CONFIGURED_OPENCODE_HOST?.origin ?? null;
@@ -1381,6 +1376,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const scheduleBootstrapRetry = (bootstrap: () => Promise<void>, onAlreadyRunning: () => void) => {
     if (
       !lastBootstrapError.cause
+      || skipStartWithoutTarget
       || isBinaryRejected(lastBootstrapError.cause)
       || state.openCodeProcess
       || state.isExternalOpenCode
