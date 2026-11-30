@@ -27,7 +27,10 @@ const SignInForm: React.FC<SignInFormProps> = ({ request, onAnswer }) => {
   const titleId = React.useId();
 
   return (
-    <div className="oc-glass-backdrop absolute inset-0 z-10 flex items-center justify-center bg-surface-overlay/60 p-4">
+    <div
+      className="oc-glass-backdrop absolute inset-0 z-10 flex items-center justify-center bg-surface-overlay/60 p-4"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}
+    >
       <form
         role="dialog"
         aria-modal="true"

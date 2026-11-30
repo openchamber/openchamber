@@ -88,6 +88,10 @@ test('Escape cancels, a retry says the last try failed, and a committed navigati
   await ask({ requestId: 'r1', webContentsId: 7, url: 'http://localhost:4747/', retry: true });
   expect(form()?.textContent).toContain('Wrong username or password');
 
+  const backdropPress = new Event('mousedown', { bubbles: true, cancelable: true });
+  form()?.parentElement?.dispatchEvent(backdropPress);
+  expect(backdropPress.defaultPrevented).toBe(true);
+
   await act(async () => { form()?.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 'Escape' })); });
   expect(answers).toEqual([{ requestId: 'r1', credentials: null }]);
   expect(form()).toBeNull();
