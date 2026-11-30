@@ -464,7 +464,6 @@
   "chat.promptSkill": {"selector": "[data-user-message-bubble] [data-skill-name=\"{name}\"]", "means": "A named skill chip in a sent prompt."},
   "chat.promptAgent": {"selector": "[data-user-message-bubble] a[data-openchamber-agent-mention][href]", "means": "An agent mention link in a sent prompt."},
   "chat.promptProse": {"selector": "[data-user-message-bubble] [data-markdown-content] p", "means": "A paragraph of a sent prompt; pair it with its prose."},
-  "panel.activeTab": {"selector": "[data-right-slot] [role=\"tab\"][aria-selected=\"true\"]", "means": "The selected tab in the right panel."},
   "chat.noticeDisclosure": {"selector": "[data-message-id] [role=\"button\"][aria-controls][aria-label=\"{label}\"]", "means": "An answer's session notice disclosure, by its heading and Show or Hide what the agent received label."},
   "chat.noticeEmphasis": {"selector": "[data-message-id] [data-reasoning-block-id] strong", "means": "Bold Markdown in the details of a session notice."},
   "chat.noticeLine": {"selector": "[data-message-id] span[title]", "means": "A plain session notice line in an answer; pair it with its visible text."},
