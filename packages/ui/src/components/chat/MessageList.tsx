@@ -17,7 +17,6 @@ import { useApprovalFooter } from './timeline/useApprovalFooter';
 import { useUserSendAnimation } from './timeline/useUserSendAnimation';
 import { useTimelineRowIndexes } from './timeline/useTimelineRowIndexes';
 import { useFoldMotion } from '@/hooks/useFoldMotion';
-import { useScrollHoverPause } from '@/hooks/useScrollHoverPause';
 import { useMessageListHandle } from './timeline/useMessageListHandle';
 import { useTranscriptList } from '@/hooks/useTranscriptList';
 import { DelegatedTooltip } from '@/components/ui/row-tooltip';
@@ -175,7 +174,6 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         nativeContext,
     });
 
-    useScrollHoverPause(transcript.scroller);
     const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);
 
     return (
