@@ -467,5 +467,6 @@
   "chat.noticeDisclosure": {"selector": "[data-message-id] [role=\"button\"][aria-controls][aria-label=\"{label}\"]", "means": "An answer's session notice disclosure, by its heading and Show or Hide what the agent received label."},
   "chat.noticeEmphasis": {"selector": "[data-message-id] [data-reasoning-block-id] strong", "means": "Bold Markdown in the details of a session notice."},
   "chat.noticeLine": {"selector": "[data-message-id] span[title]", "means": "A plain session notice line in an answer; pair it with its visible text."},
-  "chat.noticePullRequest": {"selector": "[data-message-id] a[href=\"{url}\"]", "means": "The pull request link in an answer's session notice."}
+  "chat.noticePullRequest": {"selector": "[data-message-id] a[href=\"{url}\"]", "means": "The pull request link in an answer's session notice."},
+  "chat.renderedPage": {"selector": "iframe[title=\"{title}\"]", "means": "A rendered page card in the transcript, by its accessible title."}
 }

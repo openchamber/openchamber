@@ -840,6 +840,28 @@ const VERIFY_TURNS = [
     prompt: "The sample release checks passed.",
     answer: "The sample release notes are ready.\n",
   },
+  {
+    id: "verify_hoisted_page",
+    prompt: "Show the release checklist between verification steps.",
+    steps: [
+      {
+        text: "Reading the release notes first.",
+        calls: [{ name: "read", arguments: { path: "src/api/retry.ts" } }],
+      },
+      {
+        text: "Putting the checklist here.",
+        calls: [{
+          name: "openchamber_render",
+          arguments: { action: "render.page", parameters: { title: "Release checklist", html: "<p>Review the release notes before publishing.</p>" } },
+        }],
+      },
+      {
+        text: "Checking the release gate next.",
+        calls: [{ name: "shell", arguments: { command: fixtureCommand({ gate: "release-checklist.ready" }) } }],
+      },
+    ],
+    answer: "The release checks are complete.\n",
+  },
 ]
 
 const TURNS = [
