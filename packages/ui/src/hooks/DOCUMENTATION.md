@@ -50,7 +50,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 ### Scroll hover pause
 
-- `useScrollHoverPause` marks the transcript scroller `data-scroll-paused` while a mouse or trackpad scrolls it, and clears it 150 ms after the last scroll event; `index.css` then takes pointer events off the content. A scroll with a button held (a drag selection extending past the edge) or from touch never pauses, and a press clears a pause at once, so selection, clicks and touch gestures behave as before.
+- `useScrollHoverPause` marks the transcript scroller `data-scroll-paused` on each `wheel` event (a mouse wheel or trackpad, momentum included) and clears it 150 ms after the last one; `index.css` then takes pointer events off the content. Only `wheel` arms it, and never with a button held: a scroll the app makes itself (following a stream), a scrollbar drag, keys, touch and a drag selection past the edge never pause. Any pointer movement or press ends a pause at once. A press with the pointer perfectly still within that window still lands on the scroller rather than the content.
 - The reason is Tailwind's `group-hover`, which compiles to `.x:is(:where(.group):hover *)`. The trailing `*` gives Chromium an invalidation set that marks every descendant of an element whose `:hover` changed, so as rows moved under a still pointer each entered or left row (a whole message) was restyled: frames of 30 to 60 ms in the M5 scroll traces. The set is built from every `group-hover` class in the app, so the pause, not a change of those classes, is what stops it.
 
 ### List scroll memory

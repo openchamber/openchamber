@@ -1077,7 +1077,7 @@ html:not(.dark) .chat-scroll {
   contain: layout style paint;
 }
 
-/* While a mouse or trackpad scrolls the transcript (useScrollHoverPause),
+/* While a wheel or trackpad scrolls the transcript (useScrollHoverPause),
    its content takes no pointer events, so :hover stays put. Tailwind's
    group-hover compiles to `:is(:where(.group):hover *)`, and that trailing
    `*` makes every hover change restyle the hovered element's whole subtree:

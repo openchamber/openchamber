@@ -41,14 +41,16 @@ const mount = async () => {
   return { scroller, fire, unmount: () => act(async () => root.unmount()) };
 };
 
-test('a mouse scroll pauses pointer events on the content until the scroll rests', async () => {
+test('a wheel pauses hover on the content until the scroll rests; a scroll the app makes does not', async () => {
   const { scroller, fire, unmount } = await mount();
   jest.useFakeTimers();
   try {
     fire('scroll');
+    expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+    fire('wheel', { buttons: 0 });
     expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
     jest.advanceTimersByTime(100);
-    fire('scroll');
+    fire('wheel', { buttons: 0 });
     jest.advanceTimersByTime(100);
     expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
     jest.advanceTimersByTime(100);
@@ -59,20 +61,22 @@ test('a mouse scroll pauses pointer events on the content until the scroll rests
   await unmount();
 });
 
-test('a scroll with a button held or from touch does not pause, and a press ends a pause', async () => {
+test('moving the pointer or pressing ends a pause, a held button keeps it off, and unmount clears it', async () => {
   const { scroller, fire, unmount } = await mount();
-  fire('scroll');
-  fire('pointerdown', { pointerType: 'mouse' });
+  fire('wheel', { buttons: 0 });
+  fire('pointermove', { movementX: 0, movementY: 0 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
+  fire('pointermove', { movementX: 0, movementY: 2 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('scroll');
+  fire('wheel', { buttons: 0 });
+  fire('pointerdown');
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  fire('wheel', { buttons: 0 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
   fire('pointerup');
-  fire('pointerdown', { pointerType: 'touch' });
-  fire('pointerup');
-  fire('scroll');
+  fire('wheel', { buttons: 1 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('pointermove', { pointerType: 'mouse' });
-  fire('scroll');
+  fire('wheel', { buttons: 0 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
   await unmount();
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
