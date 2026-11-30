@@ -2426,6 +2426,47 @@
           ]
         }
       ]
+    },
+    {
+      "id": "prompt-parts",
+      "name": "Attachments and mentions in a sent prompt",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/user/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/messagePopup.tsx", "packages/ui/src/components/chat/FileAttachment.tsx", "packages/ui/src/components/chat/message/parts/userTextPartContent.ts", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx", "packages/ui/src/index.css"],
+      "what": "A sent prompt shows its attached file, inline file chip, skill and agent mentions, and right-to-left prose.",
+      "reach": "Attach a text file from the composer, type Hebrew prose, pick a skill and a subagent from autocomplete, and send.",
+      "proof": "The attachment tile, inline chip, and both mentions show in the prompt. The prose flows right to left and clicking the inline chip previews the file's contents.",
+      "scenarios": [
+        {
+          "id": "send-and-preview",
+          "kind": "path",
+          "title": "A sent right-to-left prompt shows its mentions and opens the inline attachment preview",
+          "steps": [
+            {"do": "file.write", "path": ".opencode/skills/prompt-guide/SKILL.md", "content": ["---", "name: prompt-guide", "description: Prompt checklist", "---", "Read the attached notes."]},
+            {"do": "file.write", "path": ".opencode/agents/prompt-helper.md", "content": ["---", "description: Prompt reviewer", "mode: subagent", "---", "Review the attached notes."]},
+            {"do": "session.create", "as": "s", "title": "Chat prompt parts"},
+            {"do": "open", "session": "s"},
+            {"do": "chooseFiles", "files": [{"name": "review-notes.txt", "content": "The notes are ready for review."}]},
+            {"do": "click", "on": "composer.attach"},
+            {"do": "click", "on": "menu.item", "text": "Attach files"},
+            {"do": "see", "on": "composer.attachmentChip", "name": "review-notes.txt"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "press", "key": "End", "mods": ["mod"]},
+            {"do": "type", "text": " בבקשה קראו את ההערות לפני הסקירה $prompt-guide"},
+            {"do": "see", "on": "composer.popup", "text": "Prompt checklist"},
+            {"do": "press", "key": "Tab"},
+            {"do": "type", "text": "@prompt-helper"},
+            {"do": "click", "on": "composer.agentSuggestion", "text": "@prompt-helper", "exact": true},
+            {"do": "click", "on": "composer.send"},
+            {"do": "see", "on": "chat.answer", "text": "The review prompt arrived.", "timeout": 60},
+            {"do": "see", "on": "chat.promptAttachment", "name": "review-notes.txt", "text": "review-notes.txt"},
+            {"do": "see", "on": "chat.promptSkill", "name": "prompt-guide", "text": "prompt-guide", "exact": true},
+            {"do": "see", "on": "chat.promptAgent", "text": "@prompt-helper", "exact": true},
+            {"do": "style", "on": "chat.promptProse", "text": "בבקשה קראו את ההערות לפני הסקירה", "property": "direction", "equals": "rtl"},
+            {"do": "click", "on": "chat.promptAttachmentChip", "name": "review-notes.txt", "text": "review-notes.txt", "exact": true},
+            {"do": "see", "on": "dialog", "text": "review-notes.txt"},
+            {"do": "see", "on": "dialog", "text": "The notes are ready for review."}
+          ]
+        }
+      ]
     }
   ]
 }

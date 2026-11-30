@@ -824,6 +824,11 @@ const VERIFY_TURNS = [
     prompt: "The command the user ran from your reply has ended; its output is above. Continue from it.",
     answer: "The verification command finished.\n",
   },
+  {
+    id: "verify_prompt_parts",
+    prompt: "בבקשה קראו את ההערות לפני הסקירה",
+    answer: "The review prompt arrived.\n",
+  },
 ]
 
 const TURNS = [
