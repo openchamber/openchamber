@@ -78,6 +78,8 @@ The selection code is `changed.mjs`, tested without a stand in `changed.test.mjs
 
 Pull requests play `--changed` against their base in four parts (`behavior-net` in `.github/workflows/oc-review.yml`), with `--retry-failed`. The check is not required. `.github/workflows/behavior-net.yml` plays the whole net every night on the default branch in six parts, and from those results rewrites `requests.json`; when the file differs it opens a pull request from `ci/net-requests`.
 
+To play only the scenarios selected by a pushed branch without opening a pull request, run `gh workflow run "behavior net" --ref <branch> -f base=origin/bohdan/dev`. The run compares the branch with the supplied Git ref, plays the selection in six parts, and skips the `requests.json` refresh. Omit `base` to play the whole net.
+
 ## The feature map
 
 A zone file:
