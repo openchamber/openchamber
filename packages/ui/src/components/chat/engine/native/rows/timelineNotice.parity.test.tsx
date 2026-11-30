@@ -1,4 +1,5 @@
-import { afterAll, afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, expect, jest, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import React, { act } from 'react';
 import type { Message, Metadata, Session, SyntheticMessage } from '@/lib/opencode/model';
 import type { ChatMessageEntry } from '../../../lib/turns/types';
@@ -9,21 +10,18 @@ import { installDom } from '../testing/dom';
 const dom = installDom();
 const { ParityHarness, parityHtml } = await import('../testing/parity');
 const { RowView } = await import('./rowView');
-const { TimelineNotice, SessionPromptNotice } = await import('../../../message/TimelineNotice');
-const { default: TurnItem } = await import('../../../components/TurnItem');
-const { NestedRow } = await import('../../../components/NestedRow');
 const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecords');
 const { createLiveTailStore } = await import('../../../timeline/liveTailStore');
 const { keepCommandSubagentReports } = await import('@/lib/opencode/subagent-run');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useChildStoreManager } = await import('@/sync/directory-sync-hooks');
-const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
 await loadMarkdownRendererModule();
 
 const sessionID = 'parity-session';
-const time = { created: Date.now() - 200, completed: Date.now() };
+const completed = Date.now();
+const time = { created: completed - 200, completed };
 const noop = () => {};
 const env: TimelineRowContextValue = {
     turnExpansion: new Map(), onToggleTurnActivity: noop, shouldAnimateUserMessage: () => false,
@@ -112,15 +110,15 @@ function noticeHtml(root: Node) {
     return parityHtml(copy);
 }
 
-function compareMarkup() {
-    const oracle = document.querySelector('[data-parity-oracle]');
-    if (!oracle) throw new Error('Expected a React notice');
-    expect(noticeHtml(harness.native)).toBe(noticeHtml(oracle));
+function compareMarkup(slug: string, actual: Node = harness.native) {
+    const fixture = readFileSync(new URL(`./__fixtures__/timelineNotice/${slug}.html`, import.meta.url), 'utf8');
+    const html = fixture.slice(fixture.indexOf('\n') + 1).replace(/\n$/, '');
+    expect(noticeHtml(actual)).toBe(html);
 }
 
-async function draw(row: RenderRow, oracle: React.ReactNode) {
+async function draw(row: RenderRow, providersChild?: React.ReactNode) {
     harness = new ParityHarness();
-    const context = await harness.render(oracle);
+    const context = await harness.render(providersChild);
     await harness.commit(() => { view = new RowView(harness.native, row, env, context); });
 }
 
@@ -128,11 +126,10 @@ function firstRow(info: Message, isFirstRow: boolean): RenderRow {
     return { kind: 'ungrouped', key: info.id, entry: { kind: 'ungrouped', key: info.id, isFirstRow, message: { info, parts: [] } } };
 }
 
-function turnHead(message: ChatMessageEntry, sessionPrompt: boolean) {
+function turnHead(message: ChatMessageEntry, sessionPrompt: boolean): RenderRow {
     const turn = { ...projectTurnRecords([user]).turns[0], turnId: message.info.id, userMessageId: message.info.id, userMessage: message };
-    const row: RenderRow = { kind: 'turn-head', key: turn.turnId, depth: 0, gapBelow: false, underFold: false, finalMessageId: undefined, sessionPrompt,
+    return { kind: 'turn-head', key: turn.turnId, depth: 0, gapBelow: false, underFold: false, finalMessageId: undefined, sessionPrompt,
         entry: { kind: 'turn', key: turn.turnId, turn, isLastTurn: true } };
-    return { turn, row };
 }
 
 for (const [name, info] of cases) {
@@ -142,11 +139,8 @@ for (const [name, info] of cases) {
             const now = Date.now;
             Date.now = () => time.completed;
             try {
-                if (inTurn) {
-                    const { row, turn } = turnHead({ info, parts: [] }, false);
-                    await draw(row, <NestedRow depth={0}><TurnItem turn={turn} renderMessage={() => <TimelineNotice message={info} />} /></NestedRow>);
-                } else await draw(firstRow(info, true), <TimelineNotice message={info} isFirstRow />);
-                compareMarkup();
+                await draw(inTurn ? turnHead({ info, parts: [] }, false) : firstRow(info, true));
+                compareMarkup(`${name.replaceAll(' ', '-')}-${inTurn ? 'in-turn' : 'first-row'}`);
                 if (name !== 'running subagent' && name !== 'subagent run' && name !== 'running compaction') expect(harness.hub.getSnapshot()).toHaveLength(0);
             } finally { Date.now = now; }
         });
@@ -154,8 +148,8 @@ for (const [name, info] of cases) {
 }
 
 test('a session prompt opens details by keyboard and delegates its native actions', async () => {
-    const { row, turn } = turnHead(user, true);
-    await draw(row, <NestedRow depth={0}><TurnItem turn={turn} sessionPrompt renderMessage={() => null} /></NestedRow>);
+    const row = turnHead(user, true);
+    await draw(row);
     expect(harness.hub.getSnapshot()).toHaveLength(0);
     const context = harness.context();
     if (!context.notices) throw new Error('Expected a notice environment');
@@ -165,7 +159,7 @@ test('a session prompt opens details by keyboard and delegates its native action
     expect(cut.map((button) => button.dataset.rowTooltip)).toEqual([
         context.i18n.t('chat.messageBody.actions.revert'), context.i18n.t('chat.messageBody.actions.fork'),
     ]);
-    compareMarkup();
+    compareMarkup('session-prompt-desktop-collapsed');
     const { revertToMessage, forkFromMessage } = useSessionUIStore.getState();
     useSessionUIStore.setState({
         revertToMessage: async (...args) => { calls.push(['revert', ...args]); return { filesUnchanged: true }; },
@@ -176,40 +170,36 @@ test('a session prompt opens details by keyboard and delegates its native action
     } finally { useSessionUIStore.setState({ revertToMessage, forkFromMessage }); }
     expect(harness.hub.getSnapshot()).toHaveLength(0);
     const toggle = harness.native.querySelector<HTMLElement>('[role="button"]');
-    const oracleToggle = document.querySelector<HTMLElement>('[data-parity-oracle] [role="button"]');
     await harness.commit(() => {
         toggle?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-        oracleToggle?.click();
     });
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
     expect(harness.hub.getSnapshot()).toHaveLength(1);
     const open = harness.native.querySelector<HTMLButtonElement>('[data-message-action-group] button');
     expect(open?.dataset.rowTooltip).toBe(context.i18n.t('contextTooltips.chat.dispatchedOpen'));
-    compareMarkup();
+    compareMarkup('session-prompt-desktop-expanded');
     await harness.commit(() => open?.click());
     expect(calls).toEqual([['revert', sessionID, 'prompt'], ['fork', sessionID, 'prompt'], ['open', 'child']]);
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    await harness.commit(() => {
-        toggle?.click();
-        oracleToggle?.click();
-    });
-    compareMarkup();
-    await harness.commit(() => view.dispose());
+    jest.useFakeTimers();
+    try {
+        await harness.commit(() => toggle?.click());
+        compareMarkup('session-prompt-desktop-closing');
+        await harness.commit(() => view.dispose());
+    } finally {
+        jest.useRealTimers();
+    }
     expect(harness.hub.getSnapshot()).toHaveLength(0);
 });
 
 test('session prompts follow the live title across directories and keep surface-specific actions', async () => {
     useUIStore.setState({ isMobile: true });
-    const { row, turn } = turnHead(user, true);
+    const row = turnHead(user, true);
     let manager: ReturnType<typeof useChildStoreManager> | undefined;
     const Capture = () => { manager = useChildStoreManager(); return null; };
-    const oracle = (mode: React.ComponentProps<typeof ChatSurfaceContext.Provider>['value']) => <ChatSurfaceContext.Provider value={mode}>
-        <Capture />
-        <SessionPromptNotice message={user} origin={{ sessionID: 'child', title: 'Saved title' }} />
-    </ChatSurfaceContext.Provider>;
-    await draw(row, <><Capture /><NestedRow depth={0}><TurnItem turn={turn} sessionPrompt renderMessage={() => null} /></NestedRow></>);
+    await draw(row, <Capture />);
     expect(harness.native.querySelector('bdi')?.textContent).toBe('Saved title');
-    compareMarkup();
+    compareMarkup('session-prompt-mobile-saved-title');
     const directory = '/elsewhere';
     const child: Session = { id: 'child', directory, projectID: 'project', title: ' Live title ', cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: time.created, updated: time.completed } };
@@ -217,7 +207,7 @@ test('session prompts follow the live title across directories and keep surface-
     const context = harness.context();
     await harness.commit(() => view.update(row, env, context));
     expect(harness.native.querySelector('bdi')?.textContent).toBe('Live title');
-    compareMarkup();
+    compareMarkup('session-prompt-mobile-live-title');
     const { notices } = context;
     if (!notices) throw new Error('Expected a notice environment');
     await act(async () => manager?.ensureChild(directory, { bootstrap: false }).setState({
@@ -225,12 +215,10 @@ test('session prompts follow the live title across directories and keep surface-
     }));
     expect(harness.context().notices === notices).toBe(true);
     for (const [surface, count] of [['mini-chat', 1], ['peek', 0]] as const) {
-        await harness.render(oracle(surface));
         await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, surface } }));
-        const expected = document.querySelector('[data-parity-oracle]');
         const actual = harness.native.querySelector('[data-turn-id]');
-        if (!expected || !actual) throw new Error('Expected both notices');
-        expect(noticeHtml(actual)).toBe(noticeHtml(expected));
+        if (!actual) throw new Error('Expected a native notice');
+        compareMarkup(`session-prompt-mobile-${surface}`, actual);
         expect(actual.querySelectorAll('button[data-row-tooltip]')).toHaveLength(count);
         expect(harness.hub.getSnapshot()).toHaveLength(0);
     }
