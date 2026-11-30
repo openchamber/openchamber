@@ -2350,6 +2350,63 @@
           ]
         }
       ]
+    },
+    {
+      "id": "code-blocks",
+      "name": "Code block actions",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/markdown/nativeCodeActions.ts", "packages/ui/src/components/chat/engine/native/markdown/markdownIslands.tsx", "packages/ui/src/components/chat/markdown/ReplyCommand.tsx", "packages/ui/src/components/chat/markdown/useReplyCommand.ts", "packages/ui/src/index.css"],
+      "what": "Copy takes a block's code, Wrap changes line wrapping across blocks, and Run executes a shell block in a finished reply.",
+      "reach": "Open a finished reply with a text fence and a Bash fence.",
+      "proof": "The clipboard contains the chosen fence's source, both blocks wrap and unwrap together, and Run shows the command's successful output below its block.",
+      "scenarios": [
+        {
+          "id": "copy",
+          "kind": "path",
+          "title": "Copy puts the chosen fence's source on the clipboard",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Copy a code block"},
+            {"do": "session.send", "session": "s", "prompt": "Show the verification code blocks."},
+            {"do": "open", "session": "s"},
+            {"do": "clipboard", "set": "clipboard before code copy"},
+            {"do": "click", "on": "chat.codeCopy", "language": "text"},
+            {"do": "clipboard", "containsLines": ["Code block copy marker", "  This deliberately long line has enough words to wrap onto a second line in the transcript when line wrapping is on."]}
+          ]
+        },
+        {
+          "id": "wrap",
+          "kind": "path",
+          "title": "Wrap in either fence changes the displayed lines in both fences",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Wrap code blocks"},
+            {"do": "session.send", "session": "s", "prompt": "Show the verification code blocks."},
+            {"do": "open", "session": "s"},
+            {"do": "style", "on": "chat.codeLines", "language": "text", "property": "white-space", "equals": "pre-wrap"},
+            {"do": "style", "on": "chat.codeLines", "language": "bash", "property": "white-space", "equals": "pre-wrap"},
+            {"do": "click", "on": "chat.codeWrap", "language": "text", "pressed": "true"},
+            {"do": "style", "on": "chat.codeLines", "language": "text", "property": "white-space", "equals": "pre"},
+            {"do": "style", "on": "chat.codeLines", "language": "bash", "property": "white-space", "equals": "pre"},
+            {"do": "click", "on": "chat.codeWrap", "language": "bash", "pressed": "false"},
+            {"do": "style", "on": "chat.codeLines", "language": "text", "property": "white-space", "equals": "pre-wrap"},
+            {"do": "style", "on": "chat.codeLines", "language": "bash", "property": "white-space", "equals": "pre-wrap"}
+          ]
+        },
+        {
+          "id": "run",
+          "kind": "path",
+          "title": "Run in a settled Bash fence shows the command's output and Finished status",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Run a code block"},
+            {"do": "session.send", "session": "s", "prompt": "Show the verification code blocks."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.codeLines", "language": "text", "text": "Code block copy marker"},
+            {"do": "see", "on": "chat.codeRun", "language": "text", "count": 0},
+            {"do": "gone", "on": "chat.codeRunOutput"},
+            {"do": "click", "on": "chat.codeRun", "language": "bash"},
+            {"do": "see", "on": "chat.codeRunOutput", "text": "v9-code-run-marker", "timeout": 60},
+            {"do": "see", "on": "chat.codeRunOutput", "text": "Finished"}
+          ]
+        }
+      ]
     }
   ]
 }

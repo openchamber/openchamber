@@ -805,6 +805,25 @@ const VERIFY_TURNS = [
     steps: [{ text: "Collecting the attachments.", calls: [{ name: "shell", arguments: { command: "echo verify-attachments", description: "Collect the verification attachments" } }] }],
     answer: "The verification attachments are ready.\n",
   },
+  {
+    id: "verify_code_block_actions",
+    prompt: "Show the verification code blocks.",
+    answer: [
+      "```text",
+      "Code block copy marker",
+      "  This deliberately long line has enough words to wrap onto a second line in the transcript when line wrapping is on.",
+      "```",
+      "",
+      "```bash",
+      "echo v9-code-run-marker This deliberately long command has enough words to wrap onto a second line in the transcript.",
+      "```",
+    ].join("\n"),
+  },
+  {
+    id: "verify_code_block_command_finished",
+    prompt: "The command the user ran from your reply has ended; its output is above. Continue from it.",
+    answer: "The verification command finished.\n",
+  },
 ]
 
 const TURNS = [
