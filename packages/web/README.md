@@ -24,6 +24,11 @@ root. `bun run start:web` runs the source CLI with Bun; `bun run dev`,
 `dev:server`, `dev:server:watch` and tests use sources without a server build.
 `bun run build:server` builds only the backend and its runtime assets.
 
+Vitest gives each suite a scratch directory inside a run-owned temporary root.
+Each suite removes its scratch directory at teardown. The next run also removes
+roots abandoned by an interrupted coordinator after their recorded workers
+have exited. Any live PID keeps its directory, including after PID reuse.
+
 ## Usage
 
 ```bash

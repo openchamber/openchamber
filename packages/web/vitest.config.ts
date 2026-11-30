@@ -24,6 +24,7 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'opencode-server/**/*.test.mjs'],
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    globalSetup: ['./test/temporary-directory.ts'],
     setupFiles: ['./test/isolated-data-dir.ts', './test/loopback-supertest.js'],
     env: {
       OPENCHAMBER_ENTERPRISE_MODE: '',

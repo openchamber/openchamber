@@ -53,6 +53,8 @@ const standEnv = (info) => {
   const env = {
     ...baseEnv(),
     HOME: info.home,
+    GH_CONFIG_DIR: join(info.root, "gh"),
+    TMPDIR: join(info.root, "tmp"),
     XDG_CONFIG_HOME: join(info.root, "xdg"),
     XDG_DATA_HOME: join(info.root, "share"),
     XDG_CACHE_HOME: join(info.root, "cache"),
@@ -67,6 +69,8 @@ const standEnv = (info) => {
     env.USERPROFILE = info.home
     env.APPDATA = join(info.root, "appdata")
     env.LOCALAPPDATA = join(info.root, "localappdata")
+    env.TMP = env.TMPDIR
+    env.TEMP = env.TMPDIR
   }
   // A CLI the caller names, else the pinned OpenCode of this checkout, the one the desktop app bundles.
   Object.assign(env, devOpenCodeEnv(process.env, () => bundledOpenCodeServerEnv(REPO_ROOT)))
@@ -411,7 +415,7 @@ export const startStand = async ({ log, logsDir, onStop }) => {
   }
   try {
   processes = createStandProcesses({ checkout: REPO_ROOT, root })
-  for (const dir of [dirs.home, dirs.logs, join(root, "xdg"), join(root, "share"), join(root, "cache"), join(root, "state")]) mkdirSync(dir, { recursive: true })
+  for (const dir of [dirs.home, dirs.logs, join(root, "xdg"), join(root, "share"), join(root, "cache"), join(root, "state"), join(root, "tmp")]) mkdirSync(dir, { recursive: true })
   await installRipgrep({ toolsDir: TOOLS_DIR, cacheDir: join(root, "cache") })
   writeProject(dirs.project)
   const projectId = writeSettings(dirs.data, dirs.home, dirs.project)
