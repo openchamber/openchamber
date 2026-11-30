@@ -529,6 +529,11 @@ const ACTIONS = {
     await ctx.page.screenshot(join(ctx.dir, `${String(++ctx.shots).padStart(2, "0")}-${step.name}.png`))
     ctx.artifacts.push(`${String(ctx.shots).padStart(2, "0")}-${step.name}.png`)
   },
+  async gesture(step, ctx) {
+    const point = await ctx.page.point({ ...resolveTarget(step, ctx), noScroll: true }, timeoutOf(step))
+    if (!point) fail("nothing to scroll")
+    await ctx.page.client.send("Input.synthesizeScrollGesture", { x: point.x, y: point.y, yDistance: step.up ?? 0, xDistance: 0, speed: step.speed ?? 800, gestureSourceType: step.source ?? "mouse", repeatCount: step.times ?? 0, repeatDelayMs: step.delay ?? 250 }, { timeoutMs: 30_000 })
+  },
   async probe(step, ctx) {
     const value = await ctx.page.evaluate(step.js)
     const name = `probe-${++ctx.shots}-${step.name ?? "value"}.json`
