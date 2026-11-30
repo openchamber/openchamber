@@ -456,5 +456,6 @@
   "chat.codeWrap": {"selector": "[data-markdown-content] [data-streamdown=\"code-block\"][data-language=\"{language}\"] [data-streamdown=\"code-block-actions\"] button[aria-pressed=\"{pressed}\"]", "means": "The line-wrap toggle in a fenced block, in its current pressed state."},
   "chat.codeLines": {"selector": "[data-markdown-content] [data-streamdown=\"code-block-body\"][data-language=\"{language}\"] code", "means": "The displayed code lines in a fenced block, by language."},
   "chat.codeRun": {"selector": "[data-markdown-content] [data-streamdown=\"code-block\"][data-language=\"{language}\"] button[data-reply-command-run]", "means": "The Run command button in an answer's fenced block."},
-  "chat.codeRunOutput": {"selector": "[data-markdown-content] [data-reply-command-output]", "means": "The command status and output shown under the block that ran."}
+  "chat.codeRunOutput": {"selector": "[data-markdown-content] [data-reply-command-output]", "means": "The command status and output shown under the block that ran."},
+  "chat.notice": {"selector": "[data-notice-row], [data-message-id]", "means": "A notice in the transcript (a plugin, wake or restart message) or the message holding it; pair it with its label."}
 }
