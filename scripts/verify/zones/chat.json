@@ -2546,6 +2546,44 @@
           ]
         }
       ]
+    },
+    {
+      "id": "page-cards",
+      "name": "Rendered pages between steps",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/turnPages.tsx", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/message/parts/HtmlRenderFrame.tsx"],
+      "what": "A page the assistant shows appears between the steps of its turn and stays visible after the answer.",
+      "reach": "Use Collapsed activity with the live preview on, and ask the assistant to show a page while it works.",
+      "proof": "Exactly one page card appears between the two steps in the live preview. After the turn settles it remains above the final answer with Activity closed or open.",
+      "scenarios": [
+        {
+          "id": "live-and-settled",
+          "kind": "path",
+          "title": "A rendered page sits between live steps and stays above the final answer",
+          "steps": [
+            {"do": "settings", "values": {"chatRenderMode": "live", "activityRenderMode": "collapsed", "showLiveActivityPreview": true}},
+            {"do": "session.create", "as": "s", "title": "Release checklist page"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Show the release checklist between verification steps.", "wait": false},
+            {"do": "see", "on": "chat.paragraph", "text": "Checking the release gate next.", "timeout": 60},
+            {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1},
+            {"do": "above", "on": "chat.paragraph", "text": "Reading the release notes first.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
+            {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "Checking the release gate next."}},
+            {"do": "session.busy", "session": "s"},
+            {"do": "file.write", "path": "release-checklist.ready", "content": "ready"},
+            {"do": "session.idle", "session": "s", "timeout": 60},
+            {"do": "see", "on": "chat.answer", "text": "The release checks are complete."},
+            {"do": "gone", "on": "chat.paragraph", "text": "Checking the release gate next."},
+            {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1},
+            {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "The release checks are complete."}},
+            {"do": "click", "on": "chat.fold", "dismissToasts": true},
+            {"do": "see", "on": "chat.foldOpen"},
+            {"do": "above", "on": "chat.paragraph", "text": "Reading the release notes first.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
+            {"do": "above", "on": "chat.paragraph", "text": "Checking the release gate next.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
+            {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "The release checks are complete."}},
+            {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1}
+          ]
+        }
+      ]
     }
   ]
 }
