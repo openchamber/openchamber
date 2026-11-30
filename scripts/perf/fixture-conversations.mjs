@@ -878,6 +878,18 @@ const VERIFY_TURNS = [
       calls: [],
     }],
   },
+  {
+    id: "verify_read_files",
+    prompt: "Read the two verification notes.",
+    steps: [{
+      text: "Reading both notes.",
+      calls: [
+        { name: "read", arguments: { path: "arrival.md" } },
+        { name: "read", arguments: { path: "departure.md" } },
+      ],
+    }],
+    answer: "I read both verification notes.\n",
+  },
 ]
 
 const TURNS = [
