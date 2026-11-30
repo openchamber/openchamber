@@ -1421,13 +1421,27 @@ Do not dilute it again or substitute the primary action color. Both composer
 caret paths follow the elevated field foreground; the file editor/terminal cursor
 color may belong to a different background. The iOS system overlay owns its visible selection fill.
 
-The content element keeps the existing correction policy: on in the mobile UI,
-off elsewhere. CodeMirror also reads the attribute and reverts Apple and
+The content element keeps the existing correction policy: on in the mobile UI
+and on Windows, off elsewhere. CodeMirror also reads the attribute and reverts Apple and
 Android's insert-period-on-double-space only when its value is exactly `off`.
 `editor/autocorrect.ts` uses the HTML standard's
 [ASCII case-insensitive `autocorrect` keywords](https://html.spec.whatwg.org/multipage/interaction.html#attr-autocorrect)
-to keep desktop word correction off while avoiding that CodeMirror-only
+to keep word correction off on desktop other than Windows while avoiding that CodeMirror-only
 revert. Its platform checks deliberately match CodeMirror's own browser flags.
+
+### Why Windows keeps autocorrect on
+
+Windows text suggestions on a physical keyboard replace a half-typed word by
+selecting it and inserting the suggestion. In a field with `autocorrect="off"`,
+which CodeMirror sets by default, Chromium on Windows shows the suggestion but
+drops that replacement; only next-word suggestions land (#7837). A plain
+`contenteditable` with the same attribute fails the same way, and a plain one
+without it works, so the attribute is the cause and EditContext is not:
+CodeMirror enables EditContext on Android only, whatever `EDIT_CONTEXT` says.
+Windows therefore gets `on`, the value a plain textarea has, and accepting a
+suggestion replaces the word as in other apps. The same holds for fields that
+pass no `autoCorrect` of their own, such as comments and the reference text
+editor: `ComposerEditor` defaults to `on` on Windows and `off` elsewhere.
 
 `composerLanguage.ts` retokenizes the whole document on every change. The
 composer holds a prompt, not a source file: it is short enough that a full pass
