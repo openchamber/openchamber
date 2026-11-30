@@ -3,6 +3,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { compactWebServer } from './compact-web-server.mjs';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -83,6 +85,9 @@ run(bunExe, ['run', 'build'], sdkDir);
 
 console.log('[electron] building web UI dist...');
 run(bunExe, ['run', 'build'], webDir);
+
+console.log('[electron] compacting emitted web server source...');
+await compactWebServer(path.join(webDir, 'build', 'server'));
 
 console.log('[electron] staging packaged resources...');
 await fs.mkdir(resourcesDir, { recursive: true });
