@@ -91,11 +91,12 @@ const commandIdentifiesOurServer = (command: string | undefined, entry: StoredPr
   return true;
 };
 
-export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsync = defaultExecFileAsync, recovery }: {
+export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsync = defaultExecFileAsync, recovery, installationScoped = false }: {
   directory: string;
   fs?: typeof fsp;
   execFileAsync?: typeof defaultExecFileAsync;
   recovery?: ManagedProcessRecovery | undefined;
+  installationScoped?: boolean;
 }) => {
   const dir = path.resolve(directory);
   const entryFilePath = (pid: number) => path.join(dir, `${pid}.json`);
@@ -318,6 +319,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
       const records = await readAllEntries();
       let reaped = 0;
       let portOwnedByAnotherListener = false;
+      let legacyPortPid: number | undefined;
       let adopted: { value: T; pid: number; isAlive: () => boolean; verifyAlive?: () => Promise<boolean>; close: () => Promise<void> } | null = null;
       for (const { entry } of records) {
         const { pid, ownerPid, ownerIdentity, identity, binary, port, launchFingerprint, appVersion, instanceId } = entry;
@@ -325,13 +327,17 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
           await removeEntryFile(pid);
           continue;
         }
-        if (!isString(identity) || !identity) continue;
+        if (!isString(identity) || !identity) {
+          if (requestedPort && port === requestedPort) legacyPortPid = pid;
+          continue;
+        }
         const birth = await recovery.readIdentity(pid);
         if (birth ? !matchesBirth(birth, identity) : !isPidAlive(pid)) {
           await removeEntryFile(pid);
           continue;
         }
-        if (callbackUrl && isString(entry.callbackUrl) && callbackUrl !== entry.callbackUrl) {
+        const callbackChanged = callbackUrl && isString(entry.callbackUrl) && callbackUrl !== entry.callbackUrl;
+        if (callbackChanged && !installationScoped) {
           if (birth && requestedPort && port === requestedPort) portOwnedByAnotherListener = true;
           continue;
         }
@@ -349,7 +355,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
           await killOrphan(pid, stillMatches);
           if (await stillMatches()) throw new Error('Could not stop the surviving OpenCode process');
         };
-        if (isString(binary) && isInteger(port) && port > 0 && port <= 65535 && isString(launchFingerprint)) {
+        if (!callbackChanged && isString(binary) && isInteger(port) && port > 0 && port <= 65535 && isString(launchFingerprint)) {
           let value: T | null = null;
           try {
             value = await accept({
@@ -390,7 +396,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
         }
         if (!isPidAlive(pid)) await removeEntryFile(pid);
       }
-      return { inspected: records.length, reaped, adopted, portOwnedByAnotherListener };
+      return { inspected: records.length, reaped, adopted, portOwnedByAnotherListener, legacyPortPid };
     });
   };
 
@@ -422,7 +428,11 @@ export const createWebManagedProcessRegistry = (dataDir: string, env: NodeJS.Pro
     const helper = path.join(helperDirectory, 'opencode-process-probe');
     if (!isDev || existsSync(helper)) recovery = createDarwinManagedProcessRecovery(helper, readDarwinProcess);
   }
-  return createManagedProcessRegistry({ directory: path.join(dataDir, 'managed-opencode', scope), recovery });
+  return createManagedProcessRegistry({
+    directory: path.join(dataDir, 'managed-opencode', scope),
+    recovery,
+    installationScoped: desktop && desktopScope !== 'desktop',
+  });
 };
 
 export const protectedManagedInstanceIds = async (dataDir: string) => {

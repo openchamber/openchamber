@@ -91,7 +91,7 @@ describe('managed process lifecycle with real children', () => {
 });
 
 describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server', () => {
-  const linux = ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost'];
+  const linux = ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'moved desktop listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost'];
   const darwin = ['busy', 'old OpenCode version', 'different binary', 'changed config', 'reused PID', 'legacy record', 'redacted environment', 'wrong credential', 'unverified listener', 'unreadable birth after probe', 'unreadable birth during restart', 'binary wrapper', 'IPv6 localhost'];
   for (const [platform, scenarios] of [['linux', linux], ['darwin', darwin]]) for (const scenario of scenarios) {
     it(`recovers safely on ${platform} with ${scenario}`, async () => {
@@ -104,7 +104,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
       const states = [];
       let original;
       try {
-        const desktopRegistryId = 'd'.repeat(64);
+        const desktopRegistryId = scenario === 'different listener' ? undefined : 'd'.repeat(64);
         const desktopEnv = { OPENCHAMBER_RUNTIME: 'desktop', OPENCHAMBER_DESKTOP_REGISTRY_ID: desktopRegistryId };
         let redactEnvironment = scenario === 'redacted environment';
         let omitListener = scenario === 'unverified listener';
@@ -216,7 +216,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
         const first = makeRuntime({ beforeCrash: true });
         original = await first.runtime.startOpenCode();
         const port = first.state.openCodePort;
-        const entryPath = path.join(root, 'managed-opencode', `desktop-${desktopRegistryId}`, `${original.pid}.json`);
+        const entryPath = path.join(root, 'managed-opencode', desktopRegistryId ? `desktop-${desktopRegistryId}` : 'desktop', `${original.pid}.json`);
         const rawEntry = await fs.readFile(entryPath, 'utf8');
         expect(rawEntry).not.toContain('fixture-only');
         expect(rawEntry).not.toContain('a'.repeat(43));
@@ -238,7 +238,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
           expect(alive(original.pid)).toBe(true);
         }
 
-        const next = makeRuntime();
+        const next = makeRuntime(scenario === 'moved desktop listener' ? { listener: 3001, fixedPort: port } : {});
         if (scenario === 'concurrent startup' || scenario === 'different listener') {
           const differentListener = scenario === 'different listener';
           const contender = makeRuntime({ listener: differentListener ? 3001 : 3000, fixedPort: differentListener ? port : null });

@@ -1,12 +1,11 @@
 import { readOpenCodeInfo, readExternalOpenCodeVersion, isSupportedOpenCodeVersion, requireOpenCodeV2, UnsupportedOpenCodeVersionError } from './compatibility.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { createDefaultDirectory } from './default-directory.js';
-import net from 'node:net';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { assignInjectedEnv } from '../injected-env.js';
 import type { ManagedProcessRegistry } from './managed-process-registry.js';
 import { managedLaunchFingerprint, managedLaunchEnvironmentKeys, managedUserEnvironmentKeyList, recoverManagedOpenCode, type ManagedOpenCodeAdoptionOptions } from './managed-process-adoption.js';
-import { waitForManagedPortRelease } from './network-runtime.js';
+import { resolveManagedOpenCodePort, waitForManagedPortRelease } from './network-runtime.js';
 import { hasChildProcessExited, isManagedOpenCodeProcessAlive, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
 import { prepareManagedOpenCodeEnv } from './managed-opencode-env.js';
 import { overlayEnvironment } from '../environment/variables.js';
@@ -163,7 +162,6 @@ interface AgentPresenceHeaders extends Record<string, string> {
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
-const isObject = (value: unknown): value is object => value !== null && typeof value === 'object';
 const hasErrorFields = (cause: unknown): cause is { name?: unknown; code?: unknown; message?: unknown } => cause != null;
 const errorFields = <Cause>(cause: Cause) => {
   if (hasErrorFields(cause)) return cause;
@@ -419,7 +417,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       await terminateChildProcess(child);
     } finally {
       if (Number.isInteger(pid) && hasChildProcessExited(child)) {
-        await managedProcessRegistry?.unregisterManagedProcess(pid);
+        await managedProcessRegistry?.unregisterManagedProcess(pid).catch(() => {
+          console.warn(`[lifecycle] could not clear the stopped OpenCode registry record for pid ${pid}`);
+        });
       }
     }
   };
@@ -609,40 +609,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     return serverProcess;
   };
 
-  const resolveManagedOpenCodePort = async (requestedPort: number, hostname = '127.0.0.1') => {
-    if (Number.isFinite(requestedPort) && requestedPort > 0) {
-      return requestedPort;
-    }
-
-    return await new Promise<number>((resolve, reject) => {
-      const server = net.createServer();
-      const cleanup = () => {
-        server.removeAllListeners('error');
-        server.removeAllListeners('listening');
-      };
-
-      server.once('error', (error) => {
-        cleanup();
-        reject(error);
-      });
-
-      server.once('listening', () => {
-        const address = server.address();
-        const port = address && isObject(address) ? address.port : 0;
-        server.close(() => {
-          cleanup();
-          if (port > 0) {
-            resolve(port);
-            return;
-          }
-          reject(new Error('Failed to allocate OpenCode port'));
-        });
-      });
-
-      server.listen(0, hostname);
-    });
-  };
-
   const probeOpenCodeHealthDetailed = async (): Promise<OpenCodeHealthResult> => {
     if (hasChildProcessExited(state.openCodeProcess) || !state.openCodePort || await state.openCodeProcess?.verifyAlive?.() === false) {
       return {
@@ -765,6 +731,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const lastBootstrapError: LifecycleFailure = { cause: null };
   let bootstrapRetryCount = 0;
   let bootstrapRetryRun: Promise<void> | null = null;
+  let bootstrapRun: Promise<void> | null = null;
   let externalReadinessTimer: ReturnType<typeof setInterval> | null = null;
   let externalReadinessProbe: AbortController | null = null;
 
@@ -965,9 +932,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const restartOpenCode = async (reason = 'managed-restart', { whileStopped }: { whileStopped?: () => Promise<void> } = {}): Promise<boolean> => {
     if (state.isShuttingDown) return false;
     if (skipStartWithoutTarget) throw new Error(missingSkipStartTarget);
-    while (state.currentRestartPromise || bootstrapRetryRun) {
+    while (state.currentRestartPromise || bootstrapRetryRun || bootstrapRun) {
       if (state.currentRestartPromise && !whileStopped) return state.currentRestartPromise;
-      await (state.currentRestartPromise ?? bootstrapRetryRun)?.catch(() => {});
+      await (state.currentRestartPromise ?? bootstrapRetryRun ?? bootstrapRun)?.catch(() => {});
     }
     if (state.isShuttingDown) return false;
     if (whileStopped && state.isExternalOpenCode) throw new Error('An external OpenCode server cannot be stopped by OpenChamber.');
@@ -984,6 +951,10 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       state.isOpenCodeReady = false;
       state.openCodeNotReadySince = Date.now();
       console.log('Restarting OpenCode process...');
+
+      if (managedProcessRegistry?.supportsRecovery && !state.openCodeProcess && !state.isExternalOpenCode) {
+        await recoverOpenCodeAtStartup(false);
+      }
 
       const canUseSharedService = !env.ENV_SKIP_OPENCODE_START && !env.ENV_CONFIGURED_OPENCODE_HOST && !env.ENV_EFFECTIVE_PORT;
       const wantSharedService = canUseSharedService && Boolean(await sharedService?.isEnabled());
@@ -1264,7 +1235,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     externalReadinessTimer.unref?.();
   };
 
-  const bootstrapOpenCodeAtStartup = async () => {
+  const runBootstrap = async () => {
+    while (state.currentRestartPromise) await state.currentRestartPromise.catch(() => {});
     const bootstrapStartedAt = performance.now();
     const bootstrapError: LifecycleFailure = { cause: null };
     let unsupportedExternalVersion = null;
@@ -1356,6 +1328,11 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       bootstrapRetryCount = 0;
       void warmOpenCodeDirectories();
     }
+  };
+
+  const bootstrapOpenCodeAtStartup = () => {
+    bootstrapRun ??= runBootstrap().finally(() => { bootstrapRun = null; });
+    return bootstrapRun;
   };
 
   const runBootstrapRetry = async (bootstrap: () => Promise<void>, onAlreadyRunning: () => void) => {
