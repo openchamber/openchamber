@@ -181,7 +181,22 @@ Measuring protocol:
 Series S1 (base `e169d3fffb`): A as shipped (rows `contain: layout style
 paint`), B `contain: layout style` (`perf/engine-polish-s1-B`), C `contain:
 none` (`-s1-C`), D the scroll spy reading live rects (`632409fb0f` on
-`perf/engine-polish`). Results go here when they arrive.
+`perf/engine-polish`). Result (12 M5 rounds, AX on): no variant moved
+renderer CPU beyond noise (scroll 30.9-31.3%, stream 15.2-15.6%); D removed
+getBoundingClientRect 11.5 -> 2.9 ms/s with no CPU change and stays; the
+contain variants were not taken.
+
+Series S2 (base `94c0c37583`), the overlay scrollbar thumb: in the S1 trace
+its rAF transform write scheduled 662 of 852 style recalculations, and every
+scroll frame re-layerized (Layerize was the top main-thread item, 65 ms/s).
+M5 scroll, 12 rounds, renderer % / GPU % / Layerize ms/s / style recalcs per
+second: A2 as shipped 29.4 / 8.8 / 52 / 75; E thumb frozen (bound) 25.4 /
+9.8 / 11 / 23, -18.5%; G thumb written only on a device-pixel change
+(`8fb30ccec6`) 25.7 / 9.4 / 18 / 30, -13.3% [-28.5, -1.4]; H native styled
+scrollbar 25.7 / 10.0 / 11 / 22, -12.5%. Stream unchanged for all. G is on
+`perf/engine-polish`. H is a look change waiting for Bohdan's decision
+(screenshots requested). F, a scroll-timeline thumb, was withdrawn: it
+repeats `53dd5c30db`, reverted in `2125c31e7d`.
 
 ## Porting units
 
