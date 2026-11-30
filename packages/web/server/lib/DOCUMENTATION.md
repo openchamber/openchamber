@@ -136,6 +136,18 @@ scripts in pnpm 10+. Update commands approve the existing `msgpackr-extract` and
 `node-pty` builds only from 10.4 onward, because earlier releases reject
 `--allow-build`.
 
+### Why DO_NOT_TRACK drops the install ID and keeps the update check
+
+`usage-reporting.ts` decides whether an update check carries the anonymous
+install ID. Enterprise mode and the
+[DO_NOT_TRACK](https://consoledonottrack.com) convention both turn it off; any
+value except empty, `0` or `false` counts as set. The check itself keeps running
+without the ID, because dropping it would also stop security fixes from
+reaching the user. The server and the VS Code extension host read the variable
+where the report is sent, and the enterprise-policy endpoint returns
+`doNotTrack` so Settings can show the usage-report checkbox as off with the
+reason.
+
 ### Why WebSocket send accepts raw Buffer arrays
 
 The installed `ws` implementation forwards non-string send data through

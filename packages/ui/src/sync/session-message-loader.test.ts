@@ -524,7 +524,8 @@ describe("SessionMessageLoader", () => {
     await loading
     await Promise.resolve()
     expect(calls).toBe(2)
-    expect(limits).toEqual([100, 80])
+    // A cold open asks for the whole cold window in its first page.
+    expect(limits).toEqual([200, 80])
 
     refresh.resolve(response([createRecord(target.sessionID, "msg_2")]))
     await Promise.all([refreshing, duplicateRefresh])
@@ -753,7 +754,7 @@ describe("SessionMessageLoader", () => {
       const pageEvents = events.filter((event) => event.operation === "session-messages.page")
       expect(calls).toBe(3)
       // The first page holds no prompt: one maximal page reads back to it.
-      expect(pageEvents.map((event) => event.requestLimit)).toEqual([100, 200])
+      expect(pageEvents.map((event) => event.requestLimit)).toEqual([200, 200])
       expect(pageEvents.map((event) => event.cursorPresent)).toEqual([false, true])
       expect(pageEvents.map((event) => event.recordCount)).toEqual([1, 1])
       expect(initialEvent?.outcome).toBe("complete")
@@ -786,9 +787,16 @@ const createHistoryServer = (sessionID: string) => {
       records.push(record)
     }
   }
+  // Numeric cursors are this fixture's own; a cut window's cursor is OpenCode's
+  // shape (`olderMessagesCursor`), naming the oldest record the client keeps.
+  const cursorEnd = (cursor: string): number => {
+    if (/^\d+$/.test(cursor)) return Number(cursor)
+    const id = String(JSON.parse(atob(cursor.replace(/-/g, "+").replace(/_/g, "/"))).id)
+    return records.findIndex((record) => record.info.id === id)
+  }
   const getPage = async ({ limit, cursor }: PageRequest): Promise<MessagePage> => {
     if (limit === undefined || limit > 200) return failure(400, "limit out of range")
-    const end = cursor === undefined ? records.length : Number(cursor)
+    const end = cursor === undefined ? records.length : cursorEnd(cursor)
     const start = Math.max(0, end - limit)
     const items = records.slice(start, end)
     requests.push({ limit, cursor, records: items.length })
@@ -1144,31 +1152,51 @@ describe("cold history window", () => {
     return { requests: server.requests, held: held.length, turns }
   }
 
-  // Before: 100-record pages one at a time.
+  // Before: 100-record pages one at a time, then a 100-record first page.
   test("sizes the extension from turn density instead of reading 100 records at a time", async () => {
-    // Before: [100, 100, 100], 3 serial requests for the same 300 records.
+    // Before: [100, 100, 100], then [100, 200]. Eight prompts in the first
+    // page size the extension; the window keeps back to the tenth prompt.
     const sparse = await coldOpen(600, 25)
-    expect(sparse.requests.map((request) => request.limit)).toEqual([100, 200])
-    expect(sparse.held).toBe(300)
-    expect(sparse.turns).toBeGreaterThanOrEqual(10)
-
-    // Before: [100, 100], 200 records. Eight prompts in the first page size
-    // the extension to the two turns still missing.
-    const medium = await coldOpen(600, 12)
-    expect(medium.requests.map((request) => request.limit)).toEqual([100, 50])
-    expect(medium.held).toBe(150)
-    expect(medium.turns).toBeGreaterThanOrEqual(10)
+    expect(sparse.requests.map((request) => request.limit)).toEqual([200, 100])
+    expect(sparse.held).toBe(250)
+    expect(sparse.turns).toBe(10)
   })
 
-  test("a dense session still needs one request", async () => {
+  test("ten turns within 200 records open after one request", async () => {
+    // Before: [100, 50]. The page is cut back to the tenth prompt.
+    const medium = await coldOpen(600, 12)
+    expect(medium.requests.map((request) => request.limit)).toEqual([200])
+    expect(medium.held).toBe(120)
+    expect(medium.turns).toBe(10)
+  })
+
+  test("a pressed row loads the window in one request, a hovered one keeps the small first page", async () => {
+    const prefetch = async (opening: boolean) => {
+      const target = { directory: "/repo", sessionID: `session-press-${opening}` }
+      const server = createHistoryServer(target.sessionID)
+      server.append(600, 12)
+      const { childStores, loader } = createLoader(server.getPage)
+      await loader.prefetch(target, { opening })
+      const held = messageIDs(childStores, target).length
+      loader.dispose()
+      childStores.disposeAll()
+      return { limits: server.requests.map((request) => request.limit), held }
+    }
+    expect(await prefetch(true)).toEqual({ limits: [200], held: 120 })
+    expect(await prefetch(false)).toEqual({ limits: [100, 50], held: 150 })
+  })
+
+  test("a dense session keeps the newest 100 records of its one page", async () => {
     const dense = await coldOpen(600, 5)
-    expect(dense.requests.map((request) => request.limit)).toEqual([100])
+    expect(dense.requests.map((request) => request.limit)).toEqual([200])
+    expect(dense.held).toBe(100)
+    expect(dense.turns).toBe(20)
   })
 
   test("a last turn with no prompt in the first page reads one maximal page", async () => {
-    // Before: [100, 100, 100] to reach the prompt 250 records back.
+    // Before: [100, 100, 100], then [100, 200], to reach the prompt 250 records back.
     const long = await coldOpen(600, 350)
-    expect(long.requests.map((request) => request.limit)).toEqual([100, 200])
+    expect(long.requests.map((request) => request.limit)).toEqual([200, 200])
     expect(long.turns).toBeGreaterThanOrEqual(1)
   })
 

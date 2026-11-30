@@ -14,6 +14,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Git is the only version control system. No jj, Lore or other backend (#5605).
 - No live sync with other agent apps.
 - External tools act on OpenChamber through files it watches, such as `settings.json`.
+- The desktop window on its own local server never asks for the UI password: the password guards the server against browsers and other devices on the network, and the main process that starts the server already holds it. Remote hosts, the web and mobile keep the password and wait for it before showing cached data.
 - An optional server capability never hardcodes a nonstandard endpoint, unless the maintainer names the path; the speech-server voice list is the one exception (#6482).
 - A custom speech server's voices are read from `<base URL>/audio/voices` only, the path Kokoro-FastAPI, Speaches and LocalAI share; other servers keep the text field, and Custom… takes any voice. No speaker choice for now (#6482).
 
@@ -38,6 +39,10 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - No usage timers that resend a prompt. Quota exhaustion is handled by a fallback provider or model and by switching accounts.
 - Switching primary agents keeps each agent's own model and level by default. Keeping the model and level on screen instead is an opt-in setting (`keepModelOnAgentSwitch`); an agent that pins a model still brings it, and subagents keep their own ([#6058](https://github.com/openchamber/openchamber/issues/6058)).
 - A model that can't read images always gets images as saved files and their paths, with no setting. `savePastedImagesAsFiles` only adds the saved copy for models that read images (Discord report on browser annotation screenshots, 2026-11).
+
+## Chat
+
+- Chat width has two values, Default and Wider. A full-width transcript was retired (2026-11) and stored Full settings read as Wider; a request to bring it back is declined.
 
 ## Sessions and sidebar
 

@@ -52,8 +52,9 @@ remain in their existing neighbouring modules.
 - File wrappers use `overflow: clip` so they do not create a scroll box that
   captures the sticky horizontal scrollbar. Action masks clear the measured
   control area without reserving width; touch actions stay in normal flow.
-  Working-tree accordions reserve a slot for the review button at the inline
-  end. Hover actions stop before that slot so the check stays in place.
+  A file header with a review toggle reserves a slot for it at the inline end,
+  in every scope and layout, so the check is always the header's last control.
+  Hover actions stop before that slot so the check stays in place.
 - Stacked expansion limits bound simultaneous Pierre instances and their DOM.
   At 1,000 files and above, `StackedDiffWindow` keeps a light row per file and
   a full entry only for rows near the viewport, focused, pinned by navigation

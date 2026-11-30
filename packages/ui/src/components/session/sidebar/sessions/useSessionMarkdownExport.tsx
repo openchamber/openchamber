@@ -10,6 +10,8 @@ import type { Session } from '@/lib/opencode/model';
 import { useSessionMessageRecordsForExport } from '@/sync/use-sync';
 import type { SessionNode } from '../types';
 import { buildActiveSessionTreeFromCache } from './sessionSubtreeActions';
+import { ensureLineageLoaded } from '@/sync/session-children-window';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 
 type ExportTarget = { session: Session; directory: string | null; tree: SessionNode };
 
@@ -113,8 +115,10 @@ export function useSessionMarkdownExport(): {
     showSkippedSubtasksWarning(skippedSubtaskCount);
   }, [collectChildExports, loadExportRecords, showSkippedSubtasksWarning, t]);
 
-  const requestExport = React.useCallback((session: Session, directory: string | null, knownTree?: SessionNode | null) => {
-    const tree = knownTree && knownTree.children.length > 0 ? knownTree : buildActiveSessionTreeFromCache(session);
+  const openExport = React.useCallback((session: Session, directory: string | null, knownTree?: SessionNode | null) => {
+    const cached = buildActiveSessionTreeFromCache(session);
+    const known = knownTree && knownTree.children.length > 0 ? knownTree : null;
+    const tree = known && countDescendants(known) >= countDescendants(cached) ? known : cached;
     if (tree.children.length > 0) {
       setTarget({ session, directory, tree });
       setIncludeSubtasks(true);
@@ -123,6 +127,17 @@ export function useSessionMarkdownExport(): {
     }
     void runExport({ session, directory, tree }, false);
   }, [runExport]);
+
+  const requestExport = React.useCallback((session: Session, directory: string | null, knownTree?: SessionNode | null) => {
+    if (!areChildSessionsWindowed()) {
+      openExport(session, directory, knownTree);
+      return;
+    }
+    void ensureLineageLoaded([session.id]).then((loaded) => {
+      if (loaded) openExport(session, directory, knownTree);
+      else toast.error(t('sessions.sidebar.session.export.failedLoadHistory'));
+    });
+  }, [openExport, t]);
 
   const descendantCount = target ? countDescendants(target.tree) : 0;
   const dialog = (

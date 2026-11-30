@@ -34,7 +34,6 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.copy-plain-text', 'messages'],
   ['chat.message-search', 'messages'],
   ['chat.message-search-enabled', 'messages'],
-  ['chat.message-search-reasoning', 'messages'],
   ['chat.composer', 'composer'],
   ['chat.enter-to-send', 'composer'],
   ['chat.mobile-return-key-sends', 'composer'],

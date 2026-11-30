@@ -13,10 +13,12 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -218,10 +220,12 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n.ja,
   ...fileEditorAidsI18n.ja,
   ...htmlRenderI18n.ja,
+  ...browserAuthI18n.ja,
   ...documentToolbarI18n.ja,
   ...uiBlocksI18n.ja,
   ...updateDialogCanaryI18n.ja, ...updateIdleI18n.ja,
   ...aboutReleaseNotesI18n.ja,
+  ...connectionUnavailableI18n.ja,
   ...updateCheckErrorsI18n.ja,
   ...secretRequestI18n.ja,
   ...questionsInChatI18n.ja,
@@ -1677,6 +1681,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.crashed': 'このページは応答しなくなりました',
   'contextPanel.browser.crashedHint': 'ページが繰り返しクラッシュしました。再読み込みして、もう一度お試しください。',
   'contextPanel.browser.devServers.title': '実行中の開発サーバー',
+  'contextPanel.browser.devServers.otherFolders': 'その他',
   'projectActions.toast.multipleServers': '複数のサーバーが起動しました。ブラウザパネルで選んでください',
   'contextPanel.browser.devServers.justStarted': '起動したばかり',
   'contextPanel.browser.devServers.unavailable': '実行中の開発サーバーを確認できませんでした。',

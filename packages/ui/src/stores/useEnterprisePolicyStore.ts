@@ -11,6 +11,7 @@ const enterprisePolicySchema = z.object({
   policyError: z.string().min(1).nullable(),
   networkAccessBlocked: z.boolean().default(false),
   opencodeBinary: z.string().min(1).nullable().default(null),
+  doNotTrack: z.boolean().default(false),
 });
 
 type EnterprisePolicy = z.infer<typeof enterprisePolicySchema>;
@@ -22,6 +23,7 @@ const NO_POLICY: EnterprisePolicy = {
   policyError: null,
   networkAccessBlocked: false,
   opencodeBinary: null,
+  doNotTrack: false,
 };
 
 const fetchEnterprisePolicy = async (): Promise<EnterprisePolicy | null> => {

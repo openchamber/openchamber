@@ -243,6 +243,7 @@ A cache inside an `O(consumers × entities × candidates)` loop is a mitigation,
 
 ## Known Costs In This Codebase
 
+- **Panel toggles, list rows and width animations:** before cutting what a toggle, open, close or list costs (render cascades, a retained panel's DOM, the chat re-wrapping beside an animation), read `references/ui-interaction-costs.md`: how to measure it at scale, find who renders, stop the cascade, window rows, and which changes measured as no gain.
 - **On-demand surfaces load through `useOnDemandComponent`** (`hooks/useOnDemandComponent.ts`): import first, then render. A `React.lazy` component behind `Suspense` holds its real content at least 300 ms after the fallback shows (React's fallback throttle), whatever the CPU.
 - **A whole-UI freeze with a fast server and no event-loop lag is browser connection-pool starvation.** Server timing starts when Express receives a request; the browser's queue is invisible there. Background fan-out goes through the `lib/background-network.ts` gate (a cap, not `priority: 'low'`, which changes nothing), and slow third-party reads get a cap and a timeout.
 - **Freshness comes from signals, never idle traffic.** Relay bytes are paid, so nothing polls or streams while nothing happens: refresh from events the client already gets (agent tool calls, git status, own operations), only for what is visible, batched (the Files tree re-lists at most once per 2 s per surface and never auto-re-lists a folder whose last listing had over 1000 entries).

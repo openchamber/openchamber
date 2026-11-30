@@ -15,6 +15,7 @@ This module owns React providers for runtime APIs, cached file reads, theme pref
 - Only explicit UI theme changes authorize server writes. Mounting, runtime switches, OS mode changes, and adopting synchronized preferences must not write a default or adopted theme back to the server.
 - Global theme keys remain cosmetic last-writer-wins hints for pre-React splash pages and the Android status bar, plus a migration seed. Scoped preferences and per-instance server settings own the app's theme. Desktop startup colors go directly to the shell because they belong to that installation.
 - Custom themes take precedence over built-ins with the same ID. Development theme events apply validated built-in edits without reloading the page.
+- The selected light and dark custom themes are kept per runtime in localStorage (`customThemeCache.ts`, `oc.custom-themes.v1.<runtime>`) and are the custom theme list until the server's list arrives, so the first render already uses them; a desktop launch paints before its local server answers. The server's list then replaces them: an identical theme changes nothing on screen, and one edited or removed while the app was closed switches once. Only the two selected themes are kept, written after each load and each selection, and removed when neither is a custom theme the server lists. VS Code takes its theme from the editor and keeps none.
 - Theme reloads run after event-stream reconnection because folder-change events can be missed. A missing selection triggers one fetch per runtime and missing-ID set so another window's import can appear without endless polling for deleted or invalid IDs. The UI auth gate owns prompting after a 401; theme loading adds no retry loop.
 - The root's inline `color-scheme` follows theme changes after the splash. A stale scheme leaves native controls in the previous mode and can make extension frames paint an opaque canvas when their scheme differs from the page.
 - A successful theme import invalidates older reloads so they cannot erase the saved item. A selection or newer import made during an upload takes precedence over that upload's activation.
@@ -34,7 +35,11 @@ React Strict Mode disposes and remounts effects, so each effect setup creates a 
 
 ### Why defer diff warmup and not initialize pools during mount
 
-Static Pierre runtime imports pull Highlights and fallback Shiki into the eager graph, and pool initialization creates workers and a main-thread highlighter before a diff is visible. Heavy modules load on demand, pool and chat Highlights warmup waits for startup idle to avoid competing with initial load, and language preloading stays small because workers load other languages on demand.
+Static Pierre runtime imports pull Highlights and fallback Shiki into the eager graph, and pool initialization creates workers and a main-thread highlighter before a diff is visible. Heavy modules load on demand, chat Highlights warmup waits for startup idle to avoid competing with initial load, and language preloading stays small because workers load other languages on demand.
+
+### Why the worker pools start with the first diff or file view and not at startup idle
+
+The chat never uses the pools; only diff and file views do (`useWorkerPool`). Warmed at startup idle, the unified pool's worker and the split pool's two held about 20 MB of the desktop window (each worker's V8 heap, its Highlights runtime and its script) for a user who only chats. A pool now starts when the first view asks for it, and stays for the rest of the session. Every request also starts the unified pool: a split diff whose expanded context grows past the large-content limit switches to the unified pool, and `useDiffSwapAfterHighlight` primes the full diff only through a pool that already exists. Until it is ready that view highlights on the main thread, which is also how inputs under the 64 KiB threshold always render.
 
 ### Why tests terminate the pools and not leave them for the process to drop
 

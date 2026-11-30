@@ -1,5 +1,7 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { toOneByteSource } from '../../web/scripts/one-byte-source.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -20,6 +22,7 @@ const result = await Bun.build({
     '@openchamber/web/*',
     'bun-pty',
     'node-pty',
+    'zod',
     './main.mjs',
     './early-startup.mjs',
   ],
@@ -34,6 +37,13 @@ const result = await Bun.build({
 if (!result.success) {
   for (const msg of result.logs) console.error(msg);
   process.exit(1);
+}
+
+const transpiler = new Bun.Transpiler({ loader: 'js' });
+for (const output of result.outputs) {
+  const code = await output.text();
+  const oneByte = toOneByteSource(code, transpiler);
+  if (oneByte) await fs.writeFile(output.path, oneByte.code);
 }
 
 console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup}.mjs (updater E2E=${updaterE2eBuild})`);

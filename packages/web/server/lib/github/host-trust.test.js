@@ -261,7 +261,9 @@ describe('listTrustedGitHubHosts', () => {
   });
 
   test('includes GH_HOST even without a hosts.yml login', () => {
-    process.env.GH_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-gh-hosts-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-gh-hosts-'));
+    createdDirs.push(dir);
+    process.env.GH_CONFIG_DIR = dir;
     process.env.GH_HOST = 'github.corp.example';
     expect(listTrustedGitHubHosts()).toEqual(['github.corp.example']);
   });

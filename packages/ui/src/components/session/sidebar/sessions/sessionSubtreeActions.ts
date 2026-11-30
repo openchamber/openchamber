@@ -8,6 +8,8 @@ import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { readGlobalSessionLineage } from '@/stores/sessionLineage';
 import { useSessionUIStore, type SessionUIState } from '@/sync/session-ui-store';
+import { ensureLineageLoaded } from '@/sync/session-children-window';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { buildActiveSessionNode } from '../list/sessionCollection';
 import type { SessionNode } from '../types';
 
@@ -36,6 +38,14 @@ export const collectSessionSubtreeIds = (
   ids.delete(rootId);
   return [...ids];
 };
+
+export const resolveSessionSubtreeIds = async (
+  rootId: string,
+  knownDescendantIds: readonly string[],
+  includeArchived: boolean,
+): Promise<string[] | null> => (
+  await ensureLineageLoaded([rootId]) ? collectSessionSubtreeIds(rootId, areChildSessionsWindowed() ? [] : knownDescendantIds, includeArchived) : null
+);
 
 export const collectParentIdDescendantIds = (root: SessionNode): string[] => {
   const ids: string[] = [];

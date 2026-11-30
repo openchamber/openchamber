@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { PopupOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { cn } from '@/lib/utils';
 import type { ComposerLanguageContext } from '../language/tokenize';
-import type { ComposerAutoCorrect } from './autocorrect';
+import { defaultEditorAutoCorrect, type ComposerAutoCorrect } from './autocorrect';
 import { composerLanguage, setLanguageContext } from './composerLanguage';
 import { composerBidi } from './bidi';
 import { replaceWithCaret } from './documentEdits';
@@ -126,6 +126,7 @@ function placeholderContentAttributes(text: string) {
 }
 
 const valuePropWrite = Annotation.define<true>();
+const defaultAutoCorrect = defaultEditorAutoCorrect();
 
 export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, ComposerEditorProps>(
     function ComposerEditor(props, ref) {
@@ -138,7 +139,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
             editable = true,
             spellCheck = false,
             returnKeySends = false,
-            autoCorrect = 'off',
+            autoCorrect = defaultAutoCorrect,
             autoCapitalize = 'none',
             fillContainer = false,
             maxLines = 8,
@@ -266,7 +267,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                         }),
                         EditorView.contentAttributes.of({
                             spellcheck: String(handlersRef.current.spellCheck ?? false),
-                            autocorrect: handlersRef.current.autoCorrect ?? 'off',
+                            autocorrect: handlersRef.current.autoCorrect ?? defaultAutoCorrect,
                             autocapitalize: handlersRef.current.autoCapitalize ?? 'none',
                             ...(handlersRef.current['aria-label']
                                 ? { 'aria-label': handlersRef.current['aria-label'] }

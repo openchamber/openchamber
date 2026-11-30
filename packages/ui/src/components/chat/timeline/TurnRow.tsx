@@ -13,6 +13,7 @@ import { MessageSliceContext } from '../message/messageSliceContext';
 import { cn } from '@/lib/utils';
 import type { RenderRow, ToggleTurnActivity, TurnEntry } from './types';
 import { useTurnMessageRenderer, type TurnRendererInput } from './useTurnMessageRenderer';
+import { isSameTurnMessageRow, turnMessageState } from './turnMessageRows';
 
 type TurnRowProps = Omit<TurnRendererInput, 'turn' | 'isLastTurn' | 'nextEntryFirstMessage'> & {
     row: Exclude<RenderRow, { kind: 'ungrouped' }>;
@@ -74,7 +75,7 @@ export const TurnRow = React.memo(({
     } else if (row.kind === 'turn-pages') {
         content = <TurnPagesRow turn={turn} />;
     } else {
-        const message = turn.assistantMessages.find((candidate) => candidate.info.id === row.messageId);
+        const message = turnMessageState(turn, rendererInput.activeStreamingMessageId).assistantById.get(row.messageId);
         if (message) {
             content = (
                 <MessageSliceContext.Provider value={row.slice}>
@@ -100,6 +101,16 @@ export const TurnRow = React.memo(({
             </div>
         </NestedRow>
     );
-});
+}, (prev, next) => prev.row === next.row
+    && prev.turnExpansion === next.turnExpansion
+    && prev.onToggleTurnActivity === next.onToggleTurnActivity
+    && prev.scrollToBottom === next.scrollToBottom
+    && prev.sessionIsWorking === next.sessionIsWorking
+    && prev.shouldAnimateUserMessage === next.shouldAnimateUserMessage
+    && prev.onUserAnimationConsumed === next.onUserAnimationConsumed
+    && prev.activeStreamingMessageId === next.activeStreamingMessageId
+    && prev.activeStreamingPhase === next.activeStreamingPhase
+    && prev.reviewTransferDirection === next.reviewTransferDirection
+    && (prev.entry === next.entry || isSameTurnMessageRow(prev, next)));
 
 TurnRow.displayName = 'TurnRow';

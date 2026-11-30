@@ -3,7 +3,7 @@ import type { Message, Part, Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { Binary } from "./binary"
 import { upsertSessionRecord } from "./session-records"
-import { adoptSessionMove } from "./session-actions"
+import { adoptSessionMove, reconcileExternallyDeletedSession } from "./session-actions"
 import { resolveSessionReadDirectory, type SessionReadDirectorySources } from "./session-read-directory"
 import { withAdmittedLineage } from "./session-admission"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -22,6 +22,7 @@ import { stripSessionDiffSnapshots } from "./sanitize"
 import type { ChildStoreManager } from "./child-store"
 import { getSessionMaterializationStatus } from "./materialization"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
+import { seedTranscriptFromCache, settleSessionRead } from "./transcript-cache-sync"
 
 const sessionReadDirectorySources: SessionReadDirectorySources = {
   knownDirectory: (sessionID) => {
@@ -122,7 +123,8 @@ export function useSync() {
       const hasSession = Binary.search(current.session, sessionID, (s) => s.id).found
       if (cachedReady && hasSession && !force) {
         if (!isStale()) markRecordedInterruptedTurn(targetStore, sessionID)
-        messageLoader.revalidateIfStale({ directory: targetDirectory, sessionID })
+        const revalidated = { directory: targetDirectory, sessionID }
+        if (messageLoader.revalidateIfStale(revalidated)) settleSessionRead({ loader: messageLoader, store: targetStore, target: revalidated, runtimeKey, onMissing: reconcileExternallyDeletedSession })
         return
       }
       const shouldLoadMessages = Boolean(!cachedReady || force)
@@ -148,12 +150,19 @@ export function useSync() {
             : Promise.resolve(),
           shouldLoadMessages
             ? (async () => {
+                void seedTranscriptFromCache({
+                  store: targetStore,
+                  loader: messageLoader,
+                  target: { directory: targetDirectory, sessionID },
+                  isCurrent: () => !isStale(),
+                })
                 await messageLoader.ensure(
                   { directory: targetDirectory, sessionID },
                   { force, reason: "reactive" },
                 )
                 if (!isStale()) {
                   markRecordedInterruptedTurn(targetStore, sessionID)
+                  settleSessionRead({ loader: messageLoader, store: targetStore, target: { directory: targetDirectory, sessionID }, runtimeKey, onMissing: reconcileExternallyDeletedSession })
                 }
               })()
             : Promise.resolve(),
@@ -397,9 +406,9 @@ export function useSessionRecordRefresh(
 export function usePrefetchSessionMessages() {
   const { messageLoader, runtimeKey } = useSyncRuntime()
 
-  return useCallback(async ({ directory, sessionID }: { directory: string; sessionID: string }) => {
+  return useCallback(async ({ directory, sessionID }: { directory: string; sessionID: string }, options?: { opening?: boolean }) => {
     if (getRuntimeKey() !== runtimeKey) return
-    await messageLoader.prefetch({ directory, sessionID })
+    await messageLoader.prefetch({ directory, sessionID }, options)
   }, [messageLoader, runtimeKey])
 }
 

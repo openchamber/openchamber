@@ -5,6 +5,8 @@ import './styles/katex-css'
 import './index.css'
 import App from './App.tsx'
 import { SessionAuthGate } from './components/auth/SessionAuthGate'
+import { ServerUnavailableScreen } from './components/connection/ServerUnavailableScreen'
+import { startServerAvailabilityWatch } from './lib/serverAvailability'
 import { ThemeSystemProvider } from './contexts/ThemeSystemContext'
 import { ThemeProvider } from './components/providers/ThemeProvider'
 import './lib/debug'
@@ -66,6 +68,8 @@ if (!rootElement) {
 // text instead of empty message boxes until the chunk arrives.
 preloadMarkdownRenderer();
 
+startServerAvailabilityWatch();
+
 createRoot(rootElement).render(
   <StrictMode>
     <I18nProvider>
@@ -74,6 +78,7 @@ createRoot(rootElement).render(
           <SessionAuthGate>
             <App apis={runtimeAPIs} />
           </SessionAuthGate>
+          <ServerUnavailableScreen apis={runtimeAPIs} />
         </ThemeProvider>
       </ThemeSystemProvider>
     </I18nProvider>

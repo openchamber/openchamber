@@ -6,6 +6,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { useSessionSelector } from '@/sync/sync-context';
 import { useSessionRecordRefresh } from '@/sync/use-sync';
+import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import ChatEmptyState from './ChatEmptyState';
 import { type MessageListHandle } from './MessageList';
 import { useScrollShadow } from '@/components/ui/useScrollShadow';
@@ -308,6 +309,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isDesktopExpandedInput,
         isSessionHydrating,
         messageCount: sessionMessages.length,
+        showsCachedRows: sessionMessages.some((message) => isCachedTranscriptRecord(message.info)),
         sessionIsWorking,
         spaceStopped,
         effectiveSessionDirectory,

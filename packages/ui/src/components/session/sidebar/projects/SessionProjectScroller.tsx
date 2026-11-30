@@ -1,4 +1,5 @@
 import React from 'react';
+import { ensureLineageLoaded } from '@/sync/session-children-window';
 import { CollapsedSessionActivityIndicator } from '../sessions/collapsedActivityIndicator';
 import {
   DndContext,
@@ -203,6 +204,10 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
   const archiveAllConfirm = useConfirmDialog();
   const { confirm: confirmArchiveAll } = archiveAllConfirm;
   const requestArchiveAll = React.useCallback(async (projectLabel: string, groups: SessionGroup[]) => {
+    if (!(await ensureLineageLoaded(groups.flatMap((group) => group.sessions.map((node) => node.session.id))))) {
+      toast.error(t('sessions.sidebar.session.archive.error'));
+      return;
+    }
     const pinnedIds = useSessionPinnedStore.getState().ids;
     const targets = withArchiveAllSubtrees(
       selectArchiveAllSessionIds(groups, (session) =>

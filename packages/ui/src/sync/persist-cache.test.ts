@@ -15,6 +15,7 @@ import {
   readManagedChatSessions,
 } from "./persist-cache"
 import { getSyncPerformanceDiagnostics, setSyncPerformanceDiagnosticsEnabled } from "./performance-diagnostics"
+import { clearSidebarRetainedSessionIds, setSidebarRetainedSessionIds } from "@/lib/sidebarRetainedSessions"
 
 class TestStorage implements Storage {
   readonly values = new Map<string, string>()
@@ -84,6 +85,7 @@ const session = (
 })
 
 beforeEach(async () => {
+  setSidebarRetainedSessionIds([])
   storage = new TestStorage()
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage })
   switchRuntimeEndpoint({ apiBaseUrl: "https://runtime-default.test", runtimeKey: "runtime-default" })
@@ -94,6 +96,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  setSidebarRetainedSessionIds([])
   setSyncPerformanceDiagnosticsEnabled(false)
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: originalLocalStorage })
 })
@@ -372,6 +375,84 @@ describe("persisted global session snapshot", () => {
 
     storage.setItem(key, JSON.stringify({ version: 1, runtimeKey: "runtime-default", sessions: [{ id: "ses_x" }, fullSession(2, 2)] }))
     expect(readGlobalSessionSnapshot().map((item) => item.id)).toEqual(["ses_002"])
+  })
+
+  test("keeps every session the sidebar shows, however old, with its ancestors", async () => {
+    const oldPinnedParent = fullSession(1, 1, "/repo-a")
+    const oldPinned = fullSession(2, 2, "/repo-a", oldPinnedParent.id)
+    const quietProject = fullSession(3, 3, "/repo-quiet")
+    const recent = Array.from({ length: 400 }, (_, index) => fullSession(index + 10, 1_000 + index, "/repo-busy"))
+    setSidebarRetainedSessionIds([oldPinned.id, quietProject.id])
+
+    persistGlobalSessionSnapshot([oldPinnedParent, oldPinned, quietProject, ...recent])
+    await waitForPersistence()
+
+    const ids = new Set(readGlobalSessionSnapshot().map((item) => item.id))
+    expect([oldPinnedParent.id, oldPinned.id, quietProject.id].every((id) => ids.has(id))).toBe(true)
+  })
+
+  test("under a tight quota gives up recent sessions before the ones the sidebar shows", async () => {
+    storage.maxValueLength = 30_000
+    const shown = [fullSession(1, 1, "/repo-a"), fullSession(2, 2, "/repo-b")]
+    setSidebarRetainedSessionIds(shown.map((item) => item.id))
+    persistGlobalSessionSnapshot([...shown, ...Array.from({ length: 200 }, (_, index) => fullSession(index + 10, index + 100))])
+    await waitForPersistence()
+
+    const ids = new Set(readGlobalSessionSnapshot().map((item) => item.id))
+    expect(shown.every((item) => ids.has(item.id))).toBe(true)
+    expect(ids.size).toBeLessThan(202)
+  })
+
+  test("a window without a sidebar keeps what the last sidebar saved, minus what is gone", async () => {
+    const oldPinned = fullSession(1, 1, "/repo-a")
+    const deleted = fullSession(2, 2, "/repo-b")
+    const recent = Array.from({ length: 300 }, (_, index) => fullSession(index + 10, 1_000 + index, "/repo-busy"))
+    setSidebarRetainedSessionIds([oldPinned.id, deleted.id])
+    persistGlobalSessionSnapshot([oldPinned, deleted, ...recent])
+    await waitForPersistence()
+
+    clearSidebarRetainedSessionIds()
+    persistGlobalSessionSnapshot([oldPinned, ...recent.slice(1)])
+    await waitForPersistence()
+
+    const ids = new Set(readGlobalSessionSnapshot().map((item) => item.id))
+    expect(ids.has(oldPinned.id)).toBe(true)
+    expect(ids.has(deleted.id)).toBe(false)
+  })
+
+  test("a sidebar too large for the quota keeps its top rows instead of losing the snapshot", async () => {
+    storage.maxValueLength = 30_000
+    const shown = Array.from({ length: 300 }, (_, index) => fullSession(index + 1, index + 1, `/repo-${index % 9}`))
+    setSidebarRetainedSessionIds(shown.map((item) => item.id))
+    persistGlobalSessionSnapshot(shown)
+    await waitForPersistence()
+
+    const ids = readGlobalSessionSnapshot().map((item) => item.id)
+    expect(ids.length).toBeGreaterThan(0)
+    expect(ids).toContain(shown[0].id)
+  })
+
+  test("trims the sidebar's rows among the records each cache holds, so chats above the projects do not crowd them out", async () => {
+    storage.maxValueLength = 30_000
+    const root = "/home/user/.config/openchamber/chats/2026-08-21"
+    const chats = Array.from({ length: 200 }, (_, index) => fullSession(index + 1, index + 1, `${root}/session-${index}`))
+    const projectRows = Array.from({ length: 200 }, (_, index) => fullSession(index + 500, index + 500, `/repo-${index % 5}`))
+    setSidebarRetainedSessionIds([...chats, ...projectRows].map((item) => item.id))
+    persistGlobalSessionSnapshot([...chats, ...projectRows])
+    await waitForPersistence()
+
+    const ids = readGlobalSessionSnapshot().map((item) => item.id)
+    expect(ids).toContain(projectRows[0].id)
+  })
+
+  test("keeps a chat the sidebar shows in the chats cache beyond the newest 50", async () => {
+    const root = "/home/user/.config/openchamber/chats/2026-08-21"
+    const oldChat = fullSession(1, 1, `${root}/session-old`)
+    setSidebarRetainedSessionIds([oldChat.id])
+    persistManagedChatSessions([oldChat, ...Array.from({ length: 80 }, (_, index) => fullSession(index + 10, index + 100, `${root}/session-${index}`))])
+    await waitForPersistence()
+
+    expect(readManagedChatSessions().some((item) => item.id === oldChat.id)).toBe(true)
   })
 
   test("falls back to fewer sessions when quota is tight", async () => {

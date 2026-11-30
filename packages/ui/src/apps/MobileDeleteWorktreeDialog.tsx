@@ -10,11 +10,12 @@ import { cn } from '@/lib/utils';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { canDeleteWorktreeBranch, getWorktreeStatus } from '@/lib/worktrees/worktreeStatus';
 import { getWorktreeDisplayName, removeProjectWorktree, type ProjectRef } from '@/lib/worktrees/worktreeManager';
-import { archiveSessionsThenRemoveWorktree, deleteWithoutTeardownToast } from '@/lib/worktrees/worktreeRemovalFlow';
+import { deleteWithoutTeardownToast } from '@/lib/worktrees/worktreeRemovalFlow';
 import { describeWorktreeKeepError, moveWorktreeSessionsThenRemove } from '@/lib/worktrees/sessionWorktreeMove';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
 import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
-import { readSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
+import { archiveWorktreeSessionsThenRemove, readSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
+import { useHeldChildren } from '@/sync/session-children-window';
 import { BoundGitNetworkOperationError, GitOperationResultError } from '@/lib/boundGitNetworkOperation';
 import { PendingGitOperationError } from '@/lib/source-control/git-operation-recovery';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -86,6 +87,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
     return Array.from(merged.values());
   }, [globalActiveSessions, liveSessions, worktreePath]);
 
+  useHeldChildren(open && worktreePath ? worktreePath : false);
   const readSessionsNowInWorktree = React.useCallback((path: string): Session[] => readSessionsInWorktree(childStores, path), [childStores]);
 
   React.useEffect(() => {
@@ -155,7 +157,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
           onDeleted?.();
           return;
         }
-        const result = await archiveSessionsThenRemoveWorktree({
+        const result = await archiveWorktreeSessionsThenRemove(target.path, {
           sessionIds: attemptSessionIds,
           removeWorktree: () => removeWorktree(target, skipTeardown),
           archiveSessions,

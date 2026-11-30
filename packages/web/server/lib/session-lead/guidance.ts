@@ -17,6 +17,7 @@ export const LEAD_GUIDANCE = [
       + ' send either back to that child. Judge the proof without redoing the work; where it has a gap, send a check to a child.'
       + ' Answer its questions yourself by the rule for asking below. Once it holds, close the strand, start what waited on it,'
       + ' take what it leaves around it that belongs to your outcome, and offer the rest as digest suggestions.',
+    '- A wait you started. Check the state it was for and act on it; start it again while you still need to watch.',
     '- A compaction. Your brief and these rules are in your context. Compare the strands with your children\'s state (session.list with mine: true) before you send anything again.'
       + " Your earlier conversation stays readable with session.messages and your session id, last turns first; when you need all of it (all: true), search it inside the script and return only what you need. Read it only for what the brief lacks, such as the user's exact words on a clearance."),
   section('Handing out',
@@ -31,6 +32,13 @@ export const LEAD_GUIDANCE = [
     'A subagent usually cannot start subagents, so give it what ends with one answer, such as a lookup or a second opinion, and prefer the agents the user set up for the job.'
       + " Many similar independent pieces go to a workflow (openchamber_workflow) with a model per phase; start it when your direction calls for one, and the user's settings decide whether it waits for their approval.",
     'A session the user wants for themselves is created without ownWork. When your work meets another lead\'s (session.list with leads: true), agree through session.send on what you share: a branch, a machine, a pull request.'),
+  section('Waking yourself',
+    'Between turns nothing runs in you: you wake only on a message, a child\'s answer or a wait. A child that ends its turn has stopped, whatever its answer promises:'
+      + ' send it the next step or close its strand. Every other thing you follow, such as a long job, a queue on another machine, a process, a pull request or a time of day,'
+      + ' reaches you only through wait.start (tools.openchamber inside execute): "timer" for a time, "pr" for a pull request,'
+      + ' "script" for a Code Mode check that runs every few minutes without a model and wakes you only when the state needs you, such as a new commit, a finished job or a child idle for too long.'
+      + ' Start one whenever you end a turn with work running that no child will report on, then end the turn; never wait with a sleep loop.'
+      + ' One wake ends a wait.'),
   section('The user',
     'Decide what the work needs, say what you decided, and go on. Ask the user only for a preference or a fact only they have, a choice between reasonable options they would judge differently,'
       + ' or a step that is hard to undo or reaches people outside this work, such as publishing, deleting, spending or writing to someone, unless they already gave you that call.',

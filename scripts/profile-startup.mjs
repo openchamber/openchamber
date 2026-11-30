@@ -63,6 +63,13 @@ Options:
                            (default). warm: one profile reused by every launch
   --chrome <path>          Web only. Chrome/Chromium executable
   --headed                 Web only. Show the browser (default: headless)
+  --rtt <ms>               Web only. Emulate a remote server: every HTTP request
+                           waits this long for its response (CDP
+                           Network.emulateNetworkConditions, as profile:switch)
+  --warmup-url <url>       Web only. Load this URL in the warm-up launches, such as
+                           ?session=<id>, so that with --cache warm the measured
+                           launches of --url restore that session the way a
+                           returning user's do
   --transcript             The home restores a session on launch: also record
                            when its messages are rendered and readable, and
                            wait for that before a launch counts as done
@@ -119,6 +126,8 @@ const parseArgs = (argv) => {
     headed: false,
     modelLabel: null,
     transcript: false,
+    rtt: 0,
+    warmupUrl: null,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index]
@@ -147,6 +156,8 @@ const parseArgs = (argv) => {
     else if (value === "--headed") options.headed = true
     else if (value === "--model-label") options.modelLabel = argv[++index]
     else if (value === "--transcript") options.transcript = true
+    else if (value === "--rtt") options.rtt = Number(argv[++index])
+    else if (value === "--warmup-url") options.warmupUrl = argv[++index]
     else throw new Error(`Unknown option: ${value}`)
   }
   if (!Number.isInteger(options.runs) || options.runs < 1) throw new Error("--runs must be a positive integer")
@@ -154,6 +165,8 @@ const parseArgs = (argv) => {
   if (options.opencode !== "cold" && options.opencode !== "warm") throw new Error("--opencode must be cold or warm")
   if (options.cache !== "cold" && options.cache !== "warm") throw new Error("--cache must be cold or warm")
   if (!Number.isFinite(options.shellDelayMs) || options.shellDelayMs < 0) throw new Error("--shell-delay-ms must be a non-negative number")
+  if (!Number.isFinite(options.rtt) || options.rtt < 0) throw new Error("--rtt must be a non-negative number of milliseconds")
+  if (options.rtt > 0 && !options.url) throw new Error("--rtt needs --url")
   return options
 }
 
@@ -646,6 +659,9 @@ const launchWebOnce = async ({ run, options, chrome, profileDir }) => {
       client.send("Network.enable", { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }),
     ])
     const recorderNetwork = createNetworkRecorder(client)
+    if (options.rtt > 0) {
+      await client.send("Network.emulateNetworkConditions", { offline: false, latency: options.rtt, downloadThroughput: -1, uploadThroughput: -1 })
+    }
     await client.send("Emulation.setDeviceMetricsOverride", { width: WINDOW_WIDTH, height: WINDOW_HEIGHT, deviceScaleFactor: 1, mobile: false })
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source: buildStartupProbeSource({ modelLabel: options.modelLabel, transcript: options.transcript }) })
     const navigatedAt = Date.now()
@@ -670,11 +686,13 @@ const launchWebOnce = async ({ run, options, chrome, profileDir }) => {
       while (window.length > 1 && window[1].at <= Date.now() - 500) window.shift()
       if (task - window[0].task > 50) quietSince = undefined
       else quietSince ??= window[0].at
-      if (recorder?.marks.usable != null && quietSince && Date.now() - quietSince >= options.settleMs) break
+      const transcriptDone = !options.transcript || recorder?.marks.transcriptShown != null
+      if (recorder?.marks.usable != null && transcriptDone && quietSince && Date.now() - quietSince >= options.settleMs) break
     }
     if (!recorder) error = "the startup recorder never ran in the page"
     else if (recorder.marks.reactMounted == null) error = `the application never mounted within ${options.timeoutMs} ms`
     else if (recorder.marks.usable == null) error = `the application mounted but never became usable within ${options.timeoutMs} ms`
+    else if (options.transcript && recorder.marks.transcriptShown == null) error = `no restored session was shown within ${options.timeoutMs} ms: the launch opened no session, so the profile has none to restore`
     const metrics = (await sendBounded(client, "Performance.getMetrics")).metrics ?? []
     renderer = {
       taskMs: Math.round(metricValue(metrics, "TaskDuration") * 1000),
@@ -690,7 +708,12 @@ const launchWebOnce = async ({ run, options, chrome, profileDir }) => {
   } catch (caught) {
     error = caught?.message ?? String(caught)
   } finally {
+    // Chrome commits localStorage seconds after a write, so a killed browser
+    // loses what the launch saved; closing it writes that out for the next.
+    const exited = new Promise((resolveExit) => browser.once("exit", resolveExit))
+    if (client) await sendBounded(client, "Browser.close").catch(() => undefined)
     client?.close()
+    await Promise.race([exited, wait(3000)])
     browser.kill()
     await wait(300)
   }
@@ -825,11 +848,12 @@ const mainWeb = async (options) => {
   console.log(`web: ${options.url}, cache: ${options.cache}, runs: ${options.runs} (+${options.warmup} warm-up)`)
   const samples = []
   for (let run = 1 - options.warmup; run <= options.runs; run += 1) {
-    const sample = await launchWebOnce({ run, options, chrome, profileDir })
+    const url = run < 1 && options.warmupUrl ? options.warmupUrl : options.url
+    const sample = await launchWebOnce({ run, options: { ...options, url }, chrome, profileDir })
     const tag = run < 1 ? "warm-up" : `run ${run}`
     const m = sample.msSinceSpawn
     if (sample.error) console.error(`${tag}: FAILED — ${sample.error}`)
-    else console.log(`${tag}: mounted ${m.reactMounted ?? "?"} · model picker ${m.modelPickerReady ?? "?"} · usable ${m.usable ?? "?"} · idle ${m.rendererIdle ?? "?"} ms · ${sample.network?.count ?? "?"} requests, ${sample.network?.decodedKb ?? "?"} KB`)
+    else console.log(`${tag}: mounted ${m.reactMounted ?? "?"} · model picker ${m.modelPickerReady ?? "?"} · usable ${m.usable ?? "?"}${options.transcript ? ` · transcript ${m.transcriptShown ?? "?"}` : ""} · idle ${m.rendererIdle ?? "?"} ms · ${sample.network?.count ?? "?"} requests, ${sample.network?.decodedKb ?? "?"} KB`)
     if (sample.overlaySeen === false) console.log("  the startup overlay was never seen: absent on this build, or its selector is stale; usable then rests on mounted + splash gone + composer hittable and editable")
     // A warm-up that fails is a broken build, not a discarded launch.
     if (run >= 1 || sample.error) samples.push(sample)

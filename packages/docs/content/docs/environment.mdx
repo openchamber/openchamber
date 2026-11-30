@@ -84,6 +84,12 @@ Overrides the update-check API endpoint. Most users should leave this unset.
 
 Forces the package manager used by update operations when auto-detection is wrong.
 
+## Usage reports
+
+### `DO_NOT_TRACK`
+
+Turns off the anonymous usage report when set to any value except `0` or `false`, such as `DO_NOT_TRACK=1`. Update checks keep running so security fixes still reach you, but they no longer send the anonymous install ID. **Send anonymous usage reports** in Settings shows as off with the reason.
+
 ## Proxy
 
 ### `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`

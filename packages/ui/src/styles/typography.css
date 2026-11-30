@@ -105,32 +105,22 @@
   }
 
   /* Chat width (`data-chat-width` on the root, see useChatWidthAttribute).
-     Wider: every column takes the same wider cap. Full: the transcript uses
-     the whole chat width; the composer and the rows docked above it
-     (.chat-input-column, .chat-column cards) keep the wider cap. */
-  [data-chat-width] .chat-column,
-  [data-chat-width] .chat-input-column,
+     Wider: every column takes the same wider cap. */
+  [data-chat-width="wider"] .chat-column,
+  [data-chat-width="wider"] .chat-input-column,
   [data-chat-width="wider"] .chat-message-column {
     width: min(100%, 64rem);
   }
 
-  [data-chat-width="full"] .chat-message-column {
-    width: 100%;
-  }
-
   /* The prompt navigator's end edge is the message column's, so its
      indicator stands in the column's side padding; a chat narrower than the
-     column, or the full width, keeps the 12px inset. */
+     column keeps the 12px inset. */
   .oc-prompt-navigator {
     inset-inline-end: max(0.75rem, calc((100% - 48rem) / 2));
   }
 
   [data-chat-width="wider"] .oc-prompt-navigator {
     inset-inline-end: max(0.75rem, calc((100% - 64rem) / 2));
-  }
-
-  [data-chat-width="full"] .oc-prompt-navigator {
-    inset-inline-end: 0.75rem;
   }
 
   /* On a wide window the side padding follows the chat's own width (a
@@ -257,10 +247,6 @@
   width: min(100%, 64rem);
 }
 
-[data-chat-width="full"] .chat-message-column {
-  width: 100%;
-}
-
 /* A message reached through a message link shows a selection tint behind its
    content for a moment, then fades out: the whole column for a reply, only
    the bubble for a user message, which sits narrower at the side. The
@@ -338,10 +324,6 @@
     calc(clamp(0.75rem, 2.5vw, 1rem) * var(--padding-scale, 1)),
     min(var(--oc-message-selection-gutter), calc(var(--oc-message-selection-gutter) + 32rem - 50%))
   );
-}
-
-[data-chat-width="full"] [data-message-selecting] .chat-message-column:not(.chat-message-column .chat-message-column) {
-  padding-inline-start: var(--oc-message-selection-gutter);
 }
 
 @media (min-width: 1024px) {

@@ -134,8 +134,8 @@
     "@heroui/theme": "^2.4.23",
     "@lezer/highlight": "^1.2.3",
     "@octokit/rest": "^22.0.1",
-    "@opencode/client": "2.4.2",
-    "@opencode/schema": "2.4.2",
+    "@opencode/client": "2.4.3",
+    "@opencode/schema": "2.4.3",
     "@radix-ui/react-collapsible": "^1.1.12",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-dropdown-menu": "^2.1.16",
@@ -212,6 +212,7 @@
     "bun-pty@0.6.0": "bun-patches/bun-pty@0.6.0.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
     "@legendapp/list@3.7.2": "bun-patches/@legendapp%2Flist@3.7.2.patch",
-    "zod@4.6.7": "bun-patches/zod@4.6.7.patch"
+    "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
+    "streamdown@2.7.1": "bun-patches/streamdown@2.7.1.patch"
   }
 }

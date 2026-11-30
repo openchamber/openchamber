@@ -33,19 +33,17 @@ import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
 import { SESSION_CACHE_LIMIT } from "./types"
+import { fitPageToCachedWindow } from "./transcript-cache"
+import { extendWindow, hasInitialTurns, hasUserMessage, INITIAL_USER_TURNS, isUserMessage, MAX_MESSAGE_PAGE_SIZE, trimToColdWindow, type FetchedPage } from "./session-cold-window"
 
 const INITIAL_MESSAGE_PAGE_SIZE = 100
 const CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE = 50
 const HISTORY_MESSAGE_PAGE_SIZE = 100
 const HISTORY_TURN_ALIGNMENT_EXTRA_PAGES = 2
-const INITIAL_USER_TURNS = 10
 const CONSTRAINED_SESSION_CACHE_LIMIT = 6
 const INITIAL_WINDOW_MAX_RECORDS = 300
 const CONSTRAINED_INITIAL_WINDOW_MAX_RECORDS = 200
-const MAX_MESSAGE_PAGE_SIZE = 200
-const EXTENSION_ESTIMATE_HEADROOM = 1.2
 const STALE_HISTORY_TAIL_LIMIT = 30
-
 export type SessionMessageTarget = {
   directory: string
   sessionID: string
@@ -83,13 +81,6 @@ type LoaderEntry = {
   inboxSeeded: boolean
 }
 
-type FetchedPage = {
-  session: Message[]
-  partsByMessageID: Map<string, Part[]>
-  cursor: string | undefined
-  complete: boolean
-}
-
 type LoadPerformanceDetails = {
   retryCount: number
   recordCount: number
@@ -120,24 +111,12 @@ const NO_OPENCODE_STARTUP: OpenCodeStartupSignal = {
 }
 
 const isConstrainedRuntime = () => isVSCodeRuntime() || isMobileSurfaceRuntime()
-const getInitialPageSize = () => isConstrainedRuntime()
+export const getInitialPageSize = () => isConstrainedRuntime()
   ? CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE
   : INITIAL_MESSAGE_PAGE_SIZE
 const getInitialWindowMaxRecords = () => isConstrainedRuntime()
   ? CONSTRAINED_INITIAL_WINDOW_MAX_RECORDS
   : INITIAL_WINDOW_MAX_RECORDS
-
-const isUserMessage = (message: Message): boolean => message.role === "user"
-
-const hasUserMessage = (messages: Message[]): boolean => messages.some(isUserMessage)
-
-const countUserMessages = (messages: Message[]): number => {
-  let turns = 0
-  for (const message of messages) if (isUserMessage(message)) turns += 1
-  return turns
-}
-
-const hasInitialTurns = (messages: Message[]): boolean => countUserMessages(messages) >= INITIAL_USER_TURNS
 
 const findHistoryTrimIndex = (messages: Message[]): number => {
   const maxRecords = getInitialWindowMaxRecords()
@@ -363,7 +342,7 @@ export class SessionMessageLoader {
 
   ensure(
     target: SessionMessageTarget,
-    options?: { force?: boolean; reason?: "navigation" | "reactive" | "prefetch" },
+    options?: { force?: boolean; reason?: "navigation" | "reactive" | "prefetch"; opening?: boolean },
   ): Promise<void> {
     const normalized = this.normalizeTarget(target)
     if (!normalized || this.disposed) return Promise.resolve()
@@ -394,14 +373,15 @@ export class SessionMessageLoader {
     if (options?.force) this.bumpGeneration(entry)
     const kind: SessionMessageLoadKind = options?.reason === "prefetch" ? "prefetch" : "initial"
     const startedBeforeOpenCode = this.openCodeStartup.isStarting()
+    const opening = kind !== "prefetch" || options?.opening === true
     return this.startLoad(normalized, entry, store, kind, async (isCurrent, performance) => {
       try {
-        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch")
+        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch", opening)
       } catch (error) {
         if (!startedBeforeOpenCode || entry.snapshot.loadingKind === "prefetch" || !isCurrent()) throw error
         await this.openCodeStartup.waitForConnection()
         if (!isCurrent()) return
-        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch")
+        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch", opening)
       }
     })
   }
@@ -425,12 +405,12 @@ export class SessionMessageLoader {
     return true
   }
 
-  prefetch(target: SessionMessageTarget): Promise<void> {
+  prefetch(target: SessionMessageTarget, options?: { opening?: boolean }): Promise<void> {
     const normalized = this.normalizeTarget(target)
     if (!normalized || this.disposed) return Promise.resolve()
     this.childStores.ensureChild(normalized.directory, { bootstrap: false })
     if (this.retention && !this.retention.admitPrefetch(normalized)) return Promise.resolve()
-    return this.ensure(normalized, { reason: "prefetch" })
+    return this.ensure(normalized, { reason: "prefetch", opening: options?.opening })
   }
 
   loadOlder(target: SessionMessageTarget): Promise<void> {
@@ -823,23 +803,28 @@ export class SessionMessageLoader {
     isCurrent: () => boolean,
     performance?: LoadPerformanceDetails,
     foreground = true,
+    opening = foreground,
   ): Promise<void> {
     const epoch = this.historyEpoch
     const held = store.getState().message[target.sessionID] ?? []
     const storeMessageCount = held.length
     const coldNavigation = (storeMessageCount === 0 || entry.evicted) && !this.historyReaders.get(this.keyFor(target))
-    const firstLimit = Math.max(entry.snapshot.limit, storeMessageCount, getInitialPageSize())
+    const wholeWindow = coldNavigation && opening && !isConstrainedRuntime()
+    const firstLimit = wholeWindow
+      ? Math.max(entry.snapshot.limit, storeMessageCount, MAX_MESSAGE_PAGE_SIZE)
+      : Math.max(entry.snapshot.limit, storeMessageCount, getInitialPageSize())
     retireDeliveredShadows(held, entry.optimistic)
     const candidates = foreground ? inboxCandidateIDs(held, entry.optimistic) : []
     const settled = candidates.length > 0 ? await this.readSettledIDs(target, candidates) : []
     if (candidates.length > 0 && !isCurrent()) return
     const firstPage = await this.fetchPage(target, firstLimit, undefined, "initial-page", performance)
     if (!isCurrent()) return
-    const acceptedPage = await this.extendWindow(target, firstPage, coldNavigation
+    const extended = await this.extendWindow(target, firstPage, coldNavigation
       ? { isSatisfied: (window) => hasInitialTurns(window.session), targetTurns: INITIAL_USER_TURNS }
       : { isSatisfied: (window) => hasUserMessage(window.session), targetTurns: 1 }, isCurrent, performance)
-    if (!acceptedPage) return
-
+    if (!extended) return
+    const window = wholeWindow ? trimToColdWindow(extended, getInitialPageSize()) : extended
+    const acceptedPage = fitPageToCachedWindow(store.getState(), target.sessionID, window)
     dropShadowsOutsidePage(entry.optimistic, settled, acceptedPage)
     const committed = this.commitPage(target, entry, store, acceptedPage, "initial", isCurrent, new Map(), settled)
     if (!committed || !isCurrent()) return
@@ -859,38 +844,8 @@ export class SessionMessageLoader {
     if (foreground) await this.seedPendingInbox(target, entry, store, isCurrent)
   }
 
-  private async extendWindow(
-    target: SessionMessageTarget,
-    firstPage: FetchedPage,
-    goal: { isSatisfied: (window: FetchedPage) => boolean; targetTurns: number },
-    isCurrent: () => boolean,
-    performance?: LoadPerformanceDetails,
-  ): Promise<FetchedPage | null> {
-    let window = firstPage
-    const visited = new Set<string>()
-    while (!window.complete && !goal.isSatisfied(window)) {
-      const held = window.session.length
-      const turns = countUserMessages(window.session)
-      const remaining = getInitialWindowMaxRecords() - held
-      if (turns > 0 && remaining <= 0) break
-      const cursor = window.cursor
-      if (!cursor || visited.has(cursor)) break
-      visited.add(cursor)
-      const estimate = turns > 0
-        ? Math.ceil((held * goal.targetTurns * EXTENSION_ESTIMATE_HEADROOM) / turns) - held
-        : MAX_MESSAGE_PAGE_SIZE
-      const limit = turns > 0 ? Math.max(1, Math.min(estimate, remaining)) : estimate
-      const older = await this.fetchPage(target, limit, cursor, "initial-page", performance)
-      if (!isCurrent()) return null
-      if (older.session.length === 0 && !older.complete) break
-      window = {
-        session: [...older.session, ...window.session],
-        partsByMessageID: new Map([...window.partsByMessageID, ...older.partsByMessageID]),
-        cursor: older.cursor,
-        complete: older.complete,
-      }
-    }
-    return window
+  private extendWindow(target: SessionMessageTarget, firstPage: FetchedPage, goal: { isSatisfied: (window: FetchedPage) => boolean; targetTurns: number }, isCurrent: () => boolean, performance?: LoadPerformanceDetails): Promise<FetchedPage | null> {
+    return extendWindow(firstPage, goal, getInitialWindowMaxRecords(), (limit, cursor) => this.fetchPage(target, limit, cursor, "initial-page", performance), isCurrent)
   }
 
   private async readSettledIDs(target: SessionMessageTarget, candidates: readonly string[]): Promise<string[]> {

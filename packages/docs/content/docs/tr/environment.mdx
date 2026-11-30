@@ -82,6 +82,12 @@ Güncelleme kontrolü API uç noktasını geçersiz kılar. Çoğu kullanıcı b
 
 Otomatik algılama yanlışsa, güncelleme işlemlerinin kullandığı package manager'ı zorlar.
 
+## Kullanım raporları
+
+### `DO_NOT_TRACK`
+
+`0` veya `false` dışında herhangi bir değere ayarlandığında, örneğin `DO_NOT_TRACK=1`, anonim kullanım raporunu kapatır. Güvenlik düzeltmeleri size ulaşsın diye güncelleme denetimleri çalışmaya devam eder, ama anonim kurulum kimliğini artık göndermez. Ayarlardaki **Anonim kullanım raporları gönder** seçeneği nedeniyle birlikte kapalı görünür.
+
 ## Proxy
 
 ### `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`

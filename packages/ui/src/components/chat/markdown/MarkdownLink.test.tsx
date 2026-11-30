@@ -2,6 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import type { RuntimeAPIs } from '@/lib/api/types';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -127,5 +128,63 @@ test('desktop mail links open through the local bridge and never fall back to th
     if (previousDesktop) Object.defineProperty(window, '__OPENCHAMBER_DESKTOP__', previousDesktop);
     else Reflect.deleteProperty(window, '__OPENCHAMBER_DESKTOP__');
     window.open = previousOpen;
+  }
+});
+
+test('desktop file download links save through the runtime files API; the browser keeps them', async () => {
+  const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+  const saved: Array<{ path: string; options: unknown }> = [];
+  const unavailable = (name: string): never => {
+    throw new Error(`Unexpected runtime capability: ${name}`);
+  };
+  const apis: RuntimeAPIs = {
+    runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+    get terminal(): never { return unavailable('terminal'); },
+    get git(): never { return unavailable('git'); },
+    get settings(): never { return unavailable('settings'); },
+    get permissions(): never { return unavailable('permissions'); },
+    get notifications(): never { return unavailable('notifications'); },
+    get sourceControl(): never { return unavailable('sourceControl'); },
+    files: {
+      listDirectory: () => unavailable('listDirectory'),
+      createDirectory: () => unavailable('createDirectory'),
+      search: () => unavailable('search'),
+      downloadFile: async (path, options) => { saved.push({ path, options }); },
+    },
+  };
+  const previousElectron = Object.getOwnPropertyDescriptor(window, '__OPENCHAMBER_ELECTRON__');
+  const download = '/api/fs/raw?path=C%3A%5Ctmp%5Creport.md&download=true&allowOutsideWorkspace=true';
+  const clickLink = async (href: string) => {
+    await act(() => root.render(null));
+    await act(() => root.render(<I18nProvider>
+      <MarkdownContent content={`[Download the report](${href})`} directory="/repo" mode="static" />
+    </I18nProvider>));
+    const link = host.querySelector('a');
+    if (!link) throw new Error(`Missing rendered link for ${href}`);
+    const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    // The APIs exist only while the click runs: a deferred settings save from rendering must not reach them.
+    await act(() => {
+      registerRuntimeAPIs(apis);
+      try {
+        link.dispatchEvent(click);
+      } finally {
+        registerRuntimeAPIs(null);
+      }
+    });
+    return click.defaultPrevented;
+  };
+  try {
+    expect(await clickLink(download)).toBe(false);
+    expect(saved).toEqual([]);
+
+    Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', { configurable: true, value: { runtime: 'electron' } });
+    expect(await clickLink(download)).toBe(true);
+    expect(saved).toEqual([{ path: 'C:\\tmp\\report.md', options: { allowOutsideWorkspace: true, directory: '/repo' } }]);
+
+    await clickLink('/api/fs/raw?path=%2Frepo%2Fdata.bin');
+    expect(saved).toHaveLength(1);
+  } finally {
+    if (previousElectron) Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', previousElectron);
+    else Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
   }
 });

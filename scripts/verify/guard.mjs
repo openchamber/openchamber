@@ -15,7 +15,7 @@ export const guardEnv = (logFile) => ({
   NO_PROXY: LOCAL_HOSTS,
   OPENCHAMBER_VERIFY_GUARD_LOG: logFile,
   NODE_OPTIONS: `--require="${PRELOAD}"`,
-  BUN_OPTIONS: `--preload=${PRELOAD}`,
+  BUN_OPTIONS: `--no-env-file --preload=${PRELOAD}`,
 })
 
 // macOS: the kernel refuses every way out for the whole process tree, native

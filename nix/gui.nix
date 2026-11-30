@@ -116,6 +116,10 @@ stdenv.mkDerivation {
     # packages/ui out of the app.
     mkdir -p ./app/packages/ui
     ln -s "$PWD/packages/ui/src" ./app/packages/ui/src
+    # bundle:main also rewrites its output with the server build's
+    # one-byte-source helper; the link goes before installPhase copies
+    # packages/web into the app.
+    ln -s "$PWD/packages/web/scripts" ./app/packages/web/scripts
 
     # bundle:main — small electron-* deps get inlined; @openchamber/web and
     # the native modules stay external and resolve from node_modules at
@@ -124,6 +128,7 @@ stdenv.mkDerivation {
       cd ./app/packages/electron
       bun ./scripts/bundle-main.mjs
     )
+    rm ./app/packages/web/scripts
 
     # ...plus rebuild:native. Under Electron the server runs on Node, so
     # node-pty must exist as a compiled addon. bun-pty stays untouched: its

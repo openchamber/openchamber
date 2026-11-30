@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import { classifyLimitFailure, reportSchema, parseModelSetting } from './policy.js';
+import { classifyLimitFailure, LIMIT_ERROR_TYPES, reportSchema, parseModelSetting } from './policy.js';
 import type { FailoverModel, LimitReport } from './policy.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 
@@ -65,7 +65,7 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   exports: { '.': './index.js' },
 }, null, 2)}\n`;
 
-export const LIMIT_FAILOVER_PLUGIN_HELPERS = `const LIMIT_ERROR_TYPES = new Set(["provider.quota", "provider.free-limit", "provider.budget-limit", "provider.model-budget-limit", "provider.rate-limit"])
+export const LIMIT_FAILOVER_PLUGIN_HELPERS = `const LIMIT_ERROR_TYPES = new Set(${JSON.stringify([...LIMIT_ERROR_TYPES])})
 const LIMIT_FAILOVER_ROUTE = ${JSON.stringify(ROUTE)}
 
 // Location-scoped reads answer { location, data }.

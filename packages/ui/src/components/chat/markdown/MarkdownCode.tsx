@@ -25,11 +25,13 @@ import { useChatSurfaceMode } from '../useChatSurfaceMode';
 import { isRunnableLanguage } from '@/lib/opencode/reply-command';
 import { onDemand } from '../uiBlocks/useUiBlockComponent';
 import type { RenderedCommand } from './ReplyCommand';
+import { CODE_LINE_CLASS, codeBlockHtml, codeLineHtml, codeLineInnerHtml } from './codeBlockHtml';
+import { useSettledCodeLines } from '@/hooks/useSettledCodeLines';
 
 const CodeLine = React.memo(function CodeLine({ tokens }: { tokens: HighlightToken[] }) {
   const empty = tokens.length === 0 || (tokens.length === 1 && tokens[0].content === '');
   return (
-    <span className="block before:content-[counter(line)] before:[counter-increment:line]">
+    <span className={CODE_LINE_CLASS}>
       {empty ? '\n' : tokens.map((token, index) => {
         const style: React.CSSProperties = {
           ...token.htmlStyle,
@@ -41,6 +43,14 @@ const CodeLine = React.memo(function CodeLine({ tokens }: { tokens: HighlightTok
     </span>
   );
 });
+
+const settledLineMarkup = { line: codeLineHtml, lineContent: codeLineInnerHtml };
+
+function SettledCode({ lines }: { lines: HighlightToken[][] }) {
+  const ref = React.useRef<HTMLElement>(null);
+  const first = useSettledCodeLines(ref, lines, settledLineMarkup);
+  return <code ref={ref} className="[counter-increment:line_0] [counter-reset:line]" dangerouslySetInnerHTML={codeBlockHtml(first)} />;
+}
 
 const MarkdownCodeBody = React.memo(function MarkdownCodeBody({ source, language, incomplete, plugin }: {
   source: string;
@@ -54,6 +64,7 @@ const MarkdownCodeBody = React.memo(function MarkdownCodeBody({ source, language
     themes: plugin.getThemes(),
   }), [source, language, incomplete, plugin]);
   const initial = React.useMemo(() => plugin.cached(input), [plugin, input]);
+  const [mountedSettled] = React.useState(!incomplete);
   type Display = { input: typeof input; result: HighlightResult };
   const [resolved, setResolved] = React.useState<(Display & { lineage: symbol }) | null>(null);
   const committed = React.useRef<{
@@ -100,11 +111,15 @@ const MarkdownCodeBody = React.memo(function MarkdownCodeBody({ source, language
   return (
     <div data-streamdown="code-block-body" data-language={language}>
       <pre>
-        <code className="[counter-increment:line_0] [counter-reset:line]">
-          {display.result.tokens.map((tokens, index) => (
-            <CodeLine key={index} tokens={tokens} />
-          ))}
-        </code>
+        {mountedSettled ? (
+          <SettledCode lines={display.result.tokens} />
+        ) : (
+          <code className="[counter-increment:line_0] [counter-reset:line]">
+            {display.result.tokens.map((tokens, index) => (
+              <CodeLine key={index} tokens={tokens} />
+            ))}
+          </code>
+        )}
       </pre>
     </div>
   );

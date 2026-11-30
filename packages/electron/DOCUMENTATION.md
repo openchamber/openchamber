@@ -12,6 +12,8 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Splash readiness has a deadline. A renderer that never becomes ready cannot prevent backend startup. Closing the early window records quit intent so main cannot recreate it during adoption.
 - Splash load rejection is harmless when backend resolution navigates the window to the application before the splash finishes loading.
 - One launch resolves startup once. Window requests and buffered launch events wait for that resolution because a second server initialization can replace process-global listener state even when binding fails. Port selection precedes server initialization for the same reason. Serverless background launches probe again when a window eventually opens.
+- Main-process lifecycle logs carry the PID for correlation with OS exit records. Quit signals, second-instance activation, controlled exit and uncaught exceptions have distinct entries. A hard kill cannot run an in-process exit handler.
+- The managed OpenCode registry key uses the effective Electron profile and the stable installation path. AppImage runs use the image path because the executable mount changes on every launch.
 - Reading the environment never blocks the main thread: the window stays responsive while it runs, and a read that times out only leaves its part of PATH out. On Windows it starts after the window shows, because starting its two processes before would delay the window by about 40 ms.
 - The login-shell environment resolves before the backend is imported or shell-provided flags are read. Finder launches have a minimal PATH. Concurrent callers share the probe, including failure and fallback, so a missing shell is attempted once. Probe output is parsed only after its final marker because shell startup banners can corrupt the first environment entry.
 - Desktop-injected server variables are set before importing the server and recorded through `assignInjectedEnv`, so terminal and agent shells can exclude them from startup services. The backend takes the desktop's snapshot and reads none of its own.
@@ -68,11 +70,13 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Panel driver scripts and annotation bindings run in isolated worlds, including cross-origin frames. Only the top overlay's own world holds the microphone binding, so page scripts cannot call it. Annotation cancellation can precede session creation; cleanup from the previous session can still be running when the next starts.
 - Dialog handling stays available while Page.enable is pending because a dialog can block that command's response. Actions return when they open a dialog, and agent tabs answer dialogs immediately with the action's chosen response to avoid blocking the whole app window. Recorded dialog history is bounded because a page can loop on alerts.
 - Pointer input uses the debugger session that owns the target frame and coordinates relative to that session. Sending cross-origin input to the top page makes hidden-panel hit testing depend on app layout. HTML-draggable elements use scripted drag events because native HTML drag starts a system session the guest cannot intercept.
+- Keyboard input is sent only while the page holds the window's keyboard focus, checked before every key event: Chromium routes a key sent to the page to whatever the window has focused, so without the check it lands in the chat composer. The check is the page's focused frame (`webContents.focusedFrame`), which is null unless the window's focus is inside this page. `isFocused()` was rejected: it is false whenever the app window is not the active one, which refused all typing while the user worked in another app, and in an active window it stays true for several milliseconds after focus left the page, which let the text into the composer.
 - Browser press maps Shift with US digit and punctuation keys to the shifted character. The unmodified text remains the base character, and Control, Meta, and Alt chords insert no text.
 - Focus emulation keeps agent pages' controls and clipboard usable without taking the user's keyboard focus. It is reapplied before focusing actions because navigation replaces page state. Colour-scheme emulation is per page; changing `nativeTheme.themeSource` would change the app too. A white base canvas prevents transparent pages from showing the app behind them or capturing black.
 - Only shell-staged upload files enter a page. Each file has its own folder and a single-segment filename so duplicate names survive and paths cannot escape staging. Files remain for a day because a form can read them later; age-based cleanup preserves files another app instance still uses.
 - Favicons are fetched with the page's own session and returned as bounded data URLs. This preserves login cookies and avoids third-party requests from the app origin. Space views receive no shell-fetched favicon because that request could reach the user's resources on the space's behalf.
 - A space's session exists only in memory and receives its blocking proxy before any view or tunnel port reaches the renderer. Only its own tunnel ports bypass that proxy. Proxy writes are serialized; closing a tunnel removes its port, and closing its window tears down its listeners. Space popups stay in place to prevent escape into the user's session.
+- A panel page's HTTP authentication challenge (Basic, Digest) goes to the window that shows the page, which asks for a username and password over the page (`browser-panel-challenges.mjs`, which also answers panel certificate errors). Electron has no prompt of its own and cancels a challenge nobody answers, so without this the page shows the server's error body. Only that window can answer; a cancel or no answer leaves Chromium's default, the error body. Proxy challenges, app windows and panel popups without a host window keep the default cancel. Credentials go straight to Chromium, which keeps them for the session as a browser does; main never logs or stores them. Requests of one page that hit the same challenge share one answer.
 - Clear Cache removes HTTP cache only. Site storage contains device settings, pins, and login cookies that cannot be recovered elsewhere. Browser-panel clearing is scoped to its validated partition and never clears app storage.
 
 ### Shutdown, updates, and SSH
@@ -92,12 +96,27 @@ Electron owns native windows, privileged IPC, desktop host credentials, browser-
 - Network-published SSH servers require a password. Bind changes are checked in both directions so disabling publication cannot leave an old all-interface daemon running. A pinned port must be freed before replacement; unregistered pinned-port servers still receive the reuse probe. Daemon stop uses CLI lifecycle ownership because the HTTP shutdown endpoint requires UI authentication.
 - Default SSH startup opens its tunnel before probing the host entry, with a deadline and teardown on failure. A timed-out attempt is disconnected so it cannot later appear connected after Local fallback.
 - A reachable local SSH tunnel is sufficient evidence of liveness when no tracked forwarding process exists. ControlMaster probing is necessary only when that tunnel is unreachable.
-- Diagnostics persist the embedded server's console output through electron-log. Repeated browser-panel load failures are demoted within the warning window so a waiting dev server cannot bury genuine errors. Startup target diagnostics log origins only because paths and queries can contain credentials.
+- Diagnostics persist the embedded server's console output through electron-log. Repeated browser-panel load failures are demoted within the warning window so a waiting dev server cannot bury genuine errors. Startup target diagnostics log origins only because paths and queries can contain credentials. `entry.mjs` starts Electron's local `crashReporter` (`uploadToServer: false`) after the single-instance lock so native and V8 crashes leave minidumps in `crashDumps` even when Windows Error Reporting is disabled, and logs non-clean `child-process-gone` and unrecovered `render-process-gone` exits.
 - Renderer recovery counts crashes in a row, drops the saved layout on its safe-start reload, and eventually stops reloading. A short per-minute reload budget can reset between repeated layout-induced crashes and loop indefinitely; settings and the active chat remain intact.
 - Packaged HTML bypasses cache because it names versioned assets; otherwise a newly installed app can keep loading the previous UI. HMR startup clears HTTP cache because regenerated dependency filenames can change under the same immutable cache key. V8 bytecode caching remains independent of that HTTP cache.
 - Unpackaged Dock branch badges take precedence over unread counts so worktree copies remain distinguishable. The window's development tape ignores pointer input and is reapplied on document readiness because inserted CSS lasts only until reload.
 
 ## Decisions
+
+### Why the local window gets its token from main and never asks for the password
+
+The UI password guards the server against browsers and other devices on the
+network. Main starts that server and holds the password in its own settings, so
+the window main opens on it proves nothing by typing it. At each launch main
+issues a random client token in memory
+(`packages/web/server/lib/client-auth/desktop-local-token.ts`) and gives it to the
+local window with the rest of its runtime values. The server accepts it only
+from a loopback peer and never through the relay, does not store it, and does
+not list it among trusted devices. A token stored by an older build's password
+login stays in settings for the local server of a skipped-server launch, which
+main does not start and whose token it cannot issue. Because the token is known
+before the server starts, the window paints its cached state at once; the lock
+screen is for remote hosts, the web and mobile.
 
 ### When macOS updates use Squirrel's direct-Contents mode
 
@@ -142,6 +161,24 @@ Installed-app discovery shares in-flight scans and awaits bounded subprocess loo
 ### Why a small renderer young generation
 
 Streaming turns create short-lived objects, and macOS compression keeps the renderer's peak footprint charged after V8 returns memory. The 4 MB semi-space cap reduces that retained footprint; an explicit command-line V8 configuration still wins for measurement.
+
+### Why the main process runs without Sparkplug
+
+`entry.mjs` sets `--no-sparkplug` through `v8.setFlagsFromString` before the server's modules load. Baseline (Sparkplug) code was over half of this process's machine code: without it the code space holds about 7 MB less (7.1 to 2.8 MB) and the JS heap about 5 MB less, and the startup peak is lower, while startup CPU time stays within noise. The server here is mostly idle I/O, so the faster tier buys little. A runtime flag is enough for this one, unlike the young generation's limit, because V8 reads it each time it decides whether to compile a function with Sparkplug.
+
+### Why the main process trims its heap when it goes quiet
+
+Startup and an agent turn grow this process's heap far past what it keeps: right after launch the young generation is about 58 MB and the old generation holds about 20 MB of the burst's garbage, 140 MB in all against about 57 MB live. V8's memory reducer gives that back on its own, but only about 30 seconds later, and on a Mac that swaps the pages sit untouched long enough to be compressed and stay charged to the process after V8 frees them (`performance-engineering` skill, `references/desktop-memory.md`, *The figure follows the peak*). `idle-heap-trim.mjs` watches the process's garbage collections and, once none has run for 3 seconds and the heap holds more than 16 MB it does not use, runs the collection V8 runs on a low-memory signal (`gc({ flavor: 'last-resort' })`), at most every 30 seconds. The quiet check runs after pending callbacks and first takes the observer's pending records, so a collection that ran just before the timer and was not reported yet still counts as activity. Slack that a trim could not return does not count toward the next one (the baseline drops when a later check sees less), so a heap that keeps some unused space is not trimmed every 30 seconds. The `gc` function is taken from a `vm` context with `--expose-gc` on and the flag is turned off again, so neither the main context nor later contexts and workers (the workflow sandbox) get a `gc` global. It takes about 30 ms of an idle main thread. Measured on a packaged build with 5,652 sessions, six launches each, interleaved: the footprint 60 seconds after launch went from 149 to 216 MB (median 170) to 144 to 152 MB (median 146), and two minutes after an agent turn from 151 to 207 MB (median 173) to 149 to 162 MB (median 153). Without the trim the figure depends on how much memory the rest of the machine was using during those 30 seconds; with it, it hardly moves.
+
+Capping the young generation instead does not work here: `--max-semi-space-size` set at runtime changes nothing, and `--semi-space-growth-factor=1` keeps the young generation at 2 MB but promotes the burst into the old generation, which reached 97 MB at 10 seconds with the same peak.
+
+### Why zod is external to the main bundle
+
+The server imports zod from `node_modules`. Bundled into `main.mjs`, the main process held a second copy of zod's code and its module-level objects. Both resolve to the same patched package in the app's `node_modules`, which `zod` in this package's `dependencies` keeps there.
+
+### Why the bundles are rewritten to one byte per character
+
+V8 keeps a script's source for the life of the process and stores it at two bytes per character when one character is above U+00FF. The translated menu, tray and update texts put `main.mjs` there: 1.6 M characters held as 3.2 MB. `bundle-main.mjs` rewrites such characters as `\uXXXX` escapes with `packages/web/scripts/one-byte-source.mjs` (its *Decisions* entry in `packages/web/DOCUMENTATION.md` says where an escape is safe and how the result is checked), and the bundle is held as 1.4 MB.
 
 ### Why a reduced tray animation cadence
 

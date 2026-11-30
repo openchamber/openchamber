@@ -159,8 +159,6 @@ export const DiffWorkerProvider: React.FC<DiffWorkerProviderProps> = ({ children
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const warm = () => {
-      ensurePool('unified');
-      ensurePool('split');
       void import('@/components/chat/markdown/highlightsEngine').then(({ loadHighlights }) => loadHighlights());
     };
     if (typeof window.requestIdleCallback === 'function') {
@@ -193,6 +191,7 @@ export const useWorkerPool = (style: WorkerPoolStyle = 'unified'): WorkerPoolMan
     () => undefined,
   );
   useEffect(() => {
+    ensurePool('unified');
     ensurePool(style);
   }, [style]);
   return pool;

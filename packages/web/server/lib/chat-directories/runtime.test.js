@@ -29,7 +29,7 @@ const fixture = async () => {
   return { root, chats, directory, screenshot };
 };
 
-const makeRuntime = ({ roots, sessions = [] }) => {
+const makeRuntime = ({ roots, sessions = [], readIndexedInventory = async () => null }) => {
   const state = { sessions, owner: Symbol('managed OpenCode') };
   const list = vi.fn(async (input) => {
     // Match the SDK filters so accidentally excluding archives or subagents
@@ -53,6 +53,7 @@ const makeRuntime = ({ roots, sessions = [] }) => {
     roots,
     createClient: () => ({ session: { list, get } }),
     getOwner: () => state.owner,
+    readIndexedInventory,
     logger,
   });
   runtimes.push(runtime);
@@ -90,6 +91,20 @@ describe('managed chat directory cleanup', () => {
     expect(await exists(directory)).toBe(false);
     expect(await exists(project)).toBe(true);
     expect(await exists(chats)).toBe(true);
+  });
+
+  it('takes the connect inventory from the session index and checks a deletion against the list', async () => {
+    const { chats, directory, screenshot } = await fixture();
+    const keeper = session('keeper', directory);
+    const readIndexedInventory = vi.fn().mockResolvedValue(new Map([['root', directory], ['keeper', directory]]));
+    const { runtime, state, list } = makeRuntime({ roots: [chats], sessions: [session('root', directory), keeper], readIndexedInventory });
+    await runtime.onConnected();
+    expect(list).not.toHaveBeenCalled();
+
+    state.sessions = [keeper];
+    await runtime.processPayload(deleted('root'));
+    expect(list).toHaveBeenCalled();
+    expect(await exists(screenshot)).toBe(true);
   });
 
   it('learns new chats from events and shares one inventory for a deletion burst', async () => {

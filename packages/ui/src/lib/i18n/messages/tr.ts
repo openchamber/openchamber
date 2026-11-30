@@ -12,10 +12,12 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -156,10 +158,12 @@ export const dict = {
   ...fileContentSearchI18n.tr,
   ...fileEditorAidsI18n.tr,
   ...htmlRenderI18n.tr,
+  ...browserAuthI18n.tr,
   ...documentToolbarI18n.tr,
   ...uiBlocksI18n.tr,
   ...updateDialogCanaryI18n.tr, ...updateIdleI18n.tr,
   ...aboutReleaseNotesI18n.tr,
+  ...connectionUnavailableI18n.tr,
   ...updateCheckErrorsI18n.tr,
   ...secretRequestI18n.tr,
   ...questionsInChatI18n.tr,
@@ -1554,6 +1558,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Bu sayfa yanıt vermeyi bıraktı',
   'contextPanel.browser.crashedHint': 'Sayfa tekrar tekrar çöktü. Tekrar denemek için yeniden yükle.',
   'contextPanel.browser.devServers.title': 'Çalışan dev server\'lar',
+  'contextPanel.browser.devServers.otherFolders': 'Diğer',
   'projectActions.toast.multipleServers': 'Birden fazla server başlatıldı — tarayıcı panelinden birini seç',
   'contextPanel.browser.devServers.justStarted': 'Az önce başlatıldı',
   'contextPanel.browser.devServers.unavailable': 'Çalışan dev server\'lar kontrol edilemedi.',

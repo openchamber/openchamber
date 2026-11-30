@@ -13,10 +13,12 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -218,10 +220,12 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n.ko,
   ...fileEditorAidsI18n.ko,
   ...htmlRenderI18n.ko,
+  ...browserAuthI18n.ko,
   ...documentToolbarI18n.ko,
   ...uiBlocksI18n.ko,
   ...updateDialogCanaryI18n.ko, ...updateIdleI18n.ko,
   ...aboutReleaseNotesI18n.ko,
+  ...connectionUnavailableI18n.ko,
   ...updateCheckErrorsI18n.ko,
   ...secretRequestI18n.ko,
   ...questionsInChatI18n.ko,
@@ -1681,6 +1685,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.crashed': '이 페이지가 응답하지 않습니다',
   'contextPanel.browser.crashedHint': '페이지가 반복해서 중단되었습니다. 다시 시도하려면 새로 고치세요.',
   'contextPanel.browser.devServers.title': '실행 중인 개발 서버',
+  'contextPanel.browser.devServers.otherFolders': '기타',
   'projectActions.toast.multipleServers': '여러 서버가 시작되었습니다. 브라우저 패널에서 선택하세요',
   'contextPanel.browser.devServers.justStarted': '방금 시작됨',
   'contextPanel.browser.devServers.unavailable': '실행 중인 개발 서버를 확인하지 못했습니다.',

@@ -8,12 +8,14 @@ import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { sessionsInWorktree } from '@/lib/worktrees/worktreeUse';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { takeOverSessions } from '@/sync/session-take-over';
+import { useHeldChildren } from '@/sync/session-children-window';
 
 type ItemSlot = React.ComponentType<{ className?: string; onClick?: (event: React.MouseEvent) => void; children?: React.ReactNode }>;
 
 const NO_SESSIONS: Session[] = [];
 
 const useOperatorChildrenInWorktree = (path: string | null): Session[] => {
+  useHeldChildren(path ?? false);
   const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
   return React.useMemo(() => {
     if (!path) return NO_SESSIONS;

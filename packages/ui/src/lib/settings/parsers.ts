@@ -399,14 +399,14 @@ export const parseFollowUpBehavior: SettingsParser<'steer' | 'queue'> = (value, 
   return legacy.data ? 'queue' : 'steer';
 };
 
-const chatWidthSchema = z.enum(['default', 'wider', 'full']);
+const chatWidthSchema = z.enum(['default', 'wider', 'full']).transform((width) => (width === 'full' ? 'wider' : width));
 
-export const parseChatWidth: SettingsParser<'default' | 'wider' | 'full'> = (value, raw) => {
+export const parseChatWidth: SettingsParser<'default' | 'wider'> = (value, raw) => {
   const direct = chatWidthSchema.safeParse(value);
   if (direct.success) return direct.data;
   const legacy = z.boolean().safeParse(raw.wideChatLayoutEnabled);
   if (!legacy.success) return undefined;
-  return legacy.data ? 'full' : 'default';
+  return legacy.data ? 'wider' : 'default';
 };
 
 const activityRenderModeSchema = trimmed.pipe(z.enum(['collapsed', 'text', 'grouped', 'summary'])

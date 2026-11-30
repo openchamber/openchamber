@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStableCallback } from '@/hooks/useStableCallback';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { hasReceivedPages, useReceivedPages } from '@/components/chat/sharePages/received/receivedPagesStore';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
@@ -93,7 +94,7 @@ type RailItemProps = {
   onSelect: (surface: ContextSurfaceDescriptor) => void;
 };
 
-const ContextPanelRailItem: React.FC<RailItemProps> = ({
+const ContextPanelRailItem = React.memo<RailItemProps>(({
   surface,
   isActive,
   showActivityDot,
@@ -140,7 +141,7 @@ const ContextPanelRailItem: React.FC<RailItemProps> = ({
               'flex h-7 w-7 touch-none select-none items-center justify-center rounded-md transition-colors',
               isActive
                 ? 'oc-selected text-interactive-selection-foreground'
-                : 'text-muted-foreground hover:text-foreground',
+                : 'oc-quiet-icon hover:text-foreground',
             )}
           >
             <GuestIcon
@@ -191,7 +192,7 @@ const ContextPanelRailItem: React.FC<RailItemProps> = ({
     </ContextMenu>
     </div>
   );
-};
+});
 
 type RailIcon = { icon: IconName; iconSrc?: string };
 
@@ -418,6 +419,11 @@ export const ContextPanelRail: React.FC = () => {
     }
     return runs;
   }, [surfaces]);
+  const groupIds = React.useMemo(() => groups.map((group) => group.map((surface) => surface.id)), [groups]);
+  const selectSurface = useStableCallback((selected: ContextSurfaceDescriptor) => {
+    if (isPluginContextPanelMode(selected.mode)) clearGuestBadge(pluginIdFromMode(selected.mode));
+    openContextSurface(directoryKey, selected.mode);
+  });
   const collisionDetection = React.useCallback<CollisionDetection>((args) => {
     const activeSurface = surfaces.find((surface) => surface.id === args.active.id);
     if (!activeSurface) return closestCenter(args);
@@ -453,7 +459,7 @@ export const ContextPanelRail: React.FC = () => {
         {groups.map((group, groupIndex) => (
           <React.Fragment key={contextSurfaceGroup(group[0])}>
           {groupIndex > 0 ? <div aria-hidden="true" className="h-1.5 shrink-0" /> : null}
-          <SortableContext items={group.map((surface) => surface.id)} strategy={verticalListSortingStrategy}>
+          <SortableContext items={groupIds[groupIndex]} strategy={verticalListSortingStrategy}>
           {group.map((surface) => {
             orderNumber += 1;
             const label = surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm));
@@ -496,10 +502,7 @@ export const ContextPanelRail: React.FC = () => {
                   : null}
                 orderNumber={orderNumber}
                 showOrderNumber={revealNumbers}
-                onSelect={(selected) => {
-                  if (isPluginContextPanelMode(selected.mode)) clearGuestBadge(pluginIdFromMode(selected.mode));
-                  openContextSurface(directoryKey, selected.mode);
-                }}
+                onSelect={selectSurface}
               />
             );
           })}
@@ -517,7 +520,7 @@ export const ContextPanelRail: React.FC = () => {
               type="button"
               aria-label={inContextWindow ? t('contextPanel.window.return') : t('contextPanel.window.open')}
               onClick={inContextWindow ? returnPanelToOwner : detachPanel.detach}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+              className="oc-quiet-icon flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-foreground"
             >
               <Icon name={inContextWindow ? 'picture-in-picture-2' : 'external-link'} className="h-[17px] w-[17px]" />
             </button>
@@ -533,7 +536,7 @@ export const ContextPanelRail: React.FC = () => {
             type="button"
             aria-label={t('contextRail.configure.open')}
             onClick={() => setIsSurfacesDialogOpen(true)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+            className="oc-quiet-icon flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-foreground"
           >
             <Icon name="list-settings" className="h-[17px] w-[17px]" />
           </button>

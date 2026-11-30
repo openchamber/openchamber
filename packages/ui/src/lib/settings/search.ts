@@ -411,7 +411,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'chat',
     titleKey: 'settings.openchamber.visual.field.chatWidth',
     descriptionKey: 'settings.openchamber.visual.field.chatWidthInfo',
-    keywords: ['layout', 'wide', 'wider', 'full', 'width', 'column', 'messages'],
+    keywords: ['layout', 'wide', 'wider', 'width', 'column', 'messages'],
   },
   {
     id: 'chat.message-appearance',
@@ -545,13 +545,6 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'chat',
     titleKey: 'settings.openchamber.messageSearch.field.enabled',
     keywords: ['search', 'find', 'index', 'messages'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
-  {
-    id: 'chat.message-search-reasoning',
-    page: 'chat',
-    titleKey: 'settings.openchamber.messageSearch.field.reasoning',
-    keywords: ['search', 'reasoning', 'thinking', 'index'],
     isAvailable: (ctx) => !ctx.isVSCode,
   },
   ...CHAT_SENDING_SEARCH_ITEMS,

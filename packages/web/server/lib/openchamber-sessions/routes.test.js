@@ -2115,12 +2115,24 @@ describe('openchamber session routes', () => {
       return { id: 'ses_source' };
     });
     const { app } = createApp({ sessionKnowledgeRuntime: { sync } });
-    await request(app)
+    const response = await request(app)
       .post('/api/openchamber/sessions/ses_source/send')
       .send({ directory: '/repo/app', prompt: 'Continue', model: 'openai/gpt-5.5', agent: 'build' })
       .expect(200);
     expect(sync).not.toHaveBeenCalled();
     expect(sessionPromptMock).toHaveBeenCalledWith({ sessionID: 'ses_source', text: 'Continue' });
+    expect(response.body.title).toBeUndefined();
+  });
+
+  it('names the target session in the send result', async () => {
+    sessionGetMock.mockImplementation(async ({ sessionID }) => ({ id: sessionID, title: 'Login timeout fix', location: { directory: '/repo/app' } }));
+    const { app } = createApp();
+    const response = await request(app)
+      .post('/api/openchamber/sessions/ses_source/send')
+      .send({ directory: '/repo/app', prompt: 'Continue', model: 'openai/gpt-5.5', agent: 'build' })
+      .expect(200);
+
+    expect(response.body).toMatchObject({ action: 'send', sessionId: 'ses_source', title: 'Login timeout fix', promptDispatched: true });
   });
 
   it('reuses the previous session selection when send omits model, agent, and variant', async () => {

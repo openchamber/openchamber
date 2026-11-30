@@ -63,6 +63,7 @@ export interface McpEntity {
   oauth?: McpOAuth | false;
   disabled?: boolean;
   codemode?: boolean;
+  pool?: boolean;
   timeout?: McpTimeout;
   protocol?: McpProtocol;
 }

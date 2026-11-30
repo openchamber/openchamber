@@ -23,7 +23,7 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - A managed OpenCode, in the web server and the VS Code extension alike, starts with `OPENCODE_CLIENT=openchamber` (`managed-opencode-env.ts`), so its model requests carry `x-opencode-client: openchamber` and the `openchamber` user-agent suffix, and OpenCode can tell OpenChamber's traffic apart. An external OpenCode keeps its own name.
 - An external connection requires explicit host, port, or skip-start configuration. Automatic attachment to a default port can take over a user's independent OpenCode instance and couple unrelated lifecycles.
 - A pending restart with a stopped-process task runs that task in its own restart, even if another restart is already in flight. Task failure is reported after the managed server starts again so a failed upgrade does not leave it stopped.
-- Process-registry cleanup considers only recorded children, verifies their current executable and known port against PID reuse, and requires evidence that the owner is gone. EPERM means a PID still exists; an identity that cannot be verified stays untouched.
+- Process-registry cleanup reads only the current host's scoped directory, verifies the recorded child's current executable and known port against PID reuse, and requires evidence that the owner is gone. EPERM means a PID still exists; an identity that cannot be verified stays untouched.
 - Instance-directory cleanup assumes a shared PID namespace. Registry storage and reaping also have a VS Code implementation that must retain the same on-disk contract.
 - Message shells keep subagent results whole because older OpenCode versions put the child-session reference there. File-edit results also stay whole because their useful diff is already in metadata and shelling their short text saves no meaningful bytes. Shelled OpenChamber envelopes retain the outcome as well as the action so failed calls cannot read as successful actions.
 - Pending permissions and forms are seeded from the upstream stream because reading a directory's pending list can initialize that location. Replies without a request ID clear that kind's unverifiable pending request; turn end clears permissions and waiting pages, and restart clears all pending requests.
@@ -88,7 +88,7 @@ relationship with the input.
 
 ### Why process records are per child and not one shared file
 
-Concurrent web, desktop, and VS Code hosts share the registry. One file per spawned PID avoids a shared read-modify-write race that can erase another live host's ownership record.
+Hosts share the registry implementation. Web and desktop keep records under their OpenChamber data directory; desktop adds an installation and profile key. VS Code supplies its own scope. One file per spawned PID avoids a shared read-modify-write race. Each record carries its scope so a copied data directory cannot claim the original server. Old records have no scope and cannot be adopted. Same-scope cleanup preserves the existing owner-restart behavior; a surviving server may still have active sessions until that restart.
 
 ### Why conversion inputs keep unchecked fields
 
@@ -171,6 +171,10 @@ A stream without content length needs transfer encoding or OpenCode can read an 
 ### Why session lists use an allowlist and not a field blocklist
 
 OpenCode can add heavy session fields without a client change. An allowlist bounds repeatedly fetched list records, while dropping obsolete delivered-knowledge metadata avoids transferring signatures no consumer reads.
+
+### Why a roots-only list is filtered here and not with `parentID=null`
+
+A client that holds only root sessions sends `x-openchamber-roots-only: 1` (capability `api.session-roots-only.v1`). OpenCode's `parentID=null` filter keeps metadata-linked children (workflow agents and operator children, which carry their parent in `metadata.openchamber`), so the proxy drops every record with a parent by `sessionParentId` (`session-list-records.ts`). It filters the host page before the isolated-spaces merge: the session index does not cover spaces, so a space's list stays complete and its children stay visible.
 
 ### Why proxy records retain unchecked fields
 
@@ -803,7 +807,7 @@ Set `OPENCHAMBER_STARTUP_PERF=1` to emit bounded startup phase records for serve
 
 macOS `say` voice enumeration starts concurrently with server composition. The server listener and managed OpenCode startup do not wait for it; `/api/tts/say/status` awaits the same authoritative capability promise when queried before enumeration completes.
 
-Upstream health is probed with `GET /api/info` (OpenCode 2.0.8 removed `/api/health`). A 200 is the whole readiness answer — the payload is `{ version, pid, urls, paths }` and carries no `healthy` field — and its `version` is what the major-version gate reads. OpenChamber's own `/api/opencode/health` keeps answering `{ healthy }` to its clients, derived from that status. With `?wait=<ms>` (capped at 8 s, `health-wait.js`) it holds an unhealthy answer and re-probes every 100 ms until OpenCode is ready, the wait ends, or the client disconnects, so a starting client learns of readiness within about 100 ms instead of on its next poll. Concurrent waiters share probes (`createSharedHealthProbe`): a probe started less than 100 ms ago answers them all, so several starting windows cost one probe per interval. An OpenCode that answers with an unsupported version is a final answer and returns at once. `GET /api/openchamber/models-metadata` sends the models.dev catalog projected to the provider ids and model fields the UI reads (`toClientModelsMetadata`); the small-model resolver and model discovery keep the full catalog.
+Upstream health is probed with `GET /api/info` (OpenCode 2.0.8 removed `/api/health`). A 200 is the whole readiness answer — the payload is `{ version, pid, urls, paths }` and carries no `healthy` field — and its `version` is what the major-version gate reads. OpenChamber's own `/api/opencode/health` keeps answering `{ healthy }` to its clients, derived from that status. With `?wait=<ms>` (capped at 8 s, `health-wait.js`) it holds an unhealthy answer and re-probes every 100 ms until OpenCode is ready, the wait ends, or the client disconnects, so a starting client learns of readiness within about 100 ms instead of on its next poll. Concurrent waiters share probes (`createSharedHealthProbe`): a probe started less than 100 ms ago answers them all, so several starting windows cost one probe per interval. An OpenCode that answers with an unsupported version is a final answer and returns at once. `GET /api/openchamber/models-metadata` sends the models.dev catalog projected to the provider ids and model fields the UI reads (`toClientModelsMetadata`). The server caches only that projection, as its JSON text, which the route sends as it is and model discovery parses when it runs: the full catalog is about 7 MB of JSON and 14 MB of heap in the process that hosts the server, the projection as objects about 8 MB and as text 4 MB, and no reader needs the fields it drops.
 
 Transport-triggered health checks share the periodic monitor's failure accounting interval. Rapid WS reconnect callbacks therefore cannot exhaust the managed-process restart threshold using one cached unhealthy result; an exited managed process still restarts immediately.
 
@@ -1626,12 +1630,22 @@ under a running child.
   built-in browser tools need OpenCode's own desktop app to attach a browser;
   OpenChamber does not, so they would always fail with `browser.disconnected`
   and steer agents away from `openchamber_web`. A project config listing
-  `opencode.browser` re-enables it. While `openchamber_image` is on,
+  `opencode.browser` re-enables it. `-opencode.tool.codemode-agents` always
+  follows: OpenCode 2.4.3's `agent()` and `llm()` in Code Mode (behind its
+  `codemode_agents` flag) start agents from a script, a second way to fan work
+  out beside `openchamber_workflow` that OpenChamber does not show or approve.
+  An OpenCode without that plugin ignores the entry. While `openchamber_image` is on,
   `-opencode.tool.image-generate` follows it: OpenCode's own opt-in image tool
   would give the agent a second image tool on a model the user did not pick
-  in Settings. While `openchamber_schedule` is on, `-opencode.tool.automation`
-  follows it the same way: OpenCode's opt-in automations (2.3.1) would be a
-  second scheduler that OpenChamber's Scheduled tasks do not show. The fallback path merges the same entries. Its layer sits above the user's
+  in Settings. While `openchamber_schedule` or the `openchamber` tool is on,
+  `-opencode.tool.automation` is in the list too: OpenCode's opt-in automations
+  (2.3.1) would be a second scheduler that OpenChamber's Scheduled tasks do not
+  show, and a second way for an agent to wake its own session that skips
+  `wait.start` (`../extension-waits`): such a wake writes into the session past
+  OpenChamber's delivery, and the composer shows no wait with a Stop. An agent
+  that had both tools set its overnight wakes as automations. Only the tool
+  goes: script waits run on OpenCode's automation engine over HTTP, which stays.
+  The fallback path merges the same entries. Its layer sits above the user's
   global `opencode.json` and below their project config.
 - `OPENCODE_CONFIG_CONTENT` is passed through untouched, so whatever the user
   put there still applies.

@@ -18,6 +18,7 @@ import { PART_SHELLS_HEADER, parsePartShellsHeader, shellMessagePage } from './m
 import { markHeldPrompt, markRefusedPrompt } from './prompt-delivery.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
 import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
+import { rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
 import { OPENCODE_TRUST_ROUTE, isGlobalRead, readMoveDestination, sessionMoveOf } from '../opencode-trust/index.js';
 import { createSessionDirectoryResolver } from '../opencode-trust/session-directory.js';
 import type { Application, Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
@@ -382,12 +383,6 @@ const sanitizeSessionListPayload = <Payload>(payload: Payload) => {
     return { ...payload, data: payload.data.map((session) => sanitizeSessionListItem(session)) };
   }
   return payload;
-};
-
-const sessionListRecords = <Payload>(payload: Payload): unknown[] | null => {
-  if (Array.isArray(payload)) return payload;
-  if (isObject(payload) && Array.isArray(payload.data)) return payload.data;
-  return null;
 };
 
 export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDependencies) => {
@@ -911,7 +906,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       }
 
       res.setHeader('content-type', result.contentType);
-      const visible = hiddenSessions ? hiddenSessions.filterSessionList(result.payload) : result.payload;
+      const visible = rootsOnlyWhenAsked(req.get('x-openchamber-roots-only'), hiddenSessions ? hiddenSessions.filterSessionList(result.payload) : result.payload);
       const hostList = await overlayOwnedStateOnList(sanitizeSessionListPayload(visible));
       const listQuery = new URL(upstreamPath, 'http://localhost').searchParams;
       const scopedToDirectory = Boolean(listQuery.get('directory') || req.get('x-opencode-directory'));

@@ -178,11 +178,22 @@ brief, so it survives compaction.
 
 ### Why the rules are ordered by what woke the lead
 
-A lead's turns start from four things: a new goal, the user's question or
-request, a child's answer, and a compaction. Rules written as one list of
-equal paragraphs left models to work out which applied; sections per wake
-say what to do in each, and limits and schemas stay in the tool
-descriptions, which enforce them.
+A lead's turns start from five things: a new goal, the user's question or
+request, a child's answer, a wait it started, and a compaction. Rules written
+as one list of equal paragraphs left models to work out which applied;
+sections per wake say what to do in each, and limits and schemas stay in the
+tool descriptions, which enforce them.
+
+### Why the lead rules tell it to start its own waits
+
+A lead that ran overnight said it could only react when someone wrote to it,
+and a child that ended its turn with "continuing unless you say otherwise"
+sat idle until the user noticed. The child's answer had reached the lead; it
+read the promise as work under way. Children get the "what you start must
+wake you" line in their brief (`../openchamber-sessions/create-session.ts`),
+and a lead gets no general wake guidance, so the lead rules name `wait.start`
+and its sources themselves, and say that a child that ended its turn has
+stopped.
 
 ### Why a lead gets no general dispatch, wake and workflow guidance
 

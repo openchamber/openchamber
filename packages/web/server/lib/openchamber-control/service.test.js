@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import os from 'node:os';
 import path from 'node:path';
@@ -1941,9 +1941,15 @@ describe('render.page', () => {
 
 describe('browser capture', () => {
   const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const tempDirs = [];
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
+  });
 
   const createBrowserService = async (capture) => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-capture-'));
+    tempDirs.push(directory);
     const request = vi.fn(async () => capture);
     const { service } = createService({ browserControl: { request } });
     return { service, directory, request };
@@ -2398,6 +2404,11 @@ describe('render.page with share', () => {
   const page = '<!doctype html><p>Pick</p><img src="https://example.com/a.png">';
   const call = { contextSessionId: 'ses_1', contextCallId: 'call_1' };
   const savedEnv = { mode: process.env.OPENCHAMBER_ENTERPRISE_MODE, relay: process.env.OPENCHAMBER_RELAY_URL };
+  const tempDirs = [];
+  afterEach(async () => {
+    await Promise.all(tempDirs.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
+  });
+
   const restoreEnv = () => {
     process.env.OPENCHAMBER_ENTERPRISE_MODE = savedEnv.mode ?? '';
     process.env.OPENCHAMBER_RELAY_URL = savedEnv.relay ?? '';
@@ -2408,6 +2419,7 @@ describe('render.page with share', () => {
     const { createSharePageStore } = await import('../share-pages/store.js');
     const { isSharingAvailable } = await import('../share-pages/relay-client.js');
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-control-share-'));
+    tempDirs.push(dataDir);
     const crypto = await import('node:crypto');
     const sharePages = createSharePagesRuntime({
       crypto,
@@ -2438,7 +2450,6 @@ describe('render.page with share', () => {
         expect(JSON.stringify(result)).not.toContain(recipient.pin);
         expect(JSON.stringify(result)).not.toContain(recipient.linkKey);
       }
-      await fs.rm(dataDir, { recursive: true, force: true });
     } finally {
       restoreEnv();
     }

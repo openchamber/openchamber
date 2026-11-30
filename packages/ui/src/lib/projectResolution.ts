@@ -6,6 +6,10 @@ import { findIntegrateCheckout } from "@/lib/worktrees/integrateCheckouts";
 import { spaceProjectDirectoryOf } from "@/lib/spaces/spaces-store";
 export const normalizeProjectPath = normalizePath;
 
+const isAtOrUnder = (path: string, base: string): boolean => (
+  path === base || (path.startsWith(base) && (base.endsWith('/') || path.charCodeAt(base.length) === 47))
+);
+
 export const resolveProjectForDirectory = (
   projects: ProjectEntry[],
   directory: string | null,
@@ -16,7 +20,7 @@ export const resolveProjectForDirectory = (
   for (const p of projects) {
     const pp = normalizeProjectPath(p.path);
     if (!pp) continue;
-    if (nd !== pp && !nd.startsWith(pp.endsWith('/') ? pp : `${pp}/`)) continue;
+    if (!isAtOrUnder(nd, pp)) continue;
     if (!best || pp.length > (normalizeProjectPath(best.path)?.length ?? 0)) best = p;
   }
   return best;
@@ -36,7 +40,7 @@ const resolveProjectFromWorktreeDirectory = (
     for (const wt of worktrees) {
       const wp = normalizeProjectPath(wt.path);
       if (!wp) continue;
-      if (nd !== wp && !nd.startsWith(wp.endsWith('/') ? wp : `${wp}/`)) continue;
+      if (!isAtOrUnder(nd, wp)) continue;
       if (wp.length > bestLen) {
         bestLen = wp.length;
         matchedWorktree = wt;

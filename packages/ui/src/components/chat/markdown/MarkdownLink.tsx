@@ -2,6 +2,7 @@ import React from 'react';
 import type { ExtraProps } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { ensureFileTypeSymbol } from '@/lib/fileTypeIcons';
 import { getExternalFaviconUrl, isAppLinkUrl, isExternalHttpUrl, isLoopbackHttpUrl, isMailtoUrl, openMailtoUrl } from '@/lib/url';
 import { parseSessionLink } from '@/lib/sessionLinks';
 import { parseExtensionInstallLink } from '@/lib/guests/install-link';
@@ -31,6 +32,9 @@ import { guestPanelOpensHere } from '@/lib/guests/phone';
 import { useGuestScopeStore } from '@/lib/guests/folders';
 import { useGuestsStore } from '@/lib/guests/store';
 import { guestPanelHiddenHere, isBuiltInLink, runGuestLink } from './guestLinkClick';
+import { parseFileDownloadLink } from './fileDownloadLink';
+import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { toast } from '@/components/ui';
 
 function useConfirmedInlineFile(raw: string, inputKind: FileReferenceSource = 'path'): string | null {
   const { directory, fileReferences, confirmFile } = useMarkdownPresentation();
@@ -200,6 +204,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const textFile = Boolean(path && !probeHref);
   const external = isExternalHttpUrl(href);
   const desktopMailto = isMailtoUrl(href) && isDesktopShell();
+  const desktopFileDownload = isDesktopShell() ? parseFileDownloadLink(href, window.location.href) : null;
   const reference = node?.properties.dataOcReference !== undefined;
   const favicon = external && !path && !reference ? getExternalFaviconUrl(href) : null;
   const showPreview = presentation.loopbackPreview && isLoopbackHttpUrl(href) && directory
@@ -211,6 +216,18 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     if (media?.documentAssets && openMarkdownDocumentLink(event, media.documentAssets)) return;
     if (textFile && path) {
       activateMarkdownFile(event, (external) => { void openFile(text, path, external); });
+      return;
+    }
+    if (desktopFileDownload) {
+      event.preventDefault();
+      event.stopPropagation();
+      const { path: filePath, ...options } = desktopFileDownload;
+      const download = getRegisteredRuntimeAPIs()?.files.downloadFile;
+      const saved = download ? download(filePath, { ...options, directory }) : Promise.reject(new Error('File downloads are unavailable'));
+      void saved.catch((error) => {
+        console.error('Download failed:', error);
+        toast.error(t('sidebarFilesTree.toast.operationFailed'));
+      });
       return;
     }
     if (session) {
@@ -268,6 +285,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     }
   };
   if (attachment) {
+    ensureFileTypeSymbol(attachment.iconId);
     return (
       <span
         className={attachment.openable ? INTERACTIVE_REFERENCE_CHIP_CLASS : INLINE_REFERENCE_CHIP_CLASS}

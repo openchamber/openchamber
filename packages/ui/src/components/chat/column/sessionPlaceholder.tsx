@@ -19,6 +19,7 @@ export const resolveSessionPlaceholder = ({
     isDesktopExpandedInput,
     isSessionHydrating,
     messageCount,
+    showsCachedRows,
     sessionIsWorking,
     spaceStopped,
     effectiveSessionDirectory,
@@ -33,6 +34,7 @@ export const resolveSessionPlaceholder = ({
     isDesktopExpandedInput: boolean;
     isSessionHydrating: boolean;
     messageCount: number;
+    showsCachedRows: boolean;
     sessionIsWorking: boolean;
     spaceStopped: boolean;
     effectiveSessionDirectory: string | undefined;
@@ -47,7 +49,7 @@ export const resolveSessionPlaceholder = ({
         return <DraftWelcome exiting={draftPresentationExiting} />;
     }
 
-    const showHydrationSkeleton = isSessionHydrating && !sessionIsWorking && (messageCount === 0 || loadStatus === 'error');
+    const showHydrationSkeleton = isSessionHydrating && !sessionIsWorking && (messageCount === 0 || (loadStatus === 'error' && !showsCachedRows));
     if (showHydrationSkeleton) {
         if (spaceStopped && effectiveSessionDirectory) {
             return <SpaceChatPlaceholder directory={effectiveSessionDirectory} />;

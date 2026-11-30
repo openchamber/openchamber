@@ -47,6 +47,8 @@ let sessionForkError: Error | null = null
 let beforeSessionForkResolve: (() => void) | null = null
 const selectedSessions: Array<{ sessionId: string | null; directoryHint?: string | null }> = []
 let beforeSessionDeleteResolve: ((sessionId: string) => void) | null = null
+const sessionDeleteGates = new Map<string, Promise<void>>()
+let afterGlobalRemove: (() => void) | null = null
 // Lets a test switch runtime while a session read is in flight.
 let beforeSessionGetResolve: (() => void) | null = null
 const sessionMoveErrorsById = new Map<string, Error>()
@@ -147,6 +149,7 @@ mock.module("@/lib/opencode/client", () => ({
       // Lets a test switch runtime while the delete is in flight, so the action
       // observes the change only after awaiting (or catching) the response.
       beforeSessionDeleteResolve?.(sessionId)
+      await sessionDeleteGates.get(sessionId)
       if (sessionDeleteError) throw sessionDeleteError
       return true
     }),
@@ -462,8 +465,10 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
       archivedSessions: globalArchivedSessions,
       entityById: new Map([...globalActiveSessions, ...globalArchivedSessions].map((session) => [session.id, session])),
       hasLoaded: globalHasLoaded,
-      upsertSession: (session: unknown) => {
+      upsertSession: (session: Session) => {
         globalUpsertedSessions.push(session)
+        globalActiveSessions = globalActiveSessions.map((held) => (held.id === session.id ? session : held))
+        globalArchivedSessions.forEach((held, index) => { if (held.id === session.id) globalArchivedSessions[index] = session })
       },
       upsertSessions: (sessions: Session[]) => {
         globalUpsertedSessionBatches.push(sessions)
@@ -471,6 +476,7 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
       },
       removeSessions: (ids: Iterable<string>) => {
         globalRemovedSessionIds.push(...ids)
+        afterGlobalRemove?.()
       },
     }),
   },
@@ -515,6 +521,7 @@ mock.module("./global-session-status", () => ({
 }))
 
 mock.module("./session-message-loader", () => ({
+  getInitialPageSize: () => 100,
   getImperativeSessionMessageLoader: () => ({
     invalidateSession: () => {},
     ensure: async () => {},
@@ -919,6 +926,8 @@ describe("confirmed session removal", () => {
     sessionDeleteError = null
     runtimeKey = "default-runtime"
     beforeSessionDeleteResolve = null
+    sessionDeleteGates.clear()
+    afterGlobalRemove = null
     beforeArchiveRouteResolve = null
     globalUpsertedSessionBatches.length = 0
     globalActiveSessions = []
@@ -1031,7 +1040,7 @@ describe("confirmed session removal", () => {
     expect(deletedCleanupIdentities).toHaveLength(1)
   })
 
-  test("keeps committed deletions and fails the rest when the runtime changes mid-batch", async () => {
+  test("keeps committed deletions and fails the ones answered after a runtime change", async () => {
     const source = createStore({}, {
       session: [
         { id: "session-a", directory: "/test/project", time: { created: 1 } } as Session,
@@ -1041,23 +1050,28 @@ describe("confirmed session removal", () => {
     })
     const { switchRuntimeEndpoint } = await import("../lib/runtime-switch")
     switchRuntimeEndpoint({ apiBaseUrl: "http://delete-batch-a.test", runtimeKey: "delete-batch-a" })
-    beforeSessionDeleteResolve = (sessionId) => {
-      if (sessionId === "session-b") {
-        switchRuntimeEndpoint({ apiBaseUrl: "http://delete-batch-b.test", runtimeKey: "delete-batch-b" })
-      }
-    }
+    let releaseLater = () => {}
+    const later = new Promise<void>((resolve) => { releaseLater = resolve })
+    sessionDeleteGates.set("session-b", later)
+    sessionDeleteGates.set("session-c", later)
     const { deleteSessions, setActionRefs } = await import("./session-actions")
     setActionRefs(createChildStores([["/test/project", source]]), () => "/test/project")
 
-    const result = await deleteSessions(["session-a", "session-b", "session-c"])
+    const firstCommitted = new Promise<void>((resolve) => { afterGlobalRemove = resolve })
+    const pending = deleteSessions(["session-a", "session-b", "session-c"])
+    await firstCommitted
+    switchRuntimeEndpoint({ apiBaseUrl: "http://delete-batch-b.test", runtimeKey: "delete-batch-b" })
+    releaseLater()
+    const result = await pending
 
-    // session-a was committed before the switch; session-b's response is stale
-    // and session-c is never attempted, so both are reported as failures.
+    // The deletes go out together. session-a was committed before the switch;
+    // the answers for session-b and session-c arrive after it, are stale and
+    // touch nothing, so both are reported as failures.
     expect(result).toEqual({ deletedIds: ["session-a"], failedIds: ["session-b", "session-c"] })
     expect(source.getState().session.map((item) => item.id)).toEqual(["session-b", "session-c"])
     expect(globalRemovedSessionIds).toEqual(["session-a"])
     expect(replyCalls.filter((call) => call.method === "session.delete").map((call) => call.params.sessionID))
-      .toEqual(["session-a", "session-b"])
+      .toEqual(["session-a", "session-b", "session-c"])
   })
 
   const chatDirectory = "/home/user/.config/openchamber/chats/2026-09-05/session-abc"
@@ -6057,6 +6071,27 @@ describe("setSessionWorkState", () => {
     expect(await setSessionWorkState("ses-work", "/test/project", "done")).toBeNull()
 
     expect(globalUpsertedSessions).toHaveLength(0)
+  })
+
+  test("a session the sidebar shows is tracked with one request and shown as tracked before it answers", async () => {
+    const { setSessionWorkState } = await import("./session-actions")
+    globalActiveSessions = [{ ...sessionFixture("ses-work"), metadata: {} }]
+    replyCalls.length = 0
+    let shownBeforeAnswer = 0
+    beforeArchiveRouteResolve = () => {
+      shownBeforeAnswer = globalUpsertedSessions.length
+    }
+    try {
+      const updated = await setSessionWorkState("ses-work", "/test/project", "open")
+
+      expect(replyCalls.filter((call) => call.method === "session.get")).toHaveLength(0)
+      expect(openchamberRouteRequests.filter((entry) => entry.path.endsWith("/ses-work/metadata"))).toHaveLength(1)
+      expect(shownBeforeAnswer).toBe(1)
+      expect(globalUpsertedSessions[0]).toMatchObject({ metadata: { openchamber: { work: { state: "open" } } } })
+      expect(updated?.metadata).toEqual({ openchamber: { work: { state: "open" } } })
+    } finally {
+      globalActiveSessions = []
+    }
   })
 });
 

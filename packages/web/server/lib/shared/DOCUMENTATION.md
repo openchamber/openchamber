@@ -170,3 +170,16 @@ frames. The compiler includes ES2023 array declarations while retaining the
 existing ES2022 emit target and browser web API types. Native fetch's explicit
 undefined body and the DOM/Node `Readable.fromWeb` type mismatch remain separate
 platform declaration boundaries.
+
+## luxon
+
+`luxon.ts` hands the server's own modules luxon's `DateTime` and `IANAZone`
+(value and type). Server code imports luxon from here, never from `'luxon'`.
+
+### Why luxon comes through require and not import
+
+cron-parser is CommonJS only and `require`s luxon, which resolves to luxon's
+CommonJS build; an ES `import` of `'luxon'` resolves to its ES module build.
+With both, the process that hosts the server (the Electron main process in the
+desktop app) loaded and kept luxon twice. Taking the CommonJS build here leaves
+one copy, about 0.5 MB less script text and compiled code.

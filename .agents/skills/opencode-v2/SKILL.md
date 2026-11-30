@@ -114,13 +114,11 @@ Watched upstream issues, checked on every new tag (status with
 
 ## Patches over OpenCode's bugs
 
-The bundled server carries two fixes for OpenCode's file watching on Windows
-(`packages/web/opencode-server/windows-folder-watch.mjs`, reasons in the
-`DOCUMENTATION.md` beside it). On every new tag, read
-`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts`
+The bundled server carries patches in `packages/web/scripts/prepare-opencode-server.mjs` and `packages/web/opencode-server/` (reasons in `packages/web/opencode-server/DOCUMENTATION.md`). On every new tag, read
+`git diff vPINNED..vNEWEST -- packages/core/src/filesystem/watcher.ts packages/core/src/filesystem/location-watcher.ts packages/core/src/vcs.ts packages/core/src/mcp/stdio.ts packages/core/src/mcp/pool.ts packages/cli/script/build.ts`
 and say for each patch whether it stays:
 
-- **Deleted folder** (`fs.watch` wrapper): goes when `watcher.ts` itself closes
+- **Deleted folder** (`fs.watch` wrapper in `windows-folder-watch.mjs`): goes when `watcher.ts` itself closes
   a watch whose event carries an absolute path, or stops using `fs.watch` for
   folders. Nothing fails when OpenCode changes here, so only this check finds
   a patch that is no longer needed or no longer reached.
@@ -131,6 +129,23 @@ and say for each patch whether it stays:
   cause. The build cannot see a `HEAD` watch that moved to another path while
   the old text stayed, so check that `location-watcher.ts` still subscribes
   with `type: "file"`.
+- **MCP pooling defaults and chat `cwd` pooling** (`mcpPoolCwdPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs` + `packages/web/opencode-server/mcp-pool-cwd.mjs`):
+  rewrites `makeEntry` so non-legacy remote MCP servers pool unless
+  `pool: false`, non-legacy local stdio MCP servers under the managed chats root
+  pool under `<chatsRoot>` unless `pool: false` (preserving explicit `cwd`), and
+  local servers in regular projects keep `pool: false` unless opted in. Bundling
+  fails if `makeEntry`, its `pooled` expression, the shared slot's `spec` in `open`,
+  or the pool key's `McpStdio.resolveCwd` call changes: port the rewrite, or
+  remove it if OpenCode changes its default pooling and chat-directory keying.
+  The private fallback keeps the original location directory. Never rewrite the
+  `makeEntry` directory: legacy negotiation and refused shared handshakes reuse
+  it for private connections.
+- **Bundled worker threads** (`workerUrlPlugin` and `workerEntries` in
+  `packages/web/scripts/prepare-opencode-server.mjs`): bundles `photon-worker`
+  and `claude-folder-worker` as `.mjs` files beside `chunks/`. Bundling fails if
+  either specifier or entrypoint disappears, and checking `packages/cli/script/build.ts`
+  catches any new worker thread OpenCode adds on a new tag.
 
 A patch is removed or ported only after its Windows scenario ran on the new
 tag's staged server: delete an open worktree and see idle CPU fall back to

@@ -1,0 +1,96 @@
+# Session index
+
+## Ownership
+
+The index holds one compact entry for every session OpenCode has, archived and
+hidden ones included: id, parent, link kind (`metadata.openchamber.kind`),
+directory, title, the creation, update, idle and archive times, and whether the
+session is pinned, in work or hidden. It never
+holds a session record. It owns the answers that need the complete set and
+nothing else: every child's parent today, and what the main process used to
+walk the whole list for (the hidden-session registry, message search's root
+sessions, the chat-folder cleanup's inventory on connect).
+
+`index.ts` keeps the entries; `runtime.ts` connects it to OpenCode and the global
+event stream and hands its answers to the consumers; `routes.ts` serves them to
+clients (`GET /api/openchamber/session-index/children`, capability
+`api.session-index.v1` in `/api/version`): `{ children: { [childId]:
+{ parentID, directory, kind, archived } } }` for every visible child, or 503 `{ state }` when
+the index is not ready. It answers once the pending by-id refreshes have
+settled, so a session created just before the read is in the answer and the
+client does not prune a record it already holds. The client derives chevrons, child counts and the parent
+chain from it without holding the children's records. Directory bootstrap uses
+the directory to resolve only the active children in its own scope (`packages/ui/src/sync`,
+*Child sessions on demand*).
+
+## Invariants
+
+- `ready` means a complete walk of `GET /api/session` finished, every session an
+  event named during the walk or while those were read was read again by id and
+  laid over the walk's result (at most five rounds; a session that keeps changing
+  past that leaves the index `stale`), and no stretch of the global stream was
+  missed since. Consumers that compare against the set (message search, the
+  chat-folder cleanup) take it through `whenSettled()`, which also drains the
+  re-reads still pending and answers false, sending them to their own walk, when
+  that takes more than ten seconds. A dropped stream
+  or a failed by-id read makes the index `stale`; a failed walk leaves it `stale`
+  too, including the first one, so `whenReady()` answers false instead of waiting.
+  Only before the first walk (`empty`) and during a walk does it wait. Each
+  connect of the stream walks the list again.
+- Every walk and every by-id read belongs to a generation; a reconnect starts a
+  new one, and a walk or read from an older generation never writes, nor clears
+  the newer walk's page-reading flag. A by-id read has a
+  15-second deadline, so a hung read cannot hold back the next generation.
+- A consumer that needs the complete set asks `whenReady()` and falls back to its
+  own read when the answer is false. A route answers 503 with the state instead of
+  a partial answer: an unknown count is never zero.
+- Times and flags come from OpenCode's records, never from event payloads. Once
+  the walk is over, only events that change an indexed field mark a session
+  (creation, fork, rename, metadata, move, archive and restore, idle, the end of a
+  turn, and revert, which message search compares by `time.updated`); a turn's steps, tools and usage do not, so a running agent does not
+  keep the index reading. While the walk reads pages, every non-streaming session
+  event marks, because any of them can move `time.updated`, the list's pagination
+  key, and a session that moved above the cursor would be missed. Marked sessions
+  are read again by id (`GET /api/session/:id`), at most six at a time, 250 ms
+  after the first mark; a reconnect stops an older generation before its next read.
+- `session.deleted` removes the entry and leaves a tombstone until the next walk,
+  so neither the walk's page nor a by-id read already in flight brings it back; a
+  `session.created` for the same id (an import keeps the id) lifts it. Creation and
+  deletion also move a per-id version, so a read started before either never
+  writes its answer.
+  A by-id read that answers 404 removes the entry too.
+- Archive state is the record's, with the legacy archive store laid over it the
+  way the session list does (`applyOwnedArchiveState`). The overlay is read again
+  for every batch of by-id reads, and OpenChamber's own archive and restore mark
+  the session (`noteArchiveChange`), because removing a legacy entry raises no
+  OpenCode event.
+- Hidden sessions: the hub drops their events before any server subscriber sees
+  them, so the index learns hidden ids from the records it reads (each entry, as
+  the pages arrive) and the route also leaves out every id the hidden-session
+  registry knows, which covers a session hidden after the walk.
+- The activity time is `idle || updated || created`, the sidebar's ordering
+  baseline (`getSessionActivityTime` in `packages/ui/src/sync/session-ordering.ts`).
+
+## Decisions
+
+### Why entries and not records
+
+The main process already re-serializes the whole list for every client page, and
+holding 5,652 records in it would move the window's memory into the main process
+instead of saving it. An entry is about a tenth of a record; a client asks for
+records by id or by page.
+
+### Why marked sessions are read again instead of patched from events
+
+Event payloads carry partial fields and their own clock (`created` of the event),
+while the client orders by the record's `time.idle`/`time.updated`. Reading the
+record by id keeps the index equal to what a client would list, at the cost of one
+primary-key read per changed session.
+
+### Why the chat-folder cleanup uses the index only to seed
+
+On connect with no deletion pending, its inventory comes from the index. Any read
+that decides whether a deleted session's folder is still referenced walks the
+list: a by-id re-read can trail a move by its 250 ms debounce, and an inventory
+that still shows a moved session in the old folder would keep or drop a folder on
+a stale answer.

@@ -53,7 +53,7 @@ interface ManagedConfigFile {
 
 export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
 
-const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser'];
+const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.codemode-agents'];
 
 const BUILTIN_IMAGE_PLUGIN = '-opencode.tool.image-generate';
 
@@ -141,7 +141,7 @@ export const createManagedConfigRuntime = ({
     const disabled = [
       ...DISABLED_BUILTIN_PLUGINS,
       ...(includeImage ? [BUILTIN_IMAGE_PLUGIN] : []),
-      ...(agentToolRuntime && includeSchedule ? [BUILTIN_AUTOMATION_PLUGIN] : []),
+      ...(agentToolRuntime && (includeSchedule || includeControl) ? [BUILTIN_AUTOMATION_PLUGIN] : []),
     ];
     const authoring = await materializeAuthoringSkill({ fsPromises, instanceDir, openchamberVersion });
     const skills = [authoring.skillsRoot, ...await listExtensionSkillDirectories()];

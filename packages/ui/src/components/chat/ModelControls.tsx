@@ -317,8 +317,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const { focusInput: focusColumnInput } = useChatColumnActions();
     const columnDirectory = useChatSessionSelection().directory;
     const catalogDirectory = selection ? columnDirectory ?? undefined : undefined;
-    const { isReady, isUnavailable } = useOpenCodeReadiness('models', catalogDirectory);
-    const { isReady: canSelectAgent, isUnavailable: agentsUnavailable } = useOpenCodeReadiness('agents', catalogDirectory);
+    const { isReady, isLoaded: modelsLoaded, isUnavailable } = useOpenCodeReadiness('models', catalogDirectory);
+    const { isReady: canSelectAgent, isLoaded: agentsLoaded, isUnavailable: agentsUnavailable } = useOpenCodeReadiness('agents', catalogDirectory);
     const readinessLabel = isUnavailable ? t('common.unavailable') : t('common.loading');
     const providers = useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory));
     const catalogAgents = useConfigStore((state) => selectConfigAgentsForDirectory(state, catalogDirectory));
@@ -326,9 +326,9 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const loadCatalogAgents = useConfigStore((state) => state.loadAgents);
     React.useEffect(() => {
         if (!catalogDirectory) return;
-        if (!isReady) void loadCatalogProviders({ directory: catalogDirectory, source: 'ModelControls:column' });
-        if (!canSelectAgent) void loadCatalogAgents({ directory: catalogDirectory, source: 'ModelControls:column' });
-    }, [canSelectAgent, catalogDirectory, isReady, loadCatalogAgents, loadCatalogProviders]);
+        if (!modelsLoaded) void loadCatalogProviders({ directory: catalogDirectory, source: 'ModelControls:column' });
+        if (!agentsLoaded) void loadCatalogAgents({ directory: catalogDirectory, source: 'ModelControls:column' });
+    }, [agentsLoaded, catalogDirectory, loadCatalogAgents, loadCatalogProviders, modelsLoaded]);
     const getAgentColor = useAgentColors();
     const favoriteAgents = useUIStore((state) => state.favoriteAgents);
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);

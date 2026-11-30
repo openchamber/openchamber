@@ -6,6 +6,7 @@ import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { useSessionTabsStore } from '@/stores/useSessionTabsStore';
+import { forgetCachedTranscript } from './transcript-cache';
 
 export const cleanupPersistedSessionState = (identity: {
   runtimeKey: string;
@@ -27,4 +28,5 @@ export const cleanupPersistedSessionState = (identity: {
   if (inputHistoryIdentity) useInputHistoryStore.getState().clearSession(inputHistoryIdentity);
   const chatDraftIdentity = createChatDraftIdentity(identity.runtimeKey, identity.directory, identity.sessionId);
   if (chatDraftIdentity) clearChatDraft(chatDraftIdentity, true);
+  void forgetCachedTranscript(identity.runtimeKey, identity.sessionId);
 };

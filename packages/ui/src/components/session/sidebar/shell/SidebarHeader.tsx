@@ -293,7 +293,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={4}><p>{t('sessions.sidebar.header.displayMode.label')}</p></TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" className="min-w-[200px]">
+            <DropdownMenuContent align="start" className="min-w-[200px]">
               {displayMenuSections.map((section, index) => (
                 <React.Fragment key={index}>
                   {index > 0 ? <DropdownMenuSeparator /> : null}

@@ -12,10 +12,12 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -217,10 +219,12 @@ export const dict = {
   ...fileContentSearchI18n.nl,
   ...fileEditorAidsI18n.nl,
   ...htmlRenderI18n.nl,
+  ...browserAuthI18n.nl,
   ...documentToolbarI18n.nl,
   ...uiBlocksI18n.nl,
   ...updateDialogCanaryI18n.nl, ...updateIdleI18n.nl,
   ...aboutReleaseNotesI18n.nl,
+  ...connectionUnavailableI18n.nl,
   ...updateCheckErrorsI18n.nl,
   ...secretRequestI18n.nl,
   ...questionsInChatI18n.nl,
@@ -1675,6 +1679,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Deze pagina reageert niet meer',
   'contextPanel.browser.crashedHint': 'De pagina is meerdere keren vastgelopen. Herlaad om het opnieuw te proberen.',
   'contextPanel.browser.devServers.title': 'Actieve dev servers',
+  'contextPanel.browser.devServers.otherFolders': 'Overig',
   'projectActions.toast.multipleServers': 'Meerdere servers gestart — kies er een in het browserpaneel',
   'contextPanel.browser.devServers.justStarted': 'Net gestart',
   'contextPanel.browser.devServers.unavailable': 'Kan niet controleren welke dev servers actief zijn.',

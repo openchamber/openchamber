@@ -106,6 +106,16 @@ The server's copy wins over both a partial event history and a persisted snapsho
 
 Rejected: polling the record on a timer (requests while the reader is idle, and an unbounded window before the repair), reading on every selection change regardless of what is shown (reads for columns and sessions whose record nobody looks at), and firing the refresh regardless of the snapshot (two concurrent reads on the most common open path).
 
+### Why a launch paints the transcript from the window's own copy
+
+Session lists, VCS and project meta already paint from localStorage before the server answers; the transcript did not, so a reload or a cold open waited for the full message read (about 1.6 s at 150 ms RTT). `transcript-cache.ts` keeps the last ten turns of each session a chat column showed, in IndexedDB keyed by runtime and session id, at most 30 sessions (oldest `savedAt` evicted) and 1.5 M serialized characters each (fewer turns, then nothing: an older copy of an oversized transcript is deleted). `transcript-cache-sync.ts` writes it at most once a second while the column shows the session and once when it stops, and only a window the loader confirmed (`coversHistory`), at rest: idle status, the last conversation record a completed answer, no running shell or compaction, no pending inbox record. A launch therefore never paints a turn as running; live activity comes only from status. Both open paths, a click or link (`fetchMessagesForSession` through `openSessionMessages`) and the column's own `syncSession`, start the cache read beside the first request without waiting for it; the read is dropped once the store holds any record for the session or the loader holds a confirmed window. A write also follows the session's status, so a turn that settles through a status change alone is written, and a confirmed empty history (everything reverted) deletes the copy. The writer watches only this session's last 300 records, since another session streaming in the same directory replaces `part` on every delta.
+
+After each open path's read, `settleSessionRead` decides what the failure means. A 404 that is not a missing folder means the session is gone: it goes through `reconcileExternallyDeletedSession`, which opens a new-session draft and deletes the cached copy. Any other failure while the cached copy is on screen is retried quietly with a forced initial read after 1, 2, 4, 8, 16 and 30 s, and stops once the copy is replaced or the runtime changes; nothing on screen marks the copy or offers a button. Without a cached copy the column's error card with Retry stays. A read already in flight when the open path looks (a background revalidation) is waited for through the loader's subscription.
+
+Cached messages and each cached part are marked by identity; a part is marked on its own because a live update copies a message's part list with its untouched siblings in it. Every authoritative page except an older-history one (`materializeFetchedSessionPage`) first removes what still carries the mark, so a record the server no longer has (a revert or a delete on another device) disappears in the same commit that brings the server's tail; a record a live event replaced is a new object and stays. A cached part equal to the server's keeps its object and loses the mark, so an unchanged row does not re-render its content; every cached message is replaced by the server's object, which is what tells a memoized row it is confirmed. When the first page lands on a cached window, the loader starts the page at the first cached message (`fitPageToCachedWindow`) with a history cursor before it, as `trimHistory` would: inserting the page's older rows above the reader in one frame made the list draw an empty frame. While a revert is staged the page stays whole, so its boundary stays in the window. Until then a cached row offers no Revert, Fork or context pin (`ChatMessage`), and a failed send's revert rollback never puts cached rows back. A switch holds the previous session on screen until the next one is renderable (`useChatColumnSelection`); a session that has cached rows ends that hold at once, otherwise a click would wait out the very request the copy covers. The window is the first page's ten turns, so the swap keeps the transcript's height. While only cached records are held the session is not renderable: the column shows them, a failed read leaves them on screen without an error (a session showing no cached row keeps its own load error and Retry) (a server that does not answer is reported once, by `components/connection`), and nothing treats them as loaded history. Cached content carries no marker. The copy is removed with the session's other persisted state on deletion. Web, desktop, hosted mobile and Capacitor use the page's IndexedDB (per origin; the desktop origin is shared by every build, so records are schema-checked on read); VS Code uses the webview's, and a runtime without IndexedDB reads and writes nothing.
+
+Rejected: localStorage (read whole into renderer memory, about 10 MB per origin, and a transcript is hundreds of KB); waiting for the cache before requesting (it would add the read to every open where the network is faster); keeping cached records whose content equals the server's (one re-render of the rows is cheaper than a second reconciliation path).
+
 ## Session data scopes
 
 There are **two distinct session data scopes** in the UI:
@@ -911,7 +921,7 @@ Trimming retires the optimistic shadows of delivered records. A prompt still in 
 
 Keeping it whole made each agent step cost more the longer the chat ran, until a slow machine dropped frames on every step. Making every pass incremental bounds part of that cost but not the memory or the per-batch part map clone; a bounded window bounds all of them and matches what a freshly opened session holds. The cut runs at every turn edge rather than after the transcript doubled: with a cut at twice the window, an agentic chat held 300 to 600 records between cuts, and its turns still cost a third more than in a freshly opened session (16.5% of the main thread against 12.3%, CPU slowed four times). A cut with the reader at the end moves nothing on screen and walks only the window, so cutting often costs nothing visible.
 
-Cold navigation and prefetch request 100 records (50 on constrained surfaces) and, when that page holds fewer than ten user prompts, extend it backward through the server cursor until ten prompts are present, history is complete, or the window holds 300 records (200 constrained). Each extension page is sized from the prompt density already fetched, with 20% headroom, and a window without any prompt asks for OpenCode's maximum page of 200, so a long session needs one more round trip instead of one per hundred records. No request asks for more than 200 records, OpenCode's limit. The record ceiling never stops the window before the newest user prompt: the timeline groups records into turns by their prompt, so a window holding none renders an empty chat, and a last turn longer than the ceiling is read back to its prompt. Nothing already downloaded is requested again, and the window publishes once. History readers such as export need only one prompt boundary. Interactive history loading requests 100 older records per action; if the batch does not start on a user prompt it reads up to two more whole pages, keeps every fetched record, and stops, unless the batch still holds no user prompt at all, in which case it keeps reading until one arrives so the action always adds a visible turn. The server cursor stays authoritative, the batch publishes once, and a failed follow-up read preserves the previous history and cursor. Overlapping demands share that batch. Programmatic prepend compensation and the settling guard cannot trigger another batch. On desktop an underfilled pinned viewport requests one batch per opened session; the load-older button remains available on every runtime while coverage is incomplete. Explicit complete-history readers use 100-record pages until complete without turn alignment. Exports and title-context reads hold a loader history lease until their result has been copied out.
+Hover and neighbour prefetches request 100 records (50 on constrained surfaces). On web and desktop a cold open the user starts (a click, or the prefetch a pressed sidebar row starts, which the click then takes over) asks for OpenCode's page of 200 at once and keeps the newest 100, or back to the tenth newest prompt when the turns are longer, with a history cursor below the cut, so a session whose ten turns span 101 to 200 records opens after one request instead of two. Constrained surfaces keep their 50-record first page, which saves data on a phone where most sessions fit it. Every load, when the page holds fewer than ten user prompts, extends it backward through the server cursor until ten prompts are present, history is complete, or the window holds 300 records (200 constrained). Each extension page is sized from the prompt density already fetched, with 20% headroom, and a window without any prompt asks for OpenCode's maximum page of 200, so a long session needs one more round trip instead of one per hundred records. No request asks for more than 200 records, OpenCode's limit. The record ceiling never stops the window before the newest user prompt: the timeline groups records into turns by their prompt, so a window holding none renders an empty chat, and a last turn longer than the ceiling is read back to its prompt. Nothing already downloaded is requested again, and the window publishes once. History readers such as export need only one prompt boundary. Interactive history loading requests 100 older records per action; if the batch does not start on a user prompt it reads up to two more whole pages, keeps every fetched record, and stops, unless the batch still holds no user prompt at all, in which case it keeps reading until one arrives so the action always adds a visible turn. The server cursor stays authoritative, the batch publishes once, and a failed follow-up read preserves the previous history and cursor. Overlapping demands share that batch. Programmatic prepend compensation and the settling guard cannot trigger another batch. On desktop an underfilled pinned viewport requests one batch per opened session; the load-older button remains available on every runtime while coverage is incomplete. Explicit complete-history readers use 100-record pages until complete without turn alignment. Exports and title-context reads hold a loader history lease until their result has been copied out.
 
 ### Global session list
 
@@ -1095,6 +1105,103 @@ refused by the server's guards or answered not-found by the far side, which
 cannot act on a foreign id, so nothing crosses the boundary; the action fails
 where it used to succeed by luck. Making those actions fail before the request
 is a later stage.
+
+### Child sessions on demand
+
+Children are most of a long-lived install (4,438 of 5,652 sessions on the
+measured stand), and a window that holds every one of them pays for it in heap
+and startup work without showing them: a collapsed parent draws one chevron.
+When the server advertises `api.session-roots-only.v1`, the window holds every
+root and only the children it needs (`sync/session-children-window.ts`,
+`stores/childSessionsWindow.ts`). VS Code and servers without the capability
+keep the complete list; `areChildSessionsWindowed()` is the one switch every
+caller reads. The mode is decided once per runtime and does not change inside
+it (a capability check that times out decides "complete"): the missed-deletion
+baseline compares lists of one coverage, so a list that suddenly left out
+children would read as their deletion and clear their tabs, folders and drafts.
+
+- **What is listed.** The global snapshot, the head check, the per-directory
+  refresh and the directory bootstrap ask for roots only (the
+  `x-openchamber-roots-only` header; the client drops children from the answer
+  too, so an old proxy cannot leak them). Isolated spaces are not covered by the
+  server's index, so their sessions, children included, stay complete: a
+  space-directory list never asks for roots only, and its bootstrap merges it as
+  a complete list. After the roots arrive, directory initialization resolves
+  the active children in that directory and the open session's lineage before
+  filtering the active-status snapshot. Labels, parent navigation and pending
+  requests can then use the directory's session records without loading its
+  whole history. A failed active-child read leaves status readiness unset.
+- **What is known without records.** The server's session index answers every
+  child's parent and archived state (`/api/openchamber/session-index/children`).
+  The map is read after the first complete load, again after a stream gap, and
+  kept current from `session.created`, `session.deleted` and `session.patched`
+  (archive state, and metadata links set, moved or removed: taking over an
+  operator child unlinks it, a native parent stays); events that arrive while a
+  read is in flight are replayed on its answer (`sync/session-child-links.ts`). A failed read retries after 1, 2, 4, 8, 15 and 30
+  seconds; every successful read applies the open and live sessions' demand
+  again, and a read that a stream gap overtook is followed by another before
+  its callers go on. The status parent resolver falls back to the map, so a busy child
+  marks its collapsed ancestors without its record.
+- **What is held.** Every child already held survives a reload: a roots-only
+  list never proves a child deleted, so the missed-deletion baseline
+  (`authoritativeSessions`) is the loaded list plus the held children, and a
+  session the server's index still lists as a child is never reported deleted:
+  evicting a record, or a root becoming a child between two lists, is not a
+  deletion (host children in windowed mode only; complete lists and spaces keep
+  the plain rule). An evicted child that later leaves the map is cleaned up as
+  deleted from the folder it was evicted from, once a read by id confirms it
+  is gone (a take-over in another window leaves it a root, not deleted); a read
+  that fails keeps it for the next map refresh. Children missing from the map are dropped when the map arrives,
+  which the next baseline then reports. The sidebar publishes its
+  demand on every row-model build: all children of an expanded row, and one
+  listed child of a collapsed row (its chevron; children that fail the row's
+  filter are not inserted). The open session's ancestors and subtree, and every
+  live (busy or blocking) session with its ancestors, are held too. Records
+  loaded for this demand are evicted once nothing above needs them. A record is
+  published only while the runtime instance that asked is current and no
+  stream gap happened since its read began; a record
+  whose session saw an event after its read began is read again, and an
+  otherwise fresh record corrects the map (parent, archived state). Probe
+  rejections are forgotten when the sidebar's filter changes or the session
+  changes.
+- **What loads everything it acts on.** A lineage action loads its lineage
+  first and stops when that fails. `ensureChildrenLoaded` resolves true only
+  when every indexed child down the tree is held (false for a failed list, a
+  failed read of a still-linked child, or more than 32 levels);
+  `ensureLineageLoaded` repeats it over the lineage the action walks, review
+  edges included, until no new session appears. After a stream gap the map is
+  stale until a read that started after the gap succeeds: display keeps using
+  it, an action waits for that read and stops when it fails. Before walking
+  the lineage, held children whose parent differs from the map are read again,
+  and the action takes its descendants from that lineage, not from the rows
+  (archived state included, so Restore sees children archived meanwhile, and a
+  held root the map now links is read again; a move carries only the verified
+  active lineage). A subtree load that a stream gap overtakes fails. The revert cascade takes only active
+  descendants:
+  archive and delete, single and bulk, resolve the subtree before the
+  confirmation counts it; archive-all, moving a tree, export, revert, clearing a
+  revert and restoring a tree do the same. Records loaded for an action stay
+  held. Whole-set readers hold every child, or every child inside a directory,
+  for as long as they run: the retention run and its Settings preview, Overview (which shows
+  loading, or the load error, until the hold is complete),
+  worktree delete and keep-sessions removal, merged-worktree cleanup and the
+  take-over menu (`holdEveryChild`, `holdChildrenInDirectory`,
+  `useHeldChildren`, which reports loading, ready or error and retries a
+  failed hold every 5 seconds while mounted). A hold that a stream gap
+  overtakes fails. A hold also corrects every held child the fresh list
+  shows differently (folder, parent, archived state, update time, metadata such
+  as pins and In work), inside its scope or not, unless the held record is
+  newer (a rename the list page predates stays). A child the reconciliation
+  confirms deleted (404 by id, no newer event) goes through the regular
+  deletion cleanup. A hold that cannot read the list
+  stops the operation. A
+  worktree removal then archives the dialog's sessions still inside the
+  worktree plus every active session now inside it, and merged-worktree
+  cleanup, Overview removal and Done-with-archive check activity again after
+  the hold. A parent with more than 40 unlisted linked children reads them
+  from one complete list instead of one request each.
+- **Worktree use.** A busy session that is not held counts for a worktree only
+  when its own record is inside it; a failed read answers `unknown`.
 
 ### Session retention
 
@@ -1669,11 +1776,20 @@ Rules:
 Examples of global-store updates performed in `session-actions.ts`:
 
 - `createSession()` -> `upsertSession(session)`
-- `updateSessionTitle()` -> `upsertSession(result.data)`
+- `updateSessionTitle()` -> shows the new title at once (`showSessionTitle`), renames, and takes the old title back when the rename fails; the "named by the user" mark follows the rename, built from the shown record, since a read or an echoed metadata write from before the rename would bring the old title back
 - `shareSession()` / `unshareSession()` -> `upsertSession(result.data)`
-- `archiveSession()` / `archiveSessions()` -> wait for server confirmation, then upsert each archived session
+- `archiveSession()` / `archiveSessions()` -> hide the rows at once (`hideSessionsUntilSettled`), wait for server confirmation, then upsert each archived session; a refused archive shows the rows again
 - `unarchiveSession()` / `unarchiveSessions()` -> wait for server confirmation, then upsert each restored session. Restoring a top-level session brings its archived subsessions back with it. A subsession under an archived or unknown parent comes back only with that parent, and its id alone fails. A subsession archived on its own while its parent stays active restores alone and brings its own archived subsessions; `isRestorableOnItsOwn` (`session-restore-rule.ts`) is the one rule, shared with the Archive page and the chat header's session menu. `undo` still puts back exactly what an archive just moved, where it was: a rollback of a worktree removal that failed must not carry sessions out of a worktree whose folder is gone.
-- `deleteSession()` / `deleteSessions()` -> wait for server confirmation or `404`, then remove the session and its persisted state
+- `deleteSession()` / `deleteSessions()` -> hide the rows at once, wait for server confirmation or `404`, then remove the session and its persisted state; `deleteSessions` runs four deletes at a time and a refused one shows its row again
+- `setSessionWorkState()` (Track / Done) -> writes the new work state into the shown record at once (`showSessionMetadata`) and takes it back when the server refuses it
+
+### Why row actions show before the server answers and how they go back
+
+Track, Done, rename, archive and delete waited for two to four requests in a row before the row changed; at a 40 ms round trip that was 100 to 200 ms per click and about a second for ten deletes. They now change the row at the click, as sends, pins and unread marks do, and every failure keeps its existing error toast.
+
+Two mechanisms, both in `session-optimistic-edits.ts`. A title or metadata edit is written into the global record, like an unread mark (`session-unread.ts`): the field goes back to its last value from before this client's pending writes (a server value that landed between two of them included) only when every write of that field failed and the record still shows what this client wrote; a server event that replaced the field meanwhile is authoritative and stays, after a refused write and after a saved one alike. Overlapping writes of one field settle together, so a failed first write cannot undo a second one still in flight. Archive and delete only hide the rows, like pins' pending overlay (`useSessionPinnedStore`), in the sidebar collection (desktop and mobile) and the Archive page: moving a record to the archived list or out of the store would start folder cleanup, tray, widget and persistence subscribers that a refused request could not undo. The hide is released after the stores commit the confirmed removal, so a confirmed row never flickers back, and a refused one reappears as it was.
+
+The metadata patch for Track / Done is built from the shown record, as `updateLinkedIssues` does, without reading the session first: the server merges the patch into its own fresh copy. Pin edits keep their read, because they replace a pin list whole (*Why metadata writes send operations and not whole stale records*). Archive and delete read the session first only when the client does not hold it; a held record already says whether a review or `/btw` link needs cleanup.
 - `moveSessionToDirectory()` -> move the session between directory stores and update the global directory index
 - `session.moved` (an agent's `session_move`, another client, or the echo of our own move) -> `adoptSessionMove()` does the same store move, routing registration and open-chat directory switch. A move the event already applied is kept when the request's response lands later, including when the server stored another spelling of the requested folder (a symlink resolved to its real path): an event that arrives while `moveSessionToDirectory` waits is recorded, the response then skips its own relocation, and the call resolves to the server-confirmed folder, which the worktree move uses for the attachment and refresh, and a tree move that rolls back uses as the folder it moves that member out of. When the response lands first, the session is placed at the requested spelling, and the later event moves it on to the folder the server stored, like any other `session.moved`. Without this the chat kept reading the source store while sends went to the destination, so a new prompt never appeared until the session was reopened. A chat pinned in the side panel (a subagent opened from the parent) is not the open chat; it reads the directory its session record names (`usePinnedSessionDirectory`), so it follows the move too instead of freezing at the move step. In a flushed batch the move runs after the stores publish, so the batch cannot write the session back into the source. The move also drops the session's transcript and status from every other store and moves any pending permission or form they held into the destination; their session lists keep it, because a parent repository lists its worktrees' sessions. OpenCode reports the move's own steps (the delivered move notice) in the source directory in that same flush, and the transcript recovery they ask for runs after the move. A recovery for a session the store removed, no longer lists, and the global list places in another directory goes to that directory's store instead: read in the source, it put the transcript back into the store the session left, and the gap stayed in the one the chat reads.
 

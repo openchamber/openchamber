@@ -60,14 +60,43 @@ direct child of that root, nothing is removed.
 
 On a plain local launch with packaged UI (no `OPENCHAMBER_SERVER_URL`, no
 remote or SSH default instance, local server not skipped) main navigates the
-splash to the application as soon as the login-shell probe has resolved,
-before the local server is imported, and the renderer parses, fetches and
-compiles the application while the server starts. The runtime values the
-application needs before any request (local origin, API base, client token,
-request headers) do not exist yet, so that document ends with a parser-blocking
-`<script src="/__runtime-config.js">`; main answers it once `activateMainWindow`
-has the resolved runtime (`packaged-runtime-config.mjs`). Module scripts run only
-after parsing ends, so no application code runs before the values are set.
+splash to the application at once, before the login-shell probe and before the
+local server is imported. The document ends with a parser-blocking
+`<script src="/__runtime-config.js">`, held until main has the runtime values
+(`packaged-runtime-config.mjs`). Main predicts them instead of waiting for the
+server (`local-runtime-preflight.mjs`): the port the server will take (the
+stored port if free, else the default), the boot outcome, and the window's
+local client token, which main issues itself. It releases the script with
+those values, so the application runs and paints its cached state while the
+server starts. Until `activateMainWindow` has the resolved runtime, a
+`webRequest` hold keeps every request to the predicted origin pending, so the
+application sees a slow server, not a refused connection. When the server
+took the predicted address the hold lets the requests through, even when the
+window reloads for another reason (a different boot outcome). When it did not
+(the port was taken in between, the server was skipped), the hold cancels them
+and keeps cancelling every later request to that origin until the reload has
+replaced the document, so the token never reaches whatever answers there, not
+even from the old document; then the hold comes off, and the address is free for
+anything the user connects to later. When the resolved runtime differs from the
+prediction at all, main reloads the window with the resolved values. The boot
+outcome rides in the same answer only for the main window during startup, so
+the application never waits for the copy the init script sets at `dom-ready`;
+other windows and later loads keep getting it there. Module scripts run only after parsing ends, so no application code runs
+before the values are set.
+
+Main serves every packaged document and chunk through the `openchamber-ui:`
+protocol, so while it evaluates the server's module graph (about 250 ms) the
+window waits for each chunk. On that plain local launch main therefore imports
+the server only once the window reports its first content: the restored
+session's cached transcript has been put on screen, or there was none to put
+(`__OPENCHAMBER_STARTUP_CONTENT_READY__`, sent once from
+`seedTranscriptFromCache`). A window that restores no session sends nothing, so
+the import starts 400 ms after the document loads, and never later than 1.5 s
+into the wait. The window's requests to the server wait in the hold meanwhile,
+so live data arrives about as much later as the transcript arrives sooner. The
+web build also preloads the transcript renderer's static imports on that scheme
+(`vite-preload-app-graph.ts`), so the transcript does not fetch them one lazy
+chunk after another.
 The entry loads the application with a dynamic import, which the document's
 own preload list does not follow, so the web build adds the application's
 chunks to a preload list that applies on this scheme only
@@ -212,6 +241,7 @@ IPC results if its endpoint changes while the read is pending.
 | `entry.mjs` | What Electron loads: pre-`ready` configuration, single-instance lock, the first window, then a dynamic import of `main.mjs` |
 | `compile-cache.mjs` | Node's V8 code cache for the packaged main process: enabling it under userData, keeping it out of child environments, flushing and pruning after startup |
 | `packaged-runtime-config.mjs` | Runtime values for packaged application documents: the script that asks main for them, the check on the asking frame, and the blocking script and gate used while the first navigation runs ahead of the local server |
+| `local-runtime-preflight.mjs` | What the first window gets before the local server starts: the predicted server port (shared with the server's own port choice), the local client token main issues, and the `webRequest` hold on the predicted origin that lets requests through or cancels them once the server's real address is known |
 | `early-startup.mjs` | Settings and window-state reading, splash markup, main-window options, the early window handoff and buffered app events; shared by both bundles. Its window icon in an unpackaged Windows run is `dev-icon.ico`, the Windows icon behind construction tape (source `resources/icons/dev-icon-win.svg`), so the taskbar tells a dev copy apart; Linux keeps the usual icon, because GNOME takes the dock icon from the installed app's `.desktop` entry |
 | `main.mjs` | Electron main process, app lifecycle, windows, menus, deep links, native IPC handlers, updates, local server startup |
 | `electron-host-probe.mjs` | Chromium direct-host probes, identity checks, attempt deadlines, and response cleanup |

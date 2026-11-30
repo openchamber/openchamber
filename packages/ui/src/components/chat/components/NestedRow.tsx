@@ -26,10 +26,3 @@ export const NestedRow: React.FC<{ depth: number; children: React.ReactNode }> =
         </div>
     );
 };
-
-export const NestedBlock: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-    <div className="relative ps-5">
-        <span aria-hidden className="pointer-events-none absolute inset-y-0 w-px" style={{ insetInlineStart: LINE_OFFSET_PX, backgroundColor: 'var(--tools-border)' }} />
-        {children}
-    </div>
-);

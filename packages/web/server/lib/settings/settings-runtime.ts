@@ -51,7 +51,6 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   chatRoots?: string[];
   onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;
   onMessageSearchEnabledChanged?: (enabled: boolean) => void;
-  onMessageSearchReasoningChanged?: (enabled: boolean) => void;
   onPermissionDefaultModeChanged?: (mode: SettingsDocument[string]) => void;
   onLastDirectoryChanged?: (directory: SettingsDocument[string]) => void;
 };
@@ -142,7 +141,6 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     chatRoots = [],
     onManagedPluginSettingsChanged = async () => {},
     onMessageSearchEnabledChanged = () => {},
-    onMessageSearchReasoningChanged = () => {},
     onPermissionDefaultModeChanged = () => {},
     onLastDirectoryChanged = () => {},
   } = deps;
@@ -1003,7 +1001,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const applyRuntimeSettings = createRuntimeSettingsApplier({
     onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-    onMessageSearchReasoningChanged, onPermissionDefaultModeChanged, onLastDirectoryChanged,
+    onPermissionDefaultModeChanged, onLastDirectoryChanged,
   });
 
   const exclusive = createExclusiveSettingsSave({

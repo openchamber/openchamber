@@ -2,9 +2,10 @@ import type { Session } from "@/lib/opencode/model";
 import type { SessionListOptions, SessionPage } from "@/lib/opencode/client";
 import type { SpaceMark } from "@/lib/spaces/spaces-store";
 import { runSessionListNetworkTask } from '@/lib/background-network';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { retry } from "@/sync/retry";
 import { stripSessionListDetails } from "@/sync/sanitize";
+import { internSessionRecord } from "@/sync/session-record-intern";
 import { startSessionLoadPerformanceEvent } from "@/sync/session-load-performance";
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 
@@ -54,6 +55,7 @@ export async function listGlobalSessionPages(
     options: {
         directory?: string;
         parentID?: string;
+        rootsOnly?: boolean;
         pageSize: number;
         onPage?: (sessions: GlobalSessionRecord[]) => void;
         stopAfterPage?: (sessions: GlobalSessionRecord[]) => boolean;
@@ -62,6 +64,7 @@ export async function listGlobalSessionPages(
 ): Promise<GlobalSessionRecord[]> {
     const all: GlobalSessionRecord[] = [];
     const isCurrent = captureRuntimeInstance();
+    const runtimeKey = getRuntimeKey();
     const seenIds = new Set<string>();
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
@@ -80,6 +83,7 @@ export async function listGlobalSessionPages(
                 return await listPage({
                     ...(options.directory ? { directory: options.directory } : { global: true }),
                     parentID: options.parentID,
+                    rootsOnly: options.rootsOnly,
                     limit: options.pageSize,
                     ...(cursor !== undefined ? { cursor } : {}),
                 });
@@ -90,7 +94,7 @@ export async function listGlobalSessionPages(
             throw error;
         });
 
-        if (page === undefined) {
+        if (page === undefined || !isCurrent()) {
             finishPerformanceEvent("error", { retryCount: Math.max(0, attempts - 1) });
             throw new Error('Runtime instance changed');
         }
@@ -102,9 +106,10 @@ export async function listGlobalSessionPages(
         });
 
         const accepted: GlobalSessionRecord[] = [];
-        for (const session of payload) {
-            if (!session?.id || seenIds.has(session.id)) continue;
-            seenIds.add(session.id);
+        for (const parsed of payload) {
+            if (!parsed?.id || seenIds.has(parsed.id)) continue;
+            seenIds.add(parsed.id);
+            const session = internSessionRecord(runtimeKey, parsed);
             all.push(session);
             accepted.push(session);
         }
@@ -114,7 +119,7 @@ export async function listGlobalSessionPages(
 
         const next = page.cursor.next;
         if (!next) break;
-        if (seenCursors.has(next) || accepted.length === 0) {
+        if (seenCursors.has(next) || (accepted.length === 0 && !options.rootsOnly)) {
             throw new Error("Session pagination did not advance; retaining the previous snapshot");
         }
         seenCursors.add(next);

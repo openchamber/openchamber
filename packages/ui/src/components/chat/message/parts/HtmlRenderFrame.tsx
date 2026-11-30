@@ -3,6 +3,7 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/spinner';
 import { useFrameAnnotation } from '@/components/browser/useFrameAnnotation';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { BrowserAnnotationPayload } from '@/lib/browser/contract';
@@ -428,7 +429,7 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
                         onClick={annotation.toggle}
                     />
                 ) : null}
-                {notDrawn ? null : (
+                {notDrawn || loadedHtml === null ? null : (
                     <ToolbarTooltipButton label={t('chat.htmlRender.fullscreen')} icon="fullscreen" onClick={() => setFullscreen(true)} />
                 )}
                 {canDownload ? (
@@ -437,7 +438,12 @@ function HtmlRenderFrame({ part, html, title, ask }: HtmlRenderFrameProps) {
             </div>
         )}
         <PageSelectionScope messageId={messageId} partId={partId} className={cn('relative', notDrawn && 'hidden')} style={{ height }}>
-            {loadedHtml === null ? null : (
+            {loadedHtml === null ? (
+                <div className="flex items-center gap-1 typography-meta text-muted-foreground" data-html-render-loading="">
+                    <Spinner className="size-3.5" aria-hidden />
+                    {t('chat.htmlRender.loadingImages')}
+                </div>
+            ) : (
                 <HtmlRenderDocument
                     partId={partId}
                     html={loadedHtml}

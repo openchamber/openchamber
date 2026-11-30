@@ -262,7 +262,7 @@ describe('skill-routes directory soft fallback', () => {
       });
     });
     const stubServer = await new Promise((resolve) => {
-      const server = stub.listen(0, () => resolve(server));
+      const server = stub.listen(0, '127.0.0.1', () => resolve(server));
     });
     const stubPort = stubServer.address().port;
 
@@ -615,7 +615,7 @@ describe('skill-routes directory soft fallback', () => {
       res.json({ data: [] });
     });
     const stubServer = await new Promise((resolve) => {
-      const server = stub.listen(0, () => resolve(server));
+      const server = stub.listen(0, '127.0.0.1', () => resolve(server));
     });
     const stubPort = stubServer.address().port;
 

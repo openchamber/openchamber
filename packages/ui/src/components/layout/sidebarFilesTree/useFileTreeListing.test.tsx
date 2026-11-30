@@ -7,10 +7,11 @@ import type { DirectoryListResult } from '@/lib/api/types';
 type TreeRun = {
   listed: string[];
   refresh: () => Promise<void>;
+  setVisible: (visible: boolean) => void;
   store: typeof import('@/stores/useFilesViewTabsStore').useFilesViewTabsStore;
 };
 
-const withTree = async (directory: string, expand: (run: Pick<TreeRun, 'store'>) => void, body: (run: TreeRun) => Promise<void>) => {
+const withTree = async (directory: string, expand: (run: Pick<TreeRun, 'store'>) => void, body: (run: TreeRun) => Promise<void>, initiallyVisible = true) => {
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   const globals = {
@@ -32,7 +33,7 @@ const withTree = async (directory: string, expand: (run: Pick<TreeRun, 'store'>)
   const { normalizePath } = await import('./treePaths');
   const { useFileTreeListing } = await import('./useFileTreeListing');
 
-  const run: TreeRun = { listed: [], refresh: async () => {}, store: useFilesViewTabsStore };
+  const run: TreeRun = { listed: [], refresh: async () => {}, setVisible: () => {}, store: useFilesViewTabsStore };
   const web = createWebAPIs();
   const apis = {
     ...web,
@@ -50,7 +51,9 @@ const withTree = async (directory: string, expand: (run: Pick<TreeRun, 'store'>)
   const Tree = () => {
     const treeRoot = normalizePath(directory);
     const expandedPaths = useFilesViewTabsStore((state) => state.byRoot[treeRoot].expandedPaths);
-    const { refreshRoot } = useFileTreeListing({ root: treeRoot, visible: true, showHidden: true, showGitignored: true, expandedPaths });
+    const [visible, setVisible] = React.useState(initiallyVisible);
+    run.setVisible = setVisible;
+    const { refreshRoot } = useFileTreeListing({ root: treeRoot, visible, showHidden: true, showGitignored: true, expandedPaths });
     React.useEffect(() => { run.refresh = refreshRoot; }, [refreshRoot]);
     return null;
   };
@@ -106,4 +109,42 @@ test('folders left expanded under a collapsed parent are listed only once the pa
     await act(async () => {});
     expect(run.listed).toEqual([]);
   });
+});
+
+test('reopening the tree lists only what changed while it was closed, and re-lists what it shows after a long close', async () => {
+  await withTree('/repo', ({ store }) => store.getState().expandPaths('/repo', ['/repo/a', '/repo/b']), async (run) => {
+    const { notifyFileTreeChanged } = await import('@/lib/fileTreeChanges');
+    const { RESUME_RELIST_AFTER_MS } = await import('./useFileTreeListing');
+    let now = 1_000;
+    const originalNow = performance.now;
+    performance.now = () => now;
+    jest.useFakeTimers();
+    try {
+      run.listed.length = 0;
+      await act(async () => run.setVisible(false));
+      notifyFileTreeChanged({ directory: '/repo', paths: ['/repo/a/new.ts'] });
+      now += 1_000;
+      await act(async () => run.setVisible(true));
+      expect(run.listed).toEqual([]);
+      await act(async () => { jest.advanceTimersByTime(2000); });
+      expect(run.listed).toEqual(['/repo/a']);
+
+      run.listed.length = 0;
+      await act(async () => run.setVisible(false));
+      now += RESUME_RELIST_AFTER_MS;
+      await act(async () => run.setVisible(true));
+      expect(run.listed.sort()).toEqual(['/repo', '/repo/a', '/repo/b']);
+    } finally {
+      jest.useRealTimers();
+      performance.now = originalNow;
+    }
+  });
+});
+
+test('a tree mounted while hidden lists its root and folders when it shows', async () => {
+  await withTree('/repo', ({ store }) => store.getState().expandPaths('/repo', ['/repo/a']), async (run) => {
+    expect(run.listed).toEqual([]);
+    await act(async () => run.setVisible(true));
+    expect(run.listed.sort()).toEqual(['/repo', '/repo/a']);
+  }, false);
 });

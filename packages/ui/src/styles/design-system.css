@@ -633,6 +633,18 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   opacity: 0;
 }
 
+/* Chrome icons that are always on screen (the context rail, the header's end
+   cluster) rest a step below muted, so a long row of them does not pull the
+   eye. A hovered icon still turns full foreground. Only the resting icon
+   colour steps back: the active surface, badges, run marks and readings keep
+   their own colour, so a state still stands out in a quiet row. Layered as
+   components, so a call site's hover, selected or status colour wins. */
+@layer components {
+.oc-quiet-icon {
+  color: color-mix(in oklab, var(--muted-foreground) 60%, var(--background));
+}
+}
+
 /* Lit controls: the active tab pill (oc-raised) and every text field
    (oc-raised oc-field). The hairline colour lives in --oc-raised-edge so
    states change only it. Edges are inset, so a field inside a clipping

@@ -1,6 +1,5 @@
 
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -23,24 +22,18 @@ export interface ReapOptions {
 
 interface StoredProcessEntry {
   pid: number;
+  scope?: unknown;
   ownerPid?: unknown;
   port?: unknown;
 }
 
 const hasFields = (value: unknown): value is { pid?: unknown; code?: unknown; message?: unknown } => value != null;
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
-const isStoredEntry = (value: unknown): value is StoredProcessEntry => Boolean(value) && hasFields(value) && isInteger(value.pid);
-
-const resolveRegistryDir = () => {
-  const override = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
-  if (override && override.trim()) return override.trim();
-  return path.join(os.homedir(), '.config', 'openchamber', 'managed-opencode');
-};
-
-const entryFilePath = (pid: number) => path.join(resolveRegistryDir(), `${pid}.json`);
+const isProcessPid = (value: unknown): value is number => isInteger(value) && value > 1;
+const isStoredEntry = (value: unknown): value is StoredProcessEntry => Boolean(value) && hasFields(value) && isProcessPid(value.pid);
 
 const isPidAlive = (pid: number) => {
-  if (!Number.isInteger(pid)) return false;
+  if (!isProcessPid(pid)) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -59,12 +52,17 @@ const commandIdentifiesOurServer = (command: string | undefined, entry: StoredPr
   return true;
 };
 
-export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = defaultExecFileAsync }: { fs?: typeof fsp; execFileAsync?: typeof defaultExecFileAsync } = {}) => {
+export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsync = defaultExecFileAsync }: {
+  directory: string;
+  fs?: typeof fsp;
+  execFileAsync?: typeof defaultExecFileAsync;
+}) => {
+  const dir = path.resolve(directory);
+  const entryFilePath = (pid: number) => path.join(dir, `${pid}.json`);
   const writeEntryFile = async (entry: StoredProcessEntry & { binary: string | null; runtime: string; startedAt: string }) => {
-    const dir = resolveRegistryDir();
     try {
       await fs.mkdir(dir, { recursive: true });
-      const filePath = path.join(dir, `${entry.pid}.json`);
+      const filePath = entryFilePath(entry.pid);
       const tmp = `${filePath}.tmp-${process.pid}`;
       await fs.writeFile(tmp, JSON.stringify(entry, null, 2));
       await fs.rename(tmp, filePath);
@@ -74,7 +72,6 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
   };
 
   const readAllEntries = async () => {
-    const dir = resolveRegistryDir();
     let names = [];
     try {
       names = await fs.readdir(dir);
@@ -87,7 +84,7 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
       try {
         const entry: unknown = JSON.parse(await fs.readFile(filePath, 'utf8'));
         if (isStoredEntry(entry)) {
-          out.push({ entry, filePath });
+          if (entry.scope === dir) out.push({ entry, filePath });
         } else {
           await fs.rm(filePath, { force: true });
         }
@@ -103,10 +100,11 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
   };
 
   const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime }: ManagedProcessRegistration = {}) => {
-    if (!isInteger(pid)) return;
+    if (!isProcessPid(pid)) return;
     await writeEntryFile({
       pid,
-      ownerPid: Number.isInteger(ownerPid) ? ownerPid : process.pid,
+      scope: dir,
+      ownerPid: isProcessPid(ownerPid) ? ownerPid : process.pid,
       port: Number.isInteger(port) ? port : null,
       binary: isString(binary) ? binary : null,
       runtime: isString(runtime) ? runtime : 'web',
@@ -115,7 +113,7 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
   };
 
   const unregisterManagedProcess = async (pid?: number) => {
-    if (!isInteger(pid)) return;
+    if (!isProcessPid(pid)) return;
     try {
       await fs.rm(entryFilePath(pid), { force: true });
     } catch {
@@ -193,14 +191,14 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
   const processEntry = async (entry: StoredProcessEntry, { log }: ReapOptions) => {
     if (!isPidAlive(entry.pid)) return false;
 
-    const ownerGone = isInteger(entry.ownerPid) && !isPidAlive(entry.ownerPid);
+    const ownerGone = isProcessPid(entry.ownerPid) && !isPidAlive(entry.ownerPid);
 
     if (process.platform === 'win32') {
       const image = await readWindowsImageName(entry.pid);
       const looksLikeOpencode = image !== null && image.toLowerCase().includes('opencode');
       if (looksLikeOpencode && ownerGone) {
         await killOrphan(entry.pid);
-        log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid} gone)`);
+        log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid}, registry ${dir}, reaper ${process.pid})`);
         return true;
       }
       return false;
@@ -213,7 +211,7 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     if (!orphaned) return false;
 
     await killOrphan(entry.pid);
-    log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (reparented/owner gone)`);
+    log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid}, registry ${dir}, reaper ${process.pid})`);
     return true;
   };
 
@@ -246,8 +244,12 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
   return { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses };
 };
 
-const defaultRegistry = createManagedProcessRegistry();
+export type ManagedProcessRegistry = ReturnType<typeof createManagedProcessRegistry>;
 
-export const registerManagedProcess = defaultRegistry.registerManagedProcess;
-export const unregisterManagedProcess = defaultRegistry.unregisterManagedProcess;
-export const reapOrphanedProcesses = defaultRegistry.reapOrphanedProcesses;
+export const createWebManagedProcessRegistry = (dataDir: string, env: NodeJS.ProcessEnv = process.env) => {
+  const desktopRegistryId = env.OPENCHAMBER_DESKTOP_REGISTRY_ID;
+  const desktopScope = desktopRegistryId && /^[a-f0-9]{64}$/.test(desktopRegistryId)
+    ? `desktop-${desktopRegistryId}` : 'desktop';
+  const scope = env.OPENCHAMBER_RUNTIME === 'desktop' ? desktopScope : 'web';
+  return createManagedProcessRegistry({ directory: path.join(dataDir, 'managed-opencode', scope) });
+};

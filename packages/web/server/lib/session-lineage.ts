@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { hasProperties } from './shared/object-guards.js';
 
 const DEFAULT_LIMIT = 5000;
 
@@ -25,13 +26,21 @@ const linkedSessionSchema = z.object({
 const hasParentId = (record: unknown): record is { parentID: string } =>
   record != null && typeof record === 'object' && 'parentID' in record && typeof record.parentID === 'string';
 
+const linkKind = (record: SessionRecord | readonly unknown[] | null | undefined) => {
+  if (!hasProperties(record) || !hasProperties(record.metadata) || !hasProperties(record.metadata.openchamber)) return undefined;
+  return record.metadata.openchamber.kind;
+};
+
 export const sessionParentId = (record: SessionRecord | readonly unknown[] | null | undefined) => {
   if (hasParentId(record) && record.parentID) return record.parentID;
+  const kind = linkKind(record);
+  if (kind !== 'workflow-agent' && kind !== OPERATOR_CHILD_KIND) return null;
   const link = linkedSessionSchema.safeParse(record);
   return link.success ? link.data.metadata.openchamber.parentID : null;
 };
 
-export const isOperatorChildSession = (record: SessionRecord | readonly unknown[] | null | undefined) => linkedSessionSchema.safeParse(record).data?.metadata.openchamber.kind === OPERATOR_CHILD_KIND;
+export const isOperatorChildSession = (record: SessionRecord | readonly unknown[] | null | undefined) => linkKind(record) === OPERATOR_CHILD_KIND
+  && linkedSessionSchema.safeParse(record).data?.metadata.openchamber.kind === OPERATOR_CHILD_KIND;
 
 const createdSchema = z.object({
   type: z.literal('session.created'),
@@ -60,6 +69,8 @@ export function createSessionLineage({ limit = DEFAULT_LIMIT }: { limit?: number
   };
 
   const observe = (payload: SessionEvent | null | undefined) => {
+    const type = payload?.type;
+    if (type !== 'session.created' && type !== 'session.deleted') return;
     const created = createdSchema.safeParse(payload);
     if (created.success) {
       remember(created.data.properties.sessionID, created.data.properties.info?.parentID ?? null);

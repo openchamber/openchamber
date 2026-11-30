@@ -40,3 +40,15 @@ export function sshHostMatches(sshUrl: string | null | undefined, host: string, 
   const parsed = parseSshUrl(sshUrl);
   return !!parsed && parsed.host === String(host).toLowerCase() && parsed.port === port;
 }
+
+export function ownedSshInstance({ host, port, sshPort, knownSshHosts }: {
+  host: string; port?: number; sshPort?: number; knownSshHosts?: Array<{ instance: string; sshUrl: string }>;
+}) {
+  if (port !== undefined || sshPort === undefined || !Array.isArray(knownSshHosts)) return null;
+  const name = String(host ?? '').toLowerCase().replace(/\.$/, '');
+  for (const entry of knownSshHosts) {
+    const parsed = parseSshUrl(entry?.sshUrl);
+    if (parsed && parsed.host === name && parsed.port === sshPort) return entry.instance;
+  }
+  return null;
+}

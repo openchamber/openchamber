@@ -5,18 +5,17 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import * as net from 'net';
 import { spawnSync } from 'child_process';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { resolveWorkingDirectoryChange } from './workingDirectoryChange';
-import { reapOrphanedProcesses } from './opencodeProcessRegistry';
+import { createManagedProcessRegistry, type ManagedProcessRegistry } from './opencodeProcessRegistry';
 import { prepareManagedOpenCodeEnv } from '../../web/server/lib/opencode/managed-opencode-env.js';
 import { assignInjectedEnv } from './injected-env';
 import { checkOpenCodeVersionOutput } from './opencodeVersion';
 import { isSameOpenCodeServer } from './opencodeServiceUrl';
 import { runOpenCodeCliUpgrade } from '../../web/server/lib/opencode/cli-upgrade.js';
-import { spawnManagedOpenCodeProcess } from './managed-opencode-process';
+import { allocateManagedOpenCodePort, spawnManagedOpenCodeProcess } from './managed-opencode-process';
 import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isExecutable, isKnownOpenCodeDesktopAppPath, isMacOpenCodeAppBundlePath, resolveDetectedOpencodeCliPath } from './opencodeCliDiscovery';
 import { readMachineSetting } from './machine-settings';
@@ -438,6 +437,7 @@ function readOpenCodeServicePassword(apiUrl: string): string | null {
 }
 
 function spawnManagedOpenCodeServer(
+  registry: ManagedProcessRegistry,
   workingDirectory: string,
   port: number,
   timeoutMs: number,
@@ -449,6 +449,7 @@ function spawnManagedOpenCodeServer(
   const stdinLease = process.platform === 'win32';
   const launch = resolveWindowsLaunchSpec(binary, ['serve', ...(stdinLease ? ['--stdio'] : []), '--hostname', '127.0.0.1', '--port', String(port)]);
   return spawnManagedOpenCodeProcess(launch.binary, launch.args, {
+    registry,
     cwd: workingDirectory,
     env,
     port, timeoutMs, signal, sourceBinary: binary,
@@ -456,30 +457,6 @@ function spawnManagedOpenCodeServer(
     appBundleHint: isMacOpenCodeAppBundlePath(binary)
       ? ' The configured binary points at the macOS desktop app bundle; OpenChamber needs the standalone opencode CLI.'
       : '',
-  });
-}
-
-async function allocateManagedOpenCodePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-
-    server.once('error', (error) => {
-      reject(error);
-    });
-
-    server.once('listening', () => {
-      const address = server.address();
-      const port = address && typeof address === 'object' ? address.port : 0;
-      server.close(() => {
-        if (port > 0) {
-          resolve(port);
-          return;
-        }
-        reject(new Error('Failed to allocate OpenCode port'));
-      });
-    });
-
-    server.listen(0, '127.0.0.1');
   });
 }
 
@@ -504,6 +481,12 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
   const workspaceDirectory = (): string =>
     normalizeWindowsDriveLetter(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir());
   const serverWorkingDirectory = (): string => normalizeWindowsDriveLetter(context.globalStorageUri.fsPath);
+  const registryScope = vscode.ExtensionMode && context.extensionMode === vscode.ExtensionMode.Development
+    ? `vscode-dev-${createHash('sha256').update(context.extensionPath).digest('hex')}`
+    : 'vscode';
+  const registry = createManagedProcessRegistry({
+    directory: path.join(process.env.OPENCHAMBER_DATA_DIR?.trim() || serverWorkingDirectory(), 'managed-opencode', registryScope),
+  });
   let workingDirectory: string = workspaceDirectory();
   let startCount = 0;
   let restartCount = 0;
@@ -642,7 +625,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     if (!reapedOrphansOnce) {
       reapedOrphansOnce = true;
       try {
-        const { reaped } = await reapOrphanedProcesses({ log: (msg) => console.log(msg) });
+        const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg) });
         if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
       } catch (error) {
         console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
@@ -684,7 +667,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       userOwnsOpenCodeConfig = (process.env.OPENCODE_CONFIG ?? '').trim().length > 0;
       serverEnv = prepareManagedOpenCodeEnv({ ...process.env });
       applyPluginSwitchPolicies(serverEnv, serverWorkingDirectory(), { userOwnsConfig: userOwnsOpenCodeConfig });
-      server = spawnManagedOpenCodeServer(serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
+      server = spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;
 
       if (server && server.url) {

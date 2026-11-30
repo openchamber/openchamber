@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { ImageGrantRequestError, type PreparedMarkdownImage } from '../../markdown/markdownImageAssets';
-import { inlineRenderPageImages, prepareRenderPageImages, renderPageImageSources } from './renderPageImages';
+import { inlineRenderPageImages, prepareRenderPageImages, renderPageImageSources, runBeforeDeadline } from './renderPageImages';
 
 const PAGE = [
     '<img src="/Users/me/Screen Shot 1.png">',
@@ -102,5 +102,34 @@ describe('prepareRenderPageImages', () => {
             await expect(prepareRenderPageImages(request, server.prepare)).rejects.toBeInstanceOf(ImageGrantRequestError);
             expect(server.calls).toHaveLength(1);
         }
+    });
+});
+
+describe('runBeforeDeadline', () => {
+    const untilAborted = (signal: AbortSignal) => new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const readImages = async (signal: AbortSignal) => {
+        const images = new Map<string, string>([['/tmp/a.png', 'data:image/png;base64,A']]);
+        await untilAborted(signal).catch(() => undefined);
+        return images;
+    };
+
+    test('stops a read that never answers at the deadline and keeps the images that arrived', async () => {
+        const result = await runBeforeDeadline(new AbortController().signal, 20, readImages);
+        expect([...result.value.keys()]).toEqual(['/tmp/a.png']);
+        expect(result.timedOut).toBe(true);
+    });
+
+    test('reports a read that answers in time as complete', async () => {
+        const result = await runBeforeDeadline(new AbortController().signal, 60_000, async () => 'done');
+        expect(result).toEqual({ value: 'done', timedOut: false });
+    });
+
+    test('stops the read when the page goes away, which is not a missed deadline', async () => {
+        const page = new AbortController();
+        const pending = runBeforeDeadline(page.signal, 60_000, readImages);
+        page.abort();
+        expect((await pending).timedOut).toBe(false);
     });
 });

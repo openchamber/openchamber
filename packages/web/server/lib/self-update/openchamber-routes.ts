@@ -1,4 +1,5 @@
 import { publicEnterprisePolicy } from '../enterprise-mode.js';
+import { isDoNotTrackSet } from '../usage-reporting.js';
 import { withUserEnv } from '../injected-env.js';
 import { isOpenCodeOlderThan } from '../opencode/compatibility.js';
 import { webPackagePaths } from '../web-package-paths.js';
@@ -150,7 +151,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
   };
 
   app.get('/api/openchamber/enterprise-policy', (_req, res) => {
-    res.json(publicEnterprisePolicy());
+    res.json({ ...publicEnterprisePolicy(), doNotTrack: isDoNotTrackSet() });
   });
 
   app.get('/api/openchamber/update-check', async (req, res) => {
@@ -564,13 +565,13 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
 
   app.get('/api/openchamber/models-metadata', async (_req, res) => {
     try {
-      const { getModelsMetadata, toClientModelsMetadata } = await import('../opencode/models-metadata.js');
-      const { metadata, fromCache, stale } = await getModelsMetadata({
+      const { getModelsMetadataJson } = await import('../opencode/models-metadata.js');
+      const { json, fromCache, stale } = await getModelsMetadataJson({
         url: modelsDevApiUrl,
         ttlMs: modelsMetadataCacheTtl,
       });
       res.setHeader('Cache-Control', fromCache && !stale ? 'public, max-age=60' : 'public, max-age=300');
-      res.json(toClientModelsMetadata(metadata));
+      res.type('json').send(json);
     } catch (error) {
       console.warn('Failed to fetch models.dev metadata via server:', error);
       const statusCode = hasErrorName(error) && (error.name === 'TimeoutError' || error.name === 'AbortError') ? 504 : 502;

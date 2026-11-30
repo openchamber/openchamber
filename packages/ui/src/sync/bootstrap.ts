@@ -15,6 +15,8 @@ import {
   type DirectoryRecoverySource,
 } from "./directory-recovery-snapshots"
 import { noteQuestionFormSnapshot } from "./recoverable-questions"
+import { readDirectoryWindowChildren } from "./session-lineage-loader"
+import { streamGapRevision } from "./stream-gap"
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -128,12 +130,34 @@ async function initializeDirectory(input: DirectoryBootstrapInput, sessions: Pro
     sessions.then(async (listed) => {
       if (listed !== "complete") return
       await read(async () => {
+        let childCoverage = true
         const session_status = await readDirectoryStatusSnapshot(store, async () => {
+          const gap = streamGapRevision()
           const statuses = await opencodeClient.getActiveSessionStatuses(directory)
           if (statuses === null) throw new Error("session.active failed")
+          if (input.isStale?.()) throw new Error("Directory initialization superseded")
+          const baselineRevision = store.getState().sessionRevision ?? 0
+          const children = await readDirectoryWindowChildren(directory, Object.keys(statuses))
+          if (input.isStale?.()) throw new Error("Directory initialization superseded")
+          if (gap !== streamGapRevision()) throw new Error("Session stream changed during status read (503)")
+          if (children === null) {
+            childCoverage = false
+            return store.getState().session_status
+          }
+          if (children.length > 0) {
+            const current = store.getState()
+            const sessions = new Map(current.session.map((session) => [session.id, session]))
+            for (const child of children) {
+              if (!sessions.has(child.id) && (current.sessionDeletedRevision?.[child.id] ?? 0) <= baselineRevision) sessions.set(child.id, child)
+            }
+            if (sessions.size !== current.session.length) {
+              const session = [...sessions.values()].sort((a, b) => cmp(a.id, b.id))
+              commit({ session, limit: Math.max(session.length, current.limit) })
+            }
+          }
           return selectHeldSessionStatuses(statuses, store.getState().session)
         })
-        commit({ session_status, sessionStatusReady: true })
+        if (childCoverage) commit({ session_status, sessionStatusReady: true })
       }, "active-session")
     }),
     read(async () => {

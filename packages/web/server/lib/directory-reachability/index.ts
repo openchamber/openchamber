@@ -18,7 +18,7 @@ const STUCK_PROCESS_MAX_MS = 600_000;
 const MAX_ENTRIES = 1000;
 
 const MISSING_CODES = new Set(['ENOENT', 'ENOTDIR']);
-const ANSWERED_CODES = new Set(['EACCES', 'EPERM', 'ELOOP', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
+const ANSWERED_CODES = new Set(['EACCES', 'EPERM', 'EBUSY', 'ELOOP', 'ENAMETOOLONG', 'EINVAL', 'ERR_INVALID_ARG_VALUE']);
 
 interface Entry {
   last: Reachability | null;
@@ -55,14 +55,23 @@ export const directoryUnreachableError = (directory: string) => Object.assign(
   { code: DIRECTORY_UNREACHABLE, status: 503, statusCode: 503 },
 );
 
+const openAndClose = async (target: string) => {
+  const handle = await fs.promises.open(target, 'r');
+  await handle.close();
+};
+
+const readOneEntry = async (target: string) => {
+  const directory = await fs.promises.opendir(target, { bufferSize: 1 });
+  try {
+    await directory.read();
+  } finally {
+    await directory.close();
+  }
+};
+
 const touchOnDisk = async (target: string) => {
   try {
-    const directory = await fs.promises.opendir(target, { bufferSize: 1 });
-    try {
-      await directory.read();
-    } finally {
-      await directory.close();
-    }
+    await (process.platform === 'win32' ? openAndClose(target) : readOneEntry(target));
   } catch (error) {
     if (!hasCode(error) || error.code !== 'ENOTDIR') throw error;
     await fs.promises.stat(target);

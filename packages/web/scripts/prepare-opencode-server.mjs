@@ -72,7 +72,7 @@ const headWatchPlugin = (rewritten) => ({
       const code = await Bun.file(args.path).text();
       const names = 'const names = new Set(input.type === "file" ? [path.basename(input.target)] : input.names);';
       const check = 'if (file && !names.has(file))';
-      if (!code.includes(names) || !code.includes(check)) return { loader: 'js', contents: code };
+      if (!code.includes(names) || !code.includes(check)) return undefined;
       rewritten.add(args.path);
       return {
         loader: 'js',
@@ -80,6 +80,67 @@ const headWatchPlugin = (rewritten) => ({
           .replace(names, `${names} const headUnchanged = globalThis.__openchamberHeadGuard?.(input);`)
           .replace(check, 'if (file && (!names.has(file) || headUnchanged?.()))'),
       };
+    });
+  },
+});
+
+const mcpPoolCwdPlugin = (rewritten) => ({
+  name: 'opencode-mcp-pool-cwd',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
+      let code = await Bun.file(args.path).text();
+      const original = code;
+      const sharedDirectory = 'spec.target.type === "local" && spec.target.config.cwd === undefined ? (globalThis.__openchamberMcpCwd?.(spec.directory) ?? spec.directory) : spec.directory';
+      const poolAnchor = 'const open = (key, spec) => {';
+      if (code.includes(poolAnchor)) {
+        const start = code.indexOf(poolAnchor);
+        const field = /spec,(\s*endpointLoads,\s*shared: true,)/y;
+        field.lastIndex = code.indexOf('spec,', start);
+        const match = field.lastIndex === -1 ? null : field.exec(code);
+        if (!match) throw new Error('Cannot find MCP pooled connection spec');
+        rewritten.add('shared-directory');
+        code = `${code.slice(0, match.index)}spec: { ...spec, directory: ${sharedDirectory} },${match[1]}${code.slice(match.index + match[0].length)}`;
+        const warning = 'input.spec.target.type === "local" && input.spec.target.config.cwd === undefined && !unfixed.has(input.spec.name)';
+        if (!code.includes(warning)) throw new Error('Cannot find MCP unfixed cwd warning');
+        code = code.replace(warning, `${warning} && globalThis.__openchamberIsChatDirectory?.(input.spec.directory) !== true`);
+      }
+      const keyCwd = 'McpStdio.resolveCwd(spec.directory, spec.target.config.cwd)';
+      if (code.includes(keyCwd)) {
+        rewritten.add('pool-key');
+        code = code.replace(keyCwd, `McpStdio.resolveCwd(${sharedDirectory}, spec.target.config.cwd)`);
+      }
+      const anchor = 'const makeEntry = (name, config, started) => {';
+      const pooledLine = 'const pooled = config.pool === true && config.protocol !== "legacy" && (config.type === "remote" || environment.local === true);';
+      const makeEntryIdx = code.indexOf(anchor);
+      if (makeEntryIdx === -1) return code === original ? undefined : { loader: 'js', contents: code };
+      const pooledIdx = code.indexOf(pooledLine, makeEntryIdx);
+      if (pooledIdx === -1) return undefined;
+      rewritten.add('defaults');
+      const pooledReplacement = 'const isChatDir = globalThis.__openchamberIsChatDirectory?.(location.directory) === true; const pooled = config.protocol !== "legacy" && (config.type === "remote" ? config.pool !== false : environment.local === true && (config.pool === true || (isChatDir && config.pool !== false)));';
+      return {
+        loader: 'js',
+        contents: `${code.slice(0, pooledIdx)}${pooledReplacement}${code.slice(pooledIdx + pooledLine.length)}`,
+      };
+    });
+  },
+});
+
+const workerUrlPlugin = (rewritten) => ({
+  name: 'opencode-worker-urls',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\].+\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      let next = code;
+      if (next.includes('"./photon-worker.js"')) {
+        next = next.replaceAll('"./photon-worker.js"', '"./photon-worker.mjs"');
+        rewritten.add('photon-worker');
+      }
+      if (next.includes('"./claude-folder-worker.js"')) {
+        next = next.replaceAll('"./claude-folder-worker.js"', '"./claude-folder-worker.mjs"');
+        rewritten.add('claude-folder-worker');
+      }
+      if (next === code) return undefined;
+      return { loader: 'js', contents: next };
     });
   },
 });
@@ -120,7 +181,7 @@ ${code.slice(start)}`,
       const code = await Bun.file(args.path).text();
       const original = "const path = require('path').join(__dirname, 'photon_rs_bg.wasm');";
       if (!code.includes(original)) throw new Error('Failed to rewrite the photon wasm loader');
-      return { loader: 'js', contents: code.replace(original, 'const path = globalThis.__OPENCODE_PHOTON_WASM_PATH || require(\'path\').join(__dirname, \'photon_rs_bg.wasm\');') };
+      return { loader: 'js', contents: code.replace(original, 'const path = globalThis.__OPENCODE_PHOTON_WASM_PATH || process.env.OPENCODE_PHOTON_WASM_PATH || require(\'path\').join(__dirname, \'photon_rs_bg.wasm\');') };
     });
     build.onLoad({ filter: /[/\\]turndown[/\\]lib[/\\]turndown\.es\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
@@ -156,6 +217,8 @@ export const bundleOpenCodeServer = async ({
   const claudeAgentSdkEntry = path.join(claudeAgentSdkDir, readManifest(claudeAgentSdkDir).exports['.'].default);
 
   const headWatches = new Set();
+  const mcpPoolCwds = new Set();
+  const workerUrls = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -170,13 +233,53 @@ export const bundleOpenCodeServer = async ({
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
     },
-    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), headWatchPlugin(headWatches), nativeLoaderPlugin],
+    plugins: [
+      claudeAgentSdkPlugin(claudeAgentSdkEntry),
+      headWatchPlugin(headWatches),
+      mcpPoolCwdPlugin(mcpPoolCwds),
+      workerUrlPlugin(workerUrls),
+      nativeLoaderPlugin,
+    ],
   });
   if (!result.success) {
     for (const message of result.logs) console.error(message);
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
+  for (const part of ['defaults', 'shared-directory', 'pool-key']) {
+    if (!mcpPoolCwds.has(part)) throw new Error(`Failed to rewrite MCP pooling ${part}`);
+  }
+  if (!workerUrls.has('photon-worker') || !workerUrls.has('claude-folder-worker')) {
+    throw new Error(`Failed to rewrite OpenCode worker URLs (found: ${[...workerUrls].join(', ') || 'none'})`);
+  }
+
+  const workerEntries = [
+    path.join(coreDir, 'dist', 'image', 'photon-worker.js'),
+    path.join(coreDir, 'dist', 'plugin', 'provider', 'claude-agent', 'claude', 'claude-folder-worker.js'),
+  ];
+  for (const workerEntry of workerEntries) {
+    if (!fs.existsSync(workerEntry)) throw new Error(`Missing OpenCode worker entrypoint: ${workerEntry}`);
+  }
+  const workerResult = await Bun.build({
+    entrypoints: workerEntries,
+    outdir: path.join(outputDir, 'chunks'),
+    target: 'node',
+    format: 'esm',
+    splitting: false,
+    minify: true,
+    sourcemap: 'none',
+    naming: { entry: '[name].mjs' },
+    conditions: ['node'],
+    define: {
+      __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
+      'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+    },
+    plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), workerUrlPlugin(new Set()), nativeLoaderPlugin],
+  });
+  if (!workerResult.success) {
+    for (const message of workerResult.logs) console.error(message);
+    throw new Error('Bundling the OpenCode worker threads failed');
+  }
 
   const photonDir = packageDir('@silvia-odwyer/photon-node', coreDir);
   copy(path.join(photonDir, 'photon_rs_bg.wasm'), path.join(assetsDir, 'photon_rs_bg.wasm'));

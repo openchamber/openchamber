@@ -119,7 +119,7 @@ const buildCatalogMcpDraft = (entry: CatalogEntry, component: CatalogMcpComponen
     headers: [],
     ...MCP_DRAFT_OAUTH_UNSET,
     oauthAuthServerMetadataUrl: '',
-    protocol: 'legacy',
+    protocol: 'auto',
     timeoutStartup: '',
     timeoutCatalog: '',
     timeoutExecution: '',

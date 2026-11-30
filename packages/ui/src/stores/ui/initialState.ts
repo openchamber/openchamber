@@ -184,7 +184,6 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'agentScheduleToolEnabled'
   | 'agentWebToolEnabled'
   | 'messageSearchEnabled'
-  | 'messageSearchReasoningEnabled'
   | 'browserProvider'
   | 'agentMemoryToolEnabled'
   | 'agentKnowledgeToolEnabled'
@@ -425,7 +424,6 @@ export const createInitialUIState = (): Pick<UIStore,
   agentScheduleToolEnabled: true,
   agentWebToolEnabled: true,
   messageSearchEnabled: false,
-  messageSearchReasoningEnabled: false,
   browserProvider: 'builtin',
   agentMemoryToolEnabled: false,
   agentKnowledgeToolEnabled: true,

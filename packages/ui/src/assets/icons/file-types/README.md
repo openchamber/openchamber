@@ -7,7 +7,8 @@ This directory keeps the source file-type SVG icons and the generated sprite use
 - The UI resolves an icon id in `packages/ui/src/lib/fileTypeIcons.ts`.
 - Valid icon ids are loaded from `packages/ui/src/lib/fileTypeIconIds.ts`.
 - `packages/ui/src/components/icons/FileTypeIcon.tsx` renders the icon with `<use href="...#icon-id" />` from `sprite.svg`.
-- Vite handles `sprite.svg` as a normal asset URL automatically.
+- `sprite.svg` loads as a string (`?raw`) once the shell is interactive, and only the symbols a page asks for are mounted into the document, each with the symbols its `<use>` elements reference. Mounted whole, its two thousand symbols and the shadow trees of its internal `<use>` elements held about 14 MB of DOM in the desktop window.
+- The mounted symbols stay inside an `<svg style="display: none">`, so their internal `<use>` elements are not rendered: iOS WebKit walks the rendered DOM on every text field focus, and the rendered sprite added about 150 ms before the keyboard could start. Paint servers (gradients, clip paths, masks, filters) do not resolve from a hidden subtree, so each mounted symbol's paint servers move into a zero-size rendered `<svg>` next to it.
 
 The sprite generator rewrites internal SVG ids per icon (gradients, clip paths, filters) so ids do not collide after packing all icons into one file.
 

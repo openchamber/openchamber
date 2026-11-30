@@ -142,12 +142,16 @@ test('a safe start belongs to the window that crashed', async () => {
 
 test('skips the reload when the window is gone or the exit is not recoverable', async () => {
   const browserWindow = createFakeWindow();
-  attachRendererRecovery(browserWindow, { log: createFakeLog(), label: 'window' });
+  const log = createFakeLog();
+  attachRendererRecovery(browserWindow, { log, label: 'window' });
 
   browserWindow.emit('render-process-gone', { reason: 'clean-exit', exitCode: 0 });
+  browserWindow.emit('render-process-gone', { reason: 'killed', exitCode: 1 });
   browserWindow.emit('render-process-gone', { reason: 'crashed', exitCode: 5 });
   browserWindow.destroy();
   await setTimeout(150);
 
   assert.equal(browserWindow.state.reloads, 0);
+  assert.equal(log.warnings.some((entry) => entry.message.includes('without recovery') && entry.payload.reason === 'killed'), true);
+  assert.equal(log.warnings.some((entry) => entry.payload.reason === 'clean-exit'), false);
 });

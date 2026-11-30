@@ -6,7 +6,7 @@ export const readColumnWidth = (scroller: HTMLElement | null): number => {
     }
     const width = scroller?.clientWidth || window.innerWidth;
     const chatWidth = scroller?.closest('[data-chat-width]')?.getAttribute('data-chat-width');
-    const cap = chatWidth === 'full' ? width : chatWidth === 'wider' ? 1024 : 768;
+    const cap = chatWidth === 'wider' ? 1024 : 768;
     return Math.min(width, cap) - (width >= 1024 ? 48 : 32);
 };
 
