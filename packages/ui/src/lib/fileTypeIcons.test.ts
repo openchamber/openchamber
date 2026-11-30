@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
-import { ensureFileTypeSymbol, getFileTypeIconHref } from './fileTypeIcons';
+import { ensureFileTypeSymbol, getFileTypeIconHref, setFileTypeSpriteReader } from './fileTypeIcons';
+
+const spriteRead = import('../assets/icons/file-types/sprite.svg?raw').then((module) => module.default);
+setFileTypeSpriteReader(() => spriteRead);
 
 const dom = new Window();
 Object.assign(globalThis, { window: dom, document: dom.document });
@@ -21,7 +24,8 @@ test('a sprite that loads after the document is gone mounts nothing and throws n
   ensureFileTypeSymbol('aurelia');
   Reflect.deleteProperty(globalThis, 'document');
   try {
-    await import('../assets/icons/file-types/sprite.svg?raw');
+    await spriteRead;
+    for (let step = 0; step < 10; step += 1) await Promise.resolve();
   } finally {
     Object.assign(globalThis, { document: dom.document });
   }
