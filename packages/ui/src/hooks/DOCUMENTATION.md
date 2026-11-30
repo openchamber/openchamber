@@ -48,6 +48,11 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - A remembered reading position is captured before the list is hidden, because ref cleanup can run after the hide when nothing measurable is left. A hidden container never overwrites it.
 - A message link is an explicit request: it loads history until the message is found or the history ends. A remembered position is a convenience and gives up after a few batches.
 
+### Scroll hover pause
+
+- `useScrollHoverPause` marks the transcript scroller `data-scroll-paused` while a mouse or trackpad scrolls it, and clears it 150 ms after the last scroll event; `index.css` then takes pointer events off the content. A scroll with a button held (a drag selection extending past the edge) or from touch never pauses, and a press clears a pause at once, so selection, clicks and touch gestures behave as before.
+- The reason is Tailwind's `group-hover`, which compiles to `.x:is(:where(.group):hover *)`. The trailing `*` gives Chromium an invalidation set that marks every descendant of an element whose `:hover` changed, so as rows moved under a still pointer each entered or left row (a whole message) was restyled: frames of 30 to 60 ms in the M5 scroll traces. The set is built from every `group-hover` class in the app, so the pause, not a change of those classes, is what stops it.
+
 ### List scroll memory
 
 - `useListScrollMemory` covers a list that leaves the screen together with its scroller: a file preview, a diff tab. It records the offset per key from the scroller's own scroll events and restores it in a layout effect, so a short replacement cannot clamp the browser's restore to its own height. Lists opt in through `ScrollableOverlay`'s `memoryKey` and `memoryReady` props or `ChangesPanel`'s for its own scroller; only a raw scroller outside those primitives (`ReceivedPagesTab`) binds the hook itself.
