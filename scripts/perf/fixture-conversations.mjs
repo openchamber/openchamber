@@ -890,6 +890,75 @@ const VERIFY_TURNS = [
     }],
     answer: "I read both verification notes.\n",
   },
+  {
+    id: "verify_compaction_history",
+    prompt: "Record the release checklist for compaction.",
+    answer: "The release checklist is ready to summarize.\n",
+  },
+  {
+    id: "verify_compaction_summary",
+    prompt: "Summarize only what the user and the assistant said and did.",
+    answer: [
+      "## Work State",
+      "### Completed",
+      "- The **release checklist** is complete.",
+      "",
+      "## Next Move",
+      "1. Review the changelog.",
+    ].join("\n"),
+  },
+  {
+    id: "verify_prompt_origin_sender",
+    prompt: "Send the review request to the notice recipient.",
+    steps: [{
+      text: "Sending the review request to the other session.",
+      calls: [{
+        name: "execute",
+        arguments: {
+          code: [
+            "const listing = await tools.openchamber({ action: 'session.list', parameters: { query: 'Notice recipient' } })",
+            "const recipient = JSON.parse(listing).data.sessions.find((session) => session.title === 'Notice recipient')",
+            "if (!recipient) throw new Error('Notice recipient session was not found')",
+            "return await tools.openchamber({ action: 'session.send', parameters: { sessionId: recipient.id, prompt: 'Review the release notes for missing entries.' } })",
+          ].join("\n"),
+        },
+      }],
+    }],
+    answer: "The sender finished dispatching the review request.\n",
+  },
+  {
+    id: "verify_prompt_origin_recipient",
+    prompt: "Review the release notes for missing entries.",
+    answer: "The release notes have no missing entries.\n",
+  },
+  {
+    id: "verify_subagent_notice_parent",
+    prompt: "Delegate the release checklist to a subagent.",
+    steps: [{
+      text: "Delegating the checklist.",
+      calls: [{ name: "subagent", arguments: { agent: "general", description: "Check release readiness", prompt: "Verify the checklist once the release gate opens." } }],
+    }],
+    answer: "The release checklist is with the subagent.\n",
+  },
+  {
+    id: "verify_subagent_notice_child",
+    prompt: "Verify the checklist once the release gate opens.",
+    steps: [{
+      text: "Waiting for the release gate.",
+      calls: [{ name: "shell", arguments: { command: fixtureCommand({ gate: "subagent-notice.ready" }) } }],
+    }],
+    answer: "The changelog and release checklist agree.\n",
+  },
+  {
+    id: "verify_subagent_notice_report",
+    prompt: "Check release readiness",
+    answer: "I received the release readiness report.\n",
+  },
+  {
+    id: "verify_prompt_origin_history",
+    prompt: "Start a release notes review.",
+    answer: "Ready to review the release notes.\n",
+  },
 ]
 
 const TURNS = [

@@ -478,5 +478,8 @@
   "chat.fileToolRow": {"selector": "[data-message-id] [role=\"button\"]:has([title$=\"{name}\"])", "means": "An expandable tool header showing the named file."},
   "chat.fileToolQuickOpen": {"selector": "[data-message-id] [role=\"button\"]:has([title$=\"{name}\"]) button[aria-label=\"Open file\"]", "means": "The Open file arrow on the tool header for the named file."},
   "chat.toolAttachmentTile": {"selector": "[data-message-id] button[aria-label=\"{name}\"]", "means": "A compact attachment tile in the expanded tool result, by its accessible file name."},
-  "chat.readFileButton": {"selector": "[data-message-id] div:has(> span[title=\"Read File\"]) > button[title=\"{name}\"]", "means": "The file button on a Read File row, by its path."}
+  "chat.readFileButton": {"selector": "[data-message-id] div:has(> span[title=\"Read File\"]) > button[title=\"{name}\"]", "means": "The file button on a Read File row, by its path."},
+  "chat.timelineDisclosure": {"selector": "[data-notice-row] [role=\"button\"][aria-label=\"{label}\"]", "means": "A timeline notice's disclosure, by its Show or Hide label."},
+  "chat.timelineBody": {"selector": "[data-notice-row] [data-message-text-export-source] [data-markdown-content]", "means": "Rendered Markdown in the expanded body of a timeline notice."},
+  "chat.timelineOpenSession": {"selector": "[data-notice-row] [data-message-actions] button", "means": "The Open session button in an expanded notice; pair it with its visible label."}
 }
