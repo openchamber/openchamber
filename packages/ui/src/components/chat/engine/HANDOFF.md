@@ -124,7 +124,8 @@ Next concrete step:
    the branch; the five are done.
 3. Verify units picked: V1, V2 (rewritten: a tool's attachments show as
    compact tiles in its opened row, as on bohdan/dev; read never opens),
-   V8, V9, V10. On macOS the verify browser now sends Cmd+V with the paste
+   V3 (the pull request step checks the link: opening it needs a GitHub
+   sign-in the Mac stand lacks), V4, V8, V9, V10, V11. On macOS the verify browser now sends Cmd+V with the paste
    command, or nothing pastes.
 4. Phase 4: runtimes (VS Code, iOS simulator, Android), scroll hook cleanup,
    parity oracles into fixtures (VM workers), dead code (list below), rebase
