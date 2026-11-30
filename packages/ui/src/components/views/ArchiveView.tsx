@@ -20,7 +20,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { SessionSearchInput } from '@/components/session/SessionSearchInput';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { refreshSpaceArchives, useSpaceArchivesStore } from '@/lib/spaces/space-archives';
-import { selectArchivedSessions, selectActiveArchiveSessions, selectArchiveParentTitles } from './archive/sessionSelectors';
+import { useListedArchivedSessions, selectActiveArchiveSessions, selectArchiveParentTitles } from './archive/sessionSelectors';
 import { createSessionOwnershipIndex } from '@/components/session/sidebar/sessions/sessionOwnership';
 import { formatProjectLabel } from '@/components/session/sidebar/utils';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '@/components/session/sidebar/recent/sessionLocation';
@@ -145,7 +145,7 @@ export function ArchiveSessionsView({ layout, onLeave }: {
   const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const gitBranches = useGitAllBranches(true);
   const spaceList = useSidebarSpaces();
-  const listedSessions = useGlobalSessionsStore(useShallow(selectArchivedSessions));
+  const listedSessions = useListedArchivedSessions();
   const activeSessions = useGlobalSessionsStore(useShallow(selectActiveArchiveSessions));
   const parentTitlePairs = useGlobalSessionsStore(useShallow(selectArchiveParentTitles));
   const sessionsStatus = useGlobalSessionsStore((state) => state.status);

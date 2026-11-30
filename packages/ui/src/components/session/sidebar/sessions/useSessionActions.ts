@@ -96,19 +96,19 @@ export const useSessionActions = (args: Args) => {
     const editingId = editingIdRef.current;
     if (!editingId) return;
     const trimmed = (titleOverride ?? editTitleRef.current).trim();
-    if (trimmed) {
-      try {
-        await updateSessionTitle(editingSessionId, trimmed);
-      } catch (error) {
-        console.error('[session-actions] rename failed', error);
-        toast.error(t('sessions.sidebar.session.rename.error', {
-          detail: describeSessionActionError(error instanceof Error ? error : new Error(String(error)), t),
-        }));
-      }
-    }
+    editingIdRef.current = null;
     setEditingId(null);
     setEditingRowKey(null);
     setEditTitle('');
+    if (!trimmed) return;
+    try {
+      await updateSessionTitle(editingSessionId, trimmed);
+    } catch (error) {
+      console.error('[session-actions] rename failed', error);
+      toast.error(t('sessions.sidebar.session.rename.error', {
+        detail: describeSessionActionError(error instanceof Error ? error : new Error(String(error)), t),
+      }));
+    }
   }, [editingSessionId, setEditTitle, setEditingId, setEditingRowKey, t, updateSessionTitle]);
 
   const handleCancelEdit = React.useCallback(() => {
