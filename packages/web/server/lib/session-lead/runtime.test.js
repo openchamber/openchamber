@@ -219,7 +219,7 @@ describe('lead actions', () => {
 });
 
 describe('sleep compaction', () => {
-  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 1_000_000 }, brief = '# Goal\n', onContext = () => {}, turnEndedAt = undefined, trailing = [], failing = {} } = {}) => {
+  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 1_000_000 }, brief = '# Goal\n', onContext = () => {}, turnEndedAt = undefined, trailing = [], failing = {}, listLeads = async () => [{ id: 'ses_lead', directory: '/repo' }] } = {}) => {
     const timers = [];
     const requests = [];
     const fetchImpl = vi.fn(async (url, init = {}) => {
@@ -247,7 +247,7 @@ describe('sleep compaction', () => {
       readModel: async () => (typeof model === 'function' ? model() : model),
       isSessionWarm: () => warm,
       listChildren: async () => [{ id: 'ses_child', title: 'Migrate git', status: { type: 'busy' } }],
-      listLeads: async () => [{ id: 'ses_lead', directory: '/repo' }],
+      listLeads,
       quiet,
       clearInherited,
       fetchImpl,
@@ -269,6 +269,35 @@ describe('sleep compaction', () => {
     };
     return { runtime, requests, briefs, timers, idle, resume, fire, tick: (ms) => { clock += ms; }, clearInherited, quiet, metadataReads: () => reads };
   };
+
+  it('retries an incomplete inventory without arming compaction from it', async () => {
+    const listLeads = vi.fn()
+      .mockRejectedValueOnce(new Error('second page unavailable'))
+      .mockResolvedValue([{ id: 'ses_lead', directory: '/repo' }]);
+    const { runtime, timers, requests } = setup({ listLeads });
+    await runtime.resumeSleep();
+    expect(requests).toEqual([]);
+    expect(timers).toHaveLength(1);
+    await timers[0].run();
+    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    expect(listLeads).toHaveBeenCalledTimes(2);
+    expect(requests).toEqual([{ route: '/api/session/ses_lead/context', method: 'GET' }]);
+  });
+
+  it('discards an inventory that finishes from the previous connection', async () => {
+    const previous = Promise.withResolvers();
+    const listLeads = vi.fn().mockReturnValueOnce(previous.promise).mockResolvedValue([]);
+    const { runtime, timers, metadataReads } = setup({ listLeads });
+    const restoring = runtime.resumeSleep();
+    const [signal] = listLeads.mock.calls[0];
+    runtime.pauseResume();
+    await runtime.resumeSleep();
+    previous.resolve([{ id: 'ses_lead', directory: '/old-repo' }]);
+    await restoring;
+    expect(signal.aborted).toBe(true);
+    expect(metadataReads()).toBe(0);
+    expect(timers).toEqual([]);
+  });
 
   it('picks up after a restart from when the last turn ended, through the same checks', async () => {
     const sleeper = setup({ turnEndedAt: 1_000 - 60_000 });

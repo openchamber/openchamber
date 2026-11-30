@@ -5,11 +5,13 @@
 The index holds one compact entry for every session OpenCode has, archived and
 hidden ones included: id, parent, link kind (`metadata.openchamber.kind`),
 directory, title, the creation, update, idle and archive times, and whether the
-session is pinned, in work or hidden. It never
+session is pinned, in work or hidden. Eligible leads also have their directory
+in a lead-only lookup. The index never
 holds a session record. It owns the answers that need the complete set and
 nothing else: every child's parent today, and what the main process used to
 walk the whole list for (the hidden-session registry, message search's root
-sessions, the chat-folder cleanup's inventory on connect).
+sessions, the chat-folder cleanup's inventory and the lead sleep scheduler
+on connect).
 
 `index.ts` keeps the entries; `runtime.ts` connects it to OpenCode and the global
 event stream and hands its answers to the consumers; `routes.ts` serves them to
@@ -36,21 +38,22 @@ the directory to resolve only the active children in its own scope (`packages/ui
   or a failed by-id read makes the index `stale`; a failed walk leaves it `stale`
   too, including the first one, so `whenReady()` answers false instead of waiting.
   Only before the first walk (`empty`) and during a walk does it wait. Each
-  connect of the stream walks the list again.
+  connect of the stream walks the list again. A failed build retries up to
+  three times on the same connection, after 1, 2 and 4 seconds. A disconnect
+  or a restart cancels that retry.
 - Every walk and every by-id read belongs to a generation; a reconnect starts a
-  new one, and a walk or read from an older generation never writes, nor clears
-  the newer walk's page-reading flag. A by-id read has a
+  new one, and a walk or read from an older generation never commits. A by-id read has a
   15-second deadline, so a hung read cannot hold back the next generation.
 - A consumer that needs the complete set asks `whenReady()` and falls back to its
   own read when the answer is false. A route answers 503 with the state instead of
   a partial answer: an unknown count is never zero.
 - Times and flags come from OpenCode's records, never from event payloads. Once
   the walk is over, only events that change an indexed field mark a session
-  (creation, fork, rename, metadata, move, archive and restore, idle, the end of a
-  turn, and revert, which message search compares by `time.updated`); a turn's steps, tools and usage do not, so a running agent does not
-  keep the index reading. While the walk reads pages, every non-streaming session
-  event marks, because any of them can move `time.updated`, the list's pagination
-  key, and a session that moved above the cursor would be missed. Marked sessions
+  (creation, fork, rename, metadata, move, agent or model selection, archive and
+  restore, idle, the end of a turn, and revert). A running agent's steps, tools
+  and usage do not trigger reads. While the index builds, every non-streaming
+  session event marks the row: changing `time.updated` can move a session above
+  the pagination cursor. Marked sessions
   are read again by id (`GET /api/session/:id`), at most six at a time, 250 ms
   after the first mark; a reconnect stops an older generation before its next read.
 - `session.deleted` removes the entry and leaves a tombstone until the next walk,
@@ -72,6 +75,17 @@ the directory to resolve only the active children in its own scope (`packages/ui
   baseline (`getSessionActivityTime` in `packages/ui/src/sync/session-ordering.ts`).
 
 ## Decisions
+
+### Why the sleep scheduler uses the index
+
+OpenCode's session list cannot filter by the lead mark. The index maintains
+the visible, unarchived roots with a valid mark as it builds and refreshes the
+main session inventory. The scheduler waits for the current index to settle,
+then reads just these leads, ordered by `time.updated` and session ID
+descending, as in OpenCode. An unavailable or stale index sends it to the
+native root list. Archive filtering still happens locally because the legacy
+overlay can restore a session whose OpenCode record is archived. An incomplete
+list fails the read so the scheduler can retry.
 
 ### Why entries and not records
 

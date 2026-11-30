@@ -110,6 +110,11 @@ entries (`../session-knowledge/`), the control service routes the actions
   that ran while the stream was down therefore moves the deadline, and a lead
   asleep past its cache gets a timer of zero. It goes through the same timer
   and the same checks as a lead that just went idle.
+- Restore reads the [session index](../session-index/) and falls back to
+  OpenCode's paged root list if the index cannot answer. An incomplete
+  inventory leaves existing timers alone and retries with backoff while the
+  stream is connected. A disconnect drops the retry and invalidates any
+  restore still in flight; the next connect starts a fresh read.
 - The compaction hook in our OpenCode plugin asks
   `POST /api/openchamber/agent-tool/lead-compaction` on every compaction. Only a
   compaction this runtime started within the last 2 minutes, for a lead that
