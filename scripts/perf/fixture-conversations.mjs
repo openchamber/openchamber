@@ -802,7 +802,7 @@ const VERIFY_TURNS = [
   {
     id: "verify_assistant_attachments",
     prompt: "Return the verification attachments.",
-    steps: [{ text: "Collecting the attachments.", calls: [{ name: "read", arguments: { path: "attachment-report.pdf" } }] }],
+    steps: [{ text: "Collecting the attachments.", calls: [{ name: "shell", arguments: { command: "echo verify-attachments", description: "Collect the verification attachments" } }] }],
     answer: "The verification attachments are ready.\n",
   },
 ]
