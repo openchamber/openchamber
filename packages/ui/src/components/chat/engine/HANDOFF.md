@@ -124,10 +124,20 @@ Next concrete step:
    the branch; the five are done.
 3. Verify units picked: V1, V2 (rewritten: a tool's attachments show as
    compact tiles in its opened row, as on bohdan/dev; read never opens),
-   V3 (the pull request step checks the link: opening it needs a GitHub
+   V5, V6, V7, V12, V13, V3 (the pull request step checks the link: opening it needs a GitHub
    sign-in the Mac stand lacks), V4, V8, V9, V10, V11. On macOS the verify browser now sends Cmd+V with the paste
    command, or nothing pastes.
-4. Phase 4: runtimes (VS Code, iOS simulator, Android), scroll hook cleanup,
+4. Runtimes checked on the rebased branch (onto bohdan/dev a44ce83292):
+   VS Code webview (`vscode:dev` with a debugging port, isolated XDG, fixture
+   provider) draws the transcript in the VS Code theme; opening a session at
+   its end builds only the last row because that row, one answer holding a
+   long code block, is 14,535 px (about 20 viewports) and fills the whole
+   build window; wheel jumps of up to 40 notches either way leave no unbuilt
+   or empty row on screen. iOS simulator (iPhone Duo folded, WKWebView,
+   connected to a `verify --keep` stand) scrolls the 300-step plan across
+   its slices and jumps back to the end with no blank area. Android not
+   checked yet.
+5. Phase 4: scroll hook cleanup,
    parity oracles into fixtures (VM workers), dead code (list below), rebase
    onto bohdan/dev, final review, land. On Windows,
    `scripts/verify/browser.test.mjs:74` sees the temporary Chrome profile
