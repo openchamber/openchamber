@@ -138,7 +138,7 @@ Next concrete step:
    its slices and jumps back to the end with no blank area. Android not
    checked yet.
 5. Phase 4: scroll hook cleanup,
-   parity oracles into fixtures (VM workers), dead code (list below), rebase
+   parity oracle units P1-P4 below (VM workers), dead code (list below), rebase
    onto bohdan/dev, final review, land. On Windows,
    `scripts/verify/browser.test.mjs:74` sees the temporary Chrome profile
    right after shutdown with no process left (a teardown race in the verify
@@ -323,6 +323,57 @@ waiting notice in a turn head, focus kept in a sticky prompt while its answer
 streams, rows released far away keeping store-held state, a selection kept
 across released rows, and the selection menu across two slices of one long
 answer.
+
+## Parity oracle units (VM workers)
+
+A parity test draws a row with today's React component and with the native
+view and compares the DOM (`native/testing/parity.ts`). Six of the nine
+compare against React components the product still renders: `ChatMessage`
+(the BTW panel, `btw/BtwPanel.tsx`), `ToolPart`, `MarkdownRendererImpl`,
+`FileAttachment`, `ShownToolCard`, `ToolOutputDialog` (islands). Those keep
+their live React oracle: while both renderers ship, the oracle is what
+catches them drifting apart. Leave `assistantMessage`, `userMessage`,
+`messagePopup`, `nativeMarkdown`, `assistantFiles` and `toolRows` parity
+tests as they are.
+
+Three parity tests are the only reason seven React components still exist:
+`components/TurnItem.tsx`, `components/TurnLine.tsx`,
+`components/LiveTurnActivity.tsx`, `components/NestedRow.tsx`,
+`components/ActivityGroupLine.tsx`, `components/FoldLine.tsx` and
+`message/TimelineNotice.tsx` have no importer outside tests (knip keeps them
+because tests count as entries). Their oracle turns into stored fixtures, then
+the components go.
+
+Each unit is one branch off `explore/transcript-engine`, named
+`engine/fixtures-<id>`, touching only the files it names.
+
+How a fixture unit works, the same for P1-P3:
+
+1. Add a temporary mode to the test (`PARITY_WRITE_FIXTURES=1`) that renders
+   each case with the React oracle, normalizes it with the same `parityHtml`
+   the test already uses, and writes it to
+   `native/<folder>/__fixtures__/<test-name>/<case-slug>.html`, one file per
+   case, with a first line `<!-- oracle: <component> at <commit> -->`.
+2. Run it once at the branch base, commit the fixtures.
+3. Change the test to compare the native view's `parityHtml` with the stored
+   fixture and remove every import of the React oracle and of its providers
+   used only for it. Delete the temporary mode. Case names and count stay the
+   same.
+4. Proof (in the commit body): the test passes; with one deliberate break in
+   the native view (a changed class or a dropped attribute the cases cover)
+   it fails, then the break is reverted; `grep` shows no import of the oracle
+   component left in the test.
+
+| Unit | Test file (under `packages/ui/src/components/chat/engine/native/`) | Oracle it drops | Cases | Proof command (from `packages/ui`) |
+|---|---|---|---|---|
+| P1 | `rows/lines.parity.test.tsx` | `ActivityGroupLine`, `FoldLine`, `TurnLine` | 6 | `bun test src/components/chat/engine/native/rows/lines.parity.test.tsx` |
+| P2 | `rows/timelineNotice.parity.test.tsx` | `TurnItem`, `NestedRow`, `TimelineNotice` | 3 | `bun test src/components/chat/engine/native/rows/timelineNotice.parity.test.tsx` |
+| P3 | `rows/turnFold.parity.test.tsx` | `TurnFold` and `TurnPagesRow` from `LiveTurnActivity`, `NestedRow`, `TimelineNotice` | 11 | `bun test src/components/chat/engine/native/rows/turnFold.parity.test.tsx` |
+| P4 | After P1-P3 are picked: delete the seven components and their own tests `components/TurnItem.test.tsx` and `components/LiveTurnActivity.test.tsx`. Before deleting a test, name for each of its cases the native test or verify scenario that covers the same behavior; a case nothing covers moves to the native view's test instead of being dropped | the seven files | - | `bun run dead-code` reports nothing new; `node ../../scripts/run-isolated-tests.mjs src/components/chat src/hooks`; `bun run check:changed -- --fast` from the root |
+
+P1-P3 run in parallel; P4 waits for them. Every unit also runs
+`bun run check:changed -- --fast` from the repository root before its last
+commit.
 
 ## Dead code
 
