@@ -355,7 +355,7 @@ const loadSubtrees = async (parentIds: Iterable<string>, keep: boolean): Promise
   return !keep || target.gap === gap
 }
 
-export const ensureChildrenLoaded = (parentIds: Iterable<string>): Promise<boolean> => loadSubtrees(parentIds, true)
+const ensureChildrenLoaded = (parentIds: Iterable<string>): Promise<boolean> => loadSubtrees(parentIds, true)
 
 const reconcileHeldParents = async (target: WindowState): Promise<boolean> => {
   const mismatched: string[] = []
