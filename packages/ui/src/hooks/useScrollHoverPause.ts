@@ -3,12 +3,14 @@ import React from 'react';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
 const REST_MS = 150;
+const WHEEL_SCROLL_MS = 100;
 
 export const useScrollHoverPause = (scroller: HTMLElement | null): void => {
     React.useEffect(() => {
         if (!scroller) return;
         let cancelRest: (() => void) | null = null;
         let pressed = false;
+        let wheelAt = Number.NEGATIVE_INFINITY;
         const paused = () => scroller.hasAttribute('data-scroll-paused');
         const resume = () => {
             cancelRest?.();
@@ -16,7 +18,10 @@ export const useScrollHoverPause = (scroller: HTMLElement | null): void => {
             scroller.removeAttribute('data-scroll-paused');
         };
         const onWheel = (event: WheelEvent) => {
-            if (pressed || event.buttons !== 0) return;
+            wheelAt = pressed || event.buttons !== 0 ? Number.NEGATIVE_INFINITY : event.timeStamp;
+        };
+        const onScroll = (event: Event) => {
+            if (event.target !== scroller || event.timeStamp - wheelAt > WHEEL_SCROLL_MS) return;
             if (!paused()) scroller.setAttribute('data-scroll-paused', '');
             cancelRest?.();
             cancelRest = afterDelay(REST_MS, resume);
@@ -32,6 +37,7 @@ export const useScrollHoverPause = (scroller: HTMLElement | null): void => {
             pressed = false;
         };
         scroller.addEventListener('wheel', onWheel, { passive: true });
+        scroller.addEventListener('scroll', onScroll, { passive: true });
         scroller.addEventListener('pointermove', onPointerMove, { passive: true });
         scroller.addEventListener('pointerdown', onPointerDown, { passive: true });
         window.addEventListener('pointerup', onPointerUp, { passive: true });
@@ -39,6 +45,7 @@ export const useScrollHoverPause = (scroller: HTMLElement | null): void => {
         return () => {
             resume();
             scroller.removeEventListener('wheel', onWheel);
+            scroller.removeEventListener('scroll', onScroll);
             scroller.removeEventListener('pointermove', onPointerMove);
             scroller.removeEventListener('pointerdown', onPointerDown);
             window.removeEventListener('pointerup', onPointerUp);
