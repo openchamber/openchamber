@@ -2584,6 +2584,56 @@
           ]
         }
       ]
+    },
+    {
+      "id": "error-details",
+      "name": "Reading a provider error",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantError.tsx", "packages/ui/src/components/chat/longErrorPreview.ts", "packages/ui/src/lib/messages/assistantError.ts"],
+      "what": "A failed reply shows a preview of a long provider error. Its full message and formatted response can be opened separately.",
+      "reach": "Send a prompt that the provider rejects with a long message and a JSON response body.",
+      "proof": "Show full error reveals the end of the error and Show less folds it again. Show response details reveals indented JSON, and Hide response details closes it.",
+      "scenarios": [
+        {
+          "id": "provider-response",
+          "kind": "break",
+          "title": "A long provider error expands and collapses and its response opens as formatted JSON",
+          "steps": [
+            {"do": "file.write", "path": ".opencode/plugins/verify-provider-error/index.js", "content": [
+              "const message = 'The provider could not validate the sample report. ' +",
+              "  'Each section must include a heading, a summary and a reference to the source document. '.repeat(12) +",
+              "  'The final validation note is to check the appendix.';",
+              "export default { id: 'verify-provider-error', async setup(ctx) {",
+              "  await ctx.session.hook('http.response', (event) => {",
+              "    if (event.kind !== 'primary') return;",
+              "    void event.response.body?.cancel().catch(() => {});",
+              "    event.response = Response.json({",
+              "      error: { message, type: 'invalid_request_error' },",
+              "      diagnostic: { requestId: 'verify-report-42' },",
+              "    }, { status: 422 });",
+              "  }, { providerID: 'perf' });",
+              "} };"
+            ]},
+            {"do": "session.create", "as": "s", "title": "Long provider error"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Validate the sample report.", "wait": false},
+            {"do": "see", "on": "chat.errorToggle", "expanded": "false", "text": "Show full error", "exact": true, "timeout": 60},
+            {"do": "see", "on": "chat.errorText", "text": "The provider could not validate the sample report."},
+            {"do": "gone", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "false", "text": "Show full error", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "gone", "on": "chat.errorResponse"},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "true", "text": "Show less", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.errorToggle", "expanded": "false", "text": "Show full error", "exact": true},
+            {"do": "gone", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "gone", "on": "chat.errorResponse"},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "false", "text": "Show response details", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.errorResponse", "text": "\n  \"diagnostic\": {\n    \"requestId\": \"verify-report-42\"\n  }\n}"},
+            {"do": "gone", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "true", "text": "Hide response details", "exact": true, "dismissToasts": true},
+            {"do": "gone", "on": "chat.errorResponse"}
+          ]
+        }
+      ]
     }
   ]
 }
