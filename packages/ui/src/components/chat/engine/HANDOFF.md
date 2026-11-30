@@ -198,6 +198,21 @@ scrollbar 25.7 / 10.0 / 11 / 22, -12.5%. Stream unchanged for all. G is on
 (screenshots requested). F, a scroll-timeline thumb, was withdrawn: it
 repeats `53dd5c30db`, reverted in `2125c31e7d`.
 
+Series S3 (base `ca4dac30c9`): G2 thumb rounded to CSS pixels and J rows off
+screen built a viewport per frame; both within noise (renderer 27.1/27.3% vs
+27.1%), frames over 20 ms unchanged at ~16. An invalidation-tracking trace
+named the long frames' cause: Tailwind v4 compiles `group-hover` to
+`.x:is(:where(.group):hover *)`, so a `:hover` change restyles the whole
+subtree of the hovered element (106 such selectors on `group/message`).
+
+Series S4: K (`c1e329ddda`, `useScrollHoverPause`) takes pointer events off
+the transcript content while a mouse or trackpad scrolls it. M5 scroll,
+pointer held over the transcript, 8 pairs: frames over 20 ms 18 -> 11.5
+(-34%, [-40.5, -25.7]), tasks over 50 ms 5 -> 2, UpdateLayoutTree 35.4 ->
+22.2 ms/s; renderer unchanged (29.0 -> 29.1%), GPU 10.6 -> 11.7%. K is on
+`perf/engine-polish`; visible effect: message hover states do not change
+while the wheel scrolls and come back 150 ms after.
+
 ## Porting units
 
 All units U1-U12 have landed on the branch; the briefs below stay as the
