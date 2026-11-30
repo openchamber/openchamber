@@ -1071,12 +1071,16 @@ html:not(.dark) .chat-scroll {
    from an earlier list. Rows inside the window always render, so a row whose
    content changed while it was skipped takes its new size there, off screen,
    where the list keeps the reader in place in the same frame. A shell (a row
-   not built) carries its height inline. */
+   not built) carries its height inline and has nothing to skip, so only built
+   rows take the skip: Chromium watches every `content-visibility: auto`
+   element with an internal intersection observer, and with every shell of a
+   long history skipped that pass was about 100 ms/s of a scrolling frame
+   budget on an M5 with accessibility on. */
 .oc-transcript-row {
   contain: layout style paint;
 }
 
-.oc-transcript-row[data-row-far] {
+.oc-transcript-row[data-row-far][data-row-built] {
   content-visibility: auto;
 }
 
