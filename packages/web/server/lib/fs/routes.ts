@@ -1,5 +1,4 @@
 import { createRealpathCache } from '../path-realpath-cache.js';
-import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { canonicalDirectoryPath } from './canonical-path.js';
 import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, containedWritePath, isPathWithinRoot } from './workspace-target.js';
@@ -10,7 +9,7 @@ import { injectPreviewBridge } from './preview-bridge.js';
 import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
-import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs } from './search.js';
+import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
 import { EXEC_JOB_MAX_OUTPUT_BYTES } from './exec-output.js';
 import {
@@ -24,6 +23,7 @@ import nodeFsPromises from 'node:fs/promises';
 import nodePath from 'node:path';
 import type nodeOs from 'node:os';
 import type { spawn as nodeSpawn, ChildProcess } from 'node:child_process';
+import { spawnGit, type StartGit } from '../git-process/index.js';
 import type { FileHandle } from 'node:fs/promises';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import type { EnvironmentRuntime } from '../environment/runtime.js';
@@ -71,6 +71,7 @@ export interface FsRouteDependencies {
   path: typeof nodePath;
   fsPromises: typeof nodeFsPromises;
   spawn: typeof nodeSpawn;
+  startGit?: StartGit;
   platform?: NodeJS.Platform;
   crypto: Pick<Crypto, 'randomUUID'>;
   normalizeDirectoryPath: DirectoryNormalizer;
@@ -578,6 +579,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     path,
     fsPromises,
     spawn,
+    startGit = spawnGit,
     platform = process.platform,
     crypto,
     normalizeDirectoryPath,
@@ -921,7 +923,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
-  const workspaceFileNames = createWorkspaceFileNameIndex({ spawn, resolveGitBinary: resolveGitBinaryForSpawn });
+  const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: startGit, resolveGitBinary: resolveGitBinaryForSpawn });
   app.get('/api/fs/find-by-name', async (req, res) => {
     const name = isStringInput(req.query.name) ? req.query.name.trim() : '';
     if (!name || name.length > 255 || name === '.' || name === '..' || /[/\\*?[\]:]/.test(name)) {
@@ -976,7 +978,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       return res.status(500).json({ error: (error && errorFields(error)?.message) || 'Failed to search files' });
     }
 
-    const fsSearch = createFsSearchRuntime({ fsPromises, path, spawn, resolveGitBinaryForSpawn, workspaceSearch: true });
+    const fsSearch = createFsSearchRuntime({ fsPromises, path, spawn: startGit, resolveGitBinaryForSpawn, workspaceSearch: true });
     const abort = new AbortController();
     res.on('close', () => abort.abort());
     if (res.destroyed) abort.abort();
@@ -1779,53 +1781,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       const dirents = await fsPromises.readdir(resolvedPath, { withFileTypes: true });
       const ignoredPaths = new Set<string>();
       if (respectGitignore) {
-        try {
-          const pathsToCheck = dirents.map((d) => d.name);
-          if (pathsToCheck.length > 0) {
-            try {
-              const result = await new Promise<string>((resolve) => {
-                const child = spawn(resolveGitBinaryForSpawn(), gitArgsIn(resolvedPath, ['check-ignore', '--', ...pathsToCheck]), {
-                  cwd: GIT_LAUNCH_DIRECTORY,
-                  windowsHide: true,
-                  stdio: ['ignore', 'pipe', 'ignore'],
-                });
-
-                let stdout = '';
-                let settled = false;
-                let timeout: ReturnType<typeof setTimeout> | null = null;
-                const finish = (value: string) => {
-                  if (settled) return;
-                  settled = true;
-                  if (timeout) clearTimeout(timeout);
-                  resolve(value);
-                };
-
-                if (gitCheckIgnoreTimeoutMs > 0) {
-                  timeout = setTimeout(() => {
-                    try {
-                      child.kill('SIGKILL');
-                    } catch {
-                      void 0;
-                    }
-                    finish('');
-                  }, gitCheckIgnoreTimeoutMs);
-                }
-
-                child.stdout.on('data', (data) => { stdout += data.toString(); });
-                child.on('close', () => finish(stdout));
-                child.on('error', () => finish(''));
-              });
-
-              result.split('\n').filter(Boolean).forEach((name) => {
-                const fullPath = path.join(resolvedPath, name.trim());
-                ignoredPaths.add(fullPath);
-              });
-            } catch {
-              void 0;
-            }
-          }
-        } catch {
-          void 0;
+        const names = dirents.map((d) => d.name);
+        for (const name of await listGitIgnoredNames(startGit, resolveGitBinaryForSpawn(), resolvedPath, names, gitCheckIgnoreTimeoutMs)) {
+          ignoredPaths.add(path.join(resolvedPath, name));
         }
       }
 

@@ -2,8 +2,7 @@ import { execFile as execFileInServer, spawn as spawnInServer } from 'node:child
 import type { ChildProcess, ExecFileOptions, Serializable, StdioOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
-import { PassThrough, Writable } from 'node:stream';
-import type { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
 
 const IDLE_STOP_MS = 60_000;
@@ -48,6 +47,7 @@ const start = ({ id, kind, file, args, options }) => {
     send({ kind: 'close', id, code: null, signal: null });
     return;
   }
+  child.detached = options.detached === true;
   running.set(id, child);
   if (child.pid) send({ kind: 'pid', id, pid: child.pid });
   if (child.stdout) child.stdout.on('data', (data) => send({ kind: 'data', id, stream: 1, data }));
@@ -64,22 +64,33 @@ process.on('message', (message) => {
   if (message.kind === 'write') child.stdin && child.stdin.write(message.data);
   else if (message.kind === 'end') child.stdin && child.stdin.end();
   else if (message.kind === 'kill') child.kill(message.signal);
+  else if (message.kind === 'pause' || message.kind === 'resume') {
+    const stream = message.stream === 1 ? child.stdout : child.stderr;
+    if (stream) stream[message.kind]();
+  }
 });
 process.on('disconnect', () => {
-  for (const child of running.values()) child.kill('SIGKILL');
+  for (const child of running.values()) {
+    try {
+      if (child.detached && process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch {}
+  }
   process.exit(0);
 });
 `;
 
 export type GitExecOptions = Pick<ExecFileOptions, 'env' | 'windowsHide' | 'maxBuffer' | 'timeout' | 'killSignal'> & {
-  cwd?: string;
+  cwd?: string | undefined;
   encoding?: BufferEncoding | 'buffer';
   input?: string;
 };
 
 export type GitSpawnOptions = Pick<ExecFileOptions, 'env' | 'windowsHide'> & {
-  cwd?: string;
+  cwd?: string | undefined;
   stdio?: StdioOptions;
+  detached?: boolean;
+  shell?: false;
 };
 
 type GitOutput = { stdout: string | Buffer; stderr: string | Buffer };
@@ -115,7 +126,8 @@ type HostMessage =
   | { kind: 'exec' | 'spawn'; id: number; file: string; args: string[]; options: ReturnType<typeof plainOptions> }
   | { kind: 'write'; id: number; data: Buffer }
   | { kind: 'end'; id: number }
-  | { kind: 'kill'; id: number; signal: NodeJS.Signals | number };
+  | { kind: 'kill'; id: number; signal: NodeJS.Signals | number }
+  | { kind: 'pause' | 'resume'; id: number; stream: 1 | 2 };
 
 const asOutput = (value: Output) => (value instanceof Uint8Array ? Buffer.from(value.buffer, value.byteOffset, value.byteLength) : value);
 
@@ -139,22 +151,26 @@ const pipedAt = (stdio: StdioOptions | undefined, index: number) => {
 
 class GitChild extends EventEmitter {
   readonly stdin: Writable | null;
-  readonly stdout: PassThrough | null;
-  readonly stderr: PassThrough | null;
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
   pid: number | undefined;
   killed = false;
   exitCode: number | null = null;
   signalCode: string | null = null;
   private closed = false;
+  private readonly pausedStreams = new Set<1 | 2>();
   private readonly host: GitProcessHost;
   private readonly id: number;
 
-  constructor(host: GitProcessHost, id: number, stdio: StdioOptions | undefined) {
+  readonly detached: boolean;
+
+  constructor(host: GitProcessHost, id: number, { stdio, detached = false }: GitSpawnOptions) {
     super();
+    this.detached = detached;
     this.host = host;
     this.id = id;
-    this.stdout = pipedAt(stdio, 1) ? new PassThrough() : null;
-    this.stderr = pipedAt(stdio, 2) ? new PassThrough() : null;
+    this.stdout = pipedAt(stdio, 1) ? this.output(1) : null;
+    this.stderr = pipedAt(stdio, 2) ? this.output(2) : null;
     this.stdin = pipedAt(stdio, 0) ? new Writable({
       write: (chunk: Buffer, _encoding, callback) => {
         host.send({ kind: 'write', id, data: chunk });
@@ -167,6 +183,22 @@ class GitChild extends EventEmitter {
     }) : null;
   }
 
+  private output(stream: 1 | 2) {
+    return new Readable({
+      read: () => {
+        if (!this.pausedStreams.delete(stream) || this.closed) return;
+        this.host.send({ kind: 'resume', id: this.id, stream });
+      },
+    });
+  }
+
+  private deliver(stream: 1 | 2, chunk: string | Buffer) {
+    const target = stream === 1 ? this.stdout : this.stderr;
+    if (!target || target.push(chunk) || this.pausedStreams.has(stream)) return;
+    this.pausedStreams.add(stream);
+    this.host.send({ kind: 'pause', id: this.id, stream });
+  }
+
   kill(signal: NodeJS.Signals | number = 'SIGTERM') {
     if (this.exitCode !== null || this.signalCode !== null || this.closed) return false;
     this.killed = true;
@@ -175,8 +207,11 @@ class GitChild extends EventEmitter {
   }
 
   receive(message: HelperMessage) {
-    if (message.kind === 'pid') this.pid = message.pid;
-    else if (message.kind === 'data') (message.stream === 1 ? this.stdout : this.stderr)?.write(asOutput(message.data));
+    if (message.kind === 'pid') {
+      this.pid = message.pid;
+      this.emit('spawn');
+    }
+    else if (message.kind === 'data') this.deliver(message.stream, asOutput(message.data));
     else if (message.kind === 'error') this.emit('error', reviveError(message.error));
     else if (message.kind === 'exit') this.exited(message.code, message.signal);
     else if (message.kind === 'close') this.close(message.code, message.signal);
@@ -210,8 +245,8 @@ class GitChild extends EventEmitter {
     }
     for (const stream of streams) {
       stream.once('end', closeWhenDrained);
-      stream.end();
-      if (stream.readableFlowing !== true) stream.resume();
+      stream.push(null);
+      if (stream.readableFlowing === null) stream.resume();
     }
   }
 }
@@ -242,7 +277,7 @@ export class GitProcessHost {
 
   spawn(file: string, args: readonly string[], options: GitSpawnOptions = {}) {
     const id = this.begin();
-    const child = new GitChild(this, id, options.stdio);
+    const child = new GitChild(this, id, options);
     this.children.set(id, child);
     child.once('close', () => this.finish(id));
     this.send({ kind: 'spawn', id, file, args: [...args], options: plainOptions(options) });
@@ -338,12 +373,12 @@ export class GitProcessHost {
     const pending = this.execs.get(id);
     if (pending) {
       this.finish(id);
-      killOrphan(pending.pid);
+      killOrphan(pending.pid, false);
       pending.reject(error);
       return;
     }
     const child = this.children.get(id);
-    killOrphan(child?.pid);
+    killOrphan(child?.pid, child?.detached ?? false);
     child?.stopped(error);
   }
 
@@ -352,12 +387,18 @@ export class GitProcessHost {
   }
 }
 
-const plainOptions = (options: GitExecOptions | GitSpawnOptions): GitExecOptions | GitSpawnOptions => ({ ...options, windowsHide: true });
+const plainOptions = (options: GitExecOptions | GitSpawnOptions): GitExecOptions | GitSpawnOptions => (
+  { ...options, env: options.env ?? process.env, windowsHide: true }
+);
 
-const killOrphan = (pid: number | undefined) => {
+const killOrphan = (pid: number | undefined, detached: boolean) => {
   if (!pid) return;
   try {
-    process.kill(pid, 'SIGKILL');
+    if (process.platform === 'win32') {
+      spawnInServer('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+      return;
+    }
+    process.kill(detached ? -pid : pid, 'SIGKILL');
   } catch {
     return;
   }
@@ -381,8 +422,13 @@ export interface GitProcess extends EventEmitter {
   readonly stdout: Readable | null;
   readonly stderr: Readable | null;
   readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: string | null;
   kill(signal?: NodeJS.Signals | number): boolean;
+  unref?(): void;
 }
+
+export type StartGit = (file: string, args: readonly string[], options?: GitSpawnOptions) => GitProcess;
 
 const forksTheServer = !process.versions.bun;
 
@@ -407,6 +453,6 @@ export async function execGit(file: string, args: string[], options: GitExecOpti
   return forksTheServer ? gitProcesses.execFile(file, args, withEncoding) : execInServer(file, args, withEncoding);
 }
 
-export const spawnGit = (file: string, args: readonly string[], options: GitSpawnOptions = {}): GitProcess => (
+export const spawnGit: StartGit = (file, args, options = {}) => (
   forksTheServer ? gitProcesses.spawn(file, args, options) : spawnInServer(file, args, { ...options, windowsHide: true })
 );
