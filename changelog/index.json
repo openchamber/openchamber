@@ -1,5 +1,29 @@
 [
   {
+    "version": "1.2.0",
+    "date": "2026-12-01",
+    "title": "Upstream OpenChamber Sync, OpenCode 2.4.3 & OAuth Focus Fix",
+    "intro": null,
+    "app": {
+      "new": [
+        "Sync 87 upstream OpenChamber commits (post-v2.8.1) and upgrade bundled OpenCode to 2.4.3",
+        "Show the last session immediately on startup from a local cache before the server responds",
+        "Group running dev servers by project and worktree in the Browser panel and support browser authentication prompts"
+      ],
+      "improvements": [
+        "Animate sidebar, header, and context panel transitions smoothly in 180ms and replace Full chat width with Wider",
+        "Reduce desktop RAM and heap growth with compact server session indexing, virtualized Git panel rows, worker-based message search, and lazy diff workers and file icons",
+        "Respect DO_NOT_TRACK for usage reporting and keep instant sidebar updates on Track, Done, rename, archive, and delete"
+      ],
+      "fixes": [
+        "Bring Vexon Desktop back to the foreground on Windows after completing MCP, Provider, GitHub/GitLab, Linear, and Guest OAuth flows",
+        "Switch Linear and Guest OAuth callback return links from openchamber:// to vexon://focus/..."
+      ],
+      "sdk": [],
+      "misc": []
+    }
+  },
+  {
     "version": "1.1.11",
     "date": "2026-12-01",
     "title": "Vexon Live Model Pricing & Realtime Balance",
