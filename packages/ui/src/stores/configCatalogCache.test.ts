@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { Agent, Model } from '@/lib/opencode/model';
 import {
   type CachedProvider,
@@ -92,7 +92,7 @@ const installFakeIndexedDB = () => {
     createObjectStore: () => ({ createIndex: () => undefined }),
   };
   const factory = {
-    open: () => {
+    open: mock(() => {
       const request = new FakeOpenRequest<typeof database>();
       setTimeout(() => {
         request.result = database;
@@ -100,18 +100,19 @@ const installFakeIndexedDB = () => {
         request.onsuccess?.();
       }, 0);
       return request;
-    },
+    }),
   };
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: factory });
-  return records;
+  return { records, open: factory.open };
 };
 
 const indexedDBDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
 let records: Map<string, StoredRecord>;
+let openDatabase: ReturnType<typeof installFakeIndexedDB>['open'];
 
 beforeEach(() => {
   resetCatalogCacheForTests();
-  records = installFakeIndexedDB();
+  ({ records, open: openDatabase } = installFakeIndexedDB());
 });
 
 afterEach(() => {
@@ -263,22 +264,21 @@ describe('configCatalogCache', () => {
 
 describe('writeCachedCatalogWhenSettled', () => {
   const manualSchedule = () => {
-    const pending: Array<{ callback: () => void; delayMs: number }> = [];
+    const pending: Array<{ callback: () => Promise<void>; delayMs: number }> = [];
     return {
       pending,
-      schedule: (callback: () => void, delayMs: number) => { pending.push({ callback, delayMs }); },
+      schedule: (callback: () => Promise<void>, delayMs: number) => { pending.push({ callback, delayMs }); },
     };
   };
-  const settleWrites = () => new Promise((resolve) => setTimeout(resolve, 10));
 
   test('stores a catalog no catalog event superseded once the delay has passed', async () => {
     const { pending, schedule } = manualSchedule();
     writeCachedCatalogWhenSettled('runtime-a', '/project', { agents: [build] }, () => false, schedule);
-    await settleWrites();
+    await Promise.resolve();
+    expect(openDatabase).not.toHaveBeenCalled();
     expect(records.size).toBe(0);
     expect(pending[0]?.delayMs).toBe(CATALOG_PERSIST_SETTLE_MS);
-    pending[0]?.callback();
-    await settleWrites();
+    await pending[0]?.callback();
     expect((await readCachedCatalog('runtime-a', '/project'))?.agents?.map((agent) => agent.name)).toEqual(['build']);
   });
 
@@ -288,9 +288,7 @@ describe('writeCachedCatalogWhenSettled', () => {
     writeCachedCatalogWhenSettled('runtime-a', '/project', { providers: [zen] }, () => superseded, schedule);
     // OpenCode announces the full catalog before the delay ends.
     superseded = true;
-    pending[0]?.callback();
-    await settleWrites();
+    await pending[0]?.callback();
     expect(records.size).toBe(0);
   });
 });
-
