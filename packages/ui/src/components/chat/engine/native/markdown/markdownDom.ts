@@ -41,7 +41,7 @@ export function writeHastProperties(element: Element, properties: HastElement['p
   }
 }
 
-export function createHastElement(node: HastElement, namespace: string): Element {
+function createHastElement(node: HastElement, namespace: string): Element {
   const element = namespace === HTML ? document.createElement(node.tagName) : document.createElementNS(namespace, node.tagName);
   if (node.tagName === 'li' || node.tagName === 'blockquote') element.setAttribute('dir', 'auto');
   writeHastProperties(element, node.properties);
@@ -56,7 +56,7 @@ export function createHastElement(node: HastElement, namespace: string): Element
   return element;
 }
 
-export function addDisclosureIcon(summary: Element): HTMLElement {
+function addDisclosureIcon(summary: Element): HTMLElement {
   const icon = el('span', undefined, { 'data-oc-disclosure-icon': '', 'aria-hidden': 'true' });
   icon.append(iconElement('arrow-right-s', 'size-3.5'));
   const content = el('span');
@@ -64,7 +64,7 @@ export function addDisclosureIcon(summary: Element): HTMLElement {
   return content;
 }
 
-export function addAlertTitle(quote: Element, node: HastElement, t: MarkdownActions['t']): void {
+function addAlertTitle(quote: Element, node: HastElement, t: MarkdownActions['t']): void {
   const kind = markdownAlertKind(node.properties.dataOcAlert);
   if (!kind) return;
   const title = el('p', undefined, { 'data-oc-alert-title': kind.toUpperCase() });

@@ -36,7 +36,7 @@ export const syncText = (node: Node, text: string): void => {
     if (node.textContent !== text) node.textContent = text;
 };
 
-export const ISLAND_HOST_SELECTOR = '[data-oc-island]';
+const ISLAND_HOST_SELECTOR = '[data-oc-island]';
 
 export function islandHost(): HTMLDivElement;
 export function islandHost(tag: 'span'): HTMLSpanElement;

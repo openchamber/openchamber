@@ -5,7 +5,7 @@ import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { changeRequestTermOfUrl, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 
 export const SESSION_NOTICE_ROW_TEXT_CLASS = 'typography-meta !text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
-export const SESSION_NOTICE_ERROR_ICON_CLASS = 'text-[var(--status-error)]';
+const SESSION_NOTICE_ERROR_ICON_CLASS = 'text-[var(--status-error)]';
 
 const pullRequestEventLabels: Record<PullRequestNotice['events'][number], I18nKey> = {
     merged: 'chat.sessionNotice.pullRequest.merged',
