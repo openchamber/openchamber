@@ -39,13 +39,13 @@ function createFieldEdits<T>(lens: FieldLens<T>) {
     if (!entry.isCurrentRuntime()) return null
     const current = readRecord(sessionId)
     if (!current) return null
+    if (lens.read(current) !== entry.shown) return current
     if (entry.confirmed) {
       if (lens.read(current) === entry.confirmed.value) return current
       const confirmed = lens.write(current, entry.confirmed.value)
       useGlobalSessionsStore.getState().upsertSession(confirmed)
       return confirmed
     }
-    if (lens.read(current) !== entry.shown) return current
     const restored = lens.write(current, entry.base)
     useGlobalSessionsStore.getState().upsertSession(restored)
     return restored

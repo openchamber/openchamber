@@ -92,6 +92,16 @@ describe("row edits shown before the server answers", () => {
     expect(shown("a")?.metadata).toEqual(fromServer)
   })
 
+  test("a change the server sent after a saved write is kept when the other write is refused", () => {
+    const track = showSessionMetadata(shown("a")!, tracked)
+    const markDone = showSessionMetadata(shown("a")!, done)
+    markDone.confirm(done)
+    const fromServer = { openchamber: { work: { state: "done" }, goal: "set by the agent" } }
+    useGlobalSessionsStore.getState().upsertSession({ ...shown("a")!, metadata: fromServer })
+    track.fail()
+    expect(shown("a")?.metadata).toEqual(fromServer)
+  })
+
   test("a refused rename puts the old title back, a saved one keeps the new title", () => {
     const refused = showSessionTitle(shown("a")!, "New name")
     expect(shown("a")?.title).toBe("New name")
