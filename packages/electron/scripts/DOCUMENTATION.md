@@ -15,10 +15,11 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 
 - The web package contributes `build/server` and `build/bin` to the archive.
   Its original source trees stay out. Server source maps remain packaged while
-  maps from other dependencies are stripped. The desktop build compacts emitted
+  maps from other dependencies are stripped. The ASAR desktop build compacts emitted
   server JavaScript and chains its source maps without changing module paths.
   The published web package, development and extension continue to use their
-  normal server builds.
+  normal server builds. Nix builds use a plain `resources/app` tree with
+  TypeScript stack-trace mapping enabled and keep the same server layout as the CLI.
 
 - Packaging rebuilds the SDK before the web server is bundled because the server imports its built exports. Asset-copy failure removes partially staged output so a later package cannot consume it.
 - `early-startup.mjs` remains a shared runtime import of both main bundles. Inlining it gives entry and main separate handoff slots. The web server and native dependencies remain external: inlining the server can promote bun-pty's guarded dynamic import into a load-time `bun:ffi` import that Node cannot resolve.
@@ -63,4 +64,4 @@ The staged server answers `--version` without loading native code, so Node can v
 
 ### Why the desktop server build keeps split chunks and the shared module graph
 
-The desktop-only build bundles the server runtime after emitting its original files. It keeps the modules Electron imports and their dependency trees outside the bundle, so the shell and HTTP server share state such as file grants. Packages stay external so both parts of the main process share dependencies such as zod and Node can load optional native packages on demand. Lazy server imports stay split; one large chunk increased the process's peak RSS in Node despite bringing down the reported JS heap. The original modules stay available for worker and CLI entrypoints and for ASAR-unpacked helpers.
+The ASAR desktop build bundles the server runtime after emitting its original files. It keeps the modules Electron imports and their dependency trees outside the bundle, so the shell and HTTP server share state such as file grants. Packages stay external so both parts of the main process share dependencies such as zod and Node can load optional native packages on demand. Lazy server imports stay split; one large chunk increased the process's peak RSS in Node despite bringing down the reported JS heap. The original modules stay available for worker and CLI entrypoints and for ASAR-unpacked helpers.

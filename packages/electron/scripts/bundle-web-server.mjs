@@ -5,13 +5,18 @@ import { parseAst, transformWithEsbuild } from 'vite';
 const WEB_SERVER_PREFIX = '@openchamber/web/server/';
 const RUNTIME = 'runtime.js';
 const BUNDLED_RUNTIME = 'desktop.js';
+const generatedChunk = /^desktop-[a-z0-9]+\.js(?:\.map)?$/i;
 const nonAscii = /[^\x00-\x7f]/;
 const asSpecifier = (file) => `./${file.split(path.sep).join('/')}`;
 
 function* syntaxNodes(node) {
-  if (!node || typeof node !== 'object') return;
-  if (typeof node.type === 'string') yield node;
-  for (const child of Object.values(node)) yield* syntaxNodes(child);
+  if (!node?.type) return;
+  yield node;
+  for (const field of Object.values(node)) {
+    for (const child of Array.isArray(field) ? field : [field]) {
+      yield* syntaxNodes(child);
+    }
+  }
 }
 
 function preserveModuleUrl(source, relative) {
@@ -63,6 +68,14 @@ async function findExternalModules(serverRoot, desktopSources) {
 }
 
 export async function bundleWebServer(serverRoot, desktopSources) {
+  const entry = path.join(serverRoot, 'index.js');
+  const entrySource = await fs.readFile(entry, 'utf8');
+  const runtimeNames = new Set([`./${RUNTIME}`, `./${BUNDLED_RUNTIME}`]);
+  const runtimeImports = [...syntaxNodes(parseAst(entrySource))].filter((node) =>
+    node.type === 'ImportExpression' && runtimeNames.has(node.source.value));
+  if (runtimeImports.length !== 1) throw new Error('Expected one embedded server runtime import');
+  const priorChunks = (await fs.readdir(serverRoot)).filter((file) => generatedChunk.test(file));
+
   const external = await findExternalModules(serverRoot, desktopSources);
   if (external.has(path.join(serverRoot, RUNTIME))) {
     throw new Error('Electron cannot import the embedded server runtime outside the server entry.');
@@ -105,12 +118,12 @@ export async function bundleWebServer(serverRoot, desktopSources) {
     await fs.writeFile(output.path, `${code}//# sourceMappingURL=${path.basename(mapFile)}\n`);
   }
 
-  const entry = path.join(serverRoot, 'index.js');
-  const source = await fs.readFile(entry, 'utf8');
-  const imports = [...syntaxNodes(parseAst(source))].filter((node) =>
-    node.type === 'ImportExpression' && node.source.value === `./${RUNTIME}`);
-  if (imports.length !== 1) throw new Error('Expected one embedded server runtime import');
-  const { start, end } = imports[0].source;
-  await fs.writeFile(entry, `${source.slice(0, start)}${JSON.stringify(`./${BUNDLED_RUNTIME}`)}${source.slice(end)}`);
+  const outputs = new Set(result.outputs.map((output) => path.basename(output.path)));
+  for (const file of priorChunks) {
+    if (!outputs.has(file)) await fs.unlink(path.join(serverRoot, file));
+  }
+
+  const { start, end } = runtimeImports[0].source;
+  await fs.writeFile(entry, `${entrySource.slice(0, start)}${JSON.stringify(`./${BUNDLED_RUNTIME}`)}${entrySource.slice(end)}`);
   console.log(`[electron] bundled embedded web server (${result.outputs.filter((output) => output.path.endsWith('.js')).length} chunks)`);
 }

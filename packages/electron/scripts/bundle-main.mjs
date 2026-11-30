@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { toOneByteSource } from '../../web/scripts/one-byte-source.mjs';
-import { bundleWebServer } from './bundle-web-server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -49,7 +48,10 @@ for (const output of result.outputs) {
 
 console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup}.mjs (updater E2E=${updaterE2eBuild})`);
 
-await bundleWebServer(
-  path.resolve(root, '../web/build/server'),
-  await Promise.all(result.outputs.map((output) => output.text())),
-);
+if (process.argv.includes('--bundle-web-server')) {
+  const { bundleWebServer } = await import('./bundle-web-server.mjs');
+  await bundleWebServer(
+    path.resolve(root, '../web/build/server'),
+    await Promise.all(result.outputs.map((output) => output.text())),
+  );
+}
