@@ -843,22 +843,20 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     keepAliveMs,
   } = dependencies;
   const projectActions = dependencies.projectActions ? createProjectActionsTool(dependencies.projectActions) : null;
-  const pluginRoot = path.join(instanceDir, 'agent-tool');
-  const pluginDirectory = path.join(pluginRoot, PLUGIN_ID);
-  const pluginPath = path.join(pluginDirectory, 'index.js');
-  const pluginManifestPath = path.join(pluginDirectory, 'package.json');
+  const pluginDirectory = path.join(instanceDir, 'agent-tool', PLUGIN_ID);
   let activeToken: string | null = null;
 
   const { callbackHost, isSameMachineAddress } = createCallbackAddress(getActiveHost);
 
-  const materializePlugin = async ({ includeControl = true, includeSchedule = false, includeWeb = true, includeMemory = true, includeKnowledge = false, includeNotify = false, includeRender = false, includeShare = false, includeImage = false, includeSecret = false, includeUsage = false, includeTerminal = false, includeActions = false, includeWorkflow = false }: PluginOptions = {}) => {
+  const materializePlugin = async ({ includeControl = true, includeSchedule = false, includeWeb = true, includeMemory = true, includeKnowledge = false, includeNotify = false, includeRender = false, includeShare = false, includeImage = false, includeSecret = false, includeUsage = false, includeTerminal = false, includeActions = false, includeWorkflow = false }: PluginOptions = {}, targetDir = instanceDir) => {
     if (!includeControl && !includeSchedule && !includeWeb && !includeMemory && !includeKnowledge && !includeNotify && !includeRender && !includeImage && !includeSecret && !includeUsage && !includeTerminal && !includeActions && !includeWorkflow) {
       throw new Error('At least one OpenChamber managed tool must be enabled to inject the plugin');
     }
-    await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await fsPromises.writeFile(pluginManifestPath, PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(pluginPath, createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare: includeRender && includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }), { mode: 0o600 });
-    return pluginDirectory;
+    const directory = path.join(targetDir, 'agent-tool', PLUGIN_ID);
+    await fsPromises.mkdir(directory, { recursive: true });
+    await fsPromises.writeFile(path.join(directory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
+    await fsPromises.writeFile(path.join(directory, 'index.js'), createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare: includeRender && includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }), { mode: 0o600 });
+    return directory;
   };
 
   const createChildEnv = () => {
@@ -1013,6 +1011,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
   return {
     pluginDirectory,
     materializePlugin,
+    useChildToken: (token: string) => { activeToken = token; },
     createChildEnv,
     ensureBridgeCredentials,
     authorizeRequest: authorize,

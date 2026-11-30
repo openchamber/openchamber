@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 
 import { createManagedProcessRegistry } from './managed-process-registry.js';
+import { linuxLaunchFingerprint } from './linux-managed-process.js';
 
 // The registry takes its filesystem and child-process helpers as dependencies,
 // so these tests inject fakes instead of mocking node builtins.
@@ -322,4 +325,57 @@ describe('unregisterManagedProcess', () => {
 
     expect(rmMock).not.toHaveBeenCalled();
   });
+});
+
+it.skipIf(process.platform !== 'linux')('does not hand off a worker when the ownership write fails', async () => {
+  restoreKill();
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-claim-'));
+  const owner = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const worker = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const ownerExit = once(owner, 'exit');
+  const workerExit = once(worker, 'exit');
+  try {
+    const registry = createManagedProcessRegistry({ directory, recoverOnLinux: true });
+    await registry.registerManagedProcess({
+      pid: worker.pid, ownerPid: owner.pid, port: 4096, binary: process.execPath, launchFingerprint: 'fixture',
+    });
+    owner.kill('SIGKILL');
+    await ownerExit;
+    const interrupted = createManagedProcessRegistry({
+      directory, recoverOnLinux: true,
+      fs: { ...fs, rename: async () => { throw new Error('read-only registry'); } },
+    });
+    await expect(interrupted.recoverOrphanedProcess(async () => true)).rejects.toThrow('Could not claim');
+    expect(process.kill(worker.pid, 0)).toBe(true);
+    const { adopted } = await registry.recoverOrphanedProcess(async () => true);
+    expect(adopted.pid).toBe(worker.pid);
+    await adopted.close();
+    await workerExit;
+  } finally {
+    worker.kill('SIGKILL');
+    owner.kill('SIGKILL');
+    await Promise.all([ownerExit, workerExit]);
+    await fs.rm(directory, { force: true, recursive: true });
+  }
+});
+
+it.skipIf(process.platform !== 'linux')('recognizes a fresh mount of the same AppImage and rejects a replaced AppImage', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-appimage-'));
+  try {
+    const image = path.join(directory, 'OpenChamber.AppImage');
+    await fs.writeFile(image, 'original archive');
+    vi.stubEnv('APPIMAGE', image);
+    const fingerprint = async (mount) => {
+      const appDir = path.join(directory, mount);
+      vi.stubEnv('APPDIR', appDir);
+      return linuxLaunchFingerprint(path.join(appDir, 'openchamber'), [path.join(appDir, 'resources', 'serve.mjs'), 'serve']);
+    };
+    const previous = await fingerprint('old-mount');
+    expect(await fingerprint('new-mount')).toBe(previous);
+    await fs.writeFile(image, 'replacement archive');
+    expect(await fingerprint('new-mount')).not.toBe(previous);
+  } finally {
+    vi.unstubAllEnvs();
+    await fs.rm(directory, { force: true, recursive: true });
+  }
 });

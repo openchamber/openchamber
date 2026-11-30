@@ -5,6 +5,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { isString } from '../shared/object-guards.js';
 import type {} from './dependency-options.js';
+import { readLinuxProcessIdentity, withLinuxRegistryLock } from './linux-managed-process.js';
+import { isManagedInstanceId } from './instance-dir.js';
 
 const defaultExecFileAsync = promisify(execFile);
 
@@ -14,6 +16,10 @@ export interface ManagedProcessRegistration {
   port?: number | null;
   binary?: unknown;
   runtime?: unknown;
+  launchFingerprint?: string | null;
+  appVersion?: string | undefined;
+  instanceId?: string | undefined;
+  callbackUrl?: string | undefined;
 }
 
 export interface ReapOptions {
@@ -25,6 +31,21 @@ interface StoredProcessEntry {
   scope?: unknown;
   ownerPid?: unknown;
   port?: unknown;
+  identity?: unknown;
+  ownerIdentity?: unknown;
+  binary?: unknown;
+  launchFingerprint?: unknown;
+  appVersion?: unknown;
+  instanceId?: unknown;
+  callbackUrl?: unknown;
+}
+
+export interface ManagedProcessCandidate {
+  pid: number;
+  port: number;
+  launchFingerprint: string;
+  appVersion: string | undefined;
+  instanceId: string | undefined;
 }
 
 const hasFields = (value: unknown): value is { pid?: unknown; code?: unknown; message?: unknown } => value != null;
@@ -52,22 +73,25 @@ const commandIdentifiesOurServer = (command: string | undefined, entry: StoredPr
   return true;
 };
 
-export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsync = defaultExecFileAsync }: {
+export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsync = defaultExecFileAsync, recoverOnLinux = false }: {
   directory: string;
   fs?: typeof fsp;
   execFileAsync?: typeof defaultExecFileAsync;
+  recoverOnLinux?: boolean;
 }) => {
   const dir = path.resolve(directory);
+  const supportsRecovery = recoverOnLinux && process.platform === 'linux';
   const entryFilePath = (pid: number) => path.join(dir, `${pid}.json`);
-  const writeEntryFile = async (entry: StoredProcessEntry & { binary: string | null; runtime: string; startedAt: string }) => {
+  const writeEntryFile = async (entry: StoredProcessEntry) => {
     try {
       await fs.mkdir(dir, { recursive: true });
       const filePath = entryFilePath(entry.pid);
       const tmp = `${filePath}.tmp-${process.pid}`;
       await fs.writeFile(tmp, JSON.stringify(entry, null, 2));
       await fs.rename(tmp, filePath);
+      return true;
     } catch {
-      void 0;
+      return false;
     }
   };
 
@@ -84,7 +108,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
       try {
         const entry: unknown = JSON.parse(await fs.readFile(filePath, 'utf8'));
         if (isStoredEntry(entry)) {
-          if (entry.scope === dir) out.push({ entry, filePath });
+          if (entry.scope === dir && filePath === entryFilePath(entry.pid)) out.push({ entry, filePath });
         } else {
           await fs.rm(filePath, { force: true });
         }
@@ -99,26 +123,47 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
     return out;
   };
 
-  const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime }: ManagedProcessRegistration = {}) => {
+  const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime, launchFingerprint, appVersion, instanceId, callbackUrl }: ManagedProcessRegistration = {}) => {
     if (!isProcessPid(pid)) return;
-    await writeEntryFile({
+    const owner = isProcessPid(ownerPid) ? ownerPid : process.pid;
+    const entry = {
       pid,
       scope: dir,
-      ownerPid: isProcessPid(ownerPid) ? ownerPid : process.pid,
+      ownerPid: owner,
       port: Number.isInteger(port) ? port : null,
       binary: isString(binary) ? binary : null,
       runtime: isString(runtime) ? runtime : 'web',
       startedAt: new Date().toISOString(),
-    });
+      ...(supportsRecovery && {
+        identity: readLinuxProcessIdentity(pid),
+        ownerIdentity: readLinuxProcessIdentity(owner),
+        launchFingerprint,
+        appVersion,
+        instanceId,
+        callbackUrl,
+      }),
+    };
+    if (supportsRecovery) {
+      await withLinuxRegistryLock(dir, () => writeEntryFile(entry));
+    } else {
+      await writeEntryFile(entry);
+    }
   };
 
-  const unregisterManagedProcess = async (pid?: number) => {
-    if (!isProcessPid(pid)) return;
+  const removeEntryFile = async (pid: number) => {
     try {
       await fs.rm(entryFilePath(pid), { force: true });
     } catch {
       void 0;
     }
+  };
+
+  const unregisterManagedProcess = async (pid?: number) => {
+    if (!isProcessPid(pid)) return;
+    if (!supportsRecovery) return removeEntryFile(pid);
+    await withLinuxRegistryLock(dir, async () => {
+      if (!readLinuxProcessIdentity(pid)) await removeEntryFile(pid);
+    });
   };
 
   const readUnixProcInfo = async (pid: number) => {
@@ -151,7 +196,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
     }
   };
 
-  const killOrphan = async (pid: number) => {
+  const killOrphan = async (pid: number, isAlive = () => isPidAlive(pid)) => {
     if (process.platform === 'win32') {
       try {
         await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
@@ -166,23 +211,22 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
     }
 
     const signalTree = (signal: NodeJS.Signals) => {
+      if (!isAlive()) return;
       try {
         process.kill(-pid, signal);
       } catch {
         void 0;
       }
-      try {
-        process.kill(pid, signal);
-      } catch {
-        void 0;
+      if (isAlive()) {
+        try { process.kill(pid, signal); } catch { void 0; }
       }
     };
 
     signalTree('SIGTERM');
-    for (let waited = 0; waited < 1500 && isPidAlive(pid); waited += 150) {
+    for (let waited = 0; waited < 1500 && isAlive(); waited += 150) {
       await sleep(150);
     }
-    if (isPidAlive(pid)) {
+    if (isAlive()) {
       signalTree('SIGKILL');
       await sleep(300);
     }
@@ -216,6 +260,10 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
   };
 
   const reapOrphanedProcesses = async ({ log }: ReapOptions = {}) => {
+    if (supportsRecovery) {
+      const { inspected, reaped } = await recoverOrphanedProcess<never>(async () => null, { log });
+      return { inspected, reaped };
+    }
     const records = await readAllEntries();
     if (records.length === 0) return { inspected: 0, reaped: 0 };
 
@@ -241,7 +289,73 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
     return { inspected: records.length, reaped };
   };
 
-  return { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses };
+  const recoverOrphanedProcess = async <T>(
+    accept: (candidate: ManagedProcessCandidate) => Promise<T | null>,
+    { log, callbackUrl, requestedPort }: ReapOptions & { callbackUrl?: string | undefined; requestedPort?: number | null } = {},
+  ) => withLinuxRegistryLock(dir, async () => {
+    const records = await readAllEntries();
+    let reaped = 0;
+    let portOwnedByAnotherListener = false;
+    let adopted: { value: T; pid: number; isAlive: () => boolean; close: () => Promise<void> } | null = null;
+    for (const { entry } of records) {
+      const { pid, ownerPid, ownerIdentity, identity, binary, port, launchFingerprint, appVersion, instanceId } = entry;
+      if (!isPidAlive(pid)) {
+        await removeEntryFile(pid);
+        continue;
+      }
+      if (!isString(identity) || !identity) continue;
+      const isAlive = () => readLinuxProcessIdentity(pid) === identity;
+      if (!isAlive()) {
+        if (readLinuxProcessIdentity(pid, true)) await removeEntryFile(pid);
+        continue;
+      }
+      if (callbackUrl && isString(entry.callbackUrl) && callbackUrl !== entry.callbackUrl) {
+        if (requestedPort && port === requestedPort) portOwnedByAnotherListener = true;
+        continue;
+      }
+      if (!isProcessPid(ownerPid) || !isString(ownerIdentity)) continue;
+      const currentOwner = readLinuxProcessIdentity(ownerPid);
+      if (currentOwner === ownerIdentity || (!currentOwner && !readLinuxProcessIdentity(ownerPid, true) && isPidAlive(ownerPid))) continue;
+
+      if (isString(binary) && isInteger(port) && port > 0 && port <= 65535 && isString(launchFingerprint)) {
+        let value: T | null = null;
+        try {
+          value = await accept({
+            pid, port, launchFingerprint,
+            appVersion: isString(appVersion) ? appVersion : undefined,
+            instanceId: isManagedInstanceId(instanceId) ? instanceId : undefined,
+          });
+        } catch (error) {
+          if (isAlive()) throw error;
+        }
+        if (value !== null && isAlive()) {
+          const newOwner = readLinuxProcessIdentity(process.pid);
+          if (!newOwner || !await writeEntryFile({ ...entry, ownerPid: process.pid, ownerIdentity: newOwner })) {
+            throw new Error('Could not claim managed OpenCode process in registry');
+          }
+          if (isAlive()) {
+            adopted = {
+              value, pid, isAlive,
+              close: async () => {
+                await killOrphan(pid, isAlive);
+                await unregisterManagedProcess(pid);
+              },
+            };
+            break;
+          }
+        }
+      }
+      if (isAlive()) {
+        await killOrphan(pid, isAlive);
+        reaped += 1;
+        log?.(`[lifecycle] reaped orphaned OpenCode pid ${pid}`);
+      }
+      if (!isAlive()) await removeEntryFile(pid);
+    }
+    return { inspected: records.length, reaped, adopted, portOwnedByAnotherListener };
+  });
+
+  return { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses, supportsRecovery, recoverOrphanedProcess };
 };
 
 export type ManagedProcessRegistry = ReturnType<typeof createManagedProcessRegistry>;
@@ -251,5 +365,23 @@ export const createWebManagedProcessRegistry = (dataDir: string, env: NodeJS.Pro
   const desktopScope = desktopRegistryId && /^[a-f0-9]{64}$/.test(desktopRegistryId)
     ? `desktop-${desktopRegistryId}` : 'desktop';
   const scope = env.OPENCHAMBER_RUNTIME === 'desktop' ? desktopScope : 'web';
-  return createManagedProcessRegistry({ directory: path.join(dataDir, 'managed-opencode', scope) });
+  return createManagedProcessRegistry({ directory: path.join(dataDir, 'managed-opencode', scope), recoverOnLinux: true });
+};
+
+export const protectedManagedInstanceIds = async (dataDir: string) => {
+  const root = path.join(dataDir, 'managed-opencode');
+  const directories = await fsp.readdir(root, { withFileTypes: true }).catch(() => []);
+  const protectedIds = new Set<string>();
+  for (const directory of directories) {
+    if (!directory.isDirectory()) continue;
+    const dir = path.join(root, directory.name);
+    for (const file of await fsp.readdir(dir).catch(() => [])) {
+      if (!/^\d+\.json$/.test(file)) continue;
+      const entry: unknown = await fsp.readFile(path.join(dir, file), 'utf8').then((raw) => JSON.parse(raw), () => null).catch(() => null);
+      if (!isStoredEntry(entry) || entry.scope !== dir || file !== `${entry.pid}.json` || !isPidAlive(entry.pid)) continue;
+      if (isManagedInstanceId(entry.instanceId)) protectedIds.add(entry.instanceId);
+      else if (isProcessPid(entry.ownerPid)) protectedIds.add(String(entry.ownerPid));
+    }
+  }
+  return protectedIds;
 };

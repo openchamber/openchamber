@@ -1,5 +1,31 @@
 import { readOpenCodeInfo, isSupportedOpenCodeVersion } from './compatibility.js';
+import net from 'node:net';
 import type { OpenCodeLifecycleState } from './lifecycle.js';
+
+export const waitForManagedPortRelease = (port: number | null, timeoutMs: number, hostname: string) => {
+  if (!port) return Promise.resolve(true);
+  const host = !hostname || hostname === '0.0.0.0' || hostname === '::' || hostname === '[::]' ? '127.0.0.1' : hostname;
+  const deadline = Date.now() + timeoutMs;
+  return new Promise<boolean>((resolve) => {
+    const attempt = () => {
+      const socket = net.connect({ port, host });
+      let settled = false;
+      const finish = (released: boolean) => {
+        if (settled) return;
+        settled = true;
+        socket.removeAllListeners();
+        socket.destroy();
+        if (released || Date.now() >= deadline) resolve(released);
+        else setTimeout(attempt, 150);
+      };
+      socket.once('connect', () => finish(false));
+      socket.once('timeout', () => finish(true));
+      socket.once('error', (error: NodeJS.ErrnoException) => finish(error.code === 'ECONNREFUSED' || error.code === 'EHOSTUNREACH'));
+      socket.setTimeout(500);
+    };
+    attempt();
+  });
+};
 
 export interface OpenCodeNetworkDependencies {
   state: Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl' | 'openCodeApiPrefix' | 'openCodeApiPrefixDetected' | 'openCodeApiDetectionTimer'>;
