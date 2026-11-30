@@ -157,6 +157,32 @@ Next concrete step:
    right after shutdown with no process left (a teardown race in the verify
    harness, Windows only); look at it when the net runs there.
 
+## Polish toward the 8% renderer bar (perf/engine-polish)
+
+The engine landed in bohdan/dev at `6193c30db6`; polish continues on
+`perf/engine-polish` from `origin/bohdan/dev`. `explore/transcript-engine`
+stays as history.
+
+Measuring protocol:
+
+- A series is 3-4 variants of one question, each a packaged build: one
+  commit apart on branches `perf/engine-polish-s<N>-<X>` from the same base,
+  or one build with a runtime toggle. The coordinator hands the whole series
+  to the CPU session (`ses_ddb01a4c4ffe8WJihibYi49zbP`, harness in
+  `tmp/engine-paired/` of the `perf-long-session-cpu` worktree) at once; it
+  rotates the variants against the reference and stops a pair early once the
+  interval excludes zero or clearly will not.
+- The Mac is for measurements. Verify, the browser scroll test and test
+  suites run on the Linux VM (`workers-pool` skill), one detached worktree
+  per stand from `origin/<branch>` (never a shared `FETCH_HEAD`: three
+  parallel fetches once put one commit in all three worktrees).
+- A bug Bohdan reports from daily use goes before the series.
+
+Series S1 (base `e169d3fffb`): A as shipped (rows `contain: layout style
+paint`), B `contain: layout style` (`perf/engine-polish-s1-B`), C `contain:
+none` (`-s1-C`), D the scroll spy reading live rects (`632409fb0f` on
+`perf/engine-polish`). Results go here when they arrive.
+
 ## Porting units
 
 All units U1-U12 have landed on the branch; the briefs below stay as the
