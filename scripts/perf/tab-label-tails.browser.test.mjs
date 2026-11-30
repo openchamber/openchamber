@@ -22,7 +22,7 @@ const FONT_FAMILY = 'OC Test Liberation Sans';
  * A tab label sits on a 1.2 line and truncates. A font taller than that line
  * (Noto Sans SC, Segoe UI, MiSans) lost the tails of g, p and y, cut flat by
  * the label's own box. This renders the real tab strip with the UI stylesheet
- * and draws its labels on a line of 1, which makes the test font taller than
+ * and draws its labels at 24px on a line of 0.8, which makes the test font taller than
  * its line the same way, then reads how much of each label's ink falls outside
  * a box that clips it. A long label in a narrow strip must still end in an
  * ellipsis, and the tabs must keep the size they have without the room the
@@ -112,7 +112,7 @@ test('tab labels keep the tails of g, p and y in a font taller than their line, 
     assert.ok(await evaluate(`document.fonts.load('12px "${FONT_FAMILY}"').then((faces) => faces.length > 0)`), 'the test font loads');
     await evaluate(`(() => {
       const style = document.createElement('style');
-      style.textContent = '[role=tab] span { line-height: 1 !important }';
+      style.textContent = '[role=tab] span { font-size: 24px !important; line-height: 0.8 !important }';
       document.head.appendChild(style);
     })()`);
 
@@ -132,7 +132,7 @@ test('tab labels keep the tails of g, p and y in a font taller than their line, 
     })()`);
     const plain = await evaluate(MEASURE);
     assert.deepEqual(labels.map((label) => label.tab), plain.map((label) => label.tab));
-    assert.ok(plain.some((label) => label.cut >= 0.3), 'the fixture font is taller than its line, so a plain truncated label is cut');
+    assert.ok(plain.some((label) => label.cut >= 1), `the fixture font is taller than its line, so a plain truncated label is cut: ${JSON.stringify(plain.map((label) => label.cut))}`);
   } finally {
     client?.close();
     if (browser && browser.exitCode === null) {
