@@ -515,6 +515,186 @@
               "js": "(async () => { for (let i = 0; i < 30; i++) await new Promise(requestAnimationFrame); const s = document.querySelector('[data-scrollbar=\"chat\"]'); const e = window.__hdr(); return { after: [s.scrollTop, Math.round((e.getBoundingClientRect().top - s.getBoundingClientRect().top) * 10) / 10] }; })()"
             }
           ]
+        },
+        {
+          "id": "prompt-4",
+          "kind": "path",
+          "title": "probe prompt-4",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat long prompt"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "First turn"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Long prompt line 1\nLong prompt line 2\nLong prompt line 3\nLong prompt line 4\nLong prompt line 5\nLong prompt line 6\nLong prompt line 7\nLong prompt line 8\nLong prompt line 9\nLong prompt line 10\nLong prompt line 11\nLong prompt line 12\nLong prompt line 13\nLong prompt line 14\nLong prompt line 15\nLong prompt line 16\nLong prompt line 17\nLong prompt line 18\nLong prompt line 19\nLong prompt line 20\nLong prompt line 21\nLong prompt line 22\nLong prompt line 23\nLong prompt line 24\nLong prompt line 25\nLong prompt line 26\nLong prompt line 27\nLong prompt line 28\nLong prompt line 29\nLong prompt line 30\nLong prompt line 31\nLong prompt line 32\nLong prompt line 33\nLong prompt line 34\nLong prompt line 35\nLong prompt line 36\nLong prompt line 37\nLong prompt line 38\nLong prompt line 39\nLong prompt line 40\nLong prompt line 41\nLong prompt line 42\nLong prompt line 43\nLong prompt line 44\nLong prompt line 45\nLong prompt line 46\nLong prompt line 47\nLong prompt line 48\nLong prompt line 49\nLong prompt line 50\nLong prompt line 51\nLong prompt line 52\nLong prompt line 53\nLong prompt line 54\nLong prompt line 55\nLong prompt line 56\nLong prompt line 57\nLong prompt line 58\nLong prompt line 59\nLong prompt line 60\nLong prompt line 61\nLong prompt line 62\nLong prompt line 63\nLong prompt line 64\nLong prompt line 65\nLong prompt line 66\nLong prompt line 67\nLong prompt line 68\nLong prompt line 69\nLong prompt line 70\nLong prompt line 71\nLong prompt line 72\nLong prompt line 73\nLong prompt line 74\nLong prompt line 75\nLong prompt line 76\nLong prompt line 77\nLong prompt line 78\nLong prompt line 79\nLong prompt line 80\nLong prompt line 81\nLong prompt line 82\nLong prompt line 83\nLong prompt line 84\nLong prompt line 85\nLong prompt line 86\nLong prompt line 87\nLong prompt line 88\nLong prompt line 89\nLong prompt line 90\nLong prompt line 91\nLong prompt line 92\nLong prompt line 93\nLong prompt line 94\nLong prompt line 95\nLong prompt line 96\nLong prompt line 97\nLong prompt line 98\nLong prompt line 99\nLong prompt line 100\nLong prompt line 101\nLong prompt line 102\nLong prompt line 103\nLong prompt line 104\nLong prompt line 105\nLong prompt line 106\nLong prompt line 107\nLong prompt line 108\nLong prompt line 109\nLong prompt line 110\nLong prompt line 111\nLong prompt line 112\nLong prompt line 113\nLong prompt line 114\nLong prompt line 115\nLong prompt line 116\nLong prompt line 117\nLong prompt line 118\nLong prompt line 119\nLong prompt line 120\nLong prompt line 121\nLong prompt line 122\nLong prompt line 123\nLong prompt line 124\nLong prompt line 125\nLong prompt line 126\nLong prompt line 127\nLong prompt line 128\nLong prompt line 129\nLong prompt line 130\nLong prompt line 131\nLong prompt line 132\nLong prompt line 133\nLong prompt line 134\nLong prompt line 135\nLong prompt line 136\nLong prompt line 137\nLong prompt line 138\nLong prompt line 139\nLong prompt line 140\nLong prompt line 141\nLong prompt line 142\nLong prompt line 143\nLong prompt line 144\nLong prompt line 145\nLong prompt line 146\nLong prompt line 147\nLong prompt line 148\nLong prompt line 149\nLong prompt line 150\nLong prompt line 151\nLong prompt line 152\nLong prompt line 153\nLong prompt line 154\nLong prompt line 155\nLong prompt line 156\nLong prompt line 157\nLong prompt line 158\nLong prompt line 159\nLong prompt line 160\nLong prompt line 161\nLong prompt line 162\nLong prompt line 163\nLong prompt line 164\nLong prompt line 165\nLong prompt line 166\nLong prompt line 167\nLong prompt line 168\nLong prompt line 169\nLong prompt line 170\nLong prompt line 171\nLong prompt line 172\nLong prompt line 173\nLong prompt line 174\nLong prompt line 175\nLong prompt line 176\nLong prompt line 177\nLong prompt line 178\nLong prompt line 179\nLong prompt line 180\nLong prompt line 181\nLong prompt line 182\nLong prompt line 183\nLong prompt line 184\nLong prompt line 185\nLong prompt line 186\nLong prompt line 187\nLong prompt line 188\nLong prompt line 189\nLong prompt line 190\nLong prompt line 191\nLong prompt line 192\nLong prompt line 193\nLong prompt line 194\nLong prompt line 195\nLong prompt line 196\nLong prompt line 197\nLong prompt line 198\nLong prompt line 199\nLong prompt line 200\nBump TypeScript to 5.7 and fix whatever breaks."
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "see",
+              "on": "chat.answer",
+              "text": "Bumped. Two errors came up",
+              "inView": true
+            },
+            {
+              "do": "click",
+              "on": "chat.promptToggle",
+              "text": "Show more"
+            },
+            {
+              "do": "see",
+              "on": "chat.promptToggle",
+              "text": "Show less"
+            },
+            {
+              "do": "pause",
+              "ms": 500
+            },
+            {
+              "do": "probe",
+              "name": "opened",
+              "js": "(() => window.__pos ? window.__pos() : (() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const t = document.querySelector('[data-user-message-bubble] button[aria-expanded]'); return [Math.round(s.scrollTop), s.scrollHeight, t ? Math.round(t.getBoundingClientRect().top - s.getBoundingClientRect().top) : null, t?.getAttribute('aria-expanded')]; })())()"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": 800,
+              "times": 4
+            },
+            {
+              "do": "pause",
+              "ms": 800
+            },
+            {
+              "do": "probe",
+              "name": "scrolled",
+              "js": "(() => window.__pos ? window.__pos() : (() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const t = document.querySelector('[data-user-message-bubble] button[aria-expanded]'); return [Math.round(s.scrollTop), s.scrollHeight, t ? Math.round(t.getBoundingClientRect().top - s.getBoundingClientRect().top) : null, t?.getAttribute('aria-expanded')]; })())()"
+            },
+            {
+              "do": "probe",
+              "name": "collapse",
+              "js": "(async () => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const vt = () => s.getBoundingClientRect().top; const t = document.querySelector('[data-user-message-bubble] button[aria-expanded=\"true\"]'); if (!t) return { error: 'no toggle' }; const bubble = t.closest('[data-user-message-bubble]'); const find = (txt) => [...s.querySelectorAll('p,li,span')].find((e) => e.textContent.startsWith(txt)); const answer = () => find('Bumped. Two errors came up'); const pos = (e) => (e && e.isConnected ? Math.round((e.getBoundingClientRect().top - vt()) * 10) / 10 : null); const rows = []; const snap = () => rows.push([Math.round(s.scrollTop), s.scrollHeight, pos(t), pos(bubble), pos(answer())]); snap(); t.click(); for (let i = 0; i < 40; i++) { await new Promise(requestAnimationFrame); snap(); } window.__pos = () => [Math.round(s.scrollTop), s.scrollHeight, pos(t), pos(bubble), pos(answer())]; return { rows: rows.filter((r, i) => i === 0 || JSON.stringify(r) !== JSON.stringify(rows[i - 1])) }; })()"
+            },
+            {
+              "do": "pause",
+              "ms": 600
+            },
+            {
+              "do": "probe",
+              "name": "settled",
+              "js": "(() => window.__pos ? window.__pos() : (() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const t = document.querySelector('[data-user-message-bubble] button[aria-expanded]'); return [Math.round(s.scrollTop), s.scrollHeight, t ? Math.round(t.getBoundingClientRect().top - s.getBoundingClientRect().top) : null, t?.getAttribute('aria-expanded')]; })())()"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -4
+            },
+            {
+              "do": "probe",
+              "name": "afterNudge",
+              "js": "(async () => { for (let i = 0; i < 30; i++) await new Promise(requestAnimationFrame); return window.__pos(); })()"
+            }
+          ]
+        },
+        {
+          "id": "prompt-6",
+          "kind": "path",
+          "title": "probe prompt-6",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat long prompt"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "First turn"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Long prompt line 1\nLong prompt line 2\nLong prompt line 3\nLong prompt line 4\nLong prompt line 5\nLong prompt line 6\nLong prompt line 7\nLong prompt line 8\nLong prompt line 9\nLong prompt line 10\nLong prompt line 11\nLong prompt line 12\nLong prompt line 13\nLong prompt line 14\nLong prompt line 15\nLong prompt line 16\nLong prompt line 17\nLong prompt line 18\nLong prompt line 19\nLong prompt line 20\nLong prompt line 21\nLong prompt line 22\nLong prompt line 23\nLong prompt line 24\nLong prompt line 25\nLong prompt line 26\nLong prompt line 27\nLong prompt line 28\nLong prompt line 29\nLong prompt line 30\nLong prompt line 31\nLong prompt line 32\nLong prompt line 33\nLong prompt line 34\nLong prompt line 35\nLong prompt line 36\nLong prompt line 37\nLong prompt line 38\nLong prompt line 39\nLong prompt line 40\nLong prompt line 41\nLong prompt line 42\nLong prompt line 43\nLong prompt line 44\nLong prompt line 45\nLong prompt line 46\nLong prompt line 47\nLong prompt line 48\nLong prompt line 49\nLong prompt line 50\nLong prompt line 51\nLong prompt line 52\nLong prompt line 53\nLong prompt line 54\nLong prompt line 55\nLong prompt line 56\nLong prompt line 57\nLong prompt line 58\nLong prompt line 59\nLong prompt line 60\nLong prompt line 61\nLong prompt line 62\nLong prompt line 63\nLong prompt line 64\nLong prompt line 65\nLong prompt line 66\nLong prompt line 67\nLong prompt line 68\nLong prompt line 69\nLong prompt line 70\nLong prompt line 71\nLong prompt line 72\nLong prompt line 73\nLong prompt line 74\nLong prompt line 75\nLong prompt line 76\nLong prompt line 77\nLong prompt line 78\nLong prompt line 79\nLong prompt line 80\nLong prompt line 81\nLong prompt line 82\nLong prompt line 83\nLong prompt line 84\nLong prompt line 85\nLong prompt line 86\nLong prompt line 87\nLong prompt line 88\nLong prompt line 89\nLong prompt line 90\nLong prompt line 91\nLong prompt line 92\nLong prompt line 93\nLong prompt line 94\nLong prompt line 95\nLong prompt line 96\nLong prompt line 97\nLong prompt line 98\nLong prompt line 99\nLong prompt line 100\nLong prompt line 101\nLong prompt line 102\nLong prompt line 103\nLong prompt line 104\nLong prompt line 105\nLong prompt line 106\nLong prompt line 107\nLong prompt line 108\nLong prompt line 109\nLong prompt line 110\nLong prompt line 111\nLong prompt line 112\nLong prompt line 113\nLong prompt line 114\nLong prompt line 115\nLong prompt line 116\nLong prompt line 117\nLong prompt line 118\nLong prompt line 119\nLong prompt line 120\nLong prompt line 121\nLong prompt line 122\nLong prompt line 123\nLong prompt line 124\nLong prompt line 125\nLong prompt line 126\nLong prompt line 127\nLong prompt line 128\nLong prompt line 129\nLong prompt line 130\nLong prompt line 131\nLong prompt line 132\nLong prompt line 133\nLong prompt line 134\nLong prompt line 135\nLong prompt line 136\nLong prompt line 137\nLong prompt line 138\nLong prompt line 139\nLong prompt line 140\nLong prompt line 141\nLong prompt line 142\nLong prompt line 143\nLong prompt line 144\nLong prompt line 145\nLong prompt line 146\nLong prompt line 147\nLong prompt line 148\nLong prompt line 149\nLong prompt line 150\nLong prompt line 151\nLong prompt line 152\nLong prompt line 153\nLong prompt line 154\nLong prompt line 155\nLong prompt line 156\nLong prompt line 157\nLong prompt line 158\nLong prompt line 159\nLong prompt line 160\nLong prompt line 161\nLong prompt line 162\nLong prompt line 163\nLong prompt line 164\nLong prompt line 165\nLong prompt line 166\nLong prompt line 167\nLong prompt line 168\nLong prompt line 169\nLong prompt line 170\nLong prompt line 171\nLong prompt line 172\nLong prompt line 173\nLong prompt line 174\nLong prompt line 175\nLong prompt line 176\nLong prompt line 177\nLong prompt line 178\nLong prompt line 179\nLong prompt line 180\nLong prompt line 181\nLong prompt line 182\nLong prompt line 183\nLong prompt line 184\nLong prompt line 185\nLong prompt line 186\nLong prompt line 187\nLong prompt line 188\nLong prompt line 189\nLong prompt line 190\nLong prompt line 191\nLong prompt line 192\nLong prompt line 193\nLong prompt line 194\nLong prompt line 195\nLong prompt line 196\nLong prompt line 197\nLong prompt line 198\nLong prompt line 199\nLong prompt line 200\nBump TypeScript to 5.7 and fix whatever breaks."
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "see",
+              "on": "chat.answer",
+              "text": "Bumped. Two errors came up",
+              "inView": true
+            },
+            {
+              "do": "click",
+              "on": "chat.promptToggle",
+              "text": "Show more"
+            },
+            {
+              "do": "see",
+              "on": "chat.promptToggle",
+              "text": "Show less"
+            },
+            {
+              "do": "pause",
+              "ms": 500
+            },
+            {
+              "do": "probe",
+              "name": "opened",
+              "js": "(() => window.__pos ? window.__pos() : (() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const t = document.querySelector('[data-user-message-bubble] button[aria-expanded]'); return [Math.round(s.scrollTop), s.scrollHeight, t ? Math.round(t.getBoundingClientRect().top - s.getBoundingClientRect().top) : null, t?.getAttribute('aria-expanded')]; })())()"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": 800,
+              "times": 6
+            },
+            {
+              "do": "pause",
+              "ms": 800
+            },
+            {
+              "do": "probe",
+              "name": "scrolled",
+              "js": "(() => window.__pos ? window.__pos() : (() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const t = document.querySelector('[data-user-message-bubble] button[aria-expanded]'); return [Math.round(s.scrollTop), s.scrollHeight, t ? Math.round(t.getBoundingClientRect().top - s.getBoundingClientRect().top) : null, t?.getAttribute('aria-expanded')]; })())()"
+            },
+            {
+              "do": "probe",
+              "name": "collapse",
+              "js": "(async () => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const vt = () => s.getBoundingClientRect().top; const t = document.querySelector('[data-user-message-bubble] button[aria-expanded=\"true\"]'); if (!t) return { error: 'no toggle' }; const bubble = t.closest('[data-user-message-bubble]'); const find = (txt) => [...s.querySelectorAll('p,li,span')].find((e) => e.textContent.startsWith(txt)); const answer = () => find('Bumped. Two errors came up'); const pos = (e) => (e && e.isConnected ? Math.round((e.getBoundingClientRect().top - vt()) * 10) / 10 : null); const rows = []; const snap = () => rows.push([Math.round(s.scrollTop), s.scrollHeight, pos(t), pos(bubble), pos(answer())]); snap(); t.click(); for (let i = 0; i < 40; i++) { await new Promise(requestAnimationFrame); snap(); } window.__pos = () => [Math.round(s.scrollTop), s.scrollHeight, pos(t), pos(bubble), pos(answer())]; return { rows: rows.filter((r, i) => i === 0 || JSON.stringify(r) !== JSON.stringify(rows[i - 1])) }; })()"
+            },
+            {
+              "do": "pause",
+              "ms": 600
+            },
+            {
+              "do": "probe",
+              "name": "settled",
+              "js": "(() => window.__pos ? window.__pos() : (() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const t = document.querySelector('[data-user-message-bubble] button[aria-expanded]'); return [Math.round(s.scrollTop), s.scrollHeight, t ? Math.round(t.getBoundingClientRect().top - s.getBoundingClientRect().top) : null, t?.getAttribute('aria-expanded')]; })())()"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -4
+            },
+            {
+              "do": "probe",
+              "name": "afterNudge",
+              "js": "(async () => { for (let i = 0; i < 30; i++) await new Promise(requestAnimationFrame); return window.__pos(); })()"
+            }
+          ]
         }
       ]
     }
