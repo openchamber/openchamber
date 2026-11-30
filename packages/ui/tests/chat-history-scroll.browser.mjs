@@ -52,7 +52,7 @@ const sizing = document.createElement('style');
 document.head.append(sizing);
 // The row rules from index.css, which the fixture does not load.
 const rowRules = document.createElement('style');
-rowRules.textContent = '.oc-transcript-row { contain: layout style paint; } .oc-transcript-row[data-row-far] { content-visibility: auto; } .oc-transcript-content { position: relative; }';
+rowRules.textContent = '.oc-transcript-row { contain: layout style paint; } .oc-transcript-content { position: relative; }';
 document.head.append(rowRules);
 const heights = new Map();
 const paintHeights = () => {

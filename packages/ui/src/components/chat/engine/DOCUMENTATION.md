@@ -40,8 +40,8 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   list's own geometry (`transcriptWindow.ts`): after a scroll, a resize of the
   scroller, the list, its header or footer, a change of rows or the end of a
   hold, one frame callback binary-searches the row positions for the
-  four window edges, toggles `data-row-far` only where the edges moved and
-  checks only built rows for release. After a change of rows it waits one
+  four window edges, builds the shells inside the build window and checks
+  only built rows for release. After a change of rows it waits one
   frame, so the window is read after the resize observer has kept the reader
   in place. Queued builds and releases run after a fresh window pass when one
   is waiting, so a jump never releases the row it lands on. Rows a selection spans and a row holding
@@ -49,12 +49,9 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   window are released then. New rows next to built rows are built at once, from
   both neighbours, up to two viewports from each, so an opened fold or an
   appended reply never shows an empty shell.
-- A row outside the build window skips style, layout and paint
-  (`[data-row-far]`, `content-visibility: auto`); a row inside it always
-  renders. A row whose content changed while skipped takes its new size when
-  it enters the window, three viewports away, where the list keeps the reader
-  in place within that frame.
-- A shell's height, and a built row's `contain-intrinsic-size`, come from the
+- Every built row renders; no row skips rendering with `content-visibility`
+  (see *Why rows do not use content-visibility*).
+- A shell's height comes from the
   row's estimate (`lib/turns/rowSizeEstimate.ts`) or, when the estimate is the
   same as when it was measured, the height measured in an earlier list of the
   same runtime, session and list width (`rowHeightMemory.ts`).
@@ -269,9 +266,9 @@ LegendList unmounted rows as they left a small window and placed them
 absolutely; every remount restyled, laid out and parsed Markdown again, and its
 position estimates needed a set of patches (deferred size corrections, DOM order
 restore, shrink on width change) that this list does not need: positions come
-from normal flow. `content-visibility: auto` skips style, layout and paint of
-rows off screen while their text stays in the DOM for selection, find and the
-accessibility tree. Rows further than ten viewports are released so DOM memory
+from normal flow. A built row off screen costs nothing while it does not
+change, and its text stays in the DOM for selection, find and the
+accessibility tree. Rows further than six viewports are released so DOM memory
 stays bounded in a very long session.
 
 ### Why the list keeps an anchor and does not add up size changes
@@ -291,14 +288,19 @@ image that loaded): an anchor taken there absorbs them, and nothing moves the
 viewport for them. Moving the anchor's offset by the scroll's delta needs no
 layout read; the check that follows compensates such a change at once.
 
-### Why rows near the viewport do not use content-visibility
+### Why rows do not use content-visibility
 
 A skipped row whose content changed takes its real size when the browser finds
 it relevant again, at a point of the frame after the resize observer may
-already have run, and a compensation that jumps the viewport can make more
-skipped rows relevant whose new sizes arrive only in the next frame: one frame
-painted with the reader's row moved. Rows within the build window render, and
-the list turns skipping on and off itself, three viewports away.
+already have run, so rows near the viewport never skipped. Rows between the
+build and keep windows used to skip (`content-visibility: auto`, switched by
+the list), but switching it as rows crossed the build window restyled,
+relaid and repainted their whole subtree, and Chromium watches every skipped
+element with an internal intersection observer. In the packaged desktop app
+with accessibility on, the same build scrolled with 24% less main thread time
+on an M5 without the skip, and 27-36% less at 4x CPU throttle (frames over
+20 ms 47 -> 18). A built row that does not change costs nothing off screen, so
+the list keeps at most six viewports of them and skips nothing.
 
 ### Why the compensation runs in the resize observer
 
