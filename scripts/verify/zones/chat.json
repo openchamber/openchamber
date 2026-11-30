@@ -2811,6 +2811,8 @@
             {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.fileToolRow", "name": "verify-notes.md", "dismissToasts": true},
+            {"do": "see", "on": "chat.toolAttachmentTile", "name": "tooltip-note.txt"},
+            {"do": "hover", "on": "chat.answer", "text": "The notes file is written"},
             {"do": "hover", "on": "chat.toolAttachmentTile", "name": "tooltip-note.txt"},
             {"do": "see", "on": "tooltip", "text": "tooltip-note.txt", "exact": true, "inView": true}
           ]
