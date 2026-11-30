@@ -4,8 +4,8 @@ import { createDefaultDirectory } from './default-directory.js';
 import net from 'node:net';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { assignInjectedEnv } from '../injected-env.js';
-import { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses } from './managed-process-registry.js';
-import { hasChildProcessExited, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
+import type { ManagedProcessRegistry } from './managed-process-registry.js';
+import { hasChildProcessExited, isManagedOpenCodeProcessAlive, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
 import { prepareManagedOpenCodeEnv } from './managed-opencode-env.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { recordStartupPerformance } from '../diagnostics/startup-performance.js';
@@ -136,7 +136,8 @@ export interface OpenCodeLifecycleDependencies {
   getManagedOpenCodeEnv?: () => Promise<ProcessEnvironment>;
   getUserEnvironment?: () => EnvironmentVariables;
   getActiveSessionCount?: () => number;
-  reapManagedOrphanedProcesses?: typeof reapOrphanedProcesses;
+  managedProcessRegistry?: ManagedProcessRegistry;
+  reapManagedOrphanedProcesses?: ManagedProcessRegistry['reapOrphanedProcesses'];
   getWarmupDirectories?: () => Promise<Array<string | null>>;
   noProjectDirectory?: string | null;
   onOpenCodeRestarted?: (() => void) | null;
@@ -292,7 +293,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     getManagedOpenCodeEnv = async () => ({}),
     getUserEnvironment = () => ({}),
     getActiveSessionCount = () => 0,
-    reapManagedOrphanedProcesses = reapOrphanedProcesses,
+    managedProcessRegistry,
+    reapManagedOrphanedProcesses = managedProcessRegistry?.reapOrphanedProcesses,
     getWarmupDirectories = async () => [],
     noProjectDirectory = null,
     onOpenCodeRestarted = null,
@@ -322,6 +324,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         const pid = parseInt(pidStr.trim(), 10);
         if (pid && pid !== myPid) {
           try {
+            console.warn('[lifecycle] force-stopping process on OpenCode port', { port, pid, ownerPid: myPid });
             spawnSync('kill', ['-9', String(pid)], { stdio: 'ignore', timeout: 2000 });
           } catch {
             void 0;
@@ -330,18 +333,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       }
     } catch {
       void 0;
-    }
-  };
-
-  const isManagedOpenCodeProcessAlive = () => {
-    const child = state.openCodeProcess;
-    if (!child || hasChildProcessExited(child)) return false;
-    if (!child.pid) return true;
-    try {
-      process.kill(child.pid, 0);
-      return true;
-    } catch {
-      return false;
     }
   };
 
@@ -366,7 +357,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       reason: sanitizeDiagnosticText(String(reason || 'managed-restart')).slice(0, HEALTH_FAILURE_DETAIL_MAX_LENGTH),
       healthFailure: state.lastOpenCodeHealthFailure ? { ...state.lastOpenCodeHealthFailure } : null,
       process: processSnapshot
-        ? { ...processSnapshot, alive: isManagedOpenCodeProcessAlive() }
+        ? { ...processSnapshot, alive: isManagedOpenCodeProcessAlive(state.openCodeProcess) }
         : null,
       busySessionCount: getActiveSessionCount(),
       at: new Date(now()).toISOString(),
@@ -475,7 +466,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       await terminateChildProcess(child);
     } finally {
       if (Number.isInteger(pid) && hasChildProcessExited(child)) {
-        await unregisterManagedProcess(pid);
+        await managedProcessRegistry?.unregisterManagedProcess(pid);
       }
     }
   };
@@ -572,7 +563,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     child.on('exit', recordManagedProcessExit);
     child.on('close', recordManagedProcessExit);
 
-    const registration = registerManagedProcess({
+    const registration = managedProcessRegistry?.registerManagedProcess({
       pid: child.pid,
       ownerPid: process.pid,
       port,
@@ -588,7 +579,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       get signalCode() { return observedSignalCode ?? child.signalCode; },
       get stderrTail() { return getManagedProcessSnapshot().stderrTail; },
       close() {
-        if (!closePromise) closePromise = registration.then(() => closeManagedOpenCodeChild(child));
+        if (!closePromise) closePromise = Promise.resolve(registration).then(() => closeManagedOpenCodeChild(child));
         return closePromise;
       },
     };
@@ -1290,12 +1281,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     try {
       try {
         const orphanReapStartedAt = performance.now();
-        const { reaped } = await reapManagedOrphanedProcesses({ log: (msg: string) => console.log(msg) });
+        const result = await reapManagedOrphanedProcesses?.({ log: (msg: string) => console.log(msg) });
         recordStartupPerformance('opencode.orphan-reap.ready', {
           durationMs: performance.now() - orphanReapStartedAt,
           totalDurationMs: performance.now() - bootstrapStartedAt,
         });
-        if (reaped > 0) console.log(`[lifecycle] startup reaped ${reaped} orphaned OpenCode process(es)`);
+        if (result?.reaped) console.log(`[lifecycle] startup reaped ${result.reaped} orphaned OpenCode process(es)`);
       } catch (error) {
         console.warn('[lifecycle] orphan reap failed:', optionalErrorFields(error)?.message ?? error);
       }
@@ -1503,7 +1494,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     healthCheckCyclePromise = (async () => {
       const healthResult = await probeOpenCodeHealth();
       if (!healthResult.healthy) {
-        if (!isManagedOpenCodeProcessAlive()) {
+        if (!isManagedOpenCodeProcessAlive(state.openCodeProcess)) {
           console.log(`[lifecycle] ${source} health check: OpenCode process exited, restarting...`);
           consecutiveHealthFailures = 0;
           lastHealthProbeResult = null;

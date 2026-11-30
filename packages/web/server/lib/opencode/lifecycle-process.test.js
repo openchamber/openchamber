@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
+import { createManagedProcessRegistry } from './managed-process-registry.js';
 
 const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
@@ -10,6 +11,7 @@ const alive = (pid) => {
 
 const createRuntime = (waitForReady, state) => createOpenCodeLifecycleRuntime({
   state,
+  managedProcessRegistry: createManagedProcessRegistry({ directory: path.join(state.openCodeWorkingDirectory, 'registry') }),
   env: { ENV_CONFIGURED_OPENCODE_PORT: 45678, ENV_CONFIGURED_OPENCODE_HOSTNAME: '127.0.0.1' },
   syncToHmrState() {}, syncFromHmrState() {},
   checkOpenCodeBinary: async () => '2.0.14',
@@ -27,8 +29,6 @@ describe('managed process lifecycle with real children', () => {
   for (const failure of ['invalid-readiness', 'health-error', 'startup-timeout', 'shutdown-during-startup', 'none', 'stdio-readiness']) {
     it(`reaps the server and its child after ${failure}`, async () => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-process-'));
-      const previousRegistry = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
-      process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = path.join(root, 'registry');
       const marker = path.join(root, 'pids');
       const childScript = `process.on('SIGTERM', () => {}); require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n'); process.stdout.write('ready\\n'); setInterval(() => {}, 1000);`;
       let readinessMessage = 'server listening on http://127.0.0.1:45678\n';
@@ -81,8 +81,6 @@ describe('managed process lifecycle with real children', () => {
           if (!alive(pid)) continue;
           try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
         }
-        if (previousRegistry === undefined) delete process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
-        else process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = previousRegistry;
         await fs.rm(root, { recursive: true, force: true });
       }
     }, 15_000);

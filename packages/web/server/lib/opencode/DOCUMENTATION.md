@@ -23,7 +23,7 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - A managed OpenCode, in the web server and the VS Code extension alike, starts with `OPENCODE_CLIENT=openchamber` (`managed-opencode-env.ts`), so its model requests carry `x-opencode-client: openchamber` and the `openchamber` user-agent suffix, and OpenCode can tell OpenChamber's traffic apart. An external OpenCode keeps its own name.
 - An external connection requires explicit host, port, or skip-start configuration. Automatic attachment to a default port can take over a user's independent OpenCode instance and couple unrelated lifecycles.
 - A pending restart with a stopped-process task runs that task in its own restart, even if another restart is already in flight. Task failure is reported after the managed server starts again so a failed upgrade does not leave it stopped.
-- Process-registry cleanup considers only recorded children, verifies their current executable and known port against PID reuse, and requires evidence that the owner is gone. EPERM means a PID still exists; an identity that cannot be verified stays untouched.
+- Process-registry cleanup reads only the current host's scoped directory, verifies the recorded child's current executable and known port against PID reuse, and requires evidence that the owner is gone. EPERM means a PID still exists; an identity that cannot be verified stays untouched.
 - Instance-directory cleanup assumes a shared PID namespace. Registry storage and reaping also have a VS Code implementation that must retain the same on-disk contract.
 - Message shells keep subagent results whole because older OpenCode versions put the child-session reference there. File-edit results also stay whole because their useful diff is already in metadata and shelling their short text saves no meaningful bytes. Shelled OpenChamber envelopes retain the outcome as well as the action so failed calls cannot read as successful actions.
 - Pending permissions and forms are seeded from the upstream stream because reading a directory's pending list can initialize that location. Replies without a request ID clear that kind's unverifiable pending request; turn end clears permissions and waiting pages, and restart clears all pending requests.
@@ -86,7 +86,7 @@ relationship with the input.
 
 ### Why process records are per child and not one shared file
 
-Concurrent web, desktop, and VS Code hosts share the registry. One file per spawned PID avoids a shared read-modify-write race that can erase another live host's ownership record.
+Hosts share the registry implementation. Web and desktop keep records under their OpenChamber data directory; desktop adds an installation and profile key. VS Code supplies its own scope. One file per spawned PID avoids a shared read-modify-write race. Each record carries its scope so a copied data directory cannot claim the original server. Old records have no scope and cannot be adopted. Same-scope cleanup preserves the existing owner-restart behavior; a surviving server may still have active sessions until that restart.
 
 ### Why conversion inputs keep unchecked fields
 

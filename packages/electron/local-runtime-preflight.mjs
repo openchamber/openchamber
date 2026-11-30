@@ -1,3 +1,10 @@
+import { createHash } from 'node:crypto';
+
+export const desktopManagedProcessRegistryId = (app) => {
+  const installation = process.platform === 'linux' && app.isPackaged ? process.env.APPIMAGE || process.execPath : process.execPath;
+  return createHash('sha256').update(JSON.stringify([installation, app.getPath('userData')])).digest('hex');
+};
+
 export const createLocalRuntimePreflight = ({ getWebRequest, issueToken, isPortFree, pickUnusedPort, defaultPort, ipcMain = null, isMainWindowSender = () => false }) => {
   let token = null;
   let owned = false;
