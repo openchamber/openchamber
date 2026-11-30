@@ -44,6 +44,7 @@ import { HeaderSessionActionsMenuItems } from './HeaderSessionActionsMenuItems';
 import { dropdownSessionMenuSlots } from '@/components/session/sidebar/sessions/sessionMenuSlots';
 import { useSessionMarkdownExport } from '@/components/session/sidebar/sessions/useSessionMarkdownExport';
 import { HeaderContextUsage } from './HeaderContextUsage';
+import { HeaderVexonBalance } from './HeaderVexonBalance';
 import { HeaderProjectControls } from './HeaderProjectControls';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isDesktopShell, isVSCodeRuntime, startDesktopWindowDrag } from '@/lib/desktop';
 import { Icon } from "@/components/icon/Icon";
@@ -997,6 +998,7 @@ export const Header: React.FC = () => {
         <div className="flex shrink-0 items-center gap-2">
           {!isVSCode && !activeSurfaceHeader ? (
             <>
+              <HeaderVexonBalance buttonClassName={DESKTOP_HEADER_ICON_BUTTON_CLASS} />
               <HeaderContextUsage buttonClassName={DESKTOP_HEADER_ICON_BUTTON_CLASS} />
               <HeaderProjectControls buttonClassName={DESKTOP_HEADER_ICON_BUTTON_CLASS} />
             </>

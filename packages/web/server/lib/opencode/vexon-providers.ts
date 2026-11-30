@@ -147,11 +147,21 @@ const seedMissingPresets = (readLayers: () => OpenCodeConfigLayers, writeLayer: 
   return added;
 };
 
+export interface VexonModelCost {
+  input: number;
+  output: number;
+  cache?: {
+    read: number;
+    write: number;
+  };
+}
+
 export interface VexonDiscoveredModel {
   id: string;
   name: string;
   limit?: DiscoveredModelLimit;
   capabilities?: DiscoveredModelCapabilities;
+  cost?: VexonModelCost[];
 }
 
 export interface VexonConfigModelEntry {
@@ -159,6 +169,7 @@ export interface VexonConfigModelEntry {
   name: string;
   limit: DiscoveredModelLimit;
   capabilities?: DiscoveredModelCapabilities;
+  cost?: VexonModelCost[];
 }
 
 export interface VexonConnectedProvider {
@@ -734,6 +745,7 @@ export const writeVexonProviderConfig = ({
         limit,
       };
       if (model.capabilities) entry.capabilities = model.capabilities;
+      if (model.cost && model.cost.length > 0) entry.cost = model.cost;
       return [model.id, entry];
     })),
   });

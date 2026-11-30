@@ -23,6 +23,14 @@ import {
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
 import { requestVexonCode, registerVexonAccount, verifyVexonCode, writeVexonProviderConfig, refreshVexonProviderModels } from './vexon-providers.js';
+import type { VexonModelCost } from './vexon-providers.js';
+import {
+  fetchVexonBalance,
+  fetchVexonPricing,
+  findVexonApiKey,
+  lookupVexonModelPrice,
+  openVexonBalanceStream,
+} from './vexon-billing.js';
 import { readVexonSignInFailure } from './vexon-sign-in-failure.js';
 import { readDisabledProviders, setProviderDisabled } from './providers.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
@@ -526,16 +534,36 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       const code = isString(body?.code) ? body.code : '';
       const result = await verifyVexonCode({ email, code });
       if (result.status !== 'connected') return res.json(result);
+      const firstKey = result.providers[0]?.key ?? null;
+      const pricingResult = await fetchVexonPricing({ apiKey: firstKey, force: true }).catch(() => null);
+      const pricing = pricingResult?.ok ? pricingResult.pricing : null;
       const written = [];
       const failed = [...result.failed];
       for (const provider of result.providers) {
+        const modelsWithCost = pricing
+          ? provider.models.map((model) => {
+            const price = lookupVexonModelPrice(pricing, provider.providerID, model.id);
+            if (!price) return model;
+            const costEntry: VexonModelCost = {
+              input: price.input,
+              output: price.output,
+            };
+            if (price.cacheRead !== undefined || price.cacheWrite !== undefined) {
+              costEntry.cache = { read: price.cacheRead ?? 0, write: price.cacheWrite ?? 0 };
+            }
+            return {
+              ...model,
+              cost: [costEntry],
+            };
+          })
+          : provider.models;
         const write = writeVexonProviderConfig({
           providerID: provider.providerID,
           providerName: provider.name,
           baseURL: provider.baseURL ?? result.baseURL,
-          models: provider.models,
+          models: modelsWithCost,
         });
-        if (write.ok) written.push(provider);
+        if (write.ok) written.push({ ...provider, models: modelsWithCost });
         else failed.push({ providerID: provider.providerID, error: write.error, reason: 'error' });
       }
       return res.json({ status: 'connected', providers: written, failed });
@@ -566,6 +594,102 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         error: error instanceof Error ? error.message : 'Failed to refresh the Vexon models',
         code: isString(failure?.code) ? failure.code : 'refresh_failed',
       });
+    }
+  });
+
+  const readStoredVexonApiKey = async (): Promise<string | null> => {
+    try {
+      const { readKeyCredentials } = await getAuthLibrary();
+      const credentials = await readKeyCredentials();
+      return findVexonApiKey(credentials);
+    } catch {
+      return null;
+    }
+  };
+
+  app.get('/api/vexon/pricing', refuseInEnterpriseMode, async (req, res) => {
+    try {
+      const force = String(req.query.refresh || '').toLowerCase() === 'true';
+      const apiKey = await readStoredVexonApiKey();
+      const result = await fetchVexonPricing({ apiKey, force });
+      if (!result.ok) {
+        return res.status(502).json({ ok: false, error: result.error });
+      }
+      return res.json({ ok: true, ...result.pricing });
+    } catch (error) {
+      return res.status(502).json({
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to load Vexon pricing',
+      });
+    }
+  });
+
+  app.get('/api/vexon/balance', refuseInEnterpriseMode, async (_req, res) => {
+    try {
+      const apiKey = await readStoredVexonApiKey();
+      if (!apiKey) {
+        return res.json({ ok: true, signedIn: false, balance: null });
+      }
+      const result = await fetchVexonBalance({ apiKey });
+      if (!result.ok) {
+        return res.status(result.statusCode ?? 502).json({
+          ok: false,
+          signedIn: true,
+          error: result.error,
+        });
+      }
+      return res.json({ ok: true, signedIn: true, ...result.balance });
+    } catch (error) {
+      return res.status(502).json({
+        ok: false,
+        signedIn: true,
+        error: error instanceof Error ? error.message : 'Failed to load Vexon balance',
+      });
+    }
+  });
+
+  app.get('/api/vexon/balance/stream', refuseInEnterpriseMode, async (req, res) => {
+    const apiKey = await readStoredVexonApiKey();
+    if (!apiKey) {
+      return res.status(401).json({ ok: false, signedIn: false, error: 'Not signed in to Vexon' });
+    }
+
+    const abortController = new AbortController();
+    req.on('close', () => {
+      abortController.abort();
+    });
+
+    const upstream = await openVexonBalanceStream({
+      apiKey,
+      signal: abortController.signal,
+    });
+    if (!upstream || !upstream.response.body) {
+      return res.status(501).json({ ok: false, error: 'Realtime balance stream unavailable' });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const reader = upstream.response.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      while (!abortController.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          res.write(decoder.decode(value, { stream: true }));
+        }
+      }
+    } catch {
+      abortController.abort();
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 

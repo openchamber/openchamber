@@ -34,6 +34,11 @@ import { cn } from '@/lib/utils';
 import { swallowGestureClick } from '@/lib/swallowGestureClick';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useModelPickerSectionsStore } from '@/stores/useModelPickerSectionsStore';
+import {
+  formatVexonPricePerMillion,
+  lookupVexonModelPrice,
+  useVexonBillingStore,
+} from '@/stores/useVexonBillingStore';
 import type { ModelMetadata } from '@/types';
 
 type ProviderModel = Record<string, unknown> & { id?: string; name?: string };
@@ -72,8 +77,9 @@ const formatModelContextTokens = (value?: number | null) => {
   return formatted.endsWith('.0') ? formatted.slice(0, -2) : formatted;
 };
 
-const formatCost = (value?: number | null) => {
+const formatCost = (value?: number | null, unit?: string, currency?: string) => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  if (unit || currency) return formatVexonPricePerMillion(value, unit, currency);
   return formatUsdCurrency(value);
 };
 
@@ -104,8 +110,10 @@ const pickRowTooltipSide = (row: Element | null): 'right' | 'left' | null => {
 export const ModelPickerCardBody: React.FC<{
   metadata?: ModelMetadata;
   providerName: string | null;
+  costUnit?: string;
+  costCurrency?: string;
   labels: ModelPickerListProps['labels'];
-}> = ({ metadata, providerName, labels }) => {
+}> = ({ metadata, providerName, costUnit, costCurrency, labels }) => {
   const inputModalities = metadata?.modalities?.input ?? [];
   const outputModalities = metadata?.modalities?.output ?? [];
   const capabilities = [
@@ -141,8 +149,19 @@ export const ModelPickerCardBody: React.FC<{
       ) : null}
       {(metadata?.cost?.input !== undefined || metadata?.cost?.output !== undefined) ? (
         <div className="flex items-center justify-between gap-3 text-muted-foreground">
-          <span className="typography-meta font-medium">{labels.costPerMillion}</span>
-          <span className="typography-meta text-foreground">In {formatCost(metadata?.cost?.input)} · Out {formatCost(metadata?.cost?.output)}</span>
+          <span className="typography-meta font-medium">{labels.costPerMillion ?? 'Cost / 1M tokens'}</span>
+          <span className="typography-meta text-foreground tabular-nums">
+            In {formatCost(metadata?.cost?.input, costUnit, costCurrency)} · Out {formatCost(metadata?.cost?.output, costUnit, costCurrency)}
+          </span>
+        </div>
+      ) : null}
+      {metadata?.cost?.cache_read !== undefined ? (
+        <div className="flex items-center justify-between gap-3 text-muted-foreground">
+          <span className="typography-meta font-medium">Cache / 1M</span>
+          <span className="typography-meta text-foreground tabular-nums">
+            Read {formatCost(metadata.cost.cache_read, costUnit, costCurrency)}
+            {metadata.cost.cache_write !== undefined ? ` · Write ${formatCost(metadata.cost.cache_write, costUnit, costCurrency)}` : ''}
+          </span>
         </div>
       ) : null}
     </div>
@@ -155,7 +174,7 @@ const ModelPickerRowCard: React.FC<{
   itemRefs: React.RefObject<(HTMLDivElement | null)[]>;
   active: boolean;
   layoutVersion: string;
-  describe: (entry: ModelPickerEntry) => { metadata?: ModelMetadata; providerName: string | null };
+  describe: (entry: ModelPickerEntry) => { metadata?: ModelMetadata; providerName: string | null; costUnit?: string; costCurrency?: string };
   labels: ModelPickerListProps['labels'];
 }> = ({ store, navigation, itemRefs, active, layoutVersion, describe, labels }) => {
   const index = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -182,13 +201,13 @@ const ModelPickerRowCard: React.FC<{
   }, [index, itemRefs, layoutVersion]);
 
   if (!entry || !placement || !placement.anchor.isConnected) return null;
-  const { metadata, providerName } = describe(entry);
+  const { metadata, providerName, costUnit, costCurrency } = describe(entry);
   if (!providerName && !hasTooltipMetadata(metadata)) return null;
 
   return (
     <Tooltip open onOpenChange={() => {}}>
       <TooltipContent surface="card" anchor={placement.anchor} side={placement.side} align="start" sideOffset={ROW_TOOLTIP_OFFSET} className="max-w-xs text-start transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100">
-        <ModelPickerCardBody metadata={metadata} providerName={providerName} labels={labels} />
+        <ModelPickerCardBody metadata={metadata} providerName={providerName} costUnit={costUnit} costCurrency={costCurrency} labels={labels} />
       </TooltipContent>
     </Tooltip>
   );
@@ -401,6 +420,14 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   tooltipsEnabled = true,
 }) => {
   const getModelMetadata = useConfigStore((state) => state.getModelMetadata);
+  const vexonPricing = useVexonBillingStore((state) => state.pricing);
+  const vexonPricingUnit = useVexonBillingStore((state) => state.pricingUnit);
+  const vexonPricingCurrency = useVexonBillingStore((state) => state.pricingCurrency);
+  const loadVexonPricing = useVexonBillingStore((state) => state.loadPricing);
+
+  React.useEffect(() => {
+    void loadVexonPricing();
+  }, [loadVexonPricing]);
   useConfigStore((state) => state.modelsMetadata);
   useConfigStore((state) => state.providers);
   const selectionStoreRef = React.useRef<IndexSelectionStore | null>(null);
@@ -844,10 +871,32 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     rowClassName,
   );
 
-  const describeEntry = React.useCallback((entry: ModelPickerEntry) => ({
-    metadata: mergeModelMetadataWithLiveModel(entry.providerID, entry.model, getModelMetadata(entry.providerID, entry.modelID)),
-    providerName: entry === visibleLeadingEntry ? null : providerById.get(entry.providerID)?.name || entry.providerID,
-  }), [getModelMetadata, providerById, visibleLeadingEntry]);
+  const describeEntry = React.useCallback((entry: ModelPickerEntry) => {
+    const baseMetadata = mergeModelMetadataWithLiveModel(entry.providerID, entry.model, getModelMetadata(entry.providerID, entry.modelID));
+    const vexonPrice = lookupVexonModelPrice(vexonPricing, entry.providerID, entry.modelID);
+    const metadata = vexonPrice
+      ? {
+        ...(baseMetadata ?? {
+          id: entry.modelID,
+          providerId: entry.providerID,
+          name: typeof entry.model.name === 'string' ? entry.model.name : undefined,
+        }),
+        cost: {
+          ...baseMetadata?.cost,
+          input: vexonPrice.input,
+          output: vexonPrice.output,
+          ...(vexonPrice.cacheRead !== undefined ? { cache_read: vexonPrice.cacheRead } : {}),
+          ...(vexonPrice.cacheWrite !== undefined ? { cache_write: vexonPrice.cacheWrite } : {}),
+        },
+      }
+      : baseMetadata;
+    return {
+      metadata,
+      providerName: entry === visibleLeadingEntry ? null : providerById.get(entry.providerID)?.name || entry.providerID,
+      costUnit: vexonPrice ? (vexonPrice.unit ?? vexonPricingUnit) : undefined,
+      costCurrency: vexonPrice ? (vexonPrice.currency ?? vexonPricingCurrency) : undefined,
+    };
+  }, [getModelMetadata, providerById, visibleLeadingEntry, vexonPricing, vexonPricingCurrency, vexonPricingUnit]);
 
   const renderAction = (action: NonNullable<typeof leadingAction>, navIndex: number) => (
     <ModelPickerRowHighlight store={selectionStore} index={navIndex} renderVersion={renderVersion}>
