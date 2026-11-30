@@ -313,25 +313,13 @@ streams, rows released far away keeping store-held state, a selection kept
 across released rows, and the selection menu across two slices of one long
 answer.
 
-## Dead code to remove before landing
+## Dead code
 
-`bun run dead-code` on 225c360b4a, left by the engine work (the full gate
-fails on it; `--fast` skips it). Remove at the end, after the units that touch
-these files are picked:
-
-- Unused files: `engine/engineIcons.ts`, `engine/markdownDom.ts`,
-  `engine/streamedMarkdown.ts` (prototype leftovers).
-- Unused exports: `ISLAND_HOST_SELECTOR` (`native/dom.ts`), `diffCountElement`
-  (`native/rows/lines.ts`), `TRANSCRIPT_LIST_CLASS` and `TRANSCRIPT_ROW_CLASS`
-  (`transcriptList.ts`), `confirmMarkdownFile` (`markdown/markdownFileReferences.ts`),
-  the `useNativeToolRowsEnvironment` re-export (`native/tools/index.ts`), and
-  `createHastElement`, `addDisclosureIcon`, `addAlertTitle`
-  (`native/markdown/markdownDom.ts`).
-- Unused exported types: `NativeMarkdownOptions` (`native/markdown/index.ts`),
-  `ExpandableToolRowInput` and `StaticToolRowInput` (`native/tools/index.ts`),
-  `TranscriptListBinding` (`hooks/useTranscriptList.ts`).
-- Not ours, also reported: `packages/web/server/lib/git/credential-helper.js`,
-  `ssh-wrapper.js`.
+Removed once all units were picked: the prototype files (`engineIcons.ts`,
+`markdownDom.ts`, `streamedMarkdown.ts`) and the exports the engine left
+unused. `bun run dead-code` now reports only
+`packages/web/server/lib/git/credential-helper.js` and `ssh-wrapper.js`,
+which are unused on bohdan/dev too.
 
 ## Working tree
 

@@ -138,7 +138,7 @@ export function resolveMarkdownFile(raw: string, directory: string, purpose: Fil
   return path ? { ...reference, resolvedPath: path } : null;
 }
 
-export async function confirmMarkdownFile(raw: string, directory: string, inputKind: FileReferenceSource = 'path'): Promise<string | null> {
+async function confirmMarkdownFile(raw: string, directory: string, inputKind: FileReferenceSource = 'path'): Promise<string | null> {
   const reference = resolveMarkdownFile(raw, directory, 'probe', inputKind);
   if (!reference) return null;
   if (!isFilePathWithinDirectory(reference.resolvedPath, directory)) return reference.resolvedPath;

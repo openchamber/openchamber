@@ -34,7 +34,7 @@ const extensionWaitNoticeSchema = z.object({
   text: z.string(),
 })
 
-export type ExtensionWaitNotice = z.infer<typeof extensionWaitNoticeSchema>
+type ExtensionWaitNotice = z.infer<typeof extensionWaitNoticeSchema>
 
 const pageAnswerOutcomeSchema = z.enum(["answered", "declined", "ui-not-drawn"])
 
@@ -57,7 +57,7 @@ const leadAnswerNoticeSchema = z.object({
 })
 const leadHandoverNoticeSchema = z.object({ kind: z.literal("lead-handover"), title: z.string(), text: z.string() })
 
-export type LeadNotice = z.infer<typeof leadAnswerNoticeSchema> | z.infer<typeof leadHandoverNoticeSchema>
+type LeadNotice = z.infer<typeof leadAnswerNoticeSchema> | z.infer<typeof leadHandoverNoticeSchema>
 
 export type SessionNotice =
   | { kind: "plugin"; label: string; text: string }

@@ -15,8 +15,8 @@ const AT_END_BAND_PX = 40;
 const TOUCH_SCROLL_REST_MS = 150;
 const TOUCH_IMMEDIATE_VIEWPORTS = 2;
 
-export const TRANSCRIPT_LIST_CLASS = 'oc-transcript-list';
-export const TRANSCRIPT_ROW_CLASS = 'oc-transcript-row';
+const TRANSCRIPT_LIST_CLASS = 'oc-transcript-list';
+const TRANSCRIPT_ROW_CLASS = 'oc-transcript-row';
 
 export type ListMetrics = { readonly headerSize: number; readonly footerSize: number };
 
