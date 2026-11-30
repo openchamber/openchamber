@@ -394,7 +394,7 @@ const KnowledgeListedBody: React.FC<{ data: unknown; call: OpenChamberCallInput;
     const ownProject = isOwnProject(call, directory);
     const open = () => {
         const store = useUIStore.getState();
-        store.setProjectContextTab(todos.length > 0 ? 'todos' : plans.length > 0 ? 'plans' : 'notes');
+        store.setProjectContextTab(call.kind === 'note' ? 'notes' : call.kind === 'plan' ? 'plans' : call.kind === 'todo' || todos.length > 0 ? 'todos' : plans.length > 0 ? 'plans' : 'notes');
         store.openContextPanelTab(directory, { mode: 'notes' });
     };
     const empty = todos.length + notes.length + plans.length === 0;

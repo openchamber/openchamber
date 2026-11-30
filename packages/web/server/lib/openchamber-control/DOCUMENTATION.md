@@ -102,7 +102,9 @@ constructor retains its existing `Object.assign` behavior.
   a save that carries it without an `id` is a 400, never a silently ignored
   conflict check. Notes and todos carry `planId`, todos `dependsOn`, under
   the storage rules of `../project-context/DOCUMENTATION.md`; an update may
-  send only those fields. `list` narrows notes, todos and plans to one `planId`; `ready: true`
+  send only those fields. `list` with `kind` fills only that list and
+  returns the other two empty, so a project with many long notes still
+  fits its todos in one tool result. `list` narrows notes, todos and plans to one `planId`; `ready: true`
   keeps only unfinished todos whose dependencies all exist and are completed,
   judged on the whole stored list before the plan filter. Readiness is never
   stored. A plan save with `sessionId` sets or replaces (`null` clears) the
