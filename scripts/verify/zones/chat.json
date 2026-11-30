@@ -1970,6 +1970,273 @@
           ]
         }
       ]
+    },
+    {
+      "id": "window",
+      "name": "Rows far from the screen",
+      "sources": [
+        "packages/ui/src/components/chat/MessageList.tsx",
+        "packages/ui/src/components/chat/engine/transcriptList.ts",
+        "packages/ui/src/components/chat/engine/transcriptWindow.ts",
+        "packages/ui/src/hooks/useTranscriptList.ts",
+        "packages/ui/src/hooks/useTranscriptSelectionHold.ts"
+      ],
+      "what": "A long session keeps only the rows near the screen drawn; a row that comes back keeps what the reader opened, a selection keeps its rows while it lasts, and a row the reader is in keeps focus while the answer streams.",
+      "reach": "Open a tool row, select text or focus a prompt's action in a long session, then scroll far away and back, or let the answer stream.",
+      "proof": "The opened row is still open, the selection still has its menu, and the focused Copy still copies after the stream moved on.",
+      "scenarios": [
+        {
+          "id": "keeps-opened",
+          "kind": "path",
+          "title": "An opened row released far above is open again when the reader scrolls back to it",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat window opened row"
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "click",
+              "on": "composer.editor"
+            },
+            {
+              "do": "type",
+              "shell": true,
+              "command": {
+                "output": "verify-window-42\n"
+              }
+            },
+            {
+              "do": "press",
+              "key": "Enter"
+            },
+            {
+              "do": "see",
+              "on": "chat.anyToolRow",
+              "text": "Shell"
+            },
+            {
+              "do": "click",
+              "on": "chat.anyToolRow",
+              "text": "Shell"
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller",
+              "text": "verify-window-42"
+            },
+            {
+              "do": "click",
+              "on": "composer.editor"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Write the long migration plan."
+            },
+            {
+              "do": "session.idle",
+              "session": "s"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": 9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Delete the old quokka table last",
+              "inView": true
+            },
+            {
+              "do": "see",
+              "on": "chat.anyToolRow",
+              "text": "Shell",
+              "count": 0
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller",
+              "text": "verify-window-42",
+              "inView": true
+            }
+          ]
+        },
+        {
+          "id": "keeps-selection",
+          "kind": "path",
+          "title": "A selection keeps its row while the reader scrolls far away and back",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat window selection"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Write the long migration plan."
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Step 3 of the migration",
+              "inView": true
+            },
+            {
+              "do": "click",
+              "on": "chat.paragraph",
+              "text": "Step 3 of the migration",
+              "clicks": 2
+            },
+            {
+              "do": "see",
+              "on": "chat.selectionMenu",
+              "text": "Comment",
+              "count": 1
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": 9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Delete the old quokka table last",
+              "inView": true
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Step 3 of the migration",
+              "inView": true
+            },
+            {
+              "do": "see",
+              "on": "chat.selectionMenu",
+              "text": "Comment",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "id": "keeps-focus",
+          "kind": "path",
+          "title": "A focused prompt action keeps focus while its answer streams below it",
+          "steps": [
+            {
+              "do": "open"
+            },
+            {
+              "do": "click",
+              "on": "sidebar.settings"
+            },
+            {
+              "do": "click",
+              "on": "dialog.button",
+              "text": "Chat",
+              "exact": true
+            },
+            {
+              "do": "click",
+              "on": "settings.checkbox",
+              "item": "chat.sticky-user-header"
+            },
+            {
+              "do": "see",
+              "on": "settings.checkboxOn",
+              "item": "chat.sticky-user-header"
+            },
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat window focus"
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Long one",
+              "model": "perf/code-300cps",
+              "wait": false
+            },
+            {
+              "do": "session.busy",
+              "session": "s"
+            },
+            {
+              "do": "pause",
+              "ms": 3000
+            },
+            {
+              "do": "hover",
+              "on": "chat.userBubble",
+              "text": "Long one"
+            },
+            {
+              "do": "click",
+              "on": "chat.promptCopy"
+            },
+            {
+              "do": "clipboard",
+              "equals": "Long one"
+            },
+            {
+              "do": "clipboard",
+              "set": "verify-window-marker"
+            },
+            {
+              "do": "pause",
+              "ms": 2000
+            },
+            {
+              "do": "session.busy",
+              "session": "s"
+            },
+            {
+              "do": "press",
+              "key": "Enter"
+            },
+            {
+              "do": "clipboard",
+              "equals": "Long one"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
