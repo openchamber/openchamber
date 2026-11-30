@@ -5,8 +5,10 @@ import { readSectionEntry, writeSectionEntry } from './config-v2.js';
 import { discoverProviderModels } from './model-discovery.js';
 import type { DiscoveredModelCapabilities, DiscoveredModelLimit } from './model-discovery.js';
 import {
+  gatewayCheckEmailSchema,
   gatewayKeysSchema,
   readGatewayError,
+  readGatewayErrorCode,
   retryAfterSecondsOf,
   vexonSignInFailure,
 } from './vexon-sign-in-failure.js';
@@ -47,6 +49,30 @@ export const VEXON_PROVIDER_PRESETS: readonly VexonProviderPreset[] = [
 const PRESET_PACKAGE = 'aisdk:@ai-sdk/openai-compatible';
 const GATEWAY_TIMEOUT_MS = 15_000;
 const DYNAMIC_VEXON_ID_RE = /^vexon-([a-z0-9][a-z0-9-]*)$/;
+const VEXON_EMAIL_LOCAL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
+const VEXON_EMAIL_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const VEXON_EMAIL_TLD_RE = /^[a-z]{2,63}$/;
+
+export const normalizeVexonEmail = (email: string): string => email.trim().toLowerCase();
+
+export const isValidVexonEmail = (email: string): boolean => {
+  const address = normalizeVexonEmail(email);
+  if (!address || address.length > 254 || /\s/.test(address)) return false;
+  const atIndex = address.indexOf('@');
+  if (atIndex <= 0 || atIndex !== address.lastIndexOf('@')) return false;
+  const local = address.slice(0, atIndex);
+  const domain = address.slice(atIndex + 1);
+  if (local.length > 64 || domain.length > 253) return false;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (!VEXON_EMAIL_LOCAL_RE.test(local)) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  for (const label of labels) {
+    if (!VEXON_EMAIL_LABEL_RE.test(label)) return false;
+  }
+  const tld = labels[labels.length - 1] ?? '';
+  return VEXON_EMAIL_TLD_RE.test(tld);
+};
 
 const slugifyGroup = (raw: string) => raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
@@ -189,7 +215,7 @@ const gatewayRequest = async ({
   body: unknown;
   fetchImpl: typeof fetch;
   timeoutMs: number;
-  baseURLs?: readonly string[];
+  baseURLs?: readonly string[] | undefined;
 }): Promise<{ response: Response; baseURL: string }> => {
   const candidates = baseURLs && baseURLs.length > 0
     ? baseURLs.map(normalizeBaseURL)
@@ -211,7 +237,7 @@ const gatewayRequest = async ({
       }
       lastResponse = { response, baseURL };
     } catch {
-      // Network error or timeout on this gateway candidate -> try next fallback
+      continue;
     }
   }
 
@@ -226,14 +252,14 @@ const discoverProviderModelsWithFallback = async ({
   fetchImpl,
   timeoutMs,
 }: {
-  preferredBaseURL?: string;
+  preferredBaseURL?: string | undefined;
   apiKey: string;
-  metadataProviderID?: string;
+  metadataProviderID?: string | undefined;
   fetchImpl: typeof fetch;
   timeoutMs: number;
 }): Promise<{ models: Awaited<ReturnType<typeof discoverProviderModels>>['models']; baseURL: string }> => {
   const candidates = buildGatewayCandidateList(preferredBaseURL);
-  let lastError: unknown = null;
+  let lastError: Error | null = null;
   for (const candidateBaseURL of candidates) {
     try {
       const discovered = await discoverProviderModels(
@@ -246,10 +272,10 @@ const discoverProviderModelsWithFallback = async ({
       );
       return { models: discovered.models, baseURL: candidateBaseURL };
     } catch (error) {
-      lastError = error;
+      lastError = error instanceof Error ? error : new Error(String(error));
     }
   }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Could not reach Vexon'));
+  throw lastError ?? new Error('Could not reach Vexon');
 };
 
 const gatewayUnavailable = () => vexonSignInFailure({
@@ -258,21 +284,38 @@ const gatewayUnavailable = () => vexonSignInFailure({
   code: 'gateway_unavailable',
 });
 
-export const requestVexonCode = async ({
-  email,
-  fetchImpl = fetch,
-  timeoutMs = GATEWAY_TIMEOUT_MS,
-}: {
-  email: string;
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-}): Promise<{ status: 'code-sent' }> => {
-  const address = email.trim().toLowerCase();
-  if (!address || !address.includes('@')) {
-    throw vexonSignInFailure({ message: 'Enter the email address of your Vexon account', statusCode: 400, code: 'email_invalid' });
-  }
+export type VexonLoginResult =
+  | { status: 'code-sent'; created?: boolean }
+  | { status: 'account-not-found'; email: string };
 
-  const { response } = await gatewayRequest({ path: '/auth/login', body: { email: address }, fetchImpl, timeoutMs });
+const throwEmailValidationFailure = (text: string, fallbackCode: 'email_invalid' | 'email_undeliverable' = 'email_invalid'): never => {
+  const gatewayCode = readGatewayErrorCode(text);
+  const code = gatewayCode === 'email_undeliverable' ? 'email_undeliverable' : fallbackCode;
+  throw vexonSignInFailure({
+    message: readGatewayError(text) ?? (code === 'email_undeliverable' ? 'This email address cannot receive mail' : 'Enter a valid email address'),
+    statusCode: 400,
+    code,
+  });
+};
+
+const sendVexonLoginCode = async ({
+  address,
+  preferredBaseURL,
+  fetchImpl,
+  timeoutMs,
+}: {
+  address: string;
+  preferredBaseURL?: string;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+}): Promise<{ status: 'code-sent' }> => {
+  const { response } = await gatewayRequest({
+    path: '/auth/login',
+    body: { email: address },
+    fetchImpl,
+    timeoutMs,
+    baseURLs: preferredBaseURL ? buildGatewayCandidateList(preferredBaseURL) : undefined,
+  });
   const text = await response.text();
   if (response.ok) return { status: 'code-sent' };
   if (response.status >= 500) throw gatewayUnavailable();
@@ -283,10 +326,134 @@ export const requestVexonCode = async ({
     }
     throw vexonSignInFailure({ message: 'Too many attempts', statusCode: 429, code: 'too_many_requests', retryAfterSeconds });
   }
+  if (response.status === 400 || response.status === 422) {
+    throwEmailValidationFailure(text);
+  }
   throw vexonSignInFailure({
     message: readGatewayError(text) ?? 'Vexon sign-in failed',
     statusCode: response.status === 401 ? 401 : 502,
-    code: 'login_failed',
+    code: readGatewayErrorCode(text) ?? 'login_failed',
+  });
+};
+
+export const requestVexonCode = async ({
+  email,
+  fetchImpl = fetch,
+  timeoutMs = GATEWAY_TIMEOUT_MS,
+}: {
+  email: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<VexonLoginResult> => {
+  const address = normalizeVexonEmail(email);
+  if (!isValidVexonEmail(address)) {
+    throw vexonSignInFailure({ message: 'Enter a valid email address', statusCode: 400, code: 'email_invalid' });
+  }
+
+  const { response: checkResponse, baseURL: checkBaseURL } = await gatewayRequest({
+    path: '/auth/check-email',
+    body: { email: address },
+    fetchImpl,
+    timeoutMs,
+  });
+  const checkText = await checkResponse.text();
+
+  if (checkResponse.status === 404 || checkResponse.status === 405 || checkResponse.status === 501) {
+    return sendVexonLoginCode({ address, fetchImpl, timeoutMs });
+  }
+  if (checkResponse.status >= 500) throw gatewayUnavailable();
+  if (checkResponse.status === 429) {
+    const retryAfterSeconds = retryAfterSecondsOf(checkResponse);
+    if (retryAfterSeconds === undefined) {
+      throw vexonSignInFailure({ message: 'Too many attempts', statusCode: 429, code: 'too_many_requests' });
+    }
+    throw vexonSignInFailure({ message: 'Too many attempts', statusCode: 429, code: 'too_many_requests', retryAfterSeconds });
+  }
+  if (checkResponse.status === 400 || checkResponse.status === 422) {
+    throwEmailValidationFailure(checkText);
+  }
+  if (!checkResponse.ok) {
+    throw vexonSignInFailure({
+      message: readGatewayError(checkText) ?? 'Vexon sign-in failed',
+      statusCode: 502,
+      code: readGatewayErrorCode(checkText) ?? 'login_failed',
+    });
+  }
+
+  let checkData: {
+    valid?: boolean | undefined;
+    exists?: boolean | undefined;
+    code?: string | undefined;
+    reason?: string | undefined;
+    error?: string | undefined;
+  } | null = null;
+  try {
+    checkData = gatewayCheckEmailSchema.safeParse(JSON.parse(checkText)).data ?? null;
+  } catch {
+    checkData = null;
+  }
+
+  if (checkData?.valid === false) {
+    const code = checkData.code === 'email_undeliverable' || checkData.reason === 'undeliverable'
+      ? 'email_undeliverable'
+      : 'email_invalid';
+    throw vexonSignInFailure({
+      message: checkData.error ?? (code === 'email_undeliverable' ? 'This email address cannot receive mail' : 'Enter a valid email address'),
+      statusCode: 400,
+      code,
+    });
+  }
+
+  if (checkData?.exists === false) {
+    return { status: 'account-not-found', email: address };
+  }
+
+  return sendVexonLoginCode({ address, preferredBaseURL: checkBaseURL, fetchImpl, timeoutMs });
+};
+
+export const registerVexonAccount = async ({
+  email,
+  fetchImpl = fetch,
+  timeoutMs = GATEWAY_TIMEOUT_MS,
+}: {
+  email: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<{ status: 'code-sent'; created: boolean }> => {
+  const address = normalizeVexonEmail(email);
+  if (!isValidVexonEmail(address)) {
+    throw vexonSignInFailure({ message: 'Enter a valid email address', statusCode: 400, code: 'email_invalid' });
+  }
+
+  const { response, baseURL } = await gatewayRequest({
+    path: '/auth/register',
+    body: { email: address },
+    fetchImpl,
+    timeoutMs,
+  });
+  const text = await response.text();
+  if (response.ok) return { status: 'code-sent', created: true };
+  if (response.status === 409) {
+    await sendVexonLoginCode({ address, preferredBaseURL: baseURL, fetchImpl, timeoutMs });
+    return { status: 'code-sent', created: false };
+  }
+  if (response.status >= 500) throw gatewayUnavailable();
+  if (response.status === 429) {
+    const retryAfterSeconds = retryAfterSecondsOf(response);
+    if (retryAfterSeconds === undefined) {
+      throw vexonSignInFailure({ message: 'Too many attempts', statusCode: 429, code: 'too_many_requests' });
+    }
+    throw vexonSignInFailure({ message: 'Too many attempts', statusCode: 429, code: 'too_many_requests', retryAfterSeconds });
+  }
+  if (response.status === 400 || response.status === 422) {
+    throwEmailValidationFailure(text);
+  }
+  throw vexonSignInFailure({
+    message: readGatewayError(text) ?? 'Could not create Vexon account',
+    statusCode: response.status === 404 || response.status === 405 || response.status === 501 ? 501 : 502,
+    code: response.status === 404 || response.status === 405 || response.status === 501
+      ? 'registration_unavailable'
+      : (readGatewayErrorCode(text) ?? 'register_failed'),
   });
 };
 
@@ -303,10 +470,10 @@ export const verifyVexonCode = async ({
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }): Promise<VexonVerifyResult> => {
-  const address = email.trim().toLowerCase();
+  const address = normalizeVexonEmail(email);
   const entered = code.trim();
-  if (!address || !address.includes('@')) {
-    throw vexonSignInFailure({ message: 'Enter the email address of your Vexon account', statusCode: 400, code: 'email_invalid' });
+  if (!isValidVexonEmail(address)) {
+    throw vexonSignInFailure({ message: 'Enter a valid email address', statusCode: 400, code: 'email_invalid' });
   }
   if (!/^\d{6}$/.test(entered)) {
     throw vexonSignInFailure({ message: 'The sign-in code is six digits', statusCode: 400, code: 'code_invalid' });

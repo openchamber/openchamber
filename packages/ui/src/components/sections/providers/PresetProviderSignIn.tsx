@@ -26,15 +26,18 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { providerHoldsStoredLogin } from './providerAuth';
 import { connectProviderKey, storeKeyAfterConfigWrite } from './provider-key-writes';
-import { requestVexonCode, verifyVexonCode } from './vexon-sign-in';
+import { isValidVexonEmail, normalizeVexonEmail, registerVexonAccount, requestVexonCode, verifyVexonCode } from './vexon-sign-in';
 import { isVexonProviderId, VEXON_GROUP_LABELS, VEXON_PROVIDER_IDS, vexonGroupLabel } from './vexon-providers';
 
 const FAILURE_KEYS = {
   email_invalid: 'settings.providers.presets.signIn.emailInvalid',
+  email_undeliverable: 'settings.providers.presets.signIn.emailUndeliverable',
   code_invalid: 'settings.providers.presets.signIn.codeInvalid',
   invalid_code: 'settings.providers.presets.signIn.codeRejected',
   gateway_unavailable: 'settings.providers.presets.signIn.unavailable',
   gateway_unreachable: 'settings.providers.presets.signIn.unreachable',
+  register_failed: 'settings.providers.presets.signIn.registerFailed',
+  registration_unavailable: 'settings.providers.presets.signIn.registerFailed',
 } satisfies Record<string, I18nKey>;
 
 const labelOf = (providerID: string) => vexonGroupLabel(providerID);
@@ -86,9 +89,10 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
   requireSpecificProvider = true,
 }) => {
   const { t } = useI18n();
-  const [step, setStep] = React.useState<'email' | 'code'>('email');
+  const [step, setStep] = React.useState<'email' | 'register' | 'code'>('email');
   const [email, setEmail] = React.useState('');
   const [code, setCode] = React.useState('');
+  const [accountCreated, setAccountCreated] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
 
@@ -101,10 +105,43 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
 
   const submitEmail = async (event: React.FormEvent) => {
     event.preventDefault();
+    const normalized = normalizeVexonEmail(email);
+    if (!isValidVexonEmail(normalized)) {
+      setMessage(t('settings.providers.presets.signIn.emailInvalid'));
+      return;
+    }
+    setEmail(normalized);
     setBusy(true);
     setMessage(null);
     try {
-      await requestVexonCode(email);
+      const answer = await requestVexonCode(normalized);
+      if (answer.status === 'account-not-found') {
+        setAccountCreated(false);
+        setStep('register');
+      } else {
+        setAccountCreated(Boolean(answer.created));
+        setStep('code');
+      }
+    } catch (error) {
+      setMessage(describe(error instanceof Error ? error : new Error(String(error))));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitRegister = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const normalized = normalizeVexonEmail(email);
+    if (!isValidVexonEmail(normalized)) {
+      setMessage(t('settings.providers.presets.signIn.emailInvalid'));
+      setStep('email');
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const answer = await registerVexonAccount(normalized);
+      setAccountCreated(answer.created !== false);
       setStep('code');
     } catch (error) {
       setMessage(describe(error instanceof Error ? error : new Error(String(error))));
@@ -169,12 +206,39 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
               autoFocus={!requireSpecificProvider}
               value={email}
               placeholder={t('settings.providers.presets.signIn.emailPlaceholder')}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                if (message) setMessage(null);
+              }}
             />
           </label>
           <Button type="submit" variant="outline" disabled={busy || !email.trim()}>
             {busy ? t('settings.providers.presets.signIn.sending') : t('settings.providers.presets.signIn.sendCode')}
           </Button>
+        </form>
+      ) : step === 'register' ? (
+        <form className="space-y-3" onSubmit={(event) => void submitRegister(event)}>
+          <div className="space-y-1">
+            <p className="typography-meta font-medium text-foreground">
+              {t('settings.providers.presets.signIn.accountNotFoundTitle', { email })}
+            </p>
+            <p className="typography-meta text-muted-foreground">
+              {t('settings.providers.presets.signIn.accountNotFoundDescription')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="submit" variant="default" disabled={busy}>
+              {busy ? t('settings.providers.presets.signIn.creatingAccount') : t('settings.providers.presets.signIn.createAccount')}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => { setStep('email'); setMessage(null); }}
+            >
+              {t('settings.providers.presets.signIn.changeEmail')}
+            </Button>
+          </div>
         </form>
       ) : (
         <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void submitCode(event)}>
@@ -196,14 +260,18 @@ export const PresetProviderSignIn: React.FC<PresetProviderSignInProps> = ({
             type="button"
             variant="ghost"
             disabled={busy}
-            onClick={() => { setStep('email'); setCode(''); setMessage(null); }}
+            onClick={() => { setStep('email'); setCode(''); setAccountCreated(false); setMessage(null); }}
           >
             {t('settings.providers.presets.signIn.changeEmail')}
           </Button>
         </form>
       )}
       {step === 'code' ? (
-        <p className="typography-meta text-muted-foreground">{t('settings.providers.presets.signIn.codeSent', { email })}</p>
+        <p className="typography-meta text-muted-foreground">
+          {accountCreated
+            ? t('settings.providers.presets.signIn.accountCreatedCodeSent', { email })
+            : t('settings.providers.presets.signIn.codeSent', { email })}
+        </p>
       ) : null}
       {message ? <p className="typography-meta text-[var(--status-error)]">{message}</p> : null}
     </div>

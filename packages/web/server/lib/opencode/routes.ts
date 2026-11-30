@@ -22,7 +22,7 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
-import { requestVexonCode, verifyVexonCode, writeVexonProviderConfig, refreshVexonProviderModels } from './vexon-providers.js';
+import { requestVexonCode, registerVexonAccount, verifyVexonCode, writeVexonProviderConfig, refreshVexonProviderModels } from './vexon-providers.js';
 import { readVexonSignInFailure } from './vexon-sign-in-failure.js';
 import { readDisabledProviders, setProviderDisabled } from './providers.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
@@ -504,6 +504,16 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       const body = routeInputFields(req.body);
       const email = isString(body?.email) ? body.email : '';
       return res.json(await requestVexonCode({ email }));
+    } catch (error) {
+      return respondVexonFailure(res, error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+
+  app.post('/api/provider/presets/register', refuseInEnterpriseMode, async (req, res) => {
+    try {
+      const body = routeInputFields(req.body);
+      const email = isString(body?.email) ? body.email : '';
+      return res.json(await registerVexonAccount({ email }));
     } catch (error) {
       return respondVexonFailure(res, error instanceof Error ? error : new Error(String(error)));
     }

@@ -4,7 +4,9 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  isValidVexonEmail,
   refreshVexonProviderModels,
+  registerVexonAccount,
   requestVexonCode,
   verifyVexonCode,
   writeVexonProviderConfig,
@@ -221,8 +223,11 @@ describe('verifyVexonCode', () => {
       if (url.startsWith('https://vexonshop.shop/')) {
         return new Error('connect ECONNREFUSED');
       }
-      if (url === 'https://vexon.luminostech.tech/v1/auth/login') {
+      if (url === 'https://vexon.luminostech.tech/v1/auth/check-email') {
         return jsonResponse({ error: 'bad gateway' }, { status: 502 });
+      }
+      if (url === 'https://api.vexonshop.shop/v1/auth/check-email') {
+        return jsonResponse({ valid: true, exists: true });
       }
       if (url === 'https://api.vexonshop.shop/v1/auth/login') {
         return jsonResponse({ ok: true });
@@ -238,9 +243,10 @@ describe('verifyVexonCode', () => {
     });
 
     await expect(requestVexonCode({ email: 'user@example.com', fetchImpl })).resolves.toEqual({ status: 'code-sent' });
-    expect(calls.slice(0, 3).map((c) => c.url)).toEqual([
-      'https://vexonshop.shop/v1/auth/login',
-      'https://vexon.luminostech.tech/v1/auth/login',
+    expect(calls.slice(0, 4).map((c) => c.url)).toEqual([
+      'https://vexonshop.shop/v1/auth/check-email',
+      'https://vexon.luminostech.tech/v1/auth/check-email',
+      'https://api.vexonshop.shop/v1/auth/check-email',
       'https://api.vexonshop.shop/v1/auth/login',
     ]);
 
@@ -255,6 +261,105 @@ describe('verifyVexonCode', () => {
       expect(verified.baseURL).toBe('https://vexon.luminostech.tech/v1');
       expect(verified.providers[0].baseURL).toBe('https://vexon.luminostech.tech/v1');
     }
+  });
+});
+
+describe('Vexon email validation and in-app registration', () => {
+  it('validates email format strictly before hitting the gateway', async () => {
+    expect(isValidVexonEmail('user@example.com')).toBe(true);
+    expect(isValidVexonEmail('User.Name+tag@sub.vexonshop.shop')).toBe(true);
+    expect(isValidVexonEmail('not-an-email')).toBe(false);
+    expect(isValidVexonEmail('user@localhost')).toBe(false);
+    expect(isValidVexonEmail('user..name@example.com')).toBe(false);
+    expect(isValidVexonEmail('user@-example.com')).toBe(false);
+    expect(isValidVexonEmail('user@example.c')).toBe(false);
+
+    const { fetchImpl, calls } = gateway(() => jsonResponse({}));
+    await expect(requestVexonCode({ email: 'bad@domain', fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 400, code: 'email_invalid' });
+    await expect(registerVexonAccount({ email: 'bad@domain', fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 400, code: 'email_invalid' });
+    expect(calls).toEqual([]);
+  });
+
+  it('returns account-not-found when check-email reports the account does not exist yet', async () => {
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url === 'https://vexonshop.shop/v1/auth/check-email') {
+        return jsonResponse({ valid: true, exists: false });
+      }
+      return jsonResponse({ error: 'unexpected' }, { status: 500 });
+    });
+
+    await expect(requestVexonCode({ email: ' NewUser@Example.com ', fetchImpl })).resolves.toEqual({
+      status: 'account-not-found',
+      email: 'newuser@example.com',
+    });
+    expect(calls.map((c) => c.url)).toEqual(['https://vexonshop.shop/v1/auth/check-email']);
+  });
+
+  it('surfaces email_undeliverable when the gateway rejects an undeliverable email', async () => {
+    const { fetchImpl } = gateway((url) => {
+      if (url === 'https://vexonshop.shop/v1/auth/check-email') {
+        return jsonResponse({ error: 'Domain has no MX records', code: 'email_undeliverable' }, { status: 422 });
+      }
+      return jsonResponse({ error: 'unexpected' }, { status: 500 });
+    });
+
+    await expect(requestVexonCode({ email: 'ghost@no-mx-domain.invalid', fetchImpl }))
+      .rejects.toMatchObject({ statusCode: 400, code: 'email_undeliverable' });
+  });
+
+  it('falls back to /auth/login when /auth/check-email is not yet deployed on the gateway', async () => {
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url.endsWith('/auth/check-email')) {
+        return jsonResponse({ error: 'not found' }, { status: 404 });
+      }
+      if (url === 'https://vexonshop.shop/v1/auth/login') {
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ error: 'unexpected' }, { status: 500 });
+    });
+
+    await expect(requestVexonCode({ email: 'user@example.com', fetchImpl })).resolves.toEqual({ status: 'code-sent' });
+    expect(calls.at(-1)?.url).toBe('https://vexonshop.shop/v1/auth/login');
+  });
+
+  it('registers a new Vexon account and mails a verification code', async () => {
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url === 'https://vexonshop.shop/v1/auth/register') {
+        return jsonResponse({ ok: true, created: true }, { status: 201 });
+      }
+      return jsonResponse({ error: 'unexpected' }, { status: 500 });
+    });
+
+    await expect(registerVexonAccount({ email: 'New@Example.com', fetchImpl })).resolves.toEqual({
+      status: 'code-sent',
+      created: true,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://vexonshop.shop/v1/auth/register');
+    expect(JSON.parse(calls[0].init.body)).toEqual({ email: 'new@example.com' });
+  });
+
+  it('falls back to sending a login code if /auth/register reports 409 conflict', async () => {
+    const { fetchImpl, calls } = gateway((url) => {
+      if (url === 'https://vexonshop.shop/v1/auth/register') {
+        return jsonResponse({ error: 'Account already exists', code: 'account_exists' }, { status: 409 });
+      }
+      if (url === 'https://vexonshop.shop/v1/auth/login') {
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ error: 'unexpected' }, { status: 500 });
+    });
+
+    await expect(registerVexonAccount({ email: 'existing@example.com', fetchImpl })).resolves.toEqual({
+      status: 'code-sent',
+      created: false,
+    });
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://vexonshop.shop/v1/auth/register',
+      'https://vexonshop.shop/v1/auth/login',
+    ]);
   });
 });
 
