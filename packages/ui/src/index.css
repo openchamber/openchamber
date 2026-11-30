@@ -202,6 +202,21 @@
   }
 }
 
+/* `truncate` for a label set on a line shorter than its font. A truncated box
+   clips at its padding edge, and a font taller than a tight line height (Noto
+   Sans SC, Segoe UI, MiSans) loses the tails of g, p and y at 1.2. The padding
+   gives the glyphs room above and below, and the negative margin takes the
+   same room back, so the box keeps its size and place in a flex row or column.
+   Not for an element with its own vertical padding or margin, or in block flow
+   next to a sibling's margin, which the negative margin would collapse into. */
+@utility oc-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: 0.25em;
+  margin-block: -0.25em;
+}
+
 /* A PR or issue mark coloured by its state (--oc-ref-tint). The mark alone
    carries the state, its number stays neutral, so the colour shows at full
    strength: blended into the muted text a 12px glyph read as grey. */

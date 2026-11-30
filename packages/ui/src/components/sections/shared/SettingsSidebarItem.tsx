@@ -74,7 +74,7 @@ export const SettingsSidebarItem: React.FC<SettingsSidebarItemProps> = ({
           </div>
 
           {metadata && (
-            <div className="typography-micro text-muted-foreground truncate leading-tight">
+            <div className="typography-micro text-muted-foreground oc-truncate leading-tight">
               {metadata}
             </div>
           )}
