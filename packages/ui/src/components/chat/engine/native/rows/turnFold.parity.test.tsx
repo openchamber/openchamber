@@ -1,4 +1,5 @@
 import React, { act } from 'react';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
@@ -11,22 +12,13 @@ import { getDefaultTheme } from '@/lib/theme/themes';
 import type { AssistantMessage, Part, ToolPart } from '@/lib/opencode/model';
 import { useUIStore } from '@/stores/useUIStore';
 import { SyncProvider } from '@/sync/sync-context';
-import ChatMessage from '../../../ChatMessage';
 import { ChatColumnSessionContext } from '../../../chatColumnSession';
-import { TurnFold, TurnPagesRow } from '../../../components/LiveTurnActivity';
-import { LiveFinalActivityContext, LiveTurnHoistedPagesContext, ShownPartStreamPhaseContext } from '../../../components/liveActivityContext';
-import { NestedRow } from '../../../components/NestedRow';
-import { useTurnFoldContexts } from '../../../components/useTurnFold';
 import { projectTurnRecords } from '../../../lib/turns/projectTurnRecords';
 import { buildTimelineRows } from '../../../lib/turns/timelineRows';
 import type { ChatMessageEntry } from '../../../lib/turns/types';
 import { loadMarkdownRendererModule } from '../../../markdownRendererLoader';
-import { MessageSliceContext } from '../../../message/messageSliceContext';
-import { TimelineNotice } from '../../../message/TimelineNotice';
-import type { StreamPhase } from '../../../message/types';
 import { createLiveTailStore } from '../../../timeline/liveTailStore';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
-import { messageRowInputs, turnMessageState } from '../../../timeline/turnMessageRows';
 import type { RenderRow, TurnEntry } from '../../../timeline/types';
 import { canonicalChildren } from '../canonicalHtml';
 import { dropTooltipWiring } from '../testing/parity';
@@ -66,7 +58,6 @@ const directory = '/project';
 const noop = () => {};
 const created = 1_700_000_000_000;
 const completed = created + 100;
-const settledPhase = (): StreamPhase => 'completed';
 const text = (messageID: string, content: string): Part => ({
     type: 'text', id: `${messageID}-text`, sessionID: sessionId, messageID, text: content, time: { start: created, end: completed },
 });
@@ -157,38 +148,6 @@ afterEach(async () => {
     }
 });
 
-function RowsOracle({ entry, rows, open, closed }: { entry: TurnEntry; rows: RenderRow[]; open: boolean; closed: boolean }) {
-    const { turn } = entry;
-    const finalId = rows.find((row) => row.kind === 'turn-fold')?.finalMessageId;
-    const { hoistedPages, finalContext } = useTurnFoldContexts(turn, entry.hasLaterAssistant === true, open, finalId);
-    const state = turnMessageState(turn, null);
-    const drawMessage = (message: ChatMessageEntry) => <ChatMessage key={message.info.id} message={message}
-        {...messageRowInputs(turn, state, message, { isLastTurn: true, sessionIsWorking: false })} />;
-    return <ShownPartStreamPhaseContext.Provider value={settledPhase}>
-        <LiveTurnHoistedPagesContext.Provider value={hoistedPages}>
-            {rows.map((row) => {
-                if (row.kind === 'ungrouped') return null;
-                let content: React.ReactNode;
-                if (row.kind === 'turn-fold') {
-                    content = <TurnFold turn={turn} expanded={open} closed={closed} finalMessageId={finalId}
-                        hasLaterAssistant={entry.hasLaterAssistant === true} onToggle={noop} renderMessage={drawMessage} />;
-                } else if (row.kind === 'turn-pages') content = <TurnPagesRow turn={turn} />;
-                else if (row.kind === 'turn-message') {
-                    const message = state.assistantById.get(row.messageId);
-                    if (message) content = <MessageSliceContext.Provider value={row.slice}>
-                        <LiveFinalActivityContext.Provider value={row.final ? finalContext : null}>
-                            {drawMessage(message)}
-                        </LiveFinalActivityContext.Provider>
-                    </MessageSliceContext.Provider>;
-                }
-                return <NestedRow key={row.key} depth={row.depth}>
-                    <div className={row.gapBelow ? 'relative w-full pb-2' : 'relative w-full'} data-turn-row={turn.turnId} data-row-key={row.key}>{content}</div>
-                </NestedRow>;
-            })}
-        </LiveTurnHoistedPagesContext.Provider>
-    </ShownPartStreamPhaseContext.Provider>;
-}
-
 let readContext: (() => ReturnType<typeof useNativeContext>) | undefined;
 function CaptureContext() {
     const context = useNativeContext(hub, sessionId, directory);
@@ -196,7 +155,7 @@ function CaptureContext() {
     return <IslandHost hub={hub} />;
 }
 
-type DrawOptions = { oracle?: React.ReactNode; expansion?: boolean; onToggle?: (id: string) => void };
+type DrawOptions = { expansion?: boolean; onToggle?: (id: string) => void };
 async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
     const env: TimelineRowContextValue = {
         turnExpansion: new Map(options.expansion === undefined ? [] : [['prompt', options.expansion]]),
@@ -210,7 +169,6 @@ async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
                 <ThemeSystemContext.Provider value={themeContext}>
                     <I18nProvider>
                         <ChatColumnSessionContext.Provider value={{ sessionId, directory }}>
-                            <div data-react="">{options.oracle}</div>
                             <CaptureContext />
                             <TranscriptSelectionMenu scroller={native} sessionKey={sessionId} />
                         </ChatColumnSessionContext.Provider>
@@ -266,29 +224,27 @@ function normalized(node: HTMLElement) {
     return canonicalChildren(copy);
 }
 
-function compareMarkup() {
-    const expected = host.querySelector<HTMLDivElement>('[data-react]');
-    if (!expected) throw new Error('React rows did not mount');
+function compareMarkup(slug: string) {
+    const fixture = readFileSync(new URL(`./__fixtures__/turnFold.parity/${slug}.html`, import.meta.url), 'utf8');
+    const expected = fixture.slice(fixture.indexOf('\n') + 1, -1);
     const actual = document.createElement('div');
     for (const row of native.children) actual.append(...[...row.childNodes].map((node) => node.cloneNode(true)));
-    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(normalized(expected).replaceAll('><', '>\n<'));
+    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(expected);
 }
 
-async function compare(entry: TurnEntry, expansion?: boolean) {
-    const rows = rowsOf(entry, expansion);
-    const oracle = <RowsOracle entry={entry} rows={rows} open={expansion === true} closed={expansion === false} />;
-    await drawRows(rows, { oracle, expansion });
-    compareMarkup();
+async function compare(slug: string, entry: TurnEntry, expansion?: boolean) {
+    await drawRows(rowsOf(entry, expansion), { expansion });
+    compareMarkup(slug);
 }
 
 test('live preview draws exactly the newest seven activity rows', async () => {
-    await compare(entryOf(stepList(5)));
+    await compare('live-preview', entryOf(stepList(5)));
     expect(native.textContent).not.toContain('Checking step 0.');
     expect(native.querySelectorAll('[data-live-activity-content] [data-message-id]')).toHaveLength(4);
 });
 
 test('settled final has two aria-controls targets and the collapse removes its children', async () => {
-    await compare(entryOf([step(0), final]));
+    await compare('settled-final', entryOf([step(0), final]));
     const button = native.querySelector('[data-live-turn-activity] button');
     expect(button?.getAttribute('aria-controls')).toBe('turn-activity-prompt turn-final-activity-prompt');
     expect(native.querySelector('#turn-activity-prompt')?.childElementCount).toBe(0);
@@ -297,37 +253,37 @@ test('settled final has two aria-controls targets and the collapse removes its c
 
 test('expanded and explicitly closed match the corresponding React rows', async () => {
     const entry = entryOf([step(0), step(1)]);
-    await compare(entry, true);
+    await compare('expanded', entry, true);
     expect(native.querySelector('[data-live-turn-activity] [data-live-activity-content]')).toBeNull();
-    await compare(entry, false);
+    await compare('explicitly-closed', entry, false);
     expect(native.querySelector('#turn-activity-prompt')?.childElementCount).toBe(0);
 });
 
 test('a hoisted page sits between the steps in the live preview and in the expanded row list', async () => {
     const entry = entryOf([step(0), assistant('draw', [page('draw')]), step(2)]);
-    await compare(entry);
+    await compare('hoisted-page-preview', entry);
     const markup = native.innerHTML;
     const title = markup.indexOf('title="Page draw"');
     expect(title).toBeGreaterThan(markup.indexOf('Checking step 0.'));
     expect(markup.indexOf('Checking step 2.')).toBeGreaterThan(title);
     expect(native.querySelectorAll('iframe')).toHaveLength(1);
-    await compare(entry, true);
+    await compare('hoisted-page-expanded', entry, true);
     expect(native.querySelector('[data-row-key^="pages:"] iframe')).not.toBeNull();
 });
 
 test('retired steps below a page remain visible unless explicitly closed', async () => {
     const entry = entryOf([step(0), assistant('draw', [page('draw')]), step(2)], true);
-    await compare(entry);
+    await compare('retired-steps-preview', entry);
     expect(native.textContent).not.toContain('Checking step 0.');
     expect(native.textContent).toContain('Checking step 2.');
-    await compare(entry, false);
+    await compare('retired-steps-closed', entry, false);
     expect(native.textContent).not.toContain('Checking step 2.');
     expect(native.querySelectorAll('iframe')).toHaveLength(1);
 });
 
 test('failed turns preview the failed step even with live preview disabled', async () => {
     useUIStore.setState({ showLiveActivityPreview: false });
-    await compare(entryOf([assistant('stopped', [text('stopped', 'I ran the checks.'), read('stopped')], 'error', { type: 'aborted', message: 'Stopped' })]));
+    await compare('failed-turn', entryOf([assistant('stopped', [text('stopped', 'I ran the checks.'), read('stopped')], 'error', { type: 'aborted', message: 'Stopped' })]));
     expect(native.querySelector('#turn-activity-prompt')?.getAttribute('aria-hidden')).toBe('false');
 });
 
@@ -336,8 +292,8 @@ test('ungrouped prompts and timeline notices use the old top-level markup', asyn
         time: { created }, status: 'completed', reason: 'auto', summary: '' }, parts: [] };
     const userRow: RenderRow = { kind: 'ungrouped', key: 'user', entry: { kind: 'ungrouped', key: 'user', message: prompt, isFirstRow: true } };
     const noticeRow: RenderRow = { kind: 'ungrouped', key: 'notice', entry: { kind: 'ungrouped', key: 'notice', message: notice, isFirstRow: false } };
-    await drawRows([userRow, noticeRow], { oracle: <><ChatMessage message={prompt} /><TimelineNotice message={notice.info} isFirstRow={false} /></> });
-    compareMarkup();
+    await drawRows([userRow, noticeRow]);
+    compareMarkup('ungrouped-prompt-and-notice');
 });
 
 test('the selection menu holds both the current trim and the page split until it closes', async () => {
