@@ -46,7 +46,7 @@
     "verify:opencode-server": "node ./scripts/verify-opencode-server.mjs --staged",
     "verify:opencode-server:packaged": "node ./scripts/verify-opencode-server.mjs --packaged",
     "verify:linux-appimage": "node ./scripts/verify-linux-appimage.mjs",
-    "bundle:main": "bun ./scripts/bundle-main.mjs",
+    "bundle:main": "bun ./scripts/bundle-main.mjs --bundle-web-server",
     "generate:macos-icon": "node ./scripts/generate-macos-icon-assets.cjs",
     "rebuild:native": "node ./scripts/rebuild-native.mjs",
     "test": "node ../../scripts/run-isolated-tests.mjs .",
