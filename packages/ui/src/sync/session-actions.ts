@@ -35,7 +35,7 @@ import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { toJsonRecord } from "@/lib/opencode/json"
 import { ascendingId } from "@/lib/opencode/ids"
 import { mergeSessionDirectoryMetadata, resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { ensureChildrenLoaded, ensureLineageLoaded } from "./session-children-window"
+import { loadSessionChildren, loadSessionLineage } from "./session-lineage-loader"
 import { readDescendantSessions, type DescendantSession } from "./session-descendants"
 import { findWorktreeHoldingDirectory } from "@/lib/worktrees/worktreePaths"
 import { createMessageQueueTarget, useMessageQueueStore } from "@/stores/messageQueueStore"
@@ -600,7 +600,7 @@ export function clearStagedRevert(sessionId: string): Promise<void> {
 
 async function clearStagedRevertNow(sessionId: string): Promise<void> {
   const { directory } = dirStoreForSession(sessionId)
-  if (!(await ensureChildrenLoaded([sessionId]))) throw new Error("Could not load the session's subsessions")
+  if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   for (const descendant of getDescendantSessions(sessionId)) {
     if (!descendant.session.revert) continue
     try {
@@ -1626,7 +1626,7 @@ async function restoreSessionTree(
   rootId: string,
   expectedRuntimeKey: string,
 ): Promise<{ restoredIds: string[]; failedIds: string[] }> {
-  if (!(await ensureLineageLoaded([rootId]))) return { restoredIds: [], failedIds: [rootId] }
+  if (!(await loadSessionLineage([rootId]))) return { restoredIds: [], failedIds: [rootId] }
   if (isStaleRuntime(expectedRuntimeKey)) return { restoredIds: [], failedIds: [rootId] }
   const { entityById } = useGlobalSessionsStore.getState()
   const root = entityById.get(rootId)
@@ -2567,7 +2567,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
 
   try {
-    if (!(await ensureChildrenLoaded([sessionId]))) throw new Error("Could not load the session's subsessions")
+    if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
     assertRuntime()
     await cascadeRevertToDescendants(getDescendantSessions(sessionId), descendantRevertCutoff(state, targetMessage), assertRuntime)
     const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, directory, assertRuntime)

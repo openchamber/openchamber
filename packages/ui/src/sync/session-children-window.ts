@@ -19,6 +19,7 @@ import { setSessionParentResolver, useGlobalSessionStatusStore } from "./global-
 import { useGlobalBlockingRequestsStore } from "./global-blocking-requests"
 import { subscribeStreamGap } from "./stream-gap"
 import { reconcileExternallyDeletedSession } from "./session-actions"
+import { setSessionLineageLoaders } from "./session-lineage-loader"
 import { ChildLinkMap, type ChildLink } from "./session-child-links"
 
 const LINKED_KINDS = new Set(["workflow-agent", "operator-child"])
@@ -657,3 +658,4 @@ function ensureStarted(): void {
 }
 
 setSessionParentResolver((sessionId) => useGlobalSessionsStore.getState().entityById.get(sessionId)?.parentID ?? getIndexedParentId(sessionId) ?? undefined)
+setSessionLineageLoaders({ children: ensureChildrenLoaded, lineage: ensureLineageLoaded })

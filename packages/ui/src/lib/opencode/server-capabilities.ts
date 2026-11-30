@@ -45,13 +45,15 @@ export class ServerCapabilities {
   private check(runtimeKey: string): Promise<void> {
     const pending = this.checks.get(runtimeKey)
     if (pending) return pending
+    let bounded: Promise<void> | null = null
     const read = runtimeFetch("/api/version", { headers: { Accept: "application/json" }, cache: "no-store" })
       .then(async (response) => {
         const parsed = serverCapabilitiesSchema.safeParse(response.ok ? await response.json().catch(() => null) : null)
         this.known.set(runtimeKey, new Set(parsed.success ? parsed.data.compatibility.capabilities : []))
       })
       .catch(() => undefined)
-    const bounded = waitAtMost(CHECK_WAIT_MS, read).finally(() => { this.checks.delete(runtimeKey) })
+      .finally(() => { if (this.checks.get(runtimeKey) === bounded) this.checks.delete(runtimeKey) })
+    bounded = waitAtMost(CHECK_WAIT_MS, read)
     this.checks.set(runtimeKey, bounded)
     return bounded
   }
