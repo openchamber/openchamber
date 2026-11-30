@@ -33,24 +33,32 @@ const mount = async () => {
   }
   await act(async () => root.render(<Probe />));
   const fire = (type: string, init: Record<string, unknown> = {}) => {
+    const { target, ...rest } = init;
     const event = new Event(type, { bubbles: true });
-    Object.assign(event, init);
+    for (const [key, value] of Object.entries(rest)) Object.defineProperty(event, key, { value });
     if (type === 'pointerup') window.dispatchEvent(event);
-    else scroller.dispatchEvent(event);
+    else ((target as EventTarget | undefined) ?? scroller).dispatchEvent(event);
   };
   return { scroller, fire, unmount: () => act(async () => root.unmount()) };
 };
 
-test('a wheel pauses hover on the content until the scroll rests; a scroll the app makes does not', async () => {
+let clock = 1000;
+const wheelScroll = (fire: (type: string, init?: Record<string, unknown>) => void, buttons = 0) => {
+  clock += 16;
+  fire('wheel', { buttons, timeStamp: clock });
+  fire('scroll', { timeStamp: clock + 4 });
+};
+
+test('a wheel that scrolls the transcript pauses hover until the scroll rests', async () => {
   const { scroller, fire, unmount } = await mount();
   jest.useFakeTimers();
   try {
-    fire('scroll');
+    fire('scroll', { timeStamp: (clock += 500) });
     expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-    fire('wheel', { buttons: 0 });
+    wheelScroll(fire);
     expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
     jest.advanceTimersByTime(100);
-    fire('wheel', { buttons: 0 });
+    wheelScroll(fire);
     jest.advanceTimersByTime(100);
     expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
     jest.advanceTimersByTime(100);
@@ -61,22 +69,34 @@ test('a wheel pauses hover on the content until the scroll rests; a scroll the a
   await unmount();
 });
 
+test('a wheel that scrolls a nested scroller, or a scroll long after the wheel, does not pause', async () => {
+  const { scroller, fire, unmount } = await mount();
+  const inner = document.createElement('div');
+  scroller.append(inner);
+  fire('wheel', { buttons: 0, timeStamp: (clock += 500), target: inner });
+  fire('scroll', { timeStamp: clock + 4, target: inner });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  fire('scroll', { timeStamp: clock + 400 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  await unmount();
+});
+
 test('moving the pointer or pressing ends a pause, a held button keeps it off, and unmount clears it', async () => {
   const { scroller, fire, unmount } = await mount();
-  fire('wheel', { buttons: 0 });
+  wheelScroll(fire);
   fire('pointermove', { movementX: 0, movementY: 0 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
   fire('pointermove', { movementX: 0, movementY: 2 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('wheel', { buttons: 0 });
+  wheelScroll(fire);
   fire('pointerdown');
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('wheel', { buttons: 0 });
+  wheelScroll(fire);
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
   fire('pointerup');
-  fire('wheel', { buttons: 1 });
+  wheelScroll(fire, 1);
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('wheel', { buttons: 0 });
+  wheelScroll(fire);
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
   await unmount();
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
