@@ -2489,14 +2489,14 @@
       "id": "session-notices",
       "name": "Session notices in an answer",
       "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx"],
-      "what": "The answer shows session notices from OpenCode and OpenChamber. The details show what the agent received, and a pull request notice opens the pull request beside the chat.",
+      "what": "The answer shows session notices from OpenCode and OpenChamber. The details show what the agent received, and a pull request notice links to its pull request.",
       "reach": "Open a chat after the agent receives session notices while reading release notes, then open the turn's activity.",
-      "proof": "Each notice has a visible heading. The plugin notice opens to formatted Markdown and hides it again. The pull request opens its numbered tab.",
+      "proof": "Each notice has a visible heading. The plugin notice opens to formatted Markdown and hides it again. The pull request notice links to the pull request.",
       "scenarios": [
         {
           "id": "details-and-pull-request",
           "kind": "path",
-          "title": "Session notices show in an answer, reveal Markdown details, and open a pull request",
+          "title": "Session notices show in an answer, reveal Markdown details, and link a pull request",
           "steps": [
             {"do": "settings", "values": {"activityRenderMode": "collapsed"}},
             {"do": "file.write", "path": "session-notice-trigger.txt", "content": "Sample release notes"},
@@ -2542,8 +2542,6 @@
             {"do": "gone", "on": "chat.noticeEmphasis", "text": "Approval is required."},
             {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release plugin update"},
             {"do": "see", "on": "chat.noticePullRequest", "url": "https://github.com/openchamber-verify/sample/pull/42", "text": "All checks passed"},
-            {"do": "click", "on": "chat.noticePullRequest", "url": "https://github.com/openchamber-verify/sample/pull/42", "text": "Pull request #42", "dismissToasts": true},
-            {"do": "see", "on": "panel.activeTab", "text": "#42", "exact": true},
             {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Moved to release-folder"}
           ]
         }
