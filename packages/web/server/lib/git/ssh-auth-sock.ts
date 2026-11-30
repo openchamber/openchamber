@@ -64,22 +64,38 @@ const runGpgconfCandidate = (command: string, args: string[]) => new Promise<Gpg
   child.once('close', (code) => settle(code === 0 ? { status: 'ok', stdout } : { status: 'failed' }));
 });
 
-const runGpgconf = async (args: string[]) => {
+const runGpgconfUntilAnswered = async (args: string[]): Promise<{ stdout: string; answered: boolean }> => {
   for (const candidate of gpgconfCandidates) {
     const result = await runGpgconfCandidate(candidate, args);
     if (result.status === 'ok') {
-      return result.stdout;
+      return { stdout: result.stdout, answered: true };
     }
     if (result.status === 'timed-out') {
-      return '';
+      return { stdout: '', answered: false };
     }
   }
-  return '';
+  return { stdout: '', answered: true };
+};
+
+const runGpgconf = async (args: string[]) => (await runGpgconfUntilAnswered(args)).stdout;
+
+let listedAgentSocket: Promise<string> | null = null;
+
+const listAgentSocket = () => {
+  if (!listedAgentSocket) {
+    const listing = runGpgconfUntilAnswered(['--list-dirs', 'agent-ssh-socket']);
+    listedAgentSocket = listing.then(({ stdout }) => stdout.trim());
+    void listing.then(({ answered }) => {
+      if (!answered) listedAgentSocket = null;
+    });
+  }
+  return listedAgentSocket;
 };
 
 const launchGpgAgent = async (candidate: string) => {
   await runGpgconf(['--launch', 'gpg-agent']);
-  const retried = (await runGpgconf(['--list-dirs', 'agent-ssh-socket'])).trim();
+  listedAgentSocket = null;
+  const retried = await listAgentSocket();
   if (retried && await isSocketPath(retried)) {
     return retried;
   }
@@ -102,7 +118,7 @@ export const resolveSshAuthSock = async () => {
     return gpgSock;
   }
 
-  const candidate = (await runGpgconf(['--list-dirs', 'agent-ssh-socket'])).trim();
+  const candidate = await listAgentSocket();
   if (candidate && await isSocketPath(candidate)) {
     return candidate;
   }
