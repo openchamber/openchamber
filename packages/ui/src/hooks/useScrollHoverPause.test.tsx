@@ -81,13 +81,17 @@ test('a wheel that scrolls a nested scroller, or a scroll long after the wheel, 
   await unmount();
 });
 
-test('a wheel a nested scroller takes, then a scroll the app makes, does not pause', async () => {
+test('a wheel inside a nested scroller, even at its end, then a scroll the app makes, does not pause', async () => {
   const { scroller, fire, unmount } = await mount();
   const inner = document.createElement('div');
   inner.style.overflowY = 'auto';
   scroller.append(inner);
   Object.defineProperty(inner, 'scrollHeight', { value: 500 });
   Object.defineProperty(inner, 'clientHeight', { value: 100 });
+  fire('wheel', { buttons: 0, deltaY: 40, deltaX: 0, timeStamp: (clock += 500), target: inner });
+  fire('scroll', { timeStamp: clock + 4 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  inner.scrollTop = 400;
   fire('wheel', { buttons: 0, deltaY: 40, deltaX: 0, timeStamp: (clock += 500), target: inner });
   fire('scroll', { timeStamp: clock + 4 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
