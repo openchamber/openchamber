@@ -201,7 +201,7 @@ stdenv.mkDerivation {
     mkdir -p "$app"
     cp "${self}/packages/electron/package.json" "$app/package.json"
     cp -a ./app/packages/electron/dist-bundle "$app/dist-bundle"
-    cp "${self}/packages/electron/preload.mjs" "$app/preload.mjs"
+    cp "${self}/packages/electron/preload.cjs" "$app/preload.cjs"
     cp -a ./app/node_modules "$app/node_modules"
 
     # Keep the workspace geometry (root package.json + node_modules +

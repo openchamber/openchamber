@@ -2887,7 +2887,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true,
-      sandbox: false,
+      sandbox: true,
     },
   });
   browserWindow.__ocLabel = nextWindowLabel();

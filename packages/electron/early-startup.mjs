@@ -276,7 +276,7 @@ export const isMacMenuBarEnabled = () => (
 );
 
 export const resolvePreloadPath = () => (
-  isDev ? path.join(__dirname, 'preload.mjs') : path.join(app.getAppPath(), 'preload.mjs')
+  isDev ? path.join(__dirname, 'preload.cjs') : path.join(app.getAppPath(), 'preload.cjs')
 );
 
 export const resolveBrowserPanelPreloadPath = () => (
@@ -345,7 +345,7 @@ export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArgu
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true,
-      sandbox: false,
+      sandbox: true,
     },
   };
   if (Number.isFinite(bounds?.x) && Number.isFinite(bounds?.y)) {
