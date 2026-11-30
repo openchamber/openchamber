@@ -142,3 +142,31 @@ The main process alone, measured later in November 2026 on packaged builds in an
 | Message search worker without zod | 3.2 MB of worker heap |
 | No source map support inside the asar | about 1 MB of heap and 1 MB of `malloc` |
 
+### Desktop server bundling, second round
+
+Six interleaved launches of the packaged ARM64 app on an M5 Mac, two per
+variant, with 5,652 synthetic sessions and a warm search index. Each launch
+settled for 60 seconds, ran the same 20-tool fixture turn, then settled for
+120 seconds. The table contains main-process medians.
+
+| Metric | Original | Compaction only | Split bundles and compaction |
+|---|---:|---:|---:|
+| Peak startup footprint (MiB) | 290.4 | 275.4 | 250.5 |
+| Footprint at 60 seconds (MiB) | 136.2 | 141.1 | 128.6 |
+| Footprint after the turn, 120 seconds and GC (MiB) | 133.3 | 131.7 | 124.2 |
+| RSS after the turn, 120 seconds and GC (MiB) | 345.1 | 343.0 | 331.5 |
+| Startup CPU to OpenCode readiness (ms) | 1,361 | 1,446 | 1,376 |
+
+Both split launches had a lower startup peak than either original launch
+(247.7 to 253.2 vs. 287.2 to 293.7 MiB). The startup CPU gain seen in Node
+did not carry over to the packaged app. In the Node heap snapshots, split
+bundles and compaction cut the total loaded script count from 1,528 to 802
+and the server's own count from 815 to 124.
+
+One large bundle lost on process memory in the clean Linux Node runs: median
+peak RSS rose from 220.0 to 237.4 MiB despite a smaller JS heap. The ASCII-only
+monolith brought the peak back to 228.7 MiB, still above baseline. For split
+bundles, a separate printer-only experiment left 68 non-ASCII characters in
+the main chunk, mostly in regex literals, so it remained wide. The shipped
+build keeps modules with observable non-ASCII regex or tagged-template text
+out of the large chunks and uses the ASCII printer on the rest.
