@@ -2847,6 +2847,60 @@
           ]
         }
       ]
+    },
+    {
+      "id": "action-menus",
+      "name": "Prompt and answer More actions menus",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantFooter.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantActions.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantActionOverlays.tsx", "packages/ui/src/components/chat/engine/native/user/userActions.tsx", "packages/ui/src/components/chat/engine/native/user/UserActionOverlay.tsx", "packages/ui/src/components/chat/engine/native/overlayDismiss.ts"],
+      "what": "Pressing Enter on More actions opens the menu and focuses its first item. Clicking at More actions again closes it.",
+      "reach": "Open a completed turn and use More actions on its answer or prompt.",
+      "proof": "Enter focuses Copy link for an answer or Save as snippet for a prompt, and a second press at the More actions button dismisses the menu.",
+      "scenarios": [
+        {
+          "id": "answer",
+          "kind": "path",
+          "title": "Enter opens the answer menu at Copy link and clicking More actions closes it",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Answer More actions"},
+            {"do": "session.send", "session": "s", "prompt": "Bump TypeScript to 5.7 and fix whatever breaks."},
+            {"do": "open", "session": "s"},
+            {"do": "hover", "on": "chat.answer", "text": "Bumped. Two errors came up"},
+            {"do": "click", "on": "chat.footerMore", "dismissToasts": true},
+            {"do": "see", "on": "menu.item", "text": "Copy link", "exact": true},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "menu.item"},
+            {"do": "see", "on": "chat.focusedMore", "region": "message-footer"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "menu.focusedItem", "text": "Copy link", "exact": true},
+            {"do": "remember", "on": "chat.footerMore", "attr": "aria-controls", "as": "popup"},
+            {"do": "click.at", "on": "chat.footerMore", "to": {"on": "menu.backdrop"}, "dismissToasts": true},
+            {"do": "see", "on": "chat.closedMore", "region": "message-footer"},
+            {"do": "gone", "on": "menu.item"}
+          ]
+        },
+        {
+          "id": "prompt",
+          "kind": "path",
+          "title": "Enter opens the prompt menu at Save as snippet and clicking More actions closes it",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Prompt More actions"},
+            {"do": "session.send", "session": "s", "prompt": "Bump TypeScript to 5.7 and fix whatever breaks."},
+            {"do": "open", "session": "s"},
+            {"do": "hover", "on": "chat.userBubble", "text": "Bump TypeScript to 5.7"},
+            {"do": "click", "on": "chat.promptMore", "dismissToasts": true},
+            {"do": "see", "on": "menu.item", "text": "Save as snippet", "exact": true},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "menu.item"},
+            {"do": "see", "on": "chat.focusedMore", "region": "user-message-actions"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "menu.focusedItem", "text": "Save as snippet", "exact": true},
+            {"do": "remember", "on": "chat.promptMore", "attr": "aria-controls", "as": "popup"},
+            {"do": "click.at", "on": "chat.promptMore", "to": {"on": "menu.backdrop"}, "dismissToasts": true},
+            {"do": "see", "on": "chat.closedMore", "region": "user-message-actions"},
+            {"do": "gone", "on": "menu.item"}
+          ]
+        }
+      ]
     }
   ]
 }
