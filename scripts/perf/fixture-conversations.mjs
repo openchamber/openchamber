@@ -862,6 +862,22 @@ const VERIFY_TURNS = [
     ],
     answer: "The release checks are complete.\n",
   },
+  {
+    id: "verify_live_reasoning",
+    prompt: "Check the migration batches one by one.",
+    steps: [{
+      // Scripted turns otherwise use the provider's fast seed rate.
+      charactersPerSecond: 100,
+      reasoning: [
+        "- First check the source inventory.",
+        ...Array.from({ length: 30 }, (_, index) => `- Compare source and destination row counts for batch ${index + 1}.`),
+        "- The copied rows match the inventory.",
+        ...Array.from({ length: 24 }, (_, index) => `- Confirm the destination checksum for batch ${index + 1}.`),
+      ].join("\n"),
+      text: "The migration batches are verified.",
+      calls: [],
+    }],
+  },
 ]
 
 const TURNS = [
@@ -905,6 +921,7 @@ export const planScriptedResponse = (messages) => {
         reasoningAfter: step.reasoningAfter,
         text: `${step.text}\n\n`,
         toolCalls: step.calls.map((call, index) => ({ id: `call_${turn.id}_${stepIndex + 1}_${index + 1}`, ...call })),
+        ...(step.charactersPerSecond === undefined ? {} : { charactersPerSecond: step.charactersPerSecond }),
       }
     }
     callsBefore += step.calls.length
