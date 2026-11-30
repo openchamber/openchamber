@@ -82,6 +82,7 @@ import {
 } from './desktop-hosts-storage.mjs';
 import { createBrowserPanelAgentActions } from './browser-panel-agent-actions.mjs';
 import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
+import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
 import { findReusableHostWindowIndex, normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
@@ -145,7 +146,6 @@ import { keepSessionCookies } from './browser-panel-cookies.mjs';
 import {
   applyBrowserPanelUserAgent,
   browserPanelPermissionAuditDetails,
-  shouldAllowBrowserPanelCertificateError,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
 import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction } from './browser-panel-navigation.mjs';
@@ -1014,6 +1014,7 @@ const stageBrowserUpload = async (files) => {
 
 const panelSessions = new Set();
 const isPanelSession = (candidate) => panelSessions.has(candidate);
+const browserPanelChallenges = createBrowserPanelChallenges({ app, isPanelSession, canAnswer: (host) => isLocalSender(host) });
 
 const hardenPanelSession = (panelSession) => {
   if (panelSessions.has(panelSession)) return;
@@ -1054,15 +1055,6 @@ const hardenBrowserPanelSession = () => {
     hardenPanelSession(panelSession);
     panelSession.registerPreloadScript({ type: 'frame', filePath: resolveBrowserPanelPreloadPath() });
   }
-
-  app.on('certificate-error', (event, contents, url, error, _certificate, callback) => {
-    if (isPanelSession(contents.session) && shouldAllowBrowserPanelCertificateError({ url, error })) {
-      event.preventDefault();
-      callback(true);
-      return;
-    }
-    callback(false);
-  });
 };
 
 const spacePreviews = new Map();
@@ -3634,6 +3626,7 @@ const contextWindows = createContextWindowController({ BrowserWindow, createBrow
 
 const handleInvoke = async (browserWindow, command, args = {}) => {
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
+  if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
   switch (command) {
     case 'desktop_collect_local_diagnostics':
       {
