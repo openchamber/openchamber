@@ -1,30 +1,20 @@
-import React, { act } from 'react';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { Window } from 'happy-dom';
+import { readFileSync } from 'node:fs';
+import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { getDeviceInfo } from '@/lib/device';
+import type { Part, AssistantMessage } from '@/lib/opencode/model';
+import type { ChatMessageEntry, TurnRecord } from '../../../lib/turns/types';
+import { installDom } from '../testing/dom';
+import type { NativeContext } from '../types';
 
-const browser = new Window({ url: 'http://localhost/' });
-Object.assign(globalThis, {
-    window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement,
-    Element: browser.Element, Node: browser.Node, Text: browser.Text, SVGElement: browser.SVGElement,
-    Event: browser.Event, MouseEvent: browser.MouseEvent, CustomEvent: browser.CustomEvent,
-    MutationObserver: browser.MutationObserver, localStorage: browser.localStorage, getComputedStyle: browser.getComputedStyle.bind(browser),
-    requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
-});
-Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+const dom = installDom();
 
 const { I18nProvider, useI18n } = await import('@/lib/i18n');
 const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecords');
-const { FoldLine } = await import('../../../components/FoldLine');
-const { TurnLine } = await import('../../../components/TurnLine');
-const { ActivityGroupLine } = await import('../../../components/ActivityGroupLine');
 const { EarlierLinesView, GroupLineView, TurnLineView } = await import('./lines');
 const { IslandHub } = await import('../islandHub');
-const { canonicalChildren, canonicalHtml } = await import('../canonicalHtml');
-import type { Part, AssistantMessage } from '@/lib/opencode/model';
-import { getDeviceInfo } from '@/lib/device';
-import type { ChatMessageEntry, TurnRecord } from '../../../lib/turns/types';
-import type { NativeContext } from '../types';
+const { parityHtml } = await import('../testing/parity');
 
 let root: Root;
 const host = document.createElement('div');
@@ -33,15 +23,19 @@ const Capture = () => {
     i18n = useI18n();
     return null;
 };
+const originalTimeZone = process.env.TZ;
 
 beforeAll(async () => {
+    process.env.TZ = 'UTC';
     document.body.append(host);
     root = createRoot(host);
     await act(async () => root.render(<I18nProvider><Capture /></I18nProvider>));
 });
 afterAll(async () => {
+    if (originalTimeZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimeZone;
     await act(async () => root.unmount());
-    browser.happyDOM.abort();
+    await dom.restore();
 });
 
 const context = (): NativeContext => {
@@ -56,9 +50,15 @@ const context = (): NativeContext => {
     };
 };
 
-const renderReact = async (element: React.ReactElement): Promise<string> => {
-    await act(async () => root.render(<I18nProvider>{element}</I18nProvider>));
-    return canonicalChildren(host);
+const fixture = (name: string): string => {
+    const url = new URL(`./__fixtures__/lines.parity/${name}.html`, import.meta.url);
+    return readFileSync(url, 'utf8').replace(/^<!-- oracle: [^\n]+ -->\r?\n/, '').replaceAll('\r\n', '\n').trimEnd();
+};
+
+const lineHtml = (element: HTMLElement): string => {
+    const container = document.createElement('div');
+    container.append(element);
+    return parityHtml(container);
 };
 
 const user = (id: string, text: string): ChatMessageEntry => ({
@@ -91,23 +91,21 @@ const editTool: Part = {
 const turnOf = (messages: ChatMessageEntry[]): TurnRecord => projectTurnRecords(messages).turns[0];
 
 describe('native fold lines match the React lines', () => {
-    test('a superseded turn line, closed and open, read and unread', async () => {
+    test('a superseded turn line, closed and open, read and unread', () => {
         const turn = turnOf([user('u1', 'Fix the retry'), assistant('a1', [text('t1', 'Done: the retry stops on abort.')])]);
         for (const [open, unread] of [[false, false], [true, false], [false, true]] as const) {
-            const reactHtml = await renderReact(<TurnLine turn={turn} wake={false} open={open} unread={unread} onToggle={() => {}} />);
             const view = new TurnLineView({ turn, wake: false, open, unread, onToggle: () => {} }, context());
-            expect(canonicalChildren(view.element)).toBe(reactHtml);
+            expect(parityHtml(view.element)).toBe(fixture(open ? 'superseded-open' : unread ? 'superseded-unread' : 'superseded-closed'));
         }
     });
 
-    test('a failed answer tints the icon', async () => {
+    test('a failed answer tints the icon', () => {
         const turn = turnOf([user('u1', 'Fix the retry'), failedAssistant('a1', [text('t1', 'Half done')])]);
-        const reactHtml = await renderReact(<TurnLine turn={turn} wake={false} open={false} unread={false} onToggle={() => {}} />);
         const view = new TurnLineView({ turn, wake: false, open: false, unread: false, onToggle: () => {} }, context());
-        expect(canonicalChildren(view.element)).toBe(reactHtml);
+        expect(parityHtml(view.element)).toBe(fixture('failed-answer'));
     });
 
-    test('a group line with file changes and commands', async () => {
+    test('a group line with file changes and commands', () => {
         const parts = [
             editTool,
             completedTool('b1', 'bash', { command: 'git status' }),
@@ -115,29 +113,21 @@ describe('native fold lines match the React lines', () => {
         ];
         const turn = turnOf([user('u1', 'Go'), assistant('a1', parts)]);
         for (const open of [false, true]) {
-            const reactHtml = await renderReact(<ActivityGroupLine turn={turn} parts={parts} open={open} onToggle={() => {}} />);
             const view = new GroupLineView({ turn, parts, open, onToggle: () => {} }, context());
-            expect(canonicalHtml(view.element)).toBe(reactHtml);
+            expect(lineHtml(view.element)).toBe(fixture(open ? 'changes-and-commands-open' : 'changes-and-commands-closed'));
         }
     });
 
-    test('a group of reads only', async () => {
+    test('a group of reads only', () => {
         const parts = [completedTool('r1', 'read', { filePath: '/project/b.ts' }), runningTool('g1', 'grep', { pattern: 'retry' })];
         const turn = turnOf([user('u1', 'Look'), assistant('a1', parts)]);
-        const reactHtml = await renderReact(<ActivityGroupLine turn={turn} parts={parts} open={false} onToggle={() => {}} />);
         const view = new GroupLineView({ turn, parts, open: false, onToggle: () => {} }, context());
-        expect(canonicalHtml(view.element)).toBe(reactHtml);
+        expect(lineHtml(view.element)).toBe(fixture('reads-only'));
     });
 
-    test('the earlier answers fold', async () => {
-        const ctx = context();
-        const reactHtml = await renderReact(
-            <FoldLine icon="chat-history" open={false} onToggle={() => {}}>
-                <span className="min-w-0 truncate">{ctx.i18n.t('chat.exchange.earlier', { count: 3 })}</span>
-            </FoldLine>,
-        );
-        const view = new EarlierLinesView({ count: 3, open: false, onToggle: () => {} }, ctx);
-        expect(canonicalHtml(view.element)).toBe(reactHtml);
+    test('the earlier answers fold', () => {
+        const view = new EarlierLinesView({ count: 3, open: false, onToggle: () => {} }, context());
+        expect(lineHtml(view.element)).toBe(fixture('earlier-answers'));
     });
 
     test('opening dispatches the row-expand intent before the toggle; closing does not', () => {
