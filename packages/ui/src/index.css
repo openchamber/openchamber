@@ -1077,6 +1077,16 @@ html:not(.dark) .chat-scroll {
   contain: layout style paint;
 }
 
+/* While a mouse or trackpad scrolls the transcript (useScrollHoverPause),
+   its content takes no pointer events, so :hover stays put. Tailwind's
+   group-hover compiles to `:is(:where(.group):hover *)`, and that trailing
+   `*` makes every hover change restyle the hovered element's whole subtree:
+   a row entering or leaving under a still pointer restyled a whole message,
+   tens of milliseconds a frame. */
+[data-scroll-paused] > .oc-transcript-content {
+  pointer-events: none;
+}
+
 /* The sticky prompt: the row sticks inside its turn's group, so it leaves
    with the turn's last row. */
 .oc-transcript-row[data-sticky-row] {
