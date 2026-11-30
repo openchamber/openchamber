@@ -90,9 +90,11 @@ describe('managed process lifecycle with real children', () => {
   }
 });
 
-describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server on Linux', () => {
-  for (const scenario of ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost']) {
-    it(`recovers safely with ${scenario}`, async () => {
+describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server', () => {
+  const linux = ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost'];
+  const darwin = ['busy', 'old OpenCode version', 'different binary', 'changed config', 'reused PID', 'legacy record', 'redacted environment', 'wrong credential', 'unverified listener', 'unreadable birth after probe', 'unreadable birth during restart', 'binary wrapper', 'IPv6 localhost'];
+  for (const [platform, scenarios] of [['linux', linux], ['darwin', darwin]]) for (const scenario of scenarios) {
+    it(`recovers safely on ${platform} with ${scenario}`, async () => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-adopt-'));
       const worker = path.join(root, 'opencode-fixture.cjs');
       const bindAddress = scenario === 'IPv6 localhost' ? '::1' : '127.0.0.1';
@@ -102,6 +104,54 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
       const states = [];
       let original;
       try {
+        const desktopRegistryId = 'd'.repeat(64);
+        const desktopEnv = { OPENCHAMBER_RUNTIME: 'desktop', OPENCHAMBER_DESKTOP_REGISTRY_ID: desktopRegistryId };
+        let redactEnvironment = scenario === 'redacted environment';
+        let omitListener = scenario === 'unverified listener';
+        let unreadableBirth = false;
+        let failAfterProbe = scenario === 'unreadable birth after probe';
+        if (platform === 'darwin') {
+          const helperDirectory = path.join(root, 'opencode-server');
+          await fs.mkdir(helperDirectory);
+          await fs.writeFile(path.join(helperDirectory, 'opencode-process-probe'), '#!/bin/sh\nprintf "locked\\n"\n/bin/cat >/dev/null\n', { mode: 0o700 });
+        }
+        const readDarwinProcess = async (_helper, [mode, targetPid]) => {
+          const pid = Number(targetPid);
+          if (mode === 'identity') {
+            if (unreadableBirth && pid === original?.pid) {
+              unreadableBirth = false;
+              throw new Error('transient process reader failure');
+            }
+            const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8');
+            const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+            const state = fields[0] === 'Z' ? 'Z' : 'L';
+            return { stdout: Buffer.from(`${state}12345678-1234-1234-1234-123456789abc:${fields[19]}:123456\n`) };
+          }
+          const rawEnvironment = await fs.readFile(`/proc/${pid}/environ`, 'utf8');
+          const execPath = await fs.readlink(`/proc/${pid}/exe`);
+          const workDirectory = await fs.readlink(`/proc/${pid}/cwd`);
+          const families = omitListener ? 0 : bindAddress === '::1' ? 2 : 1;
+          const args = Buffer.from([3, 0, 0, 0]);
+          const workerEnv = scenario === 'wrong credential' ? rawEnvironment.replaceAll('PASSWORD=fixture-only\0', 'PASSWORD=wrong\0') : rawEnvironment;
+          if (failAfterProbe) {
+            failAfterProbe = false;
+            unreadableBirth = true;
+          }
+          return { stdout: Buffer.concat([
+            Buffer.from(`${execPath}\0${workDirectory}\0${families}\0`),
+            args,
+            Buffer.from(`${execPath}\0\0opencode\0serve\0OPENCODE_PASSWORD=argv-is-not-env\0${redactEnvironment ? '\0' : `${workerEnv}\0`}`),
+          ]) };
+        };
+        const createRegistry = () => {
+          const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+          Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+          try {
+            return createWebManagedProcessRegistry(root, desktopEnv, { resourcesPath: root, readDarwinProcess });
+          } finally {
+            Object.defineProperty(process, 'platform', originalPlatform);
+          }
+        };
         await fs.writeFile(worker, `
           const http = require('node:http');
           const fs = require('node:fs');
@@ -132,7 +182,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
           const version = beforeCrash && scenario === 'old OpenCode version' ? '2.4.2' : '2.4.3';
           const callbackUrl = `http://127.0.0.1:${listener}/api/openchamber/agent-tool`;
           const runtime = createRuntime(async () => true, state, {
-            managedProcessRegistry: createWebManagedProcessRegistry(root, {}),
+            managedProcessRegistry: createRegistry(),
             env: { ENV_CONFIGURED_OPENCODE_PORT: fixedPort, ENV_CONFIGURED_OPENCODE_HOSTNAME: scenario === 'IPv6 localhost' ? 'localhost' : '127.0.0.1' },
             resolveManagedOpenCodeLaunchSpec: () => ({
               binary: scenario === 'binary wrapper' ? wrapper : !beforeCrash && scenario === 'different binary' ? path.join(root, 'other-node') : process.execPath,
@@ -140,7 +190,10 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             }),
             checkOpenCodeBinary: async () => version,
             getManagedOpenCodeEnv: async () => ({ OPENCHAMBER_AGENT_TOOL_URL: callbackUrl, OPENCHAMBER_AGENT_TOOL_TOKEN: 'a'.repeat(43) }),
-            getUserEnvironment: () => beforeCrash && scenario === 'removed variable' ? { FIXTURE_PROVIDER_ENDPOINT: 'removed' } : {},
+            getUserEnvironment: () => ({
+              ...(beforeCrash && scenario === 'removed variable' && { FIXTURE_PROVIDER_ENDPOINT: 'removed' }),
+              ...(platform === 'darwin' && { FIXTURE_ENV_VALUE: 'a value with spaces\nX=Y' }),
+            }),
             ensureLocalOpenCodeServerPassword: async () => (password = 'fixture-only'),
             managedAdoption: {
               appVersion: beforeCrash && scenario === 'old app' ? '2.7.0' : '2.8.1',
@@ -149,7 +202,10 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
               instanceId: String(process.pid),
               instanceDirectory: () => root,
               matchesConfig: async () => scenario !== 'changed config',
-              restore: ({ password: originalPassword }) => { password = originalPassword; },
+              restore: ({ password: originalPassword, callbackToken }) => {
+                password = originalPassword;
+                expect(callbackToken).toBe('a'.repeat(43));
+              },
             },
             setOpenCodePort: (port) => { state.openCodePort = port; },
             buildOpenCodeUrl: (route) => `${endpoint()}${route}`,
@@ -160,8 +216,11 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
         const first = makeRuntime({ beforeCrash: true });
         original = await first.runtime.startOpenCode();
         const port = first.state.openCodePort;
-        const entryPath = path.join(root, 'managed-opencode', 'web', `${original.pid}.json`);
-        const entry = JSON.parse(await fs.readFile(entryPath, 'utf8'));
+        const entryPath = path.join(root, 'managed-opencode', `desktop-${desktopRegistryId}`, `${original.pid}.json`);
+        const rawEntry = await fs.readFile(entryPath, 'utf8');
+        expect(rawEntry).not.toContain('fixture-only');
+        expect(rawEntry).not.toContain('a'.repeat(43));
+        const entry = JSON.parse(rawEntry);
         await ownerExit;
         await fs.writeFile(entryPath, JSON.stringify({
           ...entry, ownerPid: deadOwner.pid,
@@ -171,6 +230,13 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
         if (scenario === 'dies during probe') await fs.writeFile(probeControl, `${original.pid}:die`);
         if (scenario === 'unavailable during probe') await fs.writeFile(probeControl, `${original.pid}:unavailable`);
         if (scenario === 'old OpenCode version') await fs.writeFile(probeControl, `${original.pid}:old`);
+        if (scenario === 'reused PID') {
+          const recovery = await createRegistry().recoverOrphanedProcess(async () => null, {
+            requestedPort: port, callbackUrl: 'http://127.0.0.1:3001/api/openchamber/agent-tool',
+          });
+          expect(recovery.portOwnedByAnotherListener).toBe(false);
+          expect(alive(original.pid)).toBe(true);
+        }
 
         const next = makeRuntime();
         if (scenario === 'concurrent startup' || scenario === 'different listener') {
@@ -185,21 +251,43 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
           expect(JSON.parse(await fs.readFile(entryPath, 'utf8')).ownerPid).toBe(process.pid);
         } else {
           await next.runtime.bootstrapOpenCodeAtStartup();
-          if (scenario === 'unavailable during probe') {
+          const retried = ['unavailable during probe', 'redacted environment', 'unverified listener', 'unreadable birth after probe'].includes(scenario);
+          if (retried) {
             expect(next.state.openCodeProcess).toBeUndefined();
             expect(alive(original.pid)).toBe(true);
+            expect(JSON.parse(await fs.readFile(entryPath, 'utf8')).ownerPid).toBe(deadOwner.pid);
+            redactEnvironment = false;
+            omitListener = false;
             await fs.writeFile(probeControl, '');
             await next.runtime.bootstrapOpenCodeAtStartup();
           }
+          if (scenario === 'dies during probe' && !next.state.isOpenCodeReady) {
+            await expect.poll(() => alive(original.pid)).toBe(false);
+            await next.runtime.bootstrapOpenCodeAtStartup();
+          }
           expect(next.state.isOpenCodeReady).toBe(true);
-          if (scenario === 'dies after recovery') {
+          if (scenario === 'unreadable birth during restart') {
+            expect(next.state.openCodeProcess.pid).toBe(original.pid);
+            unreadableBirth = true;
+            let stoppedTaskRan = false;
+            const whileStopped = async () => { stoppedTaskRan = true; };
+            await expect(next.runtime.restartOpenCode('fixture-restart', { whileStopped })).rejects.toThrow('process identity');
+            expect(stoppedTaskRan).toBe(false);
+            expect(next.state.openCodeProcess.pid).toBe(original.pid);
+            expect(next.state.isOpenCodeReady).toBe(true);
+            expect(await (await next.active()).json()).toEqual([{ id: 'working-turn' }]);
+            await next.runtime.restartOpenCode('fixture-retry', { whileStopped });
+            expect(stoppedTaskRan).toBe(true);
+            expect(next.state.openCodeProcess.pid).not.toBe(original.pid);
+            expect(alive(original.pid)).toBe(false);
+          } else if (scenario === 'dies after recovery') {
             expect(next.state.openCodeProcess.pid).toBe(original.pid);
             process.kill(original.pid, 'SIGKILL');
             await expect.poll(() => alive(original.pid)).toBe(false);
             await next.runtime.triggerHealthCheck();
             expect(next.state.openCodeProcess.pid).not.toBe(original.pid);
             expect(next.state.isOpenCodeReady).toBe(true);
-          } else if (['busy', 'unavailable during probe', 'binary wrapper', 'IPv6 localhost'].includes(scenario)) {
+          } else if (retried || ['busy', 'binary wrapper', 'IPv6 localhost'].includes(scenario)) {
             expect(next.state.openCodeProcess.pid).toBe(original.pid);
             expect(next.state.openCodePort).toBe(port);
             expect(await (await next.active()).json()).toEqual([{ id: 'working-turn' }]);
@@ -207,7 +295,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             expect(next.state.openCodeProcess.pid).toBe(original.pid);
             await next.state.openCodeProcess.close();
             await expect.poll(() => alive(original.pid)).toBe(false);
-            expect(await fs.readdir(path.dirname(entryPath))).toEqual([]);
+            expect((await fs.readdir(path.dirname(entryPath))).filter(file => file.endsWith('.json'))).toEqual([]);
           } else {
             expect(next.state.openCodeProcess.pid).not.toBe(original.pid);
             await expect.poll(() => alive(original.pid)).toBe(scenario === 'reused PID' || scenario === 'legacy record');
