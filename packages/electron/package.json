@@ -57,7 +57,7 @@
     "verify:update-manifest": "node ./scripts/verify-update-manifest.mjs",
     "package": "bun run build:web-assets && bun run prepare:opencode-server && bun run prepare:ripgrep && bun run bundle:main && bun run rebuild:native && node ./scripts/package.mjs",
     "finalize:latest-yml": "node ./scripts/finalize-latest-yml.mjs",
-    "type-check": "node --check ./entry.mjs && node --check ./early-startup.mjs && node --check ./main.mjs && node --check ./preload.mjs && node --check ./browser-panel-preload.cjs",
+    "type-check": "node --check ./entry.mjs && node --check ./early-startup.mjs && node --check ./main.mjs && node --check ./preload.cjs && node --check ./browser-panel-preload.cjs",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives --ignore-pattern 'resources/**' ."
   },
   "build": {
@@ -77,7 +77,7 @@
       "dist-bundle/entry.mjs",
       "dist-bundle/main.mjs",
       "dist-bundle/early-startup.mjs",
-      "preload.mjs",
+      "preload.cjs",
       "browser-panel-preload.cjs",
       "!**/node_modules/**/*.{ts,mts,cts,tsx}",
       "!**/node_modules/!(@openchamber)/**/*.map",
