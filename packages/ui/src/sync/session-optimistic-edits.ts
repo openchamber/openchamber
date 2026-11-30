@@ -107,7 +107,7 @@ export async function writeShownMetadata(
     edit.fail()
     throw new Error(`session metadata update failed: ${result.reason}`)
   }
-  return edit.confirm(result.metadata) ?? withSessionMetadata(held, result.metadata)
+  return withSessionMetadata(edit.confirm(result.metadata) ?? held, result.metadata)
 }
 
 export async function writeShownTitle(held: Session, title: string, rename: () => Promise<void>): Promise<Session | null> {

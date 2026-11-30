@@ -1747,7 +1747,7 @@ export async function updateSessionTitle(
   const sessionDirectory = options?.directory ?? getSessionDirectory(sessionId)
   const held = useGlobalSessionsStore.getState().entityById.get(sessionId)
   const shown = held ? await writeShownTitle(held, title, () => opencodeClient.renameSession(sessionId, title, sessionDirectory)) : await opencodeClient.renameSession(sessionId, title, sessionDirectory).then(() => null)
-  const session = shown ?? await opencodeClient.getSession(sessionId, sessionDirectory)
+  const session = shown ? { ...shown, title } : await opencodeClient.getSession(sessionId, sessionDirectory)
   if (isStaleRuntime(options?.expectedRuntimeKey)) throw new Error("runtime changed")
   options?.signal?.throwIfAborted()
   if (!shown) useGlobalSessionsStore.getState().upsertSession(session)
