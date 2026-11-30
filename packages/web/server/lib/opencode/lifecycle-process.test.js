@@ -3,13 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
-import { createManagedProcessRegistry } from './managed-process-registry.js';
+import { createManagedProcessRegistry, createWebManagedProcessRegistry } from './managed-process-registry.js';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 
 const alive = (pid) => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 
-const createRuntime = (waitForReady, state) => createOpenCodeLifecycleRuntime({
+const createRuntime = (waitForReady, state, overrides = {}) => createOpenCodeLifecycleRuntime({
   state,
   managedProcessRegistry: createManagedProcessRegistry({ directory: path.join(state.openCodeWorkingDirectory, 'registry') }),
   env: { ENV_CONFIGURED_OPENCODE_PORT: 45678, ENV_CONFIGURED_OPENCODE_HOSTNAME: '127.0.0.1' },
@@ -23,6 +25,7 @@ const createRuntime = (waitForReady, state) => createOpenCodeLifecycleRuntime({
   setOpenCodePort() {}, setDetectedOpenCodeApiPrefix() {},
   waitForReady,
   managedStartupTimeoutMs: 1500,
+  ...overrides,
 });
 
 describe('managed process lifecycle with real children', () => {
@@ -81,6 +84,138 @@ describe('managed process lifecycle with real children', () => {
           if (!alive(pid)) continue;
           try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
         }
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    }, 15_000);
+  }
+});
+
+describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server on Linux', () => {
+  for (const scenario of ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost']) {
+    it(`recovers safely with ${scenario}`, async () => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-adopt-'));
+      const worker = path.join(root, 'opencode-fixture.cjs');
+      const bindAddress = scenario === 'IPv6 localhost' ? '::1' : '127.0.0.1';
+      const authority = scenario === 'IPv6 localhost' ? '[::1]' : '127.0.0.1';
+      const deadOwner = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
+      const ownerExit = once(deadOwner, 'exit');
+      const states = [];
+      let original;
+      try {
+        await fs.writeFile(worker, `
+          const http = require('node:http');
+          const fs = require('node:fs');
+          const port = Number(process.argv.at(-1));
+          const credential = 'Basic ' + Buffer.from('opencode:' + process.env.OPENCODE_PASSWORD).toString('base64');
+          const server = http.createServer((req, res) => {
+            if (req.headers.authorization !== credential) { res.writeHead(401).end(); return; }
+            const control = fs.readFileSync('probe-control', 'utf8');
+            if (control === process.pid + ':die') process.kill(process.pid, 'SIGKILL');
+            if (control === process.pid + ':unavailable') { res.writeHead(503).end(); return; }
+            const version = control === process.pid + ':old' ? '2.4.2' : '2.4.3';
+            const data = req.url === '/api/session/active' ? [{ id: 'working-turn' }] : { version };
+            res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+          });
+          server.listen(port, ${JSON.stringify(bindAddress)}, () => console.log('server listening on http://${authority}:' + port));
+        `);
+        const probeControl = path.join(root, 'probe-control');
+        await fs.writeFile(probeControl, '');
+        await fs.symlink(process.execPath, path.join(root, 'other-node'));
+        const wrapper = path.join(root, 'wrapper');
+        await fs.writeFile(wrapper, `#!/bin/sh\nexport OPENCODE_DISABLE_AUTOUPDATE=1\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
+        const makeRuntime = ({ beforeCrash = false, listener = 3000, fixedPort = null } = {}) => {
+          const state = { openCodeWorkingDirectory: root, openCodePort: null };
+          states.push(state);
+          let password = 'different-in-the-new-host';
+          const endpoint = () => state.openCodeBaseUrl ?? `http://${authority}:${state.openCodePort}`;
+          const auth = () => ({ Authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` });
+          const version = beforeCrash && scenario === 'old OpenCode version' ? '2.4.2' : '2.4.3';
+          const callbackUrl = `http://127.0.0.1:${listener}/api/openchamber/agent-tool`;
+          const runtime = createRuntime(async () => true, state, {
+            managedProcessRegistry: createWebManagedProcessRegistry(root, {}),
+            env: { ENV_CONFIGURED_OPENCODE_PORT: fixedPort, ENV_CONFIGURED_OPENCODE_HOSTNAME: scenario === 'IPv6 localhost' ? 'localhost' : '127.0.0.1' },
+            resolveManagedOpenCodeLaunchSpec: () => ({
+              binary: scenario === 'binary wrapper' ? wrapper : !beforeCrash && scenario === 'different binary' ? path.join(root, 'other-node') : process.execPath,
+              args: [worker],
+            }),
+            checkOpenCodeBinary: async () => version,
+            getManagedOpenCodeEnv: async () => ({ OPENCHAMBER_AGENT_TOOL_URL: callbackUrl, OPENCHAMBER_AGENT_TOOL_TOKEN: 'a'.repeat(43) }),
+            getUserEnvironment: () => beforeCrash && scenario === 'removed variable' ? { FIXTURE_PROVIDER_ENDPOINT: 'removed' } : {},
+            ensureLocalOpenCodeServerPassword: async () => (password = 'fixture-only'),
+            managedAdoption: {
+              appVersion: beforeCrash && scenario === 'old app' ? '2.7.0' : '2.8.1',
+              configuredPassword: null,
+              callbackUrl: () => callbackUrl,
+              instanceId: String(process.pid),
+              instanceDirectory: () => root,
+              matchesConfig: async () => scenario !== 'changed config',
+              restore: ({ password: originalPassword }) => { password = originalPassword; },
+            },
+            setOpenCodePort: (port) => { state.openCodePort = port; },
+            buildOpenCodeUrl: (route) => `${endpoint()}${route}`,
+            getOpenCodeAuthHeaders: auth,
+          });
+          return { runtime, state, active: () => fetch(`${endpoint()}/api/session/active`, { headers: auth() }) };
+        };
+        const first = makeRuntime({ beforeCrash: true });
+        original = await first.runtime.startOpenCode();
+        const port = first.state.openCodePort;
+        const entryPath = path.join(root, 'managed-opencode', 'web', `${original.pid}.json`);
+        const entry = JSON.parse(await fs.readFile(entryPath, 'utf8'));
+        await ownerExit;
+        await fs.writeFile(entryPath, JSON.stringify({
+          ...entry, ownerPid: deadOwner.pid,
+          ...(scenario === 'reused PID' && { identity: 'stale-birth-identity' }),
+          ...(scenario === 'legacy record' && { identity: undefined }),
+        }));
+        if (scenario === 'dies during probe') await fs.writeFile(probeControl, `${original.pid}:die`);
+        if (scenario === 'unavailable during probe') await fs.writeFile(probeControl, `${original.pid}:unavailable`);
+        if (scenario === 'old OpenCode version') await fs.writeFile(probeControl, `${original.pid}:old`);
+
+        const next = makeRuntime();
+        if (scenario === 'concurrent startup' || scenario === 'different listener') {
+          const differentListener = scenario === 'different listener';
+          const contender = makeRuntime({ listener: differentListener ? 3001 : 3000, fixedPort: differentListener ? port : null });
+          if (differentListener) {
+            await contender.runtime.bootstrapOpenCodeAtStartup();
+            expect(contender.state.lastOpenCodeError).toContain(`port ${port} is reserved`);
+          }
+          await Promise.all([next.runtime.bootstrapOpenCodeAtStartup(), contender.runtime.bootstrapOpenCodeAtStartup()]);
+          expect([next.state.openCodeProcess?.pid, contender.state.openCodeProcess?.pid].filter(pid => pid === original.pid)).toHaveLength(1);
+          expect(JSON.parse(await fs.readFile(entryPath, 'utf8')).ownerPid).toBe(process.pid);
+        } else {
+          await next.runtime.bootstrapOpenCodeAtStartup();
+          if (scenario === 'unavailable during probe') {
+            expect(next.state.openCodeProcess).toBeUndefined();
+            expect(alive(original.pid)).toBe(true);
+            await fs.writeFile(probeControl, '');
+            await next.runtime.bootstrapOpenCodeAtStartup();
+          }
+          expect(next.state.isOpenCodeReady).toBe(true);
+          if (scenario === 'dies after recovery') {
+            expect(next.state.openCodeProcess.pid).toBe(original.pid);
+            process.kill(original.pid, 'SIGKILL');
+            await expect.poll(() => alive(original.pid)).toBe(false);
+            await next.runtime.triggerHealthCheck();
+            expect(next.state.openCodeProcess.pid).not.toBe(original.pid);
+            expect(next.state.isOpenCodeReady).toBe(true);
+          } else if (['busy', 'unavailable during probe', 'binary wrapper', 'IPv6 localhost'].includes(scenario)) {
+            expect(next.state.openCodeProcess.pid).toBe(original.pid);
+            expect(next.state.openCodePort).toBe(port);
+            expect(await (await next.active()).json()).toEqual([{ id: 'working-turn' }]);
+            await next.runtime.triggerHealthCheck();
+            expect(next.state.openCodeProcess.pid).toBe(original.pid);
+            await next.state.openCodeProcess.close();
+            await expect.poll(() => alive(original.pid)).toBe(false);
+            expect(await fs.readdir(path.dirname(entryPath))).toEqual([]);
+          } else {
+            expect(next.state.openCodeProcess.pid).not.toBe(original.pid);
+            await expect.poll(() => alive(original.pid)).toBe(scenario === 'reused PID' || scenario === 'legacy record');
+          }
+        }
+      } finally {
+        await Promise.all(states.slice(1).map(state => state.openCodeProcess?.close()));
+        await original?.close();
         await fs.rm(root, { recursive: true, force: true });
       }
     }, 15_000);

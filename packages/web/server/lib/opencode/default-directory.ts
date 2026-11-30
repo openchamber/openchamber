@@ -2,8 +2,31 @@ import { constants as fsConstants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 
 import { directoryReachability } from '../directory-reachability/index.js';
+import { isString } from '../shared/object-guards.js';
 
 const REFRESH_COOLDOWN_MS = 5000;
+
+export const readWarmupDirectories = async ({ readSettings, isTrusted }: {
+  readSettings: () => Promise<{
+    lastDirectory?: unknown;
+    projects?: Array<{ path?: string; lastOpenedAt?: number } | null>;
+  } | null>;
+  isTrusted: (directory: string) => Promise<boolean>;
+}) => {
+  const settings = await readSettings().catch(() => null);
+  if (!settings) return [];
+  const directories = new Set<string>();
+  if (isString(settings.lastDirectory) && settings.lastDirectory) directories.add(settings.lastDirectory);
+  const projects = Array.isArray(settings.projects) ? [...settings.projects] : [];
+  projects.sort((a, b) => (b?.lastOpenedAt ?? 0) - (a?.lastOpenedAt ?? 0));
+  for (const project of projects) {
+    if (isString(project?.path) && project.path) directories.add(project.path);
+  }
+  const existing = await Promise.all([...directories].map(async (directory) =>
+    await isTrusted(directory).catch(() => false) && (await stat(directory).catch(() => null))?.isDirectory()
+      ? directory : null));
+  return existing.filter(Boolean);
+};
 
 export const isUsableDirectory = async (directory: string | null) => {
   if (!directory || await directoryReachability.check(directory) !== 'available') return false;

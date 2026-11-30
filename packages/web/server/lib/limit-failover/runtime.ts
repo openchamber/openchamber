@@ -189,11 +189,12 @@ export const createLimitFailoverRuntime = ({
     }
   };
 
-  const materializePlugin = async () => {
-    await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
-    return pluginDirectory;
+  const materializePlugin = async (targetDir = instanceDir) => {
+    const directory = path.join(targetDir, 'limit-failover', PLUGIN_ID);
+    await fsPromises.mkdir(directory, { recursive: true });
+    await fsPromises.writeFile(path.join(directory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
+    await fsPromises.writeFile(path.join(directory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
+    return directory;
   };
 
   const isExhausted = (credentialID: string, at: number) => {
