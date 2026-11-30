@@ -106,7 +106,7 @@ describe('instance alias routes', () => {
       configRoot: directory,
       gitea: { execFile: missingGt },
       gitlab: { store: {
-        listInstances: async () => ['https://code.internal.net', 'https://other.internal.net'],
+        listInstances: async () => ['https://code.internal.net', 'https://other.internal.net'], listSshUrls: async () => ({}),
         readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
       } },
     });

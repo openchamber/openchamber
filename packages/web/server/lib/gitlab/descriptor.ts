@@ -59,6 +59,7 @@ export const gitlabDescriptor = Object.freeze({
   identity: Object.freeze({ noReplyEmail: null }),
   settings: Object.freeze([
     Object.freeze({ key: 'instance', type: 'instance-url', secret: false, scope: 'instance' }),
+    Object.freeze({ key: 'sshUrl', type: 'instance-url', secret: false, scope: 'instance' }),
     Object.freeze({ key: 'token', type: 'personal-access-token', secret: true, scope: 'instance' }),
   ]),
   instances: Object.freeze({ legacyFlow: null }),
