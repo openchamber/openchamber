@@ -286,7 +286,7 @@ const MEMORY_PARAMETER_PROPERTIES = {
 
 const KNOWLEDGE_PARAMETER_PROPERTIES = {
   ...pickParameters(['projectId', 'directory']),
-  kind: { type: 'string', enum: ['note', 'todo', 'plan'] },
+  kind: { type: 'string', enum: ['note', 'todo', 'plan'], description: 'On list: only that kind; the other lists come back empty' },
   id: { type: 'string', description: 'From list or save; omit on save to create' },
   body: { type: 'string', description: 'Note at most 3000 characters, todo 1000, plan (whole markdown) 200000' },
   completed: { type: 'boolean', description: 'Todo state; false reopens it' },
