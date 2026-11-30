@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { leadMarkSchema } from '../session-lead/metadata.js';
 import { sessionParentId } from '../session-lineage.js';
+import { asNonEmptyString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 
 export interface IndexedSession {
@@ -15,6 +17,7 @@ export interface IndexedSession {
   pinned: boolean;
   inWork: boolean;
   hidden: boolean;
+  leadDirectory: string | null;
 }
 
 export type SessionIndexState = 'empty' | 'building' | 'ready' | 'stale';
@@ -52,6 +55,7 @@ const recordSchema = z.object({
       work: z.object({ state: z.string() }).nullish().catch(null),
       kind: z.string().nullish().catch(null),
       parentID: z.unknown().optional(),
+      lead: leadMarkSchema.nullish().catch(null),
     }).nullish().catch(null),
   }).nullish().catch(null),
 });
@@ -65,19 +69,26 @@ export const toIndexedSession = (value: JsonValue, overlay: ArchiveOverlay): Ind
   const record = parsed.data;
   const recordArchived = record.time?.archived || null;
   const overlaid = overlay && Object.hasOwn(overlay, record.id) ? overlay[record.id] : undefined;
+  const archived = overlaid === undefined ? recordArchived : overlaid;
+  const parentID = sessionParentId(record);
+  const hidden = record.metadata?.hidden === true;
+  const leadDirectory = !parentID && !archived && !hidden && record.metadata?.openchamber?.lead
+    ? asNonEmptyString(record.location?.directory) ?? asNonEmptyString(record.directory) ?? ''
+    : null;
   return {
     id: record.id,
-    parentID: sessionParentId(record),
+    parentID,
     kind: record.metadata?.openchamber?.kind ?? null,
     directory: record.location?.directory ?? record.directory ?? '',
     title: record.title,
     created: record.time?.created ?? 0,
     updated: record.time?.updated ?? 0,
     idle: record.time?.idle ?? 0,
-    archived: overlaid === undefined ? recordArchived : overlaid,
+    archived,
     pinned: Boolean(record.metadata?.openchamber?.pinned),
     inWork: record.metadata?.openchamber?.work?.state === 'open',
-    hidden: record.metadata?.hidden === true,
+    hidden,
+    leadDirectory,
   };
 };
 
@@ -97,6 +108,7 @@ const STREAMING_EVENTS = new Set([
 
 const INDEXED_FIELD_EVENTS = new Set([
   'session.created', 'session.forked', 'session.renamed', 'session.metadata.updated', 'session.moved',
+  'session.agent.selected', 'session.model.selected',
   'session.archived', 'session.unarchived', 'session.idle', 'session.execution.succeeded',
   'session.execution.failed', 'session.execution.interrupted', 'session.revert.staged',
   'session.revert.cleared', 'session.revert.committed',
@@ -116,16 +128,15 @@ export function createSessionIndex({
   maxPages = 10_000,
 }: SessionIndexDependencies) {
   const entries = new Map<string, IndexedSession>();
+  const leads = new Map<string, IndexedSession>();
   const dirty = new Set<string>();
   const deleted = new Set<string>();
   const lifecycle = new Map<string, number>();
   const readyWaiters = new Set<(ready: boolean) => void>();
   let state: SessionIndexState = 'empty';
   let generation = 0;
-  let overlay: ArchiveOverlay = null;
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
   let refreshRun: { generation: number; promise: Promise<void> } | null = null;
-  let walking = false;
 
   const settleWaiters = (ready: boolean) => {
     for (const resolve of readyWaiters) resolve(ready);
@@ -134,31 +145,46 @@ export function createSessionIndex({
 
   const indexed = (record: JsonValue, archiveOverlay: ArchiveOverlay) => {
     const entry = toIndexedSession(record, archiveOverlay);
-    if (entry) onEntry(entry);
+    if (!entry) throw new Error('Invalid session record');
+    onEntry(entry);
     return entry;
   };
 
-  const readInto = async (target: Map<string, IndexedSession>, walk: number, sessionID: string) => {
+  const removeEntry = (target: Map<string, IndexedSession>, sessionID: string) => {
+    target.delete(sessionID);
+    if (target === entries) leads.delete(sessionID);
+  };
+
+  const putEntry = (target: Map<string, IndexedSession>, entry: IndexedSession) => {
+    target.set(entry.id, entry);
+    if (target !== entries) return;
+    if (entry.leadDirectory === null) leads.delete(entry.id);
+    else leads.set(entry.id, entry);
+  };
+
+  const readInto = async (target: Map<string, IndexedSession>, walk: number, sessionID: string, archiveOverlay: ArchiveOverlay) => {
     const version = lifecycle.get(sessionID);
     const record = deleted.has(sessionID) ? null : await getSession(sessionID);
     if (walk !== generation || lifecycle.get(sessionID) !== version) return;
-    const entry = record === null || deleted.has(sessionID) ? null : indexed(record, overlay);
-    if (entry) target.set(sessionID, entry);
-    else target.delete(sessionID);
+    const entry = record === null || deleted.has(sessionID) ? null : indexed(record, archiveOverlay);
+    if (entry && entry.id !== sessionID) throw new Error('Session read returned a different id');
+    if (entry) putEntry(target, entry);
+    else removeEntry(target, sessionID);
   };
 
   const refreshInto = async (target: Map<string, IndexedSession>, walk: number, batch: string[]) => {
     let complete = true;
+    let archiveOverlay;
     try {
-      overlay = await readArchiveOverlay();
+      archiveOverlay = await readArchiveOverlay();
     } catch {
-      complete = false;
+      return false;
     }
     const queue = [...batch];
     const worker = async () => {
       for (let sessionID = queue.shift(); sessionID !== undefined && walk === generation; sessionID = queue.shift()) {
         try {
-          await readInto(target, walk, sessionID);
+          await readInto(target, walk, sessionID, archiveOverlay);
         } catch {
           complete = false;
         }
@@ -201,7 +227,7 @@ export function createSessionIndex({
       if (walk !== generation) return null;
       for (const record of answer.data) {
         const entry = indexed(record, archiveOverlay);
-        if (entry) next.set(entry.id, entry);
+        next.set(entry.id, entry);
       }
       cursor = answer.next;
       if (!cursor) return next;
@@ -234,24 +260,21 @@ export function createSessionIndex({
     refreshTimer = null;
     deleted.clear();
     state = 'building';
-    walking = true;
     try {
       const archiveOverlay = await readArchiveOverlay();
       const next = await walkList(walk, archiveOverlay);
       if (walk !== generation || !next) return false;
-      walking = false;
-      overlay = archiveOverlay;
-      if (!(await reconcileInto(next, walk))) return false;
+      if (!(await reconcileInto(next, walk)) || walk !== generation) return false;
       for (const sessionID of deleted) next.delete(sessionID);
       entries.clear();
-      for (const [id, entry] of next) entries.set(id, entry);
+      leads.clear();
+      for (const entry of next.values()) putEntry(entries, entry);
       state = 'ready';
       settleWaiters(true);
       if (dirty.size > 0) scheduleRefresh();
       return true;
     } catch (error) {
       if (walk !== generation) return false;
-      walking = false;
       state = 'stale';
       console.warn('[session-index] could not read the session list:', error instanceof Error ? error.message : error);
       settleWaiters(false);
@@ -264,7 +287,7 @@ export function createSessionIndex({
     observe(payload: JsonValue | undefined) {
       const parsed = wireEventSchema.safeParse(payload);
       if (!parsed.success || STREAMING_EVENTS.has(parsed.data.type)) return;
-      if (!walking && parsed.data.type !== 'session.deleted' && !INDEXED_FIELD_EVENTS.has(parsed.data.type)) return;
+      if (state !== 'building' && parsed.data.type !== 'session.deleted' && !INDEXED_FIELD_EVENTS.has(parsed.data.type)) return;
       const sessionID = parsed.data.data.sessionID ?? parsed.data.data.info?.id;
       if (!sessionID) return;
       if (parsed.data.type === 'session.created' || parsed.data.type === 'session.deleted') {
@@ -274,7 +297,7 @@ export function createSessionIndex({
       if (parsed.data.type === 'session.deleted') {
         deleted.add(sessionID);
         dirty.delete(sessionID);
-        entries.delete(sessionID);
+        removeEntry(entries, sessionID);
         return;
       }
       dirty.add(sessionID);
@@ -306,6 +329,7 @@ export function createSessionIndex({
     whenReady,
     get: (sessionID: string) => entries.get(sessionID) ?? null,
     entries: (): Iterable<IndexedSession> => entries.values(),
+    leads: (): Iterable<IndexedSession> => leads.values(),
   };
 }
 

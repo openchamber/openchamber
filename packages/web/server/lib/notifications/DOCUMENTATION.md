@@ -41,8 +41,11 @@ This module provides notification message preparation utilities for the web serv
   - `GET /api/session-activity`
   - `GET /api/sessions/snapshot`
   - `GET /api/sessions/status`
-  - `GET /api/sessions/:id/status`
   - `POST /api/sessions/:id/view` and `POST /api/sessions/:id/message-sent`: reset the native push badge and clear the session's pushed notifications (*Clearing handled notifications*). Whether a session is unread is OpenCode's own `time.viewed`.
+
+The retired single-session status read and `POST /api/notifications/auto-accept`
+answer 410 locally. Clients read `/api/sessions/status` and change policy
+through `/api/permission-auto-accept/sessions/:sessionId`.
 
 ### Trigger runtime API (runtime.js)
 
