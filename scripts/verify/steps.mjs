@@ -174,6 +174,17 @@ const ACTIONS = {
     if (!response.ok) fail(`seeding session metadata answered ${response.status}`)
     await response.body?.cancel()
   },
+  async "session.notice"(step, ctx) {
+    if (!step.text || !step.description) fail("session.notice needs text and description")
+    const response = await fetch(`${ctx.stand.apiUrl}/api/session/${encodeURIComponent(sessionId(step, ctx))}/synthetic`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: step.text, description: step.description, delivery: "steer", resume: false }),
+      signal: AbortSignal.timeout(timeoutOf(step)),
+    })
+    if (!response.ok) fail(`the session notice answered ${response.status}`)
+    await response.body?.cancel()
+  },
   async "session.send"(step, ctx) {
     const args = ["send", "--session", sessionId(step, ctx), "--prompt", step.prompt, "--model", step.model ?? ctx.defaultModel, "--wait", "--timeout", String(step.timeout ?? 90)]
     if (step.goal) args.push("--goal")
