@@ -113,6 +113,14 @@ describe("row edits shown before the server answers", () => {
     expect(shown("a")?.title).toBe("Newer name")
   })
 
+  test("two renames answered out of order: the row and the returned record keep the newer title", () => {
+    const first = showSessionTitle(shown("a")!, "First")
+    const second = showSessionTitle(shown("a")!, "Second")
+    second.confirm("Second")
+    expect(first.confirm("First")?.title).toBe("Second")
+    expect(shown("a")?.title).toBe("Second")
+  })
+
   test("a write that settles after a server switch touches nothing on the new server", () => {
     const edit = showSessionTitle(shown("a")!, "New name")
     switchRuntimeEndpoint({ apiBaseUrl: "https://edits-b.test", runtimeKey: "edits-test-b" })
