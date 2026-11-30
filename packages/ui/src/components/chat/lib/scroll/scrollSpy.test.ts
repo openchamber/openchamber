@@ -25,6 +25,7 @@ const createHarness = (scroll: { scrollHeight: number; scrollTop: number; client
             return frames.length;
         },
         caf: () => {},
+        afterFrame: (run) => run(),
     });
 
     return {
