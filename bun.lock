@@ -90,7 +90,7 @@
     },
     "packages/electron": {
       "name": "@openchamber/electron",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "dependencies": {
         "@openchamber/web": "workspace:*",
         "electron-context-menu": "^4.1.2",
@@ -113,7 +113,7 @@
     },
     "packages/mobile": {
       "name": "@openchamber/mobile",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "dependencies": {
         "@aparajita/capacitor-secure-storage": "^8.0.0",
         "@capacitor-mlkit/barcode-scanning": "^8.1.0",
@@ -134,7 +134,7 @@
     },
     "packages/sdk": {
       "name": "@openchamber/sdk",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "bin": {
         "openchamber-guest-bundle": "./scripts/bundle-guest.ts",
         "openchamber-guest-check": "./scripts/check-guest.ts",
@@ -261,7 +261,7 @@
     },
     "packages/ui": {
       "name": "@openchamber/ui",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "dependencies": {
         "@aparajita/capacitor-secure-storage": "^8.0.0",
         "@base-ui/react": "^1.9.0",
@@ -375,7 +375,7 @@
     },
     "packages/vscode": {
       "name": "openchamber",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "dependencies": {
         "@openchamber/ui": "workspace:*",
         "@opencode/client": "2.4.2",
@@ -398,7 +398,7 @@
     },
     "packages/web": {
       "name": "@openchamber/web",
-      "version": "1.1.8",
+      "version": "1.1.9",
       "bin": {
         "openchamber": "./build/bin/cli.js",
       },
