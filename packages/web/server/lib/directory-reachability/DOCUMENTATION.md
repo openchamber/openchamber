@@ -59,9 +59,31 @@ never start it. A worker thread would delay quitting until its call returns.
 
 macOS answers `stat`, `access` and `chdir` from its cache for seconds after the
 server went silent, so `stat` let git start in a dead folder and froze the
-thread. Opening and reading the directory asks the disk. The handle is closed in
-a `finally`, because a handle left to the garbage collector is closed on the
-main thread and blocks it.
+thread. Opening and reading one entry asks the disk. The handle is closed in a
+`finally`, because a handle left to the garbage collector is closed on the main
+thread and blocks it. Reading one entry keeps the probe short on a folder with
+many thousands of entries, where a full listing could outlast the 3-second
+deadline.
+
+### Why Windows opens the folder with open and never with opendir
+
+On Windows, libuv's `opendir` reads `GetLastError()` after freeing memory, and
+in Electron that free goes through Chromium's allocator. When the error reads
+as 0, a folder that could not be opened comes back as a success without a
+directory, and Node writes through the null pointer and takes the whole desktop
+app down. Crash dumps from Windows users on ARM64 and x64 showed exactly this
+(`node::fs_dir::DirHandle::New` from `AfterOpenDir`, write to address 8). A
+loop of 20,000 failed opens did not reproduce it on an idle x64 machine, so
+the allocator's part is the likely cause, not a proven one.
+
+On Windows the probe opens the folder as a file handle (`fs.promises.open`,
+which libuv opens with backup semantics) and closes it: libuv reads that error
+right after `CreateFileW`, and the open reaches the share. The
+`openchamber/no-opendir` lint rule keeps `opendir` out of server and desktop
+code; this module's non-Windows branch is its one exception. A recursive
+`fs.cp` still calls `opendir` for each folder it copies; the one in
+`../data-dir-migration.ts` runs once at startup on the user's own data folder
+and keeps `fs.cp` for its overlap, link and permission handling.
 
 ### Why the pool is 32 threads
 

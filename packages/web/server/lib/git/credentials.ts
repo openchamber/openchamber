@@ -63,10 +63,6 @@ type ImportCandidateInput = ({
   confirmed?: false;
 }) & { passphrase?: string };
 
-const rethrowDirectoryCloseFailure = <Failure>(error: Failure) => {
-  if (gitCredentialErrorFields(error)?.code !== 'ERR_DIR_CLOSED') throw error;
-};
-
 const assertImportCleanup = (snapshotRemoved: boolean, keyRemoved: boolean) => {
   if (!snapshotRemoved || !keyRemoved) throw new Error('Managed SSH credential import cleanup failed');
 };
@@ -171,47 +167,36 @@ export function createManagedSshInventory({
   const discover = async ({ passphrase = '' }: { passphrase?: string } = {}) => {
     pruneExpiredCandidates();
     let approvedRoot;
-    let directory;
+    let names;
     try {
       const configuredRoot = await fsImpl.lstat(discoveryRoot);
       if (!configuredRoot.isDirectory() || configuredRoot.isSymbolicLink()) {
         throw new Error('Managed SSH discovery root is invalid');
       }
       approvedRoot = await fsImpl.realpath(discoveryRoot);
-      directory = await fsImpl.opendir(approvedRoot);
+      names = await fsImpl.readdir(approvedRoot);
     } catch (error) {
       if (gitCredentialErrorFields(error)?.code === 'ENOENT') return { status: 'discovered', candidates: [], truncated: false };
       throw error;
     }
-    const entries = [];
-    let truncated = false;
-    try {
-      for await (const entry of directory) {
-        if (entries.length >= discoveryEntryLimit) {
-          truncated = true;
-          break;
-        }
-        entries.push(entry);
-      }
-    } finally {
-      try {
-        await directory.close();
-      } catch (error) {
-        rethrowDirectoryCloseFailure(error);
-      }
-    }
-    entries.sort((left, right) => left.name.localeCompare(right.name));
+    const truncated = names.length > discoveryEntryLimit;
+    const selected = [...names.filter(likelyPrivateKeyName), ...names.filter((name) => !likelyPrivateKeyName(name))]
+      .slice(0, discoveryEntryLimit)
+      .sort((left, right) => left.localeCompare(right));
     const discovered: DiscoveredSshCandidate[] = [];
     const deadline = now() + 10_000;
-    for (const entry of entries) {
+    for (const name of selected) {
       if (now() >= deadline) throw new Error('Managed SSH credential discovery timed out');
-      const label = SAFE_LABEL.test(entry.name) ? entry.name : null;
+      const label = SAFE_LABEL.test(name) ? name : null;
       if (!label) continue;
-      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      const entry = await fsImpl.lstat(path.join(approvedRoot, name)).catch((error) => (
+        gitCredentialErrorFields(error)?.code === 'ENOENT' ? null : 'unchecked' as const
+      ));
+      if (!entry || (entry !== 'unchecked' && !entry.isFile() && !entry.isSymbolicLink())) continue;
       let snapshot;
       try {
         snapshot = await snapshotSshPrivateKey({
-          privateKeyPath: path.join(approvedRoot, entry.name),
+          privateKeyPath: path.join(approvedRoot, name),
           realpath: fsImpl.realpath,
           execute: executeFile,
           fsImpl,
@@ -247,7 +232,7 @@ export function createManagedSshInventory({
           discovered.push({ label, capability: { status: 'unavailable', reason: 'encrypted-or-unverifiable' } });
           continue;
         }
-        if (gitCredentialErrorFields(error)?.code === 'SSH_KEY_UNREADABLE' && likelyPrivateKeyName(entry.name)) {
+        if (gitCredentialErrorFields(error)?.code === 'SSH_KEY_UNREADABLE' && likelyPrivateKeyName(name)) {
           discovered.push({ label, capability: { status: 'unavailable', reason: 'unreadable' } });
           continue;
         }

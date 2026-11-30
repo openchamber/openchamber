@@ -10,9 +10,12 @@ const end = () => process.kill(process.pid, 'SIGKILL');
 require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, path } = JSON.parse(line);
   const answer = (error) => process.stdout.write(JSON.stringify({ id, code: error ? error.code || 'UNKNOWN' : null }) + '\\n');
-  fs.promises.opendir(path, { bufferSize: 1 }).then(async (directory) => {
-    try { await directory.read(); } finally { await directory.close(); }
-  }).then(() => answer(null), (error) => (error.code === 'ENOTDIR' ? fs.stat(path, answer) : answer(error)));
+  const touch = process.platform === 'win32'
+    ? fs.promises.open(path, 'r').then((handle) => handle.close())
+    : fs.promises.opendir(path, { bufferSize: 1 }).then(async (directory) => {
+      try { await directory.read(); } finally { await directory.close(); }
+    });
+  touch.then(() => answer(null), (error) => (error.code === 'ENOTDIR' ? fs.stat(path, answer) : answer(error)));
 }).on('close', end);
 process.stdout.on('error', end);
 `;
