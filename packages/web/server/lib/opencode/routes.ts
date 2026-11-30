@@ -522,6 +522,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         const write = writeVexonProviderConfig({
           providerID: provider.providerID,
           providerName: provider.name,
+          baseURL: provider.baseURL ?? result.baseURL,
           models: provider.models,
         });
         if (write.ok) written.push(provider);

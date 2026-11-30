@@ -23,6 +23,14 @@ export interface VexonProviderPreset {
 }
 
 export const VEXON_GATEWAY_BASE_URL = 'https://vexonshop.shop/v1';
+export const VEXON_GATEWAY_FALLBACK_BASE_URLS: readonly string[] = [
+  'https://vexon.luminostech.tech/v1',
+  'https://api.vexonshop.shop/v1',
+];
+export const VEXON_GATEWAY_BASE_URLS: readonly string[] = [
+  VEXON_GATEWAY_BASE_URL,
+  ...VEXON_GATEWAY_FALLBACK_BASE_URLS,
+];
 export const VEXON_DEFAULT_CONTEXT_TOKENS = 1_000_000;
 export const VEXON_DISABLED_PROVIDER_IDS: readonly string[] = ['openai'];
 
@@ -131,6 +139,7 @@ export interface VexonConnectedProvider {
   providerID: string;
   name?: string;
   key: string;
+  baseURL?: string;
   models: VexonDiscoveredModel[];
 }
 
@@ -140,33 +149,107 @@ export type VexonVerifyResult =
   | { status: 'code-sent' }
   | {
     status: 'connected';
-    providers: Array<{ providerID: string; name?: string; key: string; models: VexonDiscoveredModel[] }>;
+    baseURL?: string;
+    providers: Array<{ providerID: string; name?: string; key: string; baseURL?: string; models: VexonDiscoveredModel[] }>;
     failed: Array<{ providerID: string; error: string; reason?: VexonFailedReason }>;
   };
+
+const normalizeBaseURL = (baseURL: string): string => baseURL.replace(/\/+$/, '');
+
+const buildGatewayCandidateList = (preferredBaseURL?: string): string[] => {
+  const seen = new Set<string>();
+  const list: string[] = [];
+  const push = (candidate: string | undefined) => {
+    const trimmed = candidate?.trim();
+    if (!trimmed) return;
+    const normalized = normalizeBaseURL(trimmed);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      list.push(normalized);
+    }
+  };
+  push(preferredBaseURL);
+  for (const url of VEXON_GATEWAY_BASE_URLS) {
+    push(url);
+  }
+  return list;
+};
+
+const shouldTryNextGatewayStatus = (status: number): boolean =>
+  status >= 500 || status === 404 || status === 520 || status === 521 || status === 522 || status === 523 || status === 524;
 
 const gatewayRequest = async ({
   path,
   body,
   fetchImpl,
   timeoutMs,
+  baseURLs,
 }: {
   path: string;
   body: unknown;
   fetchImpl: typeof fetch;
   timeoutMs: number;
-}): Promise<Response> => {
-  const url = `${VEXON_GATEWAY_BASE_URL.replace(/\/+$/, '')}${path}`;
-  try {
-    return await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch {
-    throw vexonSignInFailure({ message: 'Could not reach Vexon', statusCode: 502, code: 'gateway_unreachable' });
+  baseURLs?: readonly string[];
+}): Promise<{ response: Response; baseURL: string }> => {
+  const candidates = baseURLs && baseURLs.length > 0
+    ? baseURLs.map(normalizeBaseURL)
+    : buildGatewayCandidateList();
+
+  let lastResponse: { response: Response; baseURL: string } | null = null;
+  for (const baseURL of candidates) {
+    const url = `${baseURL}${path}`;
+    try {
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!shouldTryNextGatewayStatus(response.status)) {
+        return { response, baseURL };
+      }
+      lastResponse = { response, baseURL };
+    } catch {
+      // Network error or timeout on this gateway candidate -> try next fallback
+    }
   }
+
+  if (lastResponse) return lastResponse;
+  throw vexonSignInFailure({ message: 'Could not reach Vexon', statusCode: 502, code: 'gateway_unreachable' });
+};
+
+const discoverProviderModelsWithFallback = async ({
+  preferredBaseURL,
+  apiKey,
+  metadataProviderID,
+  fetchImpl,
+  timeoutMs,
+}: {
+  preferredBaseURL?: string;
+  apiKey: string;
+  metadataProviderID?: string;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+}): Promise<{ models: Awaited<ReturnType<typeof discoverProviderModels>>['models']; baseURL: string }> => {
+  const candidates = buildGatewayCandidateList(preferredBaseURL);
+  let lastError: unknown = null;
+  for (const candidateBaseURL of candidates) {
+    try {
+      const discovered = await discoverProviderModels(
+        {
+          baseURL: candidateBaseURL,
+          apiKey,
+          metadataProviderID,
+        },
+        { fetch: fetchImpl, timeoutMs },
+      );
+      return { models: discovered.models, baseURL: candidateBaseURL };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? 'Could not reach Vexon'));
 };
 
 const gatewayUnavailable = () => vexonSignInFailure({
@@ -189,7 +272,7 @@ export const requestVexonCode = async ({
     throw vexonSignInFailure({ message: 'Enter the email address of your Vexon account', statusCode: 400, code: 'email_invalid' });
   }
 
-  const response = await gatewayRequest({ path: '/auth/login', body: { email: address }, fetchImpl, timeoutMs });
+  const { response } = await gatewayRequest({ path: '/auth/login', body: { email: address }, fetchImpl, timeoutMs });
   const text = await response.text();
   if (response.ok) return { status: 'code-sent' };
   if (response.status >= 500) throw gatewayUnavailable();
@@ -229,7 +312,7 @@ export const verifyVexonCode = async ({
     throw vexonSignInFailure({ message: 'The sign-in code is six digits', statusCode: 400, code: 'code_invalid' });
   }
 
-  const response = await gatewayRequest({ path: '/auth/verify', body: { email: address, code: entered }, fetchImpl, timeoutMs });
+  const { response, baseURL: verifiedBaseURL } = await gatewayRequest({ path: '/auth/verify', body: { email: address, code: entered }, fetchImpl, timeoutMs });
   const text = await response.text();
   if (!response.ok) {
     if (response.status >= 500) throw gatewayUnavailable();
@@ -296,7 +379,7 @@ export const verifyVexonCode = async ({
         name: `Vexon ${formatDynamicGroupTitle(rawName)}`,
         group: normGroup,
         metadataProviderID: slug,
-        baseURL: VEXON_GATEWAY_BASE_URL,
+        baseURL: verifiedBaseURL,
       },
       key,
       dynamic: true,
@@ -311,14 +394,14 @@ export const verifyVexonCode = async ({
       };
     }
     try {
-      const { models } = await discoverProviderModels(
-        {
-          baseURL: preset.baseURL,
-          apiKey: key,
-          metadataProviderID: preset.metadataProviderID ?? String(preset.group),
-        },
-        { fetch: fetchImpl, timeoutMs },
-      );
+      const preferredBaseURL = preset.baseURL === VEXON_GATEWAY_BASE_URL ? verifiedBaseURL : preset.baseURL;
+      const { models, baseURL: resolvedBaseURL } = await discoverProviderModelsWithFallback({
+        preferredBaseURL,
+        apiKey: key,
+        metadataProviderID: preset.metadataProviderID ?? String(preset.group),
+        fetchImpl,
+        timeoutMs,
+      });
       if (models.length === 0) {
         return {
           kind: 'failed' as const,
@@ -341,6 +424,7 @@ export const verifyVexonCode = async ({
       const connected: VexonConnectedProvider = {
         providerID: preset.providerID,
         key,
+        baseURL: resolvedBaseURL,
         models: mappedModels,
       };
       if (dynamic) connected.name = preset.name;
@@ -364,7 +448,7 @@ export const verifyVexonCode = async ({
     else failed.push(outcome.entry);
   }
 
-  return { status: 'connected', providers, failed };
+  return { status: 'connected', baseURL: verifiedBaseURL, providers, failed };
 };
 
 export const isVexonPresetId = (providerID: string): boolean =>
@@ -399,11 +483,16 @@ export const refreshVexonProviderModels = async ({
   const metadataProviderID = knownPreset?.metadataProviderID ?? dynamicMatch?.[1] ?? null;
 
   let models: VexonDiscoveredModel[];
+  let resolvedBaseURL = baseURL;
   try {
-    const discovered = await discoverProviderModels(
-      { baseURL, apiKey: key, metadataProviderID: metadataProviderID ?? undefined },
-      { fetch: fetchImpl, timeoutMs },
-    );
+    const discovered = await discoverProviderModelsWithFallback({
+      preferredBaseURL: baseURL === VEXON_GATEWAY_BASE_URL ? undefined : baseURL,
+      apiKey: key,
+      metadataProviderID: metadataProviderID ?? undefined,
+      fetchImpl,
+      timeoutMs,
+    });
+    resolvedBaseURL = discovered.baseURL;
     if (discovered.models.length === 0) {
       return { ok: false, error: 'The Vexon gateway returned no models for this provider' };
     }
@@ -427,6 +516,7 @@ export const refreshVexonProviderModels = async ({
   const written = writeVexonProviderConfig({
     providerID,
     providerName: knownPreset?.name,
+    baseURL: resolvedBaseURL,
     models,
     readLayers,
     writeLayer,
@@ -438,12 +528,14 @@ export const refreshVexonProviderModels = async ({
 export const writeVexonProviderConfig = ({
   providerID,
   providerName,
+  baseURL,
   models,
   readLayers = () => readConfigLayers(null),
   writeLayer = writeConfig,
 }: {
   providerID: string;
   providerName?: string | undefined;
+  baseURL?: string | undefined;
   models: readonly VexonDiscoveredModel[];
   readLayers?: () => OpenCodeConfigLayers;
   writeLayer?: typeof writeConfig;
@@ -453,7 +545,7 @@ export const writeVexonProviderConfig = ({
   if (!knownPreset && !dynamicMatch) return { ok: false, error: `Unknown provider preset: ${providerID}` };
 
   const resolvedName = knownPreset?.name ?? providerName ?? `Vexon ${formatDynamicGroupTitle(dynamicMatch?.[1] ?? providerID)}`;
-  const resolvedBaseURL = knownPreset?.baseURL ?? VEXON_GATEWAY_BASE_URL;
+  const resolvedBaseURL = baseURL?.trim() || knownPreset?.baseURL || VEXON_GATEWAY_BASE_URL;
 
   const layers = readLayers();
   const userPath = layers.paths.userPath;
