@@ -474,5 +474,8 @@
   "chat.errorResponse": {"selector": "[data-message-id] div:has(> button[aria-expanded]:not([aria-controls])) > div > pre", "means": "The opened provider response in a failed reply."},
   "chat.reasoningExpanded": {"selector": "[data-message-id] [aria-label=\"Collapse reasoning trace\"][aria-expanded=\"true\"]", "means": "The header of an open Thinking block."},
   "chat.reasoningBody": {"selector": "[data-reasoning-message-id] [data-scrollable=\"true\"] [data-markdown-content]", "means": "The reasoning text inside a Thinking block's body, excluding its folded preview."},
-  "chat.reasoningLine": {"selector": "[data-reasoning-message-id] [data-scrollable=\"true\"] [data-markdown-content] li", "means": "An individual list item in the reasoning body, used to check whether that item is in view."}
+  "chat.reasoningLine": {"selector": "[data-reasoning-message-id] [data-scrollable=\"true\"] [data-markdown-content] li", "means": "An individual list item in the reasoning body, used to check whether that item is in view."},
+  "chat.fileToolRow": {"selector": "[data-message-id] [role=\"button\"]:has([title$=\"{name}\"])", "means": "An expandable tool header showing the named file."},
+  "chat.fileToolQuickOpen": {"selector": "[data-message-id] [role=\"button\"]:has([title$=\"{name}\"]) button[aria-label=\"Open file\"]", "means": "The Open file arrow on the tool header for the named file."},
+  "chat.toolAttachmentTile": {"selector": "[data-message-id] button[aria-label=\"{name}\"]", "means": "A compact attachment tile in the expanded tool result, by its accessible file name."}
 }
