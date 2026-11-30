@@ -273,9 +273,9 @@ export class TranscriptList {
         const { scroller } = this.options;
         return {
             data: this.rows,
-            scroll: scroller.scrollTop,
+            scroll: scroller.scrollTop + this.deferredShift,
             scrollLength: scroller.clientHeight,
-            contentLength: scroller.scrollHeight,
+            contentLength: scroller.scrollHeight + Math.min(this.deferredShift, 0),
             positionAtIndex: (index) => {
                 const slot = this.slots[index];
                 return slot ? this.carrierTop(slot) - this.listTop() : undefined;
@@ -399,7 +399,7 @@ export class TranscriptList {
 
     private reportAtEnd(): void {
         const { scroller } = this.options;
-        const atEnd = scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight) <= AT_END_BAND_PX;
+        const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight - Math.max(this.deferredShift, 0) <= AT_END_BAND_PX;
         if (atEnd === this.atEnd) return;
         this.atEnd = atEnd;
         this.options.onIsAtEndChange(atEnd);

@@ -310,6 +310,20 @@ on an M5 without the skip, and 27-36% less at 4x CPU throttle (frames over
 20 ms 47 -> 18). A built row that does not change costs nothing off screen, so
 the list keeps at most six viewports of them and skips nothing.
 
+### Why the list reports geometry with the touch correction included
+
+On touch, a correction the list owes while the reader's finger scrolls is
+held as a `translateY` on the content node (`deferredShift`) and written to
+`scrollTop` once the scroll rests. Meanwhile `scrollTop` is not where the
+reader is. Chromium does not shrink `scrollHeight` for content moved up by a
+transform, and does grow it for content moved down. So the distance to the
+end the reader sees is `scrollHeight - scrollTop - clientHeight -
+max(shift, 0)`; `reportAtEnd` and `getState()` (`scroll` is `scrollTop +
+shift`, `contentLength` is `scrollHeight + min(shift, 0)`) use that one
+geometry, so the at-end report and the scroll hook's own check of it agree.
+With no correction pending, which is always the case off touch, both are
+the plain DOM numbers.
+
 ### Why the compensation runs in the resize observer
 
 The observer reports sizes after layout and before paint, so the viewport moves

@@ -249,6 +249,37 @@ function App() {
             restShift: read() === null ? null : read() - atStop,
         };
     };
+    // On touch, near the end: rows above the reader grow while the finger
+    // scrolls, so the correction waits as a transform on the content. The
+    // list's reported geometry has to be where the reader is, not where
+    // scrollTop is.
+    window.runEndScenario = async () => {
+        await frames(40);
+        document.documentElement.classList.toggle('mobile-pointer', params.get('touch') === 'true');
+        const scroller = list.getScrollableNode();
+        scroller.scrollTop = scroller.scrollHeight;
+        await frames(10);
+        const content = scroller.firstElementChild;
+        const visualBelow = () => content.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+        let worst = 0;
+        let pending = 0;
+        for (let i = 0; i < 6; i++) {
+            const rows = [...scroller.querySelectorAll('[data-turn-row]')];
+            const first = rows.findIndex(node => node.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top);
+            for (const node of rows.slice(Math.max(0, first - 3), Math.max(0, first - 1))) {
+                heights.set(node.dataset.turnRow, (heights.get(node.dataset.turnRow) ?? 180) + 30);
+            }
+            paintHeights();
+            scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -10, bubbles: true }));
+            scroller.scrollTop -= 5;
+            await frames(2);
+            const state = list.getState();
+            const reported = state.contentLength - state.scroll - state.scrollLength;
+            if (content.style.transform) pending += 1;
+            worst = Math.max(worst, Math.abs(reported - visualBelow()));
+        }
+        return { pending, worst: Math.round(worst) };
+    };
     return <Transcript rows={rows} footerHeight={footerHeight} />;
 }
 createRoot(document.getElementById('root')).render(
@@ -319,6 +350,17 @@ try {
     assert.equal(scrolls[true].corrections, 0, 'On touch, corrections wait until the scroll stops');
     assert.ok(Math.abs(scrolls[true].correctedAtRestPx) > 1, 'The deferred correction lands at rest');
     assert.ok(scrolls[true].restShift !== null && Math.abs(scrolls[true].restShift) <= 1, `The correction at rest moved the reader's row by ${scrolls[true].restShift}px`);
+    {
+        const loaded = client.once('Page.loadEventFired');
+        await client.send('Page.navigate', { url: `${origin}?period=5&step=137&touch=true` });
+        await loaded;
+        for (let attempt = 0; attempt < 100 && !(await evaluateValue(client, 'typeof window.runEndScenario === "function"')); attempt++) await wait(100);
+        const end = await evaluateValue(client, 'window.runEndScenario()');
+        console.log(JSON.stringify({ end: true, ...end }));
+        assert.deepEqual(exceptions, [], 'No browser runtime errors');
+        assert.ok(end.pending > 0, 'Near the end on touch, a correction waits while the finger scrolls');
+        assert.ok(end.worst <= 1, `The reported distance to the end differs from what the reader sees by ${end.worst}px`);
+    }
 } finally {
     client?.socket.close();
     if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
