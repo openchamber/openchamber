@@ -37,12 +37,14 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   scroll node; a built row more than six viewports away is released back to a
   shell that keeps its measured height. A turn's sticky prompt row counts as
   inside a window while any row of its turn is. The windows come from the
-  list's own geometry (`transcriptWindow.ts`): after a scroll, a resize or a
-  change of rows, one frame callback binary-searches the row positions for the
+  list's own geometry (`transcriptWindow.ts`): after a scroll, a resize of the
+  scroller, the list, its header or footer, a change of rows or the end of a
+  hold, one frame callback binary-searches the row positions for the
   four window edges, toggles `data-row-far` only where the edges moved and
   checks only built rows for release. After a change of rows it waits one
   frame, so the window is read after the resize observer has kept the reader
-  in place. Rows a selection spans and a row holding
+  in place. Queued builds and releases run after a fresh window pass when one
+  is waiting, so a jump never releases the row it lands on. Rows a selection spans and a row holding
   focus are not released; once the hold or the focus ends, rows outside the
   window are released then. New rows next to built rows are built at once, from
   both neighbours, up to two viewports from each, so an opened fold or an
