@@ -167,6 +167,7 @@ let hostStatusReadGate: ((read: number) => Promise<void>) | null = null;
 const publishedMoves: string[] = [];
 
 mock.module('@/lib/opencode/client', () => ({
+  isOpencodeNotFound: () => false,
   opencodeClient: {
     getSession: async (sessionId: string, via?: string | null, signal?: AbortSignal) => {
       if (sessionReadGate) await sessionReadGate(signal);
@@ -211,6 +212,9 @@ mock.module('@/lib/worktrees/worktreeStatus', () => ({
 }));
 
 mock.module('@/stores/useGlobalSessionsStore', () => ({
+  useGlobalSessionsStore: {
+    getState: () => ({ activeSessions: [], archivedSessions: [], entityById: new Map() }),
+  },
   resolveGlobalSessionDirectory: (session: Session & {
     directory?: string | null;
     project?: { worktree?: string | null } | null;
@@ -237,6 +241,7 @@ const getSessionLiveActivity = (sessionId: string): 'unknown' | 'idle' | 'active
 };
 
 mock.module('@/sync/session-actions', () => ({
+  reconcileExternallyDeletedSession: mock(),
   moveSessionToDirectory: async (session: Session, sourceDirectory: string, destinationDirectory: string, isCurrent?: () => boolean) => {
     moveCalls.push({ sessionId: session.id, sourceDirectory, destinationDirectory });
     const placedDirectory = await moveSessionImplementation(session, sourceDirectory, destinationDirectory);
