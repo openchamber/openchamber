@@ -2634,6 +2634,52 @@
           ]
         }
       ]
+    },
+    {
+      "id": "reasoning-disclosure",
+      "name": "Opening and following the agent's thinking",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/engine/native/assistant/reasoningPart.ts", "packages/ui/src/components/chat/engine/native/assistant/reasoningIsland.tsx", "packages/ui/src/components/chat/message/parts/ReasoningBody.tsx", "packages/ui/src/hooks/useReasoningBody.ts"],
+      "what": "A Thinking block opens to show the reasoning and folds back to its preview. Opening it during a reply keeps newly arriving lines in view.",
+      "reach": "With reasoning traces and collapsible thinking blocks enabled, click Thinking in a completed or streaming turn.",
+      "proof": "The reasoning body appears and disappears on click. Later reasoning comes into view while the response is still streaming, without scrolling the body by hand.",
+      "scenarios": [
+        {
+          "id": "toggle",
+          "kind": "path",
+          "title": "Clicking Thinking shows the reasoning and folds it again",
+          "steps": [
+            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true, "activityRenderMode": "summary"}},
+            {"do": "session.create", "as": "s", "title": "Reasoning disclosure"},
+            {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
+            {"do": "see", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep"},
+            {"do": "gone", "on": "chat.reasoningBody", "text": "Сигнал треба прокинути в sleep"},
+            {"do": "click", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep", "dismissToasts": true},
+            {"do": "see", "on": "chat.reasoningBody", "text": "Сигнал треба прокинути в sleep", "inView": true},
+            {"do": "click", "on": "chat.reasoningExpanded", "dismissToasts": true},
+            {"do": "gone", "on": "chat.reasoningBody", "text": "Сигнал треба прокинути в sleep"},
+            {"do": "see", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep"}
+          ]
+        },
+        {
+          "id": "follow-live",
+          "kind": "path",
+          "title": "A Thinking block opened during the stream keeps new reasoning in view",
+          "steps": [
+            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true, "expandReasoningWhileStreaming": false, "activityRenderMode": "summary"}},
+            {"do": "session.create", "as": "s", "title": "Live reasoning"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Check the migration batches one by one.", "model": "perf/stream-100cps", "wait": false},
+            {"do": "click", "on": "chat.reasoning", "text": "Thinking", "dismissToasts": true, "timeout": 60},
+            {"do": "see", "on": "chat.reasoningBody", "text": "First check the source inventory."},
+            {"do": "gone", "on": "chat.reasoningLine", "text": "The copied rows match the inventory.", "exact": true},
+            {"do": "see", "on": "chat.reasoningLine", "text": "The copied rows match the inventory.", "exact": true, "inView": true, "timeout": 45},
+            {"do": "fixture.request", "session": "s", "prompt": "Check the migration batches one by one.", "timeout": 5},
+            {"do": "see", "on": "chat.answer", "text": "The migration batches are verified.", "timeout": 60}
+          ]
+        }
+      ]
     }
   ]
 }
