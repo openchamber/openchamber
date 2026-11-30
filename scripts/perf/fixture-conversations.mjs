@@ -829,6 +829,17 @@ const VERIFY_TURNS = [
     prompt: "בבקשה קראו את ההערות לפני הסקירה",
     answer: "The review prompt arrived.\n",
   },
+  {
+    id: "verify_session_notices",
+    prompt: "Read the sample release notes.",
+    steps: [{ text: "Reading the release notes.", calls: [{ name: "read", arguments: { path: "session-notice-trigger.txt" } }] }],
+    answer: "The sample release notes are ready.\n",
+  },
+  {
+    id: "verify_session_notices_after_wake",
+    prompt: "The sample release checks passed.",
+    answer: "The sample release notes are ready.\n",
+  },
 ]
 
 const TURNS = [
