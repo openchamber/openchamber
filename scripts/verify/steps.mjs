@@ -309,8 +309,10 @@ const ACTIONS = {
     await ctx.page.reload()
     if (step.ready !== false) await waitForReady(ctx)
   },
-  async click(step, ctx) {
-    const point = await ctx.page.click(resolveTarget(step, ctx), timeoutOf(step), { button: ["right", "long"].includes(step.button) ? step.button : "left", count: step.clicks ?? 1, modifiers: step.mods ?? [], onCovered: step.dismissToasts ? (deadline) => ACTIONS["toast.dismiss"](step, ctx, deadline) : undefined })
+  async click(step, ctx, allowCover) {
+    const target = resolveTarget(step, ctx)
+    if (allowCover) target.allowCover = allowCover
+    const point = await ctx.page.click(target, timeoutOf(step), { button: ["right", "long"].includes(step.button) ? step.button : "left", count: step.clicks ?? 1, modifiers: step.mods ?? [], onCovered: step.dismissToasts ? (deadline) => ACTIONS["toast.dismiss"](step, ctx, deadline) : undefined })
     if (!point) fail(`nothing to click: ${describe(step)} is not visible`)
     if (!point.hits) fail(`nothing to click: ${describe(step)} stays covered by another element`)
   },
@@ -558,6 +560,10 @@ const ACTIONS = {
   },
   async pause(step) {
     await wait(step.ms)
+  },
+  async "click.at"(step, ctx) {
+    if (!step.to?.on) fail("click.at needs \"to\" with the allowed cover's \"on\"")
+    await ACTIONS.click(step, ctx, resolveTarget(step.to, ctx).selector)
   },
 }
 

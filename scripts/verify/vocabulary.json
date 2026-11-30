@@ -481,5 +481,9 @@
   "chat.readFileButton": {"selector": "[data-message-id] div:has(> span[title=\"Read File\"]) > button[title=\"{name}\"]", "means": "The file button on a Read File row, by its path."},
   "chat.timelineDisclosure": {"selector": "[data-notice-row] [role=\"button\"][aria-label=\"{label}\"]", "means": "A timeline notice's disclosure, by its Show or Hide label."},
   "chat.timelineBody": {"selector": "[data-notice-row] [data-message-text-export-source] [data-markdown-content]", "means": "Rendered Markdown in the expanded body of a timeline notice."},
-  "chat.timelineOpenSession": {"selector": "[data-notice-row] [data-message-actions] button", "means": "The Open session button in an expanded notice; pair it with its visible label."}
+  "chat.timelineOpenSession": {"selector": "[data-notice-row] [data-message-actions] button", "means": "The Open session button in an expanded notice; pair it with its visible label."},
+  "chat.focusedMore": {"selector": "[data-{region}] button[aria-label=\"More actions\"]:focus", "means": "The focused More actions button in a prompt's action row or an answer's footer."},
+  "menu.focusedItem": {"selector": "[role=\"menu\"] [role=\"menuitem\"]:focus", "means": "The open menu item with keyboard focus; pair it with its visible label."},
+  "menu.backdrop": {"selector": "[data-base-ui-inert][role=\"presentation\"]:not([inert]):has(+ * [data-slot=\"dropdown-menu-content\"][id=\"{popup}\"])", "means": "The active backdrop belonging to the menu named by the trigger's aria-controls."},
+  "chat.closedMore": {"selector": "[data-{region}] button[aria-label=\"More actions\"][aria-expanded=\"false\"]", "means": "The More actions button in a prompt or answer whose menu is closed."}
 }
