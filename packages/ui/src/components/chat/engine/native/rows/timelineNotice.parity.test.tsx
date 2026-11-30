@@ -192,6 +192,27 @@ test('a session prompt opens details by keyboard and delegates its native action
     expect(harness.hub.getSnapshot()).toHaveLength(0);
 });
 
+for (const { label, status, output, truncated, shown, hidden } of [
+    { label: 'last failure line', status: 'exited', output: 'Opening terminal\nsudo: a password is required\n', truncated: false, shown: 'sudo: a password is required', hidden: 'Opening terminal' },
+    { label: 'no output', status: 'exited', output: '', truncated: false, shown: 'exited (1)', hidden: null },
+    { label: 'timeout', status: 'timeout', output: 'Compiling 34/120\n', truncated: false, shown: 'timeout', hidden: 'Compiling 34/120' },
+    { label: 'truncated output', status: 'exited', output: '1\n2\n16566\n', truncated: true, shown: 'exited (1)', hidden: '16566' },
+] as const) {
+    test(`collapsed shell notice reports ${label}`, async () => {
+        await draw(firstRow({ ...shell, command: 'sudo true', status, exit: 1,
+            output: { output, cursor: output.length, size: output.length, truncated } }, true));
+        expect(harness.native.textContent).toContain('sudo true');
+        expect(harness.native.textContent).toContain(shown);
+        if (hidden) expect(harness.native.textContent).not.toContain(hidden);
+    });
+}
+
+test('an older completed compaction without a recorded model has no attribution', async () => {
+    await draw(firstRow({ ...compaction, model: undefined }, true));
+    expect(harness.native.textContent).toContain('Conversation compacted');
+    expect(harness.native.textContent).not.toContain(' · ');
+});
+
 test('session prompts follow the live title across directories and keep surface-specific actions', async () => {
     useUIStore.setState({ isMobile: true });
     const row = turnHead(user, true);

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Message } from '@/lib/opencode/model';
 
 
-export type WorkflowReportState = 'completed' | 'failed' | 'stopped' | 'declined';
+type WorkflowReportState = 'completed' | 'failed' | 'stopped' | 'declined';
 
 export type WorkflowReport = {
   runId: string;

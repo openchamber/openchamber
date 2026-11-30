@@ -1,6 +1,4 @@
-import React from 'react';
-
-import { useI18n } from '@/lib/i18n';
+import type { useI18n } from '@/lib/i18n';
 import type { Part } from '@/lib/opencode/model';
 import { isFileChangeTool } from '@/lib/opencode/tools';
 import { countActivityGroup } from '../lib/turns/activityGroups';
@@ -51,12 +49,5 @@ const describe = (counts: ReturnType<typeof countActivityGroup>, summary: LiveAc
 export const activityDescription = (messages: readonly ChatMessageEntry[], parts: readonly Part[], t: Translate): ActivityDescription => (
     describe(countActivityGroup(parts), summarizeLiveActivity(messages), parts, t)
 );
-
-export const useActivityDescription = (messages: readonly ChatMessageEntry[], parts: readonly Part[]): ActivityDescription => {
-    const { t } = useI18n();
-    const counts = React.useMemo(() => countActivityGroup(parts), [parts]);
-    const summary = React.useMemo(() => summarizeLiveActivity(messages), [messages]);
-    return describe(counts, summary, parts, t);
-};
 
 export const isActivityDescribed = ({ files, labels }: ActivityDescription): boolean => files > 0 || labels.length > 0;

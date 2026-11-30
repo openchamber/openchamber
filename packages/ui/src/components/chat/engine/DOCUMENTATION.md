@@ -235,9 +235,10 @@ per row.
   tooltip-trigger attributes on React ones, so a test asserts tooltip labels
   itself). New parity tests use it; `islandHub.test.tsx` shows
   the pattern.
-- Parity: each view has a `*.parity.test.tsx` that renders the React component
-  and the native view for the same inputs in happy-dom and compares
-  `canonicalHtml` (`native/canonicalHtml.ts`) with island hosts unwrapped. A
+- Parity: a `*.parity.test.tsx` renders the native view in happy-dom and
+  compares `canonicalHtml` (`native/canonicalHtml.ts`) with island hosts
+  unwrapped. The expected markup comes from the React component for the same
+  input, either rendered in the test or stored as a fixture. A
   DOM difference is a bug unless the doc of that module names it. Behavior
   that HTML does not show (a click calling a store action, keyboard handling,
   focus, a tooltip label, an overlay opening) gets its own assertion in the
@@ -246,9 +247,10 @@ per row.
   right before it acts. Compare DOM nodes as `expect(a === b).toBe(true)`:
   when `toBe(node)` fails, bun prints the happy-dom node and the test hangs
   until its timeout.
-- The React component a view replaces stays as the parity oracle while the
-  branch is open. When the branch lands, an oracle with no product importer is
-  deleted and its test keeps the canonical HTML it produced as a fixture.
+- React components still rendered by the product stay as live oracles so the
+  two renderers cannot drift silently. Turn lines, turn folds, and timeline
+  notices compare against canonical HTML captured from their retired React
+  renderers. The fixture header identifies the renderer and source commit.
 - Updates: a view compares its input with the last one before touching the DOM;
   a live publish touches only views of the tail's message.
 - Dispose: a view removes its listeners, observers, animations, timers, row
@@ -347,7 +349,7 @@ Prompt origins and subagent runs resolve the latest live session across
 directories, with the saved origin title and message time as fallbacks. The
 column shares that lookup, surface mode, and session actions across its notices.
 Changes to session activity timestamps alone leave the environment unchanged.
-The React notice components stay as parity oracles. Delegated tooltip labels
+Canonical HTML fixtures preserve notice markup. Delegated tooltip labels
 replace Base UI's private trigger marker and generated trigger ID.
 
 ### Why timeline notice bodies keep their shared renderers

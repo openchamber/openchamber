@@ -5,9 +5,9 @@
 The native row owns the message and answer wrappers, slice attributes, live
 reply text, reasoning disclosure, tool ordering, final activity, session notices, error content,
 attachment tiles, footer layout, and changed-file pills. The row input carries the timeline's slice and activity
-state. Notice rows outside an assistant message still route through
-`TimelineNotice`. The fold itself stays React and passes its trimming and
-hoisting state to the same native assistant view.
+state. The native timeline notice view handles notices outside assistant
+messages. The native fold passes its trimming and hoisting state to the
+assistant view.
 
 React mounts selection menus and checkboxes, expanded reasoning bodies,
 expanded notice details, shown cards, attachment thumbnails, and

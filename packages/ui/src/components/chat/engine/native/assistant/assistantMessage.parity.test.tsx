@@ -6,6 +6,7 @@ import { Window } from 'happy-dom';
 import { installDom } from '../testing/dom';
 import type { ThemeContextValue } from '@/contexts/theme-system-context';
 import type { RuntimeAPIs } from '@/lib/api/types';
+import { FULL_CONTEXT_DIFF_LINES } from '@/components/views/diffView/diffContextLines';
 import type { AssistantMessage, Part, ReasoningPart, TextPart, ToolPart } from '@/lib/opencode/model';
 import type { SessionNotice } from '@/lib/opencode/session-notices';
 import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
@@ -20,7 +21,7 @@ const moduleDom = installDom();
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { getRegisteredRuntimeAPIs, registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
 const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
-const { I18nProvider } = await import('@/lib/i18n');
+const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
 const { sessionNoticePart } = await import('@/lib/opencode/session-notices');
 const { getDefaultTheme } = await import('@/lib/theme/themes');
 const { useUIStore } = await import('@/stores/useUIStore');
@@ -52,8 +53,8 @@ const { createNativeAssistantMessage } = await import('./assistantMessage');
 await moduleDom.restore();
 
 const unavailable = (): never => { throw new Error('Rendering called an unexpected runtime API'); };
-const runtimeApis = (runtime: RuntimeAPIs['runtime']): RuntimeAPIs => ({
-    runtime,
+const runtimeApis = (runtime: RuntimeAPIs['runtime'], editor?: RuntimeAPIs['editor']): RuntimeAPIs => ({
+    runtime, editor,
     get terminal() { return unavailable(); },
     get git() { return unavailable(); },
     files: { listDirectory: unavailable, search: unavailable, createDirectory: unavailable },
@@ -178,8 +179,8 @@ afterEach(async () => {
     }
 });
 
-function NativeFixture({ value, hub }: { value: AssistantMessageInput; hub: IslandHub }) {
-    const context = useNativeContext(hub, sessionId, undefined);
+function NativeFixture({ value, hub, directory }: { value: AssistantMessageInput; hub: IslandHub; directory?: string }) {
+    const context = useNativeContext(hub, sessionId, directory);
     const ref = React.useRef<HTMLDivElement>(null);
     React.useLayoutEffect(() => {
         if (view) {
@@ -193,14 +194,14 @@ function NativeFixture({ value, hub }: { value: AssistantMessageInput; hub: Isla
     return <div data-native="" ref={ref}><IslandHost hub={hub} /></div>;
 }
 
-async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub()) {
+async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string) {
     await act(async () => {
         root.render(
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
                 <SyncProvider sdk={sdk} directory="">
                     <ThemeSystemContext.Provider value={themeContext}>
                         <I18nProvider>
-                            <ChatColumnSessionContext.Provider value={{ sessionId, directory: null }}>
+                            <ChatColumnSessionContext.Provider value={{ sessionId, directory: directory ?? null }}>
                                 <ChatSurfaceContext.Provider value={surface}>
                                     <div data-react="">
                                         <MessageSliceContext.Provider value={value.slice ?? null}>
@@ -215,7 +216,7 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
                                             </LiveFinalActivityContext.Provider>
                                         </MessageSliceContext.Provider>
                                     </div>
-                                    <NativeFixture value={value} hub={hub} />
+                                    <NativeFixture value={value} hub={hub} directory={directory} />
                                 </ChatSurfaceContext.Provider>
                             </ChatColumnSessionContext.Provider>
                         </I18nProvider>
@@ -301,6 +302,81 @@ test('completed answer includes duration, action buttons and native file pills',
     await draw({ ...value, turnGroupingContext: { ...value.turnGroupingContext, changedFiles: value.turnGroupingContext.changedFiles.slice(0, 4) } }, 'default', hub);
     expect(markup(native)).toBe(markup(react));
     expect(nativeOverflow.isConnected).toBe(false);
+});
+
+test('expanded changed files keep their order and the toggle keeps focus across locale changes', async () => {
+    const changedFiles = Array.from({ length: 100 }, (_, index) => ({ file: `src/file-${index}.ts`, additions: 1, deletions: 0 }));
+    const value = { ...assistant(), turnGroupingContext: { ...turn, changedFiles } };
+    const { native, hub } = await draw(value);
+    const overflow = errorButton(native, '[data-message-footer] > .flex-wrap button[aria-expanded]');
+    const paths = () => Array.from(native.querySelectorAll('[data-message-footer] button[title]'), (chip) => chip.getAttribute('title'));
+    expect(overflow.textContent).toBe('+96');
+    expect(paths()).toEqual(changedFiles.slice(0, 4).map(({ file }) => file));
+    overflow.focus();
+    await act(async () => overflow.click());
+    await draw({ ...value, turnGroupingContext: { ...turn, changedFiles: [...changedFiles] } }, 'default', hub);
+    const previousLocale = useI18nStore.getState().locale;
+    try {
+        await act(async () => {
+            useI18nStore.getState().setLocale('uk');
+            await import('@/lib/i18n/messages/uk');
+        });
+        expect(overflow.getAttribute('aria-label')).toBe('Показати менше файлів');
+        expect(paths()).toEqual(changedFiles.map(({ file }) => file));
+        await act(async () => overflow.click());
+        expect(overflow.getAttribute('aria-label')).toBe('Інші змінені файли (96)');
+        expect(document.activeElement === overflow).toBe(true);
+        expect(paths()).toEqual(changedFiles.slice(0, 4).map(({ file }) => file));
+    } finally {
+        await act(async () => useI18nStore.getState().setLocale(previousLocale));
+    }
+});
+
+test('only a finished answer offers changed files and routes to the correct turn', async () => {
+    const changedFiles = [{ file: 'src/older.ts' }];
+    const historical = { ...turn, changedFiles, isLatestTurn: false };
+    const value = { ...assistant(), turnGroupingContext: historical };
+    const beforeStop = { ...assistant([response], { finish: 'tool-calls' }), turnGroupingContext: historical };
+    const { native, hub } = await draw(beforeStop);
+    expect(native.querySelector('[title="src/older.ts"]')).toBeNull();
+    const oldSession = useSessionUIStore.getState().currentSessionId;
+    useSessionUIStore.setState({ currentSessionId: 'other-session' });
+    try {
+        for (const isLatestTurn of [false, true]) {
+            await draw({ ...value, turnGroupingContext: { ...historical, isLatestTurn } }, 'default', hub);
+            const chip = errorButton(native, 'button[aria-label="Open src/older.ts"]');
+            expect(chip.textContent).toBe('older.ts');
+            await act(async () => chip.click());
+            expect(useUIStore.getState().pendingTurnDiffFile).toEqual({
+                file: 'src/older.ts', sessionId, turnId: isLatestTurn ? undefined : turn.snapshotTurnId, panelSessionId: 'other-session',
+            });
+        }
+        await draw({ ...value, turnGroupingContext: { ...historical, snapshotTurnId: undefined } }, 'default', hub);
+        expect(native.querySelector('span[title="src/older.ts"]')?.textContent).toBe('older.ts');
+        expect(native.querySelector('button[title="src/older.ts"]')).toBeNull();
+    } finally {
+        await act(async () => useSessionUIStore.setState({ currentSessionId: oldSession }));
+    }
+});
+
+test('a historical changed-file chip opens the pinned session diff in VS Code', async () => {
+    const patch = '--- a/src/older.ts\n+++ b/src/older.ts\n@@ -1 +1 @@\n-old\n+new\n';
+    const getDiff = spyOn(opencodeClient, 'getSessionTurnDiff').mockResolvedValue([{ file: 'src/older.ts', patch, status: 'modified', additions: 1, deletions: 1 }]);
+    const opened: unknown[][] = [];
+    registerRuntimeAPIs(runtimeApis({ platform: 'vscode', isDesktop: false, isVSCode: true }, {
+        openDiff: async (...args) => { opened.push(args); },
+        openFile: async () => { throw new Error('Expected the historical diff'); },
+    }));
+    try {
+        const { native } = await draw({ ...assistant(), turnGroupingContext: {
+            ...turn, isLatestTurn: false, changedFiles: [{ file: 'src/older.ts' }],
+        } }, 'default', undefined, '/project');
+        await act(async () => errorButton(native, 'button[aria-label="Open src/older.ts"]').click());
+        expect(getDiff.mock.calls).toEqual([[sessionId, { directory: '/project', from: turn.snapshotTurnId, context: FULL_CONTEXT_DIFF_LINES }]]);
+        expect(opened).toEqual([['', '/project/src/older.ts', undefined, { line: 1, patch, snapshot: true }]]);
+    } finally {
+        getDiff.mockRestore();
+    }
 });
 test('streaming answer uses the live phase', async () => {
     const value = streaming('One finished sentence.\n\nThe next starts');
