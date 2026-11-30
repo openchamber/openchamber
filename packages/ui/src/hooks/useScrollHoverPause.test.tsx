@@ -6,7 +6,7 @@ import { useScrollHoverPause } from './useScrollHoverPause';
 const dom = new Window({ url: 'http://scroll-hover-pause.test' });
 const originals = new Map<string, PropertyDescriptor | undefined>();
 for (const [name, value] of Object.entries({
-  window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node, Event: dom.Event,
+  window: dom, document: dom.document, navigator: dom.navigator, HTMLElement: dom.HTMLElement, Element: dom.Element, Node: dom.Node, Event: dom.Event, MouseEvent: dom.MouseEvent, PointerEvent: dom.PointerEvent,
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -41,14 +41,17 @@ const mount = async () => {
   return { scroller, fire, unmount: () => act(async () => root.unmount()) };
 };
 
-test('a mouse scroll pauses pointer events on the content until the scroll rests', async () => {
+test('a wheel pauses hover on the content until the scroll rests, and the shield tracks the viewport height', async () => {
   const { scroller, fire, unmount } = await mount();
   jest.useFakeTimers();
   try {
     fire('scroll');
+    expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+    fire('wheel');
     expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
+    expect(scroller.style.getPropertyValue('--oc-scroll-shield-height')).toBe(`${scroller.clientHeight}px`);
     jest.advanceTimersByTime(100);
-    fire('scroll');
+    fire('wheel');
     jest.advanceTimersByTime(100);
     expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
     jest.advanceTimersByTime(100);
@@ -59,21 +62,39 @@ test('a mouse scroll pauses pointer events on the content until the scroll rests
   await unmount();
 });
 
-test('a scroll with a button held or from touch does not pause, and a press ends a pause', async () => {
+test('moving the pointer or pressing ends a pause, and unmount clears it', async () => {
   const { scroller, fire, unmount } = await mount();
-  fire('scroll');
-  fire('pointerdown', { pointerType: 'mouse' });
-  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('scroll');
-  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('pointerup');
-  fire('pointerdown', { pointerType: 'touch' });
-  fire('pointerup');
-  fire('scroll');
-  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
-  fire('pointermove', { pointerType: 'mouse' });
-  fire('scroll');
+  fire('wheel');
+  fire('pointermove', { movementX: 0, movementY: 0 });
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(true);
+  fire('pointermove', { movementX: 0, movementY: 2 });
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  fire('wheel');
+  fire('pointerdown');
+  expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+  fire('wheel');
   await unmount();
   expect(scroller.hasAttribute('data-scroll-paused')).toBe(false);
+});
+
+test('a click pressed on the shield goes to what lies under the pointer', async () => {
+  const { scroller, unmount } = await mount();
+  const shield = document.createElement('div');
+  shield.className = 'oc-scroll-shield';
+  const button = document.createElement('button');
+  scroller.append(shield, button);
+  let clicks = 0;
+  button.addEventListener('click', () => { clicks += 1; });
+  const elementFromPoint = document.elementFromPoint;
+  document.elementFromPoint = () => button;
+  try {
+    shield.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    scroller.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(clicks).toBe(1);
+    scroller.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(clicks).toBe(1);
+  } finally {
+    document.elementFromPoint = elementFromPoint;
+  }
+  await unmount();
 });

@@ -3,53 +3,68 @@ import React from 'react';
 import { afterDelay } from '@/lib/timing/afterDelay';
 
 const REST_MS = 150;
+const SHIELD_CLASS = 'oc-scroll-shield';
+
+type Press = { x: number; y: number };
 
 export const useScrollHoverPause = (scroller: HTMLElement | null): void => {
     React.useEffect(() => {
         if (!scroller) return;
-        let pressed = false;
-        let touch = false;
         let cancelRest: (() => void) | null = null;
+        let shieldPress: Press | null = null;
+        const paused = () => scroller.hasAttribute('data-scroll-paused');
+        const fitShield = () => {
+            scroller.style.setProperty('--oc-scroll-shield-height', `${scroller.clientHeight}px`);
+        };
         const resume = () => {
+            cancelRest?.();
             cancelRest = null;
             scroller.removeAttribute('data-scroll-paused');
         };
-        const onPointerDown = (event: PointerEvent) => {
-            pressed = true;
-            touch = event.pointerType === 'touch' || event.pointerType === 'pen';
-            if (cancelRest) {
-                cancelRest();
-                resume();
-            }
-        };
-        const onPointerUp = () => {
-            pressed = false;
-        };
-        const onScroll = () => {
-            if (pressed || touch) return;
-            if (!scroller.hasAttribute('data-scroll-paused')) {
-                scroller.style.setProperty('--oc-scroll-shield-height', `${scroller.clientHeight}px`);
+        const onWheel = () => {
+            if (!paused()) {
+                fitShield();
                 scroller.setAttribute('data-scroll-paused', '');
             }
             cancelRest?.();
             cancelRest = afterDelay(REST_MS, resume);
         };
         const onPointerMove = (event: PointerEvent) => {
-            if (event.pointerType === 'mouse') touch = false;
+            if (paused() && (event.movementX !== 0 || event.movementY !== 0)) resume();
         };
-        scroller.addEventListener('scroll', onScroll, { passive: true });
-        scroller.addEventListener('pointerdown', onPointerDown, { passive: true });
+        const onPointerDown = (event: PointerEvent) => {
+            const target = event.target;
+            shieldPress = target instanceof Element && target.classList.contains(SHIELD_CLASS)
+                ? { x: event.clientX, y: event.clientY }
+                : null;
+            if (paused()) resume();
+        };
+        const onClick = (event: MouseEvent) => {
+            const press = shieldPress;
+            shieldPress = null;
+            if (!press || event.target !== scroller) return;
+            const under = document.elementFromPoint(event.clientX, event.clientY);
+            if (!under || under === scroller || !scroller.contains(under)) return;
+            event.stopImmediatePropagation();
+            under.dispatchEvent(new MouseEvent('click', event));
+        };
+        const resizeObserver = typeof ResizeObserver === 'undefined'
+            ? null
+            : new ResizeObserver(() => {
+                if (paused()) fitShield();
+            });
+        resizeObserver?.observe(scroller);
+        scroller.addEventListener('wheel', onWheel, { passive: true });
         scroller.addEventListener('pointermove', onPointerMove, { passive: true });
-        window.addEventListener('pointerup', onPointerUp, { passive: true });
-        window.addEventListener('pointercancel', onPointerUp, { passive: true });
+        scroller.addEventListener('pointerdown', onPointerDown, { passive: true });
+        scroller.addEventListener('click', onClick, true);
         return () => {
-            cancelRest?.();
             resume();
-            scroller.removeEventListener('scroll', onScroll);
-            scroller.removeEventListener('pointerdown', onPointerDown);
+            resizeObserver?.disconnect();
+            scroller.removeEventListener('wheel', onWheel);
             scroller.removeEventListener('pointermove', onPointerMove);
-            window.removeEventListener('pointerup', onPointerUp);
-            window.removeEventListener('pointercancel', onPointerUp);
+            scroller.removeEventListener('pointerdown', onPointerDown);
+            scroller.removeEventListener('click', onClick, true);
         };
     }, [scroller]);
 };
