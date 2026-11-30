@@ -1731,6 +1731,25 @@
             {"do": "click", "on": "composer.stop"},
             {"do": "session.idle", "session": "s", "timeout": 10}
           ]
+        },
+        {
+          "id": "waiting",
+          "kind": "path",
+          "title": "A plugin notice that arrives before the first step shows under its prompt and stays there",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat waiting notice"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Wait before answering", "model": "perf/think-30s", "wait": false},
+            {"do": "session.busy", "session": "s"},
+            {"do": "see", "on": "chat.userBubble", "text": "Wait before answering"},
+            {"do": "session.notice", "session": "s", "text": "The verify plugin is warming up.", "description": "Verify plugin warm-up"},
+            {"do": "see", "on": "chat.notice", "text": "Verify plugin warm-up", "inView": true},
+            {"do": "above", "on": "chat.userBubble", "text": "Wait before answering", "to": {"on": "chat.notice", "text": "Verify plugin warm-up"}},
+            {"do": "click", "on": "composer.stop"},
+            {"do": "session.idle", "session": "s", "timeout": 10},
+            {"do": "see", "on": "chat.notice", "text": "Verify plugin warm-up", "count": 1},
+            {"do": "above", "on": "chat.userBubble", "text": "Wait before answering", "to": {"on": "chat.notice", "text": "Verify plugin warm-up"}}
+          ]
         }
       ]
     },
