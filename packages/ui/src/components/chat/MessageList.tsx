@@ -184,6 +184,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
             <LiveTailSource entry={trailingStreamingEntry} directory={directory}
                 showTurnChangedFiles={showTurnChangedFiles} store={liveTail} />
             <div ref={transcript.setScroller} {...scrollContainerProps} data-transcript="">
+                <div className="oc-scroll-shield" aria-hidden="true" />
                 <div className="oc-transcript-content">
                     <div ref={transcript.setHeader}>{listHeader}</div>
                     <div ref={transcript.setList} />

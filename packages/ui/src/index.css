@@ -1063,13 +1063,34 @@ html:not(.dark) .chat-scroll {
 }
 
 /* While a mouse or trackpad scrolls the transcript (useScrollHoverPause),
-   its content takes no pointer events, so :hover stays put. Tailwind's
+   a transparent shield covers its viewport, so :hover stays put. Tailwind's
    group-hover compiles to `:is(:where(.group):hover *)`, and that trailing
    `*` makes every hover change restyle the hovered element's whole subtree:
    a row entering or leaving under a still pointer restyled a whole message,
-   tens of milliseconds a frame. */
-[data-scroll-paused] > .oc-transcript-content {
-  pointer-events: none;
+   tens of milliseconds a frame. A shield on top, not `pointer-events: none`
+   on the content: hit tests stop at the shield, while with the content
+   passing events through each one walked the whole transcript (2.7 to 13
+   ms/s on M5). The shield sits inside the scroller, so the wheel still
+   scrolls it; it is sticky with no height and covers exactly the viewport
+   (--oc-scroll-shield-height), so it adds no scrollable overflow. */
+.oc-scroll-shield {
+  display: none;
+}
+
+[data-scroll-paused] > .oc-scroll-shield {
+  display: block;
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 1001;
+}
+
+[data-scroll-paused] > .oc-scroll-shield::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: var(--oc-scroll-shield-height, 0px);
 }
 
 /* The sticky prompt: the row sticks inside its turn's group, so it leaves

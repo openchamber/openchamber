@@ -27,7 +27,10 @@ export const useScrollHoverPause = (scroller: HTMLElement | null): void => {
         };
         const onScroll = () => {
             if (pressed || touch) return;
-            if (!scroller.hasAttribute('data-scroll-paused')) scroller.setAttribute('data-scroll-paused', '');
+            if (!scroller.hasAttribute('data-scroll-paused')) {
+                scroller.style.setProperty('--oc-scroll-shield-height', `${scroller.clientHeight}px`);
+                scroller.setAttribute('data-scroll-paused', '');
+            }
             cancelRest?.();
             cancelRest = afterDelay(REST_MS, resume);
         };
