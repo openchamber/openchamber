@@ -1,3 +1,4 @@
+import * as os from 'os';
 import * as path from 'path';
 
 import {
@@ -10,7 +11,10 @@ import {
 import type { ProjectStartCommandSource } from '../../web/server/lib/opencode/project-start-command.js';
 import { getOpenChamberDataDir } from './openchamberSessionState';
 
-export const openCodeTrust = createOpenCodeTrust({ storePath: path.join(getOpenChamberDataDir(), 'opencode-trust.json') });
+export const openCodeTrust = createOpenCodeTrust({
+  storePath: path.join(getOpenChamberDataDir(), 'opencode-trust.json'),
+  ownFolderRoots: [path.join(os.homedir(), '.config', 'openchamber', 'chats')],
+});
 
 export type OpenCodeTrustGuard = Pick<OpenCodeTrust, 'refusalFor'>;
 

@@ -64,6 +64,7 @@ export type TrustFileSystem = Pick<typeof fs.promises, 'stat' | 'lstat' | 'readd
 export interface TrustOptions {
   storePath: string;
   listKnownDirectories?: (() => Promise<string[]>) | null;
+  ownFolderRoots?: string[];
   homeDirectory?: string;
   fsPromises?: TrustFileSystem;
   now?: () => number;
