@@ -21,7 +21,8 @@ const stand = (names: string[]) => {
     for (const node of nodes.values()) parent.append(node);
     const moved: string[] = [];
     const insertBefore = parent.insertBefore.bind(parent);
-    const nameOf = new Map([...nodes].map(([name, node]) => [node as Node, name] as const));
+    const nameOf = new Map<Node, string>();
+    for (const [name, node] of nodes) nameOf.set(node, name);
     Object.defineProperty(parent, 'insertBefore', {
         value: (node: Node, child: Node | null) => {
             moved.push(nameOf.get(node) ?? 'new');
