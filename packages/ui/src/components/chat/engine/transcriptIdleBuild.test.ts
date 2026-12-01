@@ -9,6 +9,7 @@ const stand = () => {
     const order: number[] = [];
     let pending: ((budget: number) => void) | null = null;
     let passPending = false;
+    const taken = new Set<Row>();
     const builds = new IdleBuilds<Row>({
         connected: () => true,
         owns: () => true,
@@ -19,10 +20,12 @@ const stand = () => {
         scroller: () => ({ scrollTop: 2000, clientHeight: 600 }) as HTMLElement,
         shift: () => 0,
         passPending: () => passPending,
+        shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built && taken.has(row)),
         idle: (run) => { pending = run; return () => { pending = null; }; },
     });
     const idle = (budget: number) => { const run = pending; pending = null; run?.(budget); };
-    return { rows, order, builds, idle, waiting: () => pending !== null, setPassPending: (value: boolean) => { passPending = value; } };
+    const take = (list: Row[]) => { for (const row of list) taken.add(row); builds.take(list); };
+    return { rows, order, builds: { take, stop: () => builds.stop() }, idle, waiting: () => pending !== null, setPassPending: (value: boolean) => { passPending = value; } };
 };
 
 test('rows about to come on screen and sticky heads build at once, the rest in idle time nearest first', () => {
@@ -68,10 +71,12 @@ test('rows a build brings on screen build in the same take', () => {
         scroller: () => ({ scrollTop: 2000, clientHeight: 600 }) as HTMLElement,
         shift: () => 0,
         passPending: () => false,
+        shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built),
         idle: () => () => {},
     });
-    builds.take([rows[31], rows[36], rows[39]]);
-    // The viewport now reaches row 38 with its margin: 36 builds in the same
-    // take, 39 stays for idle time.
-    expect(order).toEqual([31, 36]);
+    // Only row 31 was in the window the pass computed; the rows it pulls on
+    // screen were never queued and still build in the same take.
+    for (const row of rows.slice(14, 33)) if (row.index !== 31) row.built = true;
+    builds.take([rows[31]]);
+    expect(order).toEqual([31, 33, 34, 35, 36, 37, 38]);
 });

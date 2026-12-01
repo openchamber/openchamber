@@ -16,6 +16,7 @@ export type IdleBuildHost<S extends IdleBuildSlot> = {
     scroller: () => HTMLElement;
     shift: () => number;
     passPending: () => boolean;
+    shellsIn: (first: number, last: number) => readonly S[];
     idle?: typeof onIdle;
 };
 
@@ -38,8 +39,9 @@ export class IdleBuilds<S extends IdleBuildSlot> {
             const { top, height } = this.viewport();
             const first = this.host.indexAt(top - height * URGENT_BUILD_VIEWPORTS);
             const last = this.host.indexAt(top + height * (1 + URGENT_BUILD_VIEWPORTS));
-            const urgent = [...this.queue].filter((slot) => slot.sticky || (slot.index >= first && slot.index <= last));
-            if (urgent.length === 0) break;
+            const urgent = new Set([...this.queue].filter((slot) => slot.sticky));
+            for (const slot of this.host.shellsIn(first, last)) urgent.add(slot);
+            if (urgent.size === 0) break;
             for (const slot of urgent) {
                 this.queue.delete(slot);
                 this.host.build(slot);
