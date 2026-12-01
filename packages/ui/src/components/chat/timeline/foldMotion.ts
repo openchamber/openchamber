@@ -26,6 +26,8 @@ const onScreen = (box: Box, container: Box): boolean => box.top < container.top 
 
 const runningMotions = new WeakMap<HTMLElement, () => void>();
 
+export const isFoldMotionRunning = (container: HTMLElement): boolean => runningMotions.has(container);
+
 export const stopFoldMotion = (container: HTMLElement): void => {
     runningMotions.get(container)?.();
     runningMotions.delete(container);

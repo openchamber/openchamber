@@ -66,9 +66,12 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   top and its offset from it (the first row when the viewport's top is in the
   list header). A scroll moves the anchor's offset by the scroll's delta; after
   a row or the list changes size, and on each scroll, the list moves the
-  viewport so the anchor keeps its offset, and takes the row now at the top
-  once the anchor left the viewport. Its own writes do not move the anchor. At
-  the end the scroll hook keeps the end, and the list keeps no anchor.
+  viewport so the anchor keeps its offset. After each scroll the anchor then
+  steps up to the row now at the viewport's top (`transcriptAnchor.ts`,
+  `anchorAtTop`; not while a fold's motion moves rows, `rowsMoving`), and the
+  list takes the row at the top once the anchor left the viewport. Its own
+  writes do not move the anchor. At the end the scroll hook keeps the end, and
+  the list keeps no anchor.
 - On touch layouts a correction during a scroll is applied as a transform on
   the content and written as one scroll offset 150 ms after the last scroll
   event; within two viewports of the start it is written at once.
@@ -295,6 +298,47 @@ changes the resize observer has not reported yet (a highlight that landed, an
 image that loaded): an anchor taken there absorbs them, and nothing moves the
 viewport for them. Moving the anchor's offset by the scroll's delta needs no
 layout read; the check that follows compensates such a change at once.
+
+### Why the anchor steps to the top row after a scroll
+
+A scroll moves the anchor with the content, so after the reader scrolled up
+most of a screen the anchor was a row near the screen's bottom. An item that
+then opened above it grew upward, because the list kept the row below it in
+place, and a long fold closed after scrolling into it and back removed the
+anchor and threw its header down by a row (400 px and 180 px in
+`tests/chat-history-scroll.browser.mjs`). The step reads row positions, but
+only after the scroll's own check moved the viewport for the old anchor in
+the same layout, so a size change the observer has not reported yet is
+compensated there and is not absorbed into the new anchor. Summing reported
+heights instead read no layout but could disagree with the layout that check
+had just used, and the observer's report then moved the viewport again. A
+fold's open or close motion moves row carriers with a transform for a moment,
+and a row taken then would carry the motion's travel into the next check, so
+the step waits until the motion ends.
+
+### Why a correction first takes in a scroll the list has not seen
+
+A row that changes size in the same frame as a scroll reaches the resize
+observer before the scroll event: the browser runs the observer after the
+frame's layout and the scroll event at the start of the next. The anchor's
+offset did not yet hold that scroll, so the correction read the reader's own
+scroll as the content moving and wrote it back; a wheel scroll through rows
+the list was building lost steps. `keepAnchor` now moves the anchor's offset
+by any change of `scrollTop` it has not seen and that the list did not write
+itself, as the scroll event would, before it measures. The scroll event and
+the check share one account (`takeScroll`): the list's own write, the
+browser's clamp, or the reader's scroll. A drop that lands at the end of a
+scroll range shorter than the one last seen is the browser clamping after
+content shrank (Safari's elastic bounce back to the end keeps the range, and
+counts as the reader's) and does not move the anchor, whichever of the two
+sees it first; a reader's scroll that ends exactly at the new end in the same
+frame looks the same and is counted as a clamp. The step to the top row runs
+at the end of a check that took in a scroll, from the scroll event or not yet
+seen, so a scroll the check answered with its own write still hands the anchor
+over; a check for a size change alone keeps the reader's row, which after a
+prepend from the list header is below rows that still grow. A scroll event
+reads its delta before a touch correction it flushes, which is the list's own
+write.
 
 ### Why rows do not use content-visibility
 
