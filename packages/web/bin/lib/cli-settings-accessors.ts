@@ -1,20 +1,20 @@
 import type { promises as FsPromises } from 'node:fs';
 import type Path from 'node:path';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
-import type { RelayLegacySettings } from '../../server/lib/relay/key-store.js';
+import type { SettingsDocument } from '../../server/lib/settings/settings-helpers.js';
+import { withSettingsFileLock } from '../../server/lib/settings/settings-lock.js';
+import { publishSettingsFile } from '../../server/lib/settings/settings-publication.js';
+import { createSettingsFileReplace } from '../../server/lib/settings/settings-file-replace.js';
+import { isPlainObject } from '../../server/lib/shared/guards.js';
 
 export interface SettingsAccessorsDependencies {
-  fsPromises: Pick<typeof FsPromises, 'readFile' | 'mkdir' | 'rename' | 'copyFile' | 'rm' | 'writeFile' | 'chmod'>;
-  path: Pick<typeof Path, 'join' | 'dirname'>;
+  fsPromises: Pick<typeof FsPromises, 'readFile' | 'mkdir' | 'rename' | 'copyFile' | 'rm' | 'writeFile' | 'chmod' | 'open'>;
+  path: Pick<typeof Path, 'join'>;
   dataDir: string;
   settingsFileName: string;
 }
 
 function hasSettingsErrorCode(value: unknown): value is { code?: unknown } {
-  return Boolean(value) && typeof value === 'object';
-}
-
-function isSettingsObject(value: unknown): value is object {
   return Boolean(value) && typeof value === 'object';
 }
 
@@ -48,58 +48,24 @@ export const createSettingsAccessors = ({ fsPromises, path, dataDir, settingsFil
     } catch (error) {
       throw corruptSettingsError(error);
     }
-    if (!isSettingsObject(parsed)) {
+    if (!isPlainObject(parsed)) {
       throw corruptSettingsError(new Error('non-object payload'));
     }
     return parsed;
   };
 
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const { replaceFile } = createSettingsFileReplace(fsPromises);
 
-  const isTransientWindowsReplaceError = (error: unknown): error is { code: 'EPERM' | 'EACCES' | 'EBUSY' } => {
-    if (process.platform !== 'win32' || !hasSettingsErrorCode(error)) {
-      return false;
-    }
-    return error.code === 'EPERM' || error.code === 'EACCES' || error.code === 'EBUSY';
-  };
+  const updateSettings = (update: (settings: SettingsDocument) => boolean | void) => withSettingsFileLock(settingsPath, async () => {
+    const settings = await readSettingsStrict();
+    if (update(settings) === false) return;
+    await publishSettingsFile(settingsPath, JSON.stringify(settings, null, 2), { fsPromises, replaceFile });
+  });
 
-  const replaceFile = async (tmp: string, target: string) => {
-    const maxAttempts = process.platform === 'win32' ? 6 : 1;
-    let lastError = null;
+  const removeLegacySettings = (keys: ('relaySigningKey' | 'relayEncryptionKey')[]) => updateSettings((settings) => {
+    if (!keys.some((key) => Object.hasOwn(settings, key))) return false;
+    for (const key of keys) delete settings[key];
+  });
 
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        await fsPromises.rename(tmp, target);
-        return;
-      } catch (error) {
-        lastError = error;
-        if (!isTransientWindowsReplaceError(error) || attempt === maxAttempts) {
-          break;
-        }
-        await sleep(25 * attempt);
-      }
-    }
-
-    if (!isTransientWindowsReplaceError(lastError)) {
-      throw lastError;
-    }
-
-    await fsPromises.copyFile(tmp, target);
-    await fsPromises.rm(tmp, { force: true });
-  };
-
-  const writeSettingsToDisk = async (settings: JsonValue | RelayLegacySettings) => {
-    await fsPromises.mkdir(path.dirname(settingsPath), { recursive: true });
-    const tmp = `${settingsPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    await fsPromises.writeFile(tmp, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 });
-    if (process.platform !== 'win32') {
-      await fsPromises.chmod(tmp, 0o600);
-    }
-    await replaceFile(tmp, settingsPath);
-    if (process.platform !== 'win32') {
-      await fsPromises.chmod(settingsPath, 0o600);
-    }
-  };
-
-  return { readSettingsFromDiskMigrated, readSettingsStrict, writeSettingsToDisk };
+  return { readSettingsFromDiskMigrated, readSettingsStrict, updateSettings, removeLegacySettings };
 };

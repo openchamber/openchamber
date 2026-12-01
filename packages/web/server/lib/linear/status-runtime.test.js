@@ -49,7 +49,7 @@ describe('Linear session status runtime', () => {
   let previousDataDir;
   let previousPort;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     previousDataDir = process.env.OPENCHAMBER_DATA_DIR;
     previousPort = process.env.OPENCHAMBER_PORT;
     dataDir = makeTempDir();
@@ -62,7 +62,7 @@ describe('Linear session status runtime', () => {
       expiresAt: Date.now() + 86_400_000,
       scope: 'read,write,comments:create',
     });
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
   });
 
   afterEach(() => {

@@ -1,6 +1,7 @@
 import { createFolderChangeWatch } from '../fs/folder-change-watch.js';
 import { isDeepStrictEqual } from 'node:util';
 import { isBlankSettingsText, isNotifiableSettingsKey, parsePreferencesDocument } from './settings-files.js';
+import { withSettingsRecoveryLock } from './settings-lock.js';
 import type { PreferenceFields } from './settings-files.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { FolderWatchTimer, FolderWatchTimers } from '../fs/folder-change-watch.js';
@@ -100,8 +101,14 @@ export const createSettingsFileState = ({
   async function read(source: SettingsFileSource): Promise<FileReadResult<SettingsDocument | PreferenceFields>> {
     const revision = revisions.get(source) ?? 0;
     try {
-      const text = await fsPromises.readFile(paths[source], 'utf8');
-      if (isBlankSettingsText(text)) await setAsideBlankFile(source);
+      const observed = await fsPromises.readFile(paths[source], 'utf8');
+      const text = isBlankSettingsText(observed)
+        ? await withSettingsRecoveryLock(settingsFilePath, async () => {
+          const latest = await fsPromises.readFile(paths[source], 'utf8');
+          if (isBlankSettingsText(latest)) await setAsideBlankFile(source);
+          return latest;
+        })
+        : observed;
       const unchanged = contents.get(source) === text ? accepted.get(source) : undefined;
       const document = unchanged ?? parse(source, text);
       if (revision !== (revisions.get(source) ?? 0)) {

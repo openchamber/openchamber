@@ -593,7 +593,6 @@ const settingsRuntime = createSettingsRuntime({
 const readSettingsFromDiskMigrated: typeof settingsRuntime.readSettingsFromDiskMigrated = (...args) => settingsRuntime.readSettingsFromDiskMigrated(...args);
 const readSettingsFromDisk: typeof settingsRuntime.readSettingsFromDisk = (...args) => settingsRuntime.readSettingsFromDisk(...args);
 const readSettingsFromDiskStrict: typeof settingsRuntime.readSettingsFromDiskStrict = (...args) => settingsRuntime.readSettingsFromDiskStrict(...args);
-const writeSettingsToDisk: typeof settingsRuntime.writeSettingsToDisk = (...args) => settingsRuntime.writeSettingsToDisk(...args);
 const persistSettings: typeof settingsRuntime.persistSettings = (...args) => settingsRuntime.persistSettings(...args);
 
 const requestSecurityRuntime = createRequestSecurityRuntime({
@@ -632,9 +631,7 @@ const relayKeyStore = createRelayKeyStore({
   fsPromises,
   path,
   dataDir: OPENCHAMBER_DATA_DIR,
-  readSettingsFromDiskMigrated,
   readSettingsStrict: readSettingsFromDiskStrict,
-  writeSettingsToDisk,
 });
 
 const apnsRuntime = createApnsRuntime({

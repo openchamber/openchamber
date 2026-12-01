@@ -5,6 +5,8 @@ import { createSessionProjectRegistrar } from './settings-session-project.js';
 import { createExclusiveSettingsSave } from './settings-exclusive-save.js';
 import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
 import { createSettingsFileReplace } from './settings-file-replace.js';
+import { publishSettingsFile } from './settings-publication.js';
+import { withSettingsRecoveryLock } from './settings-lock.js';
 import { createRuntimeSettingsApplier } from './settings-reconciliation.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { SettingsProject, createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
@@ -579,7 +581,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     return { status: 'ok', fields: result.document, revision: result.revision, missing: result.missing };
   };
 
-  const readSettingsWithStatus = async ({ surface = null }: SettingsReadOptions = {}): Promise<{ settings: SettingsDocument; profileUnreadable: boolean }> => {
+  const readSettingsWithStatus = async ({ surface = null }: SettingsReadOptions = {}, seeding = false): Promise<{ settings: SettingsDocument; profileUnreadable: boolean }> => {
     const instance = await readInstanceSettingsFromDisk();
     const preferences = await readPreferenceFields();
     if (preferences.status === 'failed') {
@@ -588,9 +590,10 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     }
     preferencesUnavailable = false;
     if (preferences.status === 'missing') {
-      if (settingsFileState.isUnreadable('settings')) return { profileUnreadable: false, settings: instance };
-      const seeded = seedPreferencesFrom(instance, Date.now());
       try {
+        if (settingsFileState.isUnreadable('settings')) return { profileUnreadable: false, settings: instance };
+        if (!seeding) return await withSettingsRecoveryLock(SETTINGS_FILE_PATH, () => readSettingsWithStatus({ surface }, true));
+        const seeded = seedPreferencesFrom(instance, Date.now());
         await writeJsonFileAtomic(PREFERENCES_FILE_PATH, serializePreferencesDocument(seeded), { expectedRevision: preferences.revision ?? 0 });
       } catch (error) {
         console.warn('Failed to seed preferences file:', error);
@@ -648,25 +651,19 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       throw new SettingsWriteConflict(`${path.basename(filePath)} changed before publication`);
     }
     if (source === 'settings') await backupHiddenLegacyProfile({ fsPromises, path, settingsFilePath: SETTINGS_FILE_PATH, settingsFileState, replaceFile, flushToDisk }, text);
-    const directory = path.dirname(filePath);
-    const created = await fsPromises.mkdir(directory, { recursive: true, mode: 0o700 });
-    if (created && process.platform !== 'win32') await fsPromises.chmod(directory, 0o700);
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     try {
-      await fsPromises.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
-      await flushToDisk(tmp);
-      if (process.platform !== 'win32') await fsPromises.chmod(tmp, 0o600);
-      if (source) {
-        const latest = await settingsFileState.readForWrite(source);
-        if (latest.status === 'failed' || settingsFileState.getRevision(source) !== publicationRevision) {
-          throw new SettingsWriteConflict(`${path.basename(filePath)} changed during publication`);
-        }
-      }
-      await replaceFile(tmp, filePath);
-      if (acknowledge) settingsFileState.acknowledge(filePath, text, { expectedRevision: publicationRevision });
-      if (process.platform !== 'win32') await fsPromises.chmod(filePath, 0o600);
+      await publishSettingsFile(filePath, text, {
+        fsPromises,
+        replaceFile,
+        beforeReplace: source ? async () => {
+          const latest = await settingsFileState.readForWrite(source);
+          if (latest.status === 'failed' || settingsFileState.getRevision(source) !== publicationRevision) {
+            throw new SettingsWriteConflict(`${path.basename(filePath)} changed during publication`);
+          }
+        } : undefined,
+        afterReplace: acknowledge ? () => settingsFileState.acknowledge(filePath, text, { expectedRevision: publicationRevision }) : undefined,
+      });
     } catch (error) {
-      await fsPromises.rm(tmp, { force: true }).catch(() => {});
       console.warn(`Failed to write ${path.basename(filePath)}:`, error);
       throw error;
     }
@@ -1127,7 +1124,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     readSettingsFromDisk,
     readSettingsFromDiskStrict,
     readSettingsFromDiskMigrated,
-    writeSettingsToDisk,
+    writeSettingsToDisk: (settings: SettingsDocument, options?: SettingsWriteOptions) => exclusive.withLock(() => writeSettingsToDisk(settings, options)),
     persistSettings,
     persistResolvedSettings,
     updateSettingsFromDisk,
