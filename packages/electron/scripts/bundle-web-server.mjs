@@ -67,7 +67,8 @@ async function findExternalModules(serverRoot, desktopSources) {
   return external;
 }
 
-export async function bundleWebServer(serverRoot, desktopSources) {
+export async function bundleWebServer(requestedRoot, desktopSources) {
+  const serverRoot = await fs.realpath(requestedRoot);
   const entry = path.join(serverRoot, 'index.js');
   const entrySource = await fs.readFile(entry, 'utf8');
   const runtimeNames = new Set([`./${RUNTIME}`, `./${BUNDLED_RUNTIME}`]);
