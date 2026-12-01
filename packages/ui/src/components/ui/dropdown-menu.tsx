@@ -196,8 +196,9 @@ function DropdownMenuContent({
     });
   };
 
+  // Only a mounted anchor reads HTMLElement: a menu rendered on the server, without a DOM, has none.
   return (
-    <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (anchor instanceof HTMLElement ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
+    <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (anchor && anchor instanceof HTMLElement ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
       <BaseMenu.Positioner
         anchor={anchor}
         sideOffset={sideOffset}
