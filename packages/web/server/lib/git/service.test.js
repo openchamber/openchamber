@@ -2066,13 +2066,53 @@ describe('getWorktrees', () => {
     warnSpy.mockRestore();
   });
 
-  it('returns an empty list for a non-git directory without warning', async () => {
+  it('returns an empty list for a non-git directory without warning, even with localized Git and tracing', async () => {
     const nonGit = createTempDir();
+    if (process.platform !== 'win32') {
+      // Exercise translated Git diagnostics even on machines without the locale installed.
+      const wrapper = path.join(createTempDir(), 'git-wrapper');
+      fs.writeFileSync(wrapper, `#!/bin/sh
+if [ "$LC_ALL" = C ]; then exec git "$@"; fi
+printf '%s\n' 'Schwerwiegend: Kein Git-Repository (oder irgendeines der Elternverzeichnisse): .git' >&2
+exit 128
+`, { mode: 0o755 });
+      vi.stubEnv('GIT_BINARY', wrapper);
+      vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
+    }
+    for (const flag of ['GIT_TRACE', 'GIT_TRACE2', 'GIT_TRACE2_EVENT', 'GIT_TRACE2_PERF']) vi.stubEnv(flag, '1');
 
-    const result = await getWorktrees(nonGit);
-
-    expect(result).toEqual([]);
+    try {
+      await expect(getWorktrees(nonGit)).resolves.toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty list for a non-git directory when Git warns before its diagnostic', async () => {
+    const nonGit = createTempDir();
+    vi.stubEnv('GIT_CONFIG_GLOBAL', createTempDir());
+    vi.stubEnv('GIT_TRACE_PERFORMANCE', 'bogus');
+    try {
+      await expect(getWorktrees(nonGit)).resolves.toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('rejects a checkout whose gitfile points at a missing repository', async () => {
+    const checkout = createTempDir();
+    const targets = ['missing'];
+    if (process.platform !== 'win32') targets.push('missing\nfatal: not a git repository (or any of the parent directories): .git');
+    vi.stubEnv('LC_ALL', 'C');
+    try {
+      for (const target of targets) {
+        fs.writeFileSync(path.join(checkout, '.git'), `gitdir: ${target}\n`);
+        await expect(getWorktrees(checkout)).rejects.toMatchObject({ code: 'GIT_REPOSITORY_UNREADABLE' });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('returns the worktrees for a real git repository', async () => {
@@ -2090,6 +2130,22 @@ describe('getWorktrees', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
+  it('lists linked checkouts when the primary checkout is the home directory', async () => {
+    const { tmpDir: repo } = await createTempRepo();
+    const linked = path.join(createTempDir(), 'linked');
+    runGit(repo, ['commit', '--allow-empty', '-m', 'init']);
+    runGit(repo, ['worktree', 'add', '-b', 'linked', linked]);
+
+    vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', repo);
+    try {
+      expect((await getWorktrees(repo)).map((entry) => fs.realpathSync(entry.path))).toEqual([
+        fs.realpathSync(repo), fs.realpathSync(linked),
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('lists the linked worktrees of a bare repository used as the project directory', async () => {
     if (!canRunGit()) return;
 
@@ -2101,7 +2157,9 @@ describe('getWorktrees', () => {
 
     // Two bare layouts in the wild: a `clone --bare` directory whose git dir
     // is the directory itself, and one whose git dir is a `.git` child.
-    for (const bareRoot of [path.join(createTempDir(), 'repo.git'), path.join(createTempDir(), 'repo')]) {
+    const bareRoots = [path.join(createTempDir(), 'repo.git'), path.join(createTempDir(), 'repo')];
+    if (process.platform !== 'win32') bareRoots.push(path.join(createTempDir(), 'repo\nname.git'));
+    for (const bareRoot of bareRoots) {
       const gitDir = bareRoot.endsWith('.git') ? bareRoot : path.join(bareRoot, '.git');
       fs.mkdirSync(path.dirname(gitDir), { recursive: true });
       runGit(source, ['clone', '--bare', source, gitDir]);
