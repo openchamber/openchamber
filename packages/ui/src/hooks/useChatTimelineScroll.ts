@@ -1,3 +1,4 @@
+import { useTurnEndArrival } from './useTurnEndArrival';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 import React from 'react';
 
@@ -645,14 +646,7 @@ export const useChatTimelineScroll = ({
         applyIsAtEnd(isAtEnd);
     }, [applyIsAtEnd, confirmEndArrived]);
 
-    React.useEffect(() => {
-        if (sessionIsWorking) return;
-        if (isAtEndRef.current || followStoppedAtGenerationRef.current !== userGenerationRef.current) return;
-        return onNextFrame(() => {
-            const state = listRef.current?.getState();
-            if (state && resolveTimelineIsAtEnd(state)) onIsAtEndChange(true);
-        });
-    }, [onIsAtEndChange, sessionIsWorking]);
+    useTurnEndArrival({ sessionIsWorking, listRef, isAtEndRef, userGenerationRef, followStoppedAtGenerationRef, onIsAtEndChange });
 
     const realContentOverflowsViewport = React.useCallback((list: TimelineListHandle): boolean => {
         const state = list.getState();
