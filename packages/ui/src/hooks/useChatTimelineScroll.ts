@@ -361,7 +361,7 @@ export const useChatTimelineScroll = ({
                 if (userGenerationRef.current !== generation) return;
                 if (modeRef.current !== 'following-end') return;
                 const state = listRef.current?.getState();
-                if (state && resolveTimelineIsAtEnd(state)) return;
+                if (state && (resolveTimelineIsAtEnd(state) || liveGlideRef.current?.isAimedAt(Math.max(0, state.contentLength - state.scrollLength)))) return;
                 void listRef.current?.scrollToEnd({ animated: false });
             }, delay));
         }

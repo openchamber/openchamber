@@ -247,6 +247,32 @@ test('clears return-to-end reassert timers across a hidden interval', async () =
     expect(writes).toBe(before + 4);
 });
 
+test('a return-to-end reassert leaves a follow glide still heading to the end', async () => {
+    await render('visible'); await frame();
+    const reasserts: Array<() => void> = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign((...parameters: Parameters<typeof setTimeout>) => {
+        const [callback, delay, ...args] = parameters;
+        if (delay === 150 || delay === 400 || delay === 800) {
+            reasserts.push(() => callback(...args));
+            return originalSetTimeout(() => {}, 60_000);
+        }
+        return originalSetTimeout(callback, delay, ...args);
+    }, originalSetTimeout));
+    act(() => scroll.goToBottom());
+    timeout.mockRestore();
+    expect(reasserts).toHaveLength(3);
+    node.scrollTop = 100;
+    act(() => scroll.onTimelineDataChange());
+    await frame(); await frame();
+    expect(node.scrollTop).toBeGreaterThan(100);
+    const before = writes;
+    act(() => { for (const reassert of reasserts) reassert(); });
+    expect(writes).toBe(before);
+    await frame();
+    expect(node.scrollTop).toBeGreaterThan(100);
+});
+
 test('a message link opened while the follow glides keeps the reader on the message', async () => {
     await render('visible'); await frame();
     node.scrollTop = 100;
