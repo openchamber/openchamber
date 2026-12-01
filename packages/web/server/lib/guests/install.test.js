@@ -90,7 +90,7 @@ describe('installGuestFromPath', () => {
     expect(replacedOther.replaced).toBe(true);
     expect(replacedOther.guest.path).toBe(await fs.realpath(otherRoot));
     expect((await readExtensionStore(persistPath)).storageIds['clone-hello']).toBe(firstStorageId);
-    expect(await runGuestStorage(persistPath, 'clone-hello', { op: 'get', key: 'kept' }, async () => {})).toMatchObject({ found: false });
+    expect(await runGuestStorage(persistPath, 'clone-hello', { op: 'get', key: 'kept' }, async () => {})).toMatchObject({ found: true, value: 1 });
 
     const relative = await installGuestFromPath('clone', persistPath);
     expect(relative).toEqual({ ok: false, code: 'invalid-path' });
@@ -111,6 +111,7 @@ describe('installGuestFromPath', () => {
     const removed = await uninstallGuest('clone-hello', persistPath);
     expect(removed).toEqual({ ok: true });
     await expect(fs.stat(path.dirname(serviceFile))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await runGuestStorage(persistPath, 'clone-hello', { op: 'get', key: 'kept' }, async () => {})).toMatchObject({ found: false });
     const after = await listInstalledGuests({ persistPath });
     expect(after.some((guest) => guest.id === 'clone-hello')).toBe(false);
     expect((await readExtensionStore(persistPath)).storageIds?.['clone-hello']).toBeUndefined();
@@ -189,7 +190,7 @@ describe('installGuestFromPath', () => {
     await fs.rm(parent, { recursive: true, force: true });
   });
 
-  test('installs a zip and deletes the copy on uninstall', async () => {
+  test('installs a zip, keeps its storage through a replace and deletes both on uninstall', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-'));
     const persistPath = path.join(dir, 'extensions.json');
     const zipPath = path.join(dir, 'panel.zip');
@@ -216,11 +217,18 @@ describe('installGuestFromPath', () => {
     expect(installed.guest.source).toBe('zip');
     const copy = path.join(guestCopiesDir(persistPath), 'zip-hello');
     expect(await fs.stat(copy).then((stat) => stat.isDirectory())).toBe(true);
+    const getKept = () => runGuestStorage(persistPath, 'zip-hello', { op: 'get', key: 'kept' }, async () => {});
+    await runGuestStorage(persistPath, 'zip-hello', { op: 'set', key: 'kept', value: 1 }, async () => {});
+
+    const replaced = await installGuestFromPath(zipPath, persistPath, { replace: true });
+    expect(replaced).toMatchObject({ ok: true, replaced: true });
+    expect(await getKept()).toMatchObject({ found: true, value: 1 });
 
     const removed = await uninstallGuest('zip-hello', persistPath);
     expect(removed).toEqual({ ok: true });
     expect(await fs.stat(copy).then(() => true).catch(() => false)).toBe(false);
     expect(await fs.stat(zipPath).then((stat) => stat.isFile())).toBe(true);
+    expect(await getKept()).toMatchObject({ found: false });
 
     await fs.rm(dir, { recursive: true, force: true });
   });
