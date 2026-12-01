@@ -44,6 +44,7 @@ import { saveFile } from './parts/saveFile';
 import { MermaidLoadFailure, getMermaidDataUrlSourcePromise, isCurrentMermaidLoadRequest, isMermaidLoadFailure, nextMermaidLoadRequestId } from './toolOutputDialogMermaid';
 import { PIERRE_DIFF_TINT_CSS, PIERRE_SEPARATOR_CSS } from '@/lib/shiki/pierreDiffTint';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { getImagePreviewLayout } from './imagePreviewLayout';
 
 interface ToolOutputDialogProps extends ToolPreviewLifecycle {
     animateEntry?: boolean;
@@ -338,26 +339,10 @@ const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
         ? imageNaturalSize
         : null;
 
-    const imageDisplaySize = React.useMemo(() => {
-        const maxWidth = Math.max(160, viewport.width * (isMobile ? 0.86 : 0.75));
-        const maxHeight = Math.max(160, viewport.height * (isMobile ? 0.72 : 0.75));
-
-        if (!currentNaturalSize) {
-            return {
-                width: Math.round(maxWidth),
-                height: Math.round(maxHeight),
-            };
-        }
-
-        const widthScale = maxWidth / currentNaturalSize.width;
-        const heightScale = maxHeight / currentNaturalSize.height;
-        const scale = Math.min(widthScale, heightScale);
-
-        return {
-            width: Math.max(1, Math.round(currentNaturalSize.width * scale)),
-            height: Math.max(1, Math.round(currentNaturalSize.height * scale)),
-        };
-    }, [currentNaturalSize, isMobile, viewport.height, viewport.width]);
+    const imageDisplaySize = React.useMemo(
+        () => getImagePreviewLayout(currentNaturalSize, viewport, isMobile),
+        [currentNaturalSize, isMobile, viewport],
+    );
 
     if (!isRendered || !currentImage || typeof document === 'undefined') {
         return null;
@@ -416,13 +401,13 @@ const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
             >
                 <div
                     className={cn(
-                        'pointer-events-auto flex flex-col gap-2',
+                        'pointer-events-none flex flex-col',
                         isTransitioning && 'transition-opacity duration-150 ease-out',
                         isVisible ? 'opacity-100' : 'opacity-0'
                     )}
-                    style={{ width: `${imageDisplaySize.width}px` }}
+                    style={{ width: `${imageDisplaySize.columnWidth}px` }}
                 >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="pointer-events-auto flex items-center justify-between gap-2 pb-2">
                         <div className="min-w-0 flex-1 text-foreground typography-ui-header font-semibold truncate" title={imageTitle}>
                             {imageTitle}
                         </div>
@@ -442,6 +427,7 @@ const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
                         src={currentImage.url}
                         alt={imageTitle}
                         variant="large"
+                        className="pointer-events-auto self-center"
                         style={{ width: `${imageDisplaySize.width}px`, height: `${imageDisplaySize.height}px` }}
                         imgClassName="block h-full w-full object-contain"
                         lazy
