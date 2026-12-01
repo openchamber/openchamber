@@ -52,7 +52,7 @@ export class IdleBuilds<S extends IdleBuildSlot> {
         this.cancel = (this.host.idle ?? onIdle)((budget) => {
             this.cancel = null;
             if (!this.host.connected()) return;
-            const until = performance.now() + budget;
+            const until = performance.now() + Math.min(budget, IDLE_SLICE_MS);
             const { top, height } = this.viewport();
             const center = this.host.indexAt(top + height / 2);
             const queue = [...this.queue].sort((a, b) => Math.abs(a.index - center) - Math.abs(b.index - center));
