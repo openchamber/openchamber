@@ -246,6 +246,43 @@ test('live preview draws exactly the newest seven activity rows', async () => {
     expect(native.querySelectorAll('[data-live-activity-content] [data-message-id]')).toHaveLength(4);
 });
 
+for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCount} nested calls`, async () => {
+    const messageId = 'script';
+    const id = 'execute-call';
+    const actions = ['session.send', 'session.send', 'lead.brief', 'wait.start'];
+    const summaries = ['session.send', 'session.send ×2', 'session.send ×2, lead.brief', 'session.send ×2, lead.brief, wait.start'];
+    let original: Element | undefined;
+    let headerClass: string | null | undefined;
+    let icon: string | null | undefined;
+    for (let step = 1; step <= callCount + 1; step++) {
+        const done = step > callCount;
+        const count = Math.min(step, callCount);
+        const input = { code: '/* Code Mode script */' };
+        const metadata = { toolCalls: actions.slice(0, count).map((action, index) => ({
+            tool: 'openchamber', status: done || index < count - 1 ? 'completed' : 'running',
+            input: { action, parameters: { prompt: 'A nested call argument' } },
+        })) };
+        const part: ToolPart = {
+            type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: messageId,
+            state: done
+                ? { status: 'completed', input, metadata, output: 'Done', time: { start: created, end: completed } }
+                : { status: 'running', input, metadata, time: { start: created } },
+        };
+        await drawRows(rowsOf(entryOf([assistant(messageId, [part])])));
+        const rows = native.querySelectorAll('[data-live-activity-content] [role="button"]');
+        expect(rows).toHaveLength(1);
+        original ??= rows[0];
+        headerClass ??= rows[0].getAttribute('class');
+        icon ??= rows[0].querySelector('use')?.getAttribute('href');
+        expect(rows[0]).toBe(original);
+        expect(rows[0].getAttribute('class')).toBe(headerClass);
+        expect(rows[0].querySelector('use')?.getAttribute('href')).toBe(icon);
+        expect(rows[0].querySelector('[title="OpenChamber"]')?.textContent).toBe('OpenChamber');
+        expect(rows[0].querySelector('[title^="session.send"]')?.textContent).toBe(summaries[count - 1]);
+        expect(rows[0].textContent).not.toContain('A nested call argument');
+    }
+});
+
 test('settled final has two aria-controls targets and the collapse removes its children', async () => {
     await compare('settled-final', entryOf([step(0), final]));
     const button = native.querySelector('[data-live-turn-activity] button');
