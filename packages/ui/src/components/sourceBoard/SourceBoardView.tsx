@@ -474,7 +474,7 @@ const SourceBoardBody: React.FC<{
     const [trackerProjectChoice, setTrackerProjectChoice] = React.useState<{ itemKey: string; projectId: string } | null>(null);
     const trackerItemKey = previewItem?.source === 'tracker' ? referencePickerItemKey(previewItem) : null;
     const trackerProjectOverride = trackerProjectChoice && trackerProjectChoice.itemKey === trackerItemKey ? trackerProjectChoice.projectId : null;
-    const mappedPath = previewItem?.source === 'tracker' ? resolveTrackerMappedProjectPath(mapping, previewItem.item.container) : null;
+    const mappedPath = previewItem?.source === 'tracker' ? resolveTrackerMappedProjectPath(mapping, (browser.shownTrackerItem ?? previewItem.item).container) : null;
     const mappedProject = mappedPath ? projects.find((entry) => normalizeProjectPath(entry.path) === normalizeProjectPath(mappedPath)) ?? null : null;
     const actionProjectEntry = tracker
         ? projects.find((entry) => entry.id === trackerProjectOverride) ?? mappedProject ?? project

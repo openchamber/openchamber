@@ -253,6 +253,41 @@ describe('web trackers: a server from before /api/tracker', () => {
     });
   });
 
+  it('carries a container kind and parent through item list and detail reads', async () => {
+    const sprint = { id: 's-1', key: null, name: 'Sprint 1', kind: 'sprint', parent: { id: 'b-1', key: null, name: 'Board' } };
+    const item = { ...neutralItem, provider: 'jira', container: sprint };
+    trackerServer((path) => Response.json(path.includes('/items/get') ? { connected: true, item } : { connected: true, items: [item], cursor: null, hasMore: false }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    const list = await api.list('jira', {});
+    if (!list.connected) throw new Error('expected a list');
+    expect(list.items[0]?.container).toEqual(sprint);
+    const detail = await api.get('jira', 'uuid-12');
+    if (!detail.connected || !detail.item) throw new Error('expected an item');
+    expect(detail.item.container).toEqual(sprint);
+  });
+
+  it('carries a container kind and parent through the mapping read', async () => {
+    trackerServer(() => Response.json({
+      connected: true,
+      defaultProjectPath: null,
+      containers: [
+        { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project', projectPath: '/proj' },
+        { id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project' }, projectPath: null },
+      ],
+    }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    const mapping = await api.mappingGet('jira');
+    expect(lastPath()).toBe('/api/tracker/jira/mapping');
+    expect(mapping).toEqual({
+      connected: true,
+      defaultProjectPath: null,
+      containers: [
+        { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project', projectPath: '/proj' },
+        { id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project' }, projectPath: null },
+      ],
+    });
+  });
+
   it('writes in Linear field names and refuses any other tracker', async () => {
     legacyServer(() => Response.json({ connected: true, defaultProjectPath: '/repo', teams: [{ id: 'team-eng', key: 'ENG', name: 'Engineering', projectPath: '/eng' }] }));
     const api = createWebTrackerAPI({ fetch: fetchMock });
