@@ -450,11 +450,12 @@ export const useChatTimelineController = ({
         const didPrepend = isPrepend || isSnapshotPrepend;
         const shouldConsumeSnapshot = Boolean(snap && (isPrepend || isSnapshotPrepend));
 
+        const historyVirtualized = messageListRef.current?.isHistoryVirtualized() ?? false;
         const updateTracking = () => {
             prependTrackingRef.current = {
                 oldestId: currentOldestId,
                 newestId: currentNewestId,
-                scrollHeight: container.scrollHeight,
+                scrollHeight: historyVirtualized ? 0 : container.scrollHeight,
             };
         };
 
@@ -484,8 +485,6 @@ export const useChatTimelineController = ({
             updateTracking();
             return;
         }
-
-        const historyVirtualized = messageListRef.current?.isHistoryVirtualized() ?? false;
 
         if (snap && shouldConsumeSnapshot) {
             prePrependScrollRef.current = null;
