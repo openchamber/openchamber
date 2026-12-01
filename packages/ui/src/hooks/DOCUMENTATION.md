@@ -126,6 +126,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 
 ### Desktop and mobile platform
 
+- Desktop window titles read `<project> | <instance> | OpenChamber`: the instance is always named, with translated `Local` for the built-in host, so the native Window menu tells local and remote windows apart, and the project tells windows on the same host apart. Saved host IDs take precedence over transport URLs, so relay connections keep their labels. Runtime changes refresh the title, and a failed host read keeps the last label for that runtime. Browser tabs carry no instance label.
 - The tray and dock badge admit only sessions with a sidebar row. Sessions from unconfigured directories cannot be opened or cleared from there, and pending approvals follow the same rule.
 - Tray status comes from the status map, not the session list: a session can have a live status before it appears in a list, and several stores can list it. A session is active when either the synced child stores or the cross-project map says so.
 - The push visibility beacon renews "visible" every 20 s, inside the server's 30 s TTL, and its timer runs only while the page or app is visible: a hidden client sends nothing, so a backgrounded phone is not woken for it. In a browser each renewal checks visibility again, because focus can leave without an event the hook listens to.
