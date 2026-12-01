@@ -7,13 +7,20 @@ import { legacyChatQuoteAnchor, resolveChatQuoteAnchor } from '@/lib/chatQuoteAn
 import type { ToolPopupContent } from './message/types';
 
 const browser = new Window({ url: 'http://localhost/' });
+// Like a browser, the first observation of an element is delivered after it is observed.
+class DeliveringResizeObserver {
+  constructor(private readonly callback: (entries: never[], observer: DeliveringResizeObserver) => void) {}
+  observe(): void { queueMicrotask(() => this.callback([], this)); }
+  unobserve(): void {}
+  disconnect(): void {}
+}
 Object.assign(globalThis, { window: browser, document: browser.document, CustomEvent: browser.CustomEvent, navigator: browser.navigator,
   localStorage: browser.localStorage, sessionStorage: browser.sessionStorage, HTMLElement: browser.HTMLElement,
   HTMLAnchorElement: browser.HTMLAnchorElement, Element: browser.Element, Node: browser.Node, Text: browser.Text,
   SVGElement: browser.SVGElement, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser,
   Event: browser.Event, MouseEvent: browser.MouseEvent, KeyboardEvent: browser.KeyboardEvent,
   Range: browser.Range,
-  XMLSerializer: browser.XMLSerializer, IntersectionObserver: browser.IntersectionObserver, ResizeObserver: browser.ResizeObserver,
+  XMLSerializer: browser.XMLSerializer, IntersectionObserver: browser.IntersectionObserver, ResizeObserver: DeliveringResizeObserver,
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser) });
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
 Object.defineProperty(globalThis, 'customElements', { configurable: true, value: browser.customElements });
