@@ -43,6 +43,7 @@ import {
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import {
+    pinEndAtRest,
     resolveFollowGlideTarget,
     resolveFollowStop,
     resolvePageRevealTarget,
@@ -75,6 +76,7 @@ export interface TimelineListHandle {
         ) => () => void;
     };
     getScrollableNode: () => HTMLElement | null;
+    readonly rows?: () => readonly unknown[];
     scrollToEnd: (options?: { animated?: boolean }) => unknown;
     scrollToOffset: (params: { offset: number; animated?: boolean }) => unknown;
     scrollToIndex: (params: {
@@ -646,8 +648,10 @@ export const useChatTimelineScroll = ({
     React.useEffect(() => {
         if (sessionIsWorking) return;
         if (isAtEndRef.current || followStoppedAtGenerationRef.current !== userGenerationRef.current) return;
-        const state = listRef.current?.getState();
-        if (state && resolveTimelineIsAtEnd(state)) onIsAtEndChange(true);
+        return onNextFrame(() => {
+            const state = listRef.current?.getState();
+            if (state && resolveTimelineIsAtEnd(state)) onIsAtEndChange(true);
+        });
     }, [onIsAtEndChange, sessionIsWorking]);
 
     const realContentOverflowsViewport = React.useCallback((list: TimelineListHandle): boolean => {
@@ -692,11 +696,6 @@ export const useChatTimelineScroll = ({
         };
     }, [scrollNode]);
 
-    const pinEndAtRest = React.useCallback((node: HTMLElement) => {
-        const end = node.scrollHeight - node.clientHeight;
-        if (end - node.scrollTop <= 1) return;
-        node.scrollTop = end;
-    }, []);
 
     const followFrameRef = React.useRef<number | null>(null);
     const releaseFollowAtStop = React.useCallback(() => {
@@ -764,7 +763,7 @@ export const useChatTimelineScroll = ({
             glide.aim(target, end, prefersReducedMotion());
         });
         followFrameRef.current = frame;
-    }, [isLiveFollowActive, pinEndAtRest, releaseFollowAtStop]);
+    }, [isLiveFollowActive, releaseFollowAtStop]);
     followEndRef.current = followEnd;
 
     const pageRevealFrameRef = React.useRef<number | null>(null);
@@ -847,8 +846,9 @@ export const useChatTimelineScroll = ({
         setIsPinned(false);
         scheduleShowScrollButton();
     }, [applyIsAtEnd, confirmEndArrived, scheduleShowScrollButton]);
-
+    const reportedRowsRef = React.useRef<readonly unknown[] | undefined>(undefined);
     const onTimelineDataChange = React.useCallback(() => {
+        reportedRowsRef.current = listRef.current?.rows?.();
         if (widthResizingRef.current) return;
         revealWaitingPage();
 
@@ -1141,7 +1141,7 @@ export const useChatTimelineScroll = ({
                 if (streamingAutoFollowEnabledRef.current) followEnd();
                 return;
             }
-            offerEndIfLeftBehind();
+            if (listRef.current?.rows?.() !== reportedRowsRef.current) offerEndIfLeftBehind();
             if (isAtEndRef.current) pinEndAtRest(scrollNode);
         };
         const grew = () => {
@@ -1183,7 +1183,7 @@ export const useChatTimelineScroll = ({
             resizes?.disconnect();
             followLandedRef.current = () => {};
         };
-    }, [endStopLanding, followEnd, offerEndIfLeftBehind, pinEndAtRest, scrollNode]);
+    }, [endStopLanding, followEnd, offerEndIfLeftBehind, scrollNode]);
 
     React.useEffect(() => {
         if (!scrollNode) return;
