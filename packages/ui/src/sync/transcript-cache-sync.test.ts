@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part } from "@/lib/opencode/model"
 import { materializeFetchedSessionPage } from "./materialization"
+import { createOptimisticItem } from "./optimistic"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
 import { fitPageToCachedWindow, isCachedTranscriptRecord, markCachedTranscript } from "./transcript-cache"
 import { OpencodeApiError } from "@/lib/opencode/client"
@@ -121,6 +122,12 @@ describe("what gets cached", () => {
     expect(buildCachedTranscript({ message: { ses_1: running }, part: {}, session_status: {} }, "ses_1")).toBe("unsettled")
     expect(buildCachedTranscript({ message: { ses_1: settled }, part: {}, session_status: { ses_1: { type: "busy" } } }, "ses_1")).toBe("unsettled")
     expect(buildCachedTranscript({ message: { ses_1: [...settled, user("msg_3", 4)] }, part: {}, session_status: {} }, "ses_1")).toBe("unsettled")
+  })
+
+  test("a reply from the previous turn does not make an unechoed prompt cacheable", () => {
+    const { message: local } = createOptimisticItem(user("msg_local", 3), [])
+    const state = { message: { ses_1: [settled[0], local, settled[1]] }, part: parts, session_status: {} }
+    expect(buildCachedTranscript(state, "ses_1")).toBe("unsettled")
   })
 
   const turns = (count: number, steps: number) => Array.from({ length: count }, (_, turn) => [

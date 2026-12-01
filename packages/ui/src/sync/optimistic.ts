@@ -6,6 +6,19 @@ export type OptimisticItem = {
   admitted?: true
 }
 
+const localRows = new WeakMap<Message, "unechoed" | "echoed">()
+
+export const isUnechoedOptimistic = (message: Message): boolean => localRows.get(message) === "unechoed"
+
+export function acknowledgeOptimisticEcho(message: Message): void {
+  if (isUnechoedOptimistic(message)) localRows.set(message, "echoed")
+}
+
+export function createOptimisticItem(message: Message, parts: Part[]): OptimisticItem {
+  localRows.set(message, "unechoed")
+  return { message, parts }
+}
+
 export const createOptimisticUserMessage = (
   sessionID: string,
   id: string,
@@ -167,12 +180,17 @@ export const withoutEchoedOptimisticRecords = <S extends WindowState>(
   optimistic: ReadonlyMap<string, OptimisticItem>,
 ): S => {
   const messages = state.message[sessionID]
-  if (!messages || optimistic.size === 0) return state
-  const pageIDs = new Set(page.session.map((message) => message.id))
-  const kept = messages.filter((message) => (
-    !pageIDs.has(message.id) || optimistic.get(message.id)?.message !== message
-  ))
-  return kept.length === messages.length ? state : { ...state, message: { ...state.message, [sessionID]: kept } }
+  if (!messages || (optimistic.size === 0 && !messages.some((message) => localRows.has(message)))) return state
+  const pageByID = new Map(page.session.map((message) => [message.id, message]))
+  const kept: Message[] = []
+  for (const message of messages) {
+    const server = pageByID.get(message.id)
+    if (server && optimistic.get(message.id)?.message === message) continue
+    kept.push(server && !isPendingInboxMessage(message) && localRows.has(message) ? server : message)
+  }
+  return kept.length === messages.length && kept.every((message, index) => message === messages[index])
+    ? state
+    : { ...state, message: { ...state.message, [sessionID]: kept } }
 }
 
 export function confirmedOptimisticIDs(
