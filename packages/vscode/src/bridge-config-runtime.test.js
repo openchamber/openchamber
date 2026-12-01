@@ -42,7 +42,7 @@ const createCtx = (workingDirectory, restartImpl = async () => undefined) => {
 };
 
 const deps = {
-  readSettings: () => ({}),
+  readSettings: async () => ({}),
   persistSettings: async (changes) => changes,
   handleMagicPromptRequest: async () => ({ status: 200, body: { version: 1, overrides: {} } }),
   fetchOpenCodeSkillsFromApi: async () => null,
@@ -477,7 +477,7 @@ describe('skills catalog bridge', () => {
 
   const catalogDeps = {
     ...deps,
-    readSettings: () => ({ skillCatalogs: [{ id: 'acme', label: 'Acme', source: 'acme/skills', subpath: 'skills' }] }),
+    readSettings: async () => ({ skillCatalogs: [{ id: 'acme', label: 'Acme', source: 'acme/skills', subpath: 'skills' }] }),
   };
 
   test.skipIf(process.platform === 'win32')('lists the sources without scanning any of them', async () => {
