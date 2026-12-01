@@ -233,6 +233,45 @@ carries no reasoning, so R's share is not measured. Of the 17.4 ms/s under
 React on stream only ~0.6 is React's reconciliation; the rest is the row
 drawing it calls.
 
+Series S8 to S16 (scroll and stream variants, details in the CPU session's
+`tmp/engine-paired/`): none of X, F66/F100, H/V, Q/W, W2, SN or the E1 bound
+(no group classes in rows, no hover pause: +1.0% at best) moved renderer CPU
+beyond noise. Selector matching is ~3% of style time, so cheaper selectors
+are not a lever.
+
+Series S9/S18, the stream follow: landing each streamed block at once instead
+of the spring glide (G) cut stream renderer CPU 7 to 9% and landed with an
+opt-in setting for the glide; Bohdan judged it broken in use and it was
+removed with its setting. **The follow spring stays.** Do not propose
+replacing it with a jump or a native smooth scroll again
+(`lib/scroll/DOCUMENTATION.md`). B (streamed Markdown blocks without a fade-in,
+-6.5% [-8.8, -3.1] on stream) landed.
+
+Series S17 to S20, UI (rows ahead of the screen built in idle time, a window
+pass per quarter viewport, 4 ms idle slices; `perf/s17-UI` `b07ce1b9c1`):
+the first version measured -4.4% scroll renderer; after review fixes (urgent
+rows within a viewport built in the pass's own frame, sticky heads always
+urgent, repeat until no shell is on screen) 12 pairs gave -7.3% [-15.7,
++0.1], frames over 20 ms unchanged. Not landed: unresolved.
+
+Series S19/E2b and E3, where the scroll's main-thread time goes (M5,
+pointer over the transcript, ~185 ms/s main). Chromium runs a main frame per
+vsync while the scroller moves whatever the page does (scroll offset sync):
+with no scroll listener on the chat scroller (E2b) rAF fell 160 -> 14/s and
+BeginMainFrame stayed ~56/s. E2b took main 193 -> 151 ms/s, renderer 27.5 ->
+23.5% (an upper bound, a broken UI): FunctionCall -17 ms/s, HitTest -9,
+Layerize -6, BeginMainFrame own -6, style -6. Single parts (E3): scroll spy
+off ~0; overlay scrollbar off Layerize -7 ms/s, renderer -3.9% [-22, +26];
+every scroll listener but the engine's off renders hover again (it also
+drops K's listener), so its style rose 23 -> 38 ms/s. The HitTest is K's own:
+`pointer-events: none` on the content makes Chromium's per-frame hover hit
+test walk every row; a shield removes it (K2 in S5) without moving renderer
+CPU. Before building a scroll variant, check S1 to S7 above: K2 (shield) and
+F (scroll-timeline thumb) were built twice. What is left for scroll is the
+JavaScript the scroll listeners run per frame (~17 ms/s) and lighter rows
+(255 elements per 1000 px; svg+use icons ~20% of them, hidden action buttons
+7.5%).
+
 ## Porting units
 
 All units U1-U12 have landed on the branch; the briefs below stay as the
