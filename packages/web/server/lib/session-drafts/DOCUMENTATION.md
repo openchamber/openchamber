@@ -36,8 +36,10 @@ sidebar on the phone too and opens there with its attachments.
 - `GET /api/session-drafts`: every draft, without where the bytes live.
 - `PUT /api/session-drafts/:id`: creates or replaces a draft. An attachment
   carries `dataUrl` when its bytes are new, `path` for a server file, or only
-  its id to keep what the draft already holds; anything else is dropped, and
-  files no longer listed are removed.
+  its id to keep what the draft already holds; anything else is dropped. A
+  stored attachment the save does not list stays while the text names it as
+  `[filename]` and the save stores no other attachment of that name; other files
+  are removed.
 - `DELETE /api/session-drafts/:id`: removes the draft and its files.
 - `GET /api/session-drafts/:id/attachments/:attachmentId`: a stored
   attachment's bytes.
@@ -49,6 +51,23 @@ and the sidebar's Drafts section (`packages/ui/src/components/session/sidebar/DO
 VS Code has no OpenChamber server and does not use these routes.
 If the change callback throws, the completed write remains saved and clients
 read it on their next load.
+
+## Decisions
+
+### Why the server keeps named files and not the client alone
+
+A composer has a draft's text before it has the files stored here: while they
+download, after a download fails, and after a reload, since files live in memory
+and text does not. A client-side hold on pending downloads was weighed, but it
+cannot cover a reload and does nothing for a client already installed. The text
+is what both sides share, so removing a file's `[name]` chip is what lets a save
+without that file delete it.
+
+### Why a listed file replaces a stored one of the same name
+
+A reopened draft sends the downloaded bytes under a new id, so matching on ids
+alone would keep both copies. Only a file the save actually stores replaces one:
+an id whose bytes never arrived leaves the stored file in place.
 
 ## TypeScript conversion boundary
 

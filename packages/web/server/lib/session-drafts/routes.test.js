@@ -83,6 +83,58 @@ describe('session drafts', () => {
     expect(saved.body.draft.attachments).toEqual([{ ...attachment, kind: 'data' }]);
   });
 
+  it('keeps an attachment the text still names when a save does not list it', async () => {
+    const { call, dataDir } = setup();
+    const put = (text, attachments = []) => call('PUT', '/api/session-drafts/:id', {
+      params: { id: 'd1' }, body: { directory: '/repo', text, attachments },
+    });
+    const file = path.join(dataDir, 'session-drafts', 'd1', 'a1');
+    const attachment = { id: 'a1', filename: 'Login Error.png', mimeType: 'image/png', size: 9 };
+    await put('Why? [Login Error.png]', [{ ...attachment, dataUrl: png }]);
+
+    // The save a client sends before its download of the file has finished.
+    const early = await put('Why does it fail? [login error.png]');
+    expect(early.body.draft.attachments).toEqual([{ ...attachment, kind: 'data' }]);
+    expect(fs.existsSync(file)).toBe(true);
+
+    // A retry that lists an id whose bytes never arrived stores nothing in its place.
+    const retried = await put('Why? [Login Error.png]', [{ ...attachment, id: 'never-uploaded' }]);
+    expect(retried.body.draft.attachments).toEqual([{ ...attachment, kind: 'data' }]);
+
+    // The user deletes the chip.
+    const removed = await put('Why does it fail?');
+    expect(removed.body.draft.attachments).toEqual([]);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('replaces a named attachment with a listed one of the same name', async () => {
+    const { call, dataDir } = setup();
+    const put = (attachments) => call('PUT', '/api/session-drafts/:id', {
+      params: { id: 'd1' }, body: { directory: '/repo', text: '[shot.png] [notes.md]', attachments },
+    });
+    const shot = { id: 'a1', filename: 'shot.png', mimeType: 'image/png', size: 9 };
+    const notes = { id: 'p1', filename: '/repo/docs/notes.md', mimeType: 'text/markdown', size: 3, path: '/repo/docs/notes.md' };
+    await put([{ ...shot, dataUrl: png }, notes]);
+    // A reopened draft sends the downloaded bytes under a new id.
+    const saved = await put([{ ...shot, id: 'a2', dataUrl: png }]);
+    expect(saved.body.draft.attachments).toEqual([
+      { ...shot, id: 'a2', kind: 'data' },
+      { ...notes, kind: 'path' },
+    ]);
+    expect(fs.readdirSync(path.join(dataDir, 'session-drafts', 'd1'))).toEqual(['a2']);
+  });
+
+  it('counts a kept attachment against the size limit', async () => {
+    const { call } = setup();
+    const half = `data:application/octet-stream;base64,${Buffer.alloc(13 * 1024 * 1024).toString('base64')}`;
+    const put = (id) => call('PUT', '/api/session-drafts/:id', {
+      params: { id: 'd1' },
+      body: { directory: '/repo', text: '[one.bin] [two.bin]', attachments: [{ id, filename: `${id}.bin`, mimeType: 'application/octet-stream', size: 1, dataUrl: half }] },
+    });
+    expect((await put('one')).statusCode).toBe(200);
+    expect((await put('two')).statusCode).toBe(413);
+  });
+
   it('leaves no attachment bytes behind when the draft is too large', async () => {
     const { call, dataDir } = setup();
     const huge = `data:application/octet-stream;base64,${Buffer.alloc(26 * 1024 * 1024).toString('base64')}`;

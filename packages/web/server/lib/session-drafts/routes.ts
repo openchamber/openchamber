@@ -69,6 +69,20 @@ const decodeDataUrl = (dataUrl: string) => {
   return Buffer.from(dataUrl.slice(comma + 1), 'base64');
 };
 
+const citationKey = (name: string) => name.trim().toLowerCase();
+const citationKeyOfFile = (filename: string) => citationKey(filename.slice(Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\')) + 1));
+const citedKeys = (text: string) => new Set((text.match(/\[[^\]\n]+\]/g) ?? []).map((citation) => citationKey(citation.slice(1, -1))));
+
+const citedButUnsaved = (existing: StoredDraft | null, text: string, saved: readonly StoredAttachment[]) => {
+  const cited = citedKeys(text);
+  const savedIds = new Set(saved.map((attachment) => attachment.id));
+  const savedNames = new Set(saved.map((attachment) => citationKeyOfFile(attachment.filename)));
+  return (existing?.attachments ?? []).filter((attachment) => {
+    const name = citationKeyOfFile(attachment.filename);
+    return cited.has(name) && !savedNames.has(name) && !savedIds.has(attachment.id);
+  });
+};
+
 const toPublicDraft = (draft: StoredDraft) => ({
   id: draft.id,
   directory: draft.directory,
@@ -203,6 +217,11 @@ export const registerSessionDraftRoutes = (app: Application, dependencies: Sessi
             if (kept.kind === 'data') bytes += kept.size;
             prepared.push({ attachment: kept });
           }
+        }
+        for (const kept of citedButUnsaved(existing, body.data.text, prepared.map(({ attachment }) => attachment))) {
+          if (prepared.length >= MAX_ATTACHMENTS) break;
+          if (kept.kind === 'data') bytes += kept.size;
+          prepared.push({ attachment: kept });
         }
         if (bytes > MAX_ATTACHMENT_BYTES && prepared.some(({ data }) => data)) {
           return res.status(413).json({ error: 'The draft\'s attachments are too large' });
