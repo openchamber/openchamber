@@ -79,22 +79,26 @@ const runGpgconfUntilAnswered = async (args: string[]): Promise<{ stdout: string
 
 const runGpgconf = async (args: string[]) => (await runGpgconfUntilAnswered(args)).stdout;
 
-let listedAgentSocket: Promise<string> | null = null;
+const listedAgentSockets = new Map<string, Promise<string>>();
+const agentSocketKey = () => [os.homedir(), process.env.GNUPGHOME ?? '', process.env.PATH ?? ''].join('\0');
 
 const listAgentSocket = () => {
-  if (!listedAgentSocket) {
+  const key = agentSocketKey();
+  let listed = listedAgentSockets.get(key);
+  if (!listed) {
     const listing = runGpgconfUntilAnswered(['--list-dirs', 'agent-ssh-socket']);
-    listedAgentSocket = listing.then(({ stdout }) => stdout.trim());
+    listed = listing.then(({ stdout }) => stdout.trim());
+    listedAgentSockets.set(key, listed);
     void listing.then(({ answered }) => {
-      if (!answered) listedAgentSocket = null;
+      if (!answered && listedAgentSockets.get(key) === listed) listedAgentSockets.delete(key);
     });
   }
-  return listedAgentSocket;
+  return listed;
 };
 
 const launchGpgAgent = async (candidate: string) => {
   await runGpgconf(['--launch', 'gpg-agent']);
-  listedAgentSocket = null;
+  listedAgentSockets.delete(agentSocketKey());
   const retried = await listAgentSocket();
   if (retried && await isSocketPath(retried)) {
     return retried;

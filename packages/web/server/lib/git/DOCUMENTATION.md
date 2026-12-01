@@ -34,7 +34,9 @@ This module provides Git repository operations for the web server runtime, inclu
   without `SSH_AUTH_SOCK`, such as a systemd unit, otherwise started `gpgconf`
   from the server's own thread before every git command, which on Linux costs
   as much as starting git there (#7872). A `gpgconf` that timed out is asked
-  again next time.
+  again next time. The answer is kept per home, `GNUPGHOME` and `PATH`, the
+  inputs that decide it, so a `PATH` the login shell fills in after startup is
+  asked again.
 
 - Source TypeScript retains `.js` import specifiers. The Git helper bootstraps
   register the source resolver before loading their runtime modules; emitted
