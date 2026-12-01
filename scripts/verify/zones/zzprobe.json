@@ -695,6 +695,81 @@
               "js": "(async () => { for (let i = 0; i < 30; i++) await new Promise(requestAnimationFrame); return window.__pos(); })()"
             }
           ]
+        },
+        {
+          "id": "layers",
+          "kind": "path",
+          "title": "probe layers",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat layers"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "First turn",
+              "model": "perf/code-20000cps"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Agent turn",
+              "model": "perf/agent-20tools-20000cps"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Third turn",
+              "model": "perf/code-20000cps"
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller"
+            },
+            {
+              "do": "pause",
+              "ms": 1500
+            },
+            {
+              "do": "probe",
+              "name": "dom-idle",
+              "js": "(() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const all = [...s.querySelectorAll('*')]; let scrollers = 0, sticky = 0, transformed = 0, contained = 0, animated = 0; for (const e of all) { const cs = getComputedStyle(e); if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') && (e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)) scrollers++; if (cs.position === 'sticky') sticky++; if (cs.transform !== 'none' || cs.willChange !== 'auto') transformed++; if (cs.contain.includes('paint')) contained++; if (cs.animationName !== 'none') animated++; } return { elements: all.length, rows: s.querySelectorAll('.oc-transcript-row').length, built: s.querySelectorAll('[data-row-built]').length, scrollers, sticky, transformed, contained, animated }; })()"
+            },
+            {
+              "do": "layers",
+              "name": "idle"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Stream something",
+              "model": "perf/stream-300cps",
+              "wait": false
+            },
+            {
+              "do": "see",
+              "on": "chat.liveTail"
+            },
+            {
+              "do": "pause",
+              "ms": 3000
+            },
+            {
+              "do": "probe",
+              "name": "dom-stream",
+              "js": "(() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const all = [...s.querySelectorAll('*')]; let scrollers = 0, sticky = 0, transformed = 0, contained = 0, animated = 0; for (const e of all) { const cs = getComputedStyle(e); if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowX === 'auto' || cs.overflowX === 'scroll') && (e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)) scrollers++; if (cs.position === 'sticky') sticky++; if (cs.transform !== 'none' || cs.willChange !== 'auto') transformed++; if (cs.contain.includes('paint')) contained++; if (cs.animationName !== 'none') animated++; } return { elements: all.length, rows: s.querySelectorAll('.oc-transcript-row').length, built: s.querySelectorAll('[data-row-built]').length, scrollers, sticky, transformed, contained, animated }; })()"
+            },
+            {
+              "do": "layers",
+              "name": "stream"
+            }
+          ]
         }
       ]
     }

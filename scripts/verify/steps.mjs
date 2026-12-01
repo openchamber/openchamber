@@ -534,6 +534,25 @@ const ACTIONS = {
     if (!point) fail("nothing to scroll")
     await ctx.page.client.send("Input.synthesizeScrollGesture", { x: point.x, y: point.y, yDistance: step.up ?? 0, xDistance: 0, speed: step.speed ?? 800, gestureSourceType: step.source ?? "mouse", repeatCount: step.times ?? 0, repeatDelayMs: step.delay ?? 250 }, { timeoutMs: 30_000 })
   },
+  async layers(step, ctx) {
+    const client = ctx.page.client
+    let last = null
+    const off = client.on("LayerTree.layerTreeDidChange", ({ layers }) => { if (layers) last = layers })
+    await client.send("LayerTree.enable")
+    await wait(step.ms ?? 1500)
+    off()
+    await client.send("LayerTree.disable")
+    const layers = last ?? []
+    const reasons = {}
+    for (const layer of layers.slice(0, 400)) {
+      try {
+        const { compositingReasons } = await client.send("LayerTree.compositingReasons", { layerId: layer.layerId })
+        for (const reason of compositingReasons ?? []) reasons[reason] = (reasons[reason] ?? 0) + 1
+      } catch {}
+    }
+    const value = { count: layers.length, drawing: layers.filter((l) => l.drawsContent).length, scrollers: layers.filter((l) => l.scrollRects?.length).length, reasons }
+    console.log(`PROBE layers-${step.name ?? ""} ${JSON.stringify(value)}`)
+  },
   async probe(step, ctx) {
     const value = await ctx.page.evaluate(step.js)
     const name = `probe-${++ctx.shots}-${step.name ?? "value"}.json`
