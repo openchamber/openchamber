@@ -6385,6 +6385,16 @@ describe('checkoutCommit', () => {
 // ---------------------------------------------------------------------------
 
 describe('checkoutBranch', () => {
+  const commitDocsFolderWithEdit = (repository) => {
+    const guide = path.join(repository, 'docs', 'guide.md');
+    fs.mkdirSync(path.dirname(guide));
+    fs.writeFileSync(guide, 'committed\n');
+    runGit(repository, ['add', 'docs']);
+    runGit(repository, ['commit', '-m', 'docs']);
+    fs.writeFileSync(guide, 'unstaged edit\n');
+    return guide;
+  };
+
   it('checks out a local branch by name', async () => {
     const { repository } = createRepositoryWithRemote();
     runGit(repository, ['branch', 'feature']);
@@ -6434,9 +6444,40 @@ describe('checkoutBranch', () => {
     expect(runGit(repository, ['symbolic-ref', 'HEAD']).trim()).toBe('refs/heads/origin/react');
   });
 
-  it('rejects an unknown branch', async () => {
+  it('rejects an unknown branch and leaves a tracked folder of that name alone', async () => {
     const { repository } = createRepositoryWithRemote();
-    await expect(checkoutBranch(repository, 'does-not-exist')).rejects.toThrow();
+    const guide = commitDocsFolderWithEdit(repository);
+
+    await expect(checkoutBranch(repository, 'docs')).rejects.toThrow(/invalid reference/);
+
+    expect(fs.readFileSync(guide, 'utf8')).toBe('unstaged edit\n');
+    expect(runGit(repository, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('next');
+  });
+
+  it('rejects a name git would read as an option or the separator and leaves a tracked file of that name alone', async () => {
+    const { repository } = createRepositoryWithRemote();
+    const dashes = path.join(repository, '--');
+    fs.writeFileSync(dashes, 'committed\n');
+    runGit(repository, ['add', '--', '--']);
+    runGit(repository, ['commit', '-m', 'dashes']);
+    fs.writeFileSync(dashes, 'unstaged edit\n');
+
+    await expect(checkoutBranch(repository, '--')).rejects.toThrow(/Invalid branch name/);
+
+    expect(fs.readFileSync(dashes, 'utf8')).toBe('unstaged edit\n');
+  });
+
+  it('tracks the remote branch for a name only the remote has, also next to a tracked folder of that name', async () => {
+    const { repository } = createRepositoryWithRemote();
+    const guide = commitDocsFolderWithEdit(repository);
+    runGit(repository, ['push', 'origin', 'HEAD:docs']);
+    runGit(repository, ['fetch', 'origin']);
+
+    const result = await checkoutBranch(repository, 'docs');
+
+    expect(result).toEqual({ success: true, branch: 'docs' });
+    expect(runGit(repository, ['rev-parse', '--abbrev-ref', 'docs@{upstream}']).trim()).toBe('origin/docs');
+    expect(fs.readFileSync(guide, 'utf8')).toBe('unstaged edit\n');
   });
 
   it('fetches a remote-only branch that was never fetched locally (#2735)', async () => {

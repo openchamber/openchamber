@@ -4313,11 +4313,10 @@ export async function checkoutBranch(directory: string, branchName: string) {
 
   try {
     const target = await resolveBranchCheckoutTarget(git, branchName);
-    if (target.remoteRef) {
-      await git.raw(['checkout', '-b', target.branch, '--track', target.remoteRef]);
-    } else {
-      await git.checkout(target.branch);
-    }
+    if (target.branch.startsWith('-')) throw new Error(`Invalid branch name: ${target.branch}`);
+    await git.raw(target.remoteRef
+      ? ['checkout', '-b', target.branch, '--track', target.remoteRef]
+      : ['checkout', target.branch, '--']);
     return { success: true, branch: target.branch };
   } catch (error) {
     console.error('Failed to checkout branch:', error);
