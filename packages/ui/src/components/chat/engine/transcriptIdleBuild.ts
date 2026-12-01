@@ -4,7 +4,7 @@ const URGENT_BUILD_VIEWPORTS = 1;
 const IDLE_SLICE_MS = 4;
 const IDLE_TIMEOUT_MS = 120;
 
-export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly sticky: boolean; readonly carrier: HTMLElement };
+export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly sticky: boolean; readonly carrier: Pick<HTMLElement, 'offsetHeight'> };
 
 export type IdleBuildHost<S extends IdleBuildSlot> = {
     connected: () => boolean;
@@ -12,7 +12,7 @@ export type IdleBuildHost<S extends IdleBuildSlot> = {
     build: (slot: S) => void;
     commit: () => void;
     indexAt: (offset: number) => number;
-    scroller: () => HTMLElement;
+    scroller: () => Pick<HTMLElement, 'scrollTop' | 'clientHeight'>;
     shift: () => number;
     passPending: () => boolean;
     shellsIn: (first: number, last: number) => readonly S[];
@@ -25,7 +25,7 @@ export class IdleBuilds<S extends IdleBuildSlot> {
 
     constructor(private readonly host: IdleBuildHost<S>) {}
 
-    private viewport(): { top: number; height: number } {
+    private viewport() {
         const scroller = this.host.scroller();
         return { top: scroller.scrollTop + this.host.shift(), height: Math.max(1, scroller.clientHeight) };
     }
