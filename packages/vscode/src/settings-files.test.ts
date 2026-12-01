@@ -188,6 +188,16 @@ describe('per-surface keys', () => {
   });
 });
 
+describe('retired profile settings', () => {
+  test('a key the registry no longer has stays out of a surface\'s settings', () => {
+    const fields = {
+      themeId: { value: 'nord', updatedAt: 1 },
+      retiredSurfaceFlag: { updatedAt: 0, surfaces: { vscode: { value: true, updatedAt: 2 } } },
+    };
+    assert.deepEqual(flattenPreferences(fields, 'vscode'), { themeId: 'nord' });
+  });
+});
+
 describe('readSettingsFileTextSync', () => {
   const withFile = (text: string, run: (filePath: string, directory: string) => void) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-vscode-settings-text-'));

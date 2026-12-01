@@ -96,6 +96,7 @@ export const serializePreferencesDocument = (fields: PreferenceFields): string =
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null): Record<string, unknown> => {
   const values: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(fields)) {
+    if (!isProfileSettingsKey(key)) continue;
     const own = surface ? entry.surfaces?.[surface] : undefined;
     if (own) {
       values[key] = own.value;
