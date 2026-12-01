@@ -139,8 +139,11 @@ operation contracts belong to the runtime APIs and source-control modules.
   the match, so neither the match nor a later narrowing is pulled to a header.
 - The wide layout fetches only the selected file, even when no row is
   expanded; the narrow expansion set waits until the panel narrows again.
-- The wide layout's sidebar always shows files as a tree, folders expanded
-  until the user collapses one; the flat list is only the narrow layout's.
+- The wide layout's sidebar follows Settings > Git > Changes list: `flat` lists
+  files, `tree` groups them by folder, folders expanded until the user collapses
+  one. The `wideSidebar` prop owns only the wide presentation (sticky group
+  rows, the container query and sideways scroll, `ChangesTreeRows` chrome,
+  per-folder stage and revert), never the shape.
   A newly selected file opens its collapsed group and folders, so the selected
   row is never hidden; the user can collapse them again afterwards.
   Every wide scope (working changes, commits, turn, branch, PR) shares one
@@ -294,7 +297,11 @@ operation ID so the person can investigate outside the app.
 
 ### Why one unified Git & Changes surface and not two rail icons
 
-Git operations and inline diffs share the same working-tree loop: staging files or hunks, reviewing edits, and committing. Merging them into the retained `git` surface removes the tab-switch ping-pong, adapts automatically between narrow inline accordions and wide master-detail without a manual tree toggle, and keeps `DiffViewOptionsMenu` (`equalizer-2`) separate from repository operations in `···`.
+Git operations and inline diffs share the same working-tree loop: staging files or hunks, reviewing edits, and committing. Merging them into the retained `git` surface removes the tab-switch ping-pong, adapts automatically between narrow inline accordions and wide master-detail without a manual layout toggle, and keeps `DiffViewOptionsMenu` (`equalizer-2`) separate from repository operations in `···`.
+
+### Why the Changes list setting decides the wide sidebar's shape
+
+`gitChangesViewMode` named the shape before the merge, and the merged panel overrode it with `alwaysTree`, so Settings > Git > Changes list saved and displayed a value nothing read on desktop. Reading it there again keeps the control honest. The wide chrome still follows the panel's width, because that is about the space available, not about the shape the reader picked.
 
 ### Why inline Commits scope with right-click actions and not History/Graph dialogs
 
