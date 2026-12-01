@@ -492,6 +492,33 @@ html:not(.dark) .oc-composer-surface {
   color: var(--foreground);
 }
 
+/* The lead digest popover only (chat/column/LeadDigestRow.tsx): an opaque
+   page of text over the transcript, with no glass. Each fill is a theme
+   surface written in that surface's own foreground, so a custom theme keeps
+   its declared contrast. Browsers with relative colour (iOS 16.4+) also
+   force the fill to full alpha against a translucent surface token; older
+   WebKit paints the token as declared. */
+.oc-lead-digest-surface {
+  --foreground: var(--surface-foreground);
+  color: var(--foreground);
+  background-color: var(--surface-background);
+}
+
+.dark .oc-lead-digest-surface {
+  --foreground: var(--surface-elevated-foreground);
+  background-color: var(--surface-elevated);
+}
+
+@supports (color: rgb(from white r g b / 1)) {
+  .oc-lead-digest-surface {
+    background-color: rgb(from var(--surface-background) r g b / 1);
+  }
+
+  .dark .oc-lead-digest-surface {
+    background-color: rgb(from var(--surface-elevated) r g b / 1);
+  }
+}
+
 /* The composer's Send and Stop (chat/composer/ui/ComposerActionButtons.tsx):
    a flat disc of the composer's text colour with its glyph cut out in the
    composer's own fill, so the pair is foreground on its surface in every
