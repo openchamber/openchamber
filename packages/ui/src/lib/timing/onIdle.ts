@@ -1,8 +1,8 @@
 export const onIdle = (run: (budgetMs: number) => void, timeoutMs: number, fallbackBudgetMs: number): (() => void) => {
-  if (typeof window.requestIdleCallback === 'function') {
+  if ('requestIdleCallback' in window) {
     const handle = window.requestIdleCallback((deadline) => run(Math.max(1, deadline.timeRemaining())), { timeout: timeoutMs });
     return () => window.cancelIdleCallback(handle);
   }
-  const handle = window.setTimeout(() => run(fallbackBudgetMs), 0);
-  return () => window.clearTimeout(handle);
+  const handle = setTimeout(() => run(fallbackBudgetMs), 0);
+  return () => clearTimeout(handle);
 };

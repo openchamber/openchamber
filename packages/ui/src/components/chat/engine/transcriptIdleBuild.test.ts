@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test';
 
 import { IdleBuilds } from './transcriptIdleBuild';
 
-type Row = { index: number; built: boolean; sticky: boolean; carrier: HTMLElement };
+type Row = { index: number; built: boolean; sticky: boolean; carrier: { offsetHeight: number } };
 
 const stand = () => {
-    const rows: Row[] = Array.from({ length: 40 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } as HTMLElement }));
+    const rows: Row[] = Array.from({ length: 40 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } }));
     const order: number[] = [];
     let pending: ((budget: number) => void) | null = null;
     let passPending = false;
@@ -17,7 +17,7 @@ const stand = () => {
         commit: () => {},
         // Rows 100 px tall; the viewport shows rows 20 to 25.
         indexAt: (offset) => Math.max(0, Math.min(39, Math.floor(offset / 100))),
-        scroller: () => ({ scrollTop: 2000, clientHeight: 600 }) as HTMLElement,
+        scroller: () => ({ scrollTop: 2000, clientHeight: 600 }),
         shift: () => 0,
         passPending: () => passPending,
         shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built && taken.has(row)),
@@ -57,7 +57,7 @@ test('an idle slice stops at its budget after one row and the rest waits for the
 });
 
 test('rows a build brings on screen build in the same take', () => {
-    const rows: Row[] = Array.from({ length: 40 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } as HTMLElement }));
+    const rows: Row[] = Array.from({ length: 40 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } }));
     const order: number[] = [];
     // Row 31 was estimated 600 px taller than it builds: once built, rows
     // below it move up by six rows.
@@ -68,7 +68,7 @@ test('rows a build brings on screen build in the same take', () => {
         build: (row) => { row.built = true; order.push(row.index); if (row.index === 31) pull = 600; },
         commit: () => {},
         indexAt: (offset) => Math.max(0, Math.min(39, Math.floor((offset + pull) / 100))),
-        scroller: () => ({ scrollTop: 2000, clientHeight: 600 }) as HTMLElement,
+        scroller: () => ({ scrollTop: 2000, clientHeight: 600 }),
         shift: () => 0,
         passPending: () => false,
         shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built),
@@ -82,7 +82,7 @@ test('rows a build brings on screen build in the same take', () => {
 });
 
 test('the urgent check keeps building until no shell is left in the visible range', () => {
-    const rows: Row[] = Array.from({ length: 60 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } as HTMLElement }));
+    const rows: Row[] = Array.from({ length: 60 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } }));
     // Rows 31, 37, 43 and 49 were each estimated 600 px taller than they
     // build: every round of urgent builds uncovers the next one.
     const oversized = new Set([31, 37, 43, 49]);
@@ -93,7 +93,7 @@ test('the urgent check keeps building until no shell is left in the visible rang
         build: (row) => { row.built = true; if (oversized.has(row.index)) pull += 600; },
         commit: () => {},
         indexAt: (offset) => Math.max(0, Math.min(59, Math.floor((offset + pull) / 100))),
-        scroller: () => ({ scrollTop: 2000, clientHeight: 600 }) as HTMLElement,
+        scroller: () => ({ scrollTop: 2000, clientHeight: 600 }),
         shift: () => 0,
         passPending: () => false,
         shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built),
