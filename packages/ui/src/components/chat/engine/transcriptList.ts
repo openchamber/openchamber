@@ -507,7 +507,7 @@ export class TranscriptList {
     }
 
     private buildFromEnd(): void {
-        const budget = Math.max(1, this.options.scroller.clientHeight) * INITIAL_BUILD_VIEWPORTS;
+        const budget = Math.max(1, this.scrollerSize || this.options.scroller.clientHeight) * INITIAL_BUILD_VIEWPORTS;
         let total = 0;
         for (let index = this.slots.length - 1; index >= 0 && total < budget; index -= 1) {
             const slot = this.slots[index];
@@ -517,7 +517,7 @@ export class TranscriptList {
     }
 
     private buildBesideBuilt(fresh: ReadonlySet<Slot>): void {
-        const budget = Math.max(1, this.options.scroller.clientHeight) * INSERT_BUILD_VIEWPORTS;
+        const budget = Math.max(1, this.scrollerSize || this.options.scroller.clientHeight) * INSERT_BUILD_VIEWPORTS;
         const indices = [...fresh].map((slot) => slot.index).sort((a, b) => a - b);
         let cursor = 0;
         while (cursor < indices.length) {
