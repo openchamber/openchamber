@@ -1,0 +1,71 @@
+import { onIdle } from '@/lib/timing/onIdle';
+
+const URGENT_BUILD_VIEWPORTS = 0.5;
+const IDLE_SLICE_MS = 4;
+const IDLE_TIMEOUT_MS = 120;
+
+export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly carrier: HTMLElement };
+
+export type IdleBuildHost<S extends IdleBuildSlot> = {
+    connected: () => boolean;
+    owns: (slot: S) => boolean;
+    build: (slot: S) => void;
+    commit: () => void;
+    indexAt: (offset: number) => number;
+    scroller: () => HTMLElement;
+    shift: () => number;
+    idle?: typeof onIdle;
+};
+
+export class IdleBuilds<S extends IdleBuildSlot> {
+    private readonly queue = new Set<S>();
+    private cancel: (() => void) | null = null;
+
+    constructor(private readonly host: IdleBuildHost<S>) {}
+
+    private viewport(): { top: number; height: number } {
+        const scroller = this.host.scroller();
+        return { top: scroller.scrollTop + this.host.shift(), height: Math.max(1, scroller.clientHeight) };
+    }
+
+    take(pending: Iterable<S>): void {
+        const { top, height } = this.viewport();
+        const first = this.host.indexAt(top - height * URGENT_BUILD_VIEWPORTS);
+        const last = this.host.indexAt(top + height * (1 + URGENT_BUILD_VIEWPORTS));
+        this.queue.clear();
+        for (const slot of pending) {
+            if (!this.host.owns(slot)) continue;
+            if (slot.index >= first && slot.index <= last) this.host.build(slot);
+            else this.queue.add(slot);
+        }
+        this.schedule();
+    }
+
+    stop(): void {
+        this.cancel?.();
+        this.cancel = null;
+        this.queue.clear();
+    }
+
+    private schedule(): void {
+        if (this.cancel !== null || this.queue.size === 0 || !this.host.connected()) return;
+        this.cancel = (this.host.idle ?? onIdle)((budget) => {
+            this.cancel = null;
+            if (!this.host.connected()) return;
+            const until = performance.now() + budget;
+            const { top, height } = this.viewport();
+            const center = this.host.indexAt(top + height / 2);
+            const queue = [...this.queue].sort((a, b) => Math.abs(a.index - center) - Math.abs(b.index - center));
+            this.queue.clear();
+            for (const [position, slot] of queue.entries()) {
+                if (position > 0 && performance.now() >= until) this.queue.add(slot);
+                else if (this.host.owns(slot) && !slot.built) {
+                    this.host.build(slot);
+                    this.host.commit();
+                    void slot.carrier.offsetHeight;
+                }
+            }
+            this.schedule();
+        }, IDLE_TIMEOUT_MS, IDLE_SLICE_MS);
+    }
+}
