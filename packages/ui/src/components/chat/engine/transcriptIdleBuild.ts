@@ -3,6 +3,7 @@ import { onIdle } from '@/lib/timing/onIdle';
 const URGENT_BUILD_VIEWPORTS = 1;
 const IDLE_SLICE_MS = 4;
 const IDLE_TIMEOUT_MS = 120;
+const URGENT_PASSES = 3;
 
 export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly sticky: boolean; readonly carrier: HTMLElement };
 
@@ -30,19 +31,20 @@ export class IdleBuilds<S extends IdleBuildSlot> {
     }
 
     take(pending: Iterable<S>): void {
-        const { top, height } = this.viewport();
-        const first = this.host.indexAt(top - height * URGENT_BUILD_VIEWPORTS);
-        const last = this.host.indexAt(top + height * (1 + URGENT_BUILD_VIEWPORTS));
         this.queue.clear();
+        for (const slot of pending) if (this.host.owns(slot) && !slot.built) this.queue.add(slot);
         let built = false;
-        for (const slot of pending) {
-            if (!this.host.owns(slot) || slot.built) continue;
-            if (slot.sticky || (slot.index >= first && slot.index <= last)) {
+        for (let pass = 0; pass < URGENT_PASSES; pass += 1) {
+            const { top, height } = this.viewport();
+            const first = this.host.indexAt(top - height * URGENT_BUILD_VIEWPORTS);
+            const last = this.host.indexAt(top + height * (1 + URGENT_BUILD_VIEWPORTS));
+            const urgent = [...this.queue].filter((slot) => slot.sticky || (slot.index >= first && slot.index <= last));
+            if (urgent.length === 0) break;
+            for (const slot of urgent) {
+                this.queue.delete(slot);
                 this.host.build(slot);
-                built = true;
-            } else {
-                this.queue.add(slot);
             }
+            built = true;
         }
         if (built) this.host.commit();
         this.schedule();
@@ -59,10 +61,7 @@ export class IdleBuilds<S extends IdleBuildSlot> {
         this.cancel = (this.host.idle ?? onIdle)((budget) => {
             this.cancel = null;
             if (!this.host.connected()) return;
-            if (this.host.passPending()) {
-                this.schedule();
-                return;
-            }
+            if (this.host.passPending()) return;
             const until = performance.now() + Math.min(budget, IDLE_SLICE_MS);
             const { top, height } = this.viewport();
             const center = this.host.indexAt(top + height / 2);
