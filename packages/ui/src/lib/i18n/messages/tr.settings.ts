@@ -1,6 +1,7 @@
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1256,9 +1257,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'Ajanın bu klasördeki terminalleri listelemesini ve yazdırdıklarını okumasını sağlar. Bir terminal, gizli bilgiler dahil yazılan her şeyi tutar; bu nedenle siz açana kadar kapalı kalır.',
   'settings.openchamber.tools.field.agentActionsTool': "Proje eylemleri",
   'settings.openchamber.tools.field.agentActionsToolSummary': "Ajanın bu projenin geliştirme sunucusu gibi eylemlerini çalıştırmasına, çıktılarını okumasına ve kendi başlattığı çalıştırmaları durdurmasına izin verir. Ajanın çalıştırmaları eylemler menüsünde ajan başlattı olarak görünür.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "Proje bilgisi aracı",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "Proje bilgisi aracı",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Ajanlar projenin notlarını, yapılacaklarını ve planlarını okuyup günceller.",
   'settings.openchamber.opencodeCli.tooltipPrefix': 'İsteğe bağlı mutlak dosya yolu: ',
   'settings.openchamber.opencodeCli.tooltipSuffix': 'binary dosyası.',
   'settings.openchamber.opencodeCli.field.binaryPath': 'OpenCode Binary Yolu',
@@ -2856,6 +2854,7 @@ export const settingsDict = {
   ...guestIntegrationsI18n.tr,
   ...customProviderPricesI18n.tr,
   ...extensionsSettingsI18n.tr,
+  ...projectKnowledgeSettingsI18n.tr,
   ...settingsLayoutI18n.tr,
   ...mobileAppSettingsI18n.tr,
   'settings.magicPrompts.page.block.codeFusionInstructions': 'Kod fusion talimatları',

@@ -1,6 +1,7 @@
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1283,9 +1284,6 @@ export const settingsDict = {
   "settings.openchamber.tools.field.agentTerminalToolSummary": "Let the agent list this folder's terminals and read what they printed. A terminal holds whatever was typed into it, secrets included, so this stays off until you turn it on.",
   'settings.openchamber.tools.field.agentActionsTool': "Project actions",
   'settings.openchamber.tools.field.agentActionsToolSummary': "Let the agent run this project's actions, such as its dev server, read what they print and stop the runs it started. Its runs show in the actions menu marked as started by the agent.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "Project knowledge tool",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "Project knowledge tool",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Let agents read and update the project's notes, todos and plans.",
   'settings.openchamber.opencodeCli.tooltipPrefix': 'Optional absolute path to the',
   'settings.openchamber.opencodeCli.tooltipSuffix': 'binary.',
   'settings.openchamber.opencodeCli.field.binaryPath': 'OpenCode binary path',
@@ -2811,6 +2809,7 @@ export const settingsDict = {
   ...guestIntegrationsI18n.en,
   ...customProviderPricesI18n.en,
   ...extensionsSettingsI18n.en,
+  ...projectKnowledgeSettingsI18n.en,
   ...settingsLayoutI18n.en,
   ...mobileAppSettingsI18n.en,
   'settings.page.integrations.title': 'Integrations',

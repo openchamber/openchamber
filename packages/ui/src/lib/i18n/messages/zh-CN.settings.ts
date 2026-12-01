@@ -1,6 +1,7 @@
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -1251,9 +1252,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': '让智能体列出此文件夹的终端并读取其输出。终端会保留其中输入的所有内容，包括机密信息，因此在开启前始终保持关闭。',
   'settings.openchamber.tools.field.agentActionsTool': "项目操作",
   'settings.openchamber.tools.field.agentActionsToolSummary': "允许智能体运行此项目的操作（例如开发服务器）、读取其输出，并停止它自己启动的运行。它的运行会在操作菜单中标记为由智能体启动。",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "项目知识工具",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "项目知识工具",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "让智能体读取并更新项目的笔记、待办和计划。",
   'settings.openchamber.opencodeCli.tooltipPrefix': '可选的',
   'settings.openchamber.opencodeCli.tooltipSuffix': '二进制绝对路径。',
   'settings.openchamber.opencodeCli.field.binaryPath': 'OpenCode 可执行文件路径',
@@ -2821,6 +2819,7 @@ export const settingsDict = {
   ...guestIntegrationsI18n['zh-CN'],
   ...customProviderPricesI18n['zh-CN'],
   ...extensionsSettingsI18n['zh-CN'],
+  ...projectKnowledgeSettingsI18n['zh-CN'],
   ...settingsLayoutI18n['zh-CN'],
   ...mobileAppSettingsI18n['zh-CN'],
   'settings.page.integrations.title': '集成',

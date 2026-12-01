@@ -603,7 +603,7 @@ export interface UIStore {
   setOverviewFeatureAvailable: (value: boolean) => void;
   markAgentMemoryViewed: (key: string, viewedAt: number) => void;
   setProjectContextTab: (value: string) => void;
-  openProjectKnowledgePlan: (directory: string, projectContextId: string, planId: string) => void;
+  openProjectKnowledgePlan: (directory: string, projectContextId: string, planId: string) => void | 'forwarded';
   clearProjectKnowledgePlanRequest: () => void;
   setInputSpellcheckEnabled: (value: boolean) => void;
   setLargeTextPasteBehavior: (value: LargeTextPasteBehavior) => void;

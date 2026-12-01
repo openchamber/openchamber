@@ -159,6 +159,21 @@ Sans `send`, `prompt` remplace le texte de la zone de chat. Avec `send: true`, i
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` et `keys()` conservent votre JSON sans permission supplémentaire. Une clé absente donne `undefined`, null enregistré reste null. Clés de 1 à 128 caractères, valeur de 64 KiB UTF-8 maximum, ensemble de 2 MiB et 2 000 clés maximum. Incluez l'ID du projet dans la clé pour des données propres à un projet. Les écritures sont sérialisées et atomiques ; les erreurs préservent les données. Les mises à jour et réinstallations le conservent ; la désinstallation supprime ce stockage sur le serveur connecté.
 
+## Connaissances du projet
+
+Déclarez `knowledge` dans `contributes.capabilities` pour lire, après autorisation, les plans et les tâches des projets enregistrés, y compris les plans personnels. Obtenez l'identifiant du projet avec `listProjects()`. Les notes, la mémoire des agents, les chemins absolus des fichiers et les connaissances de Chats restent privés. Cet accès ne permet aucune modification.
+
+- `listKnowledge(projectId, options?)` attend une lecture à jour et renvoie jusqu'à 200 plans et 200 tâches. `plansOffset` et `todosOffset` sont des entiers sûrs positifs ou nuls et commencent à 0. `loading` indique le premier chargement d'un abonnement. L'actualisation des données chargées conserve l'état `ready`. `error` peut conserver les données précédentes.
+- `onKnowledge(projectId, listener)` transmet la première page et les changements sur cette page. Attendez la fonction de désabonnement. La limite commune est de 32 abonnements par cadre.
+- `readKnowledgePlan(projectId, planId)` renvoie `{ id, title, body }`. Un fichier de plan de plus de 800 000 octets peut figurer dans la liste. Sa lecture ou son ouverture renvoie `HOST_REJECTED`.
+- `openKnowledgePlan(projectId, planId)` affiche un plan précis dans Notes. `openSurface('notes', { tab: 'plans' })` ouvre seulement l'onglet. Si Notes affiche un autre projet, ouvrez d'abord une session du projet du plan (`HOST_REJECTED`). Sans dossier, le résultat est `NO_DIRECTORY`. Electron Mini Chat permet la lecture, mais renvoie `UNSUPPORTED` pour l'ouverture du plan. VS Code ne charge pas les extensions.
+
+Les indices suivent l'ordre actuel. Des modifications entre deux requêtes peuvent déplacer des éléments. Suivez `onKnowledge` et comparez `plansTotal` et `todosTotal` en changeant de page. Ces totaux comptent les éléments disponibles avant pagination. `complete` vaut `true` seulement si l'état est `ready`, que les deux listes sont complètes et que le dossier des plans partagés ne présente aucune erreur.
+
+Sans autorisation, les appels renvoient `NOT_GRANTED`. Un projet non enregistré, un plan manquant ou son fichier absent donne `NOT_FOUND`. Après une édition par un outil de fichiers, la progression peut rester en retard jusqu'à un changement des connaissances du projet, un retour du focus ou une reconnexion.
+
+Les plans listés directement depuis le dossier partagé incluent leur nom de fichier dans leur identifiant, par exemple `shared:roadmap.md`. `sessionId` désigne la dernière session à laquelle le plan a été envoyé, ou vaut `null`.
+
 ## request
 
 ```ts
