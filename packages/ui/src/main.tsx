@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 
 const addListener = Element.prototype.addEventListener
 Element.prototype.addEventListener = function (this: Element, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
-  if ((type === 'scroll' || type === 'wheel') && this.getAttribute('data-scrollbar') === 'chat') return
+  if (type === 'scroll' && this.getAttribute('data-scrollbar') === 'chat') return
   if (listener) addListener.call(this, type, listener, options)
 } as typeof Element.prototype.addEventListener
 import './styles/fonts'
