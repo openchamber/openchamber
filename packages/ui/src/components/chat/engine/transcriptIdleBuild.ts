@@ -4,7 +4,7 @@ const URGENT_BUILD_VIEWPORTS = 1;
 const IDLE_SLICE_MS = 4;
 const IDLE_TIMEOUT_MS = 120;
 
-export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly sticky: boolean; readonly carrier: Pick<HTMLElement, 'offsetHeight'> };
+type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly sticky: boolean; readonly carrier: Pick<HTMLElement, 'offsetHeight'> };
 
 export type IdleBuildHost<S extends IdleBuildSlot> = {
     connected: () => boolean;
