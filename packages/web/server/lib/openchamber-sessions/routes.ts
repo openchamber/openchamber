@@ -753,11 +753,11 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     }
   };
 
-  const validateRequestedSelection = async ({ directory, requestedModel, requestedAgent, requestedVariant, requireModelMatch = false }: SelectionRequest & { directory: string; requireModelMatch?: boolean }) => {
+  const validateRequestedSelection = async ({ directory, requestedModel, requestedAgent, requestedVariant, requireModelMatch = false, retryEmpty = false }: SelectionRequest & { directory: string; requireModelMatch?: boolean; retryEmpty?: boolean }) => {
     if (!requestedModel && !requestedAgent && !requestedVariant) return requestedModel;
     const client = clientFor(directory);
     const { models: listed, agents, notReadyReason } = await fetchSelectionInputs({ client, readSettingsFromDiskMigrated });
-    const models = requestedModel ? await readCatalogListing(client, listed, (known) => Boolean(findCatalogModel(known, requestedModel.providerID, requestedModel.modelID))) : listed;
+    const models = requestedModel ? await readCatalogListing(client, listed, (known) => Boolean(findCatalogModel(known, requestedModel.providerID, requestedModel.modelID)), retryEmpty) : listed;
 
     if (requestedAgent && agents && agents.length > 0) {
       const agent = agents.find((entry) => entry?.id === requestedAgent) || null;
@@ -772,25 +772,17 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       }
     }
 
-    if (requestedModel && requireModelMatch && models.length === 0) throw new OpenChamberControlError(`Session selection is not ready: ${notReadyReason ?? 'the model catalog is unavailable'}`, 503);
-    if (requestedModel && models.length > 0) {
-      const entry = findCatalogModel(models, requestedModel.providerID, requestedModel.modelID);
-      if (!entry) {
-        throw new OpenChamberControlError(
-          `Unknown model '${requestedModel.providerID}/${requestedModel.modelID}' for ${directory}`,
-          400,
-        );
-      }
-      if (requestedVariant
-        && !resolveVariant(models, requestedModel.providerID, requestedModel.modelID, requestedVariant)) {
-        throw new OpenChamberControlError(
-          `Unknown variant '${requestedVariant}' for model '${requestedModel.providerID}/${requestedModel.modelID}'`,
-          400,
-        );
-      }
-      return { providerID: entry.providerID, modelID: entry.id };
+    if (!requestedModel) return null;
+    if (models.length === 0) {
+      if (requireModelMatch) throw new OpenChamberControlError(`Session selection is not ready: ${notReadyReason ?? 'the model catalog is unavailable'}`, 503);
+      return requestedModel;
     }
-    return requestedModel;
+    const entry = findCatalogModel(models, requestedModel.providerID, requestedModel.modelID);
+    if (!entry) throw new OpenChamberControlError(`Unknown model '${requestedModel.providerID}/${requestedModel.modelID}' for ${directory}`, 400);
+    if (requestedVariant && !resolveVariant(models, requestedModel.providerID, requestedModel.modelID, requestedVariant)) {
+      throw new OpenChamberControlError(`Unknown variant '${requestedVariant}' for model '${requestedModel.providerID}/${requestedModel.modelID}'`, 400);
+    }
+    return { providerID: entry.providerID, modelID: entry.id };
   };
 
   const selectForSession = async ({
@@ -1127,7 +1119,8 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     if (waitForOpenCodeReady) await waitForOpenCodeReady(10_000, 250);
 
     const projectPath = resolvedDirectory.projectPath ?? resolvedDirectory.directory;
-    const validatedModel = prompt || model
+    const verifyPromptedModel = prompt !== null && model !== null && !isAutoModel(model);
+    const validatedModel = (prompt || model) && (!verifyPromptedModel || pullRequestInput || worktreeInput)
       ? await validateRequestedSelection({
         directory: resolvedDirectory.directory,
         requestedModel: model,
@@ -1192,12 +1185,18 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         throw new OpenChamberControlError(`The project's setup commands are still running in ${checkoutRoot}, so no session started there. Retry in that folder once they finish`, 503);
       }
       client = clientFor(sessionDirectory);
+      const promptedModel = verifyPromptedModel
+        ? await validateRequestedSelection({
+          directory: sessionDirectory, requestedModel: model, requestedAgent: worktree ? null : agent,
+          requestedVariant: variant, requireModelMatch: true, retryEmpty: true,
+        })
+        : model;
       if (prompt || (variant && !model)) {
         selection = await selectForSession({
           client,
           directory: sessionDirectory,
           projectId: resolvedDirectory.chats ? CHATS_SCOPE_PUBLIC_ID : resolvedDirectory.projectId,
-          requestedModel: model,
+          requestedModel: promptedModel,
           requestedAgent: agent,
           requestedVariant: variant,
         });

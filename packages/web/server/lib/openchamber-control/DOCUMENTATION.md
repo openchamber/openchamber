@@ -470,8 +470,12 @@ constructor retains its existing `Object.assign` behavior.
   dispatch. An explicitly requested model, agent, or variant is checked against
   the directory's own OpenCode agent and provider lists before any session,
   worktree, or goal is created, because `prompt_async` accepts an unusable
-  selection and then fails only on the event stream. A failed or empty lookup
-  never turns a valid selection into a rejection.
+  selection and then fails only on the event stream. A create with a named
+  concrete model returns 503 if the catalog is still empty or unreadable,
+  checked in the session's own directory after setup. An empty source catalog
+  does not stop a worktree or pull request checkout; when the new checkout's
+  catalog stays empty, the 503 carries the `worktree-created` retry directory. See
+  [OpenChamber sessions](../openchamber-sessions/DOCUMENTATION.md#why-an-absent-model-is-looked-up-again-before-it-is-refused).
 - `promptDispatched` reports an observed dispatch, never an accepted request.
   After `prompt_async` the service confirms a new user message reached the
   session; when it does not, the result reports `promptDispatched: false` with
@@ -593,8 +597,7 @@ constructor retains its existing `Object.assign` behavior.
   hint to update the default or pass an explicit agent; it never silently picks
   another agent. An explicit agent that needs only a model does not require the
   saved default agent to exist. Model precedence stays unchanged.
-  Explicit model/agent pairs keep their existing validation,
-  and send/fork reuse the session selection before requesting defaults.
+  Send and fork reuse the session selection before requesting defaults.
 - Worktree-dependent operations await the tracked bootstrap promises, including
   setup, with the deadlines above, then check the final status once. Git-ready
   alone is insufficient. Creating in an existing checkout subdirectory checks

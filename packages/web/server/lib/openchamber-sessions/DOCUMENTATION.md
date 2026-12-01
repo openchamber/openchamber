@@ -26,7 +26,7 @@ This module owns server-side session creation, dispatch, forking, archive and me
 - Stored link identity prefers the id even when the stored number is unusable. Older repository links can match by kind, number, and normalized address. UI re-link operations remove matching identities and append the refreshed entry; agent re-links preserve the original time, position, and fields the agent cannot know.
 - Link URLs determine service and thread kind because an agent-supplied kind can be wrong. Native GitHub issue and pull entries exist only for github.com; discussions remain external entries that every UI can retain. Provider thread patterns canonicalize tab and query URLs so repeated links name one thread.
 - Tracker matching follows registry order. A tracker that fails to load leaves its links usable as external entries. Unlinking accepts canonical thread URLs and case-insensitive identifiers; an ambiguous identifier removes nothing and requests a URL. `#N` identifies GitHub entries, while GitLab merge requests use `!N`.
-- Explicit agent and model validation precedes session, worktree, and goal side effects. An empty catalogue is not authoritative absence and cannot reject an otherwise valid explicit choice. A new session's defaults require directory-scoped inputs to become ready within their deadline.
+- Explicit agent and model validation precedes session, worktree, and goal side effects. A create checks a named concrete model in the session's own directory and returns 503 while the catalogue stays empty. Send and fork still accept an explicit choice on an empty catalogue. A new session's defaults require directory-scoped inputs to become ready within their deadline.
 - Catalogue id wins over upstream `modelID` regardless of catalogue order so a base reference cannot select a derived entry accidentally. Saved upstream names remain accepted. Hidden-model keys and selection objects use catalogue ids, including the selection object's `modelID` field.
 - Selection precedence matches the composer. A named agent's model binding outranks defaults; an existing session retains its selection when dispatch supplies no replacement. Project defaults outrank global defaults, and a chat's Chats defaults take the project's place; legacy agent display names still resolve to agent ids.
 - A nonempty catalogue skips configured models it no longer offers. An empty catalogue preserves configured models and saved variants. Hidden models are skipped for remembered and fallback picks, while explicit configured defaults stay valid; an all-hidden catalogue still supplies a fallback model.
@@ -61,6 +61,8 @@ fails, so a wrong model is still refused. A default is treated the same: a
 list holding only OpenCode's own provider counts no other provider's model as
 missing, and when no named model is listed the create waits, then refuses.
 Only a user who named no model gets the fallback.
+
+A prompted create with a concrete model also rereads an initially empty list. It checks the destination after setup because setup can make the model available. So for a new worktree or pull request checkout, an empty source list does not stop the checkout, while a model missing from a nonempty source list is still refused before it. If the destination list stays empty, the create returns 503 with the `worktree-created` retry directory and no session exists.
 
 ### Why a server-side unread baseline and not marking all old turns unread
 
