@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
-import { createRoot } from 'react-dom/client';
 
 // A block reads the directory itself, so a block's text needs the sync
 // runtime; these tests are about the block's structure, not where it lives.
@@ -17,8 +16,11 @@ Object.assign(globalThis, { window: browser, document: browser.document, navigat
   Element: browser.Element, Node: browser.Node, Text: browser.Text, SVGElement: browser.SVGElement,
   customElements: browser.customElements, MutationObserver: browser.MutationObserver, DOMParser: browser.DOMParser, CustomEvent: browser.CustomEvent,
   ResizeObserver: browser.ResizeObserver, IntersectionObserver: browser.IntersectionObserver,
+  Event: browser.Event, KeyboardEvent: browser.KeyboardEvent,
   requestAnimationFrame: browser.requestAnimationFrame, cancelAnimationFrame: browser.cancelAnimationFrame });
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+// react-dom reads whether it runs in a browser when it loads, so it comes after the globals.
+const { createRoot } = await import('react-dom/client');
 const { UiBlock } = await import('./UiBlock');
 const { STRAY_QUOTE_ERROR } = await import('./strayQuote');
 const { onTabStep } = await import('../lib/scroll/timelineScrollIntent');
@@ -59,6 +61,28 @@ const press = async (label: string) => {
   if (!button) throw new Error(`Expected a ${label} button, got ${buttons().join(', ')}`);
   await act(async () => button.click());
 };
+const noteField = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]');
+const openNote = async () => {
+  const toggle = [...host.querySelectorAll('button')].find((button) => (
+    button.textContent === 'Add a note' || button.getAttribute('aria-label') === 'Add a note'
+  ));
+  if (!toggle) throw new Error(`Expected an Add a note control, got ${buttons().join(', ')}`);
+  await act(async () => toggle.click());
+};
+const typeNote = async (text: string) => {
+  const field = noteField();
+  if (!field) throw new Error('Expected a note field');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set;
+    setter?.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const noteKey = async (init: KeyboardEventInit) => {
+  const field = noteField();
+  if (!field) throw new Error('Expected a note field');
+  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
+};
 
 test('a waiting form without buttons gets one that sends its fields', async () => {
   const answers: Answer[] = [];
@@ -74,6 +98,37 @@ test('a form with its own button gets no second one', async () => {
   await draw('root = Stack([scope, go])\nscope = Choice("scope", ["API"])\ngo = Button("Go")', async () => {});
   expect(buttons()).toContain('Go');
   expect(buttons()).not.toContain('Send');
+});
+
+test('Ctrl+Enter sends a waiting form from its note, while Enter alone does not', async () => {
+  const answers: Answer[] = [];
+  await draw('root = Stack([scope])\nscope = Choice("scope", ["API"])', async (answer) => { answers.push(answer); });
+  await openNote();
+  await typeNote('keep it small');
+  await noteKey({ key: 'Enter' });
+  expect(answers).toHaveLength(0);
+  await noteKey({ key: 'Enter', ctrlKey: true });
+  expect(answers).toHaveLength(1);
+  expect(answers[0].data).toEqual({ button: 'Send', values: {}, note: 'keep it small' });
+});
+
+test('Ctrl+Enter in a note does nothing when the form has its own button', async () => {
+  const answers: Answer[] = [];
+  await draw('root = Stack([scope, go])\nscope = Choice("scope", ["API"])\ngo = Button("Go")', async (answer) => { answers.push(answer); });
+  await openNote();
+  await typeNote('only if it stays small');
+  await noteKey({ key: 'Enter', metaKey: true });
+  expect(answers).toHaveLength(0);
+});
+
+test("Ctrl+Enter in a card note answers that card with the note alone", async () => {
+  const answers: { answer: ReplyAnswer; text: string }[] = [];
+  await drawReply('root = Stack([c])\nc = Card("#12 Login", [Button("Fix now", "primary", "#12")])', async (answer, text) => { answers.push({ answer, text }); });
+  await openNote();
+  await typeNote('ask the author first');
+  await noteKey({ key: 'Enter', ctrlKey: true });
+  expect(answers).toHaveLength(1);
+  expect(answers[0].answer.picks).toEqual([{ value: '#12 Login', note: 'ask the author first' }]);
 });
 
 describe('a form in a reply without buttons', () => {
