@@ -36,6 +36,7 @@ import { BRANCH_CREATION_SOURCE_RE, findRestackedParent, isOwnRemoteCopy } from 
 import { createRemoteProvisioning } from './remote-provisioning.js';
 import { contributorProvenanceResult, createWorktreeResume } from './worktree-resume.js';
 import { cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
+import { createStashOperations } from './stash.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
 import type { ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
@@ -3822,19 +3823,7 @@ async function _collectDiffs(directory: string, files: string[] = []) {
   return results;
 }
 
-export async function listStashes(directory: string) {
-  const { git } = await createRepositoryGitContext(directory);
-  const output = await git.raw(['stash', 'list', '--format=%gd%x1f%gs%x1f%cr%x1f%H']);
-  return String(output || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [ref = '', message = '', relativeTime = '', hash = ''] = line.split('\x1f');
-      return { ref, message, relativeTime, hash };
-    })
-    .filter((entry) => entry.ref);
-}
+export const { listStashes, stashApply, stashDrop, stashPop } = createStashOperations(createRepositoryGitContext);
 
 export async function countStashFiles<Refs>(directory: string, refs?: Refs) {
   const { git } = await createRepositoryGitContext(directory);
@@ -3874,29 +3863,6 @@ export async function stashPush(directory: string, options: { message?: unknown;
     message,
     output: String(output || '').trim(),
   };
-}
-
-export async function stashApply(directory: string, options: { ref?: unknown } = {}) {
-  const { git } = await createRepositoryGitContext(directory);
-  const ref = isPrimitiveString(options.ref) && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await git.raw(['stash', 'apply', '--index', ref]).catch(async () => {
-    await git.raw(['stash', 'apply', ref]);
-  });
-  return { success: true, ref };
-}
-
-export async function stashDrop(directory: string, options: { ref?: unknown } = {}) {
-  const { git } = await createRepositoryGitContext(directory);
-  const ref = isPrimitiveString(options.ref) && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await git.raw(['stash', 'drop', ref]);
-  return { success: true, ref };
-}
-
-export async function stashPop(directory: string, options: { ref?: unknown } = {}) {
-  const ref = isPrimitiveString(options.ref) && options.ref.trim() ? options.ref.trim() : 'stash@{0}';
-  await stashApply(directory, { ref });
-  await stashDrop(directory, { ref });
-  return { success: true, ref };
 }
 
 async function _stageFile(directory: string, filePath: string) {

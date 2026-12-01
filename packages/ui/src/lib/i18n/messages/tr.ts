@@ -1188,7 +1188,7 @@ export const dict = {
   'gitView.stashes.actions.pop': 'Pop',
   'gitView.stashes.actions.stashCurrent': 'Mevcut değişiklikleri stash et',
   'gitView.stashes.actions.stashCurrentWithCount': '{count} dosyayı stash et',
-  'gitView.stashes.confirm.drop': '{ref} drop edilsin mi?',
+  'gitView.stashes.confirm.drop': '{name} drop edilsin mi?',
   'gitView.stashes.description': 'Bu repository\'nin Git stash\'lerini kaydedin, geri yükleyin ve temizleyin.',
   'gitView.stashes.empty.list': 'Henüz stash yok.',
   'gitView.stashes.empty.search': 'Eşleşen stash yok.',

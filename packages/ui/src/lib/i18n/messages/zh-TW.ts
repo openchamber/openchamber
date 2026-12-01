@@ -1303,7 +1303,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.actions.pop': 'Pop',
   'gitView.stashes.actions.stashCurrent': 'Stash 目前的變更',
   'gitView.stashes.actions.stashCurrentWithCount': 'Stash {count} 個檔案',
-  'gitView.stashes.confirm.drop': 'Drop {ref}？',
+  'gitView.stashes.confirm.drop': 'Drop {name}？',
   'gitView.stashes.description': '儲存、還原與清理此儲存庫的 Git stashes。',
   'gitView.stashes.empty.list': '目前沒有 stashes。',
   'gitView.stashes.empty.search': '沒有符合的 stashes。',

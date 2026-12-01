@@ -3633,7 +3633,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.actions.pop': 'Przywróć i usuń',
   'gitView.stashes.actions.stashCurrent': 'Schowaj bieżące zmiany',
   'gitView.stashes.actions.stashCurrentWithCount': 'Schowaj bieżące zmiany ({count})',
-  'gitView.stashes.confirm.drop': 'Usunąć ten stash?',
+  'gitView.stashes.confirm.drop': 'Usunąć stash {name}?',
   'gitView.stashes.description': 'Zarządzaj schowanymi zmianami Git.',
   'gitView.stashes.empty.list': 'Brak stashy.',
   'gitView.stashes.empty.search': 'Brak wyników dla tego wyszukiwania.',

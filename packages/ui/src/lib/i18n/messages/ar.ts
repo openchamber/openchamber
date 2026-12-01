@@ -1192,7 +1192,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.actions.pop': 'تطبيق وحذف',
   'gitView.stashes.actions.stashCurrent': 'تخزين التغييرات الحالية مؤقتًا',
   'gitView.stashes.actions.stashCurrentWithCount': 'تخزين {count} ملفات مؤقتًا',
-  'gitView.stashes.confirm.drop': 'هل تريد حذف {ref}؟',
+  'gitView.stashes.confirm.drop': 'هل تريد حذف {name}؟',
   'gitView.stashes.description': 'احفظ عمليات التخزين المؤقت (stash) في Git لهذا المستودع واستعدها ونظّفها.',
   'gitView.stashes.empty.list': 'لا توجد عمليات تخزين مؤقت بعد.',
   'gitView.stashes.empty.search': 'لا توجد عمليات تخزين مؤقت مطابقة.',

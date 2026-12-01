@@ -1284,7 +1284,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.actions.pop': '弹出',
   'gitView.stashes.actions.stashCurrent': '储藏当前更改',
   'gitView.stashes.actions.stashCurrentWithCount': '储藏 {count} 个文件',
-  'gitView.stashes.confirm.drop': '删除 {ref}？',
+  'gitView.stashes.confirm.drop': '删除 {name}？',
   'gitView.stashes.description': '保存、恢复并清理此仓库中的 Git 储藏。',
   'gitView.stashes.empty.list': '暂无储藏。',
   'gitView.stashes.empty.search': '没有匹配的储藏。',

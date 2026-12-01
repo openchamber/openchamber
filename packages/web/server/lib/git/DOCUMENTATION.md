@@ -1012,6 +1012,24 @@ VS Code runs existing-repository network operations as plain Git commands on the
 - `stashPop(directory, options)`: Apply a stash by ref and drop it only after a successful apply.
 - `stashDrop(directory, options)`: Drop a stash by ref.
 
+#### Why the Stashes dialog names a stash by commit hash and not by `stash@{N}`
+
+All worktrees of a repository share one stash list, and `stash@{N}` is a position
+git resolves when the command runs. A stash pushed from another worktree while
+the dialog is open takes position 0, so Drop and Pop by position hit it (#7942).
+`ref` therefore also takes a full commit hash. `git stash drop` accepts only a
+position, so `stashDrop` looks it up by hash right before dropping and fails when
+the stash is no longer listed; `stashPop` checks that before applying, because
+git still applies a removed stash by hash. When `git stash store` has listed the
+same commit twice, the hash cannot say which row was picked, so both refuse
+before changing anything. A `ref` that is given must be a
+position or a full hash: a blank or malformed one fails with 400 and never falls
+back to `stash@{0}`, which only a missing `ref` means. `listStashes` reads the
+message as the last field, so a separator inside it cannot shift the ref or hash,
+and the dialog disables the actions of a row without a full hash. These
+operations and `listStashes` live in `stash.ts`. VS Code does not mount the Git view, so its bridge
+handlers still take positions only.
+
 ## Git from any shell
 
 Planned operations own every transfer OpenChamber starts, and they run with a

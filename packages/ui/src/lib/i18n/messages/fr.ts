@@ -1112,7 +1112,7 @@ export const dict = {
   'gitView.stashes.actions.pop': 'Pop',
   'gitView.stashes.actions.stashCurrent': 'Mettre les modifications actuelles en stash',
   'gitView.stashes.actions.stashCurrentWithCount': 'Mettre {count} fichiers en stash',
-  'gitView.stashes.confirm.drop': 'Supprimer {ref} ?',
+  'gitView.stashes.confirm.drop': 'Supprimer {name} ?',
   'gitView.stashes.description': 'Enregistrez, restaurez et nettoyez les stashes Git pour ce dépôt.',
   'gitView.stashes.empty.list': 'Aucun stash pour l\'instant.',
   'gitView.stashes.empty.search': 'Aucun stash correspondant.',

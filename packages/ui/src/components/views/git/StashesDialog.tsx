@@ -22,6 +22,9 @@ interface StashesDialogProps {
   onChanged?: (change?: { affectsIndex?: boolean }) => void | Promise<void>;
 }
 
+const STASH_COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const hasStashHash = (stash: GitStashEntry) => STASH_COMMIT_HASH.test(stash.hash);
+
 type StashOperation = 'create' | `apply:${string}` | `pop:${string}` | `drop:${string}` | null;
 
 export const StashesDialog: React.FC<StashesDialogProps> = ({
@@ -101,13 +104,13 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
   };
 
   const runStashAction = async (stash: GitStashEntry, kind: 'apply' | 'pop' | 'drop') => {
-    if (!directory || operation) return;
-    if (kind === 'drop' && !window.confirm(t('gitView.stashes.confirm.drop', { ref: stash.ref }))) return;
+    if (!directory || operation || !hasStashHash(stash)) return;
+    if (kind === 'drop' && !window.confirm(t('gitView.stashes.confirm.drop', { name: stash.message || t('gitView.stashes.untitled') }))) return;
     setOperation(`${kind}:${stash.ref}`);
     try {
-      if (kind === 'apply') await applyGitStash(directory, { ref: stash.ref });
-      if (kind === 'pop') await popGitStash(directory, { ref: stash.ref });
-      if (kind === 'drop') await dropGitStash(directory, { ref: stash.ref });
+      if (kind === 'apply') await applyGitStash(directory, { ref: stash.hash });
+      if (kind === 'pop') await popGitStash(directory, { ref: stash.hash });
+      if (kind === 'drop') await dropGitStash(directory, { ref: stash.hash });
       const successKey = kind === 'apply' ? 'gitView.stashes.toast.applySuccess' : kind === 'pop' ? 'gitView.stashes.toast.popSuccess' : 'gitView.stashes.toast.dropSuccess';
       toast.success(t(successKey));
       await refreshAfterChange({ affectsIndex: kind !== 'drop' });
@@ -177,9 +180,9 @@ export const StashesDialog: React.FC<StashesDialogProps> = ({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
-                <StashIconButton label={t('gitView.stashes.actions.apply')} loading={operation === `apply:${stash.ref}`} onClick={() => runStashAction(stash, 'apply')} disabled={isOperating}><Icon name="inbox-unarchive" className="size-3.5" /></StashIconButton>
-                <StashIconButton label={t('gitView.stashes.actions.pop')} loading={operation === `pop:${stash.ref}`} onClick={() => runStashAction(stash, 'pop')} disabled={isOperating}><Icon name="inbox-unarchive-fill" className="size-3.5" /></StashIconButton>
-                <StashIconButton label={t('gitView.stashes.actions.drop')} loading={operation === `drop:${stash.ref}`} onClick={() => runStashAction(stash, 'drop')} disabled={isOperating} destructive><Icon name="delete-bin" className="size-3.5" /></StashIconButton>
+                <StashIconButton label={t('gitView.stashes.actions.apply')} loading={operation === `apply:${stash.ref}`} onClick={() => runStashAction(stash, 'apply')} disabled={isOperating || !hasStashHash(stash)}><Icon name="inbox-unarchive" className="size-3.5" /></StashIconButton>
+                <StashIconButton label={t('gitView.stashes.actions.pop')} loading={operation === `pop:${stash.ref}`} onClick={() => runStashAction(stash, 'pop')} disabled={isOperating || !hasStashHash(stash)}><Icon name="inbox-unarchive-fill" className="size-3.5" /></StashIconButton>
+                <StashIconButton label={t('gitView.stashes.actions.drop')} loading={operation === `drop:${stash.ref}`} onClick={() => runStashAction(stash, 'drop')} disabled={isOperating || !hasStashHash(stash)} destructive><Icon name="delete-bin" className="size-3.5" /></StashIconButton>
               </div>
             </div>
           ))}
