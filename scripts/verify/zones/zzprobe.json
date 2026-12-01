@@ -863,6 +863,90 @@
               "css": ""
             }
           ]
+        },
+        {
+          "id": "weight",
+          "kind": "path",
+          "title": "probe weight",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat weight"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "\u041a\u043e\u043b\u0438 \u044f \u043f\u0435\u0440\u0435\u0445\u043e\u0434\u0436\u0443 \u0437 \u0456\u043d\u0431\u043e\u043a\u0441\u0443 \u0432 \u0440\u043e\u0437\u043c\u043e\u0432\u0443, \u0443 \u0432\u043a\u043b\u0430\u0434\u0446\u0456 Network \u0456\u043d\u043e\u0434\u0456 \u0434\u0432\u0456\u0447\u0456 \u0432\u0438\u0434\u043d\u043e GET /conversations, \u0430 \u043f\u043e\u0442\u0456\u043c \u0432\u0438\u043b\u0430\u0437\u0438\u0442\u044c \u0442\u043e\u0441\u0442 \u00ababorted\u00bb. \u0420\u043e\u0437\u0431\u0435\u0440\u0438\u0441\u044c, \u0447\u043e\u043c\u0443 \u043f\u043e\u0432\u0442\u043e\u0440 \u043f\u0440\u043e\u0434\u043e\u0432\u0436\u0443\u0454\u0442\u044c\u0441\u044f \u043f\u0456\u0441\u043b\u044f \u0442\u043e\u0433\u043e, \u044f\u043a \u0441\u043f\u0438\u0441\u043e\u043a \u0440\u043e\u0437\u043c\u043e\u043d\u0442\u0443\u0432\u0430\u0432\u0441\u044f?"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "\u0422\u0430\u043a, \u0432\u0438\u043f\u0440\u0430\u0432 \u0443 retry.ts."
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "\u0427\u043e\u043c\u0443 \u0431\u0456\u043b\u0434 \u0443 CI \u043f\u0430\u0434\u0430\u0454 \u0442\u0456\u043b\u044c\u043a\u0438 \u043d\u0430 Windows?"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "The sidebar jumps to the top whenever I collapse a project and open it again after a reload. Where is the scroll position lost?"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "\u042f\u043a \u043f\u0435\u0440\u0435\u043d\u0435\u0441\u0442\u0438 \u043d\u0430\u043b\u0430\u0448\u0442\u0443\u0432\u0430\u043d\u043d\u044f \u043d\u0430 \u043d\u043e\u0432\u0443 \u0441\u0445\u0435\u043c\u0443 \u0442\u0430\u043a, \u0449\u043e\u0431 \u0441\u0442\u0430\u0440\u0456 \u043a\u043b\u044e\u0447\u0456 \u043d\u0435 \u0437\u0430\u0433\u0443\u0431\u0438\u043b\u0438\u0441\u044c?"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Add Cmd+K for the command palette, but don't break Cmd+K in the editor."
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "conversation-list.spec fails about once in ten runs on CI. Can you find out why?"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Removed lines in the diff viewer are almost unreadable in dark mode. What contrast do we have now?"
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller"
+            },
+            {
+              "do": "pause",
+              "ms": 2000
+            },
+            {
+              "do": "probe",
+              "name": "weight-end",
+              "js": "(() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const rows = [...s.querySelectorAll('.oc-transcript-row')]; const built = rows.filter((r) => r.hasAttribute('data-row-built')); const per = built.map((r) => ({ kind: (r.querySelector('[data-row-key]')?.getAttribute('data-row-key') ?? '').split(':')[0] || (r.querySelector('[data-message-id]') ? 'message' : 'other'), n: r.querySelectorAll('*').length, h: Math.round(r.getBoundingClientRect().height), svg: r.querySelectorAll('svg *').length, text: r.textContent.length })); per.sort((a, b) => b.n - a.n); const all = document.querySelectorAll('*').length; const inT = s.querySelectorAll('*').length; let rules = 0; for (const sheet of document.styleSheets) { try { const walk = (list) => { for (const r of list) { rules++; if (r.cssRules) walk(r.cssRules); } }; walk(sheet.cssRules); } catch {} } const tags = {}; for (const r of built) for (const e of r.querySelectorAll('*')) { const k = e.tagName.toLowerCase(); tags[k] = (tags[k] ?? 0) + 1; } const classes = built.reduce((a, r) => a + [...r.querySelectorAll('*')].reduce((b, e) => b + e.classList.length, 0), 0); const totalEl = built.reduce((a, r) => a + r.querySelectorAll('*').length, 0); const px = built.reduce((a, r) => a + r.getBoundingClientRect().height, 0); return { documentElements: all, transcriptElements: inT, rows: rows.length, built: built.length, builtElements: totalEl, builtHeightPx: Math.round(px), elementsPer1000px: Math.round(1000 * totalEl / Math.max(1, px)), classesPerElement: (classes / Math.max(1, totalEl)).toFixed(1), cssRules: rules, topTags: Object.entries(tags).sort((a, b) => b[1] - a[1]).slice(0, 12), heaviest: per.slice(0, 8) }; })()"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -2500,
+              "times": 4
+            },
+            {
+              "do": "pause",
+              "ms": 1500
+            },
+            {
+              "do": "probe",
+              "name": "weight-mid",
+              "js": "(() => { const s = document.querySelector('[data-scrollbar=\"chat\"]'); const rows = [...s.querySelectorAll('.oc-transcript-row')]; const built = rows.filter((r) => r.hasAttribute('data-row-built')); const per = built.map((r) => ({ kind: (r.querySelector('[data-row-key]')?.getAttribute('data-row-key') ?? '').split(':')[0] || (r.querySelector('[data-message-id]') ? 'message' : 'other'), n: r.querySelectorAll('*').length, h: Math.round(r.getBoundingClientRect().height), svg: r.querySelectorAll('svg *').length, text: r.textContent.length })); per.sort((a, b) => b.n - a.n); const all = document.querySelectorAll('*').length; const inT = s.querySelectorAll('*').length; let rules = 0; for (const sheet of document.styleSheets) { try { const walk = (list) => { for (const r of list) { rules++; if (r.cssRules) walk(r.cssRules); } }; walk(sheet.cssRules); } catch {} } const tags = {}; for (const r of built) for (const e of r.querySelectorAll('*')) { const k = e.tagName.toLowerCase(); tags[k] = (tags[k] ?? 0) + 1; } const classes = built.reduce((a, r) => a + [...r.querySelectorAll('*')].reduce((b, e) => b + e.classList.length, 0), 0); const totalEl = built.reduce((a, r) => a + r.querySelectorAll('*').length, 0); const px = built.reduce((a, r) => a + r.getBoundingClientRect().height, 0); return { documentElements: all, transcriptElements: inT, rows: rows.length, built: built.length, builtElements: totalEl, builtHeightPx: Math.round(px), elementsPer1000px: Math.round(1000 * totalEl / Math.max(1, px)), classesPerElement: (classes / Math.max(1, totalEl)).toFixed(1), cssRules: rules, topTags: Object.entries(tags).sort((a, b) => b[1] - a[1]).slice(0, 12), heaviest: per.slice(0, 8) }; })()"
+            }
+          ]
         }
       ]
     }
