@@ -214,7 +214,7 @@ const keys = await host.storage.keys();
 await host.storage.delete("board");
 ```
 
-No extra permission is needed. Storage belongs to this extension on the connected server, survives reloads, and is removed on uninstall. `get` returns `undefined` for a missing key; stored JSON null stays null. Keys have 1 to 128 characters. Each serialized JSON value is at most 64 KiB UTF-8, and the namespace is at most 2 MiB or 2,000 keys. Use a project ID in the key for project-specific data. Writes serialize and are atomic; failures preserve existing data.
+No extra permission is needed. Storage belongs to this extension on the connected server, survives reloads, updates and reinstalls, and is removed on uninstall. `get` returns `undefined` for a missing key; stored JSON null stays null. Keys have 1 to 128 characters. Each serialized JSON value is at most 64 KiB UTF-8, and the namespace is at most 2 MiB or 2,000 keys. Use a project ID in the key for project-specific data. Writes serialize and are atomic; failures preserve existing data.
 
 ## request
 
