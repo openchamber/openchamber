@@ -11,6 +11,7 @@ import { onEachFrame } from '@/lib/timing/onEachFrame';
 const DEFAULT_ROW_ESTIMATE_PX = 320;
 const BUILD_VIEWPORTS = 3;
 const KEEP_VIEWPORTS = 6;
+const WINDOW_SLACK_VIEWPORTS = 0.25;
 const INITIAL_BUILD_VIEWPORTS = 3;
 const INSERT_BUILD_VIEWPORTS = 2;
 const AT_END_BAND_PX = 40;
@@ -336,7 +337,7 @@ export class TranscriptList {
             else this.captureAnchor();
         }
         this.reportAtEnd();
-        this.requestWindow();
+        if (Math.abs(top + this.deferredShift - this.windowTop) >= scroller.clientHeight * WINDOW_SLACK_VIEWPORTS) this.requestWindow();
     };
 
     private takeScroll(top: number, fromEvent: boolean): 'own' | 'clamp' | 'reader' | 'none' {
