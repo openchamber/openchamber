@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { syncBuiltinESMExports } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cloneGitRepository, isGitAuthFailure, runGit, runGitNetwork } from './clone.js';
 import { checkGuestUpdate } from './updates.js';
@@ -88,10 +86,9 @@ setInterval(() => {}, 1000);
       if (signal === 'SIGKILL') child.emit('close', null);
       return true;
     });
-    const spawn = vi.spyOn(childProcess, 'spawn').mockReturnValueOnce(child);
-    syncBuiltinESMExports();
+    const spawnImpl = vi.fn(() => child);
     try {
-      const pending = runGit(['fetch'], { timeoutMs: 1000 });
+      const pending = runGit(['fetch'], { timeoutMs: 1000, spawnImpl });
       await vi.advanceTimersByTimeAsync(1000);
       expect(child.kill.mock.calls).toEqual([['SIGTERM']]);
       await vi.advanceTimersByTimeAsync(2999);
@@ -99,9 +96,8 @@ setInterval(() => {}, 1000);
       await vi.advanceTimersByTimeAsync(1);
       expect(child.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
       expect(await pending).toEqual({ ok: false, stderr: '' });
+      expect(spawnImpl).toHaveBeenCalledTimes(1);
     } finally {
-      spawn.mockRestore();
-      syncBuiltinESMExports();
       vi.useRealTimers();
     }
   });
