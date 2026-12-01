@@ -248,8 +248,6 @@ export class NativeMarkdownView {
       }, () => {});
     }
     const split = this.mode === 'streaming';
-    const previousVisible = this.root.childElementCount;
-    const arrival = split && streaming && previous !== null && !this.failed && !this.rebuildingUiBlock;
     let lastSource: string | undefined;
     let changed = previousFileReferences !== this.root.getAttribute('data-oc-file-references');
     try {
@@ -278,8 +276,7 @@ export class NativeMarkdownView {
           changed = true;
           continue;
         }
-        const block = this.build(source, split, incomplete, previousBlock?.wrapper ?? null, arrival && index > 0 && index >= previousVisible
-          ? Math.min(index - previousVisible, 4) * 55 : null);
+        const block = this.build(source, split, incomplete, previousBlock?.wrapper ?? null);
         if (previousBlock) this.removeBlock(previousBlock, block.wrapper);
         for (const node of block.nodes) {
           if (node.parentNode !== this.root) this.root.insertBefore(node, cursor);
@@ -444,7 +441,7 @@ export class NativeMarkdownView {
     return true;
   }
 
-  private build(source: string, split: boolean, incomplete: boolean, existing: HTMLElement | null, delay: number | null): Block {
+  private build(source: string, split: boolean, incomplete: boolean, existing: HTMLElement | null): Block {
     const block: Block = { source, wrapper: null, nodes: [], entries: [], refresh: [], refreshGuests: [], codeActions: [], cleanup: [], active: true, navigation: false, codeNavigation: 0 };
     if (isInvisibleText(source)) return block;
     const tree = parseMarkdownTree(source, this.processing);
@@ -452,8 +449,7 @@ export class NativeMarkdownView {
     renderHast(fragment, tree.children, (parent, node) => this.decorate(parent, node, block, incomplete), translate);
     if (block.code && !singleCodeBlock(tree.children)) block.code = undefined;
     if (split) {
-      const wrapper = existing ?? el('div', delay === null ? undefined : 'oc-md-block-enter', { 'data-oc-markdown-block': '' });
-      if (!existing && delay) wrapper.style.setProperty('--oc-md-enter-delay', `${delay}ms`);
+      const wrapper = existing ?? el('div', undefined, { 'data-oc-markdown-block': '' });
       wrapper.replaceChildren(fragment);
       block.wrapper = wrapper;
       block.nodes = [wrapper];

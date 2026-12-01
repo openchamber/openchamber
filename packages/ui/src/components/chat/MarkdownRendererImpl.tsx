@@ -67,26 +67,10 @@ export interface MarkdownRendererProps {
 
 const linkSafety = { enabled: false };
 const wholeDocument = (markdown: string) => [markdown];
-type BlockArrival = { active: boolean; firstNewIndex: number };
-const BlockArrivalContext = React.createContext<React.RefObject<BlockArrival>>({ current: { active: false, firstNewIndex: 0 } });
-type ArrivalStyle = React.CSSProperties & { '--oc-md-enter-delay': string };
-const arrivalDelayStyle = (delay: number): ArrivalStyle => ({ '--oc-md-enter-delay': `${delay}ms` });
-
-const MarkdownArrivalBlock = React.memo(function MarkdownArrivalBlock(props: BlockProps) {
-  const arrivalRef = React.useContext(BlockArrivalContext);
-  const [delay] = React.useState(() => {
-    const arrival = arrivalRef.current;
-    return arrival.active && props.index > 0 && props.index >= arrival.firstNewIndex
-      ? Math.min(props.index - arrival.firstNewIndex, 4) * 55
-      : null;
-  });
+const MarkdownStreamBlock = React.memo(function MarkdownStreamBlock(props: BlockProps) {
   if (isInvisibleText(props.content)) return null;
   return (
-    <div
-      data-oc-markdown-block=""
-      className={delay === null ? undefined : 'oc-md-block-enter'}
-      style={delay ? arrivalDelayStyle(delay) : undefined}
-    >
+    <div data-oc-markdown-block="">
       <Block {...props} />
     </div>
   );
@@ -187,12 +171,8 @@ export function MarkdownContent({
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const codeWrap = useUIStore((state) => state.codeBlockLineWrap);
   const tableWrap = useUIStore((state) => state.tableCellWrap);
-  const { container, blockWindow, committedBlockCount } = useMarkdownContentDom(content, windowed, !purpose);
-  const arrivalActive = mode === 'streaming' && isStreaming && !purpose && committedBlockCount.current !== null;
-  const firstNewIndex = committedBlockCount.current ?? 0;
+  const { container, blockWindow } = useMarkdownContentDom(content, windowed, !purpose);
   const syntaxVars = React.useMemo(() => getMarkdownSyntaxVars(theme), [theme]);
-  const arrival = React.useRef<BlockArrival>({ active: false, firstNewIndex: 0 });
-  arrival.current = { active: arrivalActive, firstNewIndex };
 
   const isVSCode = isVSCodeRuntime();
   const fileNavigation = enableFileReferences && settled && !purpose;
@@ -254,7 +234,7 @@ export function MarkdownContent({
       plugins={plugins}
       mode={windowed ? 'streaming' : mode}
       isAnimating={isStreaming}
-      BlockComponent={windowed ? WindowedMarkdownBlock : MarkdownArrivalBlock}
+      BlockComponent={windowed ? WindowedMarkdownBlock : MarkdownStreamBlock}
       parseMarkdownIntoBlocksFn={mode === 'static' && !windowed ? wholeDocument : parseMarkdownBlocksWithMath}
       parseIncompleteMarkdown={isStreaming}
       normalizeHtmlIndentation={false}
@@ -316,11 +296,9 @@ export function MarkdownContent({
       onPointerDown={releaseFileReferenceTabStop}
     >
       <MarkdownPresentationContext.Provider value={presentation}>
-        <BlockArrivalContext.Provider value={arrival}>
-          <MarkdownWindowContext.Provider value={blockWindow}>
-            <MarkdownErrorBoundary content={content}>{body}</MarkdownErrorBoundary>
-          </MarkdownWindowContext.Provider>
-        </BlockArrivalContext.Provider>
+        <MarkdownWindowContext.Provider value={blockWindow}>
+          <MarkdownErrorBoundary content={content}>{body}</MarkdownErrorBoundary>
+        </MarkdownWindowContext.Provider>
       </MarkdownPresentationContext.Provider>
     </div>
   );
