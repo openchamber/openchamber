@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
     getRowBottom,
+    lastRowBelowView,
     resolveTimelineIsAtEnd,
     type TimelineListMeasurementState,
 } from './timelineScrollAnchoring';
@@ -52,5 +53,16 @@ describe('resolveTimelineIsAtEnd', () => {
         expect(resolveTimelineIsAtEnd({ contentLength: 2000, scroll: 1100, scrollLength: 600 })).toBe(false);
         expect(resolveTimelineIsAtEnd({ contentLength: 2000, scroll: 1900, scrollLength: 60 })).toBe(true);
         expect(resolveTimelineIsAtEnd({ contentLength: 2000, scroll: 1899, scrollLength: 60 })).toBe(false);
+    });
+});
+
+describe('lastRowBelowView', () => {
+    test('reports a last row ending more than 40px below what the composer leaves visible', () => {
+        // Rows end at 1500; the viewport shows 600 to 1300, the composer covers its bottom 100.
+        const state = buildState({ positions: [0, 900], sizes: [900, 600], scroll: 600, scrollLength: 700 });
+        expect(lastRowBelowView(state, 100)).toBe(true);
+        expect(lastRowBelowView({ ...state, scroll: 860 }, 100)).toBe(false);
+        expect(lastRowBelowView({ ...state, scroll: 859 }, 100)).toBe(true);
+        expect(lastRowBelowView(buildState({ positions: [], sizes: [] }), 0)).toBe(false);
     });
 });
