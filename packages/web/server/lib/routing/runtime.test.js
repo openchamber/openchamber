@@ -209,14 +209,44 @@ describe('the OmniRoute writing floor', () => {
     expectScout(await resolve(made, followup));
   });
 
-  it.each(['missing', 'disabled', 'unassigned', 'another model'])('chooses Deep high when Writer is %s', async (mode) => {
+  it.each(['missing', 'disabled', 'unassigned'])('chooses the configured hard lane when Writer is %s', async (mode) => {
     const config = writerUnavailable(mode);
-    // The floor names a specific model, even if the ordinary hard category uses something else.
+    // The floor honours the hard category as configured, at high effort.
     config.categories.find((category) => category.id === 'hard').model = FALLBACK.model;
     const made = makeRuntime({ config, answers: scoutAnswer() });
     const selected = await resolve(made, REWRITE);
-    expect(selected.model).toEqual(deep);
+    expect(selected.model).toEqual({ providerID: FALLBACK.model.providerID, id: FALLBACK.model.modelID, variant: 'high' });
     expect(selected.decision).toMatchObject({ category: 'hard', reason: 'writing-floor:request:deep:from=trivial' });
+  });
+
+  it('treats a writer category assigned to another model as the Writer lane', async () => {
+    const config = writerUnavailable('another model');
+    expect(config.categories.find((category) => category.id === 'writing').model).toEqual({ providerID: OMNIROUTE, modelID: 'mcb14-build' });
+    const made = makeRuntime({ config, answers: scoutAnswer() });
+    const selected = await resolve(made, REWRITE);
+    expect(selected.model).toEqual({ providerID: OMNIROUTE, id: 'mcb14-build', variant: 'high' });
+    expect(selected.agent).toBe('writer-agent');
+    expect(selected.decision).toMatchObject({ category: 'writing', reason: 'writing-floor:request:writer:from=trivial' });
+  });
+
+  it('reads both floor lanes from any provider the config assigns', async () => {
+    const config = writingConfig();
+    const writerModel = { providerID: 'anthropic', modelID: 'claude-opus-5' };
+    const hardModel = { providerID: 'google', modelID: 'gemini-deep' };
+    config.categories = config.categories.map((category) => (category.id === 'writing'
+      ? { ...category, model: writerModel, variant: null, agent: null }
+      : category.id === 'hard' ? { ...category, model: hardModel, variant: 'max', agent: 'plan' } : category));
+    const made = makeRuntime({ config, answers: scoutAnswer() });
+    const writerPick = await resolve(made, REWRITE);
+    expect(writerPick.model).toEqual({ providerID: 'anthropic', id: 'claude-opus-5' });
+    expect(writerPick.agent).toBeNull();
+    const disabled = makeRuntime({
+      config: { ...writerUnavailable('disabled'), categories: writerUnavailable('disabled').categories.map((category) => (category.id === 'hard'
+        ? { ...category, model: hardModel, variant: 'max', agent: 'plan' } : category)) },
+      answers: scoutAnswer(),
+    });
+    const deepPick = await resolve(disabled, REWRITE);
+    expect(deepPick.model).toEqual({ providerID: 'google', id: 'gemini-deep', variant: 'max' });
   });
 
   const turn = (id, text) => ({ id, type: 'user', text });
@@ -324,9 +354,9 @@ describe('the OmniRoute writing floor', () => {
     expect(selected.decision).toMatchObject({ category: choice, reason: 'routed' });
   });
 
-  it('keeps routing unchanged for another fallback, disabled routing, and a manual model', async () => {
+  it('keeps the floor for prose under a different fallback, and the manual-model and disabled behaviour', async () => {
     const other = makeRuntime({ config: { ...writingConfig(), fallback: FALLBACK }, answers: scoutAnswer() });
-    expectScout(await resolve(other, REWRITE));
+    expectWriter(await resolve(other, REWRITE), 'writing-floor:request:writer:from=trivial');
     const off = makeRuntime({ config: { ...writingConfig(), enabled: false }, answers: scoutAnswer() });
     expect((await resolve(off, REWRITE)).decision.reason).toBe('not-ready');
     const manual = makeRuntime({ config: writingConfig(), answers: scoutAnswer() });

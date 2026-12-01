@@ -27,12 +27,8 @@ import type { AutoSelectionInput, CacheHoldInput, CustomEndpointInput, Permissio
 
 const HISTORY_TIMEOUT_MS = 2500;
 const PERMISSION_DECISION_TTL_MS = 15 * 60 * 1000;
-const OMNIROUTE = 'omniroute';
-const WRITING_FALLBACK = 'mcb14-build';
-const WRITER = 'mcb14-writer';
-const DEEP = 'mcb14-deep';
-
-const isOmniRouteModel = (model: RoutingModel | null, id: string) => model?.providerID === OMNIROUTE && model.modelID === id;
+const sameModel = (model: RoutingModel | null | undefined, ref: RoutingModel | null | undefined) =>
+  Boolean(model && ref && model.providerID === ref.providerID && model.modelID === ref.modelID);
 const forcedDeepKey = (sessionId: string, messageId: string) => JSON.stringify([sessionId, messageId]);
 
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
@@ -359,13 +355,18 @@ export function createRoutingRuntime({
     const state = await describe();
     const config = state.config;
     const decision: RoutingAttempt = { sessionId, at: now(), category: null, confidence: 0, reason: 'not-ready', ms: 0 };
-    const scoped = config.enabled && isOmniRouteModel(config.fallback?.model ?? null, WRITING_FALLBACK);
+    const scoped = config.enabled && Boolean(config.fallback?.model);
     const request = (requestText ?? '').trim();
     const revision = scoped && isWritingRevision(request);
     if (!config.fallback) {
       writingSessions.delete(sessionId);
       throw Object.assign(new Error('Auto routing is selected but no fallback model is configured'), { status: 400 });
     }
+    const writer = config.categories.find((category) => category.id === 'writing' && category.enabled && Boolean(category.model));
+    const hard = config.categories.find((category) => category.id === 'hard' && category.enabled && Boolean(category.model));
+    const deepLane = hard && hard.model
+      ? { model: hard.model, variant: hard.variant ?? 'high', agent: hard.agent }
+      : { model: config.fallback.model, variant: 'high', agent: null };
     let history: HistoryEntry[] = [];
     let userTexts: string[] | undefined;
     let lastAnswer: CacheHoldInput['lastAnswer'] = null;
@@ -389,7 +390,7 @@ export function createRoutingRuntime({
         decision.ms = ms;
         const routed = routedAgents.get(sessionId);
         const composerAgent = routed && agent === routed.agent ? routed.previous : agent;
-        const forcedTail = scoped && lastAnswer?.userId && isOmniRouteModel(lastAnswer, DEEP)
+        const forcedTail = scoped && lastAnswer?.userId && sameModel(lastAnswer, deepLane.model)
           && forcedDeepTurns.has(forcedDeepKey(sessionId, lastAnswer.userId));
         const held = forcedTail ? null
           : await cacheHold({ config, fallback: config.fallback, chosen: result.category, composerAgent, lastAnswer, sessionId, directory });
@@ -414,15 +415,14 @@ export function createRoutingRuntime({
       const oldestSession = writingSessions.values().next();
       if (writingSessions.size > AUTO_SESSION_LIMIT && !oldestSession.done) writingSessions.delete(oldestSession.value);
 
-      const writer = config.categories.find((category) => category.id === 'writing' && category.enabled && isOmniRouteModel(category.model, WRITER));
       if (!writer || decision.category !== writer.id) {
         const from = decision.category ?? decision.reason;
-        if (!writer && messageId && !isOmniRouteModel(selection.decision, DEEP)) {
+        if (!writer && messageId && !sameModel(selection.decision, deepLane.model)) {
           forcedDeepTurns.set(forcedDeepKey(sessionId, messageId), sessionId);
           const oldest = forcedDeepTurns.keys().next();
           if (forcedDeepTurns.size > AUTO_SESSION_LIMIT && !oldest.done) forcedDeepTurns.delete(oldest.value);
         }
-        selection = chooseSelection(config.fallback, writer ?? { model: { providerID: OMNIROUTE, modelID: DEEP }, variant: 'high', agent: null });
+        selection = chooseSelection(config.fallback, writer ?? deepLane);
         decision.category = writer?.id ?? 'hard';
         decision.reason = `writing-floor:${intent}:${writer ? 'writer' : 'deep'}:from=${from}`;
         delete decision.cacheHold;

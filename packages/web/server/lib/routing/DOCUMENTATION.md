@@ -177,6 +177,17 @@ Auto. There is no env gate — the feature shipped dark behind
 
 ## Decisions
 
+### Why the writing floor reads its lanes from the config
+
+The prose floor resolves the Writer lane from the enabled `writing`
+category's assigned model, variant and agent, and the deep fallback from the
+enabled `hard` category at its configured effort (falling back to the global
+fallback at high effort when no hard lane is assigned). Installs point the
+same categories at different providers, so the floor never names a provider
+or model of its own: an install that reassigns `writing` or `hard` moves the
+floor with it. The `route-score` and forced-deep bookkeeping compares models
+by provider and model id only.
+
 ### Conversion contracts
 
 `cache.ts` uses `Array.findLast`, supported by the server's ES2023 library
