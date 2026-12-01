@@ -100,7 +100,7 @@ export class TranscriptList {
     private windowTop = Number.NaN;
     private cancelWindowFrame: (() => void) | null = null;
     private readonly idleBuilds = new IdleBuilds<Slot>({ connected: () => this.connected, owns: (slot) => this.slotByKey.get(slot.key) === slot, build: (slot) => this.buildSlot(slot),
-        commit: () => this.options.renderer.commit(), indexAt: (offset) => this.indexAtOffset(offset), scroller: () => this.options.scroller, shift: () => this.deferredShift, passPending: () => this.cancelWindowFrame !== null });
+        commit: () => this.options.renderer.commit(), indexAt: (offset) => this.indexAtOffset(offset), scroller: () => this.options.scroller, shift: () => this.deferredShift, passPending: () => this.cancelWindowFrame !== null, shellsIn: (first, last) => this.slots.slice(first, last + 1).filter((slot) => !slot.built) });
     private readonly pendingRelease = new Set<Slot>();
     private cancelBuildFrame: (() => void) | null = null;
     private connected = false;
