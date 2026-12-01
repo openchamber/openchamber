@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachmentHint, createRoutingRuntime, readOpenCodeKeys, requestTextOf, routingRequestTextOf } from './runtime.js';
 import { resolveEffectiveConfig } from './store.js';
-import { excerptHead, excerptHeadTail, turnsToHistory } from './history.js';
+import { excerptHead, excerptHeadTail, loadRoutingHistory, turnsToHistory } from './history.js';
 import { createJevClient, decidePermission, decideRouting } from './jev.js';
 import { classifierEndpoint, parseCustomEndpointUrl, resolveClassifier } from './classifier.js';
 
@@ -25,6 +25,7 @@ const makeRuntime = ({
   warmSessions = [],
   // The agent OpenCode holds per session; tests switch it the way a send does.
   sessionAgents = {},
+  readSessionHistory = async () => ({ history: [], lastAnswer }),
 } = {}) => {
   const events = [];
   const store = {
@@ -62,7 +63,7 @@ const makeRuntime = ({
       if (catalog instanceof Error) throw catalog;
       return catalog;
     },
-    readSessionHistory: async () => ({ history: [], lastAnswer }),
+    readSessionHistory,
     readConfigEntries,
     readSessionAgent: async ({ sessionId }) => {
       if (sessionAgents.unreadable) throw new Error('OpenCode down');
@@ -73,6 +74,261 @@ const makeRuntime = ({
   });
   return { runtime, store, jev, events, readConfigEntries };
 };
+
+const OMNIROUTE = 'omniroute';
+const REWRITE = 'Rewrite this blog paragraph: Our team closed the shop early.';
+const scoutAnswer = () => ({ category: { choice: 'trivial', confidence: 0.99 } });
+const writingConfig = () => {
+  const config = readyConfig();
+  config.fallback = { model: { providerID: OMNIROUTE, modelID: 'mcb14-build' }, variant: 'medium' };
+  config.categories = config.categories.map((category) => {
+    const modelID = { trivial: 'mcb14-scout', research: 'mcb14-scout', implement: 'mcb14-build', hard: 'mcb14-deep' }[category.id];
+    return { ...category, model: { providerID: OMNIROUTE, modelID }, agent: null };
+  });
+  config.categories.push({ id: 'writing', name: 'Writing', description: 'Write prose', builtin: false, enabled: true,
+    model: { providerID: OMNIROUTE, modelID: 'mcb14-writer' }, variant: 'high', agent: 'writer-agent' });
+  return config;
+};
+
+const sendWriting = (runtime, requestText = REWRITE, extra = {}) =>
+  runtime.resolveAutoSelection({ sessionId: 's1', model: AUTO, requestText, ...extra });
+
+it('floors a synthetic blog rewrite when Jev calls it trivial', async () => {
+  const { runtime, events } = makeRuntime({ config: writingConfig(), answers: scoutAnswer() });
+  const resolved = await sendWriting(runtime);
+  expect(resolved).toMatchObject({
+    model: { providerID: OMNIROUTE, id: 'mcb14-writer', variant: 'high' },
+    agent: 'writer-agent',
+    decision: { category: 'writing', reason: 'writing-floor:request:writer:from=trivial' },
+  });
+  expect(events.at(-1)).toEqual({ type: 'openchamber:routing.decision', properties: resolved.decision });
+});
+
+describe('the OmniRoute writing floor', () => {
+  const followup = 'make it shorter';
+  const deepModel = { providerID: OMNIROUTE, modelID: 'mcb14-deep' };
+  const deep = { providerID: OMNIROUTE, id: 'mcb14-deep', variant: 'high' };
+  const scout = { providerID: OMNIROUTE, id: 'mcb14-scout' };
+  const warm = (userId) => ({ ...deepModel, completed: 999_999_999, userId });
+  const user = (text) => ({ role: 'user', text });
+  const assistant = { role: 'assistant', text: 'Synthetic answer.' };
+  const writerUnavailable = (mode) => {
+    const config = writingConfig();
+    if (mode === 'missing') config.categories = config.categories.filter((category) => category.id !== 'writing');
+    else {
+      const writer = config.categories.find((category) => category.id === 'writing');
+      if (mode === 'disabled') writer.enabled = false;
+      else writer.model = mode === 'unassigned' ? null : config.fallback.model;
+    }
+    return config;
+  };
+  const resolve = async (made, text, extra = {}) => {
+    const selected = await sendWriting(made.runtime, text, extra);
+    expect(made.events.at(-1)).toEqual({ type: 'openchamber:routing.decision', properties: selected.decision });
+    return selected;
+  };
+  const expectWriter = (selected, reason) => {
+    expect(selected.model).toEqual({ providerID: OMNIROUTE, id: 'mcb14-writer', variant: 'high' });
+    expect(selected.decision).toMatchObject({ category: 'writing', reason });
+    expect(selected.decision.cacheHold).toBeUndefined();
+  };
+  const expectScout = (selected) => {
+    expect(selected.model).toEqual(scout);
+    expect(selected.decision).toMatchObject({ category: 'trivial', reason: 'routed' });
+    expect(selected.decision.cacheHold).toBeUndefined();
+  };
+
+  it.each([
+    ['cache hold', { answers: scoutAnswer(), lastAnswer: warm('natural') }, 'hard'],
+    ['low confidence', { answers: { category: { choice: 'trivial', confidence: 0.1 } } }, 'low-confidence'],
+    ['classifier error', { askError: new Error('classifier down') }, 'error'],
+    ['classifier not ready', { classifierSource: 'off' }, 'not-ready'],
+  ])('selects Writer after %s', async (_label, options, from) => {
+    const made = makeRuntime({ config: writingConfig(), ...options });
+    expectWriter(await resolve(made, REWRITE), `writing-floor:request:writer:from=${from}`);
+    if (from === 'not-ready') expect(made.jev.ask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'Draft an email to confirm the meeting.',
+    'Please POLISH the marketing copy below:\nExample text.',
+    'Write an article hook for the newsletter.',
+    'Draft a video script about the shop.',
+    'Please $BLOG-REWRITE the launch post.',
+    '$writing-pass',
+  ])('chooses Writer for the recognised request: %s', async (text) => {
+    const made = makeRuntime({ config: writingConfig(), answers: scoutAnswer() });
+    expectWriter(await resolve(made, text), 'writing-floor:request:writer:from=trivial');
+  });
+
+  it('keeps the reason for a valid Writer choice already made by Jev', async () => {
+    const made = makeRuntime({ config: writingConfig(), answers: { category: { choice: 'writing', confidence: 0.99 } } });
+    expectWriter(await resolve(made, REWRITE), 'routed');
+  });
+
+  it('walks back to the initiating rewrite even when the classifier is not ready', async () => {
+    const readSessionHistory = vi.fn(async () => ({
+      history: [user(REWRITE), assistant, user('tighten it'), assistant, user('try again'), assistant], lastAnswer: null,
+    }));
+    const made = makeRuntime({ config: writingConfig(), classifierSource: 'off', readSessionHistory });
+    expectWriter(await resolve(made, followup), 'writing-floor:followup:writer:from=not-ready');
+    expect(readSessionHistory).toHaveBeenCalledTimes(1);
+    expect(made.jev.ask).not.toHaveBeenCalled();
+  });
+
+  it.each(['unreadable', 'empty', 'aged-out'])('continues the active rewrite when history is %s', async (state) => {
+    const readSessionHistory = vi.fn(async () => {
+      if (state === 'unreadable') throw new Error('history down');
+      const history = state === 'empty' ? [] : [user('continue'), assistant, user('tighten it'), assistant, user('try again'), assistant];
+      return { history, lastAnswer: null };
+    });
+    const made = makeRuntime({ config: writingConfig(), answers: scoutAnswer(), readSessionHistory });
+    expectWriter(await resolve(made, REWRITE), 'writing-floor:request:writer:from=trivial');
+    expectWriter(await resolve(made, followup), 'writing-floor:followup:writer:from=trivial');
+    expect(readSessionHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['Write a migration script', 'Check whether the staging site is up'])('clears the active rewrite on %s, even when history fails', async (text) => {
+    const made = makeRuntime({ config: writingConfig(), answers: scoutAnswer(), readSessionHistory: async () => { throw new Error('history down'); } });
+    await resolve(made, REWRITE);
+    expectScout(await resolve(made, text));
+    expectScout(await resolve(made, 'try again'));
+  });
+
+  it('trusts a later substantive non-prose history entry over remembered writing or a Writer answer', async () => {
+    const history = [];
+    const lastAnswer = { providerID: OMNIROUTE, modelID: 'mcb14-writer', completed: 999_999_999, userId: 'writer' };
+    const made = makeRuntime({ config: writingConfig(), answers: scoutAnswer(), readSessionHistory: async () => ({ history, lastAnswer }) });
+    expectScout(await resolve(made, followup));
+    await resolve(made, REWRITE);
+    history.push(user(REWRITE), assistant, user('Check whether the staging site is up'), assistant, user('continue'), assistant);
+    expectScout(await resolve(made, followup));
+  });
+
+  it.each(['missing', 'disabled', 'unassigned', 'another model'])('chooses Deep high when Writer is %s', async (mode) => {
+    const config = writerUnavailable(mode);
+    // The floor names a specific model, even if the ordinary hard category uses something else.
+    config.categories.find((category) => category.id === 'hard').model = FALLBACK.model;
+    const made = makeRuntime({ config, answers: scoutAnswer() });
+    const selected = await resolve(made, REWRITE);
+    expect(selected.model).toEqual(deep);
+    expect(selected.decision).toMatchObject({ category: 'hard', reason: 'writing-floor:request:deep:from=trivial' });
+  });
+
+  const turn = (id, text) => ({ id, type: 'user', text });
+  const deepAnswer = (id) => ({ id, type: 'assistant', model: { providerID: OMNIROUTE, id: deep.id },
+    finish: 'stop', time: { completed: warm('').completed }, content: [{ type: 'text', text: 'Synthetic answer.' }] });
+  const historyFrom = (records) => loadRoutingHistory({
+    readPage: async () => ({ data: [...records].reverse() }), signal: new AbortController().signal,
+  });
+
+  it('recognises a follow-up after a rewrite with synthetic prompt context', async () => {
+    const records = [{ id: 'context', type: 'synthetic', text: 'Use the named skill.' },
+      turn('rewrite', REWRITE), { ...deepAnswer('answer-rewrite'), model: { providerID: OMNIROUTE, id: 'mcb14-writer' } }];
+    const made = makeRuntime({ config: writingConfig(), answers: scoutAnswer(), readSessionHistory: () => historyFrom(records) });
+    expectWriter(await resolve(made, followup), 'writing-floor:followup:writer:from=trivial');
+    expect(made.jev.ask.mock.calls[0][0].state.history[0].text).toContain('Use the named skill.');
+  });
+
+  it('reports Deep fallback without marking a rewrite already sent to Deep', async () => {
+    const answers = { category: { choice: 'hard', confidence: 0.99 } };
+    const records = [];
+    const made = makeRuntime({ config: writerUnavailable('disabled'), answers, readSessionHistory: () => historyFrom(records) });
+    const selected = await resolve(made, REWRITE, { messageId: 'natural' });
+    expect(selected.model).toEqual(deep);
+    expect(selected.decision.reason).toBe('writing-floor:request:deep:from=hard');
+    records.push(turn('natural', REWRITE), deepAnswer('answer-natural'));
+    answers.category = scoutAnswer().category;
+    const next = await resolve(made, 'What does this function return?');
+    expect(next.model).toEqual(deep);
+    expect(next.decision).toMatchObject({ category: 'hard', reason: 'routed', cacheHold: { requested: 'trivial' } });
+  });
+
+  it('keeps the natural warm Deep hold when a later forced Deep selection never completes', async () => {
+    const answers = { category: { choice: 'hard', confidence: 0.99 } };
+    const records = [];
+    const made = makeRuntime({ config: writerUnavailable('disabled'), answers, readSessionHistory: () => historyFrom(records) });
+    expect((await resolve(made, 'Debug the unknown failure', { messageId: 'natural' })).model).toEqual(deep);
+    records.push(turn('natural', 'Debug the unknown failure'), deepAnswer('answer-natural'));
+    answers.category = { choice: 'trivial', confidence: 0.1 };
+    expect((await resolve(made, REWRITE, { messageId: 'cancelled' })).decision.reason).toBe('writing-floor:request:deep:from=low-confidence');
+    answers.category = scoutAnswer().category;
+    const next = await resolve(made, 'What does this function return?');
+    expect(next.model).toEqual(deep);
+    expect(next.decision.cacheHold).toEqual({ requested: 'trivial' });
+  });
+
+  it.each(['none', 'hidden', 'visible'])('does not hold a forced Deep answer with a cancelled Scout turn: %s', async (cancelled) => {
+    const records = [];
+    const made = makeRuntime({ config: writerUnavailable('disabled'), answers: scoutAnswer(), readSessionHistory: () => historyFrom(records) });
+    const selected = await resolve(made, REWRITE, { messageId: 'forced' });
+    expect(selected.model).toEqual(deep);
+    expect(selected.decision.reason).toBe('writing-floor:request:deep:from=trivial');
+    records.push(turn('forced', REWRITE), deepAnswer('answer-forced'));
+    expect((await historyFrom(records)).lastAnswer).toEqual(warm('forced'));
+    if (cancelled !== 'none') {
+      expectScout(await resolve(made, 'Check whether the staging site is up', { messageId: 'cancelled' }));
+      if (cancelled === 'visible') records.push(turn('cancelled', 'Check whether the staging site is up'),
+        { id: 'idle-cancelled', type: 'idle', outcome: 'interrupted' });
+    }
+    expect((await historyFrom(records)).lastAnswer).toEqual(cancelled === 'visible' ? null : warm('forced'));
+    expectScout(await resolve(made, 'What does this function return?', { messageId: 'next' }));
+  });
+
+  it('forgets both the ongoing prose task and forced-turn markers when leaving Auto', async () => {
+    const config = writerUnavailable('disabled');
+    let lastAnswer = null;
+    const made = makeRuntime({ config, answers: scoutAnswer(), readSessionHistory: async () => ({ history: [], lastAnswer }) });
+    made.runtime.noteModelSelection('s1', AUTO);
+    await resolve(made, REWRITE, { messageId: 'forced' });
+    made.runtime.noteModelSelection('s1', scout);
+    made.runtime.noteModelSelection('s1', AUTO);
+    expectScout(await resolve(made, followup));
+    lastAnswer = warm('forced');
+    const next = await resolve(made, 'What does this function return?');
+    expect(next.model).toEqual(deep);
+    expect(next.decision.cacheHold).toEqual({ requested: 'trivial' });
+  });
+
+  it.each([
+    ['What does this function return?', 'trivial', 'mcb14-scout'],
+    ['Implement the list endpoint', 'implement', 'mcb14-build'],
+    ['Debug the unknown failure', 'hard', 'mcb14-deep'],
+    ['Design a scalable dashboard', 'design', 'mcb14-design'],
+    ['write a migration script', 'hard', 'mcb14-deep'],
+    ['edit the deploy script', 'implement', 'mcb14-build'],
+    ['write a React hook', 'implement', 'mcb14-build'],
+    ['edit the local copy of the config', 'implement', 'mcb14-build'],
+    ['Edit the script using this email:\nDraft an email.', 'implement', 'mcb14-build'],
+    ['Write "a newsletter" to the log', 'implement', 'mcb14-build'],
+    ['Rewrite this:\n```\nDraft a blog post.\n```', 'implement', 'mcb14-build'],
+    ['Write a blog post processor', 'implement', 'mcb14-build'],
+    ['Edit post.ts', 'implement', 'mcb14-build'],
+    ['Before we continue, show the status', 'trivial', 'mcb14-scout'],
+    ['Try again with the new config', 'trivial', 'mcb14-scout'],
+  ])('leaves ordinary routing intact: %s', async (text, choice, id) => {
+    const config = writingConfig();
+    config.categories.push({ ...config.categories.at(-1), id: 'design', model: { providerID: OMNIROUTE, modelID: 'mcb14-design' } });
+    const answers = scoutAnswer();
+    const made = makeRuntime({ config, answers });
+    await resolve(made, REWRITE);
+    answers.category.choice = choice;
+    const selected = await resolve(made, text);
+    expect(selected.model).toMatchObject({ providerID: OMNIROUTE, id });
+    expect(selected.decision).toMatchObject({ category: choice, reason: 'routed' });
+  });
+
+  it('keeps routing unchanged for another fallback, disabled routing, and a manual model', async () => {
+    const other = makeRuntime({ config: { ...writingConfig(), fallback: FALLBACK }, answers: scoutAnswer() });
+    expectScout(await resolve(other, REWRITE));
+    const off = makeRuntime({ config: { ...writingConfig(), enabled: false }, answers: scoutAnswer() });
+    expect((await resolve(off, REWRITE)).decision.reason).toBe('not-ready');
+    const manual = makeRuntime({ config: writingConfig(), answers: scoutAnswer() });
+    expect(await sendWriting(manual.runtime, REWRITE, { model: scout })).toBeNull();
+    expect(manual.jev.ask).not.toHaveBeenCalled();
+    expect(manual.events).toEqual([]);
+  });
+});
 
 describe('requestTextOf', () => {
   it('reads the prompt text a v2 send carries', () => {
@@ -582,6 +838,21 @@ describe('readOpenCodeKeys', () => {
 
 describe('routeSend', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each([true, false])('only records the supplied message ID for a prompt: %s', async (isPrompt) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+    const config = writingConfig();
+    config.categories.find((category) => category.id === 'writing').enabled = false;
+    let lastAnswer = null;
+    const { runtime } = makeRuntime({ config, answers: scoutAnswer(), readSessionHistory: async () => ({ history: [], lastAnswer }) });
+    const id = 'msg_rewrite';
+    const body = isPrompt ? { id, text: REWRITE } : { id, answer: { choice: REWRITE } };
+    const decision = await runtime.routeSend({ sessionId: 's1', body, isPrompt });
+    expect(decision.reason).toBe('writing-floor:request:deep:from=trivial');
+    lastAnswer = { providerID: OMNIROUTE, modelID: 'mcb14-deep', completed: 999_999_999, userId: id };
+    const next = await sendWriting(runtime, 'What does this function return?');
+    expect(next.model.id).toBe(isPrompt ? 'mcb14-scout' : 'mcb14-deep');
+  });
 
   it('switches a form reply onto the routed model and agent, judged on the answer', async () => {
     const calls = [];

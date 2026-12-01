@@ -29,6 +29,7 @@ export interface AutoSelectionInput extends SessionScope {
   model: RoutingModelRef | { providerID: string; modelID: string } | null | undefined;
   agent?: string | null | undefined;
   requestText?: string;
+  messageId?: string | undefined;
 }
 
 export interface Selection {

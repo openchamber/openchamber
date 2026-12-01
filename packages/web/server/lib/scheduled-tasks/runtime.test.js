@@ -498,11 +498,13 @@ describe('scheduled-tasks runtime prompt dispatch', () => {
       model: { providerID: 'openchamber', id: 'auto' },
       agent: 'build',
       requestText: 'Review open issues',
+      messageId: expect.stringMatching(/^msg_/),
     }]);
     const dispatch = posts.filter((post) => post.pathname.startsWith('/api/session/ses_auto/'));
     expect(dispatch.map((post) => post.pathname.split('/').at(-1))).toEqual(['model', 'agent', 'prompt']);
     expect(dispatch[0].body.model).toEqual({ providerID: 'openai', id: 'gpt-5', variant: 'high' });
     expect(dispatch[1].body.agent).toBe('plan');
+    expect(dispatch[2].body.id).toBe(routings[0].messageId);
   });
 
   it('points a run that fails after creating its session at that session', async () => {

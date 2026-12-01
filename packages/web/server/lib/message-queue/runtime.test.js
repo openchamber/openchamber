@@ -411,8 +411,14 @@ describe('auto routing', () => {
       expect(resolveAutoSelection.mock.calls[0][0]).toMatchObject({ sessionId: SESSION, directory: DIRECTORY, requestText: 'plain' });
     });
     await replayAfterSend();
-    expect(sendPosts(openCode).map((entry) => entry.path)).toEqual([`/api/session/${SESSION}/prompt`, `/api/session/${SESSION}/command`]);
+    const posts = sendPosts(openCode);
+    expect(posts.map((entry) => entry.path)).toEqual([`/api/session/${SESSION}/prompt`, `/api/session/${SESSION}/command`]);
     expect(resolveAutoSelection).toHaveBeenCalledTimes(2);
+    const messageId = resolveAutoSelection.mock.calls[0][0].messageId;
+    expect(messageId).toMatch(/^msg_/);
+    expect(posts[0].body.id).toBe(messageId);
+    expect(resolveAutoSelection.mock.calls[1][0].messageId).toBeUndefined();
+    expect(posts[1].body.id).toBeUndefined();
   });
 
   it('tells the classifier about an image attached to a queued send', async () => {

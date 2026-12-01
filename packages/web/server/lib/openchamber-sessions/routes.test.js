@@ -1269,7 +1269,9 @@ describe('openchamber session routes', () => {
       model: { providerID: 'openchamber', id: 'auto' },
       agent: 'build',
       requestText: 'Run this',
+      messageId: expect.stringMatching(/^msg_/),
     });
+    expect(sessionPromptMock).toHaveBeenCalledWith(expect.objectContaining({ id: resolveAutoSelection.mock.calls[0][0].messageId }));
     expect(response.body.model).toEqual({ providerID: 'openai', modelID: 'gpt-5.5' });
     expect(response.body.agent).toBe('plan');
     expect(sessionSwitchModelMock).toHaveBeenCalledWith({

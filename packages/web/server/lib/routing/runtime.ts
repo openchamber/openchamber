@@ -12,6 +12,7 @@ import {
   resolveClassifier,
 } from './classifier.js';
 import { loadRoutingHistory } from './history.js';
+import { continuesWriting, isWritingRequest, isWritingRevision } from './writing-floor.js';
 import { PROMPT_CACHE_TTL_MS, cacheHoldCategory, warmWindowMs } from './cache.js';
 import { readOpenCodeCredentials } from '../opencode/auth.js';
 import { waitForLocationPlugins } from '../opencode/location-plugins.js';
@@ -26,6 +27,13 @@ import type { AutoSelectionInput, CacheHoldInput, CustomEndpointInput, Permissio
 
 const HISTORY_TIMEOUT_MS = 2500;
 const PERMISSION_DECISION_TTL_MS = 15 * 60 * 1000;
+const OMNIROUTE = 'omniroute';
+const WRITING_FALLBACK = 'mcb14-build';
+const WRITER = 'mcb14-writer';
+const DEEP = 'mcb14-deep';
+
+const isOmniRouteModel = (model: RoutingModel | null, id: string) => model?.providerID === OMNIROUTE && model.modelID === id;
+const forcedDeepKey = (sessionId: string, messageId: string) => JSON.stringify([sessionId, messageId]);
 
 const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
@@ -36,6 +44,7 @@ const hasHttpStatus = (cause: unknown): cause is { status: number } => cause !==
 
 const commandBodySchema = z.object({ name: z.string().trim().min(1), text: z.string().nullish() });
 const promptBodySchema = z.object({ text: z.string().nullish() });
+const promptIdSchema = z.object({ id: z.string().min(1) });
 const formReplyBodySchema = z.object({ answer: z.record(z.string(), z.unknown()) });
 
 export const requestTextOf = (body: RoutingBody) => {
@@ -148,6 +157,15 @@ export function createRoutingRuntime({
   const autoSessions = new Map<string, { directory: string | null; at: number }>();
   const AUTO_SESSION_LIMIT = 1000;
   const routedAgents = new Map<string, { agent: string; previous: string }>();
+  const writingSessions = new Set<string>();
+  const forcedDeepTurns = new Map<string, string>();
+
+  const clearWritingState = (sessionId: string) => {
+    writingSessions.delete(sessionId);
+    for (const [key, owner] of forcedDeepTurns) {
+      if (owner === sessionId) forcedDeepTurns.delete(key);
+    }
+  };
 
   const broadcast = (type: string, properties: RoutingBroadcastProperties) => {
     try {
@@ -262,7 +280,7 @@ export function createRoutingRuntime({
     }
   };
 
-  const chooseSelection = (fallback: NonNullable<RoutingConfig['fallback']>, choice: RoutingCategory | null): Selection => {
+  const chooseSelection = (fallback: NonNullable<RoutingConfig['fallback']>, choice: Pick<RoutingCategory, 'model' | 'variant' | 'agent'> | null): Selection => {
     const model = choice?.model ? choice.model : fallback.model;
     const variant = choice?.model ? choice.variant : fallback.variant;
     return {
@@ -333,27 +351,36 @@ export function createRoutingRuntime({
     };
   };
 
-  const resolveAutoSelection = async ({ sessionId, directory, model, agent, requestText }: AutoSelectionInput) => {
-    if (!isAutoModel(model)) return null;
+  const resolveAutoSelection = async ({ sessionId, directory, model, agent, requestText, messageId }: AutoSelectionInput) => {
+    if (!isAutoModel(model)) {
+      clearWritingState(sessionId);
+      return null;
+    }
     const state = await describe();
     const config = state.config;
-    if (!config?.fallback) {
+    const decision: RoutingAttempt = { sessionId, at: now(), category: null, confidence: 0, reason: 'not-ready', ms: 0 };
+    const scoped = config.enabled && isOmniRouteModel(config.fallback?.model ?? null, WRITING_FALLBACK);
+    const request = (requestText ?? '').trim();
+    const revision = scoped && isWritingRevision(request);
+    if (!config.fallback) {
+      writingSessions.delete(sessionId);
       throw Object.assign(new Error('Auto routing is selected but no fallback model is configured'), { status: 400 });
     }
-    const decision: RoutingAttempt = { sessionId, at: now(), category: null, confidence: 0, reason: 'not-ready', ms: 0 };
-    let selection;
-    if (state.autoReady) {
-      let history: HistoryEntry[] = [];
-      let lastAnswer: CacheHoldInput['lastAnswer'] = null;
+    let history: HistoryEntry[] = [];
+    let userTexts: string[] | undefined;
+    let lastAnswer: CacheHoldInput['lastAnswer'] = null;
+    if (state.autoReady || revision) {
       try {
-        ({ history, lastAnswer } = await readHistory({ sessionId, directory }));
+        ({ history, lastAnswer, userTexts } = await readHistory({ sessionId, directory }));
       } catch (error) {
         console.warn('[routing] history unavailable, routing on the request alone:', errorMessage(error));
       }
+    }
+    let selection;
+    if (state.autoReady) {
       try {
         const { endpoint } = await resolveAccess();
         if (!endpoint) throw new Error('No classification provider is available');
-        const request = (requestText ?? '').trim();
         const { answers, ms } = await jev.ask(buildRoutingRequest({ categories: enabledCategories(config), history, request }), endpoint);
         const result = decideRouting(answers.category, { categories: enabledCategories(config), minConfidence: config.minConfidence });
         decision.category = result.category?.id ?? null;
@@ -362,7 +389,10 @@ export function createRoutingRuntime({
         decision.ms = ms;
         const routed = routedAgents.get(sessionId);
         const composerAgent = routed && agent === routed.agent ? routed.previous : agent;
-        const held = await cacheHold({ config, fallback: config.fallback, chosen: result.category, composerAgent, lastAnswer, sessionId, directory });
+        const forcedTail = scoped && lastAnswer?.userId && isOmniRouteModel(lastAnswer, DEEP)
+          && forcedDeepTurns.has(forcedDeepKey(sessionId, lastAnswer.userId));
+        const held = forcedTail ? null
+          : await cacheHold({ config, fallback: config.fallback, chosen: result.category, composerAgent, lastAnswer, sessionId, directory });
         if (held && result.category) {
           decision.category = held.id;
           decision.cacheHold = { requested: result.category.id };
@@ -375,6 +405,28 @@ export function createRoutingRuntime({
       }
     } else {
       selection = chooseSelection(config.fallback, null);
+    }
+    const intent = scoped && isWritingRequest(request) ? 'request'
+      : revision && continuesWriting(userTexts ?? history.filter((entry) => entry.role === 'user').map((entry) => entry.text), writingSessions.has(sessionId)) ? 'followup' : null;
+    writingSessions.delete(sessionId);
+    if (intent) {
+      writingSessions.add(sessionId);
+      const oldestSession = writingSessions.values().next();
+      if (writingSessions.size > AUTO_SESSION_LIMIT && !oldestSession.done) writingSessions.delete(oldestSession.value);
+
+      const writer = config.categories.find((category) => category.id === 'writing' && category.enabled && isOmniRouteModel(category.model, WRITER));
+      if (!writer || decision.category !== writer.id) {
+        const from = decision.category ?? decision.reason;
+        if (!writer && messageId && !isOmniRouteModel(selection.decision, DEEP)) {
+          forcedDeepTurns.set(forcedDeepKey(sessionId, messageId), sessionId);
+          const oldest = forcedDeepTurns.keys().next();
+          if (forcedDeepTurns.size > AUTO_SESSION_LIMIT && !oldest.done) forcedDeepTurns.delete(oldest.value);
+        }
+        selection = chooseSelection(config.fallback, writer ?? { model: { providerID: OMNIROUTE, modelID: DEEP }, variant: 'high', agent: null });
+        decision.category = writer?.id ?? 'hard';
+        decision.reason = `writing-floor:${intent}:${writer ? 'writer' : 'deep'}:from=${from}`;
+        delete decision.cacheHold;
+      }
     }
     selection = await withKnownVariant(selection, directory);
     const sendAgent = await agentForSend({
@@ -390,13 +442,17 @@ export function createRoutingRuntime({
     if (!isAutoModel(model)) {
       autoSessions.delete(sessionId);
       routedAgents.delete(sessionId);
+      clearWritingState(sessionId);
       return false;
     }
     autoSessions.delete(sessionId);
     autoSessions.set(sessionId, { directory: directory ?? null, at: now() });
     while (autoSessions.size > AUTO_SESSION_LIMIT) {
       const oldest = autoSessions.keys().next();
-      if (!oldest.done) autoSessions.delete(oldest.value);
+      if (!oldest.done) {
+        autoSessions.delete(oldest.value);
+        clearWritingState(oldest.value);
+      }
     }
     return true;
   };
@@ -409,13 +465,14 @@ export function createRoutingRuntime({
     if (selection.agent) await client.session.switchAgent({ sessionID: sessionId, agent: selection.agent });
   };
 
-  const routeSend = async ({ sessionId, directory, body }: SessionScope & { body: RoutingBody }) => {
+  const routeSend = async ({ sessionId, directory, body, isPrompt }: SessionScope & { body: RoutingBody; isPrompt?: boolean }) => {
     const resolved = await resolveAutoSelection({
       sessionId,
       directory,
       model: AUTO_MODEL_REF,
       agent: agentBodySchema.safeParse(body).data?.agent ?? null,
       requestText: routingRequestTextOf(body),
+      messageId: isPrompt ? promptIdSchema.safeParse(body).data?.id : undefined,
     });
     if (!resolved) return null;
     await applySessionSelection(sessionId, directory, resolved);

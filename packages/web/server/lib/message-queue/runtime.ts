@@ -13,6 +13,7 @@ import { createMessageId } from '../dispatch-results/runtime.js';
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { attachmentHint } from '../routing/runtime.js';
+import { isAutoModel } from '../routing/defaults.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
 import { awaitCatalog, catalogScope, createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
@@ -541,25 +542,25 @@ export function createMessageQueueRuntime({
   const sendItem = async (sessionId: string, directory: string, item: QueuedItem) => {
     const { providerID, modelID, variant } = item.sendConfig;
     let agent = item.sendConfig.agent;
-    let model: QueueModel = { id: modelID, providerID };
-    if (variant) model.variant = variant;
+    let model: QueueModel = variant ? { id: modelID, providerID, variant } : { id: modelID, providerID };
     const promptFiles = item.attachments.map(toPromptFile);
     const synthetics = [
       ...item.context.flatMap(toContextMessages),
       ...(item.goal ? [{ text: buildGoalIntroText(item.goal.tokenBudget), resume: false }] : []),
     ];
 
+    const command = await resolveSlashCommand(item.text, directory);
+    const messageId = isAutoModel(model) && !command ? createMessageId(now()) : undefined;
     const routed = hasSelectedModel(model) ? await resolveAutoSelection?.({
       sessionId,
       directory,
       model,
       agent,
       requestText: `${item.text}${attachmentHint({ files: promptFiles })}`.trim(),
+      messageId,
     }) : null;
-    if (routed) {
-      model = routed.model;
-      agent = routed.agent ?? agent;
-    }
+    model = routed?.model ?? model;
+    agent = routed?.agent ?? agent;
 
     if (switchesQueuedModel(item.sendConfig, Boolean(routed), Boolean(item.scheduledTask))) await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}/model`, {
       directory,
@@ -574,7 +575,6 @@ export function createMessageQueueRuntime({
       });
     }
 
-    const command = await resolveSlashCommand(item.text, directory);
     const skills = await queuedSkills.prepare(sessionId, directory, item, Boolean(command), async () => {
       const session = asRecord(await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}`, { directory }));
       if (!session) throw new Error(`OpenCode returned no record for session ${sessionId}`);
@@ -618,7 +618,7 @@ export function createMessageQueueRuntime({
         body,
       });
     } else {
-      await skills.sendPrompt(item.text, promptFiles, item.agentMention);
+      await skills.sendPrompt(item.text, promptFiles, item.agentMention, messageId);
     }
   };
 

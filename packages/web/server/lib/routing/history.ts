@@ -3,8 +3,8 @@ import { HISTORY_LIMITS } from './defaults.js';
 import type { OpenCode } from '@opencode/client';
 
 export interface HistoryEntry { role: 'user' | 'assistant'; text: string }
-export interface LastAnswer { providerID: string; modelID: string; completed: number }
-export interface RoutingHistory { history: HistoryEntry[]; lastAnswer: LastAnswer | null }
+export interface LastAnswer { providerID: string; modelID: string; completed: number; userId: string }
+export interface RoutingHistory { history: HistoryEntry[]; userTexts?: string[]; lastAnswer: LastAnswer | null }
 interface HistoryTurn { user?: { text: string } | null; assistant?: { text: string } | null }
 type Client = ReturnType<typeof OpenCode.make>;
 export interface RoutingHistoryOptions {
@@ -26,13 +26,15 @@ export const turnsToHistory = (turns: HistoryTurn[], limits = HISTORY_LIMITS) =>
   return history;
 };
 
-const answeredBy = (message: { providerID?: string | undefined; modelID?: string | undefined; completed: number | null } | null) => (message?.providerID && message.modelID && message.completed
-  ? { providerID: message.providerID, modelID: message.modelID, completed: message.completed }
-  : null);
-
 export const loadRoutingHistory = async ({ readPage, signal }: RoutingHistoryOptions): Promise<RoutingHistory> => {
   const context = await loadAssistContext({ readPage, signal });
-  return context
-    ? { history: turnsToHistory(context.turns), lastAnswer: answeredBy(context.last) }
-    : { history: [], lastAnswer: null };
+  if (!context) return { history: [], lastAnswer: null };
+  const { providerID, modelID, completed } = context.last;
+  return {
+    history: turnsToHistory(context.turns),
+    userTexts: context.turns.map(({ user }) => excerptHead(user.authored, HISTORY_LIMITS.user)),
+    lastAnswer: providerID && modelID && completed
+      ? { providerID, modelID, completed, userId: context.turns.at(-1).user.id }
+      : null,
+  };
 };

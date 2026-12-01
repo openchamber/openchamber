@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { stat } from 'node:fs/promises';
 import { readProcessInstance as readProcessInstanceDefault } from './process-instance.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
+import { createMessageId } from '../dispatch-results/runtime.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
 import type { ExistingSessionDependencies, ExistingSessionTaskRunEvent } from './existing-session.js';
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStore, ScheduledWorktreeCleanup, ScheduledTaskStateResult } from '../projects/contracts.js';
@@ -499,17 +500,15 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
     ? sessionKnowledgeRuntime.sync(sessionID, projectPath, '')
     : Promise.resolve(false));
 
-  const runPrompt = async ({ client, sessionID, projectPath, task }: RunContext & { sessionID: string }) => {
+  const runPrompt = async ({ client, sessionID, projectPath, task, messageId }: RunContext & { sessionID: string; messageId: string | undefined }) => {
     await syncKnowledge(sessionID, projectPath);
 
     if (task.execution.goalEnabled) {
       await client.session.synthetic({ sessionID, text: buildGoalIntroText(task.execution.goalTokenBudget), resume: false });
     }
 
-    await client.session.prompt({
-      sessionID,
-      text: expandSnippets(task.execution.prompt, projectPath),
-    });
+    const text = expandSnippets(task.execution.prompt, projectPath);
+    await client.session.prompt(messageId ? { sessionID, text, id: messageId } : { sessionID, text });
   };
 
   const resolveScheduledCommand = async ({ client, projectPath, task }: RunContext) => {
@@ -779,6 +778,8 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         }
       }
 
+      const scheduledCommand = await resolveScheduledCommand({ client, projectPath: runDirectory, task });
+      const messageId = autoRun && !scheduledCommand ? createMessageId(Date.now()) : undefined;
       if (autoRun && resolveAutoSelection) {
         const routed = await resolveAutoSelection({
           sessionId: sessionID,
@@ -786,16 +787,13 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           model: AUTO_MODEL_REF,
           agent: selection.agent,
           requestText: expandSnippets(task.execution.prompt, runDirectory),
+          messageId,
         });
         if (!routed) throw new TypeError("Cannot read properties of null (reading 'model')");
         await client.session.switchModel({ sessionID, model: routed.model });
-        if (routed.agent && routed.agent !== selection.agent) {
-          await client.session.switchAgent({ sessionID, agent: routed.agent });
-        }
+        if (routed.agent && routed.agent !== selection.agent) await client.session.switchAgent({ sessionID, agent: routed.agent });
         selection = { ...selection, providerID: routed.model.providerID, modelID: routed.model.id };
       }
-
-      const scheduledCommand = await resolveScheduledCommand({ client, projectPath: runDirectory, task });
 
       if (task.execution.goalEnabled) {
         const commandObjective = scheduledCommand
@@ -818,7 +816,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       if (scheduledCommand) {
         await runScheduledCommand({ client, sessionID, projectPath: runDirectory, command: scheduledCommand });
       } else {
-        await runPrompt({ client, sessionID, projectPath: runDirectory, task });
+        await runPrompt({ client, sessionID, projectPath: runDirectory, task, messageId });
       }
 
       const finishedAt = Date.now();

@@ -169,7 +169,8 @@ export function registerRoutingPromptRewrite(app: Application, runtime: RoutingR
   app.post(SEND_PATHS, routedSendsOnly((req, res, next) => {
     const sessionId = req.params.sessionId;
     const directory = directoryOf(req);
-    runtime.routeSend({ sessionId, directory, body: req.body })
+    const isPrompt = new URL(req.url, 'http://localhost').pathname.replace(/\/$/, '').toLowerCase().endsWith('/prompt');
+    runtime.routeSend({ sessionId, directory, body: req.body, isPrompt })
       .then(() => next())
       .catch((error) => sendError(res, error));
   }));

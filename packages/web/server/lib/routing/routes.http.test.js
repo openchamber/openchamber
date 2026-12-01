@@ -96,7 +96,7 @@ describe('routing send rewrite', () => {
       .send({ text: 'hi' })
       .expect(204);
     expect(forwarded).toEqual([{ path: '/session/s1/prompt', parsed: true, body: { text: 'hi' } }]);
-    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '/repo', body: { text: 'hi' } });
+    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '/repo', body: { text: 'hi' }, isPrompt: true });
   });
 
   it('decodes a URI-encoded directory header the way OpenCode reads it', async () => {
@@ -106,7 +106,7 @@ describe('routing send rewrite', () => {
       .set('x-opencode-directory', '%2Frepo')
       .send({ text: 'hi' })
       .expect(204);
-    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '/repo', body: { text: 'hi' } });
+    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '/repo', body: { text: 'hi' }, isPrompt: true });
   });
 
   it('decodes a directory header marked as URI-encoded', async () => {
@@ -127,7 +127,7 @@ describe('routing send rewrite', () => {
       .set('x-opencode-directory', '/repo')
       .send({ text: 'hi' })
       .expect(204);
-    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '/repo', body: { text: 'hi' } });
+    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '/repo', body: { text: 'hi' }, isPrompt: true });
   });
 
   it('keeps a directory header with malformed escapes as it arrived', async () => {
@@ -137,7 +137,7 @@ describe('routing send rewrite', () => {
       .set('x-opencode-directory', '%2Frepo%ZZ')
       .send({ text: 'hi' })
       .expect(204);
-    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '%2Frepo%ZZ', body: { text: 'hi' } });
+    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: '%2Frepo%ZZ', body: { text: 'hi' }, isPrompt: true });
   });
 
   it('leaves a send in a session that is not on Auto unread', async () => {
@@ -156,7 +156,7 @@ describe('routing send rewrite', () => {
 
   it('routes a form reply in a routed session onto the real model before forwarding the answer', async () => {
     const order = [];
-    const { app, forwarded } = createApp({
+    const { app, runtime, forwarded } = createApp({
       autoSessions: new Set(['s1']),
       routeSend: vi.fn(async () => { order.push(`switched with ${forwarded.length} forwarded`); }),
     });
@@ -165,6 +165,7 @@ describe('routing send rewrite', () => {
       .send({ answer: { choice: 'ship it' } })
       .expect(204);
     expect(order).toEqual(['switched with 0 forwarded']);
+    expect(runtime.routeSend).toHaveBeenCalledWith(expect.objectContaining({ isPrompt: false }));
     expect(forwarded).toEqual([{ path: '/session/s1/form/f1/reply', parsed: true, body: { answer: { choice: 'ship it' } } }]);
   });
 
@@ -206,7 +207,7 @@ describe('routing send rewrite', () => {
   ])('passes an unchecked JSON body through routing unchanged: %j', async (body) => {
     const { app, runtime, forwarded } = createApp({ autoSessions: new Set(['s1']) });
     await request(app).post('/api/session/s1/prompt').send(body).expect(204);
-    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: undefined, body });
+    expect(runtime.routeSend).toHaveBeenCalledWith({ sessionId: 's1', directory: undefined, body, isPrompt: true });
     expect(forwarded[0].body).toEqual(body);
   });
 

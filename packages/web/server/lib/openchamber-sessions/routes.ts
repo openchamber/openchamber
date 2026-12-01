@@ -21,6 +21,7 @@ import {
 } from '../git/index.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
+import { createMessageId } from '../dispatch-results/runtime.js';
 import { parseScheduledCommandPrompt } from '../scheduled-tasks/runtime.js';
 import { CHATS_SCOPE_PUBLIC_ID, readChatsDefaults } from '../scheduled-tasks/chats-scope.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
@@ -919,6 +920,11 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       client, sessionID, directory, projectId, requestedModel, requestedAgent, requestedVariant, reuseSessionSelection,
     });
     const expandedPrompt = expandSnippets(prompt, directory);
+    const parsedCommand = parseScheduledCommandPrompt(prompt);
+    const commands = parsedCommand ? await client.command.list().catch(() => null) : null;
+    const resolvedCommand = commands && parsedCommand && asList(commands.data).some((candidate) => candidate?.name === parsedCommand.command)
+      ? parsedCommand : null;
+    const messageId = isAutoModel(model) && !resolvedCommand ? createMessageId(Date.now()) : undefined;
     if (isAutoModel(model)) {
       if (!resolveAutoSelection) {
         throw new OpenChamberControlError('Auto routing is not available on this server. Choose a model.', 400);
@@ -929,24 +935,12 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         model: AUTO_MODEL_REF,
         agent: agent ?? null,
         requestText: expandedPrompt,
+        messageId,
       });
       if (routed === null) throw new TypeError("Cannot read properties of null (reading 'model')");
       model = { providerID: routed.model.providerID, modelID: routed.model.id };
       variant = routed.model.variant ?? undefined;
       agent = routed.agent || agent;
-    }
-    const parsedCommand = parseScheduledCommandPrompt(prompt);
-    let resolvedCommand = null;
-    if (parsedCommand) {
-      try {
-        const response = await client.command.list();
-        const commands = asList(response?.data);
-        if (commands.some((candidate) => candidate?.name === parsedCommand.command)) {
-          resolvedCommand = parsedCommand;
-        }
-      } catch {
-        void 0;
-      }
     }
     if (goalInput.enabled) {
       await (createSessionGoalOverride || createSessionGoal)({
@@ -1003,6 +997,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       let landedMessageID = null;
       try {
         const promptInput: PromptInput = { sessionID, text: expandedPrompt };
+        if (messageId) promptInput.id = messageId;
         if (promptedBySessionId) {
           promptInput.metadata = { openchamber: { promptedBy: await readPromptOrigin(client, promptedBySessionId) } };
         }
