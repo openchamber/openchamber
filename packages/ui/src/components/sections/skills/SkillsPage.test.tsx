@@ -6,7 +6,7 @@ Object.assign(globalThis, {
   window: browser, document: browser.document, CustomEvent: browser.CustomEvent, navigator: browser.navigator,
   customElements: browser.customElements, localStorage: browser.localStorage, sessionStorage: browser.sessionStorage,
   HTMLTextAreaElement: browser.HTMLTextAreaElement, Text: browser.Text, NodeList: browser.NodeList,
-  Event: browser.Event, FocusEvent: browser.FocusEvent,
+  Event: browser.Event, FocusEvent: browser.FocusEvent, KeyboardEvent: browser.KeyboardEvent,
   Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement,
   MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
@@ -14,14 +14,15 @@ Object.assign(globalThis, {
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
 });
-const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+const baseFetch = async (input: RequestInfo | URL) => {
   const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
   if (url.pathname === '/api/config/settings') return Response.json({});
   if (url.pathname === '/api/fs/home') return Response.json({ home: '/test' });
   if (url.pathname === '/api/location') return Response.json({ data: { directory: '/test' } });
   if (url.pathname === '/api/session') return Response.json({ data: [], cursor: {} });
   throw new Error(`Unexpected request: ${url.pathname}`);
-});
+};
+const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(baseFetch);
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
@@ -154,4 +155,98 @@ test('a skill selected before the list is read stays selected until the list say
 
   await act(async () => useSkillsStore.setState({ skills: [], skillsByDirectory: { __default__: [], '/test': [] } }));
   expect(useSkillsStore.getState().selectedSkillName).toBeNull();
+});
+
+type SupportingFileBody = { path: string; content?: string | number | null };
+
+test('Close writes a supporting file only after it loaded and was edited', async () => {
+  const skill = { id: 'files', name: 'files', path: '/test/files/SKILL.md', scope: 'user', source: 'opencode' } satisfies import('@/stores/useSkillsStore').DiscoveredSkill;
+  const supportingFiles = [{ name: 'reference.txt', path: 'reference.txt', fullPath: '/test/files/reference.txt' }];
+  let readable = false;
+  let stalled = false;
+  let fileBody: SupportingFileBody = { path: 'reference.txt', content: 'two lines\r\nof text\r\n' };
+  const writes: string[] = [];
+  fetchSpy.mockImplementation(async (input, init) => {
+    const request = new Request(input instanceof Request ? input : new URL(String(input), window.location.href), init);
+    if (!new URL(request.url).pathname.startsWith('/api/config/skills/files/files/')) {
+      return baseFetch(input);
+    }
+    if (request.method === 'PUT') {
+      writes.push(await request.text());
+      return Response.json({ success: true });
+    }
+    if (!readable) throw new TypeError('Failed to fetch');
+    if (stalled) return new Promise<Response>(() => {});
+    return Response.json(fileBody);
+  });
+  useSkillsStore.setState({ selectedSkillName: 'files', skillDraft: null, skills: [skill],
+    getSkillByName: (name) => useSkillsStore.getState().skills.find((entry) => entry.name === name),
+    getSkillDetail: async (name) => ({ name, sources: { md: { exists: true, path: skill.path, dir: '/test/files', fields: [], supportingFiles, description: name, instructions: 'text' } } }),
+  });
+  await act(async () => root.render(<I18nProvider><ThemeSystemContext.Provider value={themeContext}><SkillsPage /></ThemeSystemContext.Provider></I18nProvider>));
+
+  const dialog = () => document.body.querySelector<HTMLElement>('[role="dialog"]');
+  const open = async () => {
+    const row = [...container.querySelectorAll('span')].find((node) => node.textContent === 'reference.txt');
+    if (!row) throw new Error('Supporting file row missing');
+    await act(async () => { row.click(); });
+  };
+  const close = async () => {
+    const button = [...(dialog()?.querySelectorAll('button') ?? [])].find((node) => node.textContent === 'Close' && !node.querySelector('svg'));
+    if (!button) throw new Error('Close button missing');
+    await act(async () => { button.click(); });
+  };
+
+  await open();
+  expect(dialog() === null).toBe(true);
+  expect(writes).toEqual([]);
+
+  readable = true;
+  await open();
+  await close();
+  expect(writes).toEqual([]);
+  expect(dialog() === null).toBe(true);
+
+  await open();
+  const editorNode = dialog()?.querySelector<HTMLElement>('.cm-editor');
+  const editor = editorNode ? EditorView.findFromDOM(editorNode) : null;
+  if (!editor) throw new Error('Supporting file editor missing');
+  await act(async () => editor.dispatch({ changes: { from: 0, insert: 'new ' } }));
+  await close();
+  expect(writes).toEqual([JSON.stringify({ content: 'new two lines\r\nof text\r\n' })]);
+
+  const editAndClose = async () => {
+    await open();
+    const node = dialog()?.querySelector<HTMLElement>('.cm-editor');
+    const view = node ? EditorView.findFromDOM(node) : null;
+    if (!view) throw new Error('Supporting file editor missing');
+    await act(async () => view.dispatch({ changes: { from: 0, insert: 'new ' } }));
+    await close();
+  };
+
+  // A file with mixed line endings is saved with LF; only a uniformly CRLF file keeps CRLF.
+  fileBody = { path: 'reference.txt', content: 'one\r\ntwo\nthree\r\n' };
+  await editAndClose();
+  expect(writes.slice(1)).toEqual([JSON.stringify({ content: 'new one\ntwo\nthree\n' })]);
+
+  // A response without string content is a failed read: no editor, nothing written.
+  for (const body of [{ path: 'reference.txt' }, { path: 'reference.txt', content: null }, { path: 'reference.txt', content: 42 }]) {
+    fileBody = body;
+    await open();
+    expect(dialog() === null).toBe(true);
+  }
+  expect(writes.length).toBe(2);
+
+  // An empty file still opens.
+  fileBody = { path: 'reference.txt', content: '' };
+  await editAndClose();
+  expect(writes.slice(2)).toEqual([JSON.stringify({ content: 'new ' })]);
+
+  // Leaving while the next read is still pending must not save the text edited above.
+  stalled = true;
+  await open();
+  await act(async () => { dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(dialog() === null).toBe(true);
+  expect(writes.length).toBe(3);
+  fetchSpy.mockImplementation(baseFetch);
 });
