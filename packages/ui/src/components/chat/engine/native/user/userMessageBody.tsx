@@ -17,7 +17,7 @@ import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 import { buildUserContextPart } from './userContextPart';
 import { inlineButtonStyle } from './userInlineText';
-import { buildUserTextPart, type TextPartDependencies } from './userTextPart';
+import { buildUserTextPart, type TextPartDependencies, type TextPartMeasure } from './userTextPart';
 
 const NO_REFERENCES: ReferenceLinkChips = new Map();
 const TITLE_SLOT = '\u0000';
@@ -166,6 +166,11 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
         filesHost = undefined;
     };
     const renderParts = (input: BodyInput) => {
+        const measuredByText = new Map<string, TextPartMeasure>();
+        const sameLayout = previousContext?.settings?.userMessageRenderingMode === context.settings?.userMessageRenderingMode;
+        if (sameLayout) for (const entry of rendered) {
+            if (entry.text && entry.part.type === 'text') measuredByText.set(entry.part.text, { truncated: entry.text.truncated, lines: entry.text.lines });
+        }
         disposeParts();
         const textParts = input.parts.filter((part): part is TextPart => part.type === 'text' && !isEmptyTextPart(part));
         parts = textParts;
@@ -211,7 +216,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             const payload = readContextPart(part);
             return payload
                 ? { part, createCard: () => buildUserContextPart(payload, filenames, context, expand) }
-                : { part, text: buildUserTextPart(part, mention, deps, context) ?? undefined };
+                : { part, text: buildUserTextPart(part, mention, deps, context, measuredByText.get(part.text)) ?? undefined };
         });
     };
 

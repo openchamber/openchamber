@@ -57,8 +57,11 @@ function mountMarkdown(text: HTMLElement, part: TextPart, content: string, menti
     return view;
 }
 
+export type TextPartMeasure = { readonly truncated: boolean; readonly lines: number };
+
 export function buildUserTextPart(
     part: TextPart, mention: AgentMentionInfo | undefined, deps: TextPartDependencies, context: NativeContext,
+    measured?: TextPartMeasure,
 ) {
     const { visibleText, contexts } = extractTerminalContexts(part.text);
     if (isInvisibleText(visibleText) && contexts.length === 0) return null;
@@ -89,8 +92,8 @@ export function buildUserTextPart(
     });
 
     let collapsed = false;
-    let truncated = false;
-    let lines = 1;
+    let truncated = measured?.truncated ?? false;
+    let lines = measured?.lines ?? 1;
     let stopMeasuring: (() => void) | undefined;
     const updateClass = () => {
         const base = 'break-words font-sans typography-markdown-body';

@@ -15,6 +15,11 @@ origin. The transcript owns the row, its position and its lifetime.
 - Collapsed text observes the clamped element and its natural children. A user
   expansion dispatches `openchamber:row-expand` before changing the clamp,
   except in a sticky prompt already stuck to its scroller.
+- Text redrawn with the same content starts from the clamp it measured
+  (`truncated`, `lines`), so Show more stays in place. The server's copy of a
+  sent prompt redraws its parts; starting unmeasured dropped Show more for a
+  frame, the row shrank under the end, and the browser cut the send's follow
+  glide short, which then started again from rest.
 - Native row views receive live presentation state through `NativeContext`.
   Attachment citations and the attachment tiles resolve the same preview
   target before opening a file, navigating to an item, or showing a dialog.

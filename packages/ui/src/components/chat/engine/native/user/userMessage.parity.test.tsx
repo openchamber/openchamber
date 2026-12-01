@@ -307,6 +307,36 @@ test('show more dispatches row-expand while still clamped; the expanded DOM matc
     expect(native.querySelector('button[aria-expanded="true"]')?.textContent).toBe('Show less');
 });
 
+test('a clamped prompt redrawn with the same text keeps its Show more link in place', async () => {
+    const clamped = (element: Element, value: number, fallback: () => number) => (
+        element.classList.contains('typography-markdown-body') ? value : fallback()
+    );
+    const prototype = window.HTMLElement.prototype;
+    const client = Object.getOwnPropertyDescriptor(window.Element.prototype, 'clientHeight');
+    const scroll = Object.getOwnPropertyDescriptor(window.Element.prototype, 'scrollHeight');
+    Object.defineProperty(prototype, 'clientHeight', { configurable: true, get(this: Element) { return clamped(this, 40, () => client?.get?.call(this) ?? 0); } });
+    Object.defineProperty(prototype, 'scrollHeight', { configurable: true, get(this: Element) { return clamped(this, 480, () => scroll?.get?.call(this) ?? 0); } });
+    try {
+        const { native } = await mount(input([text(longPrompt)]));
+        const first = native.querySelector('.typography-markdown-body');
+        await act(async () => { for (const notify of [...layoutCallbacks]) notify(); });
+        const toggle = native.querySelector('button[aria-expanded="false"]');
+        expect(toggle?.textContent).toBe('Show more');
+        const removed: Node[] = [];
+        const watch = new MutationObserver((records) => { for (const record of records) removed.push(...record.removedNodes); });
+        watch.observe(native, { childList: true, subtree: true });
+        await mount(input([text(longPrompt)]));
+        await act(async () => { for (const notify of [...layoutCallbacks]) notify(); });
+        watch.disconnect();
+        expect(native.querySelector('.typography-markdown-body') === first).toBe(false);
+        expect(removed.some((node) => node === toggle || node.contains(toggle))).toBe(false);
+        expect(native.querySelector('button[aria-expanded="false"]')?.textContent).toBe('Show more');
+    } finally {
+        Reflect.deleteProperty(prototype, 'clientHeight');
+        Reflect.deleteProperty(prototype, 'scrollHeight');
+    }
+});
+
 test('expanding a prompt in a stuck header keeps the timeline following', async () => {
     const { native } = await compare(input([text(longPrompt)]));
     mountNode.setAttribute('data-scrollbar', 'chat');
