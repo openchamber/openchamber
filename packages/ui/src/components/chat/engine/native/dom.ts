@@ -5,9 +5,11 @@ import { cn } from '@/lib/utils';
 
 type Attributes = Record<string, string | undefined>;
 
+const withoutGroups = (className: string): string => className.split(/\s+/).filter((token) => !/^group(\/|$)/.test(token)).join(' ');
+
 export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, attrs?: Attributes): HTMLElementTagNameMap[K] => {
     const node = document.createElement(tag);
-    if (className) node.className = className;
+    if (className) node.className = withoutGroups(className);
     if (attrs) setAttributes(node, attrs);
     return node;
 };
@@ -28,7 +30,8 @@ export const syncAttribute = (node: Element, name: string, value: string | undef
     }
 };
 
-export const syncClass = (node: Element, className: string): void => {
+export const syncClass = (node: Element, value: string): void => {
+    const className = withoutGroups(value);
     if (node.className !== className) node.className = className;
 };
 
