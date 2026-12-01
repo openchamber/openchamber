@@ -6,7 +6,7 @@ import { reportStartupContentReady } from "@/lib/startupContentSignal"
 import { isOpencodeNotFound } from "@/lib/opencode/client"
 import { isLocationNotFoundError } from "@/lib/opencode/location-errors"
 import type { DirectoryStore } from "./child-store"
-import { isPendingInboxMessage } from "./optimistic"
+import { isPendingInboxMessage, isUnechoedOptimistic } from "./optimistic"
 import { getInitialPageSize } from "./session-message-loader"
 import {
   type CachedTranscriptRecord,
@@ -53,7 +53,7 @@ async function seedFromCache({ store, loader, target, isCurrent }: SeedRequest):
 }
 
 const isSettled = (message: Message): boolean => {
-  if (isPendingInboxMessage(message)) return false
+  if (isPendingInboxMessage(message) || isUnechoedOptimistic(message)) return false
   if (message.role === "assistant") return message.time.completed !== undefined
   if (message.role === "shell") return message.status !== "running"
   if (message.role === "compaction") return message.status !== "running"

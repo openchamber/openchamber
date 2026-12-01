@@ -391,7 +391,7 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
               id: event.data.assistantMessageID,
               sessionID: event.data.sessionID,
               role: "assistant",
-              time: { created: event.created },
+              time: { created: event.data.started },
               agent: event.data.agent,
               providerID: event.data.model.providerID,
               modelID: event.data.model.id,
