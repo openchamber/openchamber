@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -612,7 +613,6 @@ export const settingsDict = {
   'settings.projects.actions.field.desktopSshForward': 'تمرير SSH لسطح المكتب',
   'settings.projects.actions.field.useOutputManualUrl': 'استخدام URL من المخرجات/يدوي',
   'settings.projects.actions.toast.saveFailed': 'تعذّر حفظ الإجراءات',
-  'settings.openchamber.about.title': 'حول OpenChamber',
   'settings.openchamber.about.field.version': 'الإصدار',
   'settings.openchamber.about.field.updateChannel': 'التحديثات',
   'settings.openchamber.about.field.updateChannelHint': 'OpenChamber طازج كل ليلة، مع بعض الهنات. يعيدك Stable إلى الإصدار.',
@@ -1257,7 +1257,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.hours': 'ساعات',
   'settings.openchamber.spaces.idleStop.resetAria': 'إعادة التعيين إلى 4 ساعات',
   'settings.openchamber.spaces.idleStop.loadFailed': 'تعذّر تحميل هذا الإعداد.',
-  'settings.openchamber.tools.title': 'أدوات OpenChamber',
   'settings.openchamber.tools.field.agentControlTool': 'أداة التحكم بالوكيل',
   'settings.openchamber.tools.field.agentControlToolAria': 'تفعيل أداة التحكم بالوكيل',
   "settings.openchamber.tools.field.agentControlToolSummary": "إنشاء الجلسات وأشجار العمل وتوجيهها، دون حذفها أبدًا.",
@@ -2865,6 +2864,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ar,
   ...extensionsSettingsI18n.ar,
   ...projectKnowledgeSettingsI18n.ar,
+  ...workflowRunsSettingsI18n.ar,
   ...settingsLayoutI18n.ar,
   ...mobileAppSettingsI18n.ar,
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "البحث في سجل المطالبات",

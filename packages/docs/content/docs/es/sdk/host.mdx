@@ -159,6 +159,16 @@ Sin `send`, `prompt` reemplaza el texto del cuadro de chat. Con `send: true` env
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` y `keys()` guardan JSON propio sin otro permiso. Una clave ausente devuelve `undefined`; null guardado sigue siendo null. Las claves tienen de 1 a 128 caracteres, cada valor hasta 64 KiB UTF-8 y el conjunto hasta 2 MiB y 2.000 claves. Usa el ID del proyecto en la clave para datos por proyecto. Las escrituras se serializan y son atómicas; los errores conservan los datos. Las actualizaciones y reinstalaciones lo conservan; desinstalar elimina este almacenamiento del servidor conectado.
 
+## Ejecuciones de flujos de trabajo
+
+Declara `workflows` en `contributes.capabilities`. Con la aprobación del usuario, `listWorkflowRuns(sessionId)` consulta las ejecuciones iniciadas en esa sesión. Las ejecuciones de sesiones hijas se consultan por separado. `onWorkflowRuns(sessionId, listener)` entrega el estado inicial y los cambios, y devuelve una función para cancelar la suscripción.
+
+Cada consulta incluye hasta 100 ejecuciones, con hasta 100 fases y 100 agentes por ejecución. El agente escribe los nombres, las descripciones y los títulos de las fases. Se limitan a 64, 500 y 120 caracteres respectivamente, incluida la fase actual y la de cada agente. Cada agente incluye `index` (desde 0), `phase`, `state`, `sessionId`, `startedAt` y `endedAt`. Las claves y etiquetas de los agentes, los scripts, las instrucciones, los registros, los resultados y las respuestas siguen siendo privados.
+
+Si la sesión desaparece, la suscripción termina con un último estado vacío (`unavailable`). `openWorkflowRun(sessionId, runId)` selecciona una ejecución que ya aparece en el panel de flujos de trabajo del proyecto visible. El panel no se abre en teléfonos.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` omite las 100 ejecuciones más recientes. `runsTotal` cuenta todas las ejecuciones conservadas de la sesión, y `agentsTotal` cuenta todos los agentes de una ejecución. `complete` solo es `true` si el estado está listo e incluye todas las ejecuciones, fases y agentes. Mini Chat permite leer, pero `openWorkflowRun` devuelve `UNSUPPORTED`.
+
 ## Conocimiento del proyecto
 
 Declara `knowledge` en `contributes.capabilities` para leer, con aprobación, los planes y las tareas de cualquier proyecto registrado, incluidos los planes personales. Obtén el ID del proyecto con `listProjects()`. Las notas, la memoria de los agentes, las rutas absolutas de archivos y el conocimiento de Chats siguen siendo privados. El permiso no permite escribir.

@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -612,7 +613,6 @@ export const settingsDict = {
   'settings.projects.actions.field.desktopSshForward': 'העברת SSH של שולחן העבודה',
   'settings.projects.actions.field.useOutputManualUrl': 'להשתמש ב-URL מהפלט או ידני',
   'settings.projects.actions.toast.saveFailed': 'שמירת הפעולות נכשלה',
-  'settings.openchamber.about.title': 'אודות OpenChamber',
   'settings.openchamber.about.field.version': 'גרסה',
   'settings.openchamber.about.field.updateChannel': 'עדכונים',
   'settings.openchamber.about.field.updateChannelHint': 'OpenChamber טרי בכל לילה, עם קצת פינות חדות. Stable מחזיר לגרסה הרשמית.',
@@ -1257,7 +1257,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.hours': 'שעות',
   'settings.openchamber.spaces.idleStop.resetAria': 'אפס ל-4 שעות',
   'settings.openchamber.spaces.idleStop.loadFailed': 'לא ניתן היה לטעון את ההגדרה הזו.',
-  'settings.openchamber.tools.title': 'הכלים של OpenChamber',
   'settings.openchamber.tools.field.agentControlTool': 'כלי שליטה בסוכנים',
   'settings.openchamber.tools.field.agentControlToolAria': 'הפעל את כלי השליטה בסוכנים',
   "settings.openchamber.tools.field.agentControlToolSummary": "יצירה וניהול של הפעלות ועצי עבודה, בלי למחוק אותם.",
@@ -2865,6 +2864,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.he,
   ...extensionsSettingsI18n.he,
   ...projectKnowledgeSettingsI18n.he,
+  ...workflowRunsSettingsI18n.he,
   ...settingsLayoutI18n.he,
   ...mobileAppSettingsI18n.he,
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "חיפוש בהיסטוריית ההנחיות",

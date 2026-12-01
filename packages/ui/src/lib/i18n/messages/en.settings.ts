@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -612,7 +613,6 @@ export const settingsDict = {
   'settings.projects.actions.field.desktopSshForward': 'Desktop SSH forward',
   'settings.projects.actions.field.useOutputManualUrl': 'Use output/manual URL',
   'settings.projects.actions.toast.saveFailed': 'Failed to save actions',
-  'settings.openchamber.about.title': 'About OpenChamber',
   'settings.openchamber.about.field.version': 'Version',
   'settings.openchamber.about.field.updateChannel': 'Updates',
   'settings.openchamber.about.field.updateChannelHint': 'A fresh OpenChamber every night, rough edges included. Stable brings you back to the release.',
@@ -1257,7 +1257,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.hours': 'hours',
   'settings.openchamber.spaces.idleStop.resetAria': 'Reset to 4 hours',
   'settings.openchamber.spaces.idleStop.loadFailed': 'Could not load this setting.',
-  'settings.openchamber.tools.title': 'OpenChamber Tools',
   'settings.openchamber.tools.field.agentControlTool': 'Agent control tool',
   'settings.openchamber.tools.field.agentControlToolAria': 'Enable the agent control tool',
   "settings.openchamber.tools.field.agentControlToolSummary": "Create and steer sessions and worktrees, but never delete them.",
@@ -2810,6 +2809,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.en,
   ...extensionsSettingsI18n.en,
   ...projectKnowledgeSettingsI18n.en,
+  ...workflowRunsSettingsI18n.en,
   ...settingsLayoutI18n.en,
   ...mobileAppSettingsI18n.en,
   'settings.page.integrations.title': 'Integrations',

@@ -159,6 +159,16 @@ host.onSessionLifecycle((event) => {
 
 `host.storage.get(key)`、`set(key, value)`、`delete(key)`、`keys()` は追加権限なしで独自 JSON を接続先サーバーに保存します。未保存は `undefined`、保存した null は null です。キーは1〜128文字、値は UTF-8 で64 KiB、全体は2 MiB・2,000キーまでです。プロジェクト別データにはキーにプロジェクト ID を含めます。書き込みは直列化されアトミックで、失敗時は既存データを保持します。更新や再インストールでは保持され、アンインストールで削除されます。
 
+## ワークフローの実行
+
+`contributes.capabilities` に `workflows` を宣言します。承認後、`listWorkflowRuns(sessionId)` は指定したセッションで開始された実行の最新情報を取得します。子セッションで開始された実行は別に取得します。`onWorkflowRuns(sessionId, listener)` は初期状態と変更を通知し、購読解除用の関数を返します。
+
+スナップショットには最大 100 件の実行が含まれ、実行ごとに最大 100 フェーズと 100 エージェントを取得できます。名前、説明、フェーズのタイトルはエージェントが記述し、上限はそれぞれ 64、500、120 文字です。現在のフェーズと各エージェントのフェーズにも同じ上限が適用されます。各エージェントには `index`（0 始まり）、`phase`、`state`、`sessionId`、`startedAt`、`endedAt` が含まれます。エージェントのキーやラベル、スクリプト、プロンプト、ログ、結果、回答は公開されません。
+
+セッションがなくなると、空の `unavailable` を最後に通知して購読が終了します。`openWorkflowRun(sessionId, runId)` は表示中のプロジェクトのワークフローパネルに載っている実行を選択します。スマートフォンではパネルを開けません。
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` は最新の 100 件を飛ばして取得します。`runsTotal` はセッションに保持されている実行の総数、`agentsTotal` は実行ごとのエージェントの総数です。`complete` が `true` になるのは、読み込みが完了し、すべての実行、フェーズ、エージェントが含まれる場合だけです。Mini Chat では読み取りができますが、`openWorkflowRun` は `UNSUPPORTED` を返します。
+
 ## プロジェクトナレッジ
 
 `contributes.capabilities` に `knowledge` を宣言すると、承認後に登録済みプロジェクトの計画と ToDo を読み取れます。個人用の計画も含まれます。プロジェクト ID は `listProjects()` から取得します。メモ、エージェントのメモリ、絶対ファイルパス、Chats のナレッジは非公開のままです。この権限で変更はできません。

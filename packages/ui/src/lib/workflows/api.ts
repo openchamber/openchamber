@@ -20,7 +20,7 @@ const failure = async (response: Response, fallback: string): Promise<Error> => 
 };
 
 export async function fetchWorkflowRuns(sessionId: string): Promise<WorkflowRun[]> {
-  const response = await runtimeFetch('/api/openchamber/workflows', { query: { sessionId } });
+  const response = await runtimeFetch('/api/openchamber/workflows', { query: { sessionId }, cache: 'no-store' });
   if (!response.ok) throw await failure(response, 'Could not read workflow runs');
   return workflowRunListSchema.parse(await response.json()).runs;
 }

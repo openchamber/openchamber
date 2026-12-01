@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -580,7 +581,6 @@ export const settingsDict = {
   "settings.projects.actions.field.desktopSshForward": "Forward SSH de escritorio",
   "settings.projects.actions.field.useOutputManualUrl": "Usar URL de salida/manual",
   "settings.projects.actions.toast.saveFailed": "No se pudieron guardar las acciones",
-  "settings.openchamber.about.title": "Acerca de OpenChamber",
   "settings.openchamber.about.field.version": "Versión",
   "settings.openchamber.about.field.updateChannel": "Actualizaciones",
   "settings.openchamber.about.field.updateChannelHint": "Un OpenChamber nuevo cada noche, con algún tropiezo. Stable te devuelve a la versión publicada.",
@@ -1225,7 +1225,6 @@ export const settingsDict = {
   "settings.openchamber.spaces.idleStop.hours": "horas",
   "settings.openchamber.spaces.idleStop.resetAria": "Volver a 4 horas",
   "settings.openchamber.spaces.idleStop.loadFailed": "No se pudo cargar este ajuste.",
-  "settings.openchamber.tools.title": "Herramientas de OpenChamber",
   "settings.openchamber.tools.field.agentControlTool": "Herramienta de control para agentes",
   "settings.openchamber.tools.field.agentControlToolAria": "Activar la herramienta de control para agentes",
   "settings.openchamber.tools.field.agentControlToolSummary": "Crear y dirigir sesiones y worktrees, sin borrarlos nunca.",
@@ -2820,6 +2819,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.es,
   ...extensionsSettingsI18n.es,
   ...projectKnowledgeSettingsI18n.es,
+  ...workflowRunsSettingsI18n.es,
   ...settingsLayoutI18n.es,
   ...mobileAppSettingsI18n.es,
   'settings.page.integrations.title': 'Integraciones',

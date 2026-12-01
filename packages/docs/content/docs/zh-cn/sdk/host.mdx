@@ -159,6 +159,16 @@ host.onSessionLifecycle((event) => {
 
 `host.storage.get(key)`、`set(key, value)`、`delete(key)`、`keys()` 无需额外权限即可在连接的服务器保存扩展自己的 JSON。缺少的键返回 `undefined`，保存的 null 仍为 null。键长1到128字符，每个值最多64 KiB UTF-8，整个空间最多2 MiB及2,000个键。项目专属数据可将项目 ID 加入键名。写入串行且原子化，失败保留已有数据。更新或重新安装扩展会保留存储，卸载扩展会删除存储。
 
+## 工作流运行
+
+在 `contributes.capabilities` 中声明 `workflows`。获得批准后，`listWorkflowRuns(sessionId)` 会重新读取在指定会话中启动的运行。子会话启动的运行需要单独查询。`onWorkflowRuns(sessionId, listener)` 会发送初始状态及后续变更，并返回取消订阅的函数。
+
+每个快照最多包含 100 次运行，每次运行最多包含 100 个阶段和 100 个智能体。运行名称、描述和阶段标题由智能体编写，长度上限分别为 64、500 和 120 个字符。当前阶段和各智能体的阶段也适用同一上限。每个智能体条目包含 `index`（从 0 开始）、`phase`、`state`、`sessionId`、`startedAt` 和 `endedAt`。智能体的键和标签、脚本、提示词、日志、结果和回答仍为私密内容。
+
+会话消失后，订阅会发送最后一个空的 `unavailable` 快照并结束。`openWorkflowRun(sessionId, runId)` 会选中当前项目的工作流面板中已列出的运行。手机无法打开该面板。
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` 会跳过最新的 100 次运行。`runsTotal` 是会话保留的运行总数，`agentsTotal` 是一次运行的智能体总数。只有快照就绪且包含所有运行、阶段和智能体时，`complete` 才为 `true`。Mini Chat 支持读取，但调用 `openWorkflowRun` 会返回 `UNSUPPORTED`。
+
 ## 项目知识
 
 在 `contributes.capabilities` 中声明 `knowledge`。获得批准后，扩展可以读取已注册项目的计划和待办事项，包括个人计划。用 `listProjects()` 获取项目 ID。笔记、代理记忆、绝对文件路径以及 Chats 的知识仍为私密内容。此权限不允许修改数据。

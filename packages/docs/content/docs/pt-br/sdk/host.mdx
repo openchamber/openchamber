@@ -159,6 +159,16 @@ Sem `send`, `prompt` substitui o texto da caixa de chat. Com `send: true` ele en
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` e `keys()` guardam JSON próprio no servidor conectado sem outra permissão. Chave ausente retorna `undefined`; null salvo continua null. Chaves têm 1 a 128 caracteres, cada valor até 64 KiB UTF-8, o total até 2 MiB e 2.000 chaves. Inclua o ID do projeto na chave para dados por projeto. Escritas são serializadas e atômicas; falhas preservam os dados. Atualizar ou reinstalar mantém o armazenamento; desinstalar o remove.
 
+## Execuções de fluxos de trabalho
+
+Declare `workflows` em `contributes.capabilities`. Com a aprovação do usuário, `listWorkflowRuns(sessionId)` consulta as execuções iniciadas naquela sessão. As execuções das sessões filhas são consultadas separadamente. `onWorkflowRuns(sessionId, listener)` envia o estado inicial e as mudanças e retorna uma função para cancelar a assinatura.
+
+A consulta inclui até 100 execuções, com até 100 etapas e 100 agentes por execução. O agente escreve os nomes, as descrições e os títulos das etapas. Os limites são de 64, 500 e 120 caracteres, respectivamente, inclusive para a etapa atual e a de cada agente. Cada agente inclui `index` (a partir de 0), `phase`, `state`, `sessionId`, `startedAt` e `endedAt`. Chaves e rótulos dos agentes, scripts, prompts, logs, resultados e respostas continuam privados.
+
+Se a sessão desaparecer, a assinatura termina com um último estado vazio (`unavailable`). `openWorkflowRun(sessionId, runId)` seleciona uma execução que já aparece no painel de fluxos de trabalho do projeto visível. O painel não abre no celular.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` pula as 100 execuções mais recentes. `runsTotal` conta todas as execuções mantidas na sessão e `agentsTotal` conta todos os agentes de uma execução. `complete` só é `true` quando o estado está pronto e inclui todas as execuções, etapas e agentes. O Mini Chat permite a leitura, mas `openWorkflowRun` retorna `UNSUPPORTED`.
+
 ## Conhecimento do projeto
 
 Declare `knowledge` em `contributes.capabilities` para ler, após aprovação, planos e tarefas de qualquer projeto registrado, incluindo planos pessoais. Obtenha o ID do projeto em `listProjects()`. Notas, memória dos agentes, caminhos absolutos de arquivos e o conhecimento de Chats continuam privados. A permissão não permite alterações.

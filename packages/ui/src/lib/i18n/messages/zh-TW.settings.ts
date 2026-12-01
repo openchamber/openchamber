@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -577,7 +578,6 @@ export const settingsDict = {
   'settings.projects.actions.field.desktopSshForward': '桌面 SSH 轉送',
   'settings.projects.actions.field.useOutputManualUrl': '使用輸出/手動 URL',
   'settings.projects.actions.toast.saveFailed': '儲存操作失敗',
-  'settings.openchamber.about.title': '關於 OpenChamber',
   'settings.openchamber.about.field.version': '版本',
   'settings.openchamber.about.field.updateChannel': '更新',
   'settings.openchamber.about.field.updateChannelHint': '每晚一個新鮮出爐的 OpenChamber，難免有點毛邊。選 Stable 回到正式版。',
@@ -1183,7 +1183,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.hours': '小時',
   'settings.openchamber.spaces.idleStop.resetAria': '恢復為 4 小時',
   'settings.openchamber.spaces.idleStop.loadFailed': '無法載入此設定。',
-  'settings.openchamber.tools.title': 'OpenChamber 工具',
   'settings.openchamber.tools.field.agentControlTool': '智慧代理控制工具',
   'settings.openchamber.tools.field.agentControlToolAria': '啟用智慧代理控制工具',
   "settings.openchamber.tools.field.agentControlToolSummary": "建立並驅動工作階段和工作樹，但不會刪除它們。",
@@ -2820,6 +2819,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['zh-TW'],
   ...extensionsSettingsI18n['zh-TW'],
   ...projectKnowledgeSettingsI18n['zh-TW'],
+  ...workflowRunsSettingsI18n['zh-TW'],
   ...settingsLayoutI18n['zh-TW'],
   ...mobileAppSettingsI18n['zh-TW'],
   'settings.page.integrations.title': '整合',

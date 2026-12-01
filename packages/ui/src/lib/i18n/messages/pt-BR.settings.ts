@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -580,7 +581,6 @@ export const settingsDict = {
   "settings.projects.actions.field.desktopSshForward": "Forward SSH de desktop",
   "settings.projects.actions.field.useOutputManualUrl": "Usar URL de saída/manual",
   "settings.projects.actions.toast.saveFailed": "Não foi possível salvar as ações",
-  "settings.openchamber.about.title": "Sobre o OpenChamber",
   "settings.openchamber.about.field.version": "Versão",
   "settings.openchamber.about.field.updateChannel": "Atualizações",
   "settings.openchamber.about.field.updateChannelHint": "Um OpenChamber novinho toda noite, com algumas arestas. Stable traz você de volta à versão publicada.",
@@ -1225,7 +1225,6 @@ export const settingsDict = {
   "settings.openchamber.spaces.idleStop.hours": "horas",
   "settings.openchamber.spaces.idleStop.resetAria": "Voltar para 4 horas",
   "settings.openchamber.spaces.idleStop.loadFailed": "Não foi possível carregar esta configuração.",
-  "settings.openchamber.tools.title": "Ferramentas do OpenChamber",
   "settings.openchamber.tools.field.agentControlTool": "Ferramenta de controle para agentes",
   "settings.openchamber.tools.field.agentControlToolAria": "Ativar a ferramenta de controle para agentes",
   "settings.openchamber.tools.field.agentControlToolSummary": "Criar e conduzir sessões e worktrees, sem nunca excluí-los.",
@@ -2820,6 +2819,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['pt-BR'],
   ...extensionsSettingsI18n['pt-BR'],
   ...projectKnowledgeSettingsI18n['pt-BR'],
+  ...workflowRunsSettingsI18n['pt-BR'],
   ...settingsLayoutI18n['pt-BR'],
   ...mobileAppSettingsI18n['pt-BR'],
   'settings.page.integrations.title': 'Integrações',

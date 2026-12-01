@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -580,7 +581,6 @@ export const settingsDict = {
   'settings.projects.actions.field.desktopSshForward': '桌面 SSH 转发',
   'settings.projects.actions.field.useOutputManualUrl': '使用输出/手动 URL',
   'settings.projects.actions.toast.saveFailed': '保存操作失败',
-  'settings.openchamber.about.title': '关于 OpenChamber',
   'settings.openchamber.about.field.version': '版本',
   'settings.openchamber.about.field.updateChannel': '更新',
   'settings.openchamber.about.field.updateChannelHint': '每晚一个新鲜出炉的 OpenChamber，难免有点毛边。选 Stable 回到正式版。',
@@ -1225,7 +1225,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.hours': '小时',
   'settings.openchamber.spaces.idleStop.resetAria': '恢复为 4 小时',
   'settings.openchamber.spaces.idleStop.loadFailed': '无法加载此设置。',
-  'settings.openchamber.tools.title': 'OpenChamber 工具',
   'settings.openchamber.tools.field.agentControlTool': '智能体控制工具',
   'settings.openchamber.tools.field.agentControlToolAria': '启用智能体控制工具',
   "settings.openchamber.tools.field.agentControlToolSummary": "创建并驱动会话和工作树，但不会删除它们。",
@@ -2820,6 +2819,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['zh-CN'],
   ...extensionsSettingsI18n['zh-CN'],
   ...projectKnowledgeSettingsI18n['zh-CN'],
+  ...workflowRunsSettingsI18n['zh-CN'],
   ...settingsLayoutI18n['zh-CN'],
   ...mobileAppSettingsI18n['zh-CN'],
   'settings.page.integrations.title': '集成',

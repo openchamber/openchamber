@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -580,7 +581,6 @@ export const settingsDict = {
   'settings.projects.actions.field.desktopSshForward': 'Desktop SSH 포워딩',
   'settings.projects.actions.field.useOutputManualUrl': '출력/수동 URL 사용',
   'settings.projects.actions.toast.saveFailed': '작업을 저장하지 못했습니다',
-  'settings.openchamber.about.title': 'OpenChamber 정보',
   'settings.openchamber.about.field.version': '버전',
   'settings.openchamber.about.field.updateChannel': '업데이트',
   'settings.openchamber.about.field.updateChannelHint': '매일 밤 갓 만든 OpenChamber, 거친 부분도 있어요. Stable을 고르면 정식 릴리스로 돌아갑니다.',
@@ -1225,7 +1225,6 @@ export const settingsDict = {
   'settings.openchamber.spaces.idleStop.hours': '시간',
   'settings.openchamber.spaces.idleStop.resetAria': '4시간으로 되돌리기',
   'settings.openchamber.spaces.idleStop.loadFailed': '이 설정을 불러오지 못했습니다.',
-  'settings.openchamber.tools.title': 'OpenChamber 도구',
   'settings.openchamber.tools.field.agentControlTool': '에이전트 제어 도구',
   'settings.openchamber.tools.field.agentControlToolAria': '에이전트 제어 도구 활성화',
   "settings.openchamber.tools.field.agentControlToolSummary": "세션과 워크트리를 만들고 조종하지만 삭제하지는 않습니다.",
@@ -2820,6 +2819,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ko,
   ...extensionsSettingsI18n.ko,
   ...projectKnowledgeSettingsI18n.ko,
+  ...workflowRunsSettingsI18n.ko,
   ...settingsLayoutI18n.ko,
   ...mobileAppSettingsI18n.ko,
   'settings.page.integrations.title': '통합',

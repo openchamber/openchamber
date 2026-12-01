@@ -1,5 +1,3 @@
-import { create } from 'zustand';
-
 import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import { useUIStore } from '@/stores/useUIStore';
 import { selectWorkflowsShown } from '@/lib/workflows/availability';
@@ -8,15 +6,7 @@ import { isRunInScope } from './project-scope';
 import { useSavedWorkflows, useSavedWorkflowsStore } from './saved';
 import { useProjectWorkflowRuns, useWorkflowRunsStore } from './store';
 
-interface WorkflowPanelState {
-  selectedBySession: Record<string, string>;
-  select: (sessionId: string, runId: string) => void;
-}
-
-export const useWorkflowPanelStore = create<WorkflowPanelState>((set) => ({
-  selectedBySession: {},
-  select: (sessionId, runId) => set((state) => ({ selectedBySession: { ...state.selectedBySession, [sessionId]: runId } })),
-}));
+export { useWorkflowPanelStore } from './panel-selection';
 
 type PanelTabs = readonly { mode: ContextPanelMode }[];
 
@@ -38,7 +28,6 @@ export const isWorkflowsSurfaceShown = (tabs: PanelTabs, directory: string | nul
   return hasRun || (useSavedWorkflowsStore.getState().byDirectory[scope.savedDirectory]?.length ?? 0) > 0;
 };
 
-export const openWorkflowRunInPanel = (directory: string, sessionId: string, runId: string): void => {
-  useWorkflowPanelStore.getState().select(sessionId, runId);
-  useUIStore.getState().openContextPanelTab(directory, { mode: 'workflows' });
-};
+export const openWorkflowRunInPanel = (directory: string, selectionKey: string, runId: string): boolean => (
+  useUIStore.getState().openWorkflowRunInPanel(directory, selectionKey, runId)
+);
