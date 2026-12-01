@@ -3296,6 +3296,7 @@ export const dict: Record<I18nKey, string> = {
   "relayConnection.limitReached.title": "Relay відхилив з'єднання",
   "relayConnection.limitReached.description": "Забагато пристроїв або перепідключень до цього інстансу. Закрийте OpenChamber на іншому пристрої або зачекайте хвилину, потім спробуйте знову.",
   "relayConnection.limitReached.retry": "Спробувати знову",
+  "miniChat.window.title": "Міні-чат",
   "miniChat.header.newSession": "Нова сесія",
   "miniChat.header.session": "Сесія",
   "miniChat.header.defaultAgent": "Агент за замовчуванням",

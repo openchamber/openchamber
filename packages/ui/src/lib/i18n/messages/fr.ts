@@ -3020,6 +3020,7 @@ export const dict = {
   'relayConnection.limitReached.title': "Le Relay a refusé la connexion",
   'relayConnection.limitReached.description': "Trop d'appareils ou de reconnexions pour cette instance. Fermez OpenChamber sur un autre appareil ou attendez une minute, puis réessayez.",
   'relayConnection.limitReached.retry': "Réessayer",
+  'miniChat.window.title': 'Mini-chat',
   'miniChat.header.newSession': 'Nouvelle session',
   'miniChat.header.session': 'Session',
   'miniChat.header.defaultAgent': 'Agent par défaut',

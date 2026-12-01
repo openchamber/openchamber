@@ -7,6 +7,7 @@ import { setDesktopWindowTitle } from '@/lib/desktopNative';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { isContextWindow } from '@/lib/contextWindow/role';
+import { isMiniChatWindow } from '@/lib/miniChatWindow';
 
 const APP_TITLE = 'OpenChamber';
 
@@ -26,7 +27,9 @@ const buildWindowTitle = (projectLabel: string | null, windowLabel: string | nul
 export const useWindowTitle = () => {
   const { t } = useI18n();
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
-  const windowLabel = isContextWindow() ? t('contextPanel.window.title') : null;
+  const windowLabel = isContextWindow()
+    ? t('contextPanel.window.title')
+    : isMiniChatWindow() ? t('miniChat.window.title') : null;
   const activeProject = useProjectsStore((state) => {
     if (!state.activeProjectId) {
       return null;

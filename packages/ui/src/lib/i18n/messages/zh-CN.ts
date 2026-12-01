@@ -3306,6 +3306,7 @@ export const dict: Record<I18nKey, string> = {
   'relayConnection.limitReached.title': "Relay 拒绝了连接",
   'relayConnection.limitReached.description': "此实例的设备或重连次数过多。请在另一台设备上关闭 OpenChamber，或等待一分钟后重试。",
   'relayConnection.limitReached.retry': "重试",
+  'miniChat.window.title': 'Mini Chat',
   'miniChat.header.newSession': '新会话',
   'miniChat.header.session': '会话',
   'miniChat.header.defaultAgent': '默认智能体',

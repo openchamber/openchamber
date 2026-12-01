@@ -3296,6 +3296,7 @@ export const dict: Record<I18nKey, string> = {
   "relayConnection.limitReached.title": "El Relay rechazó la conexión",
   "relayConnection.limitReached.description": "Demasiados dispositivos o reconexiones para esta instancia. Cierra OpenChamber en otro dispositivo o espera un minuto y vuelve a intentarlo.",
   "relayConnection.limitReached.retry": "Reintentar",
+  "miniChat.window.title": "Minichat",
   "miniChat.header.newSession": "Nueva sesión",
   "miniChat.header.session": "Sesión",
   "miniChat.header.defaultAgent": "Agente predeterminado",

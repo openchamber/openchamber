@@ -33,6 +33,7 @@ test('desktop titles follow saved instance names across transport changes and re
   const { useWindowTitle } = await import('./useWindowTitle');
   const { I18nProvider } = await import('@/lib/i18n');
   const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { markMiniChatWindow } = await import('@/lib/miniChatWindow');
   const previousProjects = useProjectsStore.getState();
   useProjectsStore.setState({ activeProjectId: null });
   const root = createRoot(document.createElement('div'));
@@ -90,6 +91,15 @@ test('desktop titles follow saved instance names across transport changes and re
     await act(async () => { webRoot.render(<I18nProvider><Harness /></I18nProvider>); });
     expect(document.title).toBe('OpenChamber');
     await act(async () => { webRoot.unmount(); });
+
+    // A Mini Chat on the same project and host stays apart from the main window in the Window menu.
+    Object.assign(dom, { __OPENCHAMBER_ELECTRON__: { runtime: 'electron' } });
+    markMiniChatWindow();
+    useProjectsStore.setState({ projects: [{ id: 'p', path: '/work/demo' }], activeProjectId: 'p' });
+    const miniChatRoot = createRoot(document.createElement('div'));
+    await act(async () => { miniChatRoot.render(<I18nProvider><Harness /></I18nProvider>); });
+    expect(document.title).toBe('demo | Mini Chat | Local | OpenChamber');
+    await act(async () => { miniChatRoot.unmount(); });
   } finally {
     await act(async () => { root.unmount(); });
     useProjectsStore.setState(previousProjects);

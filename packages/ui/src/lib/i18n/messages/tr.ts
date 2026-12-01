@@ -3152,6 +3152,7 @@ export const dict = {
   'relayConnection.limitReached.title': "Relay bağlantıyı reddetti",
   'relayConnection.limitReached.description': "Bu instance için çok fazla cihaz veya yeniden bağlanma var. Başka bir cihazda OpenChamber'ı kapatın ya da bir dakika bekleyip yeniden deneyin.",
   'relayConnection.limitReached.retry': "Yeniden dene",
+  'miniChat.window.title': 'Mini Sohbet',
   'miniChat.header.newSession': 'Yeni session',
   'miniChat.header.session': 'Session',
   'miniChat.header.defaultAgent': 'Varsayılan agent',

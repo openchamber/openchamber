@@ -3228,6 +3228,7 @@ export const dict: Record<I18nKey, string> = {
   'relayConnection.limitReached.title': "رفض مرحّل OpenChamber الاتصال",
   'relayConnection.limitReached.description': "عدد كبير جدًا من الأجهزة أو محاولات إعادة الاتصال لهذه النسخة. أغلق OpenChamber على جهاز آخر أو انتظر دقيقة، ثم حاول مرة أخرى.",
   'relayConnection.limitReached.retry': "حاول مرة أخرى",
+  'miniChat.window.title': 'محادثة مصغّرة',
   'miniChat.header.newSession': 'جلسة جديدة',
   'miniChat.header.session': 'الجلسة',
   'miniChat.header.defaultAgent': 'الوكيل الافتراضي',

@@ -3340,6 +3340,7 @@ export const dict: Record<I18nKey, string> = {
   'relayConnection.limitReached.title': "Relay가 연결을 거부했습니다",
   'relayConnection.limitReached.description': "이 인스턴스에 연결된 기기 또는 재연결이 너무 많습니다. 다른 기기에서 OpenChamber를 닫거나 1분 기다린 뒤 다시 시도하세요.",
   'relayConnection.limitReached.retry': "다시 시도",
+  'miniChat.window.title': '미니 채팅',
   'miniChat.header.newSession': '새 세션',
   'miniChat.header.session': '세션',
   'miniChat.header.defaultAgent': '기본 에이전트',

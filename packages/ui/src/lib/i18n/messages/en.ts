@@ -3340,6 +3340,7 @@ export const dict = {
   'relayConnection.limitReached.title': "The relay refused the connection",
   'relayConnection.limitReached.description': "Too many devices or reconnects for this instance. Close OpenChamber on another device or wait a minute, then try again.",
   'relayConnection.limitReached.retry': "Try again",
+  'miniChat.window.title': 'Mini Chat',
   'miniChat.header.newSession': 'New session',
   'miniChat.header.session': 'Session',
   'miniChat.header.defaultAgent': 'Default agent',

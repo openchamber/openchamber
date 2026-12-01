@@ -3227,6 +3227,7 @@ export const dict = {
   'relayConnection.limitReached.title': "הממסר של OpenChamber דחה את החיבור",
   'relayConnection.limitReached.description': "יותר מדי מכשירים או חיבורים מחדש למופע הזה. יש לסגור את OpenChamber במכשיר אחר או להמתין דקה, ואז לנסות שוב.",
   'relayConnection.limitReached.retry': "לנסות שוב",
+  'miniChat.window.title': "מיני-צ'אט",
   'miniChat.header.newSession': 'הפעלה חדשה',
   'miniChat.header.session': 'הפעלה',
   'miniChat.header.defaultAgent': 'סוכן ברירת מחדל',
