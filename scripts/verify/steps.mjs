@@ -534,6 +534,27 @@ const ACTIONS = {
     if (!point) fail("nothing to scroll")
     await ctx.page.client.send("Input.synthesizeScrollGesture", { x: point.x, y: point.y, yDistance: step.up ?? 0, xDistance: 0, speed: step.speed ?? 800, gestureSourceType: step.source ?? "mouse", repeatCount: step.times ?? 0, repeatDelayMs: step.delay ?? 250 }, { timeoutMs: 30_000 })
   },
+  async frames(step, ctx) {
+    const client = ctx.page.client
+    if (step.css !== undefined) await ctx.page.evaluate(`(() => { let s = document.getElementById("zz-probe-style"); if (!s) { s = document.createElement("style"); s.id = "zz-probe-style"; document.head.append(s); } s.textContent = ${JSON.stringify(step.css)}; })()`)
+    await wait(500)
+    const events = []
+    const offData = client.on("Tracing.dataCollected", ({ value }) => events.push(...value))
+    let done
+    const complete = new Promise((resolve) => { done = resolve })
+    const offDone = client.on("Tracing.tracingComplete", () => done())
+    await client.send("Tracing.start", { traceConfig: { includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline"] }, transferMode: "ReportEvents" })
+    await wait(step.ms ?? 3000)
+    await client.send("Tracing.end")
+    await complete
+    offData(); offDone()
+    const sum = (name) => { const list = events.filter((e) => e.name === name && e.ph === "X"); return { n: list.length, ms: Math.round(list.reduce((t, e) => t + e.dur, 0) / 100) / 10 } }
+    const seconds = (step.ms ?? 3000) / 1000
+    const value = {}
+    for (const name of ["Layerize", "Paint", "PrePaint", "UpdateLayoutTree", "Layout", "Commit"]) { const { n, ms } = sum(name); value[name] = `${(n / seconds).toFixed(1)}/s ${(ms / seconds).toFixed(2)}ms/s ${n ? (ms / n).toFixed(3) : 0}ms` }
+    value.elements = await ctx.page.evaluate("document.querySelectorAll('*').length")
+    console.log(`PROBE frames-${step.name ?? ""} ${JSON.stringify(value)}`)
+  },
   async layers(step, ctx) {
     const client = ctx.page.client
     let last = null

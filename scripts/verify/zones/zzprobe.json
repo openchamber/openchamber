@@ -770,6 +770,99 @@
               "name": "stream"
             }
           ]
+        },
+        {
+          "id": "layerize",
+          "kind": "path",
+          "title": "probe layerize",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat layerize"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "First turn",
+              "model": "perf/code-20000cps"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Agent turn",
+              "model": "perf/agent-20tools-20000cps"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Third turn",
+              "model": "perf/code-20000cps"
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller"
+            },
+            {
+              "do": "pause",
+              "ms": 1500
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Stream something",
+              "model": "perf/stream-300cps",
+              "wait": false
+            },
+            {
+              "do": "see",
+              "on": "chat.liveTail"
+            },
+            {
+              "do": "frames",
+              "name": "base",
+              "css": ""
+            },
+            {
+              "do": "frames",
+              "name": "no-transcript",
+              "css": "[data-scrollbar=\"chat\"] .oc-transcript-content > div:nth-child(2) { display: none !important }"
+            },
+            {
+              "do": "frames",
+              "name": "base2",
+              "css": ""
+            },
+            {
+              "do": "frames",
+              "name": "no-backdrop",
+              "css": "* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important }"
+            },
+            {
+              "do": "frames",
+              "name": "no-sidebar",
+              "css": "aside, nav, [data-sidebar], [data-slot=\"sidebar\"] { display: none !important }"
+            },
+            {
+              "do": "frames",
+              "name": "no-overlay-scrollbars",
+              "css": ".overlay-scrollbar { display: none !important }"
+            },
+            {
+              "do": "frames",
+              "name": "no-anim",
+              "css": "*, *::before, *::after { animation: none !important; transition: none !important }"
+            },
+            {
+              "do": "frames",
+              "name": "base3",
+              "css": ""
+            }
+          ]
         }
       ]
     }
