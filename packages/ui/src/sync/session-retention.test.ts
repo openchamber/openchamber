@@ -8,6 +8,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from './session-ui-store';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { replaceGlobalSessionStatusById } from './global-session-status';
+import { applySessionEventToGlobalSessions } from './session-event-router';
 import { buildSessionRetentionCandidates, currentRetentionAbsences, recordRetentionRun, resetRetentionClock, inWorkKeepsSessions, isSessionKeptByUser, runSessionRetentionCleanup, useSessionRetentionRunStore } from './session-retention';
 
 const now = Date.now();
@@ -339,14 +340,18 @@ describe('archived-only retention', () => {
     expect(useGlobalSessionsStore.getState().entityById.has('parent')).toBe(true);
   });
 
-  test('skips sessions restored during cleanup and parents with newly archived children', async () => {
-    seed([...recentArchived, archived('first'), archived('restored'), archived('parent')]);
+  test('skips sessions restored during cleanup, here or on another client, and parents with newly archived children', async () => {
+    seed([...recentArchived, archived('first'), archived('restored'), archived('restored-elsewhere'), archived('parent')]);
     useUIStore.getState().setSessionRetentionOnlyArchived(true);
     const remove = spyOn(opencodeClient, 'deleteSession').mockImplementation(async () => {
       useGlobalSessionsStore.getState().upsertSessions([
         session('restored', { time: { created: 1, updated: 2, archived: 0 } }),
         archived('new-child', { parentID: 'parent', time: { created: now, updated: now, archived: now } }),
       ]);
+      applySessionEventToGlobalSessions({
+        type: 'session.patched',
+        properties: { sessionID: 'restored-elsewhere', patch: { time: { archived: null, updated: now } } },
+      });
       return true;
     });
     const result = await runSessionRetentionCleanup({ force: true });
@@ -355,6 +360,7 @@ describe('archived-only retention', () => {
     expect(remove.mock.calls).toHaveLength(1);
     expect(useGlobalSessionsStore.getState().entityById.has('parent')).toBe(true);
     expect(useGlobalSessionsStore.getState().entityById.has('restored')).toBe(true);
+    expect(useGlobalSessionsStore.getState().activeSessions.some((item) => item.id === 'restored-elsewhere')).toBe(true);
   });
 });
 

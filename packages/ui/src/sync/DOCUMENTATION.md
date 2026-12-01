@@ -1860,6 +1860,11 @@ The server folds the archive file an older OpenChamber wrote onto the records
 it serves until its entries move to OpenCode, and announces the change as
 `openchamber:session-archived` when one leaves. Restore clears
 `time.archived`; every reader classifies archive state by its truthiness.
+The directory stores and the global sessions store apply `session.patched`
+through one function (`applySessionPatch` in `event-reducer.ts`), so a restore
+event clears the stamp on the records each store already holds. It does not
+re-add a row a store dropped: a directory store removes a session when it is
+archived and ignores patches for sessions it does not hold.
 
 OpenCode's `archived` list filter cannot see the sessions only that file
 marks, so the global sessions store loads every session of a scope and splits
