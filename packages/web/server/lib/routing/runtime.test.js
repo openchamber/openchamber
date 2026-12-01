@@ -151,6 +151,10 @@ describe('the OmniRoute writing floor', () => {
 
   it.each([
     'Draft an email to confirm the meeting.',
+    'Rewrite this blog paragraph so it lands harder. Keep it under 80 words.',
+    'Rewrite this long-form blog prose as a tighter newsletter without losing the point.',
+    'Edit the opening paragraph and make it punchier.',
+    'Draft a LinkedIn post explaining why founders stall.',
     'Please POLISH the marketing copy below:\nExample text.',
     'Write an article hook for the newsletter.',
     'Draft a video script about the shop.',
@@ -303,6 +307,8 @@ describe('the OmniRoute writing floor', () => {
     ['Write "a newsletter" to the log', 'implement', 'mcb14-build'],
     ['Rewrite this:\n```\nDraft a blog post.\n```', 'implement', 'mcb14-build'],
     ['Write a blog post processor', 'implement', 'mcb14-build'],
+    ['Write an email parser', 'implement', 'mcb14-build'],
+    ['Edit a newsletter component', 'implement', 'mcb14-build'],
     ['Edit post.ts', 'implement', 'mcb14-build'],
     ['Before we continue, show the status', 'trivial', 'mcb14-scout'],
     ['Try again with the new config', 'trivial', 'mcb14-scout'],
