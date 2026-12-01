@@ -25,7 +25,7 @@ type Session = Awaited<ReturnType<Client['session']['get']>> & { directory?: str
 export interface SessionWorkOptions {
   buildOpenCodeUrl: (route: string, query: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; reviewOffer: boolean };
+  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; doneHint: boolean; reviewOffer: boolean };
   classifierEndpoint: () => Promise<ClassifierEndpoint | null>;
   jev: Pick<ReturnType<typeof createJevClient>, 'ask'>;
   readMetadata: (sessionId: string, directory: string) => Promise<SessionMetadata | null | undefined>;
@@ -339,7 +339,8 @@ export function createSessionWorkRuntime({
     cancelDoneHint(sessionId);
     const timer = setTimeout(() => {
       pendingDoneHints.delete(sessionId);
-      if (stopped) return;
+      const settings = getSettings();
+      if (stopped || !settings.enabled || !settings.doneHint) return;
       writeHint({ sessionId, directory, generation, patch: suggestDonePatch })
         .catch((error) => console.warn('[session-work] could not write a done hint:', error instanceof Error ? error.message : String(error)));
     }, doneHintDelayMs);
@@ -362,7 +363,7 @@ export function createSessionWorkRuntime({
   const evaluateTurnEnd = async ({ sessionId, directory, assist }: TurnEndInput) => {
     if (stopped || lineage?.isChild(sessionId) === true) return null;
     const settings = getSettings();
-    if (!settings.enabled && !settings.reviewOffer && !assist.recap && !assist.suggestion) return null;
+    if (!(settings.enabled && settings.doneHint) && !settings.reviewOffer && !assist.recap && !assist.suggestion) return null;
     if (!turnGenerations.has(sessionId)) advanceTurn(sessionId);
     const generation = turnGeneration(sessionId);
     let background = null;
@@ -379,7 +380,7 @@ export function createSessionWorkRuntime({
       const turn = context.turns.at(-1);
       const changedFiles = turn.changedFiles ? turn.changedFiles.size > 0 : null;
       const ask = {
-        wrapUp: settings.enabled && work?.state === 'open',
+        wrapUp: settings.enabled && settings.doneHint && work?.state === 'open',
         reviewReady: settings.reviewOffer && changedFiles !== false,
         recap: assist.recap,
         nextStep: assist.suggestion,

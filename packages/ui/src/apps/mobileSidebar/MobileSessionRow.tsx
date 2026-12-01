@@ -105,6 +105,7 @@ export const MobileSessionRow: React.FC<{
   const highlighted = active || showsOpenHiddenSession;
   const topLevel = !session.parentID;
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
+  const sessionDoneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
   const pinned = useSessionPinnedStore((state) => isSessionPinned(state.ids, directory || null, session.id));
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel && !isChatDirectoryPath(directory);
@@ -116,7 +117,7 @@ export const MobileSessionRow: React.FC<{
     : undefined;
   const pin = topLevel && directory ? { pinned, onToggle: () => toggleMobileSessionPin(session, pinned, t) } : undefined;
   const inPinnedZone = isPinnedZoneRowKey(row.key);
-  const showDoneHint = Boolean(work?.inWork) && !isStreaming && isDoneSuggested(session);
+  const showDoneHint = sessionDoneHintEnabled && Boolean(work?.inWork) && !isStreaming && isDoneSuggested(session);
   const detailed = row.detailed === true || isMultiLineTimelineContext(row.renderContext);
   const project = useProjectsStore(React.useCallback(
     (state) => (detailed && row.renderContext === 'timeline-mixed' && row.projectId ? state.projects.find((entry) => entry.id === row.projectId) ?? null : null),

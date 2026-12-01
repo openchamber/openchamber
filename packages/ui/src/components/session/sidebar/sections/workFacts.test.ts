@@ -8,14 +8,20 @@ const session = (metadata: Session['metadata']): Session => ({
   time: { created: 1, updated: 2 }, metadata,
 });
 
-const factsFor = (record: Session) => buildSidebarWorkFacts(
+const factsFor = (record: Session, doneHintEnabled = true) => buildSidebarWorkFacts(
   { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1' },
-  { sessionById: new Map([['s1', record]]), childrenMap: new Map(), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), folderByMember: new Map([['s1', { folderId: 'folder', projectId: 'p' }]]) },
+  { sessionById: new Map([['s1', record]]), childrenMap: new Map(), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), folderByMember: new Map([['s1', { folderId: 'folder', projectId: 'p' }]]), doneHintEnabled },
 );
 
 describe('buildSidebarWorkFacts', () => {
   test('a session names the folder holding it', () => {
     expect(factsFor(session({})).folderId).toBe('folder');
+  });
+
+  test('a disabled hint leaves a looks-done session out of the state', () => {
+    const hinted = session({ openchamber: { work: { state: 'open', suggestDoneAt: 5 } } });
+    expect(factsFor(hinted).looksDone).toBe(true);
+    expect(factsFor(hinted, false).looksDone).toBe(false);
   });
 
   test('a session updated into a new record is read again', () => {

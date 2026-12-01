@@ -820,6 +820,9 @@
     "sessionWorkEnabled": {
       "scope": "profile"
     },
+    "sessionDoneHintEnabled": {
+      "scope": "profile"
+    },
     "sessionWorkAutoDoneDays": {
       "scope": "profile"
     },

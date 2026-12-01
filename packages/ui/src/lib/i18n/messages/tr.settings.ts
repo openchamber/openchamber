@@ -1131,6 +1131,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': 'Kapalı',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} gün',
   'settings.openchamber.sessionRetention.archivedTooltip': 'Saklama süresi dolan arşivlenmiş oturumları siler. En son arşivlenen 5 oturumu, açık oturumu, çalışan ve sabitlenen oturumları korur. Bir üst oturumun silinmesi korunan bir alt oturumu da silecekse üst oturum korunur. Otomatik temizleme açıkken OpenChamber\'ın kapalı olduğu veya kullanılmadığı günler süreye sayılmaz.',
+  'settings.openchamber.sessionWork.field.doneHint': 'Tamamlanmış görünüyor ipucu',
+  'settings.openchamber.sessionWork.field.doneHintInfo': 'Bir turdan sonra küçük model onu okur ve işin bitmiş görünüp görünmediğine karar verir. Öyle görünürse, oturum on dakika sessiz kaldığında satırda gri bir onay işareti görünür. Onay işaretinin normal durumda kalması için bunu kapatın.',
   'settings.openchamber.sessionRetention.tooltip': 'Arşivlenmemiş oturumları son etkinliğe göre arşivler veya siler. En yeni 5 oturumu, açık oturumu, çalışan ve sabitlenen oturumları korur. "Devam eden" bölümündeki oturumlar da dahil etmediğiniz sürece korunur. Arşivlenmiş oturumlar korunur. Bir üst oturumun silinmesi korunan bir alt oturumu da silecekse üst oturum korunur. Otomatik temizleme açıkken OpenChamber\'ın kapalı olduğu veya kullanılmadığı günler süreye sayılmaz.',
   'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': 'Otomatik temizlemeyi etkinleştir',
   'settings.openchamber.sessionRetention.field.enableAutoCleanup': 'Otomatik Temizlemeyi Etkinleştir',

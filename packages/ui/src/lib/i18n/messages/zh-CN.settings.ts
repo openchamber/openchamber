@@ -1126,6 +1126,8 @@ export const settingsDict = {
   'settings.openchamber.sessionWork.field.autoDoneOff': '关闭',
   'settings.openchamber.sessionWork.field.autoDoneDays': '{count} 天',
   'settings.openchamber.sessionRetention.archivedTooltip': '删除超过保留期限的已归档会话。保留最近归档的 5 个会话、当前打开的会话、运行中的会话和已置顶的会话。如果删除父会话会同时删除受保护的子会话，则保留父会话。开启自动清理时，OpenChamber 关闭或未使用的日子不计入保留期限。',
+  'settings.openchamber.sessionWork.field.doneHint': '「看起来已完成」提示',
+  'settings.openchamber.sessionWork.field.doneHintInfo': '每轮结束后，小型模型会阅读该轮内容并判断工作看起来是否已完成。如果是，会话安静十分钟后该行会显示灰色勾选。关闭此选项可让勾选保持正常状态。',
   'settings.openchamber.sessionRetention.tooltip': '根据最后活动时间归档或删除未归档的会话。保留最近 5 个会话、当前打开的会话、运行中的会话和已置顶的会话。“进行中”区块里的会话也会保留，除非你选择包含它们。已归档的会话会保留。如果删除父会话会同时删除受保护的子会话，则保留父会话。开启自动清理时，OpenChamber 关闭或未使用的日子不计入保留期限。',
   'settings.openchamber.sessionRetention.field.enableAutoCleanupAria': '启用自动清理',
   'settings.openchamber.sessionRetention.field.enableAutoCleanup': '启用自动清理',
