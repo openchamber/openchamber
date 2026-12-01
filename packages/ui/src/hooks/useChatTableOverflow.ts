@@ -23,7 +23,6 @@ export function useChatTableOverflow(
     };
 
     tableWrapper.dataset.chatTable = 'true';
-    updateOverflow();
     scroller.addEventListener('scroll', updateOverflow, { passive: true });
     const observer = new ResizeObserver(updateOverflow);
     observer.observe(scroller);

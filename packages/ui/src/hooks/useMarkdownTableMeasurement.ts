@@ -1,4 +1,5 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 
 export function useMarkdownTableMeasurement(
   tableRef: React.RefObject<HTMLTableElement | null>,
@@ -14,8 +15,11 @@ export function useMarkdownTableMeasurement(
     const view = table?.ownerDocument.defaultView;
     if (!table || !container || !view || !settled) return;
     const measure = () => read(table, container, view);
-    measure();
-    const observer = new ResizeObserver(measure);
+    if (!globalThis.ResizeObserver) {
+      measure();
+      return;
+    }
+    const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(container);
     const chatViewport = measureChat ? wrapper.current?.closest<HTMLElement>('[data-scrollbar="chat"]') : null;
     if (chatViewport) observer.observe(chatViewport);
