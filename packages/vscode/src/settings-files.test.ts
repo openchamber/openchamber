@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   buildPreferencesFields,
   flattenPreferences,
+  withoutRetiredSettings,
   isPerSurfaceSettingsKey,
   instancePartOf,
   isDeviceSettingsKey,
@@ -195,6 +196,10 @@ describe('retired profile settings', () => {
       retiredSurfaceFlag: { updatedAt: 0, surfaces: { vscode: { value: true, updatedAt: 2 } } },
     };
     assert.deepEqual(flattenPreferences(fields, 'vscode'), { themeId: 'nord' });
+  });
+
+  test('a removed setting cached in globalState by an older extension is dropped', () => {
+    assert.deepEqual(withoutRetiredSettings({ themeId: 'nord', streamingSmoothFollowEnabled: true }), { themeId: 'nord' });
   });
 });
 

@@ -93,6 +93,14 @@ export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument
 export const serializePreferencesDocument = (fields: PreferenceFields): string =>
   JSON.stringify({ version: PREFERENCES_DOCUMENT_VERSION, fields }, null, 2);
 
+const RETIRED_SETTINGS_KEYS = ['streamingSmoothFollowEnabled'];
+
+export const withoutRetiredSettings = (source: Record<string, unknown>): Record<string, unknown> => {
+  const next = { ...source };
+  for (const key of RETIRED_SETTINGS_KEYS) delete next[key];
+  return next;
+};
+
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null): Record<string, unknown> => {
   const values: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(fields)) {
