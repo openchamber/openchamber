@@ -40,7 +40,9 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   list's own geometry (`transcriptWindow.ts`): after a scroll, a resize of the
   scroller, the list, its header or footer, a change of rows or the end of a
   hold, one frame callback binary-searches the row positions for the
-  four window edges, builds the shells inside the build window and checks
+  four window edges (after a scroll, only once the viewport has moved a
+  quarter viewport since the last pass: the window builds three viewports
+  ahead, so the edges cannot be reached sooner), builds the shells inside the build window and checks
   only built rows for release. The frame builds only the shells within half a
   viewport of the screen; the rest of the build window is built in idle time
   (`transcriptIdleBuild.ts`), nearest the screen first, each row with its
