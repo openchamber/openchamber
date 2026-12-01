@@ -213,6 +213,26 @@ pointer held over the transcript, 8 pairs: frames over 20 ms 18 -> 11.5
 `perf/engine-polish`; visible effect: message hover states do not change
 while the wheel scrolls and come back 150 ms after.
 
+Series S5 (base `e7d56dc151`): K2 (a sticky shield instead of
+`pointer-events: none`) cut HitTest 12 -> 1.4 ms/s but not renderer CPU, and
+its click forwarding lost focus and clicked the wrong button after a drag;
+M (scroll spy read after the frame) within noise. Neither landed; K landed
+with wheel-only arming (no pause for app scrolls, nested scrollers or a held
+button).
+
+Series S6 (base `a49500b854`): K3 (Tailwind group variants rewritten to
+descendant selectors at build time, no hover pause) made frames over 20 ms
++46% and style +62% against K; M within noise on scroll and stream. Both
+dropped.
+
+Series S7 (stream, base `f692c66034`): R (reasoning text read
+incrementally), L (no prepend-tracking layout read under the engine) and P
+(turn head skips a redraw with the same inputs) together: renderer 15.95 ->
+15.75%, -1.8% [-3.4, -0.3], turn head update 1.00 -> 0.16 ms/s; the fixture
+carries no reasoning, so R's share is not measured. Of the 17.4 ms/s under
+React on stream only ~0.6 is React's reconciliation; the rest is the row
+drawing it calls.
+
 ## Porting units
 
 All units U1-U12 have landed on the branch; the briefs below stay as the
