@@ -1,5 +1,6 @@
 import React from 'react';
 import { flushSync } from 'react-dom';
+import { inFramePass } from '@/lib/timing/onEachFrame';
 
 
 export const BLOCK_INDEX = 'data-oc-block-index';
@@ -158,6 +159,10 @@ export class MarkdownWindow {
   }
 
   update() {
+    inFramePass(() => this.updateWindow());
+  }
+
+  private updateWindow() {
     const container = this.container;
     const scroller = this.scroller;
     const root = container?.querySelector('[data-oc-streamdown]');
