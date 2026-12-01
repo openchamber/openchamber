@@ -3,7 +3,6 @@ import { onIdle } from '@/lib/timing/onIdle';
 const URGENT_BUILD_VIEWPORTS = 1;
 const IDLE_SLICE_MS = 4;
 const IDLE_TIMEOUT_MS = 120;
-const URGENT_PASSES = 3;
 
 export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly sticky: boolean; readonly carrier: HTMLElement };
 
@@ -35,7 +34,7 @@ export class IdleBuilds<S extends IdleBuildSlot> {
         this.queue.clear();
         for (const slot of pending) if (this.host.owns(slot) && !slot.built) this.queue.add(slot);
         let built = false;
-        for (let pass = 0; pass < URGENT_PASSES; pass += 1) {
+        for (;;) {
             const { top, height } = this.viewport();
             const first = this.host.indexAt(top - height * URGENT_BUILD_VIEWPORTS);
             const last = this.host.indexAt(top + height * (1 + URGENT_BUILD_VIEWPORTS));
@@ -47,6 +46,7 @@ export class IdleBuilds<S extends IdleBuildSlot> {
                 this.host.build(slot);
             }
             built = true;
+            if ([...urgent].every((slot) => !slot.built)) break;
         }
         if (built) this.host.commit();
         this.schedule();

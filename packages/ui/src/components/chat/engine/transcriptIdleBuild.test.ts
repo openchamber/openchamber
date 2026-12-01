@@ -80,3 +80,27 @@ test('rows a build brings on screen build in the same take', () => {
     builds.take([rows[31]]);
     expect(order).toEqual([31, 33, 34, 35, 36, 37, 38]);
 });
+
+test('the urgent check keeps building until no shell is left in the visible range', () => {
+    const rows: Row[] = Array.from({ length: 60 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } as HTMLElement }));
+    const order: number[] = [];
+    // Each built row pulls the rows below it up by six rows, five times over.
+    let pull = 0;
+    const builds = new IdleBuilds<Row>({
+        connected: () => true,
+        owns: () => true,
+        build: (row) => { row.built = true; order.push(row.index); if (pull < 3000 && row.index >= 31) pull += 600; },
+        commit: () => {},
+        indexAt: (offset) => Math.max(0, Math.min(59, Math.floor((offset + pull) / 100))),
+        scroller: () => ({ scrollTop: 2000, clientHeight: 600 }) as HTMLElement,
+        shift: () => 0,
+        passPending: () => false,
+        shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built),
+        idle: () => () => {},
+    });
+    for (const row of rows.slice(14, 33)) if (row.index !== 31) row.built = true;
+    builds.take([rows[31]]);
+    // The final viewport (rows 50 to 56 with a viewport of margin: 44 to 62)
+    // has no shell left.
+    expect(rows.slice(44, 60).every((row) => row.built)).toBe(true);
+});
