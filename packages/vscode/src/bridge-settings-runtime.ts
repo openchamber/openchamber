@@ -15,6 +15,7 @@ import { resolveWorkspaceFolders } from './workspaceResolver';
 import { dropUnorderedSessionCostChanges } from './settings-session-cost';
 import {
   buildPreferencesFields,
+  withoutRetiredSettings,
   flattenPreferences,
   instancePartOf,
   legacySettingsDocumentOf,
@@ -371,7 +372,7 @@ const writeSharedSettingsToDisk = async (
 const DERIVED_FIELDS = new Set(['themeVariant', 'lastDirectory']);
 
 const stripDerived = (source: Record<string, unknown>): Record<string, unknown> => {
-  const next: Record<string, unknown> = { ...source };
+  const next = withoutRetiredSettings(source);
   for (const key of DERIVED_FIELDS) {
     delete next[key];
   }
