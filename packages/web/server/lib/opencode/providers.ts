@@ -149,7 +149,11 @@ function validateCustomProviderConfig<Config>(providerId: string, config: Config
     if (!modelName) {
       return { ok: false, error: `Model "${trimmedId}" requires a name` };
     }
-    const normalizedModel: CustomProviderModel = { modelID: trimmedId, name: modelName };
+    const upstreamID = modelValue.modelID;
+    if (upstreamID !== undefined && (!isString(upstreamID) || !upstreamID.trim())) {
+      return { ok: false, error: `Model "${trimmedId}" requires a non-empty upstream model ID` };
+    }
+    const normalizedModel: CustomProviderModel = { modelID: upstreamID?.trim() ?? trimmedId, name: modelName };
     normalizedModels[trimmedId] = normalizedModel;
     const modelType = MODEL_TYPE_SCHEMA.safeParse(modelValue.type).data;
     if (modelType) normalizedModel.type = modelType;
@@ -294,6 +298,9 @@ function mergeCustomProviderConfig(existingValue: Parameters<typeof toProviderEn
       assertStoredOrKnownModalities(modelId, normalizedModel.capabilities, existingModel?.capabilities);
       if (normalizedModel.capabilities) {
         mergedModel.capabilities = { ...existingModel?.capabilities, ...normalizedModel.capabilities };
+      }
+      if (normalizedModel.limit) {
+        mergedModel.limit = { ...existingModel?.limit, ...normalizedModel.limit };
       }
       if (Array.isArray(mergedModel.variants) && mergedModel.variants.length === 0) {
         delete mergedModel.variants;

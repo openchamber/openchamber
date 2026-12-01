@@ -1831,6 +1831,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.apiKey.editPlaceholder': 'Laat leeg om de bestaande sleutel te behouden',
   'settings.providers.page.custom.models.title': 'Modellen',
   'settings.providers.page.custom.models.idLabel': 'Model-ID',
+  'settings.providers.page.custom.models.upstreamID': 'Model-ID bij de aanbieder (optioneel)',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'Modelnaam',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

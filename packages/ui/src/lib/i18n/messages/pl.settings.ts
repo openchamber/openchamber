@@ -1875,6 +1875,7 @@ export const settingsDict = {
 
   'settings.providers.page.custom.models.title': 'Modele',
   'settings.providers.page.custom.models.idLabel': 'ID modelu',
+  'settings.providers.page.custom.models.upstreamID': 'ID modelu u dostawcy (opcjonalnie)',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'Nazwa modelu',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

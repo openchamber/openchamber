@@ -31,6 +31,7 @@ export type ModelVariantOverlay = Omit<ModelVariantConfig, 'id'>;
 export type ModelRow = {
   row: string;
   id: string;
+  upstreamModelID?: string;
   name: string;
   contextWindow: string;
   maxOutputTokens: string;
@@ -485,13 +486,12 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
 
   const models = modelEntries.length > 0
     ? modelEntries.map((model) => {
-        const id = typeof model?.modelID === 'string' && model.modelID
-          ? model.modelID
-          : (typeof model?.id === 'string' ? model.id : '');
+        const id = model.id || model.modelID?.trim() || '';
         const savedVariants = readSavedVariants(model?.variants);
         return {
           row: nextRow(),
           id,
+          upstreamModelID: model.modelID?.trim() === id ? undefined : model.modelID?.trim(),
           name: typeof model?.name === 'string' ? model.name : id,
           contextWindow: model.limit?.context ? String(model.limit.context) : '',
           maxOutputTokens: model.limit?.output ? String(model.limit.output) : '',
@@ -646,8 +646,8 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
   const modelsValid = modelErrors.every((entry) => !entry.id && !entry.name && !entry.contextWindow && !entry.maxOutputTokens);
   const modelConfig = Object.fromEntries(
     input.form.models.map((model) => {
-      const modelID = model.id.trim();
-      const entry: CustomProviderModelConfig = { modelID, name: model.name.trim() };
+      const id = model.id.trim();
+      const entry: CustomProviderModelConfig = { modelID: model.upstreamModelID?.trim() || id, name: model.name.trim() };
       if (model.type) entry.type = model.type;
       const context = parsePositiveInteger(model.contextWindow);
       const output = parsePositiveInteger(model.maxOutputTokens);
@@ -664,7 +664,7 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
           ...(model.savedVariants?.[id] ?? customVariantOverlay(input.form.protocol, id)),
         }));
       }
-      return [modelID, entry];
+      return [id, entry];
     }),
   );
 

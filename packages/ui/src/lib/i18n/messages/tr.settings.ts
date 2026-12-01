@@ -1691,6 +1691,7 @@ export const settingsDict = {
   'settings.providers.page.custom.field.apiKey.editPlaceholder': 'Mevcut anahtarı korumak için boş bırakın',
   'settings.providers.page.custom.models.title': 'Modeller',
   'settings.providers.page.custom.models.idLabel': 'Model ID',
+  'settings.providers.page.custom.models.upstreamID': 'Sağlayıcıdaki model kimliği (isteğe bağlı)',
   'settings.providers.page.custom.models.idPlaceholder': 'gpt-4o',
   'settings.providers.page.custom.models.nameLabel': 'Model adı',
   'settings.providers.page.custom.models.namePlaceholder': 'GPT-4o',

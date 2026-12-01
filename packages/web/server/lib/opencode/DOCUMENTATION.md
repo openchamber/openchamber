@@ -392,6 +392,12 @@ editable categories in newly discovered or inherited lists. The save merges
 `tools`, `input`, and `output` individually, keeping stored values for any
 omitted fields. An unrecognized entry is written back exactly as stored.
 
+### Why the provider model ID stays separate from the picker key
+
+The model map key is the ID OpenChamber uses to select a model. `modelID` is the ID OpenCode sends to the provider. The editor keeps both so changing the provider ID does not rename a picker entry or collapse two entries that use the same provider model. Leaving the provider model ID blank uses the picker key. The existing full-model-list save and explicit removal behavior are unchanged.
+
+The same save merges a model's `limit` key by key over the stored entry, the way `capabilities` already merge their fields, so values the form does not edit (a stored `limit.input`, for example) survive a form save.
+
 ### Why worktree discovery has a separate config reader
 
 Worktree placement must include ancestor configs above the repository and every checkout-local config. The Settings reader keeps its existing editable layers and write targets; broadening that reader would change unrelated configuration editing. The worktree reader shares `getFolderConfigPaths` with the other ancestor-aware readers and is used directly by both runtimes.

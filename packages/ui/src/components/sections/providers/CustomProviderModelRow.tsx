@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   SettingsCheckboxRow,
+  SettingsStackedField,
   SETTINGS_FIELD_LABEL_CLASS,
   SETTINGS_HELPER_CLASS,
   SETTINGS_ICON_BUTTON_CLASS,
@@ -15,7 +16,7 @@ import { cn } from '@/lib/utils';
 import type { ModelFieldErrors, ModelRow } from './custom-provider-form';
 import { MODEL_CAPABILITIES } from './model-capabilities';
 
-export type ModelTextField = 'id' | 'name' | 'variants' | 'contextWindow' | 'maxOutputTokens';
+export type ModelTextField = 'id' | 'upstreamModelID' | 'name' | 'variants' | 'contextWindow' | 'maxOutputTokens';
 export type ModelCapabilityList = 'inputCapabilities' | 'outputCapabilities';
 
 type Props = {
@@ -132,6 +133,16 @@ export const CustomProviderModelRow: React.FC<Props> = ({
               {fieldError(errors?.name)}
             </div>
           </div>
+
+          <SettingsStackedField label={t('settings.providers.page.custom.models.upstreamID')}>
+            <Input
+              value={model.upstreamModelID ?? ''}
+              onChange={(event) => onChange('upstreamModelID', event.target.value)}
+              placeholder={id || t('settings.providers.page.custom.models.idPlaceholder')}
+              className="font-mono text-xs"
+              aria-label={t('settings.providers.page.custom.models.upstreamID')}
+            />
+          </SettingsStackedField>
 
           <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2">
             <div>
