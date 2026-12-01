@@ -1,5 +1,5 @@
 import type { I18nKey, I18nParams } from '@/lib/i18n/store';
-import { getCustomizableShortcutActions } from '@/lib/shortcuts';
+import { getCustomizableShortcutActions, isShortcutAvailable } from '@/lib/shortcuts';
 import { canKeepScreenAwake } from '@/lib/platform';
 import { isIsolatedSpacesPageVisible } from '@/lib/spaces/release';
 import { useUIStore } from '@/stores/useUIStore';
@@ -39,9 +39,9 @@ export type SettingsSearchResult = SettingsSearchItem & {
 };
 
 export interface SettingsSearchAvailabilityContext extends SettingsRuntimeContext {
+  overviewFeatureAvailable?: boolean;
   voiceSettings?: Pick<ReturnType<typeof useConfigStore.getState>,
     'showMessageTTSButtons' | 'autoReadAloudEnabled' | 'voiceProvider' | 'dictationEnabled' | 'sttProvider'>;
-  isMobile: boolean;
   isDesktopLocalOrigin: boolean;
   isMac: boolean;
   isWindows: boolean;
@@ -1305,7 +1305,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
       page: 'shortcuts',
       titleKey: action.settingsLabelKey,
       keywords: ['shortcut', 'hotkey', 'keyboard', 'keybinding'],
-      isAvailable: (ctx) => !('nativeMenu' in action) || (ctx.isDesktop && (action.nativeMenu === 'all' || !ctx.isMac)),
+      isAvailable: (ctx) => isShortcutAvailable(action, ctx.overviewFeatureAvailable ?? false, ctx),
     })),
   ...VOICE_SEARCH_ITEMS,
   {
