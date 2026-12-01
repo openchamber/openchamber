@@ -46,6 +46,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 
 ## Sessions and sidebar
 
+- The chat follows a streaming reply with its spring glide. Landing each block at once was tried for CPU and looked broken in use; it and a setting to choose between the two are declined (`lib/scroll/DOCUMENTATION.md`).
 - No cross-session message bus (#3757). Agents already send to and read other sessions through the `openchamber` tool.
 - Chats are isolated sessions.
 - Chats have their own defaults (Settings → Sessions → Chats: model, thinking level, agent) for every new chat, including chats an agent tool starts and chats from a scheduled task set to use session defaults. An empty field uses New sessions. VS Code reads the shared Chats values and has no Chats section of its own yet (a separate todo, #7226).
