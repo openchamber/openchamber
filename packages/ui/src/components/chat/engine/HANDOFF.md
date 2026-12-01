@@ -272,6 +272,20 @@ JavaScript the scroll listeners run per frame (~17 ms/s) and lighter rows
 (255 elements per 1000 px; svg+use icons ~20% of them, hidden action buttons
 7.5%).
 
+Both were then checked and are not levers (base `08500397b5`, M5, AX on,
+6 pairs each). A source-mapped CPU profile of a scroll: every scroll listener
+together is ~4 ms/s; the rest charged to JavaScript is forced style in the
+first layout read after the engine inserts rows (the scroll spy's
+`scrollHeight` read, ~8 ms/s), which the frame would pay anyway (M, E3s).
+Bounds on row weight: E4 icons without `<use>` +5.7% [-19, +15], E5 no
+hover action rows +6.1% [-4, +26], E6 code lines without the line counter
+(float, `::before`, `:has` gutter) +1.8% [-25, +98]; style, layout and
+paint barely moved. An invalidation-tracking trace (it about doubles forced
+style, so read its counts, not its costs) shows style and paint per frame
+coming from rows entering the window and Layerize in every main frame.
+Scroll renderer on the M5 sits at ~24% and what remains is Chromium's frame
+pipeline for content entering the screen, not a consumer of ours.
+
 ## Porting units
 
 All units U1-U12 have landed on the branch; the briefs below stay as the
