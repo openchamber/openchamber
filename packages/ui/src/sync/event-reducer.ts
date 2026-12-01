@@ -173,7 +173,7 @@ export function reduceGlobalEvent(event: SyncEvent): GlobalEventResult {
 }
 
 
-function applySessionPatch(session: Session, patch: SessionPatch): Session {
+export function applySessionPatch(session: Session, patch: SessionPatch): Session {
   const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata)
   if (patch.title !== undefined) next.title = patch.title
   if (patch.directory !== undefined) next.directory = patch.directory
