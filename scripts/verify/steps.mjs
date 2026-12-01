@@ -571,7 +571,20 @@ const ACTIONS = {
         for (const reason of compositingReasons ?? []) reasons[reason] = (reasons[reason] ?? 0) + 1
       } catch {}
     }
-    const value = { count: layers.length, drawing: layers.filter((l) => l.drawsContent).length, scrollers: layers.filter((l) => l.scrollRects?.length).length, reasons }
+    const described = []
+    for (const layer of layers.slice(0, 60)) {
+      let node = null
+      try {
+        if (layer.backendNodeId) {
+          const { node: info } = await client.send("DOM.describeNode", { backendNodeId: layer.backendNodeId })
+          node = `${info.localName}${(info.attributes ?? []).reduce((text, value, index, list) => index % 2 === 0 && value === "class" ? `${text}.${String(list[index + 1]).slice(0, 90)}` : text, "")}`
+        }
+      } catch {}
+      let why = []
+      try { why = (await client.send("LayerTree.compositingReasons", { layerId: layer.layerId })).compositingReasons ?? [] } catch {}
+      described.push(`${Math.round(layer.width)}x${Math.round(layer.height)} ${node ?? "-"} :: ${why.join("; ")}`)
+    }
+    const value = { count: layers.length, drawing: layers.filter((l) => l.drawsContent).length, scrollers: layers.filter((l) => l.scrollRects?.length).length, reasons, described }
     console.log(`PROBE layers-${step.name ?? ""} ${JSON.stringify(value)}`)
   },
   async probe(step, ctx) {
