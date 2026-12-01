@@ -113,6 +113,8 @@ Transform motion and sticky-header handover remain governed by
 
 The follow used to issue a native smooth `scrollTo` for every landed block. Chromium starts each programmatic smooth scroll from rest on an ease curve of about 250 ms, so with a block every 400 ms the viewport moved, stopped, and moved again: measured per frame in the desktop app's engine, 16 starts from rest over a seven-second agent turn. The spring in `followGlide.ts` keeps its speed when re-aimed, so blocks landing one after another read as one motion. It is the spring Gecko animates `scroll-behavior: smooth` with (spring constant 250, critically damped), whose retargeting keeps the speed too: the follow looked smooth in Firefox and stepped in the desktop app, and now moves the same in both.
 
+The spring follow stays. Landing each block at once was measured as 7 to 9% less renderer CPU on a stream, landed, and judged broken in use by the maintainer; it was removed with its opt-in setting. Native smooth scroll steps (above). Do not propose replacing the follow glide with a jump or a native smooth scroll again; stream CPU work goes elsewhere.
+
 iOS and iPadOS WebKit keep the native smooth scroll (`native` in `followGlide.ts`, chosen by `-webkit-touch-callout` support): there `scrollTop` moves in whole pixels from the main thread, and a position written every frame steps visibly (`performance-engineering`, `references/ios-webkit.md`). The native glide is left to finish while it still moves toward an unchanged end, because re-issuing it restarts the animation.
 
 ## Connected scroll work
