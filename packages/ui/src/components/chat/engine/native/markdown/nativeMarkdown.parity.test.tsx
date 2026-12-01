@@ -266,13 +266,13 @@ test('streaming preserves already displayed blocks and ignores a shorter update'
     expect(view.element.querySelector('[data-oc-markdown-block]')).toBe(first);
     expect(first?.querySelector('p')).toBe(paragraph);
     expect(view.element.querySelectorAll('p')[1]).toBe(second);
-    const entering = Array.from(view.element.querySelectorAll('.oc-md-block-enter'));
-    expect(entering.map((block) => block.textContent)).toEqual(['Third.', 'Fourth.']);
-    expect(entering[1]?.getAttribute('style')).toContain('55ms');
+    const blocks = Array.from(view.element.querySelectorAll<HTMLElement>('[data-oc-markdown-block]'));
+    expect(blocks.map((block) => block.textContent)).toEqual(['First.', 'Second.', 'Third.', 'Fourth.']);
+    expect(blocks.every((block) => !block.className && !block.getAttribute('style'))).toBe(true);
     expect(view.update(initial, true)).toBe(false);
     expect(view.element.textContent).toBe('First.Second.Third.Fourth.');
     view.update(longer, false);
-    expect(view.element.querySelector('.oc-md-block-enter')).toBe(entering[0]);
+    expect(view.element.querySelector('[data-oc-markdown-block]')).toBe(first);
   } finally {
     view.dispose();
   }

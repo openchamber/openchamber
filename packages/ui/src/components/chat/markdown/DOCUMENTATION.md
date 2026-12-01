@@ -72,12 +72,14 @@ Settlement preserves the streaming part's mounted blocks and their media. Alread
 completed history uses whole-document static rendering; windowed documents use
 block splitting unless footnotes or link definitions require the whole source.
 
-### Why block arrival reads a stable ref and not changing context
+### Why streamed blocks appear without a fade
 
-Arrival metadata is captured when each block mounts, so updating the stream does
-not rerender every existing block. Initial blocks never reveal as new content;
-later commits retain their reveal decision across settlement, with bounded
-staggering when several blocks arrive together.
+A block committed mid-stream used to fade in over 320 ms, staggered by 55 ms
+when several arrived together. Each fade restyled its block on the main thread
+(355 animation style recalculations in a 26 s M5 stream trace) and kept
+Layerize busier, and dropping it cost 4.6 to 6.3% less renderer CPU on the
+stream in paired runs. A block now appears in place at once, in the native
+transcript and in the React renderer alike.
 
 ### Why static Markdown bypasses the block splitter
 
