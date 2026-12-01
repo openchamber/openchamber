@@ -584,10 +584,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       if (!git.checkoutBranch) throw new Error('Branch checkout is unavailable on this runtime');
       const result = await git.checkoutBranch(currentDirectory, normalized);
       toast.success(t('gitView.toast.checkedOut', { name: result.branch || normalized }));
-      await refreshStatusAndBranches();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.toast.checkoutFailed', { name: normalized }));
     }
+    await refreshStatusAndBranches();
   }, [currentDirectory, git, refreshStatusAndBranches, t]);
 
   const handleCheckoutBranch = React.useCallback((branch: string) => {

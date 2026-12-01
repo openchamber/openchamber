@@ -1116,9 +1116,8 @@ const GitViewBody: React.FC<GitViewProps> = ({
       await refreshStatusAndBranches();
       await refreshLog();
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : t('gitView.toast.checkoutFailed', { name: normalized });
-      toast.error(message);
+      toast.error(err instanceof Error ? err.message : t('gitView.toast.checkoutFailed', { name: normalized }));
+      void fetchBranches(gitDirectory, git);
     }
   };
 
