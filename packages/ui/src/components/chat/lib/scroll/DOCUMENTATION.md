@@ -109,7 +109,11 @@ Transform motion and sticky-header handover remain governed by
   The held rows only grow while the selection lasts, so an end in the list's header or footer, which is in no row, releases nothing. A collapsed selection releases them all.
 - **A Mermaid diagram lets the wheel through.** The diagram once stopped a plain wheel at its host, and the timeline's gesture handler never heard it: a reader who scrolled up over a diagram stayed in follow, and the next change to the content pulled them back to the end. The diagram's viewer zooms only on a modified wheel and stops that one itself.
 
-### Why the follow draws its own glide
+### Why the follow lands at once
+
+The follow used to glide to each landed block (below): on the desktop a JS spring that wrote `scrollTop` once a frame, and each write set off the transcript's window pass and the scroll spy, about 29 main frames a second during a stream on an M5. Landing at once, as it already did for readers who prefer reduced motion, cost 7 to 9% less renderer CPU on the same stream (-8.9% [-11.5, -5.7] and -7.1% [-8.6, -6.0] in two paired series). Each block now appears at the end in one step. The glide stays in `followGlide.ts` for that trade to be revisited.
+
+### Why the follow drew its own glide
 
 The follow used to issue a native smooth `scrollTo` for every landed block. Chromium starts each programmatic smooth scroll from rest on an ease curve of about 250 ms, so with a block every 400 ms the viewport moved, stopped, and moved again: measured per frame in the desktop app's engine, 16 starts from rest over a seven-second agent turn. The spring in `followGlide.ts` keeps its speed when re-aimed, so blocks landing one after another read as one motion. It is the spring Gecko animates `scroll-behavior: smooth` with (spring constant 250, critically damped), whose retargeting keeps the speed too: the follow looked smooth in Firefox and stepped in the desktop app, and now moves the same in both.
 
