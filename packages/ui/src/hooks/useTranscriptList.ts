@@ -9,6 +9,7 @@ import type { TimelineRowContextValue } from '@/components/chat/timeline/timelin
 import { isTouchLayout } from '@/components/chat/timeline/timelineMetrics';
 import { useStableEvent } from '@/components/chat/timeline/useStableEvent';
 import { TranscriptList } from '@/components/chat/engine/transcriptList';
+import { isFoldMotionRunning } from '@/components/chat/timeline/foldMotion';
 import type { IslandHub } from '@/components/chat/engine/native/islandHub';
 import { NativeRowRenderer } from '@/components/chat/engine/native/nativeRowRenderer';
 import type { NativeContext } from '@/components/chat/engine/native/types';
@@ -102,6 +103,7 @@ export const useTranscriptList = ({
                 onMetricsChange: reportMetrics,
                 sizeMetrics: () => sizeMetricsRef.current,
                 touchLayout: isTouchLayout,
+                rowsMoving: () => isFoldMotionRunning(scroller),
             });
             engineRef.current = engine;
             const created = engine;

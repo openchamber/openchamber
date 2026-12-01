@@ -253,6 +253,142 @@ function App() {
     // scrolls, so the correction waits as a transform on the content. The
     // list's reported geometry has to be where the reader is, not where
     // scrollTop is.
+    // A reader scrolls up most of a viewport, then opens and closes an item
+    // near the top of the screen. The item's header must stay where it was
+    // clicked: an open grows below it, a close shrinks below it, whichever
+    // row the list was keeping in place before the scroll.
+    window.runToggleScenario = () => toggleScenario().catch(error => ({ error: String(error) }));
+    const toggleScenario = async () => {
+        await frames(40);
+        const scroller = list.getScrollableNode();
+        const userScroll = top => {
+            scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -150, bubbles: true }));
+            scroller.scrollTop = top;
+        };
+        scroller.scrollTop = scroller.scrollHeight;
+        await frames(10);
+        userScroll(Math.round(scroller.scrollHeight / 2));
+        await frames(10);
+        for (let i = 0; i < 3; i++) {
+            userScroll(scroller.scrollTop - 150);
+            await frames(3);
+        }
+        const viewTop = () => scroller.getBoundingClientRect().top;
+        // The first row whose header is on screen, below the row the list
+        // was keeping before the scroll moved it down the screen.
+        const toggled = [...scroller.querySelectorAll('[data-turn-row]')].find(node => {
+            const top = node.getBoundingClientRect().top - viewTop();
+            return top >= 10 && top <= 400;
+        });
+        if (!toggled) throw new Error('No row near the top of the screen');
+        const key = toggled.dataset.turnRow;
+        const read = () => scroller.querySelector('[data-turn-row="' + key + '"]').getBoundingClientRect().top - viewTop();
+        const height = heights.get(key);
+        const before = read();
+        heights.set(key, height + 400);
+        paintHeights();
+        await frames(10);
+        const openShift = read() - before;
+        heights.set(key, height);
+        paintHeights();
+        await frames(10);
+        const closeShift = read() - before;
+        // A row just above the screen grows in the same frame as a scroll up
+        // that brings it on screen, and the resize observer reports it before
+        // the scroll event: the list corrects for the growth once, and the
+        // reader's row moves by the scroll alone. Undoing the scroll as if it
+        // were the growth's shift made a wheel scroll skip while rows built.
+        const rows = [...scroller.querySelectorAll('[data-turn-row]')];
+        const topIndex = rows.findIndex(node => node.getBoundingClientRect().bottom > viewTop() + 1);
+        const reference = rows[topIndex].dataset.turnRow;
+        const grown = rows[topIndex - 1].dataset.turnRow;
+        const referenceTop = () => scroller.querySelector('[data-turn-row="' + reference + '"]').getBoundingClientRect().top - viewTop();
+        const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        let writes = 0;
+        Object.defineProperty(scroller, 'scrollTop', { configurable: true, get() { return scrollTop.get.call(this); }, set(value) { writes += 1; scrollTop.set.call(this, value); } });
+        const referenceBefore = referenceTop();
+        heights.set(grown, heights.get(grown) + 100);
+        paintHeights();
+        userScroll(scroller.scrollTop - 150);
+        await frames(10);
+        delete scroller.scrollTop;
+        return {
+            key, before: Math.round(before), openShift: Math.round(openShift), closeShift: Math.round(closeShift),
+            pendingShift: Math.round(referenceTop() - referenceBefore), pendingWrites: writes - 1,
+        };
+    };
+    // A long fold: a header opens rows taller than three viewports below it;
+    // the reader scrolls into them and back up to the header, then closes it.
+    // The header has to stay where it was clicked, whichever row the list
+    // was keeping in place, even one the close removes.
+    window.runFoldScenario = () => foldScenario().catch(error => ({ error: String(error) }));
+    const foldScenario = async () => {
+        await frames(40);
+        const scroller = list.getScrollableNode();
+        const userScroll = top => {
+            scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -150, bubbles: true }));
+            scroller.scrollTop = top;
+        };
+        const viewTop = () => scroller.getBoundingClientRect().top;
+        const topOf = key => scroller.querySelector('[data-turn-row="' + key + '"]')?.getBoundingClientRect().top - viewTop();
+        scroller.scrollTop = scroller.scrollHeight;
+        await frames(10);
+        userScroll(Math.round(scroller.scrollHeight / 2));
+        await frames(10);
+        const header = [...scroller.querySelectorAll('[data-turn-row]')].find(node => {
+            const top = node.getBoundingClientRect().top - viewTop();
+            return top >= 50 && top <= 300;
+        });
+        if (!header) throw new Error('No header near the top of the screen');
+        const key = header.dataset.turnRow;
+        const at = Number(key.slice('row-'.length));
+        setRows(current => {
+            const index = current.findIndex(row => row.key === key);
+            return [...current.slice(0, index + 1), ...rowsFrom(1000 + at * 100, 20), ...current.slice(index + 1)];
+        });
+        await frames(20);
+        const opened = topOf(key);
+        // Far enough that the row the list keeps is one of the opened rows,
+        // and back up less than a screen, so the list still keeps that row.
+        userScroll(scroller.scrollTop + 500);
+        await frames(10);
+        for (let i = 0; i < 3; i++) {
+            userScroll(scroller.scrollTop - 150);
+            await frames(3);
+        }
+        const before = topOf(key);
+        setRows(current => current.filter(row => {
+            const n = Number(row.key.slice('row-'.length));
+            return n < 1000 + at * 100 || n >= 1000 + at * 100 + 20;
+        }));
+        await frames(20);
+        return { key, opened: Math.round(opened), before: Math.round(before), closeShift: Math.round(topOf(key) - before) };
+    };
+    // Near the end, rows above the reader shrink by more than the distance
+    // to the end, so the browser clamps scrollTop before the list sees it.
+    // That clamp is not the reader's scroll: their row stays put.
+    window.runShrinkScenario = () => shrinkScenario().catch(error => ({ error: String(error) }));
+    const shrinkScenario = async () => {
+        await frames(40);
+        const scroller = list.getScrollableNode();
+        scroller.scrollTop = scroller.scrollHeight;
+        await frames(10);
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+        scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 100;
+        await frames(10);
+        const viewTop = () => scroller.getBoundingClientRect().top;
+        const rows = [...scroller.querySelectorAll('[data-turn-row]')];
+        const topIndex = rows.findIndex(node => node.getBoundingClientRect().bottom > viewTop() + 1);
+        const reference = rows[topIndex + 1].dataset.turnRow;
+        const referenceTop = () => scroller.querySelector('[data-turn-row="' + reference + '"]').getBoundingClientRect().top - viewTop();
+        const before = referenceTop();
+        for (const node of rows.slice(Math.max(0, topIndex - 3), topIndex)) {
+            heights.set(node.dataset.turnRow, heights.get(node.dataset.turnRow) - 100);
+        }
+        paintHeights();
+        await frames(10);
+        return { before: Math.round(before), shift: Math.round(referenceTop() - before) };
+    };
     window.runEndScenario = async () => {
         await frames(40);
         document.documentElement.classList.toggle('mobile-pointer', params.get('touch') === 'true');
@@ -350,6 +486,43 @@ try {
     assert.equal(scrolls[true].corrections, 0, 'On touch, corrections wait until the scroll stops');
     assert.ok(Math.abs(scrolls[true].correctedAtRestPx) > 1, 'The deferred correction lands at rest');
     assert.ok(scrolls[true].restShift !== null && Math.abs(scrolls[true].restShift) <= 1, `The correction at rest moved the reader's row by ${scrolls[true].restShift}px`);
+    {
+        const loaded = client.once('Page.loadEventFired');
+        await client.send('Page.navigate', { url: `${origin}?period=1&step=0&touch=false` });
+        await loaded;
+        for (let attempt = 0; attempt < 100 && !(await evaluateValue(client, 'typeof window.runToggleScenario === "function"')); attempt++) await wait(100);
+        const toggle = await evaluateValue(client, 'window.runToggleScenario()');
+        console.log(JSON.stringify({ toggle: true, ...toggle }));
+        assert.deepEqual(exceptions, [], 'No browser runtime errors');
+        assert.equal(toggle.error, undefined, 'The toggle scenario ran');
+        assert.ok(Math.abs(toggle.openShift) <= 1, `Opening an item moved its header by ${toggle.openShift}px`);
+        assert.ok(Math.abs(toggle.closeShift) <= 1, `Closing an item moved its header by ${toggle.closeShift}px`);
+        assert.ok(Math.abs(toggle.pendingShift - 150) <= 1, `A scroll of 150 px with a growth above the screen moved the reader's row by ${toggle.pendingShift}px`);
+        assert.ok(toggle.pendingWrites <= 1, `The list corrected one growth ${toggle.pendingWrites} times`);
+    }
+    {
+        const loaded = client.once('Page.loadEventFired');
+        await client.send('Page.navigate', { url: `${origin}?period=1&step=0&touch=false` });
+        await loaded;
+        for (let attempt = 0; attempt < 100 && !(await evaluateValue(client, 'typeof window.runFoldScenario === "function"')); attempt++) await wait(100);
+        const fold = await evaluateValue(client, 'window.runFoldScenario()');
+        console.log(JSON.stringify({ fold: true, ...fold }));
+        assert.deepEqual(exceptions, [], 'No browser runtime errors');
+        assert.equal(fold.error, undefined, 'The fold scenario ran');
+        assert.ok(fold.before > 0 && fold.before < 600, `The header is on screen before the close (${fold.before}px)`);
+        assert.ok(Math.abs(fold.closeShift) <= 1, `Closing a long fold moved its header by ${fold.closeShift}px`);
+    }
+    {
+        const loaded = client.once('Page.loadEventFired');
+        await client.send('Page.navigate', { url: `${origin}?period=1&step=0&touch=false` });
+        await loaded;
+        for (let attempt = 0; attempt < 100 && !(await evaluateValue(client, 'typeof window.runShrinkScenario === "function"')); attempt++) await wait(100);
+        const shrink = await evaluateValue(client, 'window.runShrinkScenario()');
+        console.log(JSON.stringify({ shrink: true, ...shrink }));
+        assert.deepEqual(exceptions, [], 'No browser runtime errors');
+        assert.equal(shrink.error, undefined, 'The shrink scenario ran');
+        assert.ok(Math.abs(shrink.shift) <= 1, `Rows shrinking above the reader near the end moved the reader's row by ${shrink.shift}px`);
+    }
     {
         const loaded = client.once('Page.loadEventFired');
         await client.send('Page.navigate', { url: `${origin}?period=5&step=137&touch=true` });
