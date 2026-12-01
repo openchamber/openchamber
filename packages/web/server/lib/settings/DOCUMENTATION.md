@@ -7,7 +7,7 @@ This module owns OpenChamber's settings persistence: the instance and profile fi
 ## Invariants
 
 - Settings callers that regenerate persisted identity use the strict reader: only ENOENT means first run. Corrupt JSON, non-object content, and I/O errors throw so a transient read failure cannot replace pairing keys and orphan devices.
-- Feature switches that rewrite `settings.json` outside the save queue (GitHub's gh switches, Linear's session comments) read it with `settings-update-read.ts`: only ENOENT means an empty document, and any other failure rejects the change before anything is written, so a locked or torn file is never replaced by the one changed key.
+- Feature switches that rewrite `settings.json` outside the save queue (GitHub's gh switches, Linear's session comments) use `settings-update-read.ts` to lock and mutate the raw object. Only ENOENT means an empty document; any other read failure rejects the change before anything is written.
 - Settings writes replace complete files atomically because Electron and SSH readers can treat a partial JSON read as an empty document and then overwrite the user's settings. The temporary file is flushed to disk before the rename (here, in the VS Code extension host and in the Electron shell), so a machine that stops mid-write keeps the old file or the new one, never a file of NUL bytes. Only directories created by the write receive tightened permissions; existing administrator permissions and ACLs remain intact.
 - Project validation preserves entries after permission or transient filesystem failures. Project context reconciliation merges lists by identity across ID changes because a directory move cannot merge two existing `context.json` files; version-1 string conversion stays owned by `project-context`, and the destination wins when both values remain strings.
 - Project-folder migration also checks raw names that the filesystem can hold because older IDs can still have data there. Orphan recovery uses a unique setup-command match against an otherwise empty canonical project; an orphan's folder is named by its actual raw filename.
@@ -41,11 +41,22 @@ keys it did not save. The exception is an outside profile edit still pending in
 `settings.json`: writing that file would mark the edit as seen and lose it, so
 the whole save fails and nothing is written.
 
-Saves, reconciliation and migration writes hold `settings.json.lock`
-(`source-control/file-lock.ts`), so two OpenChamber servers on one data
-directory do not overwrite each other. A program that does not take the lock
+The server, Electron main, the SSH manager and CLI settings mutations hold
+`settings.json.lock` through `settings-lock.ts` from the read through
+publication. They can share one data directory without replacing each other's
+changes. A program that does not take the lock
 can still replace a file in the instant between a save's last check and its
 rename; that edit is lost, as no file system offers compare and rename.
+
+### Why the first preference read takes the write lock
+
+Concurrent startup reads can all observe a missing `preferences.json`.
+The reader rechecks both files under the settings lock before creating it.
+Blank-file recovery, including reads from the watcher, also rechecks the file
+under that lock before moving it aside. Reads of valid files do not take the
+lock. Recovery reached from an active settings transaction reuses its lock.
+Reconciliation runs runtime callbacks after unlocking because an already
+running managed config refresh can be waiting for the recovery lock.
 
 ### Why a migrating read writes through the save queue
 

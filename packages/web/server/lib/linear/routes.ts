@@ -334,7 +334,7 @@ export function registerLinearRoutes(app: Application) {
         return res.status(400).json({ error: 'sessionComments must be a boolean' });
       }
       const { setLinearSessionCommentsEnabled } = await getLinearLibraries();
-      return res.json({ sessionComments: setLinearSessionCommentsEnabled(sessionComments) });
+      return res.json({ sessionComments: await setLinearSessionCommentsEnabled(sessionComments) });
     } catch (error) {
       console.error('Failed to save Linear preferences:', error);
       return res.status(500).json({ error: routeErrorMessage(error) || 'Failed to save Linear preferences' });

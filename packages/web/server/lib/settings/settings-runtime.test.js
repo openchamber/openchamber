@@ -622,6 +622,61 @@ describe('settings runtime', () => {
     } finally { watch?.stop(); await cleanup(); }
   });
 
+  it('lets an already-running managed config refresh seed missing preferences during reconciliation', async () => {
+    const startSettingsRead = Promise.withResolvers();
+    let runningRefresh = Promise.resolve();
+    const refreshed = vi.fn(() => {
+      startSettingsRead.resolve();
+      return runningRefresh;
+    });
+    const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime({
+      onManagedPluginSettingsChanged: refreshed,
+    });
+    const preferences = path.join(tempRoot, 'preferences.json');
+    let watch;
+    try {
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":false}');
+      await fsPromises.writeFile(preferences, '{');
+      watch = runtime.watchSettingsFiles({ onChange: () => {} });
+      await watch.ready;
+      await fsPromises.unlink(preferences);
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":true}');
+      runningRefresh = startSettingsRead.promise.then(async () => { await runtime.readSettingsFromDiskMigrated(); });
+      await runtime.reconcileExternalSettings({ source: 'settings', changedKeys: ['agentWebToolEnabled'] });
+      expect(refreshed).toHaveBeenCalledOnce();
+      expect(JSON.parse(await fsPromises.readFile(preferences, 'utf8'))).toEqual({ version: 1, fields: {} });
+    } finally { watch?.stop(); startSettingsRead.resolve(); await runningRefresh; await cleanup(); }
+  });
+
+  it('applies and announces a reconciled edit if lock cleanup fails after publication', async () => {
+    const refreshed = vi.fn();
+    const announced = vi.fn();
+    const { runtime, settingsFilePath, cleanup } = await createRuntime({ onManagedPluginSettingsChanged: refreshed });
+    const unsubscribe = runtime.subscribeTakenInSettings(announced);
+    const unlink = fsPromises.unlink;
+    let watch;
+    let unlinkSpy;
+    try {
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":false}');
+      watch = runtime.watchSettingsFiles({ onChange: () => {} });
+      await watch.ready;
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":true}');
+      const change = { source: 'settings', changedKeys: ['agentWebToolEnabled'] };
+      unlinkSpy = vi.spyOn(fsPromises, 'unlink').mockImplementation(async (filePath) => {
+        if (filePath === `${settingsFilePath}.lock`) {
+          throw Object.assign(new Error('Injected lock unlink failure'), { code: 'EIO' });
+        }
+        return unlink(filePath);
+      });
+      await expect(runtime.reconcileExternalSettings(change)).rejects.toMatchObject({ code: 'SOURCE_CONTROL_LOCK_FAILED' });
+      unlinkSpy.mockRestore();
+      expect(refreshed).toHaveBeenCalledOnce();
+      expect(announced).toHaveBeenCalledExactlyOnceWith([change]);
+      await expect(runtime.reconcileExternalSettings(change)).resolves.toEqual([]);
+      expect(refreshed).toHaveBeenCalledOnce();
+    } finally { unlinkSpy?.mockRestore(); unsubscribe(); watch?.stop(); await cleanup(); }
+  });
+
   it('gives an edited surface its new selection without removing the inherited selection of another surface', async () => {
     const { runtime, tempRoot, cleanup } = await createRuntime({ mergePersistedSettings: (current, changes) => ({ ...current, ...changes }) });
     try {
@@ -1480,6 +1535,32 @@ describe('settings runtime', () => {
 
 describe('settings runtime: preferences.json split', () => {
   const readJson = async (filePath) => JSON.parse(await fsPromises.readFile(filePath, 'utf8'));
+
+  it('publishes the initial preferences only once when startup readers overlap', async () => {
+    const readerCount = 7;
+    const initialReads = Promise.withResolvers();
+    let completedReads = 0;
+    const readFile = async (filePath, ...args) => {
+      try {
+        return await fsPromises.readFile(filePath, ...args);
+      } finally {
+        if (path.basename(filePath) === 'preferences.json') {
+          if (++completedReads === readerCount) initialReads.resolve();
+          await initialReads.promise;
+        }
+      }
+    };
+    const writeFile = vi.fn(fsPromises.writeFile);
+    const { runtime, tempRoot, cleanup } = await createRuntime({ fs: { ...fsPromises, readFile, writeFile } });
+    try {
+      const results = await Promise.all(Array.from({ length: readerCount }, () => runtime.readSettingsFromDisk()));
+      expect(results).toEqual(Array.from({ length: readerCount }, () => ({})));
+      expect(writeFile.mock.calls.filter(([file]) => file.includes('preferences.json.tmp-'))).toHaveLength(1);
+      expect(await readJson(path.join(tempRoot, 'preferences.json'))).toEqual({ version: 1, fields: {} });
+    } finally {
+      await cleanup();
+    }
+  });
 
   it('seeds preferences.json from the profile keys of an existing settings.json and leaves that file intact', async () => {
     const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime();

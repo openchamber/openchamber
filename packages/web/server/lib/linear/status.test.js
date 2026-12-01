@@ -58,7 +58,7 @@ describe('Linear session status comments', () => {
   let previousDataDir;
   let previousPort;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     previousDataDir = process.env.OPENCHAMBER_DATA_DIR;
     previousPort = process.env.OPENCHAMBER_PORT;
     dataDir = makeTempDir();
@@ -71,7 +71,7 @@ describe('Linear session status comments', () => {
       expiresAt: Date.now() + 86_400_000,
       scope: 'read,write,comments:create',
     });
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
   });
 
   afterEach(() => {
@@ -122,7 +122,7 @@ describe('Linear session status comments', () => {
   });
 
   it('posts nothing while session comments are turned off', async () => {
-    setLinearSessionCommentsEnabled(false);
+    await setLinearSessionCommentsEnabled(false);
     const graphql = vi.fn();
     vi.stubGlobal('fetch', graphql);
     await expect(postLinearSessionStatus({

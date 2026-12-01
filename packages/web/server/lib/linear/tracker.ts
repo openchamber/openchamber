@@ -332,7 +332,7 @@ export function createLinearTracker(libraries: TrackerLibraries): TrackerImpleme
 
     preferences: {
       get: async () => ({ sessionComments: getLinearSessionCommentsEnabled() }),
-      set: async ({ sessionComments }) => ({ sessionComments: setLinearSessionCommentsEnabled(sessionComments) }),
+      set: async ({ sessionComments }) => ({ sessionComments: await setLinearSessionCommentsEnabled(sessionComments) }),
     },
 
     sessionStatus: {

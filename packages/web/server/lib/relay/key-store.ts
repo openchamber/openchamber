@@ -1,5 +1,7 @@
 
 import { z } from 'zod';
+import { updateRawSettingsFile } from '../settings/settings-update-read.js';
+import { createSettingsFileReplace } from '../settings/settings-file-replace.js';
 
 const SLOTS = Object.freeze({
   signing: { field: 'signingKey', legacySettingsKey: 'relaySigningKey' } as const,
@@ -26,31 +28,32 @@ type WritableIdentity = { [Field in 'signingKey' | 'encryptionKey']?: IdentityFi
 const legacySettingsSchema = z.looseObject({ relaySigningKey: z.unknown().optional(), relayEncryptionKey: z.unknown().optional() });
 export type RelayLegacySettings = z.infer<typeof legacySettingsSchema>;
 type RelayLegacyKeyFields = Pick<RelayLegacySettings, typeof SLOTS[RelayKeySlot]['legacySettingsKey']>;
-export interface RelaySettingsAccess<MigratedSettings = RelayLegacySettings> {
-  readSettingsFromDiskMigrated: () => Promise<MigratedSettings>;
+interface RelaySettingsAccess {
   readSettingsStrict: () => Promise<RelayLegacyKeyFields>;
-  writeSettingsToDisk: (settings: RelayLegacySettings) => Promise<void>;
+  removeLegacySettings?: (keys: (keyof RelayLegacyKeyFields)[]) => Promise<void>;
 }
 
 const isJwkPair = (value: unknown): value is z.infer<typeof jwkPairSchema> => jwkPairSchema.safeParse(value).success;
 const hasErrorCode = (value: unknown): value is { code: unknown } => value !== null && typeof value === 'object' && 'code' in value;
 
-interface RelayKeyStoreDependencies<MigratedSettings> extends RelaySettingsAccess<MigratedSettings> {
+interface RelayKeyStoreDependencies extends RelaySettingsAccess {
   fsPromises: typeof import('node:fs/promises');
   path: typeof import('node:path');
   dataDir: string;
   logger?: Pick<Console, 'warn'>;
 }
 export type RelayKeyStore = ReturnType<typeof createRelayKeyStore>;
-export const createRelayKeyStore = <MigratedSettings>({
+export const createRelayKeyStore = ({
   fsPromises,
   path,
   dataDir,
-  readSettingsFromDiskMigrated,
   readSettingsStrict,
-  writeSettingsToDisk,
+  removeLegacySettings = (keys) => updateRawSettingsFile(path.join(dataDir, 'settings.json'), (settings) => {
+    if (!keys.some((key) => Object.hasOwn(settings, key))) return false;
+    for (const key of keys) delete settings[key];
+  }, { replaceFile: createSettingsFileReplace(fsPromises).replaceFile }),
   logger = console,
-}: RelayKeyStoreDependencies<MigratedSettings>) => {
+}: RelayKeyStoreDependencies) => {
   const filePath = path.join(dataDir, 'relay-identity.json');
   let queue = Promise.resolve();
   const serialized = <T>(task: () => Promise<T>) => {
@@ -101,9 +104,7 @@ export const createRelayKeyStore = <MigratedSettings>({
         .filter(({ field, legacySettingsKey }) => isJwkPair(store[field]) && Object.hasOwn(raw, legacySettingsKey))
         .map(({ legacySettingsKey }) => legacySettingsKey);
       if (stale.length === 0) return;
-      const next = { ...(await readSettingsFromDiskMigrated()), ...raw };
-      for (const key of stale) delete next[key];
-      await writeSettingsToDisk(next);
+      await removeLegacySettings(stale);
     } catch (error) {
       logger.warn('[relay-identity] Could not remove the moved relay keys from settings.json:', error);
     }
@@ -134,9 +135,7 @@ export const createRelayKeyStore = <MigratedSettings>({
     const raw = await readSettingsStrict();
     const legacyKeys = Object.values(SLOTS).map(({ legacySettingsKey }) => legacySettingsKey).filter((key) => Object.hasOwn(raw, key));
     if (legacyKeys.length > 0) {
-      const next = { ...(await readSettingsFromDiskMigrated()), ...raw };
-      for (const key of legacyKeys) delete next[key];
-      await writeSettingsToDisk(next);
+      await removeLegacySettings(legacyKeys);
     }
     generation += 1;
   });

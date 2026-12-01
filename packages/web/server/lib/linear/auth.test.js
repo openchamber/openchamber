@@ -214,15 +214,15 @@ describe('Linear auth storage', () => {
     expect(getLinearAuthWorkspaces()).toHaveLength(1);
   });
 
-  it('leaves an unreadable settings.json alone when session comments change', () => {
+  it('leaves an unreadable settings.json alone when session comments change', async () => {
     const settingsFile = path.join(dataDir, 'settings.json');
     const unreadable = '{"projects":[{"id":"p1","path":"/work/a"}],"linearSess';
     fs.writeFileSync(settingsFile, unreadable);
-    expect(() => setLinearSessionCommentsEnabled(true)).toThrow('Could not read settings.json');
+    await expect(setLinearSessionCommentsEnabled(true)).rejects.toThrow('Could not read settings.json');
     expect(fs.readFileSync(settingsFile, 'utf8')).toBe(unreadable);
 
     fs.rmSync(settingsFile);
-    expect(setLinearSessionCommentsEnabled(true)).toBe(true);
+    expect(await setLinearSessionCommentsEnabled(true)).toBe(true);
     expect(getLinearSessionCommentsEnabled()).toBe(true);
   });
 

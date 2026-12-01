@@ -42,6 +42,35 @@ const fixture = async ({ onChange, readFile = fs.readFile } = {}) => {
 };
 
 describe('settings file state', () => {
+  it('does not move aside a valid preference file published after a blank read', async () => {
+    const observedBlank = Promise.withResolvers();
+    const resumeRead = Promise.withResolvers();
+    const { preferencesFilePath, state } = await fixture({
+      async readFile(filePath, ...args) {
+        const text = await fs.readFile(filePath, ...args);
+        if (path.basename(filePath) === 'preferences.json' && text === '\0') {
+          observedBlank.resolve();
+          await resumeRead.promise;
+        }
+        return text;
+      },
+    });
+    await fs.writeFile(preferencesFilePath, '\0');
+    const read = state.read('preferences');
+    try {
+      await observedBlank.promise;
+      const replacement = { version: 1, fields: { darkThemeId: { value: 'replacement', updatedAt: 2 } } };
+      await fs.writeFile(preferencesFilePath, JSON.stringify(replacement));
+      resumeRead.resolve();
+      await expect(read).resolves.toMatchObject({ status: 'ok', document: replacement.fields });
+      expect(JSON.parse(await fs.readFile(preferencesFilePath, 'utf8'))).toEqual(replacement);
+      expect(state.takeSetAsideFiles()).toEqual([]);
+    } finally {
+      resumeRead.resolve();
+      await read;
+    }
+  });
+
   it('validates a settings file once per content and still rejects a changed invalid one', async () => {
     const { settingsFilePath, state, validations } = await fixture();
     const first = await state.read('settings');
