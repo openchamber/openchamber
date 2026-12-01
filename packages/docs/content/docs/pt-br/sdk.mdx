@@ -78,7 +78,7 @@ Você também pode adicionar um `.zip` local ou um link https para um repositór
 
 `apiVersion` é `1`. O OpenChamber recusa qualquer outro valor.
 
-`engines.openchamber` é opcional. Informe a versão mais antiga do OpenChamber com a qual sua extensão funciona, como `1.24.0` ou `>=1.24.0`. Versões anteriores se recusam a instalá-la em vez de falhar depois.
+`engines.openchamber` é opcional. Informe a versão mais antiga do OpenChamber com a qual sua extensão funciona, em qualquer forma `X.Y.Z` ou `>=X.Y.Z`, como `1.24.0` ou `>=1.24.0`. As duas formas significam essa versão ou uma mais nova. Na instalação, o OpenChamber verifica essa versão antes do resto do manifesto. Assim, um OpenChamber mais antigo informa ao usuário de qual versão ele precisa, mesmo quando seu manifesto usa campos que ele ainda não conhece. Uma atualização do Git cujo novo manifesto esse OpenChamber recusa nem é oferecida. Campos desconhecidos que ele simplesmente ignora não escondem uma atualização, e aplicar uma que precisa de um OpenChamber mais novo mostra a mesma mensagem. Versões anteriores a essa verificação ainda podem recusar esse manifesto como inválido.
 
 `id`, `name` e `icon` identificam a extensão. `id` é em kebab-case e precisa ser único entre as extensões instaladas. `icon` é um nome do Remixicon (`RiWindowLine` vira `window`) ou um arquivo SVG dentro da sua pasta, como `icon.svg`. `contributes.panel` é o painel da extensão na barra lateral: o `entry` dele é o arquivo HTML dentro da sua pasta. Uma extensão sem painel na barra lateral deixa `panel` de fora. Pacotes mais antigos mantêm `id`, `name` e `icon` dentro de `panel`, e isso continua funcionando.
 

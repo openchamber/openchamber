@@ -78,7 +78,7 @@ U kunt ook een lokale `.zip` of een https-link naar een Git-repository of ZIP-be
 
 `apiVersion` moet `1` zijn. OpenChamber weigert andere waarden.
 
-`engines.openchamber` is optioneel. Geef de oudste ondersteunde OpenChamber-versie op als `1.24.0` of `>=1.24.0`. Oudere builds weigeren de installatie dan meteen, in plaats van later vast te lopen.
+`engines.openchamber` is optioneel. Geef de oudste OpenChamber-versie op waarmee je extensie werkt, als `X.Y.Z` of `>=X.Y.Z`, bijvoorbeeld `1.24.0` of `>=1.24.0`. Beide vormen betekenen die versie of nieuwer. Bij installeren controleert OpenChamber deze versie vóór de rest van het manifest. Een oudere OpenChamber vertelt de gebruiker dus welke versie nodig is, ook als je manifest velden gebruikt die die versie nog niet kent. Een Git-update waarvan die OpenChamber het nieuwe manifest weigert, wordt helemaal niet aangeboden. Onbekende velden die hij gewoon negeert, verbergen geen update, en wie een update toepast die een nieuwere OpenChamber nodig heeft, krijgt dezelfde melding. Versies van vóór deze controle kunnen zo'n manifest nog steeds als ongeldig weigeren.
 
 `id`, `name` en `icon` benoemen de extensie. `id` gebruikt kebab-case en moet uniek zijn onder de geïnstalleerde extensies. `icon` is een Remixicon-naam: `RiWindowLine` wordt `window`. Een SVG-bestand in uw map, zoals `icon.svg`, mag ook. `contributes.panel` is het paneel van de extensie in de balk. De `entry` daarvan verwijst naar het HTML-bestand in de map. Een extensie zonder paneel in de balk laat `panel` weg. Oudere pakketten houden `id`, `name` en `icon` in `panel`, en dat blijft werken.
 
