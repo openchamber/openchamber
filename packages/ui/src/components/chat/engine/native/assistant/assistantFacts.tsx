@@ -108,7 +108,10 @@ export function createAssistantFacts(root: HTMLElement) {
             }
             const nodes = [info.modelName ? model : null, info.agentName ? agent : null, info.duration ? duration : null];
             syncChildren(root, nodes.filter((node) => node !== null));
-            release ??= observeFactsResizes(root);
+            if (!release) {
+                release = observeFactsResizes(root);
+                fittedText = root.textContent;
+            }
             if (fittedText !== root.textContent && !cancelFit) {
                 cancelFit = onNextFrame(() => {
                     cancelFit = null;
