@@ -23,7 +23,15 @@ export function useMarkdownTableMeasurement(
     let cancelFirst: (() => void) | null = null;
     if (measuredRef.current === table) measure();
     else cancelFirst = onNextFrame(() => flushSync(measure));
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => {
+      if (measuredRef.current === table) {
+        measure();
+        return;
+      }
+      cancelFirst?.();
+      cancelFirst = null;
+      flushSync(measure);
+    });
     observer.observe(container);
     const chatViewport = measureChat ? wrapper.current?.closest<HTMLElement>('[data-scrollbar="chat"]') : null;
     if (chatViewport) observer.observe(chatViewport);
