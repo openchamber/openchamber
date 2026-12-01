@@ -35,6 +35,7 @@ export class TurnItemView {
     private prompt: MessageView | null = null;
     private origin: TimelineNoticeView | null = null;
     private readonly notices = new Map<string, MessageView>();
+    private drawn: readonly unknown[] = [];
 
     constructor(input: TurnItemInput, private context: NativeContext) {
         this.element = el('section');
@@ -49,6 +50,9 @@ export class TurnItemView {
         const origin = sessionPrompt ? readPromptOrigin(turn.userMessage.info) : undefined;
         const opensWithNotice = origin !== undefined || turn.userMessage.info.role !== 'user';
         const answersAtOnce = turn.assistantMessages[0]?.parts.find((part) => part.type === 'tool' || (part.type === 'text' && !isEmptyTextPart(part)))?.type === 'text';
+        const drawn = [context, turn.turnId, turn.userMessage, turn.waitingNotices, gapBelow, sessionPrompt, headerSticks, isMobile, answersAtOnce, input.animateUserOnMount, input.onUserAnimationConsumed];
+        if (drawn.length === this.drawn.length && drawn.every((value, index) => value === this.drawn[index])) return;
+        this.drawn = drawn;
         const hasNotices = Boolean(turn.waitingNotices?.length);
         syncClass(this.element, cn(
             'relative w-full',
