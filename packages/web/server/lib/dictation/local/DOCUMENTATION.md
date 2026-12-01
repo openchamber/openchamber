@@ -113,3 +113,7 @@ Unknown Whisper language codes terminate the native process. Cantonese is
 enabled only for the large-v3 turbo export; Qwen3-ASR uses language names.
 The multi-language Kokoro model supports English and Chinese, with default
 speakers 0 and 3 respectively.
+
+### Why the parse retry uses the wrapper's addon
+
+The [1.13.8 native serializer](https://github.com/k2-fsa/sherpa-onnx/blob/11afbd009a7f8c08f4bcf2fc1b265d0df4670fbf/sherpa-onnx/csrc/offline-stream.cc#L433-L557) emits unescaped C0 characters only inside JSON strings, so escaping them leaves the JSON structure intact. The retry resolves the addon through the wrapper so the native stream handle goes back to the addon that created it.
