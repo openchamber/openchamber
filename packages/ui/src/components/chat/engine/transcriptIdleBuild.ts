@@ -1,10 +1,10 @@
 import { onIdle } from '@/lib/timing/onIdle';
 
-const URGENT_BUILD_VIEWPORTS = 0.5;
+const URGENT_BUILD_VIEWPORTS = 1;
 const IDLE_SLICE_MS = 4;
 const IDLE_TIMEOUT_MS = 120;
 
-export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly carrier: HTMLElement };
+export type IdleBuildSlot = { readonly index: number; readonly built: boolean; readonly sticky: boolean; readonly carrier: HTMLElement };
 
 export type IdleBuildHost<S extends IdleBuildSlot> = {
     connected: () => boolean;
@@ -14,6 +14,7 @@ export type IdleBuildHost<S extends IdleBuildSlot> = {
     indexAt: (offset: number) => number;
     scroller: () => HTMLElement;
     shift: () => number;
+    passPending: () => boolean;
     idle?: typeof onIdle;
 };
 
@@ -33,11 +34,17 @@ export class IdleBuilds<S extends IdleBuildSlot> {
         const first = this.host.indexAt(top - height * URGENT_BUILD_VIEWPORTS);
         const last = this.host.indexAt(top + height * (1 + URGENT_BUILD_VIEWPORTS));
         this.queue.clear();
+        let built = false;
         for (const slot of pending) {
-            if (!this.host.owns(slot)) continue;
-            if (slot.index >= first && slot.index <= last) this.host.build(slot);
-            else this.queue.add(slot);
+            if (!this.host.owns(slot) || slot.built) continue;
+            if (slot.sticky || (slot.index >= first && slot.index <= last)) {
+                this.host.build(slot);
+                built = true;
+            } else {
+                this.queue.add(slot);
+            }
         }
+        if (built) this.host.commit();
         this.schedule();
     }
 
@@ -52,6 +59,10 @@ export class IdleBuilds<S extends IdleBuildSlot> {
         this.cancel = (this.host.idle ?? onIdle)((budget) => {
             this.cancel = null;
             if (!this.host.connected()) return;
+            if (this.host.passPending()) {
+                this.schedule();
+                return;
+            }
             const until = performance.now() + Math.min(budget, IDLE_SLICE_MS);
             const { top, height } = this.viewport();
             const center = this.host.indexAt(top + height / 2);
