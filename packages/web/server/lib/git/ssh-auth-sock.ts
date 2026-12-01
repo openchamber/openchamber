@@ -33,12 +33,12 @@ const killProcessGroup = (pid: number | undefined) => {
   }
 };
 
-const runGpgconfCandidate = (command: string, args: string[]) => new Promise<GpgconfResult>((resolve) => {
+const runGpgconfCandidate = (command: string, args: string[], env: NodeJS.ProcessEnv) => new Promise<GpgconfResult>((resolve) => {
   let settled = false;
   let stdout = '';
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(command, args, { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    child = spawn(command, args, { detached: true, env, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     resolve({ status: 'failed' });
     return;
@@ -64,9 +64,9 @@ const runGpgconfCandidate = (command: string, args: string[]) => new Promise<Gpg
   child.once('close', (code) => settle(code === 0 ? { status: 'ok', stdout } : { status: 'failed' }));
 });
 
-const runGpgconfUntilAnswered = async (args: string[]): Promise<{ stdout: string; answered: boolean }> => {
+const runGpgconfUntilAnswered = async (args: string[], env: NodeJS.ProcessEnv): Promise<{ stdout: string; answered: boolean }> => {
   for (const candidate of gpgconfCandidates) {
-    const result = await runGpgconfCandidate(candidate, args);
+    const result = await runGpgconfCandidate(candidate, args, env);
     if (result.status === 'ok') {
       return { stdout: result.stdout, answered: true };
     }
@@ -77,16 +77,20 @@ const runGpgconfUntilAnswered = async (args: string[]): Promise<{ stdout: string
   return { stdout: '', answered: true };
 };
 
-const runGpgconf = async (args: string[]) => (await runGpgconfUntilAnswered(args)).stdout;
+const runGpgconf = async (args: string[], env: NodeJS.ProcessEnv) => (await runGpgconfUntilAnswered(args, env)).stdout;
 
 const listedAgentSockets = new Map<string, Promise<string>>();
-const agentSocketKey = () => [os.homedir(), process.env.GNUPGHOME ?? '', process.env.PATH ?? ''].join('\0');
+type GpgEnvironment = { env: NodeJS.ProcessEnv; key: string };
 
-const listAgentSocket = () => {
-  const key = agentSocketKey();
+const currentGpgEnvironment = (): GpgEnvironment => {
+  const env = { ...process.env };
+  return { env, key: [os.homedir(), env.GNUPGHOME ?? '', env.PATH ?? ''].join('\0') };
+};
+
+const listAgentSocket = ({ env, key }: GpgEnvironment) => {
   let listed = listedAgentSockets.get(key);
   if (!listed) {
-    const listing = runGpgconfUntilAnswered(['--list-dirs', 'agent-ssh-socket']);
+    const listing = runGpgconfUntilAnswered(['--list-dirs', 'agent-ssh-socket'], env);
     listed = listing.then(({ stdout }) => stdout.trim());
     listedAgentSockets.set(key, listed);
     void listing.then(({ answered }) => {
@@ -96,14 +100,14 @@ const listAgentSocket = () => {
   return listed;
 };
 
-const launchGpgAgent = async (candidate: string) => {
-  await runGpgconf(['--launch', 'gpg-agent']);
-  listedAgentSockets.delete(agentSocketKey());
-  const retried = await listAgentSocket();
+const launchGpgAgent = async (environment: GpgEnvironment, launchKey: string) => {
+  await runGpgconf(['--launch', 'gpg-agent'], environment.env);
+  listedAgentSockets.delete(environment.key);
+  const retried = await listAgentSocket(environment);
   if (retried && await isSocketPath(retried)) {
     return retried;
   }
-  gpgAgentLaunchesWithoutSocket.add(candidate);
+  gpgAgentLaunchesWithoutSocket.add(launchKey);
   return null;
 };
 
@@ -122,19 +126,21 @@ export const resolveSshAuthSock = async () => {
     return gpgSock;
   }
 
-  const candidate = await listAgentSocket();
+  const environment = currentGpgEnvironment();
+  const candidate = await listAgentSocket(environment);
   if (candidate && await isSocketPath(candidate)) {
     return candidate;
   }
 
-  if (!candidate || gpgAgentLaunchesWithoutSocket.has(candidate)) {
+  const launchKey = `${environment.key}\0${candidate}`;
+  if (!candidate || gpgAgentLaunchesWithoutSocket.has(launchKey)) {
     return null;
   }
 
-  let launch = gpgAgentLaunchesInFlight.get(candidate);
+  let launch = gpgAgentLaunchesInFlight.get(launchKey);
   if (!launch) {
-    launch = launchGpgAgent(candidate).finally(() => gpgAgentLaunchesInFlight.delete(candidate));
-    gpgAgentLaunchesInFlight.set(candidate, launch);
+    launch = launchGpgAgent(environment, launchKey).finally(() => gpgAgentLaunchesInFlight.delete(launchKey));
+    gpgAgentLaunchesInFlight.set(launchKey, launch);
   }
   return launch;
 };
