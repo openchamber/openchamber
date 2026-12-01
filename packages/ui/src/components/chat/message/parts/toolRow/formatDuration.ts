@@ -1,7 +1,12 @@
+import { formatMinutesOrHours } from '@/lib/timeFormat';
+
 export const formatDuration = (start: number, end?: number, now: number = Date.now()) => {
-    if (end === undefined) {
-        return `${Math.floor(Math.max(0, now - start) / 1000)}s`;
+    const elapsedMs = Math.max(0, (end ?? now) - start);
+    if (elapsedMs >= 60_000) {
+        return formatMinutesOrHours(Math.floor(elapsedMs / 1000));
     }
-    const seconds = Math.max(0, end - start) / 1000;
-    return `${Math.max(0.1, seconds).toFixed(1)}s`;
+    if (end === undefined) {
+        return `${Math.floor(elapsedMs / 1000)}s`;
+    }
+    return `${Math.max(0.1, elapsedMs / 1000).toFixed(1)}s`;
 };

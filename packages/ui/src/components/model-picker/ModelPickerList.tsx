@@ -323,7 +323,7 @@ interface ModelPickerListProps {
   onEntryDetails?: (entry: ModelPickerEntry) => void;
   providersStartCollapsed?: boolean;
   showKeyboardHints?: boolean;
-  searchAction?: { label: string; icon: IconName; onSelect: () => void } | null;
+  searchAction?: { label: string; icon: IconName; onSelect: () => void; iconOnly?: boolean } | null;
   hiddenModels?: HiddenModel[];
   allowedProviderIds?: string[];
   isModelAllowed?: (providerID: string, modelID: string) => boolean;
@@ -1183,11 +1183,11 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         {searchAction ? (
           <button
             type="button"
-            onClick={searchAction.onSelect}
-            className="flex flex-shrink-0 items-center gap-1 whitespace-nowrap pe-1 typography-micro text-muted-foreground hover:text-foreground"
+            onClick={searchAction.onSelect} title={searchAction.label} aria-label={searchAction.label}
+            className={cn('flex min-w-0 items-center text-muted-foreground hover:text-foreground', searchAction.iconOnly ? 'size-8 shrink-0 justify-center' : 'max-w-[45%] gap-1 pe-1 typography-micro')}
           >
-            <Icon name={searchAction.icon} className="size-3.5" />
-            {searchAction.label}
+            <Icon name={searchAction.icon} className={cn('shrink-0', searchAction.iconOnly ? 'size-4' : 'size-3.5')} />
+            {searchAction.iconOnly ? null : <span className="truncate">{searchAction.label}</span>}
           </button>
         ) : null}
       </div>

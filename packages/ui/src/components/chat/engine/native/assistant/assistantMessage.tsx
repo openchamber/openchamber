@@ -22,6 +22,7 @@ import { createAssistantParts, type AssistantRowValues } from './assistantParts'
 import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
 import { createAssistantFiles } from './assistantFiles';
+import { formatMinutesOrHours } from '@/lib/timeFormat';
 
 export type AssistantMessageInput = AssistantRowValues & {
     message: ChatMessageEntry;
@@ -37,8 +38,7 @@ const emptyParts: Part[] = [];
 
 function formatDuration(ms: number) {
     if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-    const seconds = Math.round(ms / 1000);
-    return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+    return formatMinutesOrHours(Math.round(ms / 1000));
 }
 
 export function createNativeAssistantMessage(initial: AssistantMessageInput, initialContext: NativeContext): NativeView<AssistantMessageInput> {

@@ -2390,7 +2390,7 @@ export const dict = {
   'chat.btw.expandAria': 'btw-Panel ausklappen',
   'chat.btw.promoteAria': 'Als eigene Sitzung behalten',
   'chat.btw.toast.promoteFailed': 'Die btw-Sitzung konnte nicht behalten werden',
-  'chat.container.readOnlySubagentPromptBanner': 'Subagent-Sitzungen können nicht abgefragt werden.',
+  'chat.container.readOnlySubagentPromptBanner': 'An Subagent-Sitzungen können keine Nachrichten gesendet werden.',
   'chat.unifiedControls.title': 'Steuerung',
   'chat.unifiedControls.model.title': 'Modell',
   'chat.unifiedControls.model.noRecent': 'Keine kürzlichen Modelle',

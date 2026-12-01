@@ -35,15 +35,13 @@ import { useAssistantRenderedParts } from './useAssistantRenderedParts';
 import { useFooterSheetActions } from './useFooterSheetActions';
 import { useReviewTransferAction } from './useReviewTransferAction';
 import { useSessionProjectRef } from './useSessionProjectRef';
+import { formatMinutesOrHours } from '@/lib/timeFormat';
 
 const formatTurnDuration = (durationMs: number): string => {
     if (durationMs < 60_000) {
         return `${(durationMs / 1000).toFixed(1)}s`;
     }
-    const totalSeconds = Math.round(durationMs / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}m ${seconds}s`;
+    return formatMinutesOrHours(Math.round(durationMs / 1000));
 };
 
 const AssistantErrorText = ({ text, onShowPopup }: {

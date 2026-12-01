@@ -23,6 +23,7 @@ import { type WalkthroughExportFormat, walkthroughExportFile } from '@/lib/walkt
 import type { WalkthroughView } from '@/lib/walkthrough/model';
 import { cn } from '@/lib/utils';
 import type { WalkthroughReview } from './useWalkthroughReview';
+import { useWalkthroughBlockedText } from './useWalkthroughBlockedText';
 import { MENU_GROUP_LABEL_CLASS, openWalkthroughGuide } from './walkthroughAction';
 
 const OVER_SHEET_POSITIONER_CLASS = 'z-[70]';
@@ -225,6 +226,20 @@ export const WalkthroughStepMenu = ({
   );
 };
 
+const WalkthroughRegenerateBlockedBanner = ({ blocked }: { blocked: NonNullable<WalkthroughReview['regenerateBlocked']> }) => {
+  const text = useWalkthroughBlockedText(blocked);
+  return (
+    <div className="flex shrink-0 items-start gap-2 bg-status-warning/10 px-3 py-2">
+      <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-status-warning" />
+      <span className="typography-meta min-w-0 text-foreground">
+        <span className="font-semibold">{text.title}</span>
+        {' '}
+        <span className="text-muted-foreground">{text.description}</span>
+      </span>
+    </div>
+  );
+};
+
 export const WalkthroughBanners = ({ review, view }: { review: WalkthroughReview; view: WalkthroughView | null }) => {
   const { t, label } = useI18n();
   const { entry } = review;
@@ -275,13 +290,15 @@ export const WalkthroughBanners = ({ review, view }: { review: WalkthroughReview
         </div>
       )}
 
+      {review.regenerateBlocked && <WalkthroughRegenerateBlockedBanner blocked={review.regenerateBlocked} />}
+
       {view?.isStale && !review.isGenerating && (
         <div className="flex shrink-0 items-center gap-2 bg-status-warning/10 px-3 py-2">
           <Icon name="error-warning" className="size-4 shrink-0 text-status-warning" />
           <span className="typography-meta min-w-0 text-foreground">
             {t('walkthrough.stale.banner', { count: view.staleStopCount })}
           </span>
-          <Tooltip>
+          {!review.generateDisabled && <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 type="button"
@@ -295,7 +312,7 @@ export const WalkthroughBanners = ({ review, view }: { review: WalkthroughReview
               </Button>
             </TooltipTrigger>
             <TooltipContent sideOffset={6}>{t('contextTooltips.walkthrough.regenerateStale')}</TooltipContent>
-          </Tooltip>
+          </Tooltip>}
         </div>
       )}
 
