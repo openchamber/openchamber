@@ -247,13 +247,6 @@ export type UiBlockParse =
   | { kind: 'ready'; root: BlockValue; dropped: string[] }
   | { kind: 'invalid'; errors: string[] };
 
-// external: https://github.com/thesysdev/openui/tree/main/packages/lang-core Broken parents lose their children in the parsed tree, so salvage checks the source for fields.
-const asksSomething = /\b(?:Choice|Input|DateInput|Slider|Button)\s*\(/;
-
-const canDropParts = (source: string, kept: BlockValue): boolean => (
-  !asksSomething.test(source) && (childSlots.safeParse(blockNode.safeParse(kept).data?.props).data?.children?.length ?? 0) > 0
-);
-
 export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
   const parsed = parseProgram(source, complete, salvage, extensions);
   const errors = parseProblems(parsed);
@@ -334,6 +327,59 @@ const ARRAY_OPEN = tokenKind('[');
 const OBJECT_OPEN = tokenKind('{');
 const OPENERS = new Set([CALL_OPEN, ARRAY_OPEN, OBJECT_OPEN]);
 const OPENER_OF = new Map([[tokenKind(')'), CALL_OPEN], [tokenKind(']'), ARRAY_OPEN], [tokenKind('}'), OBJECT_OPEN]]);
+const TYPE_NAME = tokenKind('Name');
+const ANSWER_COMPONENTS = new Set(['Choice', 'Input', 'DateInput', 'Slider', 'Button']);
+const ANSWER_CALL = /\b(?:Choice|Input|DateInput|Slider|Button)(?:\s|(?:#|\/\/)[^\n]*)*\(/;
+
+const AFTER_STRING = /^\s*(?:$|#|[,)\]}:?+\-*/%=!<>&|.])/;
+
+// external: https://github.com/thesysdev/openui/tree/main/packages/lang-core The parser drops `//` and `#` comments outside strings before it tokenizes (`stripComments`, not exported), with a string carried across lines. Returns null when a string runs into more text or never closes: a stray quote reads like that, and can hide a real call inside a string.
+function withoutComments(source: string): string | null {
+  const lines: string[] = [];
+  let quote: string | null = null;
+  for (const line of source.split('\n')) {
+    let end = line.length;
+    for (let index = 0; index < end; index += 1) {
+      const char = line[index];
+      if (quote) {
+        if (char === '\\') index += 1;
+        else if (char === quote) {
+          if (!AFTER_STRING.test(line.slice(index + 1))) return null;
+          quote = null;
+        }
+      } else if (char === '"' || char === "'") quote = char;
+      else if (char === '#' || line.startsWith('//', index)) end = index;
+    }
+    lines.push(line.slice(0, end));
+  }
+  return quote ? null : lines.join('\n');
+}
+
+// external: https://github.com/thesysdev/openui/tree/main/packages/lang-core The parser keeps only fenced code when the source holds a fence outside double-quoted strings (`stripFences`, not exported); this scans the same way.
+function hasFence(source: string): boolean {
+  let quoted = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (quoted) {
+      if (char === '\\') index += 1;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (source.startsWith('```', index)) return true;
+  }
+  return false;
+}
+
+// external: https://github.com/thesysdev/openui/tree/main/packages/lang-core Broken parents lose their children in the parsed tree, so salvage checks the source for fields. It reads the source as the parser does: a string is one token, so text that names a component is not a call. Source with a fence outside strings, and source whose quotes look wrong, fall back to the plain text match, which reads across comments the parser drops between a name and its `(`.
+function asksSomething(source: string): boolean {
+  const code = hasFence(source) ? null : withoutComments(source);
+  if (code === null) return ANSWER_CALL.test(source);
+  const tokens = tokenize(code).filter((token) => token.t !== NEWLINE);
+  return tokens.some((token, index) => token.t === TYPE_NAME && ANSWER_COMPONENTS.has(String(token.v)) && tokens[index + 1]?.t === CALL_OPEN);
+}
+
+const canDropParts = (source: string, kept: BlockValue): boolean => (
+  !asksSomething(source) && (childSlots.safeParse(blockNode.safeParse(kept).data?.props).data?.children?.length ?? 0) > 0
+);
 
 function namedArguments(source: string): string[] {
   const tokens = tokenize(source).filter((token) => token.t !== NEWLINE);

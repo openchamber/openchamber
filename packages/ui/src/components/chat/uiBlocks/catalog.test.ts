@@ -280,6 +280,39 @@ describe('a reply salvaging a block', () => {
     });
   }
 
+  test('draws a block whose strings or comments only name a form component', () => {
+    for (const text of ['a = Text("Press Button( to continue")', "a = Text('Pick Choice(one)')", 'a = Text("ok") # no Button( here']) {
+      const parsed = salvaged('root = Stack([a, b])', text, 'b = Pie("x")');
+      expect(childNames(parsed)).toEqual(['Text']);
+      expect(dropped(parsed)).toHaveLength(1);
+    }
+  });
+
+  test('draws the text and the table when a string holds a fence and a form name', () => {
+    const parsed = salvaged(
+      'root = Stack([note, t, chart])',
+      'note = Text("Wrap it in ``` and press Button( to continue")',
+      't = Table(["Name", "Count"], [["alpha", 1], ["beta", 2]])',
+      'chart = Pie("x")',
+    );
+    expect(childNames(parsed)).toEqual(['Text', 'Table']);
+    expect(dropped(parsed)).toHaveLength(1);
+  });
+
+  test('draws the text and the table when a multiline string holds a fence and a form name', () => {
+    const parsed = salvaged(
+      'root = Stack([note, t, chart])',
+      'note = Text("Run it like this:',
+      '```',
+      'Button(',
+      '```")',
+      't = Table(["Name", "Count"], [["alpha", 1], ["beta", 2]])',
+      'chart = Pie("x")',
+    );
+    expect(childNames(parsed)).toEqual(['Text', 'Table']);
+    expect(dropped(parsed)).toHaveLength(1);
+  });
+
   test('keeps a whole block whole, with nothing dropped', () => {
     expect(dropped(salvaged('root = Stack([Badge("ok")])'))).toEqual([]);
   });
@@ -290,6 +323,16 @@ describe('a reply salvaging a block', () => {
     ['a lost button', ['root = Stack([a, b])', 'a = Badge("ok")', 'b = Button(1)']],
     ['a form under a broken parent', ['root = Stack([a, c])', 'a = Badge("ok")', 'c = Card(1, [Choice("pick", ["A", "B"])])']],
     ['a form left unused', ['root = Stack([a])', 'a = Badge("ok")', 'c = Choice("pick", ["A", "B"])']],
+    ['a field next to a string that names it', ['root = Stack([a, c, d])', 'a = Text("Button(")', 'c = Choice("pick", ["A"])', 'd = Pie("x")']],
+    ['a form after a comment with a quote', ['root = Stack([a, c])', 'a = Badge("ok")', "# it's the form", 'c = Card(1, [Choice("pick", ["A", "B"])])']],
+    ['a form after a line comment with a quote', ['root = Stack([a, c])', 'a = Badge("ok") // don\'t drop it', 'c = Card(1, [Choice("pick", ["A", "B"])])']],
+    ['an unused form after a comment with a double quote', ['root = Stack([a, b])', 'a = Badge("ok")', '# a " mark', 'c = Choice("pick", ["A"])', 'b = Pie("x")']],
+    ['a field swallowed by stray quotes', ['root = Stack([a, c, d, e])', 'a = Text("it"s")', 'c = Choice("pick", ["A"])', 'd = Text("don"t")', 'e = Pie("x")']],
+    ['a field swallowed by doubled closing quotes', ['root = Stack([a, c, d, e])', 'a = Text("size 5"")', 'c = Choice("pick", ["A"])', 'd = Text("size 7"")', 'e = Pie("x")']],
+    ['a field swallowed after a quote and a comma', ['root = Stack([a, c, d, e])', 'a = Text("a ", b")', 'c = Choice("pick", ["A"])', 'd = Text("c ", d")', 'e = Pie("x")']],
+    ['a fenced form whose call a comment splits', ['```', 'root = Stack([a, c])', 'a = Badge("ok")', 'c = Card(1, [Choice # option field', '("pick", ["A"])])', '```']],
+    ['a field swallowed by a string left open', ['root = Stack([a, c, d])', 'a = Text("open', 'c = Choice("pick", ["A"])', 'd = Pie("x")']],
+    ['a form name beside a fence outside strings', ['# ```', 'root = Stack([a, b])', 'a = Text("Button(")', 'b = Pie("x")']],
     ['an expression over an undefined name', ['root = Stack([a, s])', 'a = Badge("ok")', 's = Stat("Revenue", missing * 100)']],
     ['a block cut short', ['root = Stack([a])', 'a = Badge("no']],
     ['a block with nothing left', ['root = Stack([d])', 'd = Callout()']],
