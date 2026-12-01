@@ -83,6 +83,8 @@ function Portals({ hub }: { hub: IslandHub }) {
     return <>{islands.map(({ id, node, element }) => createPortal(element, node, id))}</>;
 }
 
+// The matrix renders about 160 rows twice, React and native, including a 2,100-line diff: 0.7 s on an M5,
+// 4 s on a Linux x86 runner, so the default 5 s limit fails it on CI's slower machines.
 test('native tool rows match React markup and keep tool interactions on their original nodes', async () => {
     const happyWindow = new HappyWindow({ url: 'http://localhost' });
     const globals = {
@@ -448,4 +450,4 @@ test('native tool rows match React markup and keep tool interactions on their or
             else Reflect.deleteProperty(globalThis, key);
         }
     }
-});
+}, 30_000);
