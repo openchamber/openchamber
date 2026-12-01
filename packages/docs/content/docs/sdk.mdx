@@ -374,7 +374,8 @@ When a tool answers with one object, such as an issue, `output: "card"` draws it
         { "label": "Assignee", "value": "{output.fields.assignee.displayName}" },
         { "label": "Priority", "value": "{output.fields.priority.name}" }
       ],
-      "link": { "label": "Open in Jira", "url": "{output.url}" }
+      "link": { "label": "Open in Jira", "url": "{output.url}" },
+      "open": { "label": "Open in panel", "item": "{output.key}" }
     }
   }
 ]
@@ -388,7 +389,9 @@ A part whose value is not in the output is left out. If nothing you named is the
 
 The link opens only an `https` address. `"{output.url}"` takes the address from the output as it is. You can also write the address yourself around values, as `"https://tracker.example.com/browse/{output.key}"`. Each value is then percent-encoded, so it cannot change the host or the path you wrote. An extension with integration `settings` (see Accounts and network above) can read a setting that is not secret too: `"https://{settings.site}/browse/{output.key}"`, where the user saved a host name like `acme.atlassian.net` as `site`. A setting that holds a full address, a port or a path gives no link, and neither does a value that is missing.
 
-`card` needs an OpenChamber release newer than 2.7.0. An older one refuses the extension as invalid, and `engines.openchamber` does not change that.
+`open` adds a button that opens your extension on the item the card shows, with `ready.item` (or `onItem`) set to `{ kind: "tool", tool, value }`: in your dialog when `attach` is `"dialog"`, otherwise in your rail panel. `tool` is the name of the tool and `value` what the `item` template resolved to. Narrow it with `isGuestToolItem`. It needs `panel.entry`. Each row of a list gets its own button for its own item. The button shows only where your panel can open, so on a phone only with `panel.mobile`.
+
+`card` needs an OpenChamber release newer than 2.7.0. An older one refuses the extension as invalid, and `engines.openchamber` does not change that. `card.open` needs a release newer than 2.8.2, and an older one refuses it the same way.
 
 ## Your provider's logo
 

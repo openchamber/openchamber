@@ -55,7 +55,7 @@ export const ToolScrollableTextOutput: React.FC<{
         }
     }
 
-    if (card) return <GuestToolCard result={card} />;
+    if (card && presentation) return <GuestToolCard result={card} guestId={presentation.guestId} tool={part.tool} />;
 
     if (forcedMode === 'text' || forcedMode === 'code') {
         return (

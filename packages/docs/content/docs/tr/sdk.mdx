@@ -371,7 +371,8 @@ Bir araç tek bir nesneyle, örneğin bir issue ile yanıt verdiğinde `output: 
         { "label": "Assignee", "value": "{output.fields.assignee.displayName}" },
         { "label": "Priority", "value": "{output.fields.priority.name}" }
       ],
-      "link": { "label": "Open in Jira", "url": "{output.url}" }
+      "link": { "label": "Open in Jira", "url": "{output.url}" },
+      "open": { "label": "Open in panel", "item": "{output.key}" }
     }
   }
 ]
@@ -385,7 +386,9 @@ Değeri çıktıda bulunmayan bir kısım atlanır. Adını verdiğiniz hiçbir 
 
 Bağlantı yalnızca bir `https` adresini açar. `"{output.url}"`, adresi çıktıdan olduğu gibi alır. Adresi değerlerin çevresine kendiniz de yazabilirsiniz, örneğin `"https://tracker.example.com/browse/{output.key}"`. O zaman her değer yüzde kodlamasından geçer, bu yüzden yazdığınız ana makineyi veya yolu değiştiremez. Entegrasyon `settings` alanları olan bir eklenti (yukarıdaki Hesaplar ve ağ bölümüne bakın) gizli olmayan bir ayarı da okuyabilir: `"https://{settings.site}/browse/{output.key}"`. Burada kullanıcı `acme.atlassian.net` gibi bir ana makine adını `site` olarak kaydetmiştir. Tam bir adres, bir port veya bir yol içeren bir ayar bağlantı vermez; eksik bir değer de vermez.
 
-`card`, 2.7.0'dan yeni bir OpenChamber sürümü gerektirir. Daha eski bir sürüm eklentiyi geçersiz sayıp reddeder ve `engines.openchamber` bunu değiştirmez.
+`open`, uzantınızı kartın gösterdiği öğeyle açan bir düğme ekler; `ready.item` (veya `onItem`) değeri `{ kind: "tool", tool, value }` olur: `attach` değeri `"dialog"` ise kendi iletişim kutunuzda, değilse şerit panelinde. `tool` aracın adı, `value` ise `item` şablonunun çözüldüğü değerdir. Türü `isGuestToolItem` ile daraltın. Bunun için `panel.entry` gerekir. Bir listenin her satırı kendi öğesi için kendi düğmesini alır. Düğme yalnızca panelinizin açılabildiği yerde görünür; telefonda yalnızca `panel.mobile` ile.
+
+`card`, 2.7.0'dan yeni bir OpenChamber sürümü gerektirir. Daha eski bir sürüm eklentiyi geçersiz sayıp reddeder ve `engines.openchamber` bunu değiştirmez. `card.open`, 2.8.2'den yeni bir sürüm gerektirir ve daha eski bir sürüm onu aynı şekilde reddeder.
 
 ## Sağlayıcınızın logosu
 

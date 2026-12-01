@@ -132,7 +132,7 @@ export type GuestToolCard = {
   title?: string;
   status?: { value: string; tones?: Record<string, GuestTone> };
   fields?: { label: string; value: string }[];
-  link?: { label: string; url: string };
+  link?: { label: string; url: string }; open?: { label: string; item: string };
 };
 
 export type GuestToolContribution = {

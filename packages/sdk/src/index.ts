@@ -403,6 +403,8 @@ export type { GuestPopoverAnchor, GuestPopoverClosedEvent, GuestPopoverContext, 
 export { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX, isGuestCommitSha, PROJECT_KNOWLEDGE_TABS } from './navigation.ts';
 export type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest, ProjectKnowledgeTab } from './navigation.ts';
 export type { GuestSessionLinkMessage, GuestSessionUnlinkMessage, SessionLinkRequest, SessionUnlinkRequest } from './session-links.ts';
+export { GUEST_ITEM_TOOL_MAX, isGuestLinkItem, isGuestToolItem } from './open-items.ts';
+export type { GuestLinkItem, GuestToolItem } from './open-items.ts';
 export {
   clampAttachRequest,
   clampBadgeCount,
@@ -419,7 +421,6 @@ export {
   isFileWriteResult,
   isGuestFilePath,
   isGuestAttachItem,
-  isGuestLinkItem,
   isGuestMessageItem,
   isGuestSessionItem,
   isServiceStatusResult,
@@ -530,7 +531,6 @@ export type {
   GuestBlockAnswerMessage,
   GuestBlockCall,
   GuestDiffItem,
-  GuestLinkItem,
   GuestFileItem,
   GuestHostSurface,
   GuestSelectionItem,

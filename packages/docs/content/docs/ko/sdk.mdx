@@ -371,7 +371,8 @@ OpenCode의 Code Mode가 켜져 있으면 에이전트는 도구를 하나씩 �
         { "label": "Assignee", "value": "{output.fields.assignee.displayName}" },
         { "label": "Priority", "value": "{output.fields.priority.name}" }
       ],
-      "link": { "label": "Open in Jira", "url": "{output.url}" }
+      "link": { "label": "Open in Jira", "url": "{output.url}" },
+      "open": { "label": "Open in panel", "item": "{output.key}" }
     }
   }
 ]
@@ -385,7 +386,9 @@ OpenCode의 Code Mode가 켜져 있으면 에이전트는 도구를 하나씩 �
 
 링크는 `https` 주소만 엽니다. `"{output.url}"`은 출력에 있는 주소를 그대로 씁니다. 값을 끼워 넣어 주소를 직접 쓸 수도 있습니다. 예를 들면 `"https://tracker.example.com/browse/{output.key}"`입니다. 그러면 각 값은 퍼센트 인코딩되므로, 직접 쓴 호스트나 경로를 바꿀 수 없습니다. 통합 `settings`가 있는 확장(위의 '계정과 네트워크' 참고)은 비밀이 아닌 설정도 읽을 수 있습니다. `"https://{settings.site}/browse/{output.key}"`에서 `site`는 사용자가 저장한 `acme.atlassian.net` 같은 호스트 이름입니다. 전체 주소, 포트 또는 경로가 들어 있는 설정은 링크를 만들지 않으며, 값이 없을 때도 마찬가지입니다.
 
-`card`에는 2.7.0보다 새로운 OpenChamber 릴리스가 필요합니다. 더 오래된 릴리스는 확장을 유효하지 않은 것으로 보고 거부하며, `engines.openchamber`를 지정해도 이는 바뀌지 않습니다.
+`open`은 카드가 보여 주는 항목으로 확장을 여는 버튼을 추가합니다. `ready.item`(또는 `onItem`)은 `{ kind: "tool", tool, value }`가 됩니다. `attach`가 `"dialog"`이면 내 대화상자에서, 아니면 레일 패널에서 열립니다. `tool`은 도구 이름이고 `value`는 `item` 템플릿이 만든 값입니다. `isGuestToolItem`으로 타입을 좁히세요. `panel.entry`가 필요합니다. 목록에서는 행마다 그 행의 항목을 여는 버튼이 붙습니다. 버튼은 패널을 열 수 있는 곳에만 나타나므로, 휴대폰에서는 `panel.mobile`이 있을 때만 보입니다.
+
+`card`에는 2.7.0보다 새로운 OpenChamber 릴리스가 필요합니다. 더 오래된 릴리스는 확장을 유효하지 않은 것으로 보고 거부하며, `engines.openchamber`를 지정해도 이는 바뀌지 않습니다. `card.open`에는 2.8.2보다 새로운 릴리스가 필요하며, 더 오래된 릴리스는 같은 방식으로 거부합니다.
 
 ## 프로바이더 로고
 
