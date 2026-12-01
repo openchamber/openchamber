@@ -19,6 +19,7 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.keep-earlier-replies', 'messages'],
   ['chat.changed-files', 'messages'],
   ['chat.streaming-auto-follow', 'messages'],
+  ['chat.streaming-smooth-follow', 'messages'],
   ['chat.message-appearance', 'messages'],
   ['chat.width', 'messages'],
   ['chat.prompt-navigator', 'messages'],
