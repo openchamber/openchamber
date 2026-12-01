@@ -27,3 +27,9 @@ export const resolvePageRevealTarget = (
     const clamped = Math.max(0, target);
     return Math.abs(clamped - scroll) <= 1 ? null : clamped;
 };
+
+export const pinEndAtRest = (node: HTMLElement): void => {
+    const end = node.scrollHeight - node.clientHeight;
+    if (end - node.scrollTop <= 1) return;
+    node.scrollTop = end;
+};

@@ -112,6 +112,7 @@ export const useTranscriptList = ({
             listRef.current = {
                 getState: () => created.getState(),
                 getScrollableNode: () => scroller,
+                rows: () => rowsRef.current.rows,
                 scrollToEnd: (options) => created.scrollToEnd(options?.animated === true),
                 scrollToOffset: ({ offset, animated }) => created.scrollToOffset(offset, animated === true),
                 scrollToIndex: ({ index, animated, viewPosition, viewOffset }) => created.scrollToIndex(index, { animated, viewPosition, viewOffset }),
