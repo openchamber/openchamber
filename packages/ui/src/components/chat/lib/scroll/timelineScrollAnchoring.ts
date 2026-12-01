@@ -33,3 +33,9 @@ export const resolveTimelineIsAtEnd = (state: {
     readonly scroll: number;
     readonly scrollLength: number;
 }): boolean => state.contentLength - (state.scroll + state.scrollLength) <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
+
+export const lastRowBelowView = (state: TimelineListMeasurementState, overlay: number): boolean => {
+    const lastIndex = state.data.length - 1;
+    const lastBottom = lastIndex >= 0 ? getRowBottom(state, lastIndex) : null;
+    return lastBottom !== null && lastBottom - (state.scroll + state.scrollLength - overlay) > TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
+};

@@ -1,3 +1,4 @@
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 import React from 'react';
 
 import { MessageFreshnessDetector } from '@/lib/messageFreshness';
@@ -35,6 +36,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import type { TimelineRevealGate } from '@/components/chat/timelineRevealGate';
 import {
     getRowBottom,
+    lastRowBelowView,
     resolveTimelineIsAtEnd,
     TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
     type TimelineListMeasurementState,
@@ -820,40 +822,35 @@ export const useChatTimelineScroll = ({
         endArrivalPendingRef.current = false;
     }, []);
 
+    const offerEndIfLeftBehind = React.useCallback(() => {
+        const list = listRef.current;
+        if (!list) return;
+        const state = list.getState();
+        const below = state.contentLength - state.scroll - state.scrollLength;
+        if (!isAtEndRef.current) {
+            if (below <= 1) confirmEndArrived(1);
+            return;
+        }
+        const opened = rowExpandReleaseRef.current;
+        if (opened && opened.generation === userGenerationRef.current) {
+            if (below > 1) {
+                opened.grew = true;
+            } else if (opened.grew) {
+                rowExpandReleaseRef.current = null;
+                isAtEndRef.current = false;
+                applyIsAtEnd(true);
+                return;
+            }
+        }
+        if (!lastRowBelowView(state, composerOverlayHeightRef.current)) return;
+        isAtEndRef.current = false;
+        setIsPinned(false);
+        scheduleShowScrollButton();
+    }, [applyIsAtEnd, confirmEndArrived, scheduleShowScrollButton]);
+
     const onTimelineDataChange = React.useCallback(() => {
         if (widthResizingRef.current) return;
         revealWaitingPage();
-
-        const offerEndIfLeftBehind = () => {
-            const list = listRef.current;
-            if (!list) return;
-            const state = list.getState();
-            const below = state.contentLength - state.scroll - state.scrollLength;
-            if (!isAtEndRef.current) {
-                if (below <= 1) confirmEndArrived(1);
-                return;
-            }
-            const opened = rowExpandReleaseRef.current;
-            if (opened && opened.generation === userGenerationRef.current) {
-                if (below > 1) {
-                    opened.grew = true;
-                } else if (opened.grew) {
-                    rowExpandReleaseRef.current = null;
-                    isAtEndRef.current = false;
-                    applyIsAtEnd(true);
-                    return;
-                }
-            }
-            const lastIndex = state.data.length - 1;
-            const lastBottom = lastIndex >= 0 ? getRowBottom(state, lastIndex) : null;
-            if (lastBottom === null) return;
-            const visibleBottom = state.scroll + state.scrollLength - composerOverlayHeightRef.current;
-            if (lastBottom - visibleBottom > TIMELINE_FOLLOW_REARM_THRESHOLD_PX) {
-                isAtEndRef.current = false;
-                setIsPinned(false);
-                scheduleShowScrollButton();
-            }
-        };
 
         if (!streamingAutoFollowEnabledRef.current) {
             offerEndIfLeftBehind();
@@ -866,7 +863,7 @@ export const useChatTimelineScroll = ({
 
         if (modeRef.current !== 'following-end') return;
         followEnd();
-    }, [applyIsAtEnd, confirmEndArrived, followEnd, isLiveFollowActive, revealWaitingPage, scheduleShowScrollButton]);
+    }, [followEnd, isLiveFollowActive, offerEndIfLeftBehind, revealWaitingPage]);
 
     const onTimelineDataChangeRef = React.useRef(onTimelineDataChange);
     onTimelineDataChangeRef.current = onTimelineDataChange;
@@ -1144,14 +1141,16 @@ export const useChatTimelineScroll = ({
                 if (streamingAutoFollowEnabledRef.current) followEnd();
                 return;
             }
-            pinEndAtRest(scrollNode);
+            offerEndIfLeftBehind();
+            if (isAtEndRef.current) pinEndAtRest(scrollNode);
         };
         const grew = () => {
             followYieldsRef.current = 0;
             pin();
             if (followStopLandingRef.current) followLandedRef.current(true);
         };
-        const mutations = new MutationObserver(grew);
+        let cancelMutationFrame: (() => void) | null = null;
+        const mutations = new MutationObserver(() => { cancelMutationFrame ??= onNextFrame(() => { cancelMutationFrame = null; grew(); }); });
         mutations.observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
         const resizes = globalThis.ResizeObserver ? new ResizeObserver(grew) : null;
         resizes?.observe(content);
@@ -1179,11 +1178,12 @@ export const useChatTimelineScroll = ({
             pin();
         };
         return () => {
+            cancelMutationFrame?.();
             mutations.disconnect();
             resizes?.disconnect();
             followLandedRef.current = () => {};
         };
-    }, [endStopLanding, followEnd, pinEndAtRest, scrollNode]);
+    }, [endStopLanding, followEnd, offerEndIfLeftBehind, pinEndAtRest, scrollNode]);
 
     React.useEffect(() => {
         if (!scrollNode) return;
