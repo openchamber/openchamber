@@ -695,6 +695,17 @@ type its title out. Opening a session whose live turn had over a hundred
 tool calls started an animation for each of them, and the switch felt heavy.
 Rows now appear as they are, and no list of revealed calls is kept per message.
 
+### Why row icon buttons stay 16px on touch
+
+The quick-open, subagent and image-expand icons in a tool row carry
+`oc-row-icon-button` (`ICON_ACTION_CLASS` in the native engine). `mobile.css`
+leaves them out of the 36px button floor, which stretched every row carrying
+one to 48px. They keep the floor's 36px width, and a positioned `::after`
+reaches 36px tall around the icon, so the row keeps its height. The hit area
+never reaches sideways past the button's own box: the gap to the label or a
+Read row's file path shrinks with the spacing setting, and a wider hit area
+took taps meant to expand the row or open the file.
+
 ### Why the final answer has no divider
 
 A line between the turn's work and its final answer could show only once the

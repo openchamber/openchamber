@@ -12,7 +12,7 @@ export const TOOL_COLOR = 'var(--tools-title)';
 export const DESCRIPTION_COLOR = 'var(--tools-description)';
 export const ICON_COLOR = 'var(--tools-icon)';
 export const ERROR_COLOR = 'var(--status-error)';
-export const ICON_ACTION_CLASS = 'flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity opacity-60 hover:opacity-100 focus-visible:opacity-100';
+export const ICON_ACTION_CLASS = 'oc-row-icon-button flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity opacity-60 hover:opacity-100 focus-visible:opacity-100';
 
 export function syncColor(element: HTMLElement, color: string): void {
     if (element.style.color !== color) element.style.color = color;
