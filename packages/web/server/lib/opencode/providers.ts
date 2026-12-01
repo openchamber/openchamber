@@ -30,7 +30,7 @@ export interface CustomProviderConfig {
   env?: string[];
 }
 
-export type CustomProviderModel = ProviderModelEntity & { modelID: string; name: string };
+export type CustomProviderModel = Omit<ProviderModelEntity, 'cost'> & { modelID: string; name: string; cost?: ModelPrice | null };
 export type CustomProviderValidation =
   | { ok: false; error: string }
   | { ok: true; value: { providerId: string; config: CustomProviderConfig } };
@@ -64,6 +64,13 @@ const CUSTOM_PROVIDER_PACKAGES = new Set([
   '@opencode/ai/providers/anthropic-compatible',
 ]);
 const CANONICAL_PROVIDER_SCHEMA = z.string().trim().regex(/^\S+$/);
+const PRICE_SCHEMA = z.number().nonnegative();
+const MODEL_PRICE_SCHEMA = z.strictObject({
+  input: PRICE_SCHEMA,
+  output: PRICE_SCHEMA,
+  cache: z.strictObject({ read: PRICE_SCHEMA.optional(), write: PRICE_SCHEMA.optional() }).optional(),
+});
+type ModelPrice = z.infer<typeof MODEL_PRICE_SCHEMA>;
 
 const isPositiveSafeInteger = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) > 0;
@@ -189,6 +196,16 @@ function validateCustomProviderConfig<Config>(providerId: string, config: Config
     if (Array.isArray(modelValue.variants)) {
       normalizedModel.variants = toModelVariants(modelValue.variants);
     }
+    if (modelValue.cost === null) {
+      normalizedModel.cost = null;
+    } else if (modelValue.cost !== undefined) {
+      const price = MODEL_PRICE_SCHEMA.safeParse(modelValue.cost);
+      if (!price.success) {
+        return { ok: false, error: `Model "${trimmedId}" prices need input and output, each a number of 0 or more` };
+      }
+      const { cache, ...base } = price.data;
+      normalizedModel.cost = cache && Object.keys(cache).length > 0 ? { ...base, cache } : base;
+    }
   }
 
   const tls = validateClientCertificate(settingsBlock.tls);
@@ -297,6 +314,18 @@ function mergeCustomProviderConfig(existingValue: Parameters<typeof toProviderEn
       }
       if (Array.isArray(mergedModel.variants) && mergedModel.variants.length === 0) {
         delete mergedModel.variants;
+      }
+      if (normalizedModel.cost !== undefined) {
+        const storedCost = existingModel?.cost;
+        const storedEntries = Array.isArray(storedCost) ? storedCost : [storedCost];
+        const tiers = storedEntries.filter((entry) => isRecord(entry) && isRecord(entry.tier));
+        if (normalizedModel.cost) {
+          if (tiers.length > 0) mergedModel.cost = [normalizedModel.cost, ...tiers];
+        } else if (tiers.length > 0) {
+          mergedModel.cost = storedCost && !Array.isArray(storedCost) ? storedCost : tiers;
+        } else {
+          delete mergedModel.cost;
+        }
       }
       return [modelId, mergedModel];
     }),

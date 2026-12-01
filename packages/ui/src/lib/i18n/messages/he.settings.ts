@@ -2,6 +2,7 @@ import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
+import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
 import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
@@ -2863,6 +2864,7 @@ export const settingsDict = {
   ...extensionCatalogI18n.he,
   ...extensionPowersI18n.he,
   ...guestIntegrationsI18n.he,
+  ...customProviderPricesI18n.he,
   ...extensionsSettingsI18n.he,
   ...settingsLayoutI18n.he,
   ...mobileAppSettingsI18n.he,

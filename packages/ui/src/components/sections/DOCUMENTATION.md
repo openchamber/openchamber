@@ -253,6 +253,31 @@ inherited category keeps the other editable categories, and the list stays out
 of the config until changed. Unknown entries survive in lists the model already
 stores.
 
+Each model row has four optional prices in USD per million tokens (input,
+output, cache read, cache write), written as the model's `cost` in OpenCode's
+shape (`input`, `output`, `cache.read`, `cache.write`); OpenCode bills sessions
+and the model picker shows the price from it. OpenCode requires input and output
+in a `cost`, so once any price is filled those two are required; a comma
+works as the decimal separator, as a phone's decimal keypad types it. The row
+shows only the price the stored config entry holds, never the one OpenCode
+resolved: that may come from the "Model defaults from" provider, and writing it
+back would pin a catalog price into the config. A row sends its prices only when
+the user changed them (or the model ID): an untouched stored price is neither
+checked nor sent, so a value the form would refuse never blocks saving other
+fields, and a form left open in another window cannot restore a price cleared
+since. Clearing all four sends `cost: null`, and only for a row that showed a
+stored price; a row whose entry the form could not read sends nothing, so the
+server keeps what is there. A stored list with context-size tiers shows its base
+entry (the one without `tier`); a new base price keeps the tiers, a lone tier
+included, and clearing removes only the base price: tiers the form does not show
+are never deleted, and with no tiers the whole `cost` goes. A cleared price is
+gone from config only: when the model ID exactly matches a models.dev model,
+OpenCode still resolves that catalog price, and the model picker shows it. Tiers
+left behind replace that catalog price in OpenCode, which bills a request below
+the smallest tier at zero; the picker then shows no price rather than a tier's. There
+is no tier editor (a maintainer decision). The row's number fields, limits and prices,
+are parsed, checked and turned into config in `providers/model-numbers.ts`.
+
 Custom-provider icons are OpenChamber profile preferences, keyed by provider
 ID. They are not written into OpenCode config because OpenCode has no provider
 icon field. "Default" stores nothing, so the provider's own logo (or the

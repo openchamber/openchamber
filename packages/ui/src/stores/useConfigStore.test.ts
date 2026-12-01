@@ -4736,6 +4736,13 @@ describe('getModelMetadata descriptive fallback', () => {
     expect(result?.structured_output).toBeUndefined();
   });
 
+  test('shows no price for a model whose cost holds only context tiers', () => {
+    const live = model('custom', 'tiered');
+    const tiered = { ...live, cost: [{ tier: { type: 'context' as const, size: 200000 }, input: 6, output: 22, cache: { read: 0, write: 0 } }] };
+    useConfigStore.setState({ providers: [{ ...provider('custom'), models: [tiered] }], modelsMetadata: new Map() });
+    expect(useConfigStore.getState().getModelMetadata('custom', 'tiered')?.cost).toBeUndefined();
+  });
+
   test('uses provider canonical when the model has none', () => {
     const live = provider('agent-openai', 'gpt-6.1-sol');
     useConfigStore.setState({
