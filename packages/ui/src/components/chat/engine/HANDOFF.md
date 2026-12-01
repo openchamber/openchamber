@@ -251,8 +251,9 @@ Series S17 to S20, UI (rows ahead of the screen built in idle time, a window
 pass per quarter viewport, 4 ms idle slices; `perf/s17-UI` `b07ce1b9c1`):
 the first version measured -4.4% scroll renderer; after review fixes (urgent
 rows within a viewport built in the pass's own frame, sticky heads always
-urgent, repeat until no shell is on screen) 12 pairs gave -7.3% [-15.7,
-+0.1], frames over 20 ms unchanged. Not landed: unresolved.
+urgent, repeat until no shell is on screen) 26 pairs gave renderer -7.3%
+[-13.1, -2.0] (adjusted for 4 looks and 2 metrics), frames over 20 ms -6.1%
+[-11.8, +0.5] with the median unchanged at 15; landed.
 
 Series S19/E2b and E3, where the scroll's main-thread time goes (M5,
 pointer over the transcript, ~185 ms/s main). Chromium runs a main frame per
@@ -285,6 +286,8 @@ style, so read its counts, not its costs) shows style and paint per frame
 coming from rows entering the window and Layerize in every main frame.
 Scroll renderer on the M5 sits at ~24% and what remains is Chromium's frame
 pipeline for content entering the screen, not a consumer of ours.
+Bohdan declined the two changes that would go below that: a native styled
+scrollbar (H in S2) and less content on screen. Do not propose them again.
 
 ## Porting units
 
