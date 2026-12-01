@@ -131,7 +131,9 @@ OPENCHAMBER_UI_PASSWORD='secret' openchamber startup enable
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` は現在の環境をサービスにスナップショットするため、同じシェルから `openchamber` を起動した場合に近い動作になります。これにより、プロバイダートークン、`PATH`、SSH agent 設定、その他の CLI 認証/設定変数が利用できます。デスクトップアプリ独自の設定や管理対象の OpenCode のパスワードなど、実行中の OpenChamber がそのシェルに設定した変数は除外されます。最小限のサービス環境にしたい場合は `--no-env-snapshot` を使ってください。
+`startup enable` は現在の環境をサービスにスナップショットするため、同じシェルから `openchamber` を起動した場合に近い動作になります。プロバイダートークン、SSH agent 設定、その他の CLI 認証/設定変数は保存されますが、`PATH` は保存されません。デスクトップアプリ独自の設定や管理対象の OpenCode のパスワードなど、実行中の OpenChamber がそのシェルに設定した変数は除外されます。最小限のサービス環境にしたい場合は `--no-env-snapshot` を使ってください。
+
+Linux では、`DISPLAY`、`WAYLAND_DISPLAY`、入力メソッドの設定など、再ログイン後に古くなるログインセッションの値もスナップショットから除外されます。以前のバージョンで Linux のサービスを有効にした場合は、サービスに使わせたい環境のシェルから、元のオプションを付けて（`OPENCHAMBER_UI_PASSWORD` をコマンドの前に指定していた場合はそれも再度指定して） `openchamber startup enable` をもう一度実行してください。これでスナップショットが書き直されます。サービスを再起動するだけでは古いスナップショットが残ります。
 
 スタートアップサービスは `--port`、`--host`、`--ui-password`、`--api-only` を記憶します。CLI の restart と update restart は保存済み設定を再利用します。
 
