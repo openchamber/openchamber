@@ -331,7 +331,8 @@ export class TranscriptList {
         const top = scroller.scrollTop;
         const taken = this.takeScroll(top, true);
         if (this.deferredShift !== 0 && top < scroller.clientHeight * TOUCH_IMMEDIATE_VIEWPORTS) this.flushDeferredShift();
-        if (this.options.sizeAnchoring() && taken !== 'own') {
+        if (!this.options.sizeAnchoring()) this.anchor = null;
+        else if (taken !== 'own') {
             if (this.anchor) this.keepAnchor(taken === 'reader');
             else this.captureAnchor();
         }

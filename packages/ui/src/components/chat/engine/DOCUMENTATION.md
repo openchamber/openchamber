@@ -79,7 +79,12 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   `anchorAtTop`; not while a fold's motion moves rows, `rowsMoving`), and the
   list takes the row at the top once the anchor left the viewport. Its own
   writes do not move the anchor. At the end the scroll hook keeps the end, and
-  the list keeps no anchor.
+  the list keeps no anchor: a scroll while the end is pinned drops it. The pin
+  reaches the list a React render after the hook changes it, so an anchor left
+  from before a jump to the end (Scroll to bottom) or from a return to the end
+  missed the scrolls that followed; the reader's next gesture away from the
+  end found it and moved the viewport back to it: a few pixels after a return,
+  the whole way back to the old position after Scroll to bottom.
 - On touch layouts a correction during a scroll is applied as a transform on
   the content and written as one scroll offset 150 ms after the last scroll
   event; within two viewports of the start it is written at once.
