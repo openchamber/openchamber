@@ -131,7 +131,7 @@ test('cancels a pending follow frame and can schedule again after effect reconne
     await frame();
     // The follow frame lands at the end at once and leaves no glide running.
     expect(frames.size).toBe(0);
-    expect(node.scrollTop).toBeGreaterThan(100);
+    expect(node.scrollTop).toBe(node.scrollHeight - node.clientHeight);
 });
 
 for (const leaving of ['first reading position', 'changed reading position', 'end'] as const) {
