@@ -369,9 +369,6 @@ export const useChatTimelineScroll = ({
     const streamingAutoFollowEnabled = useUIStore((state) => state.streamingAutoFollowEnabled);
     const streamingAutoFollowEnabledRef = React.useRef(streamingAutoFollowEnabled);
     streamingAutoFollowEnabledRef.current = streamingAutoFollowEnabled;
-    const streamingSmoothFollowEnabled = useUIStore((state) => state.streamingSmoothFollowEnabled);
-    const streamingSmoothFollowEnabledRef = React.useRef(streamingSmoothFollowEnabled);
-    streamingSmoothFollowEnabledRef.current = streamingSmoothFollowEnabled;
 
     const followEndRef = React.useRef<() => void>(() => {});
 
@@ -762,7 +759,7 @@ export const useChatTimelineScroll = ({
                 return;
             }
             if (target - scroll > viewportLength) node.scrollTop = target - viewportLength;
-            glide.aim(target, end, prefersReducedMotion() || (!stopped && !streamingSmoothFollowEnabledRef.current));
+            glide.aim(target, end, prefersReducedMotion());
         });
         followFrameRef.current = frame;
     }, [isLiveFollowActive, pinEndAtRest, releaseFollowAtStop]);

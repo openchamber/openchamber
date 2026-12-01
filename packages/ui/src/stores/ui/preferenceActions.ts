@@ -10,7 +10,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setTerminalOpenOnProjectAction'
   | 'setShowReasoningTraces'
   | 'setStreamingAutoFollowEnabled'
-  | 'setStreamingSmoothFollowEnabled'
   | 'setSessionRecapEnabled'
   | 'setSessionSuggestionEnabled'
   | 'setSessionWorkEnabled'
@@ -121,10 +120,6 @@ export const createPreferenceActions: UIStoreSlice<
 
   setStreamingAutoFollowEnabled: (value) => {
     set({ streamingAutoFollowEnabled: value });
-  },
-
-  setStreamingSmoothFollowEnabled: (value) => {
-    set({ streamingSmoothFollowEnabled: value });
   },
 
   setSessionRecapEnabled: (value) => {
