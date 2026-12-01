@@ -4,6 +4,7 @@ import type { DiffData } from './types';
 interface FileReviewNavigation<T> {
     path: (file: T) => string;
     staged?: (file: T) => boolean;
+    directory?: (file: T) => string;
     isReviewed: (file: T) => boolean;
     toggle: (file: T, diff: DiffData | null) => void;
 }
@@ -26,8 +27,9 @@ export function useChangedFileStepping<T>({ visible, files, currentIndex, rootRe
         }
         onStep(file);
     };
-    const findIndex = (path: string, staged?: boolean) => files.findIndex((file) => (
+    const findIndex = (path: string, staged?: boolean, directory?: string) => files.findIndex((file) => (
         review.path(file) === path && (!review.staged || review.staged(file) === staged)
+        && (!review.directory || directory === undefined || review.directory(file) === directory)
     ));
     const canStep = (event: KeyboardEvent) => {
         if (!visible) return false;
@@ -43,7 +45,7 @@ export function useChangedFileStepping<T>({ visible, files, currentIndex, rootRe
         const wasReviewed = review.isReviewed(file);
         review.toggle(file, diff);
         if (wasReviewed) return;
-        const index = findIndex(review.path(file), review.staged?.(file));
+        const index = findIndex(review.path(file), review.staged?.(file), review.directory?.(file));
         if (index < 0) return;
         const next = files.find((entry, position) => position > index && !review.isReviewed(entry));
         if (next !== undefined) stepTo(next);
@@ -68,7 +70,7 @@ export function useChangedFileStepping<T>({ visible, files, currentIndex, rootRe
             if (surface && surface !== rootRef.current) return false;
             const focusedFile = target?.closest<HTMLElement>('[data-review-file-path]');
             const index = focusedFile?.dataset.reviewFilePath
-                ? findIndex(focusedFile.dataset.reviewFilePath, focusedFile.hasAttribute('data-review-file-staged'))
+                ? findIndex(focusedFile.dataset.reviewFilePath, focusedFile.hasAttribute('data-review-file-staged'), focusedFile.dataset.reviewFileDirectory)
                 : currentIndex;
             const current = files[index];
             if (current === undefined || review.isReviewed(current)) return false;

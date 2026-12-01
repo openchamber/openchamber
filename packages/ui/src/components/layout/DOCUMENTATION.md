@@ -184,9 +184,13 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 - Rail modifier badges reset on release, blur or digit consumption. A digit
   stays consumed until the next hold, and the configuration control takes no
   digit or sortable position. Disconnected integrations close their surfaces.
-- The Git rail badge uses the same root and nested repository selection as
-  GitView. A remembered nested repository refreshes independently because the
-  chat keeps only its root warm. Git activity does not leak to other surfaces.
+- The Git rail badge uses the same root and the same repository list as
+  GitView and counts the changed files of every listed repository together
+  (`countChangedFiles`). It reads their statuses only while the badge
+  can show and no surface showing the repositories reads them already; while
+  the Work Status card hides the badge it refreshes only a remembered nested
+  repository, because the chat keeps only its root warm. Git activity does not
+  leak to other surfaces.
 - During a width animation of the sidebar or a context zone, the chat takes
   its end width on the click (`usePinWidthThroughLayoutAnimation` on the chat's
   wrapper in `MainLayout`): the transcript re-wraps once, at the start, both

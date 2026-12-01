@@ -4,6 +4,7 @@ type QueuedGitIndexMutation = {
   directory: string;
   direction: GitIndexMutationDirection;
   paths: Set<string>;
+  readAt: number;
   rollback?: () => void;
 };
 
@@ -11,6 +12,7 @@ type MutationSnapshot = {
   directory: string;
   direction: GitIndexMutationDirection;
   paths: string[];
+  readAt: number;
   rollback?: () => void;
 };
 
@@ -18,11 +20,11 @@ type GitIndexMutationQueueOptions = {
   runMutation: (mutation: MutationSnapshot) => Promise<void>;
   onMutationComplete: (mutation: MutationSnapshot) => void;
   onMutationError: (mutation: MutationSnapshot, error: unknown) => void;
-  onPathsComplete: (paths: string[]) => void;
+  onPathsComplete: (paths: string[], directory: string) => void;
   scheduleFlush: () => void;
 };
 
-export type GitIndexMutationQueue = {
+type GitIndexMutationQueue = {
   enqueue: (mutation: QueuedGitIndexMutation) => void;
   flush: () => void;
   clear: () => void;
@@ -55,6 +57,7 @@ export const createGitIndexMutationQueue = ({
       directory: nextMutation.directory,
       direction: nextMutation.direction,
       paths: Array.from(nextMutation.paths),
+      readAt: nextMutation.readAt,
       rollback: nextMutation.rollback,
     };
 
@@ -65,7 +68,7 @@ export const createGitIndexMutationQueue = ({
       } catch (error) {
         onMutationError(snapshot, error);
       } finally {
-        onPathsComplete(snapshot.paths);
+        onPathsComplete(snapshot.paths, snapshot.directory);
         running = false;
         if (queuedMutations.length > 0) {
           scheduleFlush();

@@ -6,7 +6,6 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
-import { NestedRepoPicker } from './NestedRepoPicker';
 import { BranchComparisonSelector } from './BranchComparisonSelector';
 import { PullRequestListPanel } from './PullRequestListPanel';
 import { isSelectedPullRequest } from './pullRequestSelection';
@@ -60,8 +59,7 @@ interface UnifiedReviewScopeViewProps {
   rootDirectory: string | undefined;
   effectiveDirectory: string | undefined;
   repositoryOptions?: string[];
-  selectedRepository?: string | null;
-  onSelectRepository?: (repository: string) => void;
+  repositoryName?: string | null;
   activeDiffScope: Exclude<DiffScope, 'working' | 'staged' | 'all'>;
   onScopeChange: (scope: PendingDiffScope, options?: { remember?: boolean }) => void;
   totalWorkingFileCount: number;
@@ -91,8 +89,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   rootDirectory,
   effectiveDirectory,
   repositoryOptions,
-  selectedRepository,
-  onSelectRepository,
+  repositoryName,
   activeDiffScope,
   onScopeChange,
   totalWorkingFileCount,
@@ -668,13 +665,8 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
       {commitActions.dialogs}
       <ContextPanelHeaderToolbar>
         <div ref={toolbarRef} className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pe-1">
-          {repositoryOptions && onSelectRepository ? (
-            <NestedRepoPicker
-              repositories={repositoryOptions}
-              selectedRepository={selectedRepository ?? null}
-              onSelectRepository={onSelectRepository}
-              repositoryRoot={rootDirectory}
-            />
+          {repositoryName ? (
+            <span dir="ltr" data-git-header-repository="" className="min-w-0 shrink-[100] truncate typography-ui-label text-muted-foreground">{repositoryName}</span>
           ) : null}
           <ChangeScopeSelector
             scope={activeDiffScope}

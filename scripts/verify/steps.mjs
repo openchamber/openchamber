@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { wait } from "../perf/cdp.mjs"
 import { DEEP_QUERY } from "./browser.mjs"
-import { PROFILE_KEYS } from "./stand.mjs"
+import { PROFILE_KEYS, gitIn } from "./stand.mjs"
 import { fixtureCommand } from "../perf/shell-command.mjs"
 
 const DEFAULT_TIMEOUT_MS = 20_000
@@ -233,6 +233,19 @@ const ACTIONS = {
   },
   async "file.delete"(step, ctx) {
     rmSync(projectPath(ctx, step.path), { force: true })
+  },
+  async "repository.create"(step, ctx) {
+    const directory = projectPath(ctx, step.path ?? "")
+    const inside = relative(ctx.stand.project, directory)
+    if (!inside || inside === ".." || inside.startsWith(`..${sep}`)) fail("repository.create needs a path inside the project")
+    mkdirSync(directory, { recursive: true })
+    gitIn(directory, ["init", "-q", "-b", "main"])
+    for (const [file, content] of Object.entries(step.files ?? {})) {
+      mkdirSync(dirname(join(directory, file)), { recursive: true })
+      writeFileSync(join(directory, file), Array.isArray(content) ? content.join("\n") : content)
+    }
+    gitIn(directory, ["add", "-A"])
+    gitIn(directory, ["commit", "-q", "--allow-empty", "-m", `Start ${step.path}`])
   },
   async "file.expect"(step, ctx) {
     const file = projectPath(ctx, step.path)

@@ -88,12 +88,6 @@ export function resolveBoardTab(options: {
     return first === undefined ? null : trackerReferenceSource(first);
 }
 
-export const repositoryLabel = (repository: string, root: string): string => {
-    if (repository === root) return root.split('/').filter(Boolean).pop() ?? root;
-    const prefix = `${root}/`;
-    return repository.startsWith(prefix) ? repository.slice(prefix.length) : repository;
-};
-
 export type PullLinkTarget = {
     panelDirectory: string;
     targetDirectory: string | null;

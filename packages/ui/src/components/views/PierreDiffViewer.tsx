@@ -85,6 +85,7 @@ const PierreDiffViewerBody: React.FC<
   fileDiff: incomingFileDiff,
   language,
   fileName,
+  commentLabel,
   commentOrigin,
   renderSideBySide,
   wrapLines,
@@ -154,6 +155,7 @@ const PierreDiffViewerBody: React.FC<
     modified,
     incomingFileDiff,
     fileName,
+    commentLabel,
     language,
     commentOrigin,
     enableComments,
@@ -335,7 +337,7 @@ const PierreDiffViewerBody: React.FC<
       editingDraftId={editingDraftId}
       commentText={commentText}
       onTextChange={setCommentText}
-      fileLabel={fileName ?? ''}
+      fileLabel={commentLabel ?? fileName ?? ''}
       onSave={handleSaveComment}
       onCancel={handleCancelComment}
       review={review}

@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test';
 import { plugin } from 'bun';
 import { Window } from 'happy-dom';
 import type { GitStatus } from '@/lib/api/types';
-import type { ChangesGroupConfig } from './ChangesPanel';
+import type { WorkingChangesGroup } from './workingChangeGroups';
+import { workingEntryKey, workingSectionId } from './workingEntry';
 
 // Bun does not implement Vite's worker URL imports.
 plugin({ name: 'working-rows-worker-url', setup(build) {
@@ -55,8 +56,9 @@ test('narrow rows show fresh line counts and call the latest handlers after the 
   const staged: string[] = [];
   const expanded: string[] = [];
   const selected: string[] = [];
-  const groupWith = (label: string): ChangesGroupConfig => ({
-    id: 'unstaged', title: 'Changes', entries: FILES, statsScope: 'working', actionSymbol: '+',
+  const groupWith = (label: string, diffStats: GitStatus['diffStats']): WorkingChangesGroup => ({
+    id: workingSectionId(DIRECTORY, 'unstaged'), repository: DIRECTORY, section: 'unstaged', diffStats,
+    title: 'Changes', entries: FILES, statsScope: 'working', actionSymbol: '+',
     actionAllLabel: 'Stage all', getActionLabel: (path) => `Stage ${path}`,
     onActionFile: (path) => staged.push(`${label}:${path}`), onActionAll: () => {}, onViewDiff: () => {}, onRevertFile: () => {},
   });
@@ -65,28 +67,29 @@ test('narrow rows show fresh line counts and call the latest handlers after the 
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = (group: ChangesGroupConfig, diffStats: GitStatus['diffStats'], label: string) => act(async () => {
+  const render = (group: WorkingChangesGroup, label: string) => act(async () => {
     root.render(<SyncProvider sdk={sdk} directory={DIRECTORY}><I18nProvider><RuntimeAPIContext.Provider value={apis}>
       <UnifiedWorkingChangesBody
-        directory={DIRECTORY} visible isWide={false} groups={[group]} diffStats={diffStats}
-        revertingPaths={new Set()} isRevertingAll={false} hasPendingIndexMutation={false}
+        scopeDirectory={DIRECTORY} projectRoot={DIRECTORY} visible isWide={false} groups={[group]}
+        repositories={null} activeRepository={DIRECTORY} diffStatsOf={() => group.diffStats}
+        hasPendingIndexMutation={false}
         onRevertAll={noop} onRevertDirectory={noop} getLayoutForFile={() => 'inline'}
-        diffWrapLines={false} diffHideWhitespace={false} workingTreeRevision={0} fileRefreshNonce={new Map()}
-        focusRequest={null} expandedKeys={new Set()}
+        diffWrapLines={false} diffHideWhitespace={false} contentRevisionOf={() => 0}
+        focusRequest={null} onFocusRequestExpired={noop} onWantRepository={noop} expandedKeys={new Set()}
         onToggleExpandedKey={(key, next) => { if (next) expanded.push(`${label}:${key}`); }}
-        selectedEntry={null} onSelectEntry={(entry) => selected.push(`${label}:${entry.path}`)}
-        openingEditorFilePath={null} onOpenInEditor={noop} commitSlot={null}
+        selectedEntry={null} onSelectEntry={(entry) => selected.push(`${label}:${entry.path}`)} onRevealEntry={noop}
+        openingEditor={null} onOpenInEditor={noop} commitSlot={null} emptySlot={null}
       />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
   const row = (path: string) => container.querySelector<HTMLElement>(`[data-review-file-path="${path}"]`);
 
   try {
-    await render(groupWith('old'), statsOf(5), 'old');
+    await render(groupWith('old', statsOf(5)), 'old');
     expect(row('src/first.ts')?.textContent).toContain('+5');
 
     // A status refresh: new group and stats objects, one count changed.
-    await render(groupWith('new'), statsOf(9), 'new');
+    await render(groupWith('new', statsOf(9)), 'new');
     expect(row('src/first.ts')?.textContent).toContain('+9');
     expect(row('src/second.ts')?.textContent).toContain('+2');
 
@@ -94,7 +97,7 @@ test('narrow rows show fresh line counts and call the latest handlers after the 
     expect(staged).toEqual(['new:src/second.ts']);
 
     await act(async () => row('src/first.ts')?.querySelector<HTMLElement>('[role="button"][aria-expanded]')?.click());
-    expect(expanded).toEqual(['new:unstaged:src/first.ts']);
+    expect(expanded).toEqual([`new:${workingEntryKey({ repository: DIRECTORY, section: 'unstaged', path: 'src/first.ts' })}`]);
     expect(selected).toEqual(['new:src/first.ts']);
   } finally {
     await act(async () => root.unmount());

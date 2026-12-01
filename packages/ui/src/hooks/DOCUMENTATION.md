@@ -116,6 +116,34 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - An established root keeps its own data and offers its submodules in the picker. Only a root with no repository auto-selects a nested one. That guess is not persisted and yields once the root has its own commit.
 - A worktree whose creation has not finished looks dirty: its setup commands and initial git reset are still running. Surfaces that report uncommitted changes consult the pending state and show nothing instead of reporting bootstrap noise.
 
+### Every repository under a project root
+
+`useProjectRepositories(root, { visible })` answers what a surface showing every repository at once asks: which repositories the root holds, each one's state, which have changes, and which is active. It builds on `useNestedGitDirectory` for the root probe, discovery, auto-select and stale-selection recovery, reads statuses through `useGitStore.fetchStatus`, and derives its answer in `lib/projectRepositories.ts`, which also exports the types of that answer. The selection store stays the owner of the active repository; the git store stays the owner of every status.
+
+- The list is the root when it is a repository, then the discovered repositories in discovery order, then the active repository when discovery did not list it, so the active repository is always in the list.
+- Discovery reaches the caller as one of `pending`, `failed`, `unsupported` (VS Code, which then answers with the root only), `not-searched` (the home folder) and `listed` with its completeness. A failed discovery is never an empty list.
+- A repository's read state is `not-repository`, `unreadable` with Git's message, `read`, `failed` or `pending`, in that order of precedence. `read` means the git store holds a status, which it keeps through a failed refresh as every other git surface does. `failed` means the latest read this hook made of that directory ended and the store has no answer for it. A rejected read is such an end. A read with another one owed behind it records nothing, and neither does a read left behind for a newer one. A read the store dropped because a newer request for the same directory superseded it, as the Git panel's forced read of a fresh worktree does, has not failed: the hook asks again without force, which joins the newer request while it is in flight, and records a failure only when that ends without an answer too (three asks at most). It joins because the store does not say whether a silent status request is in flight: `isLoadingStatus` covers only the reads that show a spinner. The hook keeps the failure itself, per runtime and root, because the store records nothing for a failed read.
+- The root's read state is returned as `rootRead` whether or not the root is listed, so a root whose read failed or that Git cannot read is told apart from one still loading. The hook reads the root on every path that reads repositories: when shown, on `refresh()`, on `retryDiscovery()` while the root is unknown, and on a hint. A root dropped from a read, because a hint or a mutation made the store discard the answer, is read again by the next of these.
+- One repository's failure changes only that repository's entry.
+- A nested repository is in exactly one of three sets, or in none when its probe says it is no repository: shown with its files (read, with changes), without changes (read, clean), or without a clean read (pending, failed, unreadable). The root is always in the first set when it is a repository.
+- A repository's rows leave out the untracked `dir/` rows that are listed repositories, because those repositories are shown on their own. The row has to name the listed folder exactly: `api-gateway/` stays next to a listed `api`. A submodule's row has no trailing slash and stays: the pointer is the root's own change.
+- `ahead` and `behind` come from the store's status. For a branch with an upstream every read counts them. For a branch without one only a full read counts the commits ahead of its base, so after a light read they are the numbers of the last full read of that branch (`stores/gitStatusMerge.ts`; a detached HEAD shows 0 after a light read), and a commit made while the repository stayed clean and inactive shows only after its next full read.
+- The hook returns `useNestedGitDirectory`'s answer whole beside its own, so a surface mounts one of the two: the desktop Git panel and mobile Changes mount this one.
+- `activate(directory)` is an explicit pick: it persists like a choice in the repository picker and turns an automatic selection into a chosen one. It ignores a directory that is not listed. Which file actions call it is one rule for every surface, `activatesRepository` in `lib/projectRepositories.ts`: a stage or an unstage does, a discard does not (`components/views/git/DOCUMENTATION.md`, *Why a discard does not make its repository active*). A repository that becomes active, through `activate` or any other change of the selection, is read in full past the caches, so its header and sync state are current.
+- Every listed repository is read once when the surface is shown, and again, past every cache, each time it is shown again. Hints that arrive while it is hidden start nothing; the read on return covers them. `refresh()` while hidden is paid the same way.
+- A refresh hint without paths re-reads the repository that holds the hinted folder and every listed repository under that folder, so a hint for the root re-reads all of them. A hint with paths re-reads the repositories that own those paths and the listed repositories that contain them: a change inside a submodule changes the root's own row for it. A hint for a folder outside the root does nothing.
+- A repository re-read because of a hint for another folder is read past the caches: the hint invalidated only the folder it names.
+- A directory has one read of this hook in flight. A hint, a first read or an activation that arrives meanwhile is remembered as one owed re-read, which starts past the caches when the running read ends; more of them change nothing. Three hints during a slow read therefore cost one more read per repository, and those reads never supersede each other.
+- `refresh()`, `retryDiscovery()` and the return from hidden do not wait behind a running read: they start a new forced read at once, so a read that never comes back cannot block its directory. The read left behind starts nothing more and records nothing when it ends, and the store drops its answer.
+- Hiding the surface drops the owed re-reads. The one read on return covers them, so nothing new starts while hidden.
+- The record of what was asked and the record of failed reads hold listed directories only. A directory that leaves the list is dropped from both, so it is read again when it comes back; a new root or runtime starts with both empty.
+- Only status reads wait for the root's worktree to be created; discovery runs meanwhile. No probe and no status request goes out during the creation, and when it ends every listed repository is read.
+- The model keeps the identity of everything a change did not touch: a repository object, each of the three sets and the discovery and root read states are the previous ones while their values are the same, compared field by field and, for the rows, item by item. A status landing for one repository therefore changes that repository's object and the sets it is in, and nothing else, so a row memoized on its repository renders only for its own change.
+- The hook also returns what `useNestedGitDirectory` resolved (`gitDirectory`, `nestedRepos`, `repositoryOptions`, `unreadable`), so a surface that mounts it does not mount that hook a second time and run discovery twice.
+- The hook starts no timer and polls nothing.
+- `background: true` is for a consumer that stays on screen while the surfaces come and go (the context rail's Git badge). It finds the repositories once per root, from the store's cache, and never rescans on mount. While a surface without the flag reads the same runtime and root, it starts no read and hears no hint, so a hint costs one round of reads however many consumers are mounted. When that surface stops reading it takes over without a refresh: it reads only the repositories it has not asked yet.
+- `countChangedFiles` adds up the rows of every listed repository. While discovery is still pending it leaves the folder rows out, because any of them may turn out to be a listed repository; the count therefore grows as answers arrive and is never above the final one.
+
 ### Keyboard, focus and window behavior
 
 - Shortcut handling is scoped by surface: VS Code, the phone shell and the desktop app each receive only the chords their UI can act on.
@@ -179,6 +207,35 @@ Vite rewrites `import.meta.glob` at build time; a runtime without that transform
 ### Why brand aliases stay out of the extension logo lookup
 
 Brand names users give custom providers (`GLM`, `Grok`, `Kimi`) only pick the app's own artwork. `providerLogoIds` leaves them out, so an extension's logo for `glm` is not replaced by one it ships for `zhipuai`.
+
+### Why nested repositories are read light, and full only where their files are shown
+
+A full status costs about 300 ms per repository and a light one about 55 ms, for a clean repository too, and the server reads four at a time. Measured against a live instance (Apple M1) on a root repository with 26 nested repositories of about 620 tracked files each, 3 of them with changes:
+
+| Read of all 27 | Requests | Time |
+|---|---|---|
+| Refresh, every repository full | 1 `status/batch` | 2.2 s |
+| Refresh, every repository light | 1 `status/batch` | 0.5 s |
+| Refresh, the root and the 3 with changes full, 23 light | 2 `status/batch` | 0.7 s |
+| First read, every repository full | 1 probe, 1 `status/batch` | 2.4 s |
+| First read, the root full, nested light, then full where the light read found changes | 1 probe, 2 `status/batch`, 2 single reads | 1.0 s, every repository's changes known at 0.8 s |
+
+The reads of one tick already share a request: `lib/git-status/batch.ts` puts every read of the same mode into one `POST /api/git/status/batch`, and the repository probes into one `POST /api/git/projects`, so this hook adds no batching of its own. Two modes mean two requests, which is the transport's limit of concurrent status requests.
+
+So the hook reads in full only what shows file rows with line counts or drives the commit box: the root, the active repository and a repository whose status in the store already has changed files. Every other nested repository is read light, and a light read that finds changes is followed by one full read of that repository. A hint arrives after every agent tool call that changes files, so the steady cost is what matters: 0.7 s of server work against 2.2 s. The rejected alternatives are a full read everywhere, which triples the cost for line counts nobody sees, and a light read everywhere, which leaves the file rows without line counts and lets a later light read keep stale ones (the store keeps the previous `diffStats` when a light read brings none).
+
+### Why the rail's reads yield to an open surface and are not shared with it
+
+The rail and the Git panel each mount `useProjectRepositories` for the same root. A hint re-reads every nested repository past the caches, and a forced read is never joined to another, so two owners that both hear a hint read every repository twice. Measured in a live instance on a root with 26 nested repositories, status requests and repository reads per root hint:
+
+| State | Before the rail counted every repository | Now |
+|---|---|---|
+| Panel closed, badge hidden by the Work Status card | 1 request, 1 read | 1 request, 1 read |
+| Panel closed, badge shown | 1 request, 1 read | 2 requests, 27 reads |
+| Panel open | 2 requests, 27 reads | 2 requests, 27 reads |
+| Panel open, the rail reading too (no yielding, in a test of 3 repositories) | | 4 requests, 5 reads against 2 and 3 |
+
+So the owner with `background` stops reading while another owner of the same runtime and root reads (`shownScopes`), which is the same gate that stops a hidden surface. The rejected alternative is one ledger shared by every owner of a root: it also has to share which reads failed and which owner hears a hint, for a second consumer that only needs a number. The rail's reads do not go through `lib/background-network.ts` either: that gate admits two tasks at a time, which would split one `status/batch` of 27 into fourteen requests.
 
 ### Why old worktree archive failures retry quietly
 

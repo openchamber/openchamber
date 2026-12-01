@@ -64,20 +64,15 @@ const pools: Partial<Record<WorkerPoolStyle, WorkerPoolManager>> = {};
 const poolsRequested = new Set<WorkerPoolStyle>();
 const poolListeners = new Set<() => void>();
 
-let currentRenderTheme: { light: string; dark: string } = {
-  light: 'pierre-light',
-  dark: 'pierre-dark',
-};
+let appThemes: { light: Theme; dark: Theme } | null = null;
+
+const renderThemeOf = (modules: PoolModules): { light: string; dark: string } => ({
+  light: modules.ensurePierreThemeRegistered(appThemes?.light ?? getDefaultTheme(false)),
+  dark: modules.ensurePierreThemeRegistered(appThemes?.dark ?? getDefaultTheme(true)),
+});
 
 const notifyPoolListeners = () => {
   for (const listener of poolListeners) listener();
-};
-
-const applyRenderOptions = (style: WorkerPoolStyle, pool: WorkerPoolManager) => {
-  void pool.setRenderOptions({
-    theme: currentRenderTheme,
-    lineDiffType: WORKER_POOL_CONFIG[style].lineDiffType,
-  });
 };
 
 const ensurePool = (style: WorkerPoolStyle): void => {
@@ -94,10 +89,7 @@ const ensurePool = (style: WorkerPoolStyle): void => {
         mainThreadMaxCharacters: MAIN_THREAD_MAX_CHARACTERS,
       },
       {
-        theme: {
-          light: 'pierre-light',
-          dark: 'pierre-dark',
-        },
+        theme: renderThemeOf(modules),
         langs: PRELOAD_LANGS,
         lineDiffType: config.lineDiffType,
         preferredHighlighter: modules.highlighter,
@@ -105,7 +97,6 @@ const ensurePool = (style: WorkerPoolStyle): void => {
     );
     void pool.initialize();
     pools[style] = pool;
-    applyRenderOptions(style, pool);
     notifyPoolListeners();
   });
 };
@@ -115,14 +106,10 @@ const subscribeToPools = (listener: () => void): (() => void) => {
   return () => poolListeners.delete(listener);
 };
 
-const setRenderTheme = (renderTheme: { light: string; dark: string }) => {
-  if (currentRenderTheme.light === renderTheme.light && currentRenderTheme.dark === renderTheme.dark) {
-    return;
-  }
-  currentRenderTheme = renderTheme;
+const applyRenderTheme = (modules: PoolModules) => {
+  const theme = renderThemeOf(modules);
   for (const style of Object.keys(pools) as WorkerPoolStyle[]) {
-    const pool = pools[style];
-    if (pool) applyRenderOptions(style, pool);
+    void pools[style]?.setRenderOptions({ theme, lineDiffType: WORKER_POOL_CONFIG[style].lineDiffType });
   }
 };
 
@@ -143,13 +130,10 @@ export const DiffWorkerProvider: React.FC<DiffWorkerProviderProps> = ({ children
     fallbackDark;
 
   useEffect(() => {
+    appThemes = { light: lightTheme, dark: darkTheme };
     let cancelled = false;
     void loadPoolModules().then((modules) => {
-      if (cancelled) return;
-      setRenderTheme({
-        light: modules.ensurePierreThemeRegistered(lightTheme),
-        dark: modules.ensurePierreThemeRegistered(darkTheme),
-      });
+      if (!cancelled) applyRenderTheme(modules);
     });
     return () => {
       cancelled = true;

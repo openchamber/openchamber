@@ -79,6 +79,7 @@ const onBranch = (current: string): DirectoryGitState => ({
   isGitRepo: true,
   repoUnreadable: null,
   status: { current, tracking: null, ahead: 0, behind: 0, files: [], isClean: true },
+  linesOwed: false,
   branches: null,
   log: null,
   identity: null,

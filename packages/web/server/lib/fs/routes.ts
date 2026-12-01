@@ -1,6 +1,7 @@
 import { createRealpathCache } from '../path-realpath-cache.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { canonicalDirectoryPath } from './canonical-path.js';
+import { findGitDirectories } from './git-directories.js';
 import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, containedWritePath, isPathWithinRoot } from './workspace-target.js';
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
@@ -452,89 +453,6 @@ const resolveWorkspacePathFromContext = async ({ req, targetPath, resolveProject
   if (worktree.ok) return worktree;
   if (resolutionError) throw resolutionError;
   return worktree;
-};
-
-const GIT_DIRS_MAX_DEPTH = 3;
-const GIT_DIRS_MAX_DIRS = 100;
-const GIT_DIRS_SKIP_LIST = new Set(['node_modules', 'dist', 'build', '.venv', 'target', '.next']);
-
-const findGitDirectories = async ({ rootPath, fsPromises, path: pathModule, maxDepth, maxDirs }: {
-  rootPath: string; fsPromises: typeof nodeFsPromises; path: typeof nodePath; maxDepth: number; maxDirs: number;
-}) => {
-  const results: string[] = [];
-  const walkedRealPaths = new Set<string>();
-  const queue = [{ dir: rootPath, depth: 0 }];
-  let visited = 0;
-
-  const scanDirectory = async (dir: string, depth: number) => {
-    let realPath;
-    try {
-      realPath = await fsPromises.realpath(dir);
-    } catch (error) {
-      if (dir === rootPath) {
-        throw error;
-      }
-      return;
-    }
-    if (walkedRealPaths.has(realPath)) {
-      return;
-    }
-    walkedRealPaths.add(realPath);
-
-    let dirents;
-    try {
-      dirents = await fsPromises.readdir(dir, { withFileTypes: true });
-    } catch (error) {
-      if (dir === rootPath) {
-        throw error;
-      }
-      return;
-    }
-    visited += 1;
-
-    let isRepoBoundary = false;
-    const subdirectories = [];
-    for (const dirent of dirents) {
-      if (dirent.name === '.git') {
-        isRepoBoundary = true;
-        continue;
-      }
-      if (!dirent.isDirectory() && !dirent.isSymbolicLink()) {
-        continue;
-      }
-      if (GIT_DIRS_SKIP_LIST.has(dirent.name)) {
-        continue;
-      }
-      if (depth >= maxDepth) {
-        continue;
-      }
-      if (dirent.isSymbolicLink()) {
-        const target = await fsPromises.stat(pathModule.join(dir, dirent.name)).catch(() => null);
-        if (!target?.isDirectory()) {
-          continue;
-        }
-      }
-      subdirectories.push(dirent.name);
-    }
-
-    if (isRepoBoundary && dir !== rootPath) {
-      results.push(dir);
-      return;
-    }
-
-    subdirectories.sort();
-    for (const name of subdirectories) {
-      queue.push({ dir: pathModule.join(dir, name), depth: depth + 1 });
-    }
-  };
-
-  for (let index = 0; index < queue.length && visited < maxDirs; index += 1) {
-    const entry = queue[index];
-    if (!entry) break;
-    const { dir, depth } = entry;
-    await scanDirectory(dir, depth);
-  }
-  return results;
 };
 
 const deriveCloneDirectoryName = (remoteUrl: string) => {
@@ -1863,13 +1781,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(400).json({ error: 'Specified path is not a directory', reason: 'not-directory' });
       }
 
-      const repositories = await findGitDirectories({
-        rootPath: resolved.resolved,
-        fsPromises,
-        path,
-        maxDepth: GIT_DIRS_MAX_DEPTH,
-        maxDirs: GIT_DIRS_MAX_DIRS,
-      });
+      const { repositories, complete } = await findGitDirectories({ rootPath: resolved.resolved, fsPromises, path });
 
       return res.json({
         path: resolved.resolved,
@@ -1877,6 +1789,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
           path: repoPath,
           name: path.basename(repoPath),
         })),
+        complete,
       });
     } catch (error) {
       const err = error;
