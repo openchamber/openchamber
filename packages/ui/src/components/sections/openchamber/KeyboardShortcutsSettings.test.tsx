@@ -112,6 +112,30 @@ test('Backspace stays recorded and the clear control empties the filter', async 
   expect(visibleRows()).toHaveLength(allRows);
 });
 
+test('Backspace right after a chord removes it in a digit-prefix recorder', async () => {
+  await renderPage();
+  const row = document.querySelector<HTMLElement>('[data-settings-item="shortcuts.action.switch_session_tab"]');
+  const edit = [...(row?.querySelectorAll('button') ?? [])].find((found) => found.textContent?.trim() === 'Edit');
+  if (!edit) throw new Error('Edit button missing');
+  await click(edit);
+  const recorder = document.querySelector<HTMLElement>('[role="dialog"] [tabindex="0"]');
+  if (!recorder) throw new Error('Recorder missing');
+  const recordKey = (options: KeyOptions) => act(async () => {
+    recorder.dispatchEvent(new KeyboardEvent('keydown', { ...options, bubbles: true, cancelable: true }));
+  });
+  const recorded = () => [...recorder.querySelectorAll('kbd')].map((chord) => chord.textContent);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Press one key combination');
+
+  await recordKey({ ...letter('u'), ...mod });
+  const prefix = recorded();
+  expect(prefix).toHaveLength(1);
+  // Trying the whole gesture, prefix plus a digit, keeps the prefix.
+  await recordKey({ ...digit('1'), ...mod });
+  expect(recorded()).toEqual(prefix);
+  await recordKey(backspace);
+  expect(recorded()).toEqual([]);
+});
+
 test('text search does not match the unassigned marker', async () => {
   await renderPage();
   const input = searchInput();

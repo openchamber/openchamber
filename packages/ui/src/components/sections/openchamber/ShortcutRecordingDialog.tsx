@@ -136,6 +136,10 @@ function modifierKeyUpToCombo(event: React.KeyboardEvent<HTMLDivElement>, option
   return parts.length > 0 ? normalizeCombo(parts.join('+')) : null;
 }
 
+function isBareBackspace(event: RecordingKeyboardEvent): boolean {
+  return event.key === 'Backspace' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+}
+
 // oxlint-disable-next-line react/only-export-components -- tested pure recording state transition
 export function settleShortcutRecordingState(state: ShortcutRecordingState): ShortcutRecordingState {
   return state.chords.length > 0 ? { ...state, livePreview: null, settled: true } : state;
@@ -155,8 +159,10 @@ export function updateShortcutRecordingState(
     return { ...state, livePreview: getModifierPreview(event, recordingOptions) };
   }
 
-  if (event.key === 'Backspace' && !recordingOptions.recordBackspace) {
-    return { chords: state.chords.slice(0, -1), livePreview: null, settled: false };
+  const waitingForSecondChord = state.chords.length === 1 && !state.settled;
+  if (isBareBackspace(event) && !waitingForSecondChord && !recordingOptions.recordBackspace) {
+    const remainingChords = state.chords.slice(0, -1);
+    return { chords: remainingChords, livePreview: null, settled: remainingChords.length > 0 };
   }
 
   const chord = keyboardEventToCombo(event, recordingOptions);
@@ -193,6 +199,7 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
   );
   const [recording, setRecording] = React.useState<ShortcutRecordingState>({ chords: [], livePreview: null, settled: false });
   const recordingRef = React.useRef<HTMLDivElement>(null);
+  const isPrefixStyleAction = Boolean(action && 'prefixStyle' in action && action.prefixStyle);
 
   React.useEffect(() => {
     if (!action) return;
@@ -237,7 +244,6 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
     event.preventDefault();
     event.stopPropagation();
 
-    const isPrefixStyleAction = Boolean(action && 'prefixStyle' in action && action.prefixStyle);
     if (phase === 'keyup' && isPrefixStyleAction && recording.chords.length === 0) {
       const modifierCombo = modifierKeyUpToCombo(event, { ...DEFAULT_RECORDING_OPTIONS, maxKeys });
       if (modifierCombo) {
@@ -245,7 +251,7 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
         return;
       }
     }
-    const nextRecording = updateShortcutRecordingState(recording, {
+    const keyEvent = {
       altKey: event.altKey,
       code: event.nativeEvent.code,
       ctrlKey: event.ctrlKey,
@@ -254,10 +260,13 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
       metaKey: event.metaKey,
       repeat: event.repeat,
       shiftKey: event.shiftKey,
-    }, phase, maxChords, { maxKeys });
-    setRecording(isPrefixStyleAction && nextRecording.chords.length > 1
-      ? recording
-      : nextRecording);
+    };
+    const nextRecording = updateShortcutRecordingState(recording, keyEvent, phase, maxChords, { maxKeys });
+    if (isPrefixStyleAction && nextRecording.chords.length > 1) {
+      setRecording(isBareBackspace(keyEvent) ? { chords: [], livePreview: null, settled: false } : recording);
+      return;
+    }
+    setRecording(nextRecording);
   };
 
   return (
@@ -274,7 +283,7 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
           <DialogTitle>
             {action ? t('settings.openchamber.keyboardShortcuts.dialog.title', { action: actionLabel(action) }) : ''}
           </DialogTitle>
-          <DialogDescription>{t(maxChords === 1 ? 'settings.openchamber.keyboardShortcuts.dialog.instructionsSingle' : 'settings.openchamber.keyboardShortcuts.dialog.instructions')}</DialogDescription>
+          <DialogDescription>{t(maxChords === 1 || isPrefixStyleAction ? 'settings.openchamber.keyboardShortcuts.dialog.instructionsSingle' : 'settings.openchamber.keyboardShortcuts.dialog.instructions')}</DialogDescription>
         </DialogHeader>
 
         <div
