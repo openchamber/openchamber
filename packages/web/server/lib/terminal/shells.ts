@@ -88,6 +88,13 @@ export const buildTerminalShellLaunch = (executable: string, { mode = 'interacti
   return { executable, args: [...loginArgs, '-i', '-c', trimmedCommand] };
 };
 
+export async function* terminalShellLaunches(resolution: TerminalShellResolution, loginShell: boolean, platform = process.platform) {
+  for await (const executable of resolution.executables) {
+    const login = resolution.id === 'auto' ? loginShell && Boolean(getTerminalShellLoginArgs(executable, platform)) : loginShell;
+    yield { executable, loginShell: login };
+  }
+}
+
 const WINDOWS_APPS_DIRECTORY = /[\\/]WindowsApps[\\/](?:[^\\/]+[\\/])?[^\\/]+$/i;
 
 export const createTerminalShellResolver = ({ fs, path, searchPathFor, isExecutable, probePowerShell = (file) => new Promise((resolve) => {
@@ -144,8 +151,8 @@ export const createTerminalShellResolver = ({ fs, path, searchPathFor, isExecuta
     candidates: Candidate[],
     cache = new Map<Candidate, Promise<string | null>>(),
     aliases = new Map<string, Promise<boolean>>(),
+    seen = new Set<string>(),
   ) {
-    const seen = new Set<string>();
     for (const candidate of candidates) {
       if (!cache.has(candidate)) cache.set(candidate, resolveExecutable(candidate, aliases));
       const executable = await cache.get(candidate);
@@ -199,10 +206,20 @@ export const createTerminalShellResolver = ({ fs, path, searchPathFor, isExecuta
     return [...byId.values()];
   };
 
-  const resolve = async (preference: string | null | undefined): Promise<TerminalShellResolution> => {
+  const autoExecutables = async function* (loginShell: boolean) {
+    const candidates = defaultCandidates();
+    if (!loginShell) { yield* resolveCandidates(candidates); return; }
+    const cache = new Map<Candidate, Promise<string | null>>();
+    const aliases = new Map<string, Promise<boolean>>();
+    const seen = new Set<string>();
+    yield* resolveCandidates(candidates.filter((candidate) => candidate && getTerminalShellLoginArgs(candidate, platform)), cache, aliases, seen);
+    yield* resolveCandidates(candidates, cache, aliases, seen);
+  };
+
+  const resolve = async (preference: string | null | undefined, { loginShell = false }: { loginShell?: boolean } = {}): Promise<TerminalShellResolution> => {
     const normalized = normalizeTerminalShell(preference ?? 'auto');
     if (!normalized) throw new Error('Invalid terminal shell');
-    if (normalized === 'auto') return { id: 'auto', executables: resolveCandidates(defaultCandidates()) };
+    if (normalized === 'auto') return { id: 'auto', executables: autoExecutables(loginShell) };
     const candidates = (await candidatesForList()).filter((candidate) => candidate && shellIdFromPath(candidate) === normalized);
     for await (const executable of resolveCandidates(candidates)) {
       if (shellIdFromPath(executable) === normalized) return { id: normalized, executables: [executable] };
