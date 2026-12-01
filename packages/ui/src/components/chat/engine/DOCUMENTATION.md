@@ -41,7 +41,11 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   scroller, the list, its header or footer, a change of rows or the end of a
   hold, one frame callback binary-searches the row positions for the
   four window edges, builds the shells inside the build window and checks
-  only built rows for release. After a change of rows it waits one
+  only built rows for release. The frame builds only the shells within half a
+  viewport of the screen; the rest of the build window is built in idle time
+  (`transcriptIdleBuild.ts`), nearest the screen first, each row with its
+  layout forced in that task, so the scroll frame pays style and layout only
+  for rows it is about to show. After a change of rows it waits one
   frame, so the window is read after the resize observer has kept the reader
   in place. Queued builds and releases run after a fresh window pass when one
   is waiting, so a jump never releases the row it lands on. Rows a selection spans and a row holding
@@ -339,6 +343,18 @@ over; a check for a size change alone keeps the reader's row, which after a
 prepend from the list header is below rows that still grow. A scroll event
 reads its delta before a touch correction it flushes, which is the list's own
 write.
+
+### Why rows ahead of the screen build in idle time
+
+A scroll frame built every shell the window wanted, and the style and layout
+of those rows landed in that frame: on M5 scroll the scroll spy, the first
+reader after the build, carried 11.7 ms/s of forced style and 3.4 ms/s of
+forced layout that was the new rows' own. The window builds three viewports
+ahead, so all but the rows about to come on screen can wait for idle time;
+building each there with its layout forced takes that work out of the frames
+the reader watches. Shells keep their estimated or remembered height until
+built, and the anchor keeps the reader's row in place through the change, as
+for any built row.
 
 ### Why rows do not use content-visibility
 
