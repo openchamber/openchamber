@@ -158,8 +158,8 @@ export const parseRecentEfforts = fromSchema(
       const unique = Array.from(new Set(parsed.data.map(String)));
       if (unique.length > 0) result[key] = unique.slice(0, 5);
     }
-    return result;
-  }).refine((record) => Object.keys(record).length > 0),
+    return Object.keys(result).length > 0 || Object.keys(record).length === 0 ? result : null;
+  }).pipe(z.record(z.string(), z.array(z.string()))),
 );
 
 export const parseLastUsedEfforts = fromSchema(
@@ -175,8 +175,8 @@ export const parseLastUsedEfforts = fromSchema(
       const parsed = nonEmptyTrimmed.safeParse(effort);
       if (parsed.success) result[normalizedKey] = parsed.data;
     }
-    return result;
-  }).refine((record) => Object.keys(record).length > 0),
+    return Object.keys(result).length > 0 || Object.keys(record).length === 0 ? result : null;
+  }).pipe(z.record(z.string(), z.string().nullable())),
 );
 
 export const parseShortcutOverrides = fromSchema(

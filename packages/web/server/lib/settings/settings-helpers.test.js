@@ -902,6 +902,70 @@ describe('settings helpers', () => {
 
     });
 
+    it('preserves empty usage and effort maps while still rejecting non-record values', () => {
+      const helpers = createTestHelpersWithRealSanitizers();
+
+      expect(helpers.sanitizeSettingsUpdate({
+        usageSelectedModels: {},
+        usageCollapsedFamilies: {},
+        usageExpandedFamilies: {},
+        usageModelGroups: {},
+        recentEfforts: {},
+        lastUsedEfforts: {},
+      })).toEqual({
+        usageSelectedModels: {},
+        usageCollapsedFamilies: {},
+        usageExpandedFamilies: {},
+        usageModelGroups: {},
+        recentEfforts: {},
+        lastUsedEfforts: {},
+      });
+
+      expect(helpers.sanitizeSettingsUpdate({
+        usageSelectedModels: { anthropic: [] },
+        usageCollapsedFamilies: { anthropic: [] },
+        usageExpandedFamilies: { claude: [] },
+        usageModelGroups: { anthropic: { customGroups: [], modelAssignments: {}, renamedGroups: {} } },
+      })).toEqual({
+        usageSelectedModels: {},
+        usageCollapsedFamilies: {},
+        usageExpandedFamilies: {},
+        usageModelGroups: {},
+      });
+
+      for (const bad of [[], null, 'bad', 42]) {
+        expect(helpers.sanitizeSettingsUpdate({
+          usageSelectedModels: bad,
+          usageCollapsedFamilies: bad,
+          usageExpandedFamilies: bad,
+          usageModelGroups: bad,
+        })).toEqual({});
+      }
+    });
+
+    it('omits nonempty usage maps that hold only malformed entries instead of clearing them', () => {
+      const helpers = createTestHelpersWithRealSanitizers();
+
+      expect(helpers.sanitizeSettingsUpdate({
+        usageSelectedModels: { anthropic: 'sonnet' },
+        usageCollapsedFamilies: { claude: 42 },
+        usageExpandedFamilies: { claude: ['', 7] },
+        usageModelGroups: { anthropic: 42 },
+      })).toEqual({});
+
+      expect(helpers.sanitizeSettingsUpdate({
+        usageModelGroups: { anthropic: { customGroups: 42, modelAssignments: { claude: 7 }, renamedGroups: [] } },
+      })).toEqual({});
+
+      expect(helpers.sanitizeSettingsUpdate({
+        usageExpandedFamilies: { claude: 42, gemini: [] },
+        usageModelGroups: { anthropic: 42, openai: {} },
+      })).toEqual({
+        usageExpandedFamilies: {},
+        usageModelGroups: {},
+      });
+    });
+
     it('survives a full settings.json payload containing all four previously-dropped fields (regression)', () => {
       const helpers = createTestHelpersWithRealSanitizers();
       const payload = {

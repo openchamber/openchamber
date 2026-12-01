@@ -1930,3 +1930,93 @@ describe('settings runtime: notification templates', () => {
     }
   });
 });
+
+describe('settings runtime with the real sanitizer', () => {
+  it('loads projects and allows subsequent saves when settings.json and preferences.json hold empty usage and effort maps', async () => {
+    const { createSettingsHelpers } = await import('./settings-helpers.js');
+    const helpers = createSettingsHelpers({
+      normalizePathForPersistence: (value) => value,
+      normalizeDirectoryPath: (value) => value,
+      normalizeTunnelBootstrapTtlMs: (value) => value,
+      normalizeTunnelSessionTtlMs: (value) => value,
+      normalizeTunnelProvider: (value) => value,
+      normalizeTunnelMode: (value) => value,
+      normalizeOptionalPath: (value) => value,
+      normalizeManagedRemoteTunnelHostname: (value) => value,
+      normalizeManagedRemoteTunnelPresets: () => undefined,
+      normalizeManagedRemoteTunnelPresetTokens: () => undefined,
+      normalizeStringArray: (input) => (Array.isArray(input) ? input : []),
+      sanitizeModelRefs: () => undefined,
+      sanitizeSkillCatalogs: () => undefined,
+      sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+    });
+
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-empty-usage-'));
+    try {
+      const projectPath = path.join(tempRoot, 'project');
+      await fsPromises.mkdir(projectPath);
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const preferencesFilePath = path.join(tempRoot, 'preferences.json');
+      const projectId = createProjectIdFromPath(projectPath);
+      const savedGroups = { openai: { customGroups: [{ id: 'g', label: 'G', models: ['gpt'], order: 0 }] } };
+
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({
+        projects: [{ id: projectId, path: projectPath }],
+        activeProjectId: projectId,
+        usageSelectedModels: {},
+      }));
+      await fsPromises.writeFile(preferencesFilePath, JSON.stringify({
+        version: 1,
+        fields: {
+          usageSelectedModels: { value: {}, updatedAt: 1 },
+          usageCollapsedFamilies: { value: {}, updatedAt: 1 },
+          usageExpandedFamilies: { value: { claude: ['sonnet'] }, updatedAt: 1 },
+          usageModelGroups: { value: savedGroups, updatedAt: 1 },
+          recentEfforts: { value: {}, updatedAt: 1 },
+          lastUsedEfforts: { value: {}, updatedAt: 1 },
+        },
+      }));
+
+      const runtime = createSettingsRuntime({
+        fsPromises,
+        path,
+        crypto,
+        SETTINGS_FILE_PATH: settingsFilePath,
+        sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+        sanitizeSettingsUpdate: helpers.sanitizeSettingsUpdate,
+        mergePersistedSettings: helpers.mergePersistedSettings,
+        normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
+        normalizeStringArray: (values) => (Array.isArray(values) ? values.filter((v) => typeof v === 'string') : []),
+        formatSettingsResponse: helpers.formatSettingsResponse,
+        resolveDirectoryCandidate: (value) => value,
+        normalizeManagedRemoteTunnelHostname: (value) => value,
+        normalizeManagedRemoteTunnelPresets: (value) => value,
+        normalizeManagedRemoteTunnelPresetTokens: (value) => value,
+        syncManagedRemoteTunnelConfigWithPresets: async () => {},
+        upsertManagedRemoteTunnelToken: async () => {},
+      });
+
+      const initial = await runtime.readSettingsFromDiskMigrated();
+      expect(initial.projects).toEqual([expect.objectContaining({ id: projectId, path: projectPath })]);
+
+      const malformed = await runtime.persistSettings({ usageExpandedFamilies: { claude: 42 } });
+      expect(malformed.usageExpandedFamilies).toEqual({ claude: ['sonnet'] });
+      const keptPreferences = JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8'));
+      expect(keptPreferences.fields.usageExpandedFamilies.value).toEqual({ claude: ['sonnet'] });
+      expect((await runtime.readSettingsFromDiskMigrated()).usageExpandedFamilies).toEqual({ claude: ['sonnet'] });
+
+      const malformedGroups = await runtime.persistSettings({ usageModelGroups: { anthropic: { customGroups: 42 } } });
+      expect(malformedGroups.usageModelGroups).toEqual(savedGroups);
+      expect(JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8')).fields.usageModelGroups.value).toEqual(savedGroups);
+
+      const saved = await runtime.persistSettings({ usageExpandedFamilies: { claude: [] } });
+      expect(saved.projects).toEqual([expect.objectContaining({ id: projectId, path: projectPath })]);
+      expect(saved.usageExpandedFamilies).toEqual({});
+
+      const storedPreferences = JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8'));
+      expect(storedPreferences.fields.usageExpandedFamilies.value).toEqual({});
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+});
