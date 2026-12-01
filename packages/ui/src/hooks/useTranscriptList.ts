@@ -13,6 +13,7 @@ import { isFoldMotionRunning } from '@/components/chat/timeline/foldMotion';
 import type { IslandHub } from '@/components/chat/engine/native/islandHub';
 import { NativeRowRenderer } from '@/components/chat/engine/native/nativeRowRenderer';
 import type { NativeContext } from '@/components/chat/engine/native/types';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 type TranscriptListInput = {
     sessionKey: string;
@@ -81,7 +82,8 @@ export const useTranscriptList = ({
     }, [rows, stickyRowIndices]);
 
     React.useEffect(() => {
-        if (engineRef.current) reportData();
+        if (!engineRef.current) return;
+        return onNextFrame(reportData);
     }, [reportData, rows]);
 
     const rowsRef = React.useRef({ rows, stickyRowIndices });
