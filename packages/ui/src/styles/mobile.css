@@ -987,6 +987,15 @@
   transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+/* Android draws the sheet under the navigation bar, and a three-button bar is
+   taller than the iOS home indicator the visual inset is sized for. Keep the
+   action row above the whole inset, as .oc-bottom-safe-surface does; Android 14
+   and older already have the WebView above the bar. */
+:root.oc-capacitor-app.oc-platform-android:not(.oc-android-below-status-bar)
+  [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"] {
+  padding-bottom: calc(1rem + var(--oc-safe-area-bottom, 0px));
+}
+
 [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"][data-starting-style],
 [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"][data-ending-style] {
   opacity: 1;

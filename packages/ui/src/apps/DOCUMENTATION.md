@@ -238,6 +238,10 @@ The Capacitor proxy can stall while loading the secure-storage plugin's platform
 
 CameraX previews behind the WebView, while independent portal roots can still paint sheets over it. Each top-level sibling becomes transparent as a whole subtree, and an inline important background clears the reduced-transparency theme's important color despite Android CSS minification behavior.
 
+### Why Android sheets reserve the full bottom inset and not the visual one
+
+The softer visual inset is sized for iOS's home indicator, a thin overlay. On an edge-to-edge Android WebView a three-button navigation bar is a taller opaque bar that eats the sheet's action row, so the sheet's bottom padding uses the whole `--oc-safe-area-bottom` there. Android 14 and older keep the visual value: their WebView already sits above the bar.
+
 ### Why tablet app pages use dialogs and not full-width pages
 
 Settings and Instances contain little content for a tablet-wide page, and a centered card preserves the visible chat context. App-level dialogs center on the window; content opened from chat centers on its column.
