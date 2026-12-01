@@ -7,8 +7,10 @@ import {
   costPerMillionTokens,
   isEmptyReport,
   isSameLocalDay,
+  isValidCustomRange,
   projectDisplayName,
   rangeStart,
+  rangeWindow,
   reasoningShare,
   tokenSegments,
   toolSuccessRate,
@@ -23,6 +25,28 @@ describe('rangeStart', () => {
     expect(rangeStart('7d', now)).toBe(local(2026, 9, 17));
     expect(rangeStart('30d', now)).toBe(local(2026, 8, 25));
     expect(rangeStart('all', now)).toBeUndefined();
+  });
+});
+
+describe('rangeWindow', () => {
+  test('leaves a preset open-ended so the read ends at its own time', () => {
+    const now = new Date(2026, 8, 23, 15, 30);
+    expect(rangeWindow('7d', now)).toEqual({ from: local(2026, 9, 17) });
+    expect(rangeWindow('all', now)).toEqual({ from: undefined });
+  });
+
+  test('runs a custom range from local midnight of its first day to local midnight after its last', () => {
+    const now = new Date(2026, 8, 23, 15, 30);
+    expect(rangeWindow({ start: '2026-03-02', end: '2026-03-15' }, now)).toEqual({ from: local(2026, 3, 2), to: local(2026, 3, 16) });
+    expect(rangeWindow({ start: '2026-03-05', end: '2026-03-05' }, now)).toEqual({ from: local(2026, 3, 5), to: local(2026, 3, 6) });
+    expect(rangeWindow({ start: '2026-12-31', end: '2026-12-31' }, now)).toEqual({ from: local(2026, 12, 31), to: local(2027, 1, 1) });
+  });
+
+  test('accepts a custom range only when it ends on or after its first day', () => {
+    expect(isValidCustomRange({ start: '2026-03-02', end: '2026-03-15' })).toBe(true);
+    expect(isValidCustomRange({ start: '2026-03-05', end: '2026-03-05' })).toBe(true);
+    expect(isValidCustomRange({ start: '2026-03-15', end: '2026-03-02' })).toBe(false);
+    expect(isValidCustomRange({ start: '', end: '2026-03-02' })).toBe(false);
   });
 });
 

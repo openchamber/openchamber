@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 
 import type { UsageStats, UsageTools } from '@/lib/opencode/session-stats';
 
-import { createUsageStatsStore, usageStatsKey, useTodayRollover, type UsageStatsRequest } from './usageStatsStore';
+import { createUsageStatsStore, usageStatsKey, useTodayRollover, type UsageStatsQuery, type UsageStatsRequest } from './usageStatsStore';
 
 const toolCalls = (calls: number): UsageTools => ({ mode: 'detail', totals: { calls, succeeded: calls, failed: 0, unfinished: 0 }, usage: [] });
 
@@ -24,11 +24,12 @@ const report = (prompts: number): UsageStats => ({
   models: [],
 });
 
-type Pending = { request: UsageStatsRequest; resolve: (stats: UsageStats) => void; reject: (error: Error) => void };
+type Pending = { request: UsageStatsRequest; query: UsageStatsQuery; resolve: (stats: UsageStats) => void; reject: (error: Error) => void };
 
 type PendingTools = {
   request: UsageStatsRequest;
   window: UsageStats['range'];
+  timeZone: string;
   resolve: (tools: UsageTools) => void;
   reject: (error: Error) => void;
 };
@@ -38,31 +39,44 @@ function setup(initialNow = 1000) {
   const pending: Pending[] = [];
   const pendingTools: PendingTools[] = [];
   let runtime = 'runtime-a';
+  let zone = 'UTC';
   const store = createUsageStatsStore(
-    (request) => new Promise<UsageStats>((resolve, reject) => pending.push({ request, resolve, reject })),
+    (request, query) => new Promise<UsageStats>((resolve, reject) => pending.push({ request, query, resolve, reject })),
     () => runtime,
     () => clock,
-    (request, window) => new Promise<UsageTools>((resolve, reject) => pendingTools.push({ request, window, resolve, reject })),
+    (request, window, timeZone) =>
+      new Promise<UsageTools>((resolve, reject) => pendingTools.push({ request, window, timeZone, resolve, reject })),
+    () => zone,
   );
   return {
     store,
     pending,
     pendingTools,
     setRuntime: (next: string) => { runtime = next; },
+    setZone: (next: string) => { zone = next; },
     setNow: (next: number) => { clock = next; },
   };
 }
 
 const A: UsageStatsRequest = { range: '7d', projectDirectory: null };
 const B: UsageStatsRequest = { range: '30d', projectDirectory: '/code/app' };
-const entry = (ctx: ReturnType<typeof setup>, request: UsageStatsRequest, runtime = 'runtime-a') =>
-  ctx.store.getState().entries[usageStatsKey(runtime, request)];
+const entry = (ctx: ReturnType<typeof setup>, request: UsageStatsRequest, runtime = 'runtime-a', zone = 'UTC') =>
+  ctx.store.getState().entries[usageStatsKey(runtime, request, zone)];
 
 describe('usage stats cache', () => {
   test('keys by runtime, range and project', () => {
     expect(usageStatsKey('r', A)).not.toBe(usageStatsKey('r', { ...A, range: '30d' }));
     expect(usageStatsKey('r', A)).not.toBe(usageStatsKey('r', { ...A, projectDirectory: '/x' }));
     expect(usageStatsKey('r', A)).not.toBe(usageStatsKey('s', A));
+    expect(usageStatsKey('r', A, 'Asia/Tokyo')).not.toBe(usageStatsKey('r', A, 'America/Los_Angeles'));
+  });
+
+  test('keeps two custom windows and a preset apart', () => {
+    const march = usageStatsKey('r', { ...A, range: { start: '2026-03-01', end: '2026-03-31' } });
+    const april = usageStatsKey('r', { ...A, range: { start: '2026-04-01', end: '2026-04-30' } });
+    expect(march).not.toBe(april);
+    expect(march).not.toBe(usageStatsKey('r', A));
+    expect(march).toBe(usageStatsKey('r', { ...A, range: { start: '2026-03-01', end: '2026-03-31' } }));
   });
 
   test('fetches a key once and serves it from cache until forced', async () => {
@@ -102,6 +116,67 @@ describe('usage stats cache', () => {
     await a;
     expect(entry(ctx, A)?.stats).toEqual(report(9));
     expect(entry(ctx, B)?.stats).toEqual(report(2));
+  });
+
+  test('a zone change during the project lookup keeps each zone\'s read on its own report', async () => {
+    const previousZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const ctx = setup();
+    const moveTo = (zone: string) => {
+      process.env.TZ = zone;
+      ctx.setZone(zone);
+    };
+    try {
+      const custom: UsageStatsRequest = { range: { start: '2026-03-01', end: '2026-03-31' }, projectDirectory: '/code/app' };
+      const tools = (zone: string) => ctx.store.getState().toolEntries[usageStatsKey('runtime-a', custom, zone)];
+      const first = ctx.store.getState().load(A);
+      ctx.pending[0].resolve(report(5));
+      await first;
+      void ctx.store.getState().loadTools(A);
+      ctx.pending.length = 0;
+      ctx.pendingTools.length = 0;
+
+      moveTo('Asia/Tokyo');
+      const tokyo = ctx.store.getState().load(custom);
+      moveTo('America/Los_Angeles');
+      const losAngeles = ctx.store.getState().load(custom);
+
+      const tokyoWindow = { from: Date.UTC(2026, 1, 28, 15), to: Date.UTC(2026, 2, 31, 15) };
+      const losAngelesWindow = { from: Date.UTC(2026, 2, 1, 8), to: Date.UTC(2026, 3, 1, 7) };
+      expect(ctx.pending.map((read) => read.query)).toEqual([
+        { ...tokyoWindow, timeZone: 'Asia/Tokyo' },
+        { ...losAngelesWindow, timeZone: 'America/Los_Angeles' },
+      ]);
+      ctx.pending[1].resolve({ ...report(2), range: losAngelesWindow });
+      await losAngeles;
+      ctx.pending[0].resolve({ ...report(1), range: tokyoWindow });
+      await tokyo;
+      expect(entry(ctx, custom, 'runtime-a', 'Asia/Tokyo')?.stats?.prompts).toBe(1);
+      expect(entry(ctx, custom, 'runtime-a', 'America/Los_Angeles')?.stats?.prompts).toBe(2);
+
+      const reads = ctx.pendingTools.map(({ window, timeZone }) => ({ window, timeZone }));
+      expect(reads).toEqual([
+        { window: losAngelesWindow, timeZone: 'America/Los_Angeles' },
+        { window: tokyoWindow, timeZone: 'Asia/Tokyo' },
+      ]);
+      ctx.pendingTools[0].resolve(toolCalls(20));
+      ctx.pendingTools[1].resolve(toolCalls(10));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(tools('Asia/Tokyo')?.tools).toEqual(toolCalls(10));
+      expect(tools('America/Los_Angeles')?.tools).toEqual(toolCalls(20));
+    } finally {
+      process.env.TZ = previousZone;
+    }
+  });
+
+  test('a custom range reads its own inclusive local days', async () => {
+    const ctx = setup();
+    void ctx.store.getState().load({ range: { start: '2026-03-01', end: '2026-03-31' }, projectDirectory: null });
+    expect(ctx.pending[0].query).toEqual({
+      from: new Date(2026, 2, 1).getTime(),
+      to: new Date(2026, 3, 1).getTime(),
+      timeZone: 'UTC',
+    });
   });
 
   test('a runtime switch clears the cache and drops reads in flight', async () => {
@@ -191,7 +266,7 @@ describe('today across local midnight', () => {
 
     ctx.setNow(afterMidnight);
     const read = ctx.store.getState().load(TODAY);
-    expect(ctx.store.getState().toolEntries[usageStatsKey('runtime-a', TODAY)]).toBeUndefined();
+    expect(ctx.store.getState().toolEntries[usageStatsKey('runtime-a', TODAY, 'UTC')]).toBeUndefined();
     ctx.pending[1].resolve({ ...report(1), range: { from: 300, to: 400 } });
     await read;
     expect(ctx.pendingTools[1].window).toEqual({ from: 300, to: 400 });
@@ -211,7 +286,7 @@ describe('today across local midnight', () => {
 
     ctx.pendingTools[0].resolve(toolCalls(999));
     await oldTools;
-    expect(ctx.store.getState().toolEntries[usageStatsKey('runtime-a', TODAY)]).toEqual({ tools: toolCalls(1), loading: false, error: null });
+    expect(ctx.store.getState().toolEntries[usageStatsKey('runtime-a', TODAY, 'UTC')]).toEqual({ tools: toolCalls(1), loading: false, error: null });
   });
 
   test('a tool read of the old day that fails does not block the new day\'s tool calls', async () => {
@@ -222,7 +297,7 @@ describe('today across local midnight', () => {
     const read = ctx.store.getState().load(TODAY);
     ctx.pendingTools[0].reject(new Error('offline'));
     await oldTools;
-    expect(ctx.store.getState().toolEntries[usageStatsKey('runtime-a', TODAY)]).toBeUndefined();
+    expect(ctx.store.getState().toolEntries[usageStatsKey('runtime-a', TODAY, 'UTC')]).toBeUndefined();
 
     ctx.pending[1].resolve(report(1));
     await read;
@@ -283,7 +358,7 @@ describe('today across local midnight', () => {
 
 describe('tool calls on request', () => {
   const tools = (ctx: ReturnType<typeof setup>, request: UsageStatsRequest) =>
-    ctx.store.getState().toolEntries[usageStatsKey('runtime-a', request)];
+    ctx.store.getState().toolEntries[usageStatsKey('runtime-a', request, 'UTC')];
 
   const loaded = async (ctx: ReturnType<typeof setup>, request: UsageStatsRequest, stats: UsageStats) => {
     const read = ctx.store.getState().load(request);

@@ -1,21 +1,46 @@
 import type { UsageStats, UsageTokens } from '@/lib/opencode/session-stats';
 
-export type UsageRange = '1d' | '7d' | '30d' | '90d' | 'all';
+export type UsagePresetRange = '1d' | '7d' | '30d' | '90d' | 'all';
 
-export const USAGE_RANGES: readonly UsageRange[] = ['1d', '7d', '30d', '90d', 'all'];
+export type UsageCustomRange = { start: string; end: string };
 
-const RANGE_DAYS = { '1d': 1, '7d': 7, '30d': 30, '90d': 90 } satisfies Record<Exclude<UsageRange, 'all'>, number>;
+export type UsageRange = UsagePresetRange | UsageCustomRange;
+
+export const USAGE_RANGES: readonly UsagePresetRange[] = ['1d', '7d', '30d', '90d', 'all'];
+
+export const isPresetRange = (range: UsageRange): range is UsagePresetRange =>
+  USAGE_RANGES.some((preset) => preset === range);
+
+const RANGE_DAYS = { '1d': 1, '7d': 7, '30d': 30, '90d': 90 } satisfies Record<Exclude<UsagePresetRange, 'all'>, number>;
 
 const MAX_DAILY_BARS = 92;
 
-export function rangeStart(range: UsageRange, now: Date): number | undefined {
+export function rangeStart(range: UsagePresetRange, now: Date): number | undefined {
   if (range === 'all') return undefined;
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   start.setDate(start.getDate() - (RANGE_DAYS[range] - 1));
   return start.getTime();
 }
 
-const dateKey = (date: Date): string => {
+const localDay = (isoDate: string, offsetDays = 0): Date => {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  return new Date(year, month - 1, day + offsetDays);
+};
+
+export function rangeWindow(range: UsageRange, now: Date) {
+  if (isPresetRange(range)) return { from: rangeStart(range, now) };
+  return { from: localDay(range.start).getTime(), to: localDay(range.end, 1).getTime() };
+}
+
+export const rangeKey = (range: UsageRange): string =>
+  (isPresetRange(range) ? range : `${range.start}..${range.end}`);
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export const isValidCustomRange = (range: UsageCustomRange): boolean =>
+  ISO_DATE.test(range.start) && ISO_DATE.test(range.end) && range.start <= range.end;
+
+export const localDateKey = (date: Date): string => {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
@@ -34,10 +59,10 @@ export function buildActivitySeries(stats: Pick<UsageStats, 'range' | 'activity'
   const from = new Date(stats.range.from);
   const cursor = new Date(from.getFullYear(), from.getMonth(), from.getDate());
   const last = new Date(stats.range.to - 1);
-  const lastKey = dateKey(last);
+  const lastKey = localDateKey(last);
   const days: ActivityBar[] = [];
   for (;;) {
-    const key = dateKey(cursor);
+    const key = localDateKey(cursor);
     days.push({ start: key, end: key, steps: stepsByDay.get(key) ?? 0 });
     if (key >= lastKey) break;
     cursor.setDate(cursor.getDate() + 1);
@@ -103,4 +128,4 @@ export const projectDisplayName = (project: { label?: string | null; path: strin
   return segments[segments.length - 1] ?? project.path;
 };
 
-export const isSameLocalDay = (a: number, b: number): boolean => dateKey(new Date(a)) === dateKey(new Date(b));
+export const isSameLocalDay = (a: number, b: number): boolean => localDateKey(new Date(a)) === localDateKey(new Date(b));
