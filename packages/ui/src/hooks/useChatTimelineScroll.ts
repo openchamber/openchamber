@@ -759,7 +759,7 @@ export const useChatTimelineScroll = ({
                 return;
             }
             if (target - scroll > viewportLength) node.scrollTop = target - viewportLength;
-            glide.aim(target, end, true);
+            glide.aim(target, end, prefersReducedMotion() || !stopped);
         });
         followFrameRef.current = frame;
     }, [isLiveFollowActive, pinEndAtRest, releaseFollowAtStop]);

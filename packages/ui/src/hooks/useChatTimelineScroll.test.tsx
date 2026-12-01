@@ -129,9 +129,8 @@ test('cancels a pending follow frame and can schedule again after effect reconne
     act(() => { scroll.onTimelineDataChange(); scroll.onTimelineDataChange(); });
     expect(frames.size).toBe(1);
     await frame();
-    // The follow frame started a glide, and its first frame moves toward the end.
-    expect(frames.size).toBe(1);
-    await frame();
+    // The follow frame lands at the end at once and leaves no glide running.
+    expect(frames.size).toBe(0);
     expect(node.scrollTop).toBeGreaterThan(100);
 });
 
