@@ -79,8 +79,8 @@ const mountBody = async (root: string, project: Project, listed = true) => {
     reverting: { paths: new Set(), everything: false }, diffStats: repository.diffStats, t: (key) => key, onMove: noop, onRevertFile: noop, onViewDiff: noop,
   }));
   const listing = listed ? {
-    shown: repositories, clean: [], unread: [], incomplete: false, directories: repositories.map((repository) => repository.directory),
-    active: repositories[0] ?? null, onActivate: noop, onAction: noop, onRetry: noop,
+    shown: repositories, clean: [], unread: [], incomplete: false, discoveryFailed: false, directories: repositories.map((repository) => repository.directory),
+    active: repositories[0] ?? null, onActivate: noop, onAction: noop, onRetry: noop, onRetryDiscovery: noop,
   } : null;
 
   let ask: (request: WorkingFocusRequest) => void = noop;

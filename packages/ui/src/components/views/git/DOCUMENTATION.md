@@ -277,8 +277,13 @@ operation contracts belong to the runtime APIs and source-control modules.
   failed is a row with Retry, one still loading is not shown, and one line
   says when discovery stopped before it had looked everywhere. A project
   with one listed repository gets no repository row and looks as it did
-  before the list existed. A discovered folder whose read says it is no
-  repository does not count towards "more than one".
+  before the list existed, unless discovery failed: then the root repository
+  is listed with its row, and a quiet row under the list says the search for
+  other repositories failed, with Retry (`retryDiscovery`). A failure is no
+  empty answer, so it never looks like a project that has only its root. A
+  discovered folder whose read says it is no repository does not count
+  towards "more than one". Linked worktrees of the root repository are never
+  discovered (`packages/web/server/lib/fs/DOCUMENTATION.md`).
 - One repository is active: the header's branch, identity, sync and pull
   request, the commit box, Walkthrough and the Branch, Commit and PR scopes
   all work in it. Selecting or opening a file, staging or unstaging a file,

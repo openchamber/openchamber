@@ -135,13 +135,15 @@ export const MobileRepositoryListEnd: React.FC<{
   clean: readonly ProjectRepository[];
   unread: readonly ProjectRepository[];
   incomplete: boolean;
+  discoveryFailed: boolean;
   followsOthers: boolean;
   activeDirectory: string;
   cleanExpanded: boolean;
   onToggleClean: () => void;
   onActivate: (directory: string) => void;
   onRetry: (directory: string) => void;
-}> = ({ clean, unread, incomplete, followsOthers, activeDirectory, cleanExpanded, onToggleClean, onActivate, onRetry }) => {
+  onRetryDiscovery: () => void;
+}> = ({ clean, unread, incomplete, discoveryFailed, followsOthers, activeDirectory, cleanExpanded, onToggleClean, onActivate, onRetry, onRetryDiscovery }) => {
   const { t } = useI18n();
   return (
     <>
@@ -160,6 +162,16 @@ export const MobileRepositoryListEnd: React.FC<{
         <p data-repository-search-incomplete="" className="px-2 py-2 typography-meta text-muted-foreground">
           {t('gitView.repositories.searchIncomplete')}
         </p>
+      ) : null}
+      {discoveryFailed ? (
+        <div data-repository-search-failed="" className="flex min-h-11 w-full min-w-0 items-center gap-2 px-2">
+          <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">
+            {t('gitView.repositories.searchFailed')}
+          </span>
+          <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={onRetryDiscovery}>
+            {t('gitView.empty.retryDiscovery')}
+          </Button>
+        </div>
       ) : null}
     </>
   );

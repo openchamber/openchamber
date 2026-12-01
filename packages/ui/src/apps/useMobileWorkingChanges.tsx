@@ -57,7 +57,7 @@ export function useMobileWorkingChanges(options: {
   const staleCleared = useStaleClearedSelections(rootDirectory || null);
   const picksByHand = listed.length > 0 && repository.rootIsGitRepo === false && !listed.some((entry) => entry.directory === activeDirectory)
     && !awaitsAutoNestedRepo({ root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos, nestedRepoSelection: repository.nestedRepoSelection, staleCleared });
-  const lists = listed.length > 1 || picksByHand;
+  const lists = listed.length > 1 || picksByHand || (repository.discovery?.kind === 'failed' && listed.length > 0);
   const single = React.useMemo<ProjectRepository[]>(() => (activeDirectory && activeStatus ? [{
     directory: activeDirectory,
     label: '',
@@ -165,7 +165,7 @@ export function useMobileWorkingChanges(options: {
     repositories: shown, named: lists, revertingOf, t, onMove: move, onRevertFile: revertFile, onViewDiff: openDiff,
   });
 
-  const { withoutChanges, withoutCleanRead, discovery, refresh: retryRead } = repository;
+  const { withoutChanges, withoutCleanRead, discovery, refresh: retryRead, retryDiscovery } = repository;
   const rowsFor = React.useCallback((listedGroups: readonly WorkingChangesGroup[], note: React.ReactNode) => {
     if (!lists) return null;
     const before = new Map<string, ChangesPanelExtraRow[]>();
@@ -188,16 +188,18 @@ export function useMobileWorkingChanges(options: {
         clean={withoutChanges ?? NO_REPOSITORIES}
         unread={unread}
         incomplete={discovery?.kind === 'listed' && discovery.completeness === 'incomplete'}
+        discoveryFailed={discovery?.kind === 'failed'}
         followsOthers={shown.length > 0 || unread.length > 0}
         activeDirectory={activeDirectory}
         cleanExpanded={cleanOpenIn === rootDirectory}
         onToggleClean={toggleClean}
         onActivate={onActivate}
         onRetry={(directory) => retryRead?.(directory)}
+        onRetryDiscovery={() => retryDiscovery?.()}
       />
     );
     return { before, after: [...waiting, ...(note ? [{ key: 'repositories-note', node: note }] : []), { key: 'repositories-end', node: end }] };
-  }, [activeDirectory, cleanOpenIn, discovery, lists, onActivate, retryRead, rootDirectory, shown, toggleClean, withoutChanges, withoutCleanRead]);
+  }, [activeDirectory, cleanOpenIn, discovery, lists, onActivate, retryDiscovery, retryRead, rootDirectory, shown, toggleClean, withoutChanges, withoutCleanRead]);
 
   const active = lists ? listed.find((entry) => entry.directory === activeDirectory) ?? null : null;
   const revertIn = React.useMemo(

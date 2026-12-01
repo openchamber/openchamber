@@ -86,7 +86,14 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
       repositories outside other repositories first, shallower before
       deeper, then the ones inside repositories, and the same tree always
       answers in the same order. A `.git` directory, file, or symlink marks
-      a repository. The root's own `.git` is never reported: the client
+      a repository, except a linked worktree of the root's own repository:
+      a `.git` file whose git directory has the same common directory as
+      the root's, neither listed nor walked into. The `gitdir` and
+      `commondir` pointers resolve from real paths, as git reads them, so a
+      checkout reached through a folder link or with a linked `.git` file
+      is recognized too. Submodules (a `.git` file
+      into `.git/modules`, no `commondir`) and worktrees of other
+      repositories stay listed. The root's own `.git` is never reported: the client
       decides whether the root or a discovered repository is the one a
       surface works in. `node_modules`, `dist`, `build`, `.venv`, `target`
       and `.next` are skipped. Symlinked directories are followed, each real
@@ -228,6 +235,10 @@ twelve children. Workspace search applies the same timeout and fallback to its
 ### Why repository discovery calls a walk cut only by depth complete
 
 `complete` tells the client whether the list covers everything the walk is meant to reach: 3 levels below the root. It turns `false` when the folder budget runs out or a folder cannot be read, because then a repository within those 3 levels may be missing. A link counts as unread only when `stat` fails for a reason other than a dangling, looping or non-directory target: a permission error can hide a folder, a missing target cannot. Folders deeper than 3 levels exist in almost every project, so a flag that counted them would be `false` nearly everywhere and a warning built on it would show on every project; the maintainer decided the UI must not warn about that. The rejected alternative is reporting every cut, depth included. A client that needs a deeper repository asks again with a discovered repository as the root.
+
+### Why repository discovery hides linked worktrees of the root repository
+
+A linked worktree inside the project (`.worktrees/feature`, with a `.git` file pointing back into the root's `.git/worktrees`) is another checkout of the root repository, so listing it gave the Changes panel a second group for the same repository under another name, with its own branch and commit box. The walk compares common git directories (the `commondir` a linked worktree's git directory names) and drops a match together with its subtree, whose submodules are copies of the root's. The check runs on the server, where the `.git` file can be read, rather than in the client, which only sees paths. The rejected alternative is hiding every `.git` file: submodules use one too and are real repositories to commit in. A linked worktree of another repository, or one inside a project folder that is no repository, stays listed: there it is the only checkout the project shows.
 
 ### Why repository discovery reads the folders outside repositories first
 

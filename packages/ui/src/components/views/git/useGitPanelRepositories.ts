@@ -24,7 +24,7 @@ export function useGitPanelRepositories(options: {
 }) {
   const { owner, root, visible, onViewDiff, setSelectedEntry, onChoice } = options;
   const { t } = useI18n();
-  const { activate, refresh, repositories, withFiles, withoutChanges, withoutCleanRead, discovery, active } = owner;
+  const { activate, refresh, retryDiscovery, repositories, withFiles, withoutChanges, withoutCleanRead, discovery, active } = owner;
   const { moveChangePaths, revertFile, revertPaths, revertingOf, hasPendingIndexMutation } = useWorkingChangeActions();
   const clearDiffCache = useGitStore((state) => state.clearDiffCache);
 
@@ -52,7 +52,8 @@ export function useGitPanelRepositories(options: {
   const staleCleared = useStaleClearedSelections(root);
   const picksByHand = listed > 0 && !active && owner.rootIsGitRepo === false
     && !awaitsAutoNestedRepo({ root, rootIsGitRepo: owner.rootIsGitRepo, nestedRepos: owner.nestedRepos, nestedRepoSelection: owner.nestedRepoSelection, staleCleared });
-  const listsRepositories = listed > 1 || picksByHand;
+  const discoveryFailed = discovery.kind === 'failed';
+  const listsRepositories = listed > 1 || picksByHand || (discoveryFailed && listed > 0);
   const changeGroups = useRepositoryChangeGroups({
     repositories: withFiles, named: listsRepositories, revertingOf, t, onMove: move, onRevertFile: revertOne, onViewDiff,
   });
@@ -95,12 +96,14 @@ export function useGitPanelRepositories(options: {
     clean: withoutChanges,
     unread: withoutCleanRead.filter((repository) => repository.read.kind !== 'pending'),
     incomplete,
+    discoveryFailed,
     directories,
     active,
     onActivate: activateRepository,
     onAction: actIn,
     onRetry: refresh,
-  } : null), [actIn, activateRepository, active, directories, incomplete, listsRepositories, refresh, withFiles, withoutChanges, withoutCleanRead]);
+    onRetryDiscovery: retryDiscovery,
+  } : null), [actIn, activateRepository, active, directories, discoveryFailed, incomplete, listsRepositories, refresh, retryDiscovery, withFiles, withoutChanges, withoutCleanRead]);
 
   return {
     changeGroups, listing, contentRevisionOf, diffStatsOf, selectEntry, revealEntry, revertAll, revertDirectory, revertPaths, hasPendingIndexMutation,

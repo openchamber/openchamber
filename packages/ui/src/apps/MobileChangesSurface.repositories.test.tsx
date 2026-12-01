@@ -299,6 +299,28 @@ test('a project with one repository shows no repository row and no name; a folde
   expect(folder.posted.map((post) => [post.route, post.directory])).toEqual([['stage', '/phone-folder/only']]);
 }, 120_000);
 
+test('a repository project whose search for other repositories failed says so, and Retry searches again', async () => {
+  const root = '/phone-failed-search';
+  let searchFails = true;
+  const view = await mountChanges({
+    root,
+    nested: [`${root}/api`],
+    statuses: [[root, status('main', [changed('README.md')])], [`${root}/api`, status('main', [changed('src/index.ts')])]],
+    routes: ({ url }) => (url.pathname === '/api/fs/git-dirs' && searchFails ? Response.json({ error: 'Permission denied' }, { status: 500 }) : undefined),
+  });
+  const failedRow = () => view.container.querySelector<HTMLElement>('[data-repository-search-failed]');
+  await view.until(() => Boolean(failedRow()));
+
+  expect(failedRow()?.textContent).toContain('Couldn\'t look for other repositories');
+  expect(view.repositoryRows().map((row) => row.getAttribute('data-repository-row'))).toEqual([root]);
+  expect(Boolean(view.button('Stage README.md'))).toBe(true);
+
+  searchFails = false;
+  await view.click(failedRow()?.querySelector('button'));
+  await view.until(() => view.repositoryRows().length === 2);
+  expect(failedRow()).toBeNull();
+}, 120_000);
+
 test('the detail screen reads a file of a nested repository from that repository and keeps its comments under the path from the project root', async () => {
   const root = '/phone-detail';
   const [api, web] = [`${root}/api`, `${root}/web`];

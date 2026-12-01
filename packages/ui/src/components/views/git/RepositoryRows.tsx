@@ -12,11 +12,13 @@ export type RepositoryListing = {
   clean: readonly ProjectRepository[];
   unread: readonly ProjectRepository[];
   incomplete: boolean;
+  discoveryFailed: boolean;
   directories: readonly string[];
   active: ProjectRepository | null;
   onActivate: (directory: string) => void;
   onAction: (directory: string, action: RepositoryFileAction) => void;
   onRetry: (directory: string) => void;
+  onRetryDiscovery: () => void;
 };
 
 const ROW_STYLE: React.CSSProperties = { blockSize: 'calc(max(1lh, 1rem) + 0.5rem)' };
@@ -178,6 +180,20 @@ const IncompleteSearchLine: React.FC = () => {
   );
 };
 
+const FailedSearchRow: React.FC<{ onRetry: () => void }> = ({ onRetry }) => {
+  const { t } = useI18n();
+  return (
+    <div data-repository-search-failed="" className={cn(ROW_CLASS, 'mt-1.5 gap-1.5 ps-2')} style={ROW_STYLE}>
+      <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">
+        {t('gitView.repositories.searchFailed')}
+      </span>
+      <Button type="button" variant="ghost" size="xs" className="me-1 shrink-0" onClick={onRetry}>
+        {t('gitView.empty.retryDiscovery')}
+      </Button>
+    </div>
+  );
+};
+
 export const RepositoryPickList: React.FC<{ listing: RepositoryListing }> = ({ listing }) => (
   <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pt-1">
     {listing.shown.map((repository, index) => (
@@ -205,5 +221,6 @@ export const RepositoryListEnd: React.FC<{ listing: RepositoryListing }> = ({ li
       onActivate={listing.onActivate}
     />
     {listing.incomplete ? <IncompleteSearchLine /> : null}
+    {listing.discoveryFailed ? <FailedSearchRow onRetry={listing.onRetryDiscovery} /> : null}
   </>
 );

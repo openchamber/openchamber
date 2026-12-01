@@ -243,6 +243,29 @@ test('the list says the search was cut short only when it was', async () => {
   }
 }, 60_000);
 
+test('a repository project whose search for other repositories failed says so, and Retry searches again', async () => {
+  const root = '/project-failed-search';
+  let searchFails = true;
+  const view = await mountGitView({
+    root,
+    nested: [`${root}/api`],
+    complete: true,
+    statuses: [[root, status('main', [changed('README.md')])], [`${root}/api`, status('main', [changed('src/index.ts')])]],
+    routes: ({ url }) => (url.pathname === '/api/fs/git-dirs' && searchFails ? Response.json({ error: 'Permission denied' }, { status: 500 }) : undefined),
+  });
+  const failedRow = () => view.container.querySelector<HTMLElement>('[data-repository-search-failed]');
+  await view.until(() => Boolean(failedRow()));
+
+  expect(failedRow()?.textContent).toContain('Couldn\'t look for other repositories');
+  expect(view.repositoryRows().map((row) => row.getAttribute('data-repository-row'))).toEqual([root]);
+  expect(Boolean(view.container.querySelector('button[aria-label="Stage README.md"]'))).toBe(true);
+
+  searchFails = false;
+  await view.click(failedRow()?.querySelector('button'));
+  await view.until(() => view.repositoryRows().length === 2);
+  expect(failedRow()).toBeNull();
+}, 60_000);
+
 test('Revert all acts in the active repository, names it, and is not offered when it has nothing to revert', async () => {
   const root = '/project-revert-all';
   const view = await mountGitView({
