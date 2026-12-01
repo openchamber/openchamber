@@ -46,10 +46,12 @@ import {
   UNASSIGNED_SHORTCUT,
 } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
-import { useEffectiveGitDirectory, useGitStatus, useGitStore } from '@/stores/useGitStore';
+import { useGitStore } from '@/stores/useGitStore';
+import { useProjectRepositories } from '@/hooks/useProjectRepositories';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { normalizePath } from '@/lib/pathNormalization';
+import { countChangedFiles } from '@/lib/projectRepositories';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProvider, useSourceControlProviders } from '@/lib/source-control/providers/registry';
@@ -230,22 +232,6 @@ export const ContextPanelRail: React.FC = () => {
   const changeRequestTerm = repositoryProvider === 'none' ? 'pullRequest' : trackerDescriptor.terminology.changeRequest;
   const { screenWidth } = useDeviceInfo();
   const gitRoot = panelContentDirectory(useDraftSpaceTarget(), effectiveDirectory ?? null);
-  const gitDirectory = useEffectiveGitDirectory(gitRoot);
-  const gitStatus = useGitStatus(gitDirectory);
-  const { git } = useRuntimeAPIs();
-  const ensureGitStatus = useGitStore((state) => state.ensureStatus);
-  const fetchGitStatus = useGitStore((state) => state.fetchStatus);
-  React.useEffect(() => {
-    if (!git || !gitRoot || !gitDirectory || gitDirectory === gitRoot) return;
-    void runBackgroundNetworkTask(() => ensureGitStatus(gitDirectory, git));
-    const root = normalizePath(gitRoot);
-    const repository = normalizePath(gitDirectory);
-    return sessionEvents.onGitRefreshHint((hint) => {
-      const hinted = normalizePath(hint.directory);
-      if (hinted !== root && hinted !== repository) return;
-      void runBackgroundNetworkTask(() => fetchGitStatus(gitDirectory, git, { silent: true }));
-    });
-  }, [ensureGitStatus, fetchGitStatus, git, gitDirectory, gitRoot]);
 
   const surfaceSwitchPrefix = React.useMemo(
     () => getEffectiveShortcutPrefix('switch_context_surface', shortcutOverrides),
@@ -334,8 +320,6 @@ export const ContextPanelRail: React.FC = () => {
     () => shownContextModes(panelState, contextSurfaceZones),
     [contextSurfaceZones, panelState],
   );
-  const changedFilesCount = gitStatus?.files.length ?? 0;
-
   const surfaces = React.useMemo(() => {
     return getVisibleContextRailSurfaces({
       railOrder: contextRailOrder,
@@ -350,6 +334,24 @@ export const ContextPanelRail: React.FC = () => {
       extras: guestSurfaces,
     }).map((surface) => (surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface));
   }, [contextRailHiddenSurfaces, contextRailOrder, guestSurfaces, receivedPagesShown, repositoryProvider, screenWidth, sourceControlConnected, subagentsShown, tabs, trackerDescriptor, workflowsShown]);
+  const showsGitBadge = !workStatusPanelVisible && surfaces.some((surface) => surface.id === 'git');
+  const repositories = useProjectRepositories(gitRoot, { visible: showsGitBadge, background: true });
+  const changedFilesCount = showsGitBadge ? countChangedFiles(repositories) : 0;
+  const { gitDirectory } = repositories;
+  const { git } = useRuntimeAPIs();
+  const ensureGitStatus = useGitStore((state) => state.ensureStatus);
+  const fetchGitStatus = useGitStore((state) => state.fetchStatus);
+  React.useEffect(() => {
+    if (showsGitBadge || !git || !gitRoot || !gitDirectory || gitDirectory === gitRoot) return;
+    void runBackgroundNetworkTask(() => ensureGitStatus(gitDirectory, git));
+    const root = normalizePath(gitRoot);
+    const repository = normalizePath(gitDirectory);
+    return sessionEvents.onGitRefreshHint((hint) => {
+      const hinted = normalizePath(hint.directory);
+      if (hinted !== root && hinted !== repository) return;
+      void runBackgroundNetworkTask(() => fetchGitStatus(gitDirectory, git, { silent: true }));
+    });
+  }, [ensureGitStatus, fetchGitStatus, git, gitDirectory, gitRoot, showsGitBadge]);
 
   const hasTrackerItems = tabs.some((tab) => tab.mode === 'pr' && tab.targetPath);
   React.useEffect(() => {
@@ -463,7 +465,7 @@ export const ContextPanelRail: React.FC = () => {
           {group.map((surface) => {
             orderNumber += 1;
             const label = surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm));
-            const gitChangedCount = surface.id === 'git' && !workStatusPanelVisible ? changedFilesCount : 0;
+            const gitChangedCount = surface.id === 'git' ? changedFilesCount : 0;
             const guestBadgeCount = isPluginContextPanelMode(surface.mode) && !shownModes.has(surface.mode)
               ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
               : 0;

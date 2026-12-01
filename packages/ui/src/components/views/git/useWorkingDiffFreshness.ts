@@ -1,67 +1,96 @@
 import React from 'react';
+import { findFileRepository } from '@/lib/nestedRepositories';
+import { toAbsoluteFilePath } from '@/lib/path-utils';
 import { normalizePath } from '@/lib/pathNormalization';
+import { repositoriesToReadForHint } from '@/lib/projectRepositories';
 import { sessionEvents } from '@/lib/sessionEvents';
-import type { GitAPI } from '@/lib/api/types';
 import type { useGitStore } from '@/stores/useGitStore';
 
-type Deferred = { directory: string | null; paths: Set<string>; dirty: boolean; unscoped: boolean };
+type Stale = { paths: Map<string, Set<string>>; everything: Set<string> };
+
+type Revisions = {
+  everything: ReadonlyMap<string, number>;
+  paths: ReadonlyMap<string, ReadonlyMap<string, number>>;
+};
+
+const NO_REVISIONS: Revisions = { everything: new Map(), paths: new Map() };
+
+const noStale = (): Stale => ({ paths: new Map(), everything: new Set() });
+
+const staleOf = (root: string, directories: readonly string[], hint: { directory: string; paths?: string[] }): Stale => {
+  const stale = noStale();
+  const hinted = normalizePath(hint.directory);
+  if (!hinted) return stale;
+  const paths = hint.paths ?? [];
+  if (paths.length === 0) {
+    repositoriesToReadForHint(root, directories, hint).forEach((directory) => stale.everything.add(directory));
+    return stale;
+  }
+  for (const path of paths) {
+    const file = toAbsoluteFilePath(hinted, path);
+    const repository = findFileRepository(file, directories);
+    if (!repository || file.length <= repository.length) continue;
+    const inRepository = stale.paths.get(repository) ?? new Set<string>();
+    inRepository.add(file.slice(repository.length + 1));
+    stale.paths.set(repository, inRepository);
+  }
+  return stale;
+};
+
+const addStale = (held: Stale, more: Stale): void => {
+  more.everything.forEach((directory) => held.everything.add(directory));
+  more.paths.forEach((paths, directory) => {
+    const inRepository = held.paths.get(directory) ?? new Set<string>();
+    paths.forEach((path) => inRepository.add(path));
+    held.paths.set(directory, inRepository);
+  });
+};
+
+const revised = (revisions: Revisions, stale: Stale): Revisions => {
+  if (stale.everything.size === 0 && stale.paths.size === 0) return revisions;
+  const everything = new Map(revisions.everything);
+  stale.everything.forEach((directory) => everything.set(directory, (everything.get(directory) ?? 0) + 1));
+  const paths = new Map(revisions.paths);
+  stale.paths.forEach((changed, directory) => {
+    const inRepository = new Map(paths.get(directory));
+    changed.forEach((path) => inRepository.set(path, (inRepository.get(path) ?? 0) + 1));
+    paths.set(directory, inRepository);
+  });
+  return { everything, paths };
+};
 
 export function useWorkingDiffFreshness(options: {
   visible: boolean;
-  directory: string | null | undefined;
-  git: GitAPI;
+  root: string | null | undefined;
+  directories: readonly string[];
   clearDiffCache: ReturnType<typeof useGitStore.getState>['clearDiffCache'];
-  fetchStatus: ReturnType<typeof useGitStore.getState>['fetchStatus'];
 }) {
-  const { visible, directory, git, clearDiffCache, fetchStatus } = options;
-  const [workingTreeRevision, setWorkingTreeRevision] = React.useState(0);
-  const [fileRefreshNonce, setFileRefreshNonce] = React.useState<Map<string, number>>(() => new Map());
-  const deferredRef = React.useRef<Deferred>({ directory: null, paths: new Set(), dirty: false, unscoped: false });
-  const wasVisibleRef = React.useRef(visible);
+  const { visible, root, directories, clearDiffCache } = options;
+  const [revisions, setRevisions] = React.useState<Revisions>(NO_REVISIONS);
+  const heldRef = React.useRef<{ root: string | null; stale: Stale }>({ root: null, stale: noStale() });
 
   React.useEffect(() => {
-    const resumed = visible && !wasVisibleRef.current;
-    wasVisibleRef.current = visible;
-    if (resumed && directory) void fetchStatus(directory, git, { silent: true, force: true });
-  }, [directory, fetchStatus, git, visible]);
-
-  React.useEffect(() => {
-    if (!directory) return;
-    if (deferredRef.current.directory !== directory) {
-      deferredRef.current = { directory, paths: new Set(), dirty: false, unscoped: false };
-    }
-    const deferred = deferredRef.current;
-    const refresh = (paths: string[], unscoped: boolean) => {
-      if (paths.length) {
-        clearDiffCache(directory, paths);
-        setFileRefreshNonce((previous) => {
-          const next = new Map(previous);
-          for (const path of paths) next.set(path, (next.get(path) ?? 0) + 1);
-          return next;
-        });
-      }
-      if (unscoped) setWorkingTreeRevision((previous) => previous + 1);
-      void fetchStatus(directory, git, { silent: true });
+    if (!root) return;
+    if (heldRef.current.root !== root) heldRef.current = { root, stale: noStale() };
+    const held = heldRef.current;
+    const apply = (stale: Stale) => {
+      stale.paths.forEach((paths, directory) => clearDiffCache(directory, [...paths]));
+      setRevisions((previous) => revised(previous, stale));
     };
-    if (visible && deferred.dirty) {
-      refresh([...deferred.paths], deferred.unscoped);
-      deferred.paths.clear();
-      deferred.dirty = false;
-      deferred.unscoped = false;
+    if (visible && (held.stale.everything.size > 0 || held.stale.paths.size > 0)) {
+      apply(held.stale);
+      held.stale = noStale();
     }
     return sessionEvents.onGitRefreshHint((hint) => {
-      if (normalizePath(hint.directory) !== normalizePath(directory)) return;
-      const paths = hint.paths ?? [];
-      const unscoped = paths.length === 0;
-      if (!visible) {
-        deferred.dirty = true;
-        deferred.unscoped ||= unscoped;
-        for (const path of paths) deferred.paths.add(path);
-        return;
-      }
-      refresh(paths, unscoped);
+      const stale = staleOf(root, directories, hint);
+      if (visible) apply(stale);
+      else addStale(held.stale, stale);
     });
-  }, [clearDiffCache, directory, fetchStatus, git, visible]);
+  }, [clearDiffCache, directories, root, visible]);
 
-  return { workingTreeRevision, fileRefreshNonce };
+  const contentRevisionOf = React.useCallback((repository: string, path: string): number => (
+    (revisions.everything.get(repository) ?? 0) + (revisions.paths.get(repository)?.get(path) ?? 0)
+  ), [revisions]);
+
+  return { contentRevisionOf };
 }

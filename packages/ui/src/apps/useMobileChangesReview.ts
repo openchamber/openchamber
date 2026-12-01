@@ -1,15 +1,15 @@
 import React from 'react';
-import type { GitStatus } from '@/lib/api/types';
 import type { GitComparisonFile } from '@/hooks/useGitComparison';
 import { LIST_ROUTE, type ChangesMode, type ChangesRoute } from '@/hooks/useMobileChangesNavigation';
 import { useUIStore } from '@/stores/useUIStore';
 import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
 import { statusToGitCode, type TurnSnapshotDiff } from '@/components/views/turnSnapshotDiff';
-import { toWorkingFileEntry } from '@/components/views/diffView/diffData';
 import type { DiffData } from '@/components/views/diffView/types';
 import { useDiffReviewedFiles } from '@/components/views/diffView/useDiffReviewedFiles';
-import type { ChangesGroupConfig } from '@/components/views/git/ChangesPanel';
 import { changesTreeFileOrder } from '@/components/views/git/changesTree';
+import { useWorkingReviewedFiles } from '@/components/views/git/useWorkingReviewedFiles';
+import { entryOf, type WorkingChangesGroup } from '@/components/views/git/workingChangeGroups';
+import { sameWorkingEntry, type WorkingEntry } from '@/components/views/git/workingEntry';
 
 export function useMobileTurnFiles(diffs: TurnSnapshotDiff[]) {
   return React.useMemo(() => {
@@ -44,59 +44,46 @@ export function useMobileTurnFiles(diffs: TurnSnapshotDiff[]) {
 type ComparisonReviewInput = Omit<Parameters<typeof useDiffReviewedFiles>[0], 'runtimeKey' | 'changedFiles'>;
 
 export function useMobileChangesReview({
-  runtimeKey, directory, mode, status, stagedFiles, workingFiles, groups, selectedDiff,
-  comparison, setRoute, clearCommentTargets,
+  runtimeKey, mode, groups, selectedDiff, comparison, openWorkingFile, setRoute, clearCommentTargets,
 }: {
   runtimeKey: string;
-  directory: string;
   mode: ChangesMode;
-  status: GitStatus | null;
-  stagedFiles: GitStatus['files'];
-  workingFiles: GitStatus['files'];
-  groups: ChangesGroupConfig[];
+  groups: WorkingChangesGroup[];
   selectedDiff: DiffData | null;
   comparison: ComparisonReviewInput & { files: GitComparisonFile[] | null; key: string | null };
+  openWorkingFile: (entry: WorkingEntry) => void;
   setRoute: (route: ChangesRoute) => void;
   clearCommentTargets: () => void;
 }) {
   const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
   const changesInTreeOrder = useUIStore((state) => state.gitChangesViewMode === 'tree');
-  const diffStats = status?.diffStats;
-  const stagedReviewFiles = React.useMemo(() => stagedFiles.map((file) => toWorkingFileEntry(file, 'staged', diffStats)), [stagedFiles, diffStats]);
-  const workingReviewFiles = React.useMemo(() => workingFiles.map((file) => toWorkingFileEntry(file, 'working', diffStats)), [workingFiles, diffStats]);
-  const staged = useDiffReviewedFiles({
-    runtimeKey, directory, activeDiffScope: 'staged', changedFiles: stagedReviewFiles, filesReady: status !== null,
-  });
-  const working = useDiffReviewedFiles({
-    runtimeKey, directory, activeDiffScope: 'working', changedFiles: workingReviewFiles, filesReady: status !== null,
-  });
+  const working = useWorkingReviewedFiles({ runtimeKey, groups });
   const comparisonReviewFiles = React.useMemo(
     () => (comparison.files ?? []).map((file) => ({ ...file, index: '', working_dir: file.status, isNew: file.status === 'A' })),
     [comparison.files],
   );
   const compared = useDiffReviewedFiles({ ...comparison, runtimeKey, changedFiles: comparisonReviewFiles });
-  const shownChangeGroups = React.useMemo(
-    () => unreviewedOnly ? groups.map((group) => {
-      const paths = group.id === 'staged' ? staged.reviewedPaths : working.reviewedPaths;
-      return { ...group, entries: group.entries.filter((file) => !paths.has(file.path)) };
-    }).filter((group) => group.entries.length > 0) : groups,
-    [groups, staged.reviewedPaths, unreviewedOnly, working.reviewedPaths],
+  const isWorkingReviewed = working.isReviewed;
+  const shownChangeGroups = React.useMemo<WorkingChangesGroup[]>(
+    () => unreviewedOnly ? groups.map((group) => (
+      { ...group, entries: group.entries.filter((file) => !isWorkingReviewed(entryOf(group, file.path))) }
+    )).filter((group) => group.entries.length > 0) : groups,
+    [groups, isWorkingReviewed, unreviewedOnly],
   );
   const finishReviewStep = () => {
     if (unreviewedOnly) setRoute(LIST_ROUTE);
   };
-  const toggleWorkingReview = (path: string, isStaged: boolean) => {
-    const review = isStaged ? staged : working;
-    review.toggleReviewed(path, selectedDiff);
-    if (review.reviewedPaths.has(path)) return;
+  const toggleWorkingReview = (entry: WorkingEntry) => {
+    const wasReviewed = working.isReviewed(entry);
+    working.toggleReviewed(entry, selectedDiff);
+    if (wasReviewed) return;
     const order = groups.flatMap((group) => {
       const entries = changesInTreeOrder ? changesTreeFileOrder(group.entries) : group.entries;
-      return entries.map((entry) => ({ path: entry.path, staged: group.id === 'staged' }));
+      return entries.map((file) => entryOf(group, file.path));
     });
-    const index = order.findIndex((entry) => entry.path === path && entry.staged === isStaged);
-    const next = order.find((entry, position) => position > index
-      && !(entry.staged ? staged : working).reviewedPaths.has(entry.path));
-    if (next) setRoute({ type: 'diff', ...next });
+    const index = order.findIndex((candidate) => sameWorkingEntry(candidate, entry));
+    const next = order.find((candidate, position) => position > index && !working.isReviewed(candidate));
+    if (next) openWorkingFile(next);
     else finishReviewStep();
   };
   const toggleComparisonReview = (path: string) => {
@@ -111,7 +98,7 @@ export function useMobileChangesReview({
   };
   return {
     unreviewedOnly, setUnreviewedOnly, shownChangeGroups, toggleWorkingReview, toggleComparisonReview,
-    isWorkingReviewed: (path: string, isStaged: boolean) => (isStaged ? staged : working).reviewedPaths.has(path),
+    isWorkingReviewed,
     comparisonReviewedPaths: compared.reviewedPaths,
   };
 }

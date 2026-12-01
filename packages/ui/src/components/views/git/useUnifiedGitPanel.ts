@@ -1,7 +1,7 @@
 import React from 'react';
 import { useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
 import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
-import type { WorkingEntrySelection } from './UnifiedWorkingChangesBody';
+import type { WorkingEntry } from './workingEntry';
 
 const WIDE_PANEL_MIN_WIDTH = 720;
 
@@ -54,6 +54,7 @@ export function useUnifiedGitPanel(options: {
 
   const handleScopeChange = React.useCallback((next: PendingDiffScope, options?: { remember?: boolean }) => {
     const normalized = normalizeScope(next);
+    setFocusRequest(null);
     setActiveScope(normalized);
     if (options?.remember !== false) {
       useUIStore.getState().setLastGitPanelScope(normalized);
@@ -136,8 +137,11 @@ export function useUnifiedGitPanel(options: {
   const isWide = !isMobile && wideByWidth;
 
   const [expandedWorkingKeys, setExpandedWorkingKeys] = React.useState<Set<string>>(() => new Set());
-  const [selectedWorkingEntry, setSelectedWorkingEntry] = React.useState<WorkingEntrySelection | null>(null);
+  const [selectedWorkingEntry, setSelectedWorkingEntry] = React.useState<WorkingEntry | null>(null);
   const [focusRequest, setFocusRequest] = React.useState<WorkingFocusRequest | null>(null);
+
+  if (!isActive && focusRequest !== null) setFocusRequest(null);
+  const dropFocusRequest = React.useCallback(() => setFocusRequest(null), []);
 
   const [prevTargetFilePath, setPrevTargetFilePath] = React.useState<string | null>(null);
   if (isActive && targetFilePath && prevTargetFilePath !== targetFilePath) {
@@ -181,5 +185,6 @@ export function useUnifiedGitPanel(options: {
     selectedWorkingEntry,
     setSelectedWorkingEntry,
     focusRequest,
+    dropFocusRequest,
   };
 }

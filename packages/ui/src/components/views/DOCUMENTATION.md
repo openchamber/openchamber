@@ -390,11 +390,22 @@ opens, read-only: no stage, discard or hunk actions. "Open as project" adds the
 folder as a project and opens a new session draft in it, where the Git panel
 commits. A repository row inside that listing keeps the separate-repository
 note without recursively reading its changes. The listing reads again when
-the entry's `contentRevision` moves. Mobile Changes still shows
-only the note for such a row.
+the entry's `contentRevision` moves. Mobile Changes shows only the note for
+such a row.
 
-Git, Changes, Walkthrough, pull requests and mobile Changes use the shared
-repository picker. Selection, discovery refresh and persistence belong to
+The desktop Git panel shows a nested repository that discovery listed as a
+repository of its own, with its own sections and actions, and leaves its
+`dir/` row out of the parent's rows. Mobile Changes lists the same
+repositories the same way ([`apps/DOCUMENTATION.md`](../../apps/DOCUMENTATION.md),
+*Changes and files*). The read-only `dir/` entry above remains for a nested
+repository that discovery did not list; on the phone its row opens to the
+separate-repository note.
+
+Changes, Walkthrough and pull requests use the shared repository picker. The
+desktop Git panel and mobile Changes list every repository instead
+([`git/DOCUMENTATION.md`](git/DOCUMENTATION.md), *Repositories of a project*)
+and name the active one as plain text in their header when there is more than
+one, or when it is not the project root itself. Selection, discovery refresh and persistence belong to
 [`useGitStore`](../../stores/DOCUMENTATION.md#usegitstorets) and
 `useNestedGitDirectory`; diff rows do not change that selection. A changed-file
 chip falling back to Changed does (*Last turn scope*), since the chip names a
@@ -521,9 +532,9 @@ cannot widen it beyond the panel. Explanations wrap within that column; code
 uses the shared diff wrap preference and scrolls horizontally when wrap is off.
 
 The Git panel header (`git/GitHeader.tsx`) collapses the same way. The
-repository picker truncates down to its icon and chevron first, then the
-branch picker; their names sit in a grid track with no minimum, so neither
-picker shrinks past its icons. Only while the pickers still overflow their slot
+active repository's name truncates away first, then the branch picker, whose
+name sits in a grid track with no minimum, so it never shrinks past its
+icon. Only while they still overflow their slot
 does the sync button drop its word, and at the narrowest widths its counts;
 its tooltip names both. The panel keeps its 320 px minimum.
 

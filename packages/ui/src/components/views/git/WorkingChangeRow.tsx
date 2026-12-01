@@ -6,10 +6,9 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { MultiFileDiffEntry } from '../diffView/MultiFileDiffEntry';
 import type { DiffData, FileEntry } from '../diffView/types';
+import type { HunkDiffAction } from './HunkActions';
 import type { WorkingEntryFindProps } from './useWorkingDiffNavigation';
 import { STAGED_ORIGIN, WORKING_ORIGIN } from './workingCommentOrigins';
-
-export type WorkingGroupId = 'staged' | 'unstaged';
 
 export const StageActionButton: React.FC<{
   symbol: '+' | '-';
@@ -32,22 +31,26 @@ export const StageActionButton: React.FC<{
 );
 
 export type WorkingRowActions = {
-  setExpanded: (groupId: WorkingGroupId, path: string, expanded: boolean) => void;
-  openInEditor: (path: string, diffData: DiffData | null, staged: boolean) => void;
-  toggleReviewed: (groupId: WorkingGroupId, path: string, diffData: DiffData | null) => void;
-  applyFileAction: (groupId: WorkingGroupId, path: string) => void;
-  revertFile: (groupId: WorkingGroupId, path: string) => void;
+  setExpanded: (groupId: string, path: string, expanded: boolean) => void;
+  openInEditor: (groupId: string, path: string, diffData: DiffData | null) => void;
+  toggleReviewed: (groupId: string, path: string, diffData: DiffData | null) => void;
+  applyFileAction: (groupId: string, path: string) => void;
+  revertFile: (groupId: string, path: string) => void;
+  hunkAction: (groupId: string, action: HunkDiffAction) => void;
 };
 
 type WorkingChangeRowProps = {
-  groupId: WorkingGroupId;
+  groupId: string;
+  staged: boolean;
   file: FileEntry;
   directory: string;
+  commentLabel?: string;
   visible: boolean;
   layout: 'inline' | 'side-by-side';
   wrapLines: boolean;
   hideWhitespace: boolean;
   isExpanded: boolean;
+  awaitsLineCounts: boolean;
   isOpeningInEditor: boolean;
   contentRevision: number;
   isReviewed: boolean;
@@ -65,12 +68,11 @@ const noopSelect = () => {};
 const noopRegisterSection = () => {};
 
 export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
-  groupId, file, directory, visible, layout, wrapLines, hideWhitespace, isExpanded, isOpeningInEditor,
+  groupId, staged, file, directory, commentLabel, visible, layout, wrapLines, hideWhitespace, isExpanded, awaitsLineCounts, isOpeningInEditor,
   contentRevision, isReviewed, actionSymbol, actionLabel, showRevert, isReverting, registerSectionRef,
   observeRow, initiallyNear, actions, registerViewerRef, onFindWordRequest, onFullContextChange, findReveal,
 }) => {
   const { t } = useI18n();
-  const staged = groupId === 'staged';
   const path = file.path;
   const [near, setNear] = React.useState(initiallyNear);
   const [focused, setFocused] = React.useState(false);
@@ -97,7 +99,8 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
     };
   }, [observeRow, path, registerSectionRef]);
   const onExpandedChange = React.useCallback((_path: string, expanded: boolean) => actions.setExpanded(groupId, path, expanded), [actions, groupId, path]);
-  const onOpenInEditor = React.useCallback((filePath: string, data: DiffData | null) => actions.openInEditor(filePath, data, staged), [actions, staged]);
+  const onOpenInEditor = React.useCallback((filePath: string, data: DiffData | null) => actions.openInEditor(groupId, filePath, data), [actions, groupId]);
+  const onHunkAction = React.useCallback((_path: string, action: HunkDiffAction) => actions.hunkAction(groupId, action), [actions, groupId]);
   const onToggleReviewed = React.useCallback((filePath: string, data: DiffData | null) => actions.toggleReviewed(groupId, filePath, data), [actions, groupId]);
   const live = !pressed && (everExpanded || near || focused || keepEntry);
   const expandFromPlaceholder = () => {
@@ -124,7 +127,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           hideWhitespace={hideWhitespace}
           isSelected={false}
           isExpanded={isExpanded}
-          isMounted={isExpanded}
+          isMounted={isExpanded && !awaitsLineCounts}
           onSelect={noopSelect}
           onExpandedChange={onExpandedChange}
           retentionRef={retentionRef}
@@ -135,7 +138,9 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           onOpenInEditor={onOpenInEditor}
           staged={staged}
           commentOrigin={staged ? STAGED_ORIGIN : WORKING_ORIGIN}
+          commentLabel={commentLabel}
           hunkActionsEnabled
+          onHunkAction={onHunkAction}
           contentRevision={contentRevision}
           isReviewed={isReviewed}
           onToggleReviewed={onToggleReviewed}

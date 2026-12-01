@@ -757,7 +757,7 @@ test('mobile changes last turn scope paints loading before the turn fetch settle
 // The working list swaps the resolution header for the comparison chrome.
 // The nested repository picker has to survive that swap: once auto-selection
 // resolves a nested repository there is no other way to switch repositories.
-test('keeps the nested repository picker reachable once the working list resolves a nested repository', async () => {
+test('names the active repository where the repository picker stood when the project lists more than one, and nothing for a project of one', async () => {
   const dom = new Window({ url: 'http://localhost' });
   dom.happyDOM.setWindowSize({ width: 390, height: 844 });
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -832,30 +832,41 @@ test('keeps the nested repository picker reachable once the working list resolve
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = (rootDirectory: string, repository: { rootIsGitRepo: boolean; gitDirectory: string; nestedRepos: string[] | null; nestedRepoSelection: string | null; repositoryOptions: string[] | null; repositoriesKnown: boolean; unreadable?: null }) => act(async () => {
+  const { deriveProjectRepositories } = await import('@/lib/projectRepositories');
+  type Listed = { rootIsGitRepo: boolean; gitDirectory: string; nestedRepos: string[] | null; nestedRepoSelection: string | null; repositoryOptions: string[] | null; repositoriesKnown: boolean };
+  const render = (rootDirectory: string, repository: Listed) => act(async () => {
+    const listed = deriveProjectRepositories({
+      root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos ?? [], completeness: 'complete',
+      searchesNested: true, activeDirectory: repository.gitDirectory, failedReads: new Set(),
+      stateOf: (directory) => {
+        const state = useGitStore.getState().directories.get(directory);
+        return state ? { isGitRepo: state.isGitRepo, repoUnreadable: state.repoUnreadable, status: state.status } : undefined;
+      },
+    });
     root.render(<SyncProvider sdk={SYNC_SDK} directory={rootDirectory}><I18nProvider><RuntimeAPIContext.Provider value={apis}>
-      <MobileChangesPane rootDirectory={rootDirectory} repository={{ unreadable: null, ...repository }} visible />
+      <MobileChangesPane rootDirectory={rootDirectory} repository={{ unreadable: null, ...repository, ...listed }} visible />
     </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
   });
+  const named = () => container.querySelector('[data-mobile-changes-repository]')?.textContent ?? null;
+  const picker = () => container.querySelector('[aria-label="Select a repository..."]');
   try {
     await render('/root', { rootIsGitRepo: false, gitDirectory: '/root/one', nestedRepos: ['/root/one', '/root/two'], nestedRepoSelection: '/root/one', repositoryOptions: ['/root/one', '/root/two'], repositoriesKnown: true });
-    let picker = container.querySelector('[aria-label="Select a repository..."]');
-    if (!picker) throw new Error('Missing nested repository picker in the working list header');
-    if (!picker.textContent?.includes('one')) throw new Error('Picker does not show the resolved repository');
+    expect(named()).toBe('one');
+    expect(picker()).toBeNull();
 
-    // A root that is a repository offers itself first, then what is nested.
+    // A root that is a repository is named itself, with what is nested listed under it.
     await render('/repo', { rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: ['/repo/sub'], nestedRepoSelection: null, repositoryOptions: ['/repo', '/repo/sub'], repositoriesKnown: true });
-    picker = container.querySelector('[aria-label="Select a repository..."]');
-    if (!picker?.textContent?.includes('repo')) throw new Error('Picker does not show the root repository');
+    expect(named()).toBe('repo');
 
-    // Picking the nested repository (a submodule) switches the surface to it.
+    // The nested repository (a submodule) made active is the one named.
     await render('/repo', { rootIsGitRepo: true, gitDirectory: '/repo/sub', nestedRepos: ['/repo/sub'], nestedRepoSelection: '/repo/sub', repositoryOptions: ['/repo', '/repo/sub'], repositoriesKnown: true });
-    picker = container.querySelector('[aria-label="Select a repository..."]');
-    if (!picker?.textContent?.includes('sub')) throw new Error('Picker does not show the selected nested repository');
+    expect(named()).toBe('sub');
+    expect(picker()).toBeNull();
 
-    // A root repository with nothing nested keeps the picker hidden.
-    await render('/repo', { rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true, unreadable: null });
-    if (container.querySelector('[aria-label="Select a repository..."]')) throw new Error('Picker should stay hidden without nested repositories');
+    // A root repository with nothing nested names no repository.
+    await render('/repo', { rootIsGitRepo: true, gitDirectory: '/repo', nestedRepos: null, nestedRepoSelection: null, repositoryOptions: null, repositoriesKnown: true });
+    expect(named()).toBeNull();
+    expect(picker()).toBeNull();
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = originalFetch;

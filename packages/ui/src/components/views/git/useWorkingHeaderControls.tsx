@@ -25,7 +25,6 @@ export type GitHeaderActionSources = {
   startReview: () => void;
   openWalkthrough: () => void;
   openPullRequest: () => void;
-  selectRepository: (repository: string) => void;
 };
 
 export function useGitHeaderActions(sources: GitHeaderActionSources) {
@@ -48,7 +47,6 @@ export function useGitHeaderActions(sources: GitHeaderActionSources) {
     onStartReview: useStableCallback(sources.startReview),
     onOpenWalkthrough: useStableCallback(sources.openWalkthrough),
     onOpenPullRequest: useStableCallback(sources.openPullRequest),
-    onSelectRepository: useStableCallback(sources.selectRepository),
   };
 }
 

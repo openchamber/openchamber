@@ -1,58 +1,103 @@
 import React from 'react';
-import { findRepoFile } from '@/lib/path-utils';
-import type { ChangesGroupConfig } from './ChangesPanel';
-import type { WorkingEntrySelection } from './UnifiedWorkingChangesBody';
+import { findFileRepository } from '@/lib/nestedRepositories';
+import { findRepoFile, toAbsoluteFilePath } from '@/lib/path-utils';
+import { useGitStore } from '@/stores/useGitStore';
 import type { WorkingFocusRequest } from './useUnifiedGitPanel';
 import { useScrollToSection } from './useScrollToSection';
+import { entryOf, type WorkingChangesGroup } from './workingChangeGroups';
+import { sectionEntryKey, workingEntryKey, type WorkingEntry } from './workingEntry';
 
-type WorkingGroupId = WorkingEntrySelection['groupId'];
+type RegisterSectionRef = (path: string, node: HTMLElement | null) => void;
+
+const requestedEntry = (
+  request: WorkingFocusRequest,
+  groups: readonly WorkingChangesGroup[],
+  root: string,
+  repositories: readonly string[],
+) => {
+  const stagedFirst = [...groups].sort((first, second) => (
+    Number((second.section === 'staged') === request.staged) - Number((first.section === 'staged') === request.staged)
+  ));
+  const file = toAbsoluteFilePath(root, request.path);
+  const repository = findFileRepository(file, repositories);
+  const candidates = repository ? stagedFirst.filter((group) => group.repository === repository) : stagedFirst;
+  for (const group of candidates) {
+    const listed = findRepoFile(repository ? file : request.path, group.repository, group.entries.map((entry) => entry.path));
+    if (listed) return { entry: entryOf(group, listed), repository };
+  }
+  for (const group of repository ? candidates : []) {
+    const inside = file.slice(repository ? repository.length + 1 : 0);
+    const folder = group.entries.find((entry) => entry.path.endsWith('/') && inside.startsWith(entry.path));
+    if (folder) return { entry: entryOf(group, folder.path), repository };
+  }
+  return { entry: null, repository };
+};
 
 export function useWorkingFocus(options: {
   focusRequest: WorkingFocusRequest | null;
-  groups: readonly ChangesGroupConfig[];
-  directory: string;
-  revealGroup: (groupId: WorkingGroupId) => void;
+  groups: readonly WorkingChangesGroup[];
+  root: string;
+  repositories: readonly string[];
+  revealGroup: (groupId: string) => void;
   expand: (key: string) => void;
-  select: (selection: WorkingEntrySelection) => void;
+  select: (entry: WorkingEntry) => void;
+  show: (entry: WorkingEntry) => void;
+  wantRepository?: (directory: string) => void;
+  expire: () => void;
 }) {
-  const { focusRequest, groups, directory, revealGroup, expand, select } = options;
-  const handledNonceRef = React.useRef(0);
+  const { focusRequest, groups, root, repositories, revealGroup, expand, select, show, wantRepository, expire } = options;
+  const handledRef = React.useRef<WorkingFocusRequest | null>(null);
+  const openRef = React.useRef<{ request: WorkingFocusRequest; readAt: number } | null>(null);
+  const wanted = React.useMemo(
+    () => (focusRequest ? requestedEntry(focusRequest, groups, root, repositories) : null),
+    [focusRequest, groups, repositories, root],
+  );
+  const awaited = wanted && !wanted.entry ? wanted.repository ?? root : null;
+  const readAt = useGitStore((state) => (awaited ? state.directories.get(awaited)?.lastStatusFetch ?? 0 : 0));
   const { registerSectionRef, scrollTo, cancel } = useScrollToSection();
 
-  const revealEntry = React.useCallback((selection: WorkingEntrySelection) => {
-    const key = `${selection.groupId}:${selection.path}`;
-    revealGroup(selection.groupId);
-    expand(key);
-    select(selection);
-  }, [expand, revealGroup, select]);
+  const open = React.useCallback((entry: WorkingEntry) => {
+    const group = groups.find((candidate) => candidate.repository === entry.repository && candidate.section === entry.section);
+    if (group) revealGroup(group.id);
+    expand(workingEntryKey(entry));
+  }, [expand, groups, revealGroup]);
 
-  const focus = React.useCallback((selection: WorkingEntrySelection) => {
-    revealEntry(selection);
-    scrollTo(`${selection.groupId}:${selection.path}`);
-  }, [revealEntry, scrollTo]);
+  const revealEntry = React.useCallback((entry: WorkingEntry) => {
+    open(entry);
+    show(entry);
+  }, [open, show]);
+
+  const focus = React.useCallback((entry: WorkingEntry) => {
+    open(entry);
+    select(entry);
+    scrollTo(workingEntryKey(entry));
+  }, [open, scrollTo, select]);
 
   React.useEffect(() => {
-    if (!focusRequest || focusRequest.nonce === handledNonceRef.current) return;
-    const ordered = [...groups].sort((a, b) => {
-      const aFirst = (a.id === 'staged') === focusRequest.staged ? 0 : 1;
-      const bFirst = (b.id === 'staged') === focusRequest.staged ? 0 : 1;
-      return aFirst - bFirst;
-    });
-    for (const group of ordered) {
-      const listed = findRepoFile(focusRequest.path, directory, group.entries.map((entry) => entry.path));
-      if (!listed) continue;
-      handledNonceRef.current = focusRequest.nonce;
-      focus({ groupId: group.id as WorkingGroupId, path: listed });
+    if (!focusRequest || !wanted || focusRequest === handledRef.current) return;
+    if (wanted.entry) {
+      handledRef.current = focusRequest;
+      focus(wanted.entry);
       return;
     }
-  }, [directory, focus, focusRequest, groups]);
+    if (openRef.current?.request !== focusRequest) {
+      openRef.current = { request: focusRequest, readAt };
+      if (wanted.repository) wantRepository?.(wanted.repository);
+      return;
+    }
+    if (readAt === openRef.current.readAt) return;
+    handledRef.current = focusRequest;
+    expire();
+  }, [expire, focus, focusRequest, readAt, wantRepository, wanted]);
 
-  const registerSectionRefs = React.useMemo(() => {
-    const forGroup = (groupId: WorkingGroupId) => (path: string, node: HTMLElement | null) => {
-      registerSectionRef(`${groupId}:${path}`, node);
+  const registerRefIn = React.useMemo(() => {
+    const known = new Map<string, RegisterSectionRef>();
+    return (sectionId: string): RegisterSectionRef => {
+      const register = known.get(sectionId) ?? ((path, node) => registerSectionRef(sectionEntryKey(sectionId, path), node));
+      known.set(sectionId, register);
+      return register;
     };
-    return { staged: forGroup('staged'), unstaged: forGroup('unstaged') };
   }, [registerSectionRef]);
 
-  return { registerSectionRef: registerSectionRefs, focus, revealEntry, cancel };
+  return { registerRefIn, focus, revealEntry, cancel };
 }

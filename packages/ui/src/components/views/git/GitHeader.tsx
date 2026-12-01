@@ -14,7 +14,6 @@ import { BranchSelector } from './BranchSelector';
 import { WorktreeBranchDisplay } from './WorktreeBranchDisplay';
 import { SyncActions } from './SyncActions';
 import { hasUncommittedTrackedChanges } from './changeStatus';
-import { NestedRepoPicker } from './NestedRepoPicker';
 import type {
   GitStatus,
   GitIdentityProfile,
@@ -90,10 +89,7 @@ interface GitHeaderProps {
   prChecks?: CISummary | null;
   pullRequestStack?: PullRequestStack | null;
   onOpenPullRequest?: () => void;
-  repositoryOptions?: string[];
-  selectedRepository?: string | null;
-  onSelectRepository?: (repository: string) => void;
-  repositoryRoot?: string;
+  repositoryName?: string | null;
 }
 
 const IDENTITY_ICON_MAP: Record<string, IconName> = {
@@ -358,10 +354,7 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
   prChecks,
   pullRequestStack,
   onOpenPullRequest,
-  repositoryOptions,
-  selectedRepository,
-  onSelectRepository,
-  repositoryRoot,
+  repositoryName,
 }) => {
   const inPanelHeader = useInContextPanelHeader();
   const { t } = useI18n();
@@ -378,7 +371,6 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
     return null;
   }
 
-  const repositoryOptionsForPicker = (repositoryOptions ?? []).filter(Boolean);
 
   const repositoryLink = repositoryLinkFromRemotes(remotes, [...knownIdentities, ...defaultSourceControlIdentities(providers)], providers);
   const repositoryDescriptor = repositoryLink ? descriptorOf(repositoryLink.provider) : null;
@@ -624,13 +616,8 @@ const GitHeaderBody: React.FC<GitHeaderProps> = ({
           switchBlockedNotice={(status.files?.length ?? 0) > 0 ? t('gitView.branch.switchBlockedNotice') : null}
         />
       )}
-      {repositoryOptionsForPicker.length > 0 && onSelectRepository ? (
-        <NestedRepoPicker
-          repositories={repositoryOptionsForPicker}
-          selectedRepository={selectedRepository ?? null}
-          onSelectRepository={onSelectRepository}
-          repositoryRoot={repositoryRoot}
-        />
+      {repositoryName ? (
+        <span dir="ltr" data-git-header-repository="" className="min-w-0 shrink-[100] truncate typography-ui-label text-muted-foreground">{repositoryName}</span>
       ) : null}
     </div>
   );

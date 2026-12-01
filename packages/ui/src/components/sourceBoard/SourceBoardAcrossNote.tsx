@@ -4,10 +4,9 @@ import type { AcrossExclusion, AcrossExclusionReason } from '@/components/refere
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { repositoryLabel } from '@/lib/nestedRepositories';
 import { unknownProviderDescriptor, type SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
-
-import { repositoryLabel } from './boardRepository';
 
 const REASON_KEYS = {
     unsupportedProvider: 'sourceBoard.across.reason.unsupportedProvider',

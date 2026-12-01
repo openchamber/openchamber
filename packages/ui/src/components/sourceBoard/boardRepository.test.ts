@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { choiceForFocus, folderOfRepository, repositoryLabel, resolveBoardRepository, resolveBoardTab, resolvePullLinkTarget, shouldRememberAll } from './boardRepository';
+import { choiceForFocus, folderOfRepository, resolveBoardRepository, resolveBoardTab, resolvePullLinkTarget, shouldRememberAll } from './boardRepository';
 import { repositoryUrlOfItemLink } from './openTrackerItem';
 import { githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { createRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
@@ -71,14 +71,6 @@ describe('resolveBoardRepository', () => {
     expect(resolveBoardRepository(ROOT, false, REPOS, { path: '/work/api', all: false }, true).directory).toBe('/work/api');
     expect(resolveBoardRepository(ROOT, false, REPOS, { path: null, all: false }, true).directory).toBe('/work/app');
     expect(resolveBoardRepository(ROOT, false, REPOS, { path: '/work/gone', all: false }, true).directory).toBe('/work/app');
-  });
-});
-
-describe('repositoryLabel', () => {
-  test('names a repository by its path below the root, the root by its folder name', () => {
-    expect(repositoryLabel('/work/team/app', ROOT)).toBe('team/app');
-    expect(repositoryLabel(ROOT, ROOT)).toBe('work');
-    expect(repositoryLabel('/elsewhere/app', ROOT)).toBe('/elsewhere/app');
   });
 });
 
