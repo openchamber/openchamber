@@ -3,6 +3,7 @@ import { estimateTimelineRowSize, type RowSizeMetrics } from '../lib/turns/rowSi
 import { readColumnWidth, readToolLineHeight } from '../timeline/timelineMetrics';
 import { readRememberedRowHeight, rememberRowHeight } from './rowHeightMemory';
 import { RowWindow } from './transcriptWindow';
+import { IdleBuilds } from './transcriptIdleBuild';
 import { anchorAtTop, nearestKeptAnchor, type RowAnchor } from './transcriptAnchor';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
@@ -98,6 +99,8 @@ export class TranscriptList {
     private windowTop = Number.NaN;
     private cancelWindowFrame: (() => void) | null = null;
     private readonly pendingBuild = new Set<Slot>();
+    private readonly idleBuilds = new IdleBuilds<Slot>({ connected: () => this.connected, owns: (slot) => this.slotByKey.get(slot.key) === slot, build: (slot) => this.buildSlot(slot),
+        commit: () => this.options.renderer.commit(), indexAt: (offset) => this.indexAtOffset(offset), scroller: () => this.options.scroller, shift: () => this.deferredShift });
     private readonly pendingRelease = new Set<Slot>();
     private cancelBuildFrame: (() => void) | null = null;
     private connected = false;
@@ -148,6 +151,7 @@ export class TranscriptList {
         this.resizeObserver.disconnect();
         this.listObserver.disconnect();
         this.cancelBuildFrame?.();
+        this.idleBuilds.stop();
         this.cancelBuildFrame = null;
         this.cancelRest?.();
         this.cancelRest = null;
@@ -782,7 +786,7 @@ export class TranscriptList {
                 this.cancelWindowFrame = null;
                 this.updateWindow(false);
             }
-            for (const slot of this.pendingBuild) if (this.slotByKey.get(slot.key) === slot) this.buildSlot(slot);
+            this.idleBuilds.take(this.pendingBuild);
             this.pendingBuild.clear();
             if (this.cancelWindowFrame === null) {
                 for (const slot of this.pendingRelease) if (this.slotByKey.get(slot.key) === slot) this.releaseSlot(slot);
