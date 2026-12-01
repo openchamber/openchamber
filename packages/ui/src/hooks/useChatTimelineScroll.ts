@@ -1236,7 +1236,7 @@ export const useChatTimelineScroll = ({
         restoreRef.current?.cancel();
     }, [cancelShowButtonTimer, clearGoToBottomReasserts]);
 
-    useActiveTurnSpy(scrollNode, onActiveTurnChange);
+    useActiveTurnSpy(null, onActiveTurnChange);
 
     return {
         scrollRef,

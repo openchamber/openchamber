@@ -16,6 +16,8 @@ import { SessionErrorNotice } from '@/components/chat/SessionErrorNotice';
 import { PromptNavigatorRail } from '../components/PromptNavigatorRail';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
+
+const SCROLLBAR_OFF = true as boolean;
 import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import { TranscriptForms } from '../TranscriptForms';
@@ -253,14 +255,14 @@ export const ChatViewport = React.memo(({
                         className="chat-scroll-fade chat-scroll-fade--end"
                         style={endFadeStyle}
                     />
-                    <OverlayScrollbar
+                    {SCROLLBAR_OFF ? null : <OverlayScrollbar
                         containerRef={scrollRef}
                         disableHorizontal
                         suppressVisibility={isProgrammaticFollowActive}
                         userIntentOnly
                         observeMutations={false}
                         onThumbDragStart={onScrollbarDrag}
-                    />
+                    />}
                     {showPromptNavigator && promptTurnIds.length >= 3 ? (
                         <PromptNavigatorRail
                             sessionId={currentSessionId}

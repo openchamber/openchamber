@@ -104,7 +104,7 @@ export class TranscriptList {
         commit: () => this.options.renderer.commit(), indexAt: (offset) => this.indexAtOffset(offset), scroller: () => this.options.scroller, shift: () => this.deferredShift });
     private readonly pendingRelease = new Set<Slot>();
     private cancelBuildFrame: (() => void) | null = null;
-    private connected = false;
+    private connected = false; private scrollTimer = 0;
     private initialized = false;
     private atEnd = true;
     private headerSize = 0;
@@ -137,7 +137,7 @@ export class TranscriptList {
         this.listObserver.observe(footer);
         this.listObserver.observe(scroller);
         for (const slot of this.slots) this.observe(slot);
-        scroller.addEventListener('scroll', this.onScroll, { passive: true });
+        this.scrollTimer = window.setInterval(this.onScroll, 100);
         list.addEventListener('focusout', this.retryRelease);
         this.requestWindow();
     }
@@ -145,7 +145,7 @@ export class TranscriptList {
     disconnect(): void {
         if (!this.connected) return;
         this.connected = false;
-        this.options.scroller.removeEventListener('scroll', this.onScroll);
+        window.clearInterval(this.scrollTimer);
         this.options.list.removeEventListener('focusout', this.retryRelease);
         this.cancelWindowFrame?.();
         this.cancelWindowFrame = null;
