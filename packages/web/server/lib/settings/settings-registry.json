@@ -440,6 +440,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "streamingSmoothFollowEnabled": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "collapsibleThinkingBlocks": {
       "scope": "profile"
     },

@@ -86,6 +86,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'eventStreamHint'
   | 'showReasoningTraces'
   | 'streamingAutoFollowEnabled'
+  | 'streamingSmoothFollowEnabled'
   | 'sessionRecapEnabled'
   | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled'
@@ -321,6 +322,7 @@ export const createInitialUIState = (): Pick<UIStore,
   eventStreamHint: null,
   showReasoningTraces: true,
   streamingAutoFollowEnabled: true,
+  streamingSmoothFollowEnabled: false,
   sessionRecapEnabled: true,
   sessionSuggestionEnabled: true,
   sessionWorkEnabled: true,
