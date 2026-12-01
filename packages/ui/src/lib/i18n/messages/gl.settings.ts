@@ -1,3 +1,4 @@
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
@@ -13,6 +14,7 @@ import { thirdPartyIntegrationI18n } from './third-party-integrations.i18n';
 import { extensionCatalogI18n } from './extension-catalog.i18n';
 import { extensionPowersI18n } from './extension-powers.i18n';
 export const settingsDict = {
+  ...workflowRunsSettingsI18n.gl,
   "settings.machines.title": "Máquinas",
   "settings.machines.description": "Outros equipos con OpenChamber. As súas sesións aparecen nesta ventá e, no escritorio, tamén podes cambiar unha ventá a un deles ou abrilo na súa propia ventá.",
   "settings.machines.empty": "Aínda non hai máquinas. Engade unha coa súa ligazón de vinculación, o seu enderezo e contrasinal, ou por SSH.",

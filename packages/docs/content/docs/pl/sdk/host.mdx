@@ -211,6 +211,16 @@ Migawka to `{ kind: "shells", scope, shells, ended }`, gdzie `scope` powtarza za
 
 OpenCode przechowuje wyjście zakończonego polecenia dla 25 ostatnio zakończonych poleceń w każdym katalogu. Zatrzymane polecenie od razu traci wyjście. Odczyt powłoki, której OpenChamber nigdy nie widział, albo wyjścia, którego OpenCode już nie ma, to `NOT_FOUND`. Tak samo zatrzymanie powłoki, która nie działa. Niezatwierdzone uprawnienie `shells` to `NOT_GRANTED`.
 
+## Wykonania przepływów pracy
+
+Zadeklaruj `workflows` w `contributes.capabilities`. Po zatwierdzeniu `listWorkflowRuns(sessionId)` pobiera aktualną listę wykonań zainicjowanych w tej sesji. Wykonania z sesji podrzędnych odczytuje się osobno. `onWorkflowRuns(sessionId, listener)` przekazuje stan początkowy i zmiany oraz zwraca funkcję anulującą subskrypcję.
+
+Lista zawiera do 100 wykonań, każde z maksymalnie 100 etapami i 100 agentami. Nazwy, opisy i tytuły etapów tworzy agent. Limity wynoszą odpowiednio 64, 500 i 120 znaków, także dla bieżącego etapu i etapu każdego agenta. Dane agenta zawierają `index` (od 0), `phase`, `state`, `sessionId`, `startedAt` i `endedAt`. Klucze i etykiety agentów, skrypty, polecenia, dzienniki, wyniki i odpowiedzi pozostają prywatne.
+
+Gdy sesja znika, subskrypcja kończy się ostatnim pustym stanem (`unavailable`). `openWorkflowRun(sessionId, runId)` wybiera wykonanie dostępne na liście w panelu przepływów pracy widocznego projektu.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` pomija 100 najnowszych wykonań. `runsTotal` liczy wszystkie zachowane wykonania sesji, a `agentsTotal` wszystkich agentów danego wykonania. `complete` ma wartość `true` tylko po wczytaniu wszystkich wykonań, etapów i agentów. W Mini Chat można odczytywać wykonania, ale `openWorkflowRun` zwraca `UNSUPPORTED`.
+
 ## Wiedza projektu
 
 Zadeklaruj `knowledge` w `contributes.capabilities`. Okno zatwierdzania mówi: „Przeglądaj plany i zadania w wiedzy wszystkich dodanych przez siebie projektów, w tym plany osobiste, i otwieraj plany. Notatki i pamięć agentów pozostają prywatne. Nie można niczego zmienić.” Użyj `projectId` z `listProjects()`. Bezwzględne ścieżki plików i katalog główny wiedzy obszaru Czaty też pozostają prywatne.

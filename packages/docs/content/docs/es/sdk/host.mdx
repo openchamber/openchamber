@@ -211,6 +211,16 @@ La instantánea es `{ kind: "shells", scope, shells, ended }`, donde `scope` rep
 
 OpenCode conserva la salida de un comando terminado para sus últimos 25 comandos terminados por directorio. Un comando detenido pierde su salida de inmediato. Leer un shell que OpenChamber nunca vio, o una salida que OpenCode ya no tiene, es `NOT_FOUND`. También lo es detener un shell que no está en ejecución. Una capacidad `shells` sin aprobar es `NOT_GRANTED`.
 
+## Ejecuciones de flujos de trabajo
+
+Declara `workflows` en `contributes.capabilities`. Con la aprobación del usuario, `listWorkflowRuns(sessionId)` consulta las ejecuciones iniciadas en esa sesión. Las ejecuciones de sesiones hijas se consultan por separado. `onWorkflowRuns(sessionId, listener)` entrega el estado inicial y los cambios, y devuelve una función para cancelar la suscripción.
+
+Cada consulta incluye hasta 100 ejecuciones, con hasta 100 fases y 100 agentes por ejecución. El agente escribe los nombres, las descripciones y los títulos de las fases. Se limitan a 64, 500 y 120 caracteres respectivamente, incluida la fase actual y la de cada agente. Cada agente incluye `index` (desde 0), `phase`, `state`, `sessionId`, `startedAt` y `endedAt`. Las claves y etiquetas de los agentes, los scripts, las instrucciones, los registros, los resultados y las respuestas siguen siendo privados.
+
+Si la sesión desaparece, la suscripción termina con un último estado vacío (`unavailable`). `openWorkflowRun(sessionId, runId)` selecciona una ejecución que ya aparece en el panel de flujos de trabajo del proyecto visible.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` omite las 100 ejecuciones más recientes. `runsTotal` cuenta todas las ejecuciones conservadas de la sesión, y `agentsTotal` cuenta todos los agentes de una ejecución. `complete` solo es `true` si el estado está listo e incluye todas las ejecuciones, fases y agentes. Mini Chat permite leer, pero `openWorkflowRun` devuelve `UNSUPPORTED`.
+
 ## Conocimiento del proyecto
 
 Declara `knowledge` en `contributes.capabilities`. El diálogo de aprobación dice: "Consulta los planes y las tareas en el conocimiento de todos los proyectos que has añadido, incluidos los planes personales, y abre un plan. Las notas y la memoria de los agentes siguen siendo privadas. No se puede modificar nada." Usa un `projectId` de `listProjects()`. Las rutas absolutas de archivos y la raíz de conocimiento de Chats también siguen siendo privadas.

@@ -211,6 +211,16 @@ Der Snapshot ist `{ kind: "shells", scope, shells, ended }`, wobei `scope` den B
 
 OpenCode behält die Ausgabe eines beendeten Befehls für seine letzten 25 beendeten Befehle pro Verzeichnis. Ein gestoppter Befehl verliert seine Ausgabe sofort. Eine Shell zu lesen, die OpenChamber nie gesehen hat, oder Ausgabe, die OpenCode nicht mehr hat, ist `NOT_FOUND`. Ebenso das Stoppen einer Shell, die nicht läuft. Eine nicht freigegebene Berechtigung `shells` ist `NOT_GRANTED`.
 
+## Workflow-Läufe
+
+Trage `workflows` in `contributes.capabilities` ein. Nach der Freigabe liest `listWorkflowRuns(sessionId)` die Läufe der angegebenen Sitzung neu ein. Läufe aus untergeordneten Sitzungen werden getrennt geführt. `onWorkflowRuns(sessionId, listener)` liefert den ersten Stand und Änderungen; der Aufruf gibt eine Funktion zum Abmelden zurück.
+
+Der Stand enthält bis zu 100 Läufe mit jeweils bis zu 100 Phasen und 100 Agenten. Der Agent schreibt Namen, Beschreibungen und Phasentitel. Sie sind auf 64, 500 bzw. 120 Zeichen begrenzt, auch bei der aktuellen Phase und der Phase eines Agenten. Agenteneinträge enthalten `index` (ab 0), `phase`, `state`, `sessionId`, `startedAt` und `endedAt`. Agentenschlüssel und -bezeichnungen, Skripte, Prompts, Protokolle, Ergebnisse und Agentenantworten bleiben privat.
+
+Wenn die Sitzung wegfällt, endet das Abonnement mit einem leeren Stand (`unavailable`). `openWorkflowRun(sessionId, runId)` wählt einen Lauf aus, der für das sichtbare Projekt bereits im Workflows-Bereich steht.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` überspringt die neuesten 100 Läufe. `runsTotal` zählt alle gespeicherten Läufe der Sitzung, `agentsTotal` alle Agenten eines Laufs. `complete` ist nur dann `true`, wenn ein geladener Stand alle Läufe, Phasen und Agenten enthält. Mini Chat unterstützt das Lesen, aber `openWorkflowRun` gibt dort `UNSUPPORTED` zurück.
+
 ## Projektwissen
 
 Trage `knowledge` in `contributes.capabilities` ein. Der Freigabedialog sagt: „Sieh dir im Projektwissen die Pläne und Aufgaben aller Projekte an, die du hinzugefügt hast, einschließlich persönlicher Pläne, und öffne einen Plan. Notizen und das Gedächtnis der Agents bleiben privat. Änderungen sind nicht möglich.“ Verwende eine `projectId` aus `listProjects()`. Absolute Dateipfade und der Wissensbereich von Chats bleiben ebenfalls privat.

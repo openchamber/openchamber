@@ -211,6 +211,16 @@ L'instantané est `{ kind: "shells", scope, shells, ended }`, où `scope` repren
 
 OpenCode garde la sortie des 25 dernières commandes terminées par dossier. Une commande arrêtée perd sa sortie immédiatement. Lire un shell qu'OpenChamber n'a jamais vu, ou une sortie qu'OpenCode n'a plus, donne `NOT_FOUND`. Arrêter un shell qui ne tourne pas aussi. Une capacité `shells` non approuvée donne `NOT_GRANTED`.
 
+## Exécutions de workflows
+
+Déclarez `workflows` dans `contributes.capabilities`. Après autorisation, `listWorkflowRuns(sessionId)` relit les exécutions lancées dans cette session. Les exécutions des sessions enfants sont à consulter séparément. `onWorkflowRuns(sessionId, listener)` envoie l'état initial et ses changements, puis renvoie une fonction de désabonnement.
+
+Chaque état contient jusqu'à 100 exécutions, avec jusqu'à 100 phases et 100 agents par exécution. L'agent rédige les noms, les descriptions et les titres des phases. Ils sont limités à 64, 500 et 120 caractères respectivement, y compris pour la phase actuelle et celle de chaque agent. Chaque agent est décrit par `index` (à partir de 0), `phase`, `state`, `sessionId`, `startedAt` et `endedAt`. Les clés et libellés des agents, les scripts, les prompts, les journaux, les résultats et les réponses restent privés.
+
+Si la session disparaît, l'abonnement se termine avec un dernier état vide (`unavailable`). `openWorkflowRun(sessionId, runId)` sélectionne une exécution déjà affichée dans le panneau Workflows du projet visible.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` passe les 100 exécutions les plus récentes. `runsTotal` compte toutes les exécutions conservées pour la session et `agentsTotal` tous les agents d'une exécution. `complete` vaut `true` uniquement si l'état est prêt et contient toutes les exécutions, phases et agents. Mini Chat permet la lecture, mais `openWorkflowRun` renvoie `UNSUPPORTED`.
+
 ## Connaissances du projet
 
 Déclarez `knowledge` dans `contributes.capabilities`. La boîte de dialogue d'approbation indique : « Consulte les plans et les tâches dans les connaissances de tous les projets que tu as ajoutés, y compris les plans personnels, et ouvre un plan. Les notes et la mémoire des agents restent privées. Rien ne peut être modifié. » Utilisez un `projectId` obtenu avec `listProjects()`. Les chemins absolus des fichiers et la racine des connaissances de Chats restent aussi privés.

@@ -211,6 +211,16 @@ if (projectId) {
 
 OpenCode は、ディレクトリごとに直近 25 件の終了したコマンドの出力を保持します。停止したコマンドの出力はすぐに失われます。OpenChamber が一度も見ていないシェルや、OpenCode がもう持っていない出力を読むと `NOT_FOUND` です。実行中でないシェルを停止しようとした場合も同じです。`shells` 権限が承認されていなければ `NOT_GRANTED` です。
 
+## ワークフローの実行
+
+`contributes.capabilities` に `workflows` を宣言します。承認後、`listWorkflowRuns(sessionId)` は指定したセッションで開始された実行の最新情報を取得します。子セッションで開始された実行は別に取得します。`onWorkflowRuns(sessionId, listener)` は初期状態と変更を通知し、購読解除用の関数を返します。
+
+スナップショットには最大 100 件の実行が含まれ、実行ごとに最大 100 フェーズと 100 エージェントを取得できます。名前、説明、フェーズのタイトルはエージェントが記述し、上限はそれぞれ 64、500、120 文字です。現在のフェーズと各エージェントのフェーズにも同じ上限が適用されます。各エージェントには `index`（0 始まり）、`phase`、`state`、`sessionId`、`startedAt`、`endedAt` が含まれます。エージェントのキーやラベル、スクリプト、プロンプト、ログ、結果、回答は公開されません。
+
+セッションがなくなると、空の `unavailable` を最後に通知して購読が終了します。`openWorkflowRun(sessionId, runId)` は表示中のプロジェクトのワークフローパネルに載っている実行を選択します。
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` は最新の 100 件を飛ばして取得します。`runsTotal` はセッションに保持されている実行の総数、`agentsTotal` は実行ごとのエージェントの総数です。`complete` が `true` になるのは、読み込みが完了し、すべての実行、フェーズ、エージェントが含まれる場合だけです。Mini Chat では読み取りができますが、`openWorkflowRun` は `UNSUPPORTED` を返します。
+
 ## プロジェクトナレッジ
 
 `contributes.capabilities` に `knowledge` を宣言します。承認ダイアログには「追加したすべてのプロジェクトのプロジェクトナレッジで、個人用の計画を含む計画や ToDo を確認し、計画を開けます。メモとエージェントのメモリは非公開のままです。内容は変更できません。」と表示されます。`listProjects()` から取得した `projectId` を使ってください。絶対ファイルパスと Chats のナレッジのルートも非公開のままです。

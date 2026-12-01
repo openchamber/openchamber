@@ -24,6 +24,7 @@ const CAPABILITY_ROWS = {
   model: { icon: 'sparkling', titleKey: 'settings.extensions.capability.model', detailKey: 'settings.extensions.capability.model.detail' },
   shells: { icon: 'terminal-box', titleKey: 'settings.extensions.capability.shells', detailKey: 'settings.extensions.capability.shells.detail' },
   knowledge: { icon: 'file-list-2', titleKey: 'settings.extensions.capability.knowledge', detailKey: 'settings.extensions.capability.knowledge.detail' },
+  workflows: { icon: 'flow-chart', titleKey: 'settings.extensions.capability.workflows', detailKey: 'settings.extensions.capability.workflows.detail' },
   microphone: { icon: 'mic', titleKey: 'settings.extensions.capability.microphone', detailKey: 'settings.extensions.capability.microphone.detail' },
   conversation: { icon: 'chat-history', titleKey: 'settings.extensions.capability.conversation', detailKey: 'settings.extensions.capability.conversation.detail' },
   filesystem: { icon: 'hard-drive-2', titleKey: 'settings.extensions.capability.filesystem', detailKey: 'settings.extensions.capability.filesystem.detail' },

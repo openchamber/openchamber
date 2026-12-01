@@ -211,6 +211,16 @@ if (projectId) {
 
 OpenCode는 디렉터리마다 최근에 끝난 명령 25개의 출력만 보관합니다. 중지된 명령은 출력을 바로 잃습니다. OpenChamber가 본 적 없는 셸이나 OpenCode에 더 이상 없는 출력을 읽으면 `NOT_FOUND`입니다. 실행 중이 아닌 셸을 중지해도 마찬가지입니다. `shells` 권한이 승인되지 않았으면 `NOT_GRANTED`입니다.
 
+## 워크플로 실행
+
+`contributes.capabilities`에 `workflows`를 선언합니다. 승인 후 `listWorkflowRuns(sessionId)`는 지정한 세션에서 시작한 실행의 최신 상태를 읽습니다. 하위 세션에서 시작된 실행은 따로 조회합니다. `onWorkflowRuns(sessionId, listener)`는 초기 상태와 변경 사항을 전달하고 구독을 해제하는 함수를 반환합니다.
+
+스냅샷에는 실행이 최대 100개, 실행마다 단계와 에이전트가 각각 최대 100개 포함됩니다. 이름, 설명, 단계 제목은 에이전트가 작성하며 각각 64자, 500자, 120자로 제한됩니다. 현재 단계와 각 에이전트의 단계에도 같은 제한이 적용됩니다. 각 에이전트 항목에는 `index`(0부터 시작), `phase`, `state`, `sessionId`, `startedAt`, `endedAt`이 포함됩니다. 에이전트 키와 레이블, 스크립트, 프롬프트, 로그, 결과, 답변은 공개되지 않습니다.
+
+세션이 사라지면 빈 `unavailable` 상태를 마지막으로 보내고 구독을 종료합니다. `openWorkflowRun(sessionId, runId)`는 현재 프로젝트의 워크플로 패널에 이미 표시되는 실행을 선택합니다.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })`는 최신 실행 100개를 건너뜁니다. `runsTotal`은 세션에 보관된 전체 실행 수이며 `agentsTotal`은 실행의 전체 에이전트 수입니다. 로드가 완료되고 모든 실행, 단계, 에이전트가 포함된 경우에만 `complete`가 `true`입니다. 미니 채팅에서는 조회할 수 있지만 `openWorkflowRun`은 `UNSUPPORTED`를 반환합니다.
+
 ## 프로젝트 지식
 
 `contributes.capabilities`에 `knowledge`를 선언하세요. 승인 대화 상자에는 "추가한 모든 프로젝트의 프로젝트 지식에서 개인 계획을 포함한 계획과 할 일을 보고 계획을 열 수 있습니다. 노트와 에이전트 메모리는 비공개로 유지됩니다. 내용은 변경할 수 없습니다."라고 표시됩니다. 프로젝트 ID는 `listProjects()`에서 가져오세요. 절대 파일 경로와 Chats의 지식 루트도 비공개로 유지됩니다.

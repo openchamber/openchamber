@@ -18,6 +18,10 @@ This module owns workflow response parsing, event-fed run state, saved-workflow 
 
 ## Decisions
 
+### Why the routed opener takes the workflow scope
+
+The caller resolves the scope from the shown project. The UI store imports only the workflow selection and draft store, since importing the whole panel pulls session and directory stores into its initialization. The routed action then reveals the same run screen in the window that owns the panel.
+
 ### Why workflow reads resolve the session store at request time
 
 The sync provider subscribes to run activity during module initialization.

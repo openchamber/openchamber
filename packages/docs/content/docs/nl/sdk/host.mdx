@@ -211,6 +211,16 @@ De momentopname is `{ kind: "shells", scope, shells, ended }`, waarbij `scope` h
 
 OpenCode bewaart de uitvoer van beëindigde opdrachten voor de laatste 25 beëindigde opdrachten per map. Een gestopte opdracht verliest haar uitvoer meteen. Een shell lezen die OpenChamber nooit zag, of uitvoer die OpenCode niet meer heeft, geeft `NOT_FOUND`. Hetzelfde geldt voor het stoppen van een shell die niet draait. Een niet-goedgekeurd recht `shells` geeft `NOT_GRANTED`.
 
+## Workflowuitvoeringen
+
+Declareer `workflows` in `contributes.capabilities`. Na goedkeuring haalt `listWorkflowRuns(sessionId)` de uitvoeringen uit die sessie opnieuw op. Uitvoeringen uit onderliggende sessies vraag je afzonderlijk op. `onWorkflowRuns(sessionId, listener)` geeft de eerste stand en wijzigingen door en retourneert een functie om het abonnement op te zeggen.
+
+Een momentopname telt maximaal 100 uitvoeringen, met elk maximaal 100 fasen en 100 agents. De agent schrijft namen, beschrijvingen en fasetitels. De limieten zijn respectievelijk 64, 500 en 120 tekens, ook voor de huidige fase en de fase van elke agent. Per agent krijg je `index` (vanaf 0), `phase`, `state`, `sessionId`, `startedAt` en `endedAt`. Sleutels en labels van agents, scripts, prompts, logboeken, resultaten en antwoorden blijven privé.
+
+Verdwijnt de sessie, dan eindigt het abonnement met een lege stand (`unavailable`). `openWorkflowRun(sessionId, runId)` selecteert een uitvoering die al in het workflowpaneel van het zichtbare project staat.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` slaat de nieuwste 100 uitvoeringen over. `runsTotal` telt alle bewaarde uitvoeringen van de sessie en `agentsTotal` alle agents van een uitvoering. `complete` is alleen `true` als de momentopname klaar is en alle uitvoeringen, fasen en agents bevat. In Mini Chat kun je de uitvoeringen lezen, maar `openWorkflowRun` geeft `UNSUPPORTED` terug.
+
 ## Projectkennis
 
 Declareer `knowledge` in `contributes.capabilities`. Het goedkeuringsvenster zegt: "Bekijk de plannen en taken in Projectkennis voor elk project dat u hebt toegevoegd, inclusief persoonlijke plannen, en open een plan. Notities en het geheugen van agents blijven privé. Er kan niets worden gewijzigd." Gebruik een `projectId` uit `listProjects()`. Absolute bestandspaden en de kennismap van Chats blijven ook privé.

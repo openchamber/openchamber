@@ -8,6 +8,7 @@ import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './sessi
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
 import type { GuestKnowledgeMessage, GuestKnowledgeResult, HostKnowledgeMessage } from './knowledge.ts';
+import type { GuestWorkflowMessage, GuestWorkflowRunsSnapshot, HostWorkflowRunsMessage } from './workflows.ts';
 import type { SessionSnapshot, GuestProjectIcon, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 import type { Envelope, GuestCall } from './wire.ts';
 export type { GuestCall } from './wire.ts';
@@ -166,7 +167,7 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 
 export type HostResultPayload =
   | GuestStorageResult
-  | GuestWorkspaceSnapshot | GuestProjectIcon | GuestKnowledgeResult
+  | GuestWorkspaceSnapshot | GuestProjectIcon | GuestKnowledgeResult | GuestWorkflowRunsSnapshot
   | GuestShellOutputResult
   | GuestShellStopResult
   | GuestServiceResult
@@ -503,7 +504,7 @@ export type HostMicrophoneEndedMessage = Envelope & { type: 'microphone-ended'; 
 export type HostMessage =
   | (Envelope & { type: 'workspace'; payload: GuestWorkspaceUpdate })
   | HostShellsMessage
-  | HostKnowledgeMessage
+  | HostKnowledgeMessage | HostWorkflowRunsMessage
   | HostMicrophoneAudioMessage
   | HostMicrophoneEndedMessage
   | HostReadyMessage
@@ -576,7 +577,7 @@ export type GuestMessage =
   | GuestShellsUnsubscribeMessage
   | GuestShellOutputMessage
   | GuestShellStopMessage
-  | GuestKnowledgeMessage
+  | GuestKnowledgeMessage | GuestWorkflowMessage
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
   | GuestPickModelMessage
@@ -715,7 +716,7 @@ export const readHostMessage = (data: MessageEvent['data']): HostMessage | null 
   const wire = asWireRecord(data);
   if (!wire || wire.channel !== OPENCHAMBER_SDK_CHANNEL || wire.v !== OPENCHAMBER_SDK_API_VERSION) return null;
   if (wire.type === 'result') return readResultMessage(wire);
-  if (!HOST_PUSH_TYPES.has(String(wire.type)) || Object(wire.payload) !== wire.payload) return null;
+  if ((wire.type !== 'workflow-runs' && !HOST_PUSH_TYPES.has(String(wire.type))) || Object(wire.payload) !== wire.payload) return null;
   // SAFETY: envelope and discriminant verified above and the sender is the
   // trusted parent frame; protocol.ts asserts these push shapes against the
   // host's own schema at compile time.

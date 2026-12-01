@@ -211,6 +211,21 @@ The snapshot is `{ kind: "shells", scope, shells, ended }`, with `scope` echoing
 
 OpenCode keeps an ended command's output for its latest 25 ended commands per directory. A stopped command loses its output right away. Reading a shell OpenChamber never saw, or output OpenCode no longer has, is `NOT_FOUND`. So is stopping a shell that is not running. An unapproved `shells` capability is `NOT_GRANTED`.
 
+## Workflow runs
+
+Declare `workflows` in `contributes.capabilities` and get the user's approval.
+Use the ID of a session the host knows, such as `ready.session.id`.
+
+| Method | What it does |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Reads a fresh page of runs proposed in that session, newest 100 by default. Pass `runsOffset: 100` in the options for the next page. Runs proposed by child sessions are separate. |
+| `onWorkflowRuns(sessionId, listener)` | Sends the first page and changes to it. Await it for the unsubscribe function. |
+| `openWorkflowRun(sessionId, runId)` | Opens a run listed for the visible project without changing chats. On a phone it opens the Workflows tab. Returns `UNSUPPORTED` in Electron Mini Chat. |
+
+Snapshots include `runsTotal` before paging and `complete`, which is true only when a ready snapshot includes every retained run and all its phases and agents, with no phase title cut short. Each run includes up to 100 phases and 100 agents. Compare the run's `agentsTotal` with `agents.length` to detect omitted agents. Agents write run names, descriptions, and phase titles. These are capped at 64, 500, and 120 characters respectively, including the current phase and each agent's phase. Agent entries contain `index` (zero-based), `phase`, `state`, `sessionId`, `startedAt`, and `endedAt`. Agent keys and labels, scripts, prompts, logs, results, and agent answers stay private.
+
+A snapshot can be `loading`, `ready`, `error`, or `unavailable`. An error retains any previous runs. An unavailable snapshot is empty. If the session is removed, the subscription sends one final `unavailable` snapshot and ends. See the [workflow runs reference](https://github.com/openchamber/openchamber/blob/main/packages/sdk/WORKFLOW_RUNS.md) for run states, fields, and error codes.
+
 ## Project knowledge
 
 Declare `knowledge` in `contributes.capabilities`. The approval dialog says: "See the plans and todos in Project knowledge for every project you've added, including personal plans, and open a plan. Notes and agent memory stay private. Nothing can be changed." Use a `projectId` from `listProjects()`. Absolute file paths and the Chats knowledge root also stay private.

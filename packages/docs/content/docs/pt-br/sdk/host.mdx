@@ -211,6 +211,16 @@ O snapshot é `{ kind: "shells", scope, shells, ended }`, com `scope` repetindo 
 
 O OpenCode guarda a saída de um comando encerrado para os 25 últimos comandos encerrados de cada diretório. Um comando interrompido perde a saída na hora. Ler um shell que o OpenChamber nunca viu, ou uma saída que o OpenCode não tem mais, é `NOT_FOUND`. Interromper um shell que não está rodando também. Uma capacidade `shells` não aprovada é `NOT_GRANTED`.
 
+## Execuções de fluxos de trabalho
+
+Declare `workflows` em `contributes.capabilities`. Com a aprovação do usuário, `listWorkflowRuns(sessionId)` consulta as execuções iniciadas naquela sessão. As execuções das sessões filhas são consultadas separadamente. `onWorkflowRuns(sessionId, listener)` envia o estado inicial e as mudanças e retorna uma função para cancelar a assinatura.
+
+A consulta inclui até 100 execuções, com até 100 etapas e 100 agentes por execução. O agente escreve os nomes, as descrições e os títulos das etapas. Os limites são de 64, 500 e 120 caracteres, respectivamente, inclusive para a etapa atual e a de cada agente. Cada agente inclui `index` (a partir de 0), `phase`, `state`, `sessionId`, `startedAt` e `endedAt`. Chaves e rótulos dos agentes, scripts, prompts, logs, resultados e respostas continuam privados.
+
+Se a sessão desaparecer, a assinatura termina com um último estado vazio (`unavailable`). `openWorkflowRun(sessionId, runId)` seleciona uma execução que já aparece no painel de fluxos de trabalho do projeto visível.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` pula as 100 execuções mais recentes. `runsTotal` conta todas as execuções mantidas na sessão e `agentsTotal` conta todos os agentes de uma execução. `complete` só é `true` quando o estado está pronto e inclui todas as execuções, etapas e agentes. O Mini Chat permite a leitura, mas `openWorkflowRun` retorna `UNSUPPORTED`.
+
 ## Conhecimento do projeto
 
 Declare `knowledge` em `contributes.capabilities`. O diálogo de aprovação diz: "Veja os planos e as tarefas no conhecimento de todos os projetos que você adicionou, incluindo planos pessoais, e abra um plano. As notas e a memória dos agentes continuam privadas. Nada pode ser alterado." Use um `projectId` de `listProjects()`. Caminhos absolutos de arquivos e a raiz de conhecimento de Chats também continuam privados.
