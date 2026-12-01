@@ -319,6 +319,7 @@ const uiStorePersistOptions = {
     isSessionCreateDialogOpen: state.isSessionCreateDialogOpen,
     showReasoningTraces: state.showReasoningTraces,
     streamingAutoFollowEnabled: state.streamingAutoFollowEnabled,
+    streamingSmoothFollowEnabled: state.streamingSmoothFollowEnabled,
     sessionRecapEnabled: state.sessionRecapEnabled,
     sessionSuggestionEnabled: state.sessionSuggestionEnabled,
     sessionWorkEnabled: state.sessionWorkEnabled,

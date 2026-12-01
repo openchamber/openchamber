@@ -147,6 +147,8 @@ const MessagesTab: React.FC = () => {
   const setShowTurnChangedFiles = useUIStore((state) => state.setShowTurnChangedFiles);
   const streamingAutoFollowEnabled = useUIStore((state) => state.streamingAutoFollowEnabled);
   const setStreamingAutoFollowEnabled = useUIStore((state) => state.setStreamingAutoFollowEnabled);
+  const streamingSmoothFollowEnabled = useUIStore((state) => state.streamingSmoothFollowEnabled);
+  const setStreamingSmoothFollowEnabled = useUIStore((state) => state.setStreamingSmoothFollowEnabled);
   const chatWidth = useUIStore((state) => state.chatWidth);
   const setChatWidth = useUIStore((state) => state.setChatWidth);
   const promptNavigatorEnabled = useUIStore((state) => state.promptNavigatorEnabled);
@@ -290,6 +292,15 @@ const MessagesTab: React.FC = () => {
             ariaLabel={t('settings.openchamber.visual.field.streamingAutoFollowAria')}
             info={t('settings.openchamber.visual.field.streamingAutoFollowInfo')}
             settingsItem="chat.streaming-auto-follow"
+          />
+          <SettingsCheckboxRow
+            checked={streamingSmoothFollowEnabled}
+            onChange={setStreamingSmoothFollowEnabled}
+            disabled={!streamingAutoFollowEnabled}
+            label={t('settings.openchamber.visual.field.streamingSmoothFollow')}
+            ariaLabel={t('settings.openchamber.visual.field.streamingSmoothFollowAria')}
+            info={t('settings.openchamber.visual.field.streamingSmoothFollowInfo')}
+            settingsItem="chat.streaming-smooth-follow"
           />
           <SettingsCheckboxRow
             checked={collapsibleUserMessages}

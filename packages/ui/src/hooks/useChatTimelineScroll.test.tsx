@@ -134,6 +134,32 @@ test('cancels a pending follow frame and can schedule again after effect reconne
     expect(node.scrollTop).toBe(node.scrollHeight - node.clientHeight);
 });
 
+test('the smooth follow setting glides toward the end and applies without a reload', async () => {
+    const initial = useUIStore.getState().streamingSmoothFollowEnabled;
+    try {
+        useUIStore.getState().setStreamingSmoothFollowEnabled(true);
+        await render('visible'); await frame();
+        node.scrollTop = 100;
+        act(() => scroll.onTimelineDataChange());
+        await frame();
+        // The follow frame started a glide, and its first frame moves toward the end.
+        expect(frames.size).toBe(1);
+        await frame();
+        expect(node.scrollTop).toBeGreaterThan(100);
+        expect(node.scrollTop).toBeLessThan(node.scrollHeight - node.clientHeight);
+        // Turned off again, the next follow lands at once.
+        act(() => useUIStore.getState().setStreamingSmoothFollowEnabled(false));
+        while (frames.size > 0) await frame();
+        node.scrollTop = 100;
+        act(() => scroll.onTimelineDataChange());
+        await frame();
+        expect(frames.size).toBe(0);
+        expect(node.scrollTop).toBe(node.scrollHeight - node.clientHeight);
+    } finally {
+        useUIStore.getState().setStreamingSmoothFollowEnabled(initial);
+    }
+});
+
 for (const leaving of ['first reading position', 'changed reading position', 'end'] as const) {
     test(`captures ${leaving} before a retained transcript hides and restores on return`, async () => {
         const key = `retained-${leaving}`;
