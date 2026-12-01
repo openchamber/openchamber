@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { subscribeDurationTicker } from '@/hooks/useDurationTicker';
 import { usePublishToolRowContent } from '@/hooks/usePublishToolRowContent';
-import type { ToolPart } from '@/lib/opencode/model';
+import { isFinalToolStatus, type ToolPart } from '@/lib/opencode/model';
 import { readBackgroundShellID, readRunningShellID } from '@/lib/opencode/background-shell';
 import { toolContentShellChars } from '@/lib/opencode/toolContentShells';
 import { guestToolHeaderReadsOutput, renderGuestToolHeader, type GuestToolRule } from '@/lib/guests/tool-presentation';
@@ -38,13 +38,18 @@ export type ExpandableToolRowInput = Pick<ToolPartProps, 'part' | 'animateTailTe
 
 const descriptionString = z.string().optional();
 
-function shownToolPart(part: ToolPart, resolve: (name: string) => GuestToolRule | null): ToolPart {
-    if (!isExecuteTool(part.tool)) return part;
+function toolRowParts(part: ToolPart, resolve: (name: string) => GuestToolRule | null) {
+    if (!isExecuteTool(part.tool) || !isFinalToolStatus(part.state.status)) return { header: part };
     const metadata = 'metadata' in part.state ? part.state.metadata : undefined;
     const sole = soleNamedCall(metadata);
-    const direct = !sole && part.state.status === 'completed' ? soleDirectCall(metadata) : undefined;
-    const shown = sole ?? (direct && resolve(direct.tool) ? direct : undefined);
-    return shown ? { ...part, tool: shown.tool, state: { ...part.state, input: shown.input } } : part;
+    if (sole) {
+        return { header: part, namedBody: { ...part, tool: sole.tool, state: { ...part.state, input: sole.input } } };
+    }
+    const direct = part.state.status === 'completed' ? soleDirectCall(metadata) : undefined;
+    const shown = direct && resolve(direct.tool)
+        ? { ...part, tool: direct.tool, state: { ...part.state, input: direct.input } }
+        : part;
+    return { header: shown };
 }
 
 function controllerFor(part: ToolPart): ToolController | undefined {
@@ -181,7 +186,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     let agentLabel = '';
     let previousChevron: string | undefined;
     let rowProps: ToolRowContentProps | undefined;
-    let displayPart: ToolPart | undefined;
+    let displayParts: ReturnType<typeof toolRowParts> | undefined;
     let snapshotPart: ToolPart | undefined;
     let presentationResolver: ((name: string) => GuestToolRule | null) | undefined;
     let multi = false;
@@ -384,9 +389,11 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         if (body.style.overflow !== overflow) body.style.overflow = overflow;
         if (body.style.overflowAnchor !== 'none') body.style.overflowAnchor = 'none';
         if (bodyReady) {
-            const react = <ToolBoundary part={part} context={nextContext} fallback={bodyFallback}>
-                <ExpandedToolIsland part={part} directory={directory} onToggle={onToggle}
-                    onShowPopup={current.onShowPopup} presentation={presentation} headerActionsSlot={multi ? null : actionsSlot} />
+            const bodyPart = displayParts?.namedBody ?? part;
+            const bodyPresentation = bodyPart === part ? presentation : readPresentation(bodyPart.tool);
+            const react = <ToolBoundary part={bodyPart} context={nextContext} fallback={bodyFallback}>
+                <ExpandedToolIsland part={bodyPart} directory={directory} onToggle={onToggle}
+                    onShowPopup={current.onShowPopup} presentation={bodyPresentation} headerActionsSlot={multi ? null : actionsSlot} />
             </ToolBoundary>;
             if (bodyIsland) bodyIsland.update(react);
             else bodyIsland = nextContext.islands.mount(body, react);
@@ -420,11 +427,12 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
 
     function refresh() {
         const resolver = nextContext.toolRows?.resolvePresentation;
-        if (!displayPart || current.part !== snapshotPart || resolver !== presentationResolver) {
-            displayPart = shownToolPart(current.part, readPresentation);
+        if (!displayParts || current.part !== snapshotPart || resolver !== presentationResolver) {
+            displayParts = toolRowParts(current.part, readPresentation);
             snapshotPart = current.part;
             presentationResolver = resolver;
         }
+        const displayPart = displayParts.header;
         const props = { ...current, part: displayPart, isExpanded: expanded, isMobile: nextContext.device.isMobile, onToggle };
         const controller = controllerFor(displayPart);
         if (controller) {

@@ -440,13 +440,13 @@
         {
           "id": "openchamber-call",
           "kind": "path",
-          "title": "A script's one OpenChamber call reads as that tool's action, and opens to its own view with the raw answer a click away",
+          "title": "A script's one OpenChamber call keeps its action summary and opens to its own view with the raw answer a click away",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Tools openchamber call"},
             {"do": "session.send", "session": "s", "prompt": "Save the verify note to the project knowledge."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.toolRow", "text": "Knowledge"},
-            {"do": "see", "on": "chat.toolRow", "text": "Saved to project knowledge · The verify runner answers from a fixture model."},
+            {"do": "see", "on": "chat.toolRow", "text": "knowledge.save"},
             {"do": "click", "on": "chat.toolRow", "text": "Knowledge"},
             {"do": "see", "on": "chat.toolAction", "text": "Open in Project knowledge"},
             {"do": "click", "on": "chat.toolAction", "text": "Show the raw answer"},

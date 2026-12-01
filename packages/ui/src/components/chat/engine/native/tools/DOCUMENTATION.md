@@ -36,6 +36,13 @@ the row is collapsed. The same React controllers publish those values to the
 native header, so both transcripts follow the same live state. The body and
 its output remain unmounted until expansion.
 
+### Why scripts keep their summary when a named tool has its own view
+
+The first nested call is only a partial list while the script runs. Use its
+action in the script summary throughout execution and after completion. Once
+the script settles with one named call, its expanded body can give that call's
+result its own view without changing the header.
+
 ### Why tool buttons use the list tooltip
 
 Image open, quick open, patch file, subtask and stop buttons supply their
