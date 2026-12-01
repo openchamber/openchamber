@@ -43,11 +43,13 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   four window edges (after a scroll, only once the viewport has moved a
   quarter viewport since the last pass: the window builds three viewports
   ahead, so the edges cannot be reached sooner), builds the shells inside the build window and checks
-  only built rows for release. The frame builds only the shells within half a
-  viewport of the screen; the rest of the build window is built in idle time
-  (`transcriptIdleBuild.ts`), nearest the screen first, each row with its
-  layout forced in that task, so the scroll frame pays style and layout only
-  for rows it is about to show. After a change of rows it waits one
+  only built rows for release. The pass builds at once only the shells within
+  a viewport of the screen and the sticky prompt rows it wants; the rest of the
+  build window is built in idle time (`transcriptIdleBuild.ts`), nearest the
+  screen first, at most 4 ms a slice, each row with its layout forced in that
+  task, so the scroll frame pays style and layout only for rows it is about to
+  show. Each pass replaces the idle queue, and a slice waits while a newer pass
+  is pending. After a change of rows it waits one
   frame, so the window is read after the resize observer has kept the reader
   in place. Queued builds and releases run after a fresh window pass when one
   is waiting, so a jump never releases the row it lands on. Rows a selection spans and a row holding
