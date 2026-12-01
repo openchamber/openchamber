@@ -2342,6 +2342,20 @@ and the transcript stand on every frame of a keyboard open, and
 `profile:ios keyboard` times tap to keyboard. The simulator's timing is the
 Mac's, not the phone's.
 
+### Why the focused browser pin measures the composer slot
+
+On mobile draft pages and in Android browser chats, the focused normal-height
+form takes the horizontal overlap of its live `[data-composer-slot]` and the
+visual viewport. The slot still follows the column after the form becomes fixed,
+when measuring the form would read back its last pinned width. The viewport alone
+cannot account for the column's edges. Both measurements use physical horizontal
+coordinates in either direction.
+
+The form stays in normal flow until the overlap has usable width. Once pinned,
+a transient empty overlap keeps the last usable horizontal bounds, and vertical
+tracking continues. The pin applies both horizontal bounds before measuring
+height so the vertical position accounts for text rewrapping.
+
 ## Run in parallel
 
 The desktop model picker offers "Run on several models" right under Auto
