@@ -7,6 +7,7 @@ import { IdleBuilds } from './transcriptIdleBuild';
 import { anchorAtTop, nearestKeptAnchor, type RowAnchor } from './transcriptAnchor';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
+import { placeChildren } from './placeChildren';
 
 const DEFAULT_ROW_ESTIMATE_PX = 320;
 const BUILD_VIEWPORTS = 3;
@@ -557,16 +558,13 @@ export class TranscriptList {
     }
 
     private placeSlots(): void {
-        const list = this.options.list;
+        const plan: { node: HTMLDivElement; carriers: HTMLDivElement[] | null }[] = [];
         const usedGroups = new Set<HTMLDivElement>();
-        let listCursor: ChildNode | null = list.firstChild;
         let index = 0;
         while (index < this.slots.length) {
             const turnId = turnIdOf(this.slots[index].row);
             if (turnId === null) {
-                const carrier = this.slots[index].carrier;
-                if (carrier !== listCursor) list.insertBefore(carrier, listCursor);
-                else listCursor = listCursor.nextSibling;
+                plan.push({ node: this.slots[index].carrier, carriers: null });
                 index += 1;
                 continue;
             }
@@ -576,26 +574,15 @@ export class TranscriptList {
                 group.setAttribute('data-transcript-turn', turnId);
             }
             usedGroups.add(group);
-            if (group !== listCursor) list.insertBefore(group, listCursor);
-            else listCursor = listCursor.nextSibling;
-            let groupCursor: ChildNode | null = group.firstChild;
+            const carriers: HTMLDivElement[] = [];
             while (index < this.slots.length && turnIdOf(this.slots[index].row) === turnId) {
-                const carrier = this.slots[index].carrier;
-                if (carrier !== groupCursor) group.insertBefore(carrier, groupCursor);
-                else groupCursor = groupCursor.nextSibling;
+                carriers.push(this.slots[index].carrier);
                 index += 1;
             }
-            while (groupCursor) {
-                const stale = groupCursor;
-                groupCursor = groupCursor.nextSibling;
-                stale.remove();
-            }
+            plan.push({ node: group, carriers });
         }
-        while (listCursor) {
-            const stale = listCursor;
-            listCursor = listCursor.nextSibling;
-            stale.remove();
-        }
+        placeChildren(this.options.list, plan.map((entry) => entry.node));
+        for (const entry of plan) if (entry.carriers) placeChildren(entry.node, entry.carriers);
         for (const [turnId, group] of this.groups) {
             if (!usedGroups.has(group)) this.groups.delete(turnId);
         }
