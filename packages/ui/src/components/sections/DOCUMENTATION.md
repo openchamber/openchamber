@@ -902,6 +902,23 @@ to find the update instead of a toast that comes back. A second update item
 in the sessions footer was rejected: that item belongs to server updates in
 the browser, and a second meaning there confuses both.
 
+## External tunnel
+
+The server treats `managedRemoteTunnelPresets` in a settings write as the complete
+set and deletes every saved tunnel and token it does not name. Only adding,
+removing and selecting a saved tunnel, and starting one, send the list. Until the
+page has read the saved tunnels once, it hides the saved-tunnel list and reads
+again after a tunnel type is picked, with Start off until that read lands so its
+status snapshot cannot overwrite a tunnel started meanwhile. A type saved on the
+page stays selected
+when a later read completes: while a tunnel runs, status reports the running
+tunnel's type, which shows only in the active status.
+
+### Why hide the list and not show it empty after a failed load
+
+An empty list says nothing is saved, and Create on it would save a one-entry list
+that deletes the tunnels the page never read.
+
 ## Invariants
 
 ### Drafts, selection and policies
