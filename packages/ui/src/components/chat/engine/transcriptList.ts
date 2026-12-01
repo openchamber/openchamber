@@ -99,9 +99,8 @@ export class TranscriptList {
     private layoutPending = false;
     private windowTop = Number.NaN;
     private cancelWindowFrame: (() => void) | null = null;
-    private readonly pendingBuild = new Set<Slot>();
     private readonly idleBuilds = new IdleBuilds<Slot>({ connected: () => this.connected, owns: (slot) => this.slotByKey.get(slot.key) === slot, build: (slot) => this.buildSlot(slot),
-        commit: () => this.options.renderer.commit(), indexAt: (offset) => this.indexAtOffset(offset), scroller: () => this.options.scroller, shift: () => this.deferredShift });
+        commit: () => this.options.renderer.commit(), indexAt: (offset) => this.indexAtOffset(offset), scroller: () => this.options.scroller, shift: () => this.deferredShift, passPending: () => this.cancelWindowFrame !== null });
     private readonly pendingRelease = new Set<Slot>();
     private cancelBuildFrame: (() => void) | null = null;
     private connected = false;
@@ -158,7 +157,6 @@ export class TranscriptList {
         this.cancelRest = null;
         const pending = this.takeDeferredShift();
         if (pending !== 0) this.options.scroller.scrollTop += pending;
-        this.pendingBuild.clear();
         this.pendingRelease.clear();
     }
 
@@ -443,7 +441,6 @@ export class TranscriptList {
         this.unobserve(slot);
         this.window.forget(slot);
         if (slot.built) this.options.renderer.release(slot);
-        this.pendingBuild.delete(slot);
         this.pendingRelease.delete(slot);
         slot.carrier.remove();
         this.slotByKey.delete(slot.key);
@@ -765,15 +762,14 @@ export class TranscriptList {
             keepEnd: this.indexAtOffset(top + viewport * (1 + KEEP_VIEWPORTS)),
         });
         this.windowTop = top;
-        this.pendingBuild.clear();
-        for (const slot of result.build) this.pendingBuild.add(slot);
+        this.idleBuilds.take(result.build);
         for (const slot of result.release) this.pendingRelease.add(slot);
         for (const slot of result.keep) this.pendingRelease.delete(slot);
         if (schedule) this.scheduleWindowWork();
     }
 
     private scheduleWindowWork(): void {
-        if (this.cancelBuildFrame !== null || (this.pendingBuild.size === 0 && this.pendingRelease.size === 0)) return;
+        if (this.cancelBuildFrame !== null || this.pendingRelease.size === 0) return;
         this.cancelBuildFrame = onEachFrame(() => {
             this.cancelBuildFrame = null;
             if (!this.connected) return false;
@@ -787,8 +783,6 @@ export class TranscriptList {
                 this.cancelWindowFrame = null;
                 this.updateWindow(false);
             }
-            this.idleBuilds.take(this.pendingBuild);
-            this.pendingBuild.clear();
             if (this.cancelWindowFrame === null) {
                 for (const slot of this.pendingRelease) if (this.slotByKey.get(slot.key) === slot) this.releaseSlot(slot);
                 this.pendingRelease.clear();
