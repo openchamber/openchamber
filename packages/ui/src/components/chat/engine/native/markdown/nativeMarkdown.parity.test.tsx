@@ -7,6 +7,7 @@ import { OpenCode } from '@opencode/client';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import type { GuestLinkRule } from '@/lib/guests/links';
 import type { SyncSystem } from '@/sync/sync-runtime-context';
+import type { RuntimeAPIs } from '@/lib/api/types';
 import { IslandHub } from '../islandHub';
 
 const browser = new Window({ url: 'http://localhost/' });
@@ -386,6 +387,66 @@ test('a confirmed file reference in an otherwise plain fence opens by keyboard',
   } finally {
     await act(async () => { view.dispose(); hub.commit(); portals.render(null); });
     useUIStore.setState({ pendingFileFocusPath: previous });
+  }
+});
+
+test('a desktop file download link in a native row saves through the runtime files API', async () => {
+  const { IslandHost } = await import('../IslandHost');
+  const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+  const saved: Array<{ path: string; options: unknown }> = [];
+  const unavailable = (name: string): never => {
+    throw new Error(`Unexpected runtime capability: ${name}`);
+  };
+  const apis: RuntimeAPIs = {
+    runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+    get terminal(): never { return unavailable('terminal'); },
+    get git(): never { return unavailable('git'); },
+    get settings(): never { return unavailable('settings'); },
+    get permissions(): never { return unavailable('permissions'); },
+    get notifications(): never { return unavailable('notifications'); },
+    get sourceControl(): never { return unavailable('sourceControl'); },
+    files: {
+      listDirectory: () => unavailable('listDirectory'),
+      createDirectory: () => unavailable('createDirectory'),
+      search: () => unavailable('search'),
+      downloadFile: async (path, options) => { saved.push({ path, options }); },
+    },
+  };
+  const hub = new IslandHub();
+  const view = new Native.NativeMarkdownView({ messageId: 'download-link', directory, theme }, hub);
+  const previousElectron = Object.getOwnPropertyDescriptor(window, '__OPENCHAMBER_ELECTRON__');
+  const download = '/api/fs/raw?path=C%3A%5Ctmp%5Creport.md&download=true&allowOutsideWorkspace=true';
+  const click = async () => {
+    const link = view.element.querySelector('a');
+    if (!link) throw new Error('Missing rendered download link');
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    await act(() => {
+      registerRuntimeAPIs(apis);
+      try {
+        link.dispatchEvent(event);
+      } finally {
+        registerRuntimeAPIs(null);
+      }
+    });
+    return event.defaultPrevented;
+  };
+  try {
+    nativeHost.replaceChildren(view.element);
+    await act(async () => {
+      portals.render(<Providers><IslandHost hub={hub} /></Providers>);
+      view.update(`[Download the report](${download})`, false);
+      hub.commit();
+    });
+    expect(await click()).toBe(false);
+    expect(saved).toEqual([]);
+
+    Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', { configurable: true, value: { runtime: 'electron' } });
+    expect(await click()).toBe(true);
+    expect(saved).toEqual([{ path: 'C:\\tmp\\report.md', options: { allowOutsideWorkspace: true, directory } }]);
+  } finally {
+    if (previousElectron) Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', previousElectron);
+    else Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
+    await act(async () => { view.dispose(); hub.commit(); portals.render(null); });
   }
 });
 
