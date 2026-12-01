@@ -6,6 +6,7 @@ import { providerLogoIds, providerLogoSources } from '@/hooks/useProviderLogo';
 import { cn } from '@/lib/utils';
 import { shallow } from 'zustand/shallow';
 import { fitFacts, observeFactsResizes } from '../../../message/useFactsFit';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { el, iconElement, islandHost, syncAttribute, syncChildren, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
@@ -31,6 +32,7 @@ export function createAssistantFacts(root: HTMLElement) {
     let logoKey: unknown[] = [];
     let logoNodes: Node[] = [];
     let fittedText: string | null = null;
+    let cancelFit: (() => void) | null = null;
 
     function updateLogo(provider: string | undefined, agentName: string | undefined, context: NativeContext) {
         const env = context.assistant?.controls;
@@ -107,12 +109,17 @@ export function createAssistantFacts(root: HTMLElement) {
             const nodes = [info.modelName ? model : null, info.agentName ? agent : null, info.duration ? duration : null];
             syncChildren(root, nodes.filter((node) => node !== null));
             release ??= observeFactsResizes(root);
-            if (fittedText !== root.textContent) {
-                fittedText = root.textContent;
-                fitFacts(root);
+            if (fittedText !== root.textContent && !cancelFit) {
+                cancelFit = onNextFrame(() => {
+                    cancelFit = null;
+                    fittedText = root.textContent;
+                    fitFacts(root);
+                });
             }
         },
         dispose() {
+            cancelFit?.();
+            cancelFit = null;
             logoKey = [];
             release?.();
             logoIsland?.dispose();
