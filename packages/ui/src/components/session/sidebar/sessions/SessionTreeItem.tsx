@@ -39,6 +39,7 @@ type SessionTreeItemRenderProps = Context & Pick<SessionNodeItemProps,
   | 'openSidebarMenuKey'
   | 'mobileVariant'
   | 'alwaysShowActions'
+  | 'pinnedWorktree'
 > & {
   node: SessionNode;
   pinnedSessionIds: Set<string>;
@@ -67,6 +68,7 @@ function SessionTreeItemComponent({
   node,
   depth = 0,
   ownsWork = true,
+  pinnedWorktree,
   groupDirectory,
   projectId,
   folderOwnerKey,
@@ -172,6 +174,7 @@ function SessionTreeItemComponent({
       node={node}
       depth={depth}
       ownsWork={ownsWork}
+      pinnedWorktree={pinnedWorktree}
       groupDirectory={groupDirectory}
       projectId={projectId}
       folderOwnerKey={folderOwnerKey}
@@ -256,7 +259,7 @@ const areSessionTreeItemPropsEqual = (prev: SessionTreeItemProps, next: SessionT
   if ((prev.secondaryMeta?.branchLabel ?? null) !== (next.secondaryMeta?.branchLabel ?? null)) return false;
   if ((prev.secondaryMeta?.inSpace ?? false) !== (next.secondaryMeta?.inSpace ?? false)) return false;
   const scalarKeys = [
-    'depth', 'ownsWork', 'groupDirectory', 'projectId', 'folderOwnerKey', 'ownerProjectId', 'selectionScopeKey', 'archivedBucket',
+    'depth', 'ownsWork', 'pinnedWorktree', 'groupDirectory', 'projectId', 'folderOwnerKey', 'ownerProjectId', 'selectionScopeKey', 'archivedBucket',
     'renderContext', 'detailed', 'repeat', 'rowKey', 'dragKey', 'renderChildren',
     'editingId', 'editingRowKey', 'editTitle', 'openSidebarMenuKey',
     'mobileVariant', 'alwaysShowActions', 'allowReselect',

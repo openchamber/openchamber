@@ -61,6 +61,11 @@
 
 ## Decisions
 
+`sidebarRowDisplayMode` accepts `sessions`, `worktrees`, or `branches`.
+Omission preserves the legacy branch naming preference until a mode is chosen.
+Sidebar controls persist it explicitly, like other session display preferences;
+Detailed rows remains a separate per-surface setting.
+
 ### Why the local store drops Expanded on upgrade and not only a missing value
 
 The persisted slice holds the old default for people who never chose it. Only a choice is written to the server, so a chosen Expanded comes back with the settings document.

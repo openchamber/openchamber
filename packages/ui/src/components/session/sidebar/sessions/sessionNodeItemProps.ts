@@ -16,6 +16,7 @@ export type SessionNodeItemProps = {
   node: SessionNode;
   depth?: number;
   ownsWork: boolean;
+  pinnedWorktree?: boolean;
   groupDirectory?: string | null;
   projectId?: string | null;
   folderOwnerKey?: string | null;
