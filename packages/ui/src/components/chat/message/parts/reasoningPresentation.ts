@@ -39,3 +39,33 @@ export function getReasoningSummary(text: string): string {
     const cut = flat.lastIndexOf(' ', SUMMARY_MAX_CHARS);
     return `${flat.substring(0, cut > 0 ? cut : SUMMARY_MAX_CHARS).trimEnd()}…`;
 }
+
+const cleanReasoningLine = (line: string): string | null => {
+    const cleaned = line.replace(/^>\s?/, '').trimEnd();
+    return isInvisibleText(cleaned) ? null : cleaned;
+};
+
+export function createReasoningTextReader(): (part: { text?: string; content?: string }) => string {
+    let raw = '';
+    let done = '';
+    let doneStart = 0;
+    return (part) => {
+        const text = part.text || part.content || '';
+        if (typeof text !== 'string') return '';
+        if (!text.startsWith(raw)) {
+            raw = '';
+            done = '';
+            doneStart = 0;
+        }
+        raw = text;
+        let lineEnd = raw.indexOf('\n', doneStart);
+        while (lineEnd !== -1) {
+            const line = cleanReasoningLine(raw.slice(doneStart, lineEnd));
+            if (line !== null) done = done ? `${done}\n${line}` : line;
+            doneStart = lineEnd + 1;
+            lineEnd = raw.indexOf('\n', doneStart);
+        }
+        const tail = cleanReasoningLine(raw.slice(doneStart));
+        return (tail === null ? done : done ? `${done}\n${tail}` : tail).trim();
+    };
+}
