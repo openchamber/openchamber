@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
 import { Readable, Writable } from 'node:stream';
 import path from 'path';
-import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import * as nativeFs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
@@ -2859,11 +2859,15 @@ describe('fs stat directory error handling', () => {
         ...helpers.map((name) => fileURLToPath(new URL(`./${name}.ts`, import.meta.url))),
         fileURLToPath(new URL('../git/redaction.ts', import.meta.url)),
         fileURLToPath(new URL('../git/git-launch.ts', import.meta.url)),
+        fileURLToPath(new URL('../git-process/index.ts', import.meta.url)),
          fileURLToPath(new URL('../shared/object-guards.ts', import.meta.url)),
          fileURLToPath(new URL('../path-realpath-cache.ts', import.meta.url)),
         ...['index', 'probe-process', 'while-reachable'].map((name) => fileURLToPath(new URL(`../directory-reachability/${name}.ts`, import.meta.url))),
       ], { cwd: directory, stdio: 'pipe' });
       await copyFile(new URL('../shared/guards.ts', import.meta.url), path.join(directory, 'shared/guards.js'));
+      // zod is one of the web package's bundleDependencies, so it ships inside the package; nothing else does.
+      await mkdir(path.join(directory, 'node_modules'));
+      await symlink(path.dirname(require.resolve('zod/package.json')), path.join(directory, 'node_modules/zod'), 'junction');
       expect(() => execFileSync('node', [
         '--input-type=module',
         '--eval',
@@ -3650,9 +3654,9 @@ describe('GET /api/fs/search', () => {
   });
 
   it('reads Git ignores once per repository and preserves nested rules and tracked files', async () => {
-    const { spawn } = await import('node:child_process');
+    const { spawnGit } = await import('../git-process/index.js');
     const gitReads = [];
-    const ask = await register({ spawn: (...args) => { gitReads.push(args[1][1]); return spawn(...args); } });
+    const ask = await register({ startGit: (...args) => { gitReads.push(args[1][1]); return spawnGit(...args); } });
     for (let index = 0; index < 12; index++) {
       const directory = path.join(repo, `dir-${index}`);
       await mkdir(directory);
