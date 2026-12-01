@@ -1,5 +1,6 @@
 import React from 'react';
 import { flushSync } from 'react-dom';
+import { isInFramePass } from '@/lib/timing/onEachFrame';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 export function useMarkdownTableMeasurement(
@@ -21,17 +22,9 @@ export function useMarkdownTableMeasurement(
       read(table, container, view);
     };
     let cancelFirst: (() => void) | null = null;
-    if (measuredRef.current === table) measure();
+    if (measuredRef.current === table || isInFramePass()) measure();
     else cancelFirst = onNextFrame(() => flushSync(measure));
-    const observer = new ResizeObserver(() => {
-      if (measuredRef.current === table) {
-        measure();
-        return;
-      }
-      cancelFirst?.();
-      cancelFirst = null;
-      flushSync(measure);
-    });
+    const observer = new ResizeObserver(measure);
     observer.observe(container);
     const chatViewport = measureChat ? wrapper.current?.closest<HTMLElement>('[data-scrollbar="chat"]') : null;
     if (chatViewport) observer.observe(chatViewport);

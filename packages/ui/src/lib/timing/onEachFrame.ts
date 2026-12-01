@@ -1,7 +1,16 @@
+let framePass = false;
+
+export const isInFramePass = (): boolean => framePass;
+
 export const onEachFrame = (tick: () => boolean): (() => void) => {
   let frame: number | null = null;
   const run = () => {
-    frame = tick() ? window.requestAnimationFrame(run) : null;
+    framePass = true;
+    try {
+      frame = tick() ? window.requestAnimationFrame(run) : null;
+    } finally {
+      queueMicrotask(() => { framePass = false; });
+    }
   };
   frame = window.requestAnimationFrame(run);
   return () => {
