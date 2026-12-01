@@ -4,7 +4,7 @@ import { REASONING_BODY_EXIT_MS, type ReasoningScroll } from '@/hooks/useReasoni
 import type { ReasoningPart } from '@/lib/opencode/model';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
-import { getReasoningText, getReasoningSummary, REASONING_TITLE_CLASS, REASONING_DESCRIPTION_CLASS } from '../../../message/parts/reasoningPresentation';
+import { createReasoningTextReader, getReasoningSummary, REASONING_TITLE_CLASS, REASONING_DESCRIPTION_CLASS } from '../../../message/parts/reasoningPresentation';
 import type { StreamPhase } from '../../../message/types';
 import { getReasoningReveal, subscribeReasoningReveal } from '../../../search/reasoningReveal';
 import { el, iconElement, islandHost, syncAttribute, syncText } from '../dom';
@@ -47,6 +47,7 @@ export function createReasoningPart(messageId: string, partId: string) {
     let context: NativeContext;
     let part: ReasoningPart | undefined;
     let phase: StreamPhase | undefined;
+    const readText = createReasoningTextReader();
     let text = '';
     let summary = '';
     let streaming = false;
@@ -190,7 +191,7 @@ export function createReasoningPart(messageId: string, partId: string) {
                 savedScroll.followEnd = true;
                 savedScroll.top = 0;
             }
-            if (part !== nextPart) text = getReasoningText(nextPart);
+            if (part !== nextPart) text = readText(nextPart);
             if (!nextStreaming && (streaming || part !== nextPart)) summary = getReasoningSummary(text);
             part = nextPart;
             phase = nextPhase;
