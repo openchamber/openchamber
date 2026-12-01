@@ -131,7 +131,9 @@ Oturum açınca başlayan ve masaüstü veya mobil istemciler için kullanılaca
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable`, hizmetin aynı kabuktan `openchamber` başlatmaya daha çok benzemesi için geçerli ortamınızı hizmete kaydeder. Böylece sağlayıcı token'ları, `PATH`, SSH agent ayarları ve diğer CLI kimlik doğrulama veya yapılandırma değişkenleri kullanılabilir kalır. Çalışan bir OpenChamber'ın o kabuğa koyduğu değişkenler, örneğin masaüstü uygulamasının kendi ayarları veya yönetilen OpenCode'un parolası, dışarıda bırakılır. Daha az ortam değişkeni olan bir hizmet istiyorsanız `--no-env-snapshot` kullanın.
+`startup enable`, hizmetin aynı kabuktan `openchamber` başlatmaya daha çok benzemesi için geçerli ortamınızı hizmete kaydeder. Sağlayıcı token'ları, SSH agent ayarları ve diğer CLI kimlik doğrulama veya yapılandırma değişkenleri kullanılabilir kalır; `PATH` kaydedilmez. Çalışan bir OpenChamber'ın o kabuğa koyduğu değişkenler, örneğin masaüstü uygulamasının kendi ayarları veya yönetilen OpenCode'un parolası, dışarıda bırakılır. Daha az ortam değişkeni olan bir hizmet istiyorsanız `--no-env-snapshot` kullanın.
+
+Linux'ta anlık görüntü, yeniden oturum açtıktan sonra eskiyen `DISPLAY`, `WAYLAND_DISPLAY` ve giriş yöntemi ayarları gibi oturum değerlerini de dışarıda bırakır. Hizmeti Linux'ta önceki bir sürümle etkinleştirdiyseniz, `openchamber startup enable` komutunu hizmetin kullanacağı ortamın kabuğundan, ilk seçeneklerinizle (komutun önünde `OPENCHAMBER_UI_PASSWORD` verdiyseniz onu da tekrar vererek) yeniden çalıştırın. Bu, kaydı yeniden yazar; yalnızca hizmeti yeniden başlatmak eski kaydı korur.
 
 Başlangıç hizmeti `--port`, `--host`, `--ui-password` ve `--api-only` değerlerini hatırlar. CLI ile yeniden başlatma ve güncelleme sonrası yeniden başlatma, kaydedilmiş bu ayarları yeniden kullanır.
 
