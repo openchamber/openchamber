@@ -196,9 +196,9 @@ function DropdownMenuContent({
     });
   };
 
-  // Only a mounted anchor reads HTMLElement: a menu rendered on the server, without a DOM, has none.
+  // A menu rendered on the server has no DOM globals, and a ref passed as the anchor is an object there too.
   return (
-    <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (anchor && anchor instanceof HTMLElement ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
+    <BaseMenu.Portal className="contents" container={portalToBody ? undefined : (typeof HTMLElement !== 'undefined' && anchor instanceof HTMLElement ? resolveDialogContainer(anchor) : portalContext?.portalContainer) || undefined}>
       <BaseMenu.Positioner
         anchor={anchor}
         sideOffset={sideOffset}
