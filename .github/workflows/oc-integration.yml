@@ -7,7 +7,7 @@ on:
     types: [created]
 
 jobs:
-  opencode:
+  gate:
     if: |
       !startsWith(github.event.comment.body, '/oc-review') &&
       !contains(github.event.comment.body, ' /oc-review') &&
@@ -15,6 +15,44 @@ jobs:
       startsWith(github.event.comment.body, '/oc') ||
       contains(github.event.comment.body, ' /opencode') ||
       startsWith(github.event.comment.body, '/opencode'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      allowed: ${{ steps.access.outputs.allowed }}
+    steps:
+      - name: Generate access-check token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.OC_REVIEW_APP_ID }}
+          private-key: ${{ secrets.OC_REVIEW_APP_PRIVATE_KEY }}
+          permission-metadata: read
+
+      - name: Check commenter access
+        id: access
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+        run: |
+          # `author_association` hides private org members, so ask for the
+          # repository permission itself. Maintain reads as write here.
+          # A failed lookup is not a denial: fail the gate so it can be rerun.
+          if ! permission="$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${COMMENTER}/permission" --jq '.permission')"; then
+            echo "::error::Could not look up ${COMMENTER}'s repository permission; rerun this check."
+            exit 1
+          fi
+          case "$permission" in
+            admin|write) echo "allowed=true" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::notice::${COMMENTER} has ${permission} access; bot commands need write access."
+              echo "allowed=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+  opencode:
+    needs: gate
+    if: needs.gate.outputs.allowed == 'true'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
