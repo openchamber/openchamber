@@ -1182,13 +1182,6 @@
         "desktop"
       ]
     },
-    "desktopServerBackgroundHintShown": {
-      "scope": "instance",
-      "owner": "desktop-shell",
-      "surfaces": [
-        "desktop"
-      ]
-    },
     "desktopSshInstances": {
       "scope": "instance",
       "owner": "desktop-shell",

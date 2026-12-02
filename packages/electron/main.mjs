@@ -32,8 +32,8 @@ import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
-import { askOnFirstBackgroundQuit, createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
-import { backgroundQuitLabels, serverServiceLabel } from './server-service/locales.mjs';
+import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
+import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
@@ -497,11 +497,6 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit });
   const installAfterQuit = !relaunch && installOnQuit && state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
   if (installAfterQuit) state.stopServerOnQuit = true;
-  if (!relaunch && installOnQuit && keepsServerAfterQuit()) {
-    const answer = await askOnFirstBackgroundQuit({ background: backgroundServer, dialog, labels: backgroundQuitLabels(readPreferredLocale()) })
-      .catch((error) => log.warn('[electron] could not ask about the background server:', error));
-    if (answer === 'quit-and-stop') state.stopServerOnQuit = true;
-  }
 
   try {
     await prepareForQuit();

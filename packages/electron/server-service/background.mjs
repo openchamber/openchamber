@@ -1,7 +1,6 @@
 import { readEnterprisePolicy } from '@openchamber/web/server/lib/enterprise-mode.js';
 
 const KEEP_RUNNING_SETTING = 'desktopKeepServerRunning';
-const HINT_SHOWN_SETTING = 'desktopServerBackgroundHintShown';
 
 export const backgroundServerBlockedReason = ({ serviceEnabled, env = process.env, policy = readEnterprisePolicy }) => {
   if (!serviceEnabled) return 'unsupported';
@@ -19,26 +18,7 @@ export const createBackgroundServer = ({ isServiceEnabled, readSettingsRoot, mut
     setKeepsRunning: (enabled) => mutateSettingsRoot((root) => {
       root[KEEP_RUNNING_SETTING] = enabled === true;
     }),
-    firstQuitHintShown: () => readSettingsRoot()[HINT_SHOWN_SETTING] === true,
-    markFirstQuitHintShown: () => mutateSettingsRoot((root) => {
-      root[HINT_SHOWN_SETTING] = true;
-    }),
   };
-};
-
-export const askOnFirstBackgroundQuit = async ({ background, dialog, labels }) => {
-  if (background.firstQuitHintShown()) return 'quit';
-  const result = await dialog.showMessageBox({
-    type: 'info',
-    title: labels.title,
-    message: labels.title,
-    detail: labels.detail,
-    buttons: [labels.quit, labels.quitAndStop],
-    defaultId: 0,
-    cancelId: 0,
-  });
-  await background.markFirstQuitHintShown().catch(() => {});
-  return result.response === 1 ? 'quit-and-stop' : 'quit';
 };
 
 export const createServerServiceCommands = ({ background, getHandle, quitAndStopServer }) => async (command, args) => {

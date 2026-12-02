@@ -663,7 +663,6 @@ export const DESKTOP_SHELL_KEYS = [
   'desktopInstallId',
   'desktopKeepServerRunning',
   'desktopLocalPort',
-  'desktopServerBackgroundHintShown',
   'desktopSshInstances',
   'desktopWindowState',
 ] as const;
