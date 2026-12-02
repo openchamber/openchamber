@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createWorktree,
+  getBranches,
   getPathsWithoutChanges,
   listStashes,
   removeWorktree,
+  resolvePrimaryWorktreeRoot,
   stashApply,
   stashDrop,
   stashPush,
@@ -37,7 +39,7 @@ const createMover = ({ changes = true, applyFails = false, moveFails = false, re
     createWorktree: vi.fn(async (directory, input, options) => {
       calls.push(['createWorktree', directory, input]);
       await options.hydrateCheckout({ directory: WORKTREE.path, parentRemoteName: '' });
-      return WORKTREE;
+      return { ...WORKTREE, branchCreated: true };
     }),
     removeWorktree: vi.fn(async (directory, input) => {
       calls.push(['removeWorktree', directory, input]);
@@ -204,22 +206,12 @@ describe('moving a session into a new worktree', () => {
     expect(result.carried).toEqual(['file.ts', '../sibling.ts', '/repo/app/absolute.ts']);
   });
 
-  it('checks out a branch that already exists, and keeps it when the move fails', async () => {
-    const { mover, calls } = createMover({ moveFails: true });
+  it('checks out a remote branch in existing mode and sets its upstream', async () => {
+    const { mover, calls } = createMover();
 
-    await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'feature', existingBranch: 'feature' })).rejects.toThrow('session not found');
-
-    expect(calls[0]).toEqual(['createWorktree', ROOT, { mode: 'existing', name: 'feature', existingBranch: 'feature', setUpstream: true }]);
-    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: false, cancelSetup: true }]);
-  });
-
-  it('checks out a remote branch and removes the local branch it made when the move fails', async () => {
-    const { mover, calls } = createMover({ moveFails: true });
-
-    await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'review', existingBranch: 'origin/review' })).rejects.toThrow('session not found');
+    await mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'review', existingBranch: 'origin/review' });
 
     expect(calls[0]).toEqual(['createWorktree', ROOT, { mode: 'existing', name: 'review', existingBranch: 'origin/review', setUpstream: true }]);
-    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: true, cancelSetup: true }]);
   });
 
   it('reports the branch it checked out', async () => {
@@ -249,7 +241,7 @@ describe('moving a session into a new worktree', () => {
     });
 
     expect(calls.filter(([step]) => step === 'moveSession')).toEqual([]);
-    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: true, cancelSetup: true }]);
+    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: true, createdBranch: WORKTREE.branch, cancelSetup: true }]);
     expect(calls).toContainEqual(['stashApply', SOURCE, STASH.hash]);
     expect(stashes).toEqual([]);
   });
@@ -360,7 +352,7 @@ describe('moving a session into a new worktree', () => {
     const { mover, calls } = createMover({ changes: false, moveFails: true, removeFails: true });
 
     await expect(mover.move({ sessionId: 'ses_1', directory: SOURCE, name: 'fix-login' })).rejects.toMatchObject({ message: 'session not found' });
-    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: true, cancelSetup: true }]);
+    expect(calls).toContainEqual(['removeWorktree', ROOT, { directory: WORKTREE.path, deleteLocalBranch: true, createdBranch: WORKTREE.branch, cancelSetup: true }]);
   });
 
   it('refuses a call without a session, a directory, or a worktree name before creating anything', async () => {
@@ -395,24 +387,24 @@ describe('the default start ref', () => {
   });
 });
 
+const tempDirs = [];
+const previousDataHome = process.env.XDG_DATA_HOME;
+
+afterEach(() => {
+  if (previousDataHome === undefined) delete process.env.XDG_DATA_HOME;
+  else process.env.XDG_DATA_HOME = previousDataHome;
+  for (const directory of tempDirs.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
+});
+
+const tempDir = () => {
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-move-')));
+  tempDirs.push(directory);
+  return directory;
+};
+
+const git = (directory, ...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' });
+
 describe('a setup command that writes a carried file after the wait ended', () => {
-  const tempDirs = [];
-  const previousDataHome = process.env.XDG_DATA_HOME;
-
-  afterEach(() => {
-    if (previousDataHome === undefined) delete process.env.XDG_DATA_HOME;
-    else process.env.XDG_DATA_HOME = previousDataHome;
-    for (const directory of tempDirs.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
-  });
-
-  const tempDir = () => {
-    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-move-')));
-    tempDirs.push(directory);
-    return directory;
-  };
-
-  const git = (directory, ...args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' });
-
   it('leaves the edit, its way back and the session where they were', async () => {
     process.env.XDG_DATA_HOME = tempDir();
     const markers = tempDir();
@@ -467,5 +459,110 @@ describe('a setup command that writes a carried file after the wait ended', () =
     expect(fs.readFileSync(path.join(repo, 'carried.txt'), 'utf8')).toBe('the agent edit\n');
     expect(await listStashes(repo)).toEqual([]);
     expect(moveSession).not.toHaveBeenCalled();
+  }, 30_000);
+});
+
+describe('a move that fails after the worktree exists', () => {
+  const tipOf = (repo, branch) => git(repo, 'for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`).trim();
+
+  // Branch feature has its own commit, and main has an uncommitted edit of the
+  // same file, so carrying the edit fails once the worktree is checked out.
+  const createRepo = () => {
+    process.env.XDG_DATA_HOME = tempDir();
+    const repo = tempDir();
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'config', 'user.email', 'test@example.com');
+    git(repo, 'config', 'user.name', 'Test User');
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'base\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-qm', 'Initial commit');
+    git(repo, 'checkout', '-qb', 'feature');
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'feature work\n');
+    git(repo, 'commit', '-qam', 'Feature commit');
+    git(repo, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'agent edit\n');
+    return repo;
+  };
+
+  const moveInto = (repo, worktree, startCommand = '') => createSessionWorktreeMover({
+    createWorktree,
+    removeWorktree,
+    waitForWorktreeReady: async (directory) => {
+      await waitForActiveWorktreeBootstrap(directory);
+      return { setupStillRunning: false };
+    },
+    resolveStartDirectory: async ({ worktreeRoot }) => ({ directory: worktreeRoot, fallback: null }),
+    hydrateCheckout: async () => ({ status: 'not-needed', submodules: [], lfs: [] }),
+    bootstrapStore: { read: async () => null, write: async (_directory, state) => state, remove: async () => true },
+    stashPush,
+    getPathsWithoutChanges,
+    stashApply,
+    stashDrop,
+    listStashes,
+    getBranches,
+    resolvePrimaryWorktreeRoot,
+    moveSession: vi.fn(),
+    resolveWorktreeSetup: async () => ({ startCommand, untrustedSkipped: [] }),
+    warn: vi.fn(),
+  }).move({ sessionId: 'ses_1', directory: repo, name: 'feature-wt', carry: ['a.txt'], ...worktree });
+
+  for (const existingBranch of ['refs/heads/feature', 'heads/feature']) {
+    it(`keeps the branch it checked out when the request names it ${existingBranch}`, async () => {
+      const repo = createRepo();
+      const tip = git(repo, 'rev-parse', 'feature').trim();
+
+      await expect(moveInto(repo, { existingBranch })).rejects.toMatchObject({ statusCode: 409 });
+
+      expect(tipOf(repo, 'feature')).toBe(tip);
+      expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+    }, 30_000);
+  }
+
+  for (const existingBranch of ['origin/feature', 'remotes/origin/feature']) {
+    it(`deletes the local branch it made from the remote branch ${existingBranch}`, async () => {
+      const repo = createRepo();
+      git(repo, 'remote', 'add', 'origin', repo);
+      git(repo, 'fetch', '-q', 'origin');
+      git(repo, 'branch', '-q', '-D', 'feature');
+
+      await expect(moveInto(repo, { existingBranch })).rejects.toMatchObject({ statusCode: 409 });
+
+      expect(tipOf(repo, 'feature')).toBe('');
+    }, 30_000);
+  }
+
+  it('deletes the branch heads/feature it made and keeps the branch feature', async () => {
+    const repo = createRepo();
+    const tip = tipOf(repo, 'feature');
+    git(repo, 'branch', '-q', 'heads/heads/feature', 'feature');
+    git(repo, 'remote', 'add', 'origin', repo);
+    git(repo, 'fetch', '-q', 'origin');
+    git(repo, 'branch', '-q', '-D', 'heads/heads/feature');
+
+    await expect(moveInto(repo, { existingBranch: 'origin/heads/heads/feature' })).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(tipOf(repo, 'feature')).toBe(tip);
+    expect(tipOf(repo, 'heads/feature')).toBe('');
+  }, 30_000);
+
+  it('deletes only the branch it made when setup switched the worktree to another local branch', async () => {
+    const repo = createRepo();
+    git(repo, 'branch', 'other', 'feature');
+    const tip = tipOf(repo, 'other');
+
+    await expect(moveInto(repo, { branchName: 'made', startRef: 'main' }, 'git checkout -q other'))
+      .rejects.toMatchObject({ statusCode: 409 });
+
+    expect(tipOf(repo, 'other')).toBe(tip);
+    expect(tipOf(repo, 'made')).toBe('');
+    expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+  }, 30_000);
+
+  it('deletes the new branch it made', async () => {
+    const repo = createRepo();
+
+    await expect(moveInto(repo, { branchName: 'made', startRef: 'feature' })).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(tipOf(repo, 'made')).toBe('');
   }, 30_000);
 });

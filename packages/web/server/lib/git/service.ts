@@ -5293,8 +5293,7 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
     populated: Boolean(createCommand),
   });
 
-  const headResult = await runGitCommand(candidate.directory, ['rev-parse', 'HEAD']);
-  const head = String(headResult.stdout || '').trim();
+  const head = String((await runGitCommand(candidate.directory, ['rev-parse', 'HEAD'])).stdout || '').trim();
 
   const result: WorktreeCreateResult = {
     head,
@@ -5303,6 +5302,7 @@ async function attachGitWorktreeToCandidateWithoutRemoteRollback(context: Worktr
     path: candidate.directory,
     directoryCreated: true,
     bootstrapStatus,
+    branchCreated: mode === 'new' || createdLocalBranch,
   };
   if (provenanceRecord) result.provenance = contributorProvenanceResult(provenanceRecord.revision);
   return result;
@@ -6073,7 +6073,7 @@ export async function removeWorktree(directory: string, input: WorktreeRemovalIn
   await publishWorktreeTopologyChange(context.primaryWorktree);
 
   if (deleteLocalBranch) {
-    const branchName = cleanBranchName(String(matchedEntry.branchRef || matchedEntry.branch || '').trim());
+    const branchName = String(input?.createdBranch || '').trim() || cleanBranchName(String(matchedEntry.branchRef || matchedEntry.branch || '').trim());
     if (branchName && !(await isBranchKeptOnWorktreeRemoval(context.primaryWorktree, branchName))) {
       await runGitCommandOrThrow(
         context.primaryWorktree,
