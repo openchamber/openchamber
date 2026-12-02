@@ -682,7 +682,7 @@ is deleted after the ref, on restore and by `deleteWorktreeArchive` (which
 deletes the ref and, with `deleteBranch`, the local branch unless a checkout
 uses it again). A copy that cannot be deleted then, because another program
 holds a file in it, is logged and left: the restore or delete already
-happened, and failing it would make the client remove the restored checkout.
+happened.
 Every failure before the ref is deleted carries `WORKTREE_ARCHIVE_NOT_APPLIED`
 (or `WORKTREE_ARCHIVE_NOT_FOUND`), so these two are the answers that say the
 archive is still there. A successful reply comes after the ref is gone, so a
