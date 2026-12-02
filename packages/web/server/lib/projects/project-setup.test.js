@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createHash } from 'crypto';
 import os from 'os';
 import path from 'path';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'fs/promises';
 
 import { createProjectConfigRuntime } from './project-config.js';
 import { createProjectIdFromPath, projectPathFromId } from './project-id.js';
@@ -619,6 +619,37 @@ describe('project setup runtime', () => {
       await runtime.updateSharedProjectSetup(projectId, { plansDir: 'docs/plans' });
       expect(await runtime.resolveSharedPlansDir(projectId)).toBe(path.join(repo, 'docs', 'plans'));
       expect(await runtime.resolveSharedPlansDir('project-test')).toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it('refuses a plans folder that a symbolic link leads out of the project', async () => {
+    const { runtime, tempRoot, cleanup } = await createRuntime();
+    try {
+      const repo = path.join(tempRoot, 'repo');
+      const outside = path.join(tempRoot, 'outside');
+      await mkdir(path.join(repo, '.openchamber'), { recursive: true });
+      await mkdir(outside, { recursive: true });
+      const projectId = createProjectIdFromPath(repo);
+      const outsideError = { code: 'plans_dir_outside_project' };
+
+      await symlink(outside, path.join(repo, '.openchamber', 'plans'), 'junction');
+      await expect(runtime.resolveSharedPlansDir(projectId)).rejects.toMatchObject(outsideError);
+
+      await symlink(outside, path.join(repo, 'docs'), 'junction');
+      await runtime.updateSharedProjectSetup(projectId, { plansDir: 'docs/plans' });
+      await expect(runtime.resolveSharedPlansDir(projectId)).rejects.toMatchObject(outsideError);
+
+      await symlink(path.join(tempRoot, 'gone'), path.join(repo, 'dangling'), 'junction');
+      await runtime.updateSharedProjectSetup(projectId, { plansDir: 'dangling/plans' });
+      await expect(runtime.resolveSharedPlansDir(projectId)).rejects.toMatchObject(outsideError);
+
+      // A link that stays inside the project is followed, and a folder still to be created is fine.
+      await mkdir(path.join(repo, 'notes'));
+      await symlink(path.join(repo, 'notes'), path.join(repo, 'team'), 'junction');
+      await runtime.updateSharedProjectSetup(projectId, { plansDir: 'team/plans' });
+      expect(await runtime.resolveSharedPlansDir(projectId)).toBe(path.join(repo, 'notes', 'plans'));
     } finally {
       await cleanup();
     }

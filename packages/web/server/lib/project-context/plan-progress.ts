@@ -1,5 +1,4 @@
-import type fs from 'node:fs/promises';
-import { hasErrorCode } from './contracts.js';
+import { readPlanHandle, withPlanFile, type PlanFiles } from './plan-file.js';
 
 export interface PlanProgress {
   done: number;
@@ -13,7 +12,7 @@ interface PlanSummary {
 }
 
 interface PlanSummaryCacheDependencies {
-  fsPromises: Pick<typeof fs, 'stat' | 'readFile'>;
+  fsPromises: PlanFiles;
   parseTitle: (raw: string) => string;
 }
 
@@ -38,26 +37,20 @@ export const parsePlanProgress = (raw: string): PlanProgress | null => {
 };
 
 export const createPlanSummaryCache = ({ fsPromises, parseTitle }: PlanSummaryCacheDependencies) => {
-  const entries = new Map<string, { mtimeMs: number; size: number; summary: PlanSummary }>();
+  const entries = new Map<string, { mtimeNs: bigint; size: bigint; dev: bigint; ino: bigint; summary: PlanSummary }>();
 
   const summaryOf = async (filePath: string) => {
-    let stat;
-    try {
-      stat = await fsPromises.stat(filePath);
-    } catch (error) {
-      if (hasErrorCode(error) && error.code === 'ENOENT') {
-        entries.delete(filePath);
-        return null;
+    const summary = await withPlanFile(fsPromises, filePath, 'read', async (handle, { mtimeNs, size, dev, ino }) => {
+      const cached = entries.get(filePath);
+      if (cached && cached.mtimeNs === mtimeNs && cached.size === size && cached.dev === dev && cached.ino === ino) {
+        return cached.summary;
       }
-      throw error;
-    }
-    const cached = entries.get(filePath);
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      return cached.summary;
-    }
-    const raw = await fsPromises.readFile(filePath, 'utf8');
-    const summary = { title: parseTitle(raw), progress: parsePlanProgress(raw), mtimeMs: stat.mtimeMs };
-    entries.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
+      const { text, complete } = await readPlanHandle(handle);
+      const read = { title: parseTitle(text), progress: complete ? parsePlanProgress(text) : null, mtimeMs: Number(mtimeNs / 1_000_000n) };
+      entries.set(filePath, { mtimeNs, size, dev, ino, summary: read });
+      return read;
+    });
+    if (!summary) entries.delete(filePath);
     return summary;
   };
 

@@ -150,9 +150,9 @@ never fails the list. `knowledge.save` answers a plan saved without the
 section with a `warning`, so the agent adds it in the same turn.
 
 Agents tick steps with their own file tools, which announce nothing, so the
-Plans tab re-reads the list while it is on screen. Listing therefore costs one
-`stat` per plan: a file is read and parsed again only when its modification
-time or size changed. Clients receive the counts, never the text.
+Plans tab re-reads the list while it is on screen. Listing therefore opens and
+checks each plan file once: it is read and parsed again only when its identity,
+modification time or size changed. Clients receive the counts, never the text.
 
 `planSessions` records the session a plan was last sent to with Implement or
 Improve (`PUT .../plans/:planId/session`), so its card leads there. It is a map
@@ -271,6 +271,19 @@ Clients re-read authoritative context for the visible owner. This is a commit no
 
 ## Invariants
 
+- **Plan files are opened, never followed.** Every read and write of a plan
+  file (`plan-file.ts`) opens it without following a symbolic link and without
+  blocking on a FIFO, then checks the open handle is a regular file; a link or
+  any other kind of file reads as missing, so a plan in a team repository
+  cannot read or overwrite a file outside it. Writes go through that handle
+  (truncate and write) instead of reopening the path. Platforms without
+  `O_NOFOLLOW` compare the handle's identity with an `lstat` taken before.
+- **Plan reads are bounded before buffering.** A plan file is read up to
+  `PLAN_FILE_MAX_BYTES` (four bytes per character of the body limit). Opening a
+  larger plan fails; the list shows its title from that prefix and no progress.
+- **Sharing never lands on an existing name.** A free name is one `lstat` does
+  not find, so a dangling link counts as taken, and the cross-device fallback
+  copies with `COPYFILE_EXCL`.
 - **Plan file identity includes its folder.** Personal and shared plans may
   have the same base name because their files live in separate directories.
 - **Store tokens include a server-run prefix.** A token from an earlier run

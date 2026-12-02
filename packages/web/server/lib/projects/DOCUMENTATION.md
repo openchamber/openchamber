@@ -61,7 +61,16 @@ served. It is never treated as "no shared setup". `resolveSharedPlansDir`
 throws `shared_config_invalid` when that file leaves the plans folder unknown
 (unreadable, not JSON, an unsupported version, or an invalid `plansDir`): the
 default folder there would show and change the wrong plans. A mistake in another
-key leaves the folder known.
+key leaves the folder known. The folder must also lead somewhere inside the
+project's real root (`plans-directory.ts`): every existing part of its path is
+resolved through symbolic links on each call, a part still to be created hangs
+under a resolved parent, and a folder that resolves outside, or through a
+dangling link, throws `plans_dir_outside_project`. A link that stays inside the
+project is followed; the returned path keeps the registered project path. This
+guards against links a repository carries, checked on every operation; a link
+swapped into a parent folder between that check and the file operation is not
+caught, because Node's `fs` has no `openat`-style calls to pin a verified
+directory, and pinning it by real path would change the paths the panel shows.
 
 ### Writing the shared file
 

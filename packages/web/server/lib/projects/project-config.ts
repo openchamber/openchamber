@@ -13,6 +13,7 @@ import type { StorageSwitch } from '../project-context/contracts.js';
 import type { DiscoveredLoop, LoopDefinition } from '../scheduled-tasks/loops.js';
 import type { ScheduledTask, ScheduledTaskExecution, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
+import { resolvePlansDirectory } from './plans-directory.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import { MAX_TASK_NAME_LENGTH, MAX_TASK_PROMPT_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
 import {
@@ -48,7 +49,7 @@ const worktreeCleanupSchema = z.object({
 });
 
 export interface ProjectConfigDependencies {
-  fsPromises: Pick<typeof fsPromises, 'mkdir' | 'open' | 'readFile' | 'readdir' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'>;
+  fsPromises: Pick<typeof fsPromises, 'lstat' | 'mkdir' | 'open' | 'readFile' | 'readdir' | 'realpath' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'>;
   path: PlatformPath;
   projectsDirPath: string;
   createTaskID?: () => string;
@@ -1173,8 +1174,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     const personalRaw = await readRawProjectConfigFromDisk(projectID);
     const projectPath = projectPathOf(projectID, personalRaw);
     if (!projectPath) return null;
-    const relative = sharedPlansDirOf(await readSharedProjectConfig(projectID, personalRaw));
-    return path.join(projectPath, ...relative.split('/'));
+    return resolvePlansDirectory(fsPromises, path, projectPath, sharedPlansDirOf(await readSharedProjectConfig(projectID, personalRaw)));
   };
 
   const notesTodosFileOf = (projectID: string | undefined, personalRaw: SharedProjectDocument) => {
