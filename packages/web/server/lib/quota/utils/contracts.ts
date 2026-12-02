@@ -10,10 +10,10 @@ type UsageWindowValue =
   | { kind: 'requests'; count: number }
   | { kind: 'spend'; spent: number | null; limit: number | null };
 
-export interface UsageWindowInput<Percent = number | null | undefined, Seconds = number | null> {
+export interface UsageWindowInput<Percent = number | null | undefined, Seconds = number | null, Reset extends ResetTimestamp | null | undefined = ResetTimestamp | null> {
   usedPercent?: Percent;
   windowSeconds?: Seconds;
-  resetAt?: ResetTimestamp | null;
+  resetAt?: Reset;
   valueLabel?: string | null | undefined;
   value?: UsageWindowValue | undefined;
   creditsUsed?: number | undefined;
@@ -26,12 +26,12 @@ export interface UsageWindowCredits {
   remaining?: number;
 }
 
-export interface UsageWindow<Percent = number | null | undefined, Seconds = number | null> {
+export interface UsageWindow<Percent = number | null | undefined, Seconds = number | null, Reset = ResetTimestamp | null | undefined> {
   usedPercent: Percent;
   remainingPercent: number | null;
   windowSeconds: Seconds;
   resetAfterSeconds: number | null;
-  resetAt: ResetTimestamp | null | undefined;
+  resetAt: Reset;
   resetAtFormatted: string | null;
   resetAfterFormatted: string | null;
   valueLabel?: string;
@@ -45,6 +45,8 @@ export interface ProviderUsage {
   models?: Record<string, ProviderUsage> | undefined;
 }
 
+export type QuotaAccountSource = 'claude-code' | 'claude-env' | 'codex-cli';
+
 export interface QuotaResult<ProviderId extends string | null = string, ProviderName extends string | null = string, Usage = ProviderUsage> {
   providerId: ProviderId;
   providerName: ProviderName;
@@ -55,6 +57,7 @@ export interface QuotaResult<ProviderId extends string | null = string, Provider
   error?: string;
   planLabel?: string;
   accountLabel?: string;
+  accountSource?: QuotaAccountSource | undefined;
   selection?: string;
 }
 
@@ -67,6 +70,7 @@ export interface QuotaResultInput<ProviderId extends string | null = string, Pro
   error?: string | null | undefined;
   planLabel?: string | null | undefined;
   accountLabel?: string | null;
+  accountSource?: QuotaAccountSource | undefined;
 }
 
 export interface TokenWindowLimit {
