@@ -3,12 +3,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { PROCESS_TITLES, titleArg } from '@openchamber/web/server/lib/process-title.js';
 import { createServiceConnection } from './client.mjs';
 import { buildServiceLaunchEnv, launchKeyFor } from './launch.mjs';
 import { ensureRunDirectory } from './protocol.mjs';
 
 const SERVER_LOG_MAX_BYTES = 5 * 1024 * 1024;
-const SERVICE_V8_FLAGS = ['--max-semi-space-size=4', '--heap-growing-percent=50'];
+const SERVICE_NODE_ARGS = [titleArg(PROCESS_TITLES.server), '--max-semi-space-size=4', '--heap-growing-percent=50'];
 const RESTART_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 const RESTART_WINDOW_MS = 5 * 60_000;
 const RESTARTS_PER_WINDOW = 5;
@@ -41,7 +42,7 @@ const openServerLog = (logsDir) => {
 const spawnServiceProcess = ({ execPath, entryPath, env, logsDir }) => {
   const logFd = openServerLog(logsDir);
   try {
-    const child = spawn(execPath, [...SERVICE_V8_FLAGS, entryPath], {
+    const child = spawn(execPath, [...SERVICE_NODE_ARGS, entryPath], {
       env,
       detached: true,
       stdio: ['ignore', logFd, logFd],

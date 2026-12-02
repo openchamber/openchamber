@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PROCESS_TITLES, titleArg } from '../process-title.js';
 
 const ENTRY = 'serve.mjs';
 const MANIFEST = path.join('assets', 'manifest.json');
@@ -236,7 +237,7 @@ export const bundledOpenCodeServerLaunch = (
   resolveNodeBinary: () => string | null | undefined,
 ): BundledOpenCodeServerLaunch => ({
   binary: process.versions.bun ? (resolveNodeBinary() || 'node') : process.execPath,
-  args: [entry],
+  args: [titleArg(PROCESS_TITLES.openCode), entry],
   env: bundledServerEnv(),
   wrapperType: 'bundled-server',
 });

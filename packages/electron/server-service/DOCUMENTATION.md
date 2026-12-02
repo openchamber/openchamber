@@ -86,6 +86,18 @@ The packaged window reads its runtime config before the app's modules run, and
 the read is answered per window. The init script is fixed when early navigation
 starts; changing it reloads the page.
 
+### Why every long-lived process gets its own name
+
+Five rows called OpenChamber in a task manager tell nobody which one holds the
+memory. Node's `--title` names the service `OpenChamber Server`, bundled OpenCode
+`OpenCode`, and the server's helpers `OpenChamber Git`, `OpenChamber Files` and
+`OpenChamber Extension <id>` (`packages/web/server/lib/process-title.ts`). On
+Linux that sets the process name (`comm`, cut at 15 bytes) and the command line
+`ps` shows; the command line then no longer names the script, and nothing in
+OpenChamber identifies its processes by command line. Under Bun the flag is left
+out. Windows and macOS name a process after its executable, so they need a
+separately named executable and helper bundles.
+
 ### Why measured in PSS
 
 Linux RSS counts the Electron framework's shared pages once per process, which

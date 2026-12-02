@@ -187,7 +187,7 @@ describe('OpenCode env runtime', () => {
     const { runtime } = createRuntime({});
     expect(runtime.resolveManagedOpenCodeLaunchSpec(entry)).toEqual({
       binary: process.versions.bun ? expect.any(String) : process.execPath,
-      args: [entry],
+      args: ['--title=OpenCode', entry],
       env: { UV_THREADPOOL_SIZE: '32' },
       wrapperType: 'bundled-server',
     });
