@@ -339,6 +339,187 @@ describe('git index path validation', () => {
   });
 });
 
+describe.runIf(canRunGit())('file actions on a name that reads as a pattern', () => {
+  // As a Git pattern, `page[1].ts` also matches `page1.ts`.
+  const BRACKET = 'page[1].ts';
+  const PLAIN = 'page1.ts';
+  const write = (repo, name, content) => fs.writeFileSync(path.join(repo, name), content);
+  const read = (repo, name) => (fs.existsSync(path.join(repo, name)) ? fs.readFileSync(path.join(repo, name), 'utf8') : null);
+  const nameList = (output) => output.split('\0').filter(Boolean).sort();
+  const staged = (repo) => nameList(runGit(repo, ['diff', '--cached', '--name-only', '-z']));
+  const committed = (repo) => nameList(runGit(repo, ['show', '--name-only', '-z', '--format=', 'HEAD']));
+  const repoWith = async (committedFiles) => {
+    const { tmpDir } = await createTempRepo();
+    write(tmpDir, 'README.md', '# pages\n');
+    for (const [name, content] of Object.entries(committedFiles)) write(tmpDir, name, content);
+    runGit(tmpDir, ['add', '.']);
+    runGit(tmpDir, ['commit', '-m', 'Initial commit']);
+    return tmpDir;
+  };
+
+  it.each([
+    ['both files are committed and the page1.ts edit is staged', { [BRACKET]: 'committed bracket\n', [PLAIN]: 'committed plain\n' }, 'committed bracket\n', [PLAIN]],
+    ['page[1].ts is new beside a committed page1.ts', { [PLAIN]: 'committed plain\n' }, null, []],
+    ['both files are new', {}, null, []],
+  ])('reverts only the named file when %s', async (_case, committedFiles, revertedBracket, stagedBefore) => {
+    const repo = await repoWith(committedFiles);
+    write(repo, BRACKET, 'edited bracket\n');
+    write(repo, PLAIN, 'edited plain\n');
+    if (stagedBefore.length > 0) runGit(repo, ['add', '--', ...stagedBefore]);
+    await revertFile(repo, BRACKET);
+    expect(read(repo, BRACKET)).toBe(revertedBracket);
+    expect(read(repo, PLAIN)).toBe('edited plain\n');
+    expect(staged(repo)).toEqual(stagedBefore);
+  });
+
+  it('stages and unstages only the named file', async () => {
+    const repo = await repoWith({});
+    write(repo, BRACKET, 'new bracket\n');
+    write(repo, PLAIN, 'new plain\n');
+    await stageFiles(repo, [BRACKET]);
+    expect(staged(repo)).toEqual([BRACKET]);
+
+    await stageFiles(repo, [PLAIN]);
+    await unstageFiles(repo, [BRACKET]);
+    expect(staged(repo)).toEqual([PLAIN]);
+  });
+
+  it('commits only the selected file and keeps the other one staged', async () => {
+    const repo = await repoWith({});
+    write(repo, BRACKET, 'new bracket\n');
+    write(repo, PLAIN, 'new plain\n');
+    runGit(repo, ['add', '.']);
+    await commit(repo, 'Add the bracket page', { files: [BRACKET] });
+    expect(committed(repo)).toEqual([BRACKET]);
+    expect(staged(repo)).toEqual([PLAIN]);
+
+    write(repo, BRACKET, 'edited bracket\n');
+    runGit(repo, ['add', '.']);
+    await commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] });
+    expect(committed(repo)).toEqual([PLAIN]);
+    expect(staged(repo)).toEqual([BRACKET]);
+  });
+
+  it('fails without committing other staged files when a selected file became ignored', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, 'notes.tmp', 'notes\n');
+    write(repo, PLAIN, 'new plain\n');
+    runGit(repo, ['add', '--', PLAIN]);
+    write(repo, '.gitignore', '*.tmp\n');
+    await expect(commit(repo, 'Add the notes', { files: ['notes.tmp'] })).rejects.toThrow();
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toEqual([PLAIN]);
+  });
+
+  it('fails without committing other staged files when a selected new file no longer matches', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, BRACKET, 'new bracket\n');
+    write(repo, PLAIN, 'new plain\n');
+    runGit(repo, ['add', '--', BRACKET, PLAIN]);
+    // Staging the selected file's deletion leaves Git nothing to match it against.
+    fs.rmSync(path.join(repo, BRACKET));
+    await expect(commit(repo, 'Add the bracket page', { files: [BRACKET] })).rejects.toThrow(/pathspec/);
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toEqual([PLAIN]);
+  });
+
+  const indexContent = (repo, name) => runGit(repo, ['show', `:${name}`]);
+  const stageOthers = (repo) => {
+    write(repo, BRACKET, 'new bracket\n');
+    runGit(repo, ['add', '--', BRACKET]);
+    write(repo, PLAIN, 'staged plain\n');
+    runGit(repo, ['add', '--', PLAIN]);
+    write(repo, PLAIN, 'unstaged plain\n');
+    runGit(repo, ['rm', '--cached', '--quiet', '--', 'README.md']);
+    runGit(repo, ['mv', 'old.ts', 'new.ts']);
+  };
+  const expectOthersKept = (repo) => {
+    expect(indexContent(repo, PLAIN)).toBe('staged plain\n');
+    expect(read(repo, PLAIN)).toBe('unstaged plain\n');
+    expect(runGit(repo, ['ls-files', '--', 'README.md'])).toBe('');
+    expect(runGit(repo, ['diff', '--cached', '--name-status', '-M', '--', 'old.ts', 'new.ts']).trim()).toMatch(/^R100\told\.ts\tnew\.ts$/);
+  };
+
+  it('keeps the exact staged content of other files after committing from the index', async () => {
+    const repo = await repoWith({ [PLAIN]: 'committed plain\n', 'old.ts': 'renamed\n' });
+    stageOthers(repo);
+    await commit(repo, 'Add the bracket page', { files: [BRACKET], stageFiles: [] });
+    expect(committed(repo)).toEqual([BRACKET]);
+    expectOthersKept(repo);
+  });
+
+  it('keeps the exact staged content of other files when committing from the index fails', async () => {
+    const repo = await repoWith({ [PLAIN]: 'committed plain\n', 'old.ts': 'renamed\n' });
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    const hook = path.join(repo, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\necho blocked >&2\nexit 1\n', { mode: 0o755 });
+    stageOthers(repo);
+    await expect(commit(repo, 'Add the bracket page', { files: [BRACKET], stageFiles: [] })).rejects.toThrow();
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expectOthersKept(repo);
+    expect(indexContent(repo, BRACKET)).toBe('new bracket\n');
+  });
+
+  it('keeps a staged rename staged when its recreated source is the committed file', async () => {
+    const repo = await repoWith({ 'old.ts': 'renamed\n' });
+    runGit(repo, ['mv', 'old.ts', 'new.ts']);
+    write(repo, 'old.ts', 'recreated\n');
+    await commit(repo, 'Recreate old.ts', { files: ['old.ts'], stageFiles: ['old.ts'] });
+    expect(committed(repo)).toEqual(['old.ts']);
+    expect(indexContent(repo, 'old.ts')).toBe('recreated\n');
+    expect(staged(repo)).toEqual(['new.ts']);
+  });
+
+  it.runIf(path.sep === '/')('sets back other staged files when their records outgrow the argument limit', async () => {
+    const repo = await repoWith({});
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'staged\n', encoding: 'utf8' }).trim();
+    // Path-only commands for these entries fit in the limit; mode, object ID and path per entry do not.
+    const count = Math.ceil(Number(execFileSync('getconf', ['ARG_MAX'], { encoding: 'utf8' })) * 0.6 / 42);
+    const names = Array.from({ length: count }, (_, index) => `staged/${String(index).padStart(22, '0')}`);
+    execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: repo, input: names.map((name) => `100644 ${blob}\t${name}\0`).join('') });
+    write(repo, BRACKET, 'new bracket\n');
+    await commit(repo, 'Add the bracket page', { files: [BRACKET], stageFiles: [BRACKET] });
+    expect(committed(repo)).toEqual([BRACKET]);
+    expect(staged(repo)).toHaveLength(count);
+  });
+
+  it.runIf(path.sep === '/')('unstages the deletion of a file whose name starts with a colon', async () => {
+    const repo = await repoWith({ ':name': 'committed\n' });
+    runGit(repo, ['rm', '--quiet', '--', ':(literal):name']);
+    await unstageFiles(repo, [':name']);
+    expect(staged(repo)).toEqual([]);
+    expect(runGit(repo, ['ls-files', '--', ':(literal):name'])).toBe(':name\n');
+  });
+
+  describe('when OpenChamber inherits Git literal pathspec mode', () => {
+    beforeEach(() => vi.stubEnv('GIT_LITERAL_PATHSPECS', '1'));
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('stages a new file and reverts a tracked edit', async () => {
+      const repo = await repoWith({ note: 'committed\n' });
+      write(repo, BRACKET, 'new bracket\n');
+      await stageFiles(repo, [BRACKET]);
+      expect(staged(repo)).toEqual([BRACKET]);
+
+      write(repo, 'note', 'edited\n');
+      await revertFile(repo, 'note');
+      expect(read(repo, 'note')).toBe('committed\n');
+    });
+  });
+
+  it.runIf(path.sep === '/')('keeps a backslash in a POSIX file name instead of reading it as a separator', async () => {
+    const repo = await repoWith({});
+    fs.mkdirSync(path.join(repo, 'dir'));
+    write(repo, 'dir/file.ts', 'slash\n');
+    write(repo, 'dir\\file.ts', 'backslash\n');
+    await stageFiles(repo, ['dir\\file.ts']);
+    expect(staged(repo)).toEqual(['dir\\file.ts']);
+  });
+});
+
 describe.runIf(canRunGit())('configureRepositoryTransport', () => {
   const helper = "!'/data/bin/git-credential-openchamber'";
   const helpers = (repo) => {

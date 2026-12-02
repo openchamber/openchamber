@@ -1,7 +1,8 @@
-import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITORY, GIT_PATH_IS_UNTRACKED_DIRECTORY, GIT_PATH_NOT_FOUND, resolveDirectoryEntry } from './directory-entry.js';
+import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITORY, GIT_PATH_IS_UNTRACKED_DIRECTORY, GIT_PATH_NOT_FOUND, literalPathspec, resolveDirectoryEntry } from './directory-entry.js';
 import { z } from 'zod';
 import { simpleGit } from './simple-git-loader.js';
 import { createSerialRefresh } from './serial-refresh.js';
+import { readIndexEntries, restoreIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
 import { stripAppImageLauncherEnv } from '../inherited-env.js';
 import fs from 'fs';
 import path from 'path';
@@ -456,6 +457,7 @@ const buildGitEnv = async (directory: string) => {
   const inherited = stripAppImageLauncherEnv({ ...process.env });
   const variables = await directoryEnvironmentForGit(directory);
   const env = variables ? overlayEnvironment(inherited, variables) : inherited;
+  delete env.GIT_LITERAL_PATHSPECS;
   if (process.platform === 'win32') {
     env.MSYS = [env.MSYS, 'noglob'].filter(Boolean).join(' ');
   }
@@ -595,7 +597,7 @@ const validateRepositoryFilePaths = (directoryPath: string, filePaths: string[])
   }
 };
 
-const toGitPath = (value: string) => value.replace(/\\/g, '/');
+const toGitPath = (value: string) => (path.sep === '\\' ? value.replace(/\\/g, '/') : value);
 
 const isInsideOrSameDirectory = (root: string, target: string) => {
   const relative = path.relative(root, target);
@@ -667,8 +669,8 @@ const resolveGitFileContext = async (directoryPath: string, git: SimpleGit, file
     const worktreeEntry = await fsp.lstat(absolutePath).catch(() => null);
     const isSymbolicLink = worktreeEntry?.isSymbolicLink() ?? false;
     const existsInWorktree = worktreeEntry?.isFile() || isSymbolicLink;
-    const indexMode = await readGitEntryMode(repoRoot, ['ls-files', '--stage', '-z', '--', `:(literal)${repoPath}`], repoPath);
-    const headMode = await readGitEntryMode(repoRoot, ['ls-tree', '-z', 'HEAD', '--', repoPath], repoPath);
+    const indexMode = await readGitEntryMode(repoRoot, ['ls-files', '--stage', '-z', '--', literalPathspec(repoPath)], repoPath);
+    const headMode = await readGitEntryMode(repoRoot, ['ls-tree', '-z', 'HEAD', '--', literalPathspec(repoPath)], repoPath);
 
     if (existsInWorktree || indexMode || headMode) {
       return {
@@ -1041,7 +1043,7 @@ const isMissingDirectoryError = <Failure>(error: Failure) => {
   return /directory that does not exist|does not exist|no such file or directory/i.test(text);
 };
 
-export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0 }: GitCommandOptions = {}): Promise<GitCommandResult> => {
+export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0, input }: GitCommandOptions = {}): Promise<GitCommandResult> => {
   try {
     await directoryReachability.assertReachable(cwd);
     const options: GitExecOptions & { encoding?: BufferEncoding } = {
@@ -1050,6 +1052,7 @@ export const runGitCommand = async (cwd: string, args: string[], { env: envOverr
       windowsHide: true,
       maxBuffer: 20 * 1024 * 1024,
     };
+    if (input !== undefined) options.input = input;
     if (timeoutMs > 0) {
       options.timeout = timeoutMs;
       options.killSignal = 'SIGKILL';
@@ -3639,15 +3642,15 @@ export async function revertFile(directory: string, filePath: string, options: {
     const repoRoot = await resolveGitRepositoryRoot(directoryPath, directoryGit);
     const { absolutePath, repoPath } = await resolveGitFileContext(directoryPath, directoryGit, filePath, repoRoot);
     const git = await createGit(repoRoot);
-
+    const pathspec = literalPathspec(repoPath);
     const isTracked = await git
-      .raw(['ls-files', '--error-unmatch', '--', repoPath])
+      .raw(['ls-files', '--error-unmatch', '--', pathspec])
       .then(() => true)
       .catch(() => false);
 
     if (!isTracked) {
       try {
-        await git.raw(['clean', '-f', '-d', '--', repoPath]);
+        await git.raw(['clean', '-f', '-d', '--', pathspec]);
         return;
       } catch {
         try {
@@ -3665,17 +3668,17 @@ export async function revertFile(directory: string, filePath: string, options: {
 
     if (scope === 'all') {
       try {
-        await git.raw(['restore', '--staged', '--', repoPath]);
+        await git.raw(['restore', '--staged', '--', pathspec]);
       } catch {
-        await git.raw(['reset', 'HEAD', '--', repoPath]).catch(() => {});
+        await git.raw(['reset', 'HEAD', '--', pathspec]).catch(() => {});
       }
     }
 
     try {
-      await git.raw(['restore', '--', repoPath]);
+      await git.raw(['restore', '--', pathspec]);
     } catch {
       try {
-        await git.raw(['checkout', '--', repoPath]);
+        await git.raw(['checkout', '--', pathspec]);
       } catch (fallbackError) {
         console.error('Failed to revert git file:', fallbackError);
         throw fallbackError;
@@ -3918,7 +3921,7 @@ export async function stageFiles<Paths>(directory: string, paths: Paths) {
       return fileContext.repoPath;
     }))));
     validateRepositoryFilePaths(repoRoot, repoPaths);
-    await git.raw(['add', '--', ...repoPaths]).catch(async (error) => {
+    await git.raw(['add', '--', ...repoPaths.map(literalPathspec)]).catch(async (error) => {
       const gitErrorText = parseGitErrorText(error);
       const isPathspecError = gitErrorText.includes('pathspec') && gitErrorText.includes('did not match any files');
       if (!isPathspecError) {
@@ -3926,7 +3929,7 @@ export async function stageFiles<Paths>(directory: string, paths: Paths) {
       }
 
       for (const repoPath of repoPaths) {
-        await git.raw(['add', '--', repoPath]).catch((perPathError) => {
+        await git.raw(['add', '--', literalPathspec(repoPath)]).catch((perPathError) => {
           const perPathText = parseGitErrorText(perPathError);
           const perPathIsPathspecError =
             perPathText.includes('pathspec') && perPathText.includes('did not match any files');
@@ -3961,8 +3964,8 @@ export async function unstageFiles<Paths>(directory: string, paths: Paths) {
       return fileContext.repoPath;
     }))));
     validateRepositoryFilePaths(repoRoot, repoPaths);
-    await git.raw(['restore', '--staged', '--', ...repoPaths]).catch(async () => {
-      await git.raw(['reset', 'HEAD', '--', ...repoPaths]);
+    await git.raw(['restore', '--staged', '--', ...repoPaths.map(literalPathspec)]).catch(async () => {
+      await git.raw(['reset', 'HEAD', '--', ...repoPaths.map(literalPathspec)]);
     });
   });
 }
@@ -3983,7 +3986,11 @@ export async function commit(directory: string, message: string, options: { file
         throw new Error('No Git author is configured. Choose an identity for this repository, or set user.name and user.email on this computer.');
       }
     }
-    let temporarilyUnstagedFiles: string[] = [];
+    let temporarilyUnstagedEntries: IndexEntrySnapshot | null = null;
+    const feedGit = async (args: string[], input: string) => {
+      const result = await runGitCommand(repoRoot, args, { input });
+      if (!result.success) throw new Error(result.message || `git ${args[0]} failed`);
+    };
 
     try {
       const requestedFiles = Array.isArray(options.files)
@@ -4025,15 +4032,17 @@ export async function commit(directory: string, message: string, options: { file
         if (requestedStageFiles) {
           commitFromIndexOnly = true;
           const selectedFileSet = new Set(filesToCommit);
-          temporarilyUnstagedFiles = status.files
+          const otherStagedPaths = Array.from(new Set(status.files
             .filter((file) => {
               const indexStatus = (file.index || '').trim();
               return indexStatus && indexStatus !== '?' && !selectedFileSet.has(file.path);
             })
-            .map((file) => file.path);
+            .flatMap((file) => (file.from ? [file.path, file.from] : [file.path]))
+            .filter((repoPath) => !selectedFileSet.has(repoPath))));
 
-          if (temporarilyUnstagedFiles.length > 0) {
-            await git.raw(['restore', '--staged', '--', ...temporarilyUnstagedFiles]);
+          if (otherStagedPaths.length > 0) {
+            temporarilyUnstagedEntries = await readIndexEntries(git, otherStagedPaths);
+            await git.raw(['restore', '--staged', '--', ...otherStagedPaths.map(literalPathspec)]);
           }
         }
 
@@ -4050,30 +4059,19 @@ export async function commit(directory: string, message: string, options: { file
           });
 
         if (filesNeedingAdd.length > 0) {
-          await git.raw(['add', '--', ...filesNeedingAdd]);
+          await git.raw(['add', '--', ...filesNeedingAdd.map(literalPathspec)]);
         }
       }
 
       const commitArgs =
         !commitFromIndexOnly && !options.addAll && filesToCommit.length > 0
-          ? filesToCommit
+          ? filesToCommit.map(literalPathspec)
           : undefined;
 
-      let result;
-      try {
-        result = await git.commit(message, commitArgs);
-      } catch (error) {
-        const gitErrorText = parseGitErrorText(error);
-        const isPathspecError = gitErrorText.includes('pathspec') && gitErrorText.includes('did not match any files');
-        if (!isPathspecError || !commitArgs || commitArgs.length === 0) {
-          throw error;
-        }
+      const result = await git.commit(message, commitArgs);
 
-        result = await git.commit(message);
-      }
-
-      if (temporarilyUnstagedFiles.length > 0) {
-        await git.raw(['add', '--', ...temporarilyUnstagedFiles]).catch((restoreError) => {
+      if (temporarilyUnstagedEntries) {
+        await restoreIndexEntries(feedGit, temporarilyUnstagedEntries).catch((restoreError) => {
           console.error('Failed to restore temporarily unstaged files:', restoreError);
         });
       }
@@ -4085,8 +4083,8 @@ export async function commit(directory: string, message: string, options: { file
         summary: result.summary
       };
     } catch (error) {
-      if (temporarilyUnstagedFiles.length > 0) {
-        await git.raw(['add', '--', ...temporarilyUnstagedFiles]).catch((restoreError) => {
+      if (temporarilyUnstagedEntries) {
+        await restoreIndexEntries(feedGit, temporarilyUnstagedEntries).catch((restoreError) => {
           console.error('Failed to restore temporarily unstaged files after commit failure:', restoreError);
         });
       }
