@@ -32,7 +32,7 @@ export function useFileCanvas({ canvasState, draft, fileAssets, fileDocument, fi
   draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
   fileAssets: Pick<ReturnType<typeof useFileAssets>, 'loadCanvasBytes'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'editorDocumentPath' | 'loadedFilePath'>;
-  fileKinds: Pick<ReturnType<typeof useFileKinds>, 'binaryCanvas' | 'displaySelectedPath' | 'guestFileEditor'>;
+  fileKinds: Pick<ReturnType<typeof useFileKinds>, 'binaryCanvas' | 'displaySelectedPath' | 'guestFileEditor' | 'hasUnknownEncoding'>;
   filePreviewModes: Pick<ReturnType<typeof useFilePreviewModes>, 'handleCanvasUnsupported'>;
   filePreviewRendering: Pick<ReturnType<typeof useFilePreviewRendering>, 'showCanvas'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'saveNow'>;
@@ -45,7 +45,7 @@ export function useFileCanvas({ canvasState, draft, fileAssets, fileDocument, fi
   const { draftContent } = draft;
   const { loadCanvasBytes } = fileAssets;
   const { editorDocumentPath, loadedFilePath } = fileDocument;
-  const { binaryCanvas, displaySelectedPath, guestFileEditor } = fileKinds;
+  const { binaryCanvas, displaySelectedPath, guestFileEditor, hasUnknownEncoding } = fileKinds;
   const { handleCanvasUnsupported } = filePreviewModes;
   const { showCanvas } = filePreviewRendering;
   const { saveNow } = fileSaving;
@@ -80,7 +80,7 @@ export function useFileCanvas({ canvasState, draft, fileAssets, fileDocument, fi
         path={displaySelectedPath || selectedFile.path}
         content={draftContent}
         loadBytes={loadCanvasBytes}
-        readOnly={!selectedFile || selectedFileIsOutsideWorkspace || !files.writeFile || (binaryCanvas && !files.uploadFile)}
+        readOnly={!selectedFile || selectedFileIsOutsideWorkspace || hasUnknownEncoding || !files.writeFile || (binaryCanvas && !files.uploadFile)}
         onDirtyChange={setCanvasDirty}
         onEdit={() => { canvasLastEditAtRef.current = Date.now(); }}
         onSaveRequest={saveNow}

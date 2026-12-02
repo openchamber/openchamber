@@ -53,7 +53,12 @@ functions.
   text or draw.io edits and failed reads leave it pending. Text that becomes
   binary takes the full reload path so binary guards run before rendering.
 - Known binaries never load as UTF-8 because a later autosave could corrupt
-  them. Enterprise mode shows draw.io XML because its external frame would
+  them. A text file the server reads in `unknown` encoding (`X-File-Encoding`)
+  opens read-only with a notice, in the source editor and in a guest file
+  editor alike, for the same reason: its unreadable characters would be saved
+  as replacement characters. Every save sends the encoding the file was read
+  in, so the server refuses one that no longer matches the disk. Enterprise mode shows
+  draw.io XML because its external frame would
   receive document contents.
 - Virtualized code-preview keys include worker readiness and row height. The
   worker becoming ready or metrics changing must remount the file because Pierre

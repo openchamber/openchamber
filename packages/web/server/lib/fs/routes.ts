@@ -6,6 +6,7 @@ import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, is
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
+import { readTextFile } from './text-read.js';
 import { injectPreviewBridge } from './preview-bridge.js';
 import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
@@ -1098,18 +1099,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(400).json({ error: 'Specified path is not a file' });
       }
 
-      let content = await fsPromises.readFile(canonicalPath, 'utf8');
-      if (content.length === 0 && stats.size > 0) {
-        for (let attempt = 0; attempt < 3; attempt++) {
-          await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
-          content = await fsPromises.readFile(canonicalPath, 'utf8');
-          if (content.length > 0) break;
-        }
-        if (content.length === 0) {
-          console.warn(`Read retry exhausted for ${canonicalPath}: stat reported ${stats.size} bytes but content is empty`);
-        }
-      }
-      return res.type('text/plain').send(content);
+      const { encoding, text } = await readTextFile(fsPromises, canonicalPath, stats.size);
+      res.setHeader('X-File-Encoding', encoding);
+      return res.type('text/plain').send(text);
     } catch (error) {
       const err = error;
       if (isErrorObject(err) && err.code === 'ENOENT') {

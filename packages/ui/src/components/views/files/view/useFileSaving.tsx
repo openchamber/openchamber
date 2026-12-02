@@ -12,6 +12,8 @@ import { shouldAllowFileDraftSave, shouldScheduleFileAutosave } from '@/lib/file
 import { prepareFileEditorContent, serializeEditorContent } from '../../fileEditorContent';
 import { isFilePathMoveInFlight } from '@/lib/filePathMoves';
 import { isFileMissingError } from '@/lib/api/files-errors';
+import { parseFileTextEncoding, type FileTextEncoding } from '@/lib/api/files-api';
+import { fileEncodingSaveErrorMessage, fileEncodingToastId } from './fileEncodingSaveError';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { syncScheduledTaskLoops } from '@/lib/scheduledTasksApi';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -38,7 +40,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   canvasState: Pick<ReturnType<typeof useFileCanvasState>, 'binaryCanvasRef' | 'canvasDirty' | 'canvasEditorRef' | 'canvasLastEditAtRef' | 'setCanvasDirty' | 'setCanvasRemountNonce'>;
   diagram: Pick<ReturnType<typeof useFileDiagram>, 'diagramSavedXmlRef' | 'diagramXmlRef'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'autoSaveEnabled' | 'autoSaveTimerRef' | 'draftContent' | 'isSaving' | 'setAutoSaveStatus' | 'setDraftContent' | 'setIsSaving'>;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'contentDetectedBinary' | 'fileContent' | 'fileLoading' | 'lastLoadedFileContentRef' | 'lastLoadedFileRevisionRef' | 'lastLoadedFileStatRef' | 'loadedFileLineEnding' | 'loadedFilePath' | 'pendingPathMoveRef' | 'setFileContent' | 'setFileContentRevision' | 'setLoadedFileLineEnding'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'contentDetectedBinary' | 'fileContent' | 'fileLoading' | 'lastLoadedFileContentRef' | 'lastLoadedFileRevisionRef' | 'lastLoadedFileStatRef' | 'loadedFileEncoding' | 'loadedFileLineEnding' | 'loadedFilePath' | 'pendingPathMoveRef' | 'setFileContent' | 'setFileContentRevision' | 'setLoadedFileLineEnding'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'root'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'openPaths' | 'removeUnselectedOpenPath' | 'resolveFileReadOptions' | 'selectedFile' | 'selectedFilePathRef'>;
   files: ReturnType<typeof useRuntimeAPIs>['files'];
@@ -47,11 +49,11 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   const { binaryCanvasRef, canvasDirty, canvasEditorRef, canvasLastEditAtRef, setCanvasDirty, setCanvasRemountNonce } = canvasState;
   const { diagramSavedXmlRef, diagramXmlRef } = diagram;
   const { autoSaveEnabled, autoSaveTimerRef, draftContent, isSaving, setAutoSaveStatus, setDraftContent, setIsSaving } = draft;
-  const { contentDetectedBinary, fileContent, fileLoading, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFileLineEnding, loadedFilePath, pendingPathMoveRef, setFileContent, setFileContentRevision, setLoadedFileLineEnding } = fileDocument;
+  const { contentDetectedBinary, fileContent, fileLoading, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, pendingPathMoveRef, setFileContent, setFileContentRevision, setLoadedFileLineEnding } = fileDocument;
   const { root } = scope;
   const { openPaths, removeUnselectedOpenPath, resolveFileReadOptions, selectedFile, selectedFilePathRef } = tabs;
 
-  const readFile = React.useCallback(async (path: string, cacheOptions?: { fresh?: boolean }): Promise<string> => {
+  const readFile = React.useCallback(async (path: string, cacheOptions?: { fresh?: boolean }): Promise<{ content: string; encoding?: FileTextEncoding }> => {
     const options = resolveFileReadOptions(path);
     if (files.readFile) {
       const result = await files.readFile(path, {
@@ -59,7 +61,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
         directory: root || undefined,
         ...cacheOptions,
       });
-      return result.content ?? '';
+      return { content: result.content ?? '', encoding: result.encoding };
     }
 
     const params = new URLSearchParams({ path });
@@ -77,7 +79,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
       const error = await response.json().catch(() => ({ error: response.statusText }));
       throw new Error((error as { error?: string }).error || t('filesView.error.readFileFailed'));
     }
-    return response.text();
+    return { content: await response.text(), encoding: parseFileTextEncoding(response.headers.get('x-file-encoding')) };
   }, [files, resolveFileReadOptions, root, t]);
 
   const readFileStat = React.useCallback(async (path: string): Promise<FileStatSnapshot | null> => {
@@ -195,7 +197,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
         canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
       } else {
         const contentToWrite = serializeEditorContent(canvasSnapshot ? canvasSnapshot.content : draftContent, loadedFileLineEnding);
-        const result = await files.writeFile(selectedFile.path, contentToWrite);
+        const result = await files.writeFile(selectedFile.path, contentToWrite, { encoding: loadedFileEncoding });
         if (!result?.success) {
           toast.error(t('filesView.toast.writeFileFailed'));
           return false;
@@ -238,12 +240,17 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
         .catch(() => {});
       return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('filesView.toast.saveFailed'));
+      const encodingMessage = fileEncodingSaveErrorMessage(error, t);
+      if (encodingMessage) {
+        toast.error(encodingMessage, { id: fileEncodingToastId(selectedFile.path) });
+      } else {
+        toast.error(error instanceof Error ? error.message : t('filesView.toast.saveFailed'));
+      }
       return false;
     } finally {
       setIsSaving(false);
     }
-  }, [applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileLineEnding, loadedFilePath, readFileStat, root, selectedFile, t]);
+  }, [applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, readFileStat, root, selectedFile, t]);
 
   React.useEffect(() => {
     if (autoSaveEnabled) {

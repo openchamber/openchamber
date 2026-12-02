@@ -38,6 +38,7 @@ import { createRemoteProvisioning } from './remote-provisioning.js';
 import { contributorProvenanceResult, createWorktreeResume } from './worktree-resume.js';
 import { cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
 import { createStashOperations } from './stash.js';
+import { decodeDetectedText } from '../fs/text-encoding.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
 import type { ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
@@ -3574,7 +3575,7 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
           break;
         }
       } else {
-        original = await git.show([revision]);
+        original = decodeDetectedText(await git.showBuffer([revision]));
         break;
       }
     } catch {
@@ -3596,7 +3597,7 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
           modified = `data:${mimeType};base64,${stdout.toString('base64')}`;
         }
       } else {
-        modified = await git.show([`:${repoPath}`]);
+        modified = decodeDetectedText(await git.showBuffer([`:${repoPath}`]));
       }
     } else {
       if (isSymbolicLink) {
@@ -3611,12 +3612,8 @@ export async function getFileDiff(directory: string, { path: filePath, staged = 
             isBinary: false,
           };
         }
-        if (isImage) {
-          const buffer = await fsp.readFile(absolutePath);
-          modified = `data:${mimeType};base64,${buffer.toString('base64')}`;
-        } else {
-          modified = await fsp.readFile(absolutePath, 'utf8');
-        }
+        const buffer = await fsp.readFile(absolutePath);
+        modified = isImage ? `data:${mimeType};base64,${buffer.toString('base64')}` : decodeDetectedText(buffer);
       }
     }
   } catch (error) {

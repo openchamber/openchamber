@@ -1564,6 +1564,25 @@ describe('getStatus', () => {
     expect(unstagedVersions.modified).toBe('one\ntwo\nthree\nfour\nstaged\nunstaged\n');
   });
 
+  // The Files editor shows a Windows-1252 file decoded; its change gutter compares
+  // against these sides, so they decode the same way (#7936).
+  it('reads both sides of a Windows-1252 file in its own encoding', async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.writeFileSync(path.join(repo, 'prices.txt'), Buffer.from('Caf\xe9 3,50 \x80\r\nTea\r\n', 'latin1'));
+    runGit(repo, ['add', 'prices.txt']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'prices.txt'), Buffer.from('Caf\xe9 3,50 \x80\r\nTea 2,00\r\n', 'latin1'));
+
+    const fileDiff = await getFileDiff(repo, { path: 'prices.txt' });
+    expect(fileDiff.original).toBe('Café 3,50 €\nTea\n');
+    expect(fileDiff.modified).toBe('Café 3,50 €\nTea 2,00\n');
+  });
+
   it('keeps the old side of a staged rename that was edited in the working tree', async () => {
     if (!canRunGit()) return;
 
