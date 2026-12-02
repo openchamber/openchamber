@@ -25,6 +25,7 @@ import {
     type ReferencePickerItem,
     type ReferencePickerSelection,
 } from '@/components/references/referencePickerItems';
+import { branchWriteAllowed } from '@/components/references/referenceControls';
 import { itemDirectory } from '@/components/references/acrossRepositories';
 import { usePreviewReturnScroll } from '@/components/references/usePreviewReturnScroll';
 import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, useRepositoryAcrossReferenceList, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext, useRepositoryReferenceList } from '@/components/references/referenceSources';
@@ -536,7 +537,7 @@ const SourceBoardBody: React.FC<{
             project={actionProject}
             context={readContext}
             onStartWorktree={(target, selection) => setWorktreeRequest({ project: target, selection })}
-            onChanged={refreshRepositoryItem} branchWriteAccess={readyValue(browser.repositoryDetail)?.branchWriteAccess}
+            onChanged={refreshRepositoryItem} branchWriteAccess={branchWriteAllowed(browser.repositoryDetail)}
             startIn={startIn}
             onLeave={onLeave}
             worktreeAvailable={!readsNestedRepository && !previewLinked}
@@ -563,9 +564,6 @@ const SourceBoardBody: React.FC<{
         />
     ) : null;
 
-    const previewDiscussion = previewItem?.source === 'repository' && previewItem.reference.kind === 'discussion' && browser.repositoryDetail.status === 'ready'
-        ? browser.repositoryDetail.value.discussion
-        : undefined;
     const writableReference = previewItem?.source === 'repository' && context ? { context, reference: previewItem.reference } : null;
     const saveText = writableReference ? async (input: { title: string; body: string }) => {
         await updateRepositoryItemText(sourceControl, writableReference.context, writableReference.reference, input);
@@ -658,7 +656,7 @@ const SourceBoardBody: React.FC<{
             threadActions={threadActions}
             commentActions={commentActions}
             stateMenu={previewItem?.source === 'repository' && context
-                && canChangeReferenceState(previewItem.reference, readyValue(browser.repositoryDetail)) ? (
+                && canChangeReferenceState(previewItem.reference, browser.repositoryDetail) ? (
                 <SourceBoardStateMenuItems item={previewItem} context={context} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess} onChanged={refreshRepositoryItem} />
             ) : undefined}
             commentAttachments={previewItem?.source === 'repository'
@@ -697,7 +695,7 @@ const SourceBoardBody: React.FC<{
                     ) : null}
                 </span>
             ) : undefined}
-            reply={previewItem?.source === 'repository' && context && previewDiscussion?.canComment !== false ? (
+            reply={previewItem?.source === 'repository' && context ? (
                 <SourceBoardReply
                     key={referencePickerItemKey(previewItem)}
                     reference={previewItem.reference}

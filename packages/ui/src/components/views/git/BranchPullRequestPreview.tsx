@@ -3,6 +3,7 @@ import * as React from 'react';
 import { pullReferenceFromChangeRequest } from '@/components/references/listBackedReferences';
 import { ReferencePreview } from '@/components/references/ReferencePreview';
 import { canChangeReferenceState } from '@/components/references/referencePickerItems';
+import { branchWriteAllowed } from '@/components/references/referenceControls';
 import type { ReferenceCommentActions } from '@/components/references/ReferenceComments';
 import { forgetRepositoryPullStatus, useRepositoryReferenceDetail } from '@/components/references/referenceSources';
 import { IDLE_PULL_STATUS } from '@/components/references/useReferenceBrowser';
@@ -141,7 +142,7 @@ export const BranchPullRequestPreview: React.FC<{
                         submitRequirements={latestPull?.submitRequirements}
                         submitRequirementsUnreadable={latest.status === 'error'}
                         mergeable={changeRequest.mergeable ?? null}
-                        branchWriteAccess={detail.status === 'ready' ? detail.value.branchWriteAccess : undefined}
+                        branchWriteAccess={branchWriteAllowed(detail)}
                     />
                 )}
                 revisionChoice={latestPull?.revisions ? {
@@ -153,7 +154,7 @@ export const BranchPullRequestPreview: React.FC<{
                 onOpenChecks={() => setChecksOpen(true)}
                 onRefresh={refreshFromHost}
                 onSaveText={saveText}
-                stateMenu={canChangeReferenceState(reference, detail.status === 'ready' ? detail.value : null) ? (
+                stateMenu={canChangeReferenceState(reference, detail) ? (
                     <SourceBoardStateMenuItems item={item} context={context} onChanged={refresh} />
                 ) : undefined}
                 commentAttachments={{ onAttach: attachments.attachComment, onAttachAll: attachments.attachComments }}

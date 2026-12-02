@@ -25,6 +25,7 @@ import { PreviewDisplayMenu } from './previewDisplayMenu';
 import { foldTrackerCollapsibles } from './trackerCollapsibles';
 import { PreviewRefreshButton } from './PreviewRefreshButton';
 import { ReferenceLinksContext, useReferenceLinks } from './referenceLinks';
+import { branchWriteAllowed, canReplyToReference, canEditReferenceText } from './referenceControls';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { useTrackerDescriptor } from '@/lib/trackers/registry';
 import { isSettledTrackerState, trackerStateGlyph } from '@/lib/trackers/stateLook';
@@ -408,6 +409,11 @@ const RepositoryPreview: React.FC<{
     const updated = relative(reference.updatedAt);
     const body = reference.body.trim() ? reference.body : '';
     const stack = reference.kind === 'pull' && detail.status === 'ready' ? detail.value.pull?.stack ?? null : null;
+    const replyAllowed = canReplyToReference(reference, detail);
+    const [replyShownFor, setReplyShownFor] = React.useState<string | null>(null);
+    if (replyAllowed && replyShownFor !== reference.url) setReplyShownFor(reference.url);
+    if (!replyAllowed && replyShownFor !== null && (replyShownFor !== reference.url || detail.status !== 'loading')) setReplyShownFor(null);
+    const canReply = replyAllowed || (detail.status === 'loading' && replyShownFor === reference.url);
     const numberLabel = (number: number) => referenceNumberLabel({ ...reference, number }, descriptor);
     const stackPosition = stack ? stack.layers.findIndex((layer) => layer.number === reference.number) + 1 : 0;
 
@@ -434,15 +440,7 @@ const RepositoryPreview: React.FC<{
     };
     const detailBody = detail.status === 'ready' ? detail.value.body : undefined;
     const storedBody = detailBody ?? reference.body;
-    const canEditText = onSaveText !== undefined
-        && reference.linked !== true
-        && !(reference.bodyTruncated && detailBody === undefined)
-        && (detail.status !== 'ready' || detail.value.viewerCanUpdate !== false)
-        && (reference.kind === 'pull'
-            ? descriptor.features.changeRequestEdit
-            : reference.kind === 'discussion'
-                ? descriptor.features.discussions
-                : descriptor.features.issueEdit);
+    const canEditText = canEditReferenceText(reference, detail, descriptor.features, onSaveText !== undefined);
     const showEdit = canEditText && !isEditing;
     const trimmedTitle = editing?.title.trim() ?? '';
     const changed = editing !== null && (trimmedTitle !== reference.title || editing.body !== storedBody);
@@ -647,7 +645,7 @@ const RepositoryPreview: React.FC<{
                     ) : null}
                     {reference.kind === 'pull' ? (
                         <>
-                            <ReferenceBranchRow reference={reference} branchHeads={descriptor.features.branchHeads} directory={directory} branchWriteAccess={detail.status === 'ready' ? detail.value.branchWriteAccess : undefined} onChanged={onRefresh} />
+                            <ReferenceBranchRow reference={reference} branchHeads={descriptor.features.branchHeads} directory={directory} branchWriteAccess={branchWriteAllowed(detail)} onChanged={onRefresh} />
                             <PullDetailRows
                                 detail={detail}
                                 reference={reference}
@@ -735,7 +733,7 @@ const RepositoryPreview: React.FC<{
             </div>
 
             <ReferenceCommentsSection key={draftKey} state={comments} total={detail.status === 'ready' ? detail.value.commentTotal : null} activity={reference.kind === 'pull'} now={now} attachments={commentAttachments} threadActions={threadActions} commentActions={commentActions} newestFirst={newestFirst} threadsUnavailable={detail.status === 'ready' && detail.value.threadsUnavailable === true} />
-            {reply}
+            {canReply ? reply : null}
         </PreviewFrame>
     );
 };
