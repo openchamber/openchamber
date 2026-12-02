@@ -123,6 +123,20 @@ describe('settings search', () => {
     }
   });
 
+  test('finds the Overview shortcut only when the server enables Overview', () => {
+    for (const overviewFeatureAvailable of [false, true]) {
+      const results = buildSettingsSearchResults({
+        query: 'overview',
+        runtimeCtx: { ...runtimeCtx, overviewFeatureAvailable },
+        t,
+        getPageTitle: (page) => page,
+      });
+
+      expect(results.some((result) => result.id === 'shortcuts.action.open_overview'))
+        .toBe(overviewFeatureAvailable);
+    }
+  });
+
   test('finds the scrollbar preference on every surface', () => {
     for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true }, { ...runtimeCtx, isMobile: true }]) {
       const results = buildSettingsSearchResults({

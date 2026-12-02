@@ -1,5 +1,7 @@
+import React from 'react';
 import { useKeybinds } from '@/hooks/useKeybind';
 import { useI18n } from '@/lib/i18n';
+import { shortcutRegistry } from '@/lib/shortcuts';
 import {
   addProject,
   copyCurrentSessionId,
@@ -17,15 +19,20 @@ import {
   toggleReasoningTraces,
   toggleWorkCurrentSession,
 } from '@/lib/paletteCommands';
+import { useUIStore } from '@/stores/useUIStore';
 
 export function usePaletteShortcuts(): void {
   const { t } = useI18n();
+  const overviewAvailable = useUIStore((state) => state.overviewFeatureAvailable);
+  React.useEffect(
+    () => (overviewAvailable ? shortcutRegistry.register('open_overview', () => openOverview()) : undefined),
+    [overviewAvailable],
+  );
   useKeybinds({
     open_new_worktree_dialog: openNewWorktreeDialog,
     add_project: addProject,
     show_context_usage: showContextUsage,
     show_opencode_status: showDiagnosticTimeline,
-    open_overview: openOverview,
     reload_ui: reloadUi,
     toggle_reasoning_traces: toggleReasoningTraces,
     open_archive: openArchive,

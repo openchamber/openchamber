@@ -40,6 +40,7 @@ export class ShortcutDispatcher {
   private readonly now: () => number;
   private readonly timeoutMs: number;
   private prefix: string | undefined;
+  private prefixHandlers = new Set<ShortcutHandler>();
   private prefixTarget: EventTarget | null = null;
   private expiresAt = 0;
   private prefixSuspensionVersion = 0;
@@ -81,6 +82,9 @@ export class ShortcutDispatcher {
     ));
     if (leader) {
       this.prefix = leader.chords[0];
+      this.prefixHandlers = new Set(matches
+        .filter((match) => match.chords.length === 2 && match.chords[0] === this.prefix)
+        .map((match) => match.handler));
       this.prefixTarget = event.target;
       this.expiresAt = this.now() + this.timeoutMs;
       this.prefixSuspensionVersion = this.options.registry.getSuspensionVersion();
@@ -91,6 +95,7 @@ export class ShortcutDispatcher {
 
   clear(): void {
     this.prefix = undefined;
+    this.prefixHandlers = new Set();
     this.prefixTarget = null;
     this.expiresAt = 0;
     this.prefixSuspensionVersion = 0;
@@ -115,6 +120,7 @@ export class ShortcutDispatcher {
     if (
       this.now() >= this.expiresAt
       || this.prefixSuspensionVersion !== this.options.registry.getSuspensionVersion()
+      || !this.getMatches().some((match) => this.isPendingSequence(match))
     ) {
       this.clear();
       return false;
@@ -151,10 +157,14 @@ export class ShortcutDispatcher {
   }
 
   private getPrefixMatches(matches: BindingMatch[], event: KeyboardEvent): BindingMatch[] {
-    const sequences = matches.filter((match) => match.chords.length === 2 && match.chords[0] === this.prefix);
+    const sequences = matches.filter((match) => this.isPendingSequence(match));
     const exact = sequences.filter((match) => eventMatchesShortcut(event, match.chords[1]));
     if (exact.length > 0) return exact;
     return sequences.filter((match) => eventMatchesHeldSequenceKey(event, match.chords[0], match.chords[1]));
+  }
+
+  private isPendingSequence(match: BindingMatch): boolean {
+    return match.chords.length === 2 && match.chords[0] === this.prefix && this.prefixHandlers.has(match.handler);
   }
 
   private getMatches(): BindingMatch[] {
