@@ -1278,7 +1278,7 @@ export const dict = {
   'gitView.stashes.actions.pop': 'Terugzetten',
   'gitView.stashes.actions.stashCurrent': 'Huidige wijzigingen staschen',
   'gitView.stashes.actions.stashCurrentWithCount': '{count} bestanden staschen',
-  'gitView.stashes.confirm.drop': '{ref} weggooien?',
+  'gitView.stashes.confirm.drop': '{name} weggooien?',
   'gitView.stashes.description': 'Bewaar, herstel en ruim Git-stashes voor deze repository op.',
   'gitView.stashes.empty.list': 'Nog geen stashes.',
   'gitView.stashes.empty.search': 'Geen overeenkomende stashes.',

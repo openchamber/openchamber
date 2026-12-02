@@ -44,6 +44,8 @@ import {
   getPathsWithoutChanges,
   stashPush,
   stashApply,
+  stashDrop,
+  stashPop,
   listStashes,
   countStashFiles,
   getWorktrees,
@@ -8286,6 +8288,105 @@ describe('carry path validation and stashing', () => {
     expect(fs.readFileSync(path.join(nested, 'unstaged.ts'), 'utf8')).toBe('modified\n');
     expect(fs.readFileSync(path.join(nested, 'new', 'untracked.ts'), 'utf8')).toBe('new\n');
     expect(runGit(repo, ['diff', '--cached', '--name-only']).trim()).toBe('nested/staged.ts');
+  });
+
+  // Every worktree of a repository shares one stash list, so a stash pushed
+  // elsewhere moves the one the caller listed from stash@{0} to stash@{1}.
+  it('drops and pops the listed stash after another worktree pushed one', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    const other = createTempDir();
+    fs.rmSync(other, { recursive: true, force: true });
+    runGit(repo, ['worktree', 'add', '-b', 'other-task', other, 'HEAD']);
+    const stashFile = async (directory, name) => {
+      fs.writeFileSync(path.join(directory, name), `${name}\n`);
+      await stashPush(directory, { message: name });
+      return (await listStashes(directory))[0];
+    };
+    const messages = async () => (await listStashes(repo)).map((entry) => entry.message);
+
+    const dropped = await stashFile(repo, 'dropped.txt');
+    await stashFile(other, 'other-one.txt');
+    await stashDrop(repo, { ref: dropped.hash });
+    await expect(messages()).resolves.toEqual(['On other-task: other-one.txt']);
+
+    const popped = await stashFile(repo, 'popped.txt');
+    await stashFile(other, 'other-two.txt');
+    await stashPop(repo, { ref: popped.hash });
+    expect(fs.existsSync(path.join(repo, 'popped.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'other-two.txt'))).toBe(false);
+    await expect(messages()).resolves.toEqual(['On other-task: other-two.txt', 'On other-task: other-one.txt']);
+
+    // Gone from the list already: nothing is applied and nothing else is dropped.
+    fs.rmSync(path.join(repo, 'popped.txt'));
+    await expect(stashPop(repo, { ref: popped.hash })).rejects.toThrow('no longer in the list');
+    await expect(stashDrop(repo, { ref: popped.hash })).rejects.toThrow('no longer in the list');
+    expect(fs.existsSync(path.join(repo, 'popped.txt'))).toBe(false);
+    await expect(messages()).resolves.toHaveLength(2);
+  });
+
+  it('keeps a stash identity intact when its message holds the field separator', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'odd.txt'), 'odd\n');
+    runGit(repo, ['stash', 'push', '-u', '-m', 'odd\x1fmessage\x1fhere']);
+    const hash = runGit(repo, ['rev-parse', 'stash@{0}']).trim();
+
+    const [entry] = await listStashes(repo);
+    expect(entry).toMatchObject({ ref: 'stash@{0}', hash, message: 'On main: odd\x1fmessage\x1fhere' });
+    await stashDrop(repo, { ref: entry.hash });
+    await expect(listStashes(repo)).resolves.toEqual([]);
+  });
+
+  it('rejects a blank or malformed stash target instead of acting on the newest stash', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'kept.txt'), 'kept\n');
+    await stashPush(repo, { message: 'kept' });
+
+    for (const ref of ['', '   ', 'abc', 'HEAD', 42, null]) {
+      await expect(stashDrop(repo, { ref })).rejects.toThrow('Invalid stash reference');
+      await expect(stashPop(repo, { ref })).rejects.toThrow('Invalid stash reference');
+      await expect(stashApply(repo, { ref })).rejects.toThrow('Invalid stash reference');
+    }
+    await expect(listStashes(repo)).resolves.toHaveLength(1);
+    expect(fs.existsSync(path.join(repo, 'kept.txt'))).toBe(false);
+
+    // Only an omitted target means the newest stash.
+    await stashDrop(repo, {});
+    await expect(listStashes(repo)).resolves.toEqual([]);
+  });
+
+  it('refuses a stash commit listed twice instead of guessing the row', async () => {
+    if (!canRunGit()) return;
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    runGit(repo, ['commit', '--allow-empty', '-m', 'Initial commit']);
+    fs.writeFileSync(path.join(repo, 'twice.txt'), 'twice\n');
+    await stashPush(repo, { message: 'twice' });
+    const [twice] = await listStashes(repo);
+    fs.writeFileSync(path.join(repo, 'between.txt'), 'between\n');
+    await stashPush(repo, { message: 'between' });
+    runGit(repo, ['stash', 'store', '-m', 'again', twice.hash]);
+
+    await expect(stashDrop(repo, { ref: twice.hash })).rejects.toThrow('listed more than once');
+    await expect(stashPop(repo, { ref: twice.hash })).rejects.toThrow('listed more than once');
+    expect(fs.existsSync(path.join(repo, 'twice.txt'))).toBe(false);
+    await expect(listStashes(repo)).resolves.toHaveLength(3);
   });
 
   it('reports paths git cannot resolve', async () => {

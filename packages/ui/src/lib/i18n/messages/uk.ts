@@ -1278,7 +1278,7 @@ export const dict: Record<I18nKey, string> = {
   "gitView.stashes.actions.pop": "Pop",
   "gitView.stashes.actions.stashCurrent": "Сховати поточні зміни",
   "gitView.stashes.actions.stashCurrentWithCount": "Сховати файлів: {count}",
-  "gitView.stashes.confirm.drop": "Видалити {ref}?",
+  "gitView.stashes.confirm.drop": "Видалити {name}?",
   "gitView.stashes.description": "Зберігайте, відновлюйте й очищайте Git stashes для цього репозиторію.",
   "gitView.stashes.empty.list": "Stashes ще немає.",
   "gitView.stashes.empty.search": "Збігів не знайдено.",

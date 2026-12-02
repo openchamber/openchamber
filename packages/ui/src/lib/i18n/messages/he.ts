@@ -1191,7 +1191,7 @@ export const dict = {
   'gitView.stashes.actions.pop': 'החל ומחק (pop)',
   'gitView.stashes.actions.stashCurrent': 'שמור את השינויים הנוכחיים ב-stash',
   'gitView.stashes.actions.stashCurrentWithCount': 'שמור {count} קבצים ב-stash',
-  'gitView.stashes.confirm.drop': 'למחוק את {ref}?',
+  'gitView.stashes.confirm.drop': 'למחוק את {name}?',
   'gitView.stashes.description': 'שמירה, שחזור וניקוי של רשומות Git stash במאגר הזה.',
   'gitView.stashes.empty.list': 'עדיין אין רשומות stash.',
   'gitView.stashes.empty.search': 'אין רשומות stash תואמות.',

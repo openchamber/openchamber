@@ -1280,7 +1280,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.actions.pop': '取り出し',
   'gitView.stashes.actions.stashCurrent': '現在の変更をスタッシュ',
   'gitView.stashes.actions.stashCurrentWithCount': '{count}ファイルをスタッシュ',
-  'gitView.stashes.confirm.drop': '{ref}を削除しますか？',
+  'gitView.stashes.confirm.drop': '{name}を削除しますか？',
   'gitView.stashes.description': 'このリポジトリのGitスタッシュを保存、復元、クリーンアップします。',
   'gitView.stashes.empty.list': 'まだスタッシュがありません。',
   'gitView.stashes.empty.search': '一致するスタッシュがありません。',
