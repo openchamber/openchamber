@@ -2,7 +2,9 @@ import { OpenCode } from '@opencode/client';
 import type { CredentialEntry, ProviderInfo } from '@opencode/client';
 import type { ServiceProviderAccountActivation, ServiceProviderAccountActivationResult, ServiceProviderAccounts } from '@openchamber/sdk';
 
+import { routeSegments } from '../enterprise-mode.js';
 import { LOCATION_PLUGINS_NOT_READY, waitForPluginList } from '../opencode/location-plugins.js';
+import type { Application } from '../shared/http-contracts.js';
 
 type ProviderAccountsConnection = {
   buildOpenCodeUrl: (path: string, prefix?: string) => string;
@@ -77,6 +79,41 @@ export const createProviderAccounts = ({ buildOpenCodeUrl, getOpenCodeAuthHeader
     return accountGroups(available, stored);
   };
 
+  const inAccountQueue = <Result>(
+    calledAt: number,
+    calledBase: string,
+    run: (current: ReturnType<typeof connection>, accountWrites: AccountWrites) => Promise<Result>,
+  ) => {
+    const accountWrites = getAccountWrites();
+    if (!accountWrites) throw new ProviderAccountsError('OpenChamber is still starting');
+    return accountWrites.withAccountWrite(async () => {
+      if (Date.now() - calledAt >= QUEUED_WRITE_GIVE_UP_MS) throw new ProviderAccountsError('Another account switch held the accounts too long');
+      const current = connection();
+      if (current.base !== calledBase) throw new ProviderAccountsError('The selected OpenCode changed');
+      current.check();
+      return run(current, accountWrites);
+    });
+  };
+
+  const activateForUser = async (accountId: string, cancelled: AbortSignal) => {
+    const calledAt = Date.now();
+    return inAccountQueue(calledAt, baseUrl(), async ({ credential, check, signal }, accountWrites) => {
+      cancelled.throwIfAborted();
+      const read = async () => (await credential.list({ signal })).find(({ id }) => id === accountId);
+      const before = await read();
+      check();
+      cancelled.throwIfAborted();
+      if (!before) return 'missing';
+      if (before.active) return 'unchanged';
+      await credential.activate({ credentialID: accountId }, { signal });
+      const after = await read();
+      check();
+      if (!after?.active) throw new ProviderAccountsError('OpenCode did not confirm the account switch');
+      accountWrites.noteAccountSwitch(accountId);
+      return 'switched';
+    });
+  };
+
   const activate = async (
     { providerId, accountId, expectedActiveAccountId }: ServiceProviderAccountActivation,
     mayActivate: () => Promise<boolean>,
@@ -85,13 +122,7 @@ export const createProviderAccounts = ({ buildOpenCodeUrl, getOpenCodeAuthHeader
     const lookup = connection();
     const provider = (await lookup.providers()).find(({ id }) => id === providerId);
     if (!provider) return 'missing';
-    const accountWrites = getAccountWrites();
-    if (!accountWrites) throw new ProviderAccountsError('OpenChamber is still starting');
-    return accountWrites.withAccountWrite(async () => {
-      if (Date.now() - calledAt >= QUEUED_WRITE_GIVE_UP_MS) throw new ProviderAccountsError('Another account switch held the accounts too long');
-      const { base, credential, check, signal } = connection();
-      if (base !== lookup.base) throw new ProviderAccountsError('The selected OpenCode changed');
-      check();
+    return inAccountQueue(calledAt, lookup.base, async ({ credential, check, signal }, accountWrites) => {
       const read = async () => accountGroups([provider], await credential.list({ signal }))[0];
       const before = await read();
       if (!await mayActivate()) return 'refused';
@@ -113,5 +144,39 @@ export const createProviderAccounts = ({ buildOpenCodeUrl, getOpenCodeAuthHeader
     });
   };
 
-  return { list, activate };
+  return { list, activate, activateForUser };
+};
+
+const credentialActivationOf = (method: string | undefined, requestPath: string) => {
+  if (method?.toUpperCase() !== 'POST') return null;
+  const segments = routeSegments(requestPath);
+  if (segments?.length !== 3) return null;
+  const [group = '', credentialID = null, action = ''] = segments;
+  const isActivation = group.toLowerCase() === 'credential' && action.toLowerCase() === 'activate';
+  return isActivation ? credentialID : null;
+};
+
+export const registerProviderAccountRoutes = (
+  app: Pick<Application, 'use'>,
+  { activateForUser }: Pick<ReturnType<typeof createProviderAccounts>, 'activateForUser'>,
+) => {
+  app.use('/api', async (req, res, next) => {
+    const credentialID = credentialActivationOf(req.method, req.url ?? '');
+    if (!credentialID) return next();
+    const left = new AbortController();
+    let answered = false;
+    const answer = () => { answered = true; return res; };
+    if (res.destroyed) left.abort();
+    res.once('close', () => { if (!answered) left.abort(); });
+    try {
+      const outcome = await activateForUser(credentialID, left.signal);
+      if (left.signal.aborted) return undefined;
+      if (outcome === 'missing') return answer().status(404).json({ error: 'The account is no longer stored' });
+      return answer().status(204).end();
+    } catch (error) {
+      if (left.signal.aborted) return undefined;
+      if (!(error instanceof ProviderAccountsError)) console.warn('[provider-accounts] An account switch from a client failed in OpenCode');
+      return answer().status(502).json({ error: error instanceof ProviderAccountsError ? error.message : 'OpenCode could not switch the account' });
+    }
+  });
 };

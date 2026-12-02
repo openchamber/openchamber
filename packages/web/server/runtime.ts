@@ -173,7 +173,7 @@ import { createExtensionSessionEvents } from './lib/guests/session-events.js';
 import { createGuestAgentContext } from './lib/guests/agent-context.js';
 import { createGuestInstructions } from './lib/guests/instructions.js';
 import { registerServiceHostApi } from './lib/guests/service-host-api.js';
-import { createProviderAccounts } from './lib/guests/provider-accounts.js';
+import { createProviderAccounts, registerProviderAccountRoutes } from './lib/guests/provider-accounts.js';
 import { createServiceLifetime } from './lib/guests/service-lifetime.js';
 import { extensionsPersistPath } from './lib/guests/persist.js';
 import { createGuestSurfaceRuntime } from './lib/guests/surface.js';
@@ -1601,6 +1601,7 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   hiddenSessions,
   openCodeTrust,
   mcpOAuthSignIn,
+  registerAccountActivation: (app) => registerProviderAccountRoutes(app, providerAccounts),
   readWorktreeBootstrapStatus: (directory) => getWorktreeBootstrapGateStatus(directory, { bootstrapStore: worktreeBootstrapStore }),
   chatsRoot: OPENCHAMBER_CHATS_DIR,
   getSessionDirectoryCanonicalizer,
@@ -2134,8 +2135,7 @@ onGuestServiceEnded((guestId) => {
 });
 
 const providerAccounts = createProviderAccounts({
-  buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  buildOpenCodeUrl, getOpenCodeAuthHeaders,
   getDefaultDirectory: () => openCodeLifecycleRuntime.getDefaultOpenCodeDirectory(),
   getAccountWrites: () => limitFailoverRuntime,
 });

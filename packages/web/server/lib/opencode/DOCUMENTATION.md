@@ -1456,6 +1456,7 @@ headers }` or v1 `{ npm, options }`. The stored entry is always a
 
 ## Public exports (mcp-oauth.js)
 - `createMcpOAuthSignIn(dependencies)`: the sign-in state for one server process. `registerCallbackRoute(app)` registers the public callback, and `registerStartRoutes(app, { readBody })` the start and cancel interception in front of the generic proxy.
+- `registerAccountActivation(app)` (proxy dependency): registers the interception of OpenCode's credential activation at the same spot, after the readiness hold (`readiness-hold.ts`), so account switches from clients run in limit failover's account queue (`../guests/DOCUMENTATION.md`, *Why the server answers OpenCode's own activation route*).
 - `isSameMachineUrl(url, addresses?)`: whether an OpenCode address is this machine.
 
 ## Public exports (config-mutation-response.js)
