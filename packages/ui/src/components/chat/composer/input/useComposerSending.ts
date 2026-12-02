@@ -53,14 +53,14 @@ type Dependencies = {
 
 export function useComposerSending(dependencies: Dependencies) {
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
-    const handleQueueMessageRef = React.useRef<() => Promise<void>>(async () => {});
+    const handleQueueMessageRef = React.useRef<(startedInDraft?: string | null) => Promise<void>>(async () => {});
     const sendHandlers = { handleSubmitRef, handleQueueMessageRef };
     const sendMessage = React.useRef<ReturnType<typeof useSessionUIStore.getState>['sendMessage']>((...args) =>
         Promise.resolve(useSessionUIStore.getState().sendMessage(...args)),
     ).current;
     const queueActions = useComposerQueueActions({ ...dependencies, sendHandlers });
     handleQueueMessageRef.current = queueActions.handleQueueMessage;
-    const submission = useComposerSubmission({ ...dependencies, sendHandlers, queueActions, sending: { sendMessage } });
+    const submission = useComposerSubmission({ ...dependencies, sendHandlers, sending: { sendMessage } });
     handleSubmitRef.current = submission.handleSubmit;
     return { ...queueActions, ...submission, ...sendHandlers, sendMessage };
 }
