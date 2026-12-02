@@ -122,6 +122,7 @@ const runGit = (cwd, args) =>
   execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: process.platform === 'win32'
       ? { ...process.env, MSYS: [process.env.MSYS, 'noglob'].filter(Boolean).join(' ') }
