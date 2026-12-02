@@ -1,3 +1,4 @@
+import { recordRuntimeRequestDirectory } from './directoryRequests';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
@@ -320,6 +321,7 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     ).toUpperCase();
   }
 
+  recordRuntimeRequestDirectory(scopeHeaders);
   const rawFetch = doFetch;
   const observer = runtimeRequestObserver;
   doFetch = async () => {
