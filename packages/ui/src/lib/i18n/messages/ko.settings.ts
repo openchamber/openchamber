@@ -680,6 +680,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': '규칙 삭제',
   'settings.agents.page.permissionsEditor.actions.retry': '다시 시도',
   'settings.agents.page.permissionsEditor.state.loadFailed': '에이전트 권한 설정을 불러오지 못했습니다.',
+  'settings.agents.page.state.loadFailed': '에이전트 설정을 불러오지 못했습니다.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': '권한 저장에 실패했습니다',
   'settings.agents.page.section.toolPermissions': '도구 권한',
   'settings.agents.page.field.agentName': '에이전트 이름',

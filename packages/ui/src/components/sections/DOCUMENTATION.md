@@ -55,7 +55,11 @@ its baseline. Until the newly selected agent's config has been read, its
 form stays disabled: the fields still show the previous agent, a save has no
 baseline to compare against, and the read would overwrite whatever was typed, so
 an edit made then was lost or written next to stale values (the
-`agents.edit.autosave` and `agents.model.override-clear` failures under load). Runtime endpoint changes remount Settings through the keyed
+`agents.edit.autosave` and `agents.model.override-clear` failures under load). The model picker is disabled with it, a save checks the same
+readiness, and opening a new-agent draft clears it, so coming back to an agent
+waits for that agent to be read again. A read that fails says so with Retry and
+keeps the form disabled: saving fields that were never read would overwrite the
+agent's file with whatever the form still showed. Runtime endpoint changes remount Settings through the keyed
 `SyncProvider` in `App.tsx`.
 
 ### Creating an entity

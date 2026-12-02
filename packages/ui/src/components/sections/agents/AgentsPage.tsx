@@ -42,6 +42,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Icon } from '@/components/icon/Icon';
+import { AgentConfigLoadFailed } from './AgentConfigLoadFailed';
 import { AgentPermissionsEditor } from './AgentPermissionsEditor';
 import { SettingsLegacyFormatNote } from '@/components/sections/shared/SettingsLegacyFormatNote';
 
@@ -142,6 +143,8 @@ export const AgentsPage: React.FC = () => {
   selectionRef.current = selectionKey;
   const hydratedSelectionRef = React.useRef<string | null>(null);
   const [hydratedSelection, setHydratedSelection] = React.useState<string | null>(null);
+  const [failedSelection, setFailedSelection] = React.useState<string | null>(null);
+  const [readAttempt, setReadAttempt] = React.useState(0);
   const formReady = isNewAgent || hydratedSelection === selectionKey;
   const currentFields = { description, mode, model, variant, steps, temperature, topP, system, color };
   const currentFieldsRef = React.useRef(currentFields);
@@ -158,6 +161,7 @@ export const AgentsPage: React.FC = () => {
   React.useEffect(() => {
     if (!isNewAgent || !agentDraft) return;
     hydratedSelectionRef.current = null;
+    setHydratedSelection(null);
     const parsedModel = parseModelSelection(agentDraft.model);
     const draftNameValue = agentDraft.name || '';
     const draftScopeValue = agentDraft.scope || 'user';
@@ -205,7 +209,12 @@ export const AgentsPage: React.FC = () => {
     let cancelled = false;
     void (async () => {
       const envelope = await fetchAgentEntity(selectedAgentName, settingsDirectory);
-      if (cancelled || selectionRef.current !== selectionKey || !envelope) return;
+      if (cancelled || selectionRef.current !== selectionKey) return;
+      if (!envelope) {
+        if (hydratedSelectionRef.current !== selectionKey) setFailedSelection(selectionKey);
+        return;
+      }
+      setFailedSelection(null);
       const entity = envelope.config;
       entityRef.current = entity;
       const parsedModel = parseModelSelection(entity.model);
@@ -252,7 +261,7 @@ export const AgentsPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [fetchAgentEntity, isNewAgent, selectedAgent, selectedAgentName, settingsDirectory, selectionKey]);
+  }, [fetchAgentEntity, isNewAgent, readAttempt, selectedAgent, selectedAgentName, settingsDirectory, selectionKey]);
 
   const buildConfig = React.useCallback((agentName: string): AgentConfig => {
     const parsedModel = parseModelIdentifier(model.trim());
@@ -299,7 +308,7 @@ export const AgentsPage: React.FC = () => {
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     const saved = savedRef.current;
     const agentName = selectedAgentName?.trim();
-    if (isNewAgent || !saved || !agentName) return AUTOSAVE_UNCHANGED;
+    if (isNewAgent || !saved || !agentName || hydratedSelection !== selectionKey) return AUTOSAVE_UNCHANGED;
 
     const permissionsResult = permissionsSaveRef.current
       ? await permissionsSaveRef.current()
@@ -347,6 +356,7 @@ export const AgentsPage: React.FC = () => {
     buildConfig,
     color,
     description,
+    hydratedSelection,
     isNewAgent,
     mode,
     model,
@@ -426,7 +436,8 @@ export const AgentsPage: React.FC = () => {
           <span>{t('settings.agents.page.runtimeProvided.note')}</span>
         </p>
       )}
-      <fieldset disabled={!formReady} aria-busy={!formReady} className="contents">
+      {!formReady && failedSelection === selectionKey && <AgentConfigLoadFailed onRetry={() => setReadAttempt((attempt) => attempt + 1)} />}
+      <fieldset disabled={!formReady} aria-busy={!formReady} className="contents [&>section:first-of-type]:border-t-0 [&>section:first-of-type]:pt-0">
       <SettingsSection
         title={t('settings.agents.page.section.identityRole')}
         contentClassName="space-y-3"
@@ -532,6 +543,7 @@ export const AgentsPage: React.FC = () => {
           label={t('settings.agents.page.field.overrideModel')}
         >
           <ModelSelector
+            disabled={!formReady}
             providerId={parseModelIdentifier(model)?.providerId ?? ''}
             modelId={parseModelIdentifier(model)?.modelId ?? ''}
             onChange={(providerId: string, modelId: string) => {
@@ -749,11 +761,13 @@ export const AgentsPage: React.FC = () => {
       </fieldset>
 
       {!isNewAgent && selectedAgent && (
-        <AgentPermissionsEditor
-          agent={selectedAgent}
-          registerSave={registerPermissionsSave}
-          requestSave={requestSave}
-        />
+        <div className="contents">
+          <AgentPermissionsEditor
+            agent={selectedAgent}
+            registerSave={registerPermissionsSave}
+            requestSave={requestSave}
+          />
+        </div>
       )}
 
       {isNewAgent && (

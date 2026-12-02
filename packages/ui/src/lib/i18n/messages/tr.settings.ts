@@ -685,6 +685,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Kuralı kaldır',
   'settings.agents.page.permissionsEditor.actions.retry': 'Yeniden dene',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Agent izin yapılandırması yüklenemedi.',
+  'settings.agents.page.state.loadFailed': 'Agent yapılandırması yüklenemedi.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'İzinler kaydedilemedi',
   'settings.agents.page.section.toolPermissions': 'Araç İzinleri',
   'settings.agents.page.field.agentName': 'Agent adı',

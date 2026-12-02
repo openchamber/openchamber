@@ -712,6 +712,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'הסר כלל',
   'settings.agents.page.permissionsEditor.actions.retry': 'נסה שוב',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'לא ניתן היה לטעון את הגדרות ההרשאה של הסוכן.',
+  'settings.agents.page.state.loadFailed': 'לא ניתן היה לטעון את הגדרות הסוכן.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'שמירת ההרשאות נכשלה',
   'settings.agents.page.section.toolPermissions': 'הרשאות כלים',
   'settings.agents.page.field.agentName': 'שם הסוכן',

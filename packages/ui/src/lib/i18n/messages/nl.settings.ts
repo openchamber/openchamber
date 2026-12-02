@@ -713,6 +713,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Regel verwijderen',
   'settings.agents.page.permissionsEditor.actions.retry': 'Opnieuw proberen',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Kan de toestemmingsconfiguratie van de agent niet laden.',
+  'settings.agents.page.state.loadFailed': 'Kan de configuratie van de agent niet laden.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Kan de toestemmingen niet opslaan',
   'settings.agents.page.section.toolPermissions': 'Toestemmingen voor tools',
   'settings.agents.page.field.agentName': 'Agentnaam',

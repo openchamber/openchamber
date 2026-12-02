@@ -712,6 +712,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Remove rule',
   'settings.agents.page.permissionsEditor.actions.retry': 'Retry',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Could not load the agent permission config.',
+  'settings.agents.page.state.loadFailed': 'Could not load the agent config.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Failed to save permissions',
   'settings.agents.page.section.toolPermissions': 'Tool permissions',
   'settings.agents.page.field.agentName': 'Agent name',

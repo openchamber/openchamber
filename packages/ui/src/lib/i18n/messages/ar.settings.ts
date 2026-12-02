@@ -712,6 +712,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'إزالة القاعدة',
   'settings.agents.page.permissionsEditor.actions.retry': 'إعادة المحاولة',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'تعذّر تحميل إعدادات أذونات الوكيل.',
+  'settings.agents.page.state.loadFailed': 'تعذّر تحميل إعدادات الوكيل.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'تعذّر حفظ الأذونات',
   'settings.agents.page.section.toolPermissions': 'أذونات الأدوات',
   'settings.agents.page.field.agentName': 'اسم الوكيل',

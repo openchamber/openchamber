@@ -680,6 +680,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': '删除规则',
   'settings.agents.page.permissionsEditor.actions.retry': '重试',
   'settings.agents.page.permissionsEditor.state.loadFailed': '无法加载智能体的权限配置。',
+  'settings.agents.page.state.loadFailed': '无法加载智能体的配置。',
   'settings.agents.page.permissionsEditor.toast.saveFailed': '保存权限失败',
   'settings.agents.page.section.toolPermissions': '工具权限',
   'settings.agents.page.field.agentName': '智能体名称',

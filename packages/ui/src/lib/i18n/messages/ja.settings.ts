@@ -713,6 +713,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'ルールを削除',
   'settings.agents.page.permissionsEditor.actions.retry': '再試行',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'エージェントの権限設定を読み込めませんでした。',
+  'settings.agents.page.state.loadFailed': 'エージェントの設定を読み込めませんでした。',
   'settings.agents.page.permissionsEditor.toast.saveFailed': '権限の保存に失敗しました',
   'settings.agents.page.section.toolPermissions': 'ツール権限',
   'settings.agents.page.field.agentName': 'Agent 名',

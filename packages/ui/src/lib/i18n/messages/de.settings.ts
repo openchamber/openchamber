@@ -2722,6 +2722,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Regel entfernen',
   'settings.agents.page.permissionsEditor.actions.retry': 'Erneut versuchen',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Agenten-Berechtigungskonfiguration konnte nicht geladen werden.',
+  'settings.agents.page.state.loadFailed': 'Agentenkonfiguration konnte nicht geladen werden.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Berechtigungen konnten nicht gespeichert werden',
   'settings.openchamber.desktopNetwork.field.windowControls': 'Fenstersteuerungen',
   'settings.openchamber.desktopNetwork.field.windowControlsStyle': 'Stil',

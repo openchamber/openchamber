@@ -680,6 +680,7 @@ export const settingsDict = {
   "settings.agents.page.permissionsEditor.actions.removeRuleAria": "Видалити правило",
   "settings.agents.page.permissionsEditor.actions.retry": "Повторити",
   "settings.agents.page.permissionsEditor.state.loadFailed": "Не вдалося завантажити конфіг дозволів агента.",
+  "settings.agents.page.state.loadFailed": "Не вдалося завантажити конфіг агента.",
   "settings.agents.page.permissionsEditor.toast.saveFailed": "Не вдалося зберегти дозволи",
   "settings.agents.page.section.toolPermissions": "Дозволи інструмента",
   "settings.agents.page.field.agentName": "Ім'я агента",

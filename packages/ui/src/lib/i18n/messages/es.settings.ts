@@ -680,6 +680,7 @@ export const settingsDict = {
   "settings.agents.page.permissionsEditor.actions.removeRuleAria": "Eliminar regla",
   "settings.agents.page.permissionsEditor.actions.retry": "Reintentar",
   "settings.agents.page.permissionsEditor.state.loadFailed": "No se pudo cargar la config de permisos del agente.",
+  "settings.agents.page.state.loadFailed": "No se pudo cargar la config del agente.",
   "settings.agents.page.permissionsEditor.toast.saveFailed": "No se pudieron guardar los permisos",
   "settings.agents.page.section.toolPermissions": "Permisos de herramientas",
   "settings.agents.page.field.agentName": "Nombre del agente",

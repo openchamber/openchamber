@@ -165,6 +165,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Usuń regułę',
   'settings.agents.page.permissionsEditor.actions.retry': 'Ponów',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Nie udało się wczytać konfiguracji uprawnień agenta.',
+  'settings.agents.page.state.loadFailed': 'Nie udało się wczytać konfiguracji agenta.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Nie udało się zapisać uprawnień',
   'settings.agents.page.section.toolPermissions': 'Uprawnienia do narzędzi',
   'settings.agents.page.subtitle.edit': 'Edytuj ustawienia agenta',

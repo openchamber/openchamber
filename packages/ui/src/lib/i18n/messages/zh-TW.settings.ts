@@ -677,6 +677,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': '刪除規則',
   'settings.agents.page.permissionsEditor.actions.retry': '重試',
   'settings.agents.page.permissionsEditor.state.loadFailed': '無法載入代理的權限設定。',
+  'settings.agents.page.state.loadFailed': '無法載入代理的設定。',
   'settings.agents.page.permissionsEditor.toast.saveFailed': '儲存權限失敗',
   'settings.agents.page.section.toolPermissions': '工具權限',
   'settings.agents.page.field.agentName': 'Agent 名稱',

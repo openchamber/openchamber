@@ -583,6 +583,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Supprimer la règle',
   'settings.agents.page.permissionsEditor.actions.retry': 'Réessayer',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Impossible de charger la config de permissions de l\'agent.',
+  'settings.agents.page.state.loadFailed': 'Impossible de charger la config de l\'agent.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Échec de l\'enregistrement des permissions',
   'settings.agents.page.section.toolPermissions': 'Autorisations des outils',
   'settings.agents.page.field.agentName': 'Nom de l\'agent',
