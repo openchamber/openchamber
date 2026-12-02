@@ -1354,8 +1354,8 @@ const prWatchRuntime = createPrWatchRuntime({
   getOpenCodeAuthHeaders,
   broadcastUiEvent: broadcastOpenChamberUiEvent,
   dataDir: OPENCHAMBER_DATA_DIR,
-  readCleanupOnMerge: async () => (await readSettingsFromDiskMigrated())?.mergedWorktreeCleanupEnabled === true,
-  isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+  readSettings: () => readSettingsFromDiskMigrated(),
+  readArchiveState: (sessionID) => openChamberSessionService.sessionArchive.archiveState(sessionID),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
 });
 prWatchRuntime.start(globalMessageStreamHub);

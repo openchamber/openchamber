@@ -14,9 +14,9 @@ a turn open to wait.
 Wiring: created in `server/index.js` after `../dispatch-results`, handed to the
 control service as `prWatch` (`../openchamber-control/service.js`, actions
 `pr.watch` and `pr.unwatch`, always for the calling session), attached to the
-tracked-items service and its readers when `server-frame/feature-routes-runtime.js`
-creates them, routes registered there, stopped by
-`server-frame/shutdown-runtime.js`.
+tracked-items service, its readers and the source-control remote reader when
+`server-frame/feature-routes-runtime.js` creates them, routes registered there,
+stopped by `server-frame/shutdown-runtime.js`.
 
 ## Invariants
 
@@ -90,16 +90,33 @@ fresh reads here, including unchanged summaries. The watch names the events:
   on GitLab the merge request's user notes.
 
 The first known check, conflict, and activity states establish baselines.
-A merge while "Archive a worktree after its PR is merged"
-(`mergedWorktreeCleanupEnabled`) is on ends the watch without a wake.
-The UI is about to archive that worktree with its sessions.
+A merge holds its wake for three minutes (`CLEANUP_GRACE_MS`, persisted as the
+wake's `notBefore`) when the UI may archive the session with its worktree, and
+then wakes the session unless it was archived meanwhile: an archived session is
+never woken (see *Wake*). It holds when "Archive a worktree after its PR is merged"
+(`mergedWorktreeCleanupEnabled`) is on, and the session's directory is in a
+linked worktree of a repository with a project at its main checkout or in a
+folder of it, that is no project itself and holds none, with the pull request's
+head branch checked out, and with the repository that branch lives in behind
+the remote the branch's pull requests are read through: the read context branch
+status uses for the pull request's provider and instance
+(`readProviderRemote`, from `source-control/change-request-worktree.ts`:
+the binding's ready primary remote, or the first remote on that instance,
+`origin` first, while the instance has no binding or only one whose account is
+unavailable), with the instance's configured SSH address (the summary's `head`
+and `headRepository`; `worktree.ts`). The remote is read the way branch status
+reads it, on the same instance: GitHub's fetch URL, GitLab's push URL before
+its fetch URL. Every other merge, also one whose summary lacks either field or
+whose binding needs attention or cannot be read, wakes the session at once.
 
 ## Wake
 
 A wake ends its watch: the item leaves the interest, and the agent calls
 `wait.start` with source `pr` again when it needs to wait once more. The message is sent as
 soon as the watch fires, also while the session's turn runs: OpenCode steers it
-into that turn. An archived session is not woken, its watches end.
+into that turn. An archived session is not woken, its watches end. A failed
+read of the archive state counts as a failed attempt and is retried, so a
+session the cleanup archived is not woken because OpenCode did not answer.
 
 A session's wakes are admitted one at a time: an attempt that comes up while
 another is in flight runs once that one is over, after the quiet delay
@@ -202,6 +219,50 @@ After a wake the agent works: it reads the failure, pushes a fix, answers a
 review. Changes arriving meanwhile would steer into that turn or pile up
 behind it. Ending the watch keeps one message per wait, and the agent says
 when it waits again, with a fresh baseline after its own push or comment.
+
+### Why a merge the cleanup may archive waits, and the session's worktree decides that, not the setting alone
+
+The UI's cleanup (`useMergedWorktreeCleanup`) archives a linked worktree listed
+under a project (`partitionWorktreesByRegisteredProject`) only when the pull
+request of that worktree's own branch merges. Holding the wake on the setting
+alone would also delay it for a session in a project's own checkout, in a worktree
+on another branch, in a worktree that is a project of its own, or in another
+repository's worktree, none of which the cleanup archives. So the server
+checks the facts the cleanup picks its worktrees by: a linked worktree of a
+repository with a project at its main checkout or in a folder of it (the same
+repository, not another one nested there) and that is no project itself, the pull request's
+head branch checked out there, and the repository that branch lives in
+behind the remote the cleanup's branch lookup reads pull requests through:
+the binding's ready primary remote for that provider and instance, or the first
+remote on that instance, `origin` first, when it has no binding. A binding that needs attention leaves the lookup no
+remote at all, so its merges wake. The remote is resolved by the provider's own
+branch-status resolver: a repository of the same `owner/repo` on another
+instance is a different repository, and the side of a split fetch/push remote
+that branch status does not read never matches. The branch name alone
+is not enough: a task that opens a pull request in several repositories often
+uses one branch name in all of them, and a contributor's fork, whose remote
+stays after checking out their pull request, can push a branch named like one
+of yours. The remote matters too: the cleanup finds no pull request for a
+branch pushed to any other remote than the primary one.
+
+Where the rule and the cleanup part, the rule wakes, since an extra message
+costs a short turn and a missed one strands the agent. That happens for a
+GitLab merge request from a fork whose source project cannot be read (a merged
+one's summary names it after one extra project read). It happens for a project
+in another worktree, or around a bare repository, which the path match misses. It
+happens for a pull request whose head lives in the primary remote's fork
+parent, or that the cleanup ties to a contributor checkout through its
+provenance remote.
+
+Even a matching worktree is not a promise of an archive. The cleanup holds a
+worktree back while a window shows it or a session there runs, runs only while
+a desktop or web window is open (never on the phone or in VS Code), which the
+server cannot see, and can fail or follow another pull request from the same
+branch. So the server never ends the wait on the match alone: it holds the wake
+long enough for one cleanup pass and its first retry, and then asks whether the
+session was archived. Archived, the watch ends quietly; still active, the agent
+gets its one message. A deferred archive after that wakes the agent for nothing
+more than a short turn.
 
 ### Why queue removals use a timeline cursor
 
