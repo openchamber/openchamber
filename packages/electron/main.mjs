@@ -1723,7 +1723,10 @@ const readDeepLinkQueryParam = (raw, name) => {
 
 const openNotificationLink = async ({ value: id, raw }) => {
   const sessionId = readDeepLinkQueryParam(raw, 'session');
-  if (!(sessionId && !primaryEventWindow()) && notificationClicks.click(id)) return;
+  const mainWindowWaits = Boolean(state.mainWindow && !state.mainWindow.isDestroyed())
+    && !(isMainWindowReadyForDeepLink() && mainWindowSessionLinkGate.isListening());
+  const waitForWindow = Boolean(sessionId) && (!primaryEventWindow() || mainWindowWaits);
+  if (!waitForWindow && notificationClicks.click(id)) return;
   if (sessionId) {
     const sessionLink = new URL(`${DEEP_LINK_PROTOCOL}://session/${encodeURIComponent(sessionId)}`);
     for (const name of ['host', 'message']) {
