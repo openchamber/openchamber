@@ -608,8 +608,9 @@ function installElectronApp() {
   const appId = JSON.parse(readFileSync(path.join(repoRoot, 'packages/electron/package.json'), 'utf8')).build.appId;
   const script = [
     `osascript -e ${quote(`if application id "${appId}" is running then tell application id "${appId}" to quit`)} >/dev/null 2>&1 || true`,
-    `for i in $(seq 1 120); do pgrep -f ${quote(`${INSTALLED_APP}/Contents/MacOS/OpenChamber`)} >/dev/null || break; sleep 1; done`,
-    `if pgrep -f ${quote(`${INSTALLED_APP}/Contents/MacOS/OpenChamber`)} >/dev/null; then osascript -e ${quote('display notification "OpenChamber did not quit, so the new build was not installed." with title "oc-dev"')}; exit 1; fi`,
+    `running() { [ "$(osascript -e ${quote(`application id "${appId}" is running`)} 2>/dev/null)" = true ]; }`,
+    `for i in $(seq 1 120); do running || break; sleep 1; done`,
+    `if running; then osascript -e ${quote('display notification "OpenChamber did not quit, so the new build was not installed." with title "oc-dev"')}; exit 1; fi`,
     `rm -rf ${quote(`${INSTALLED_APP}.new`)} && ditto ${quote(built)} ${quote(`${INSTALLED_APP}.new`)}`,
     `rm -rf ${quote(INSTALLED_APP)} && mv ${quote(`${INSTALLED_APP}.new`)} ${quote(INSTALLED_APP)}`,
     `open ${quote(INSTALLED_APP)}`,
