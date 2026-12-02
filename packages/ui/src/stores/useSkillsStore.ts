@@ -16,6 +16,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationPolicy } from '@/lib/opencode/projection';
 import { filterSkillsByRuntimeFlags } from './skillVisibility';
+import { supportingFileResponseSchema } from './skillSupportingFile';
 import {
   applySkillSwitch,
   filterAvailableSkills,
@@ -169,7 +170,7 @@ interface SkillsStore {
   getSkillByName: (name: string, directory?: string | null) => DiscoveredSkill | undefined;
   resetForRuntimeSwitch: () => void;
 
-  readSupportingFile: (skillName: string, filePath: string, directory?: string | null) => Promise<string | null>;
+  readSupportingFile: (skillName: string, filePath: string, directory?: string | null) => Promise<string>;
   writeSupportingFile: (skillName: string, filePath: string, content: string, directory?: string | null) => Promise<boolean>;
   deleteSupportingFile: (skillName: string, filePath: string, directory?: string | null) => Promise<boolean>;
 }
@@ -804,23 +805,22 @@ export const useSkillsStore = create<SkillsStore>()(
         },
 
         readSupportingFile: async (skillName: string, filePath: string, requestedDirectory?: string | null) => {
-          try {
-            const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `&directory=${encodeURIComponent(directory)}` : '';
-            
-            const response = await runtimeFetch(
-              `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}?${queryParams.slice(1)}`,
-              { headers: directory ? { 'x-opencode-directory': directory } : undefined },
-            );
-            if (!response.ok) {
-              return null;
-            }
-            
-            const data = await response.json();
-            return data.content ?? null;
-          } catch {
-            return null;
+          const directory = resolveDirectory(requestedDirectory);
+          const queryParams = directory ? `&directory=${encodeURIComponent(directory)}` : '';
+
+          const response = await runtimeFetch(
+            `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}?${queryParams.slice(1)}`,
+            { headers: directory ? { 'x-opencode-directory': directory } : undefined },
+          );
+          if (!response.ok) {
+            throw new Error(`Reading the skill file failed with status ${response.status}`);
           }
+
+          const parsed = supportingFileResponseSchema.safeParse(await response.json());
+          if (!parsed.success) {
+            throw new Error('The skill file response has no content');
+          }
+          return parsed.data.content;
         },
 
         writeSupportingFile: async (skillName: string, filePath: string, content: string, requestedDirectory?: string | null) => {

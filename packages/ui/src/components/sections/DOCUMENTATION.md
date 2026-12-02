@@ -64,6 +64,14 @@ on disk. Once the entity exists, the page switches to the autosave rules above.
 
 `skills/` follows the same split for supporting files: editing an existing file
 writes when the dialog closes, while a new file is only created on confirm.
+`skills/useSupportingFileDialog.ts` owns that dialog's state.
+Every way of closing that dialog writes only if the text differs from what was
+loaded, so looking at a file never rewrites it. The editor holds LF, so the
+comparison ignores line endings. An edited file whose every line break was CRLF
+is written back as CRLF; a file with mixed endings is written with LF. A file
+that fails to load, or whose response carries no string `content`, closes the
+dialog with an error: `readSupportingFile` throws, and an empty editor never
+stands in for the file. An empty file opens normally.
 
 The skill page fills its create form from the draft once per draft and editor
 (`skills/useDraftFill.ts`). Its details effect also runs on every skill list
