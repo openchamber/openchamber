@@ -44,8 +44,11 @@ preferences are inputs to these owners.
   during composition.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
-- Empty-composer history recall edits the newest queued message when present;
-  recalling a copy would queue it twice. Local and extension action commands
+- In normal mode, empty-composer history recall edits the newest queued message
+  when present; recalling a copy would queue it twice. Shell mode leaves the
+  queue alone and recalls the session's shell commands, and a shell submission
+  sends only the typed command without taking queued prompts, so Enter never
+  runs a queued prompt as a command. Local and extension action commands
   execute before attached context or queue items are consumed.
 - A new worktree stays pinned while its list refreshes so target validation
   cannot reset the draft to the project root. Target dialogs retain the project
