@@ -1425,6 +1425,34 @@ describe('ModelControls effort restore', () => {
       }
     });
 
+    // The session's agent keeps the pick, so coming back restores it instead of
+    // the model that agent had before.
+    for (const isMobile of [false, true]) {
+      test(`a model pick is saved for the session's agent (mobile: ${isMobile})`, async () => {
+        withModels();
+        useUIStore.setState({ isMobile });
+        const selections = useSelectionStore.getState();
+        const saveAgentModel = spyOn(selections, 'saveAgentModelForSession');
+        // The session and its agent were on another model before this pick.
+        const saved = () => ({ providerId: PROVIDER_ID, modelId: OTHER_MODEL_ID });
+        useSelectionStore.setState({ getSessionModelSelection: saved, getAgentModelForSession: saved });
+        useConfigStore.setState({ currentModelId: OTHER_MODEL_ID });
+        const { dom, cleanup } = await renderModelControls();
+        try {
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__model-trigger')?.click());
+          const modelButton = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button:not(.model-controls__model-trigger)'))
+            .find((button) => button.textContent?.trim() === MODEL_ID);
+          await act(async () => modelButton?.click());
+          expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+          expect(saveAgentModel.mock.calls.at(-1)).toEqual([SESSION_ID, AGENT, PROVIDER_ID, MODEL_ID]);
+        } finally {
+          await cleanup();
+          saveAgentModel.mockRestore();
+          useSelectionStore.setState(selections);
+        }
+      });
+    }
+
     test('[issue-7456] a kept selection that is no pick shows the model the session runs on', async () => {
       withModels();
       // A selection saved here earlier, with no record of which session model this tab followed.
