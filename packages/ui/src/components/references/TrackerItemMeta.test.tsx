@@ -46,6 +46,12 @@ describe('tracker item meta fields', () => {
         ]);
     });
 
+    test('draws every entry through the shared row, so provider fields keep the same row rhythm', () => {
+        const markup = renderMeta({ priority: true, fields: true });
+        expect(markup.match(/<dt/g)?.length ?? 0).toBe(4);
+        expect(markup.match(/col-span-2 grid min-h-6 grid-cols-subgrid/g)?.length ?? 0).toBe(4);
+    });
+
     test('draws no fields when the capability is off or the item has none', () => {
         expect(rows(renderMeta({ priority: true, fields: false })).map(([label]) => label)).toEqual(['Group', 'Priority']);
         expect(rows(renderMeta({ priority: true, fields: true }, { ...issue, fields: undefined })).map(([label]) => label)).toEqual(['Group', 'Priority']);
