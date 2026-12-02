@@ -635,6 +635,27 @@ describe('Git network operations', () => {
     expect(upload.args).not.toContain(unrelated);
   });
 
+  it('leaves history the push remote already has out of the LFS publication scan', async () => {
+    const fixture = await createLfsPublicationFixture();
+    await fixture.git('checkout', '-q', 'feature');
+    for (let index = 0; index <= LFS_DISCOVERY_LIMITS.maxPublicRecords; index += 1) {
+      await fs.writeFile(path.join(fixture.directory, `published-${index}.bin`),
+        `version https://git-lfs.github.com/spec/v1\noid sha256:${index.toString(16).padStart(64, '0')}\nsize 12\n`);
+    }
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'published LFS history');
+    await fixture.git('update-ref', 'refs/remotes/publish/published', 'HEAD');
+    const added = 'f'.repeat(64);
+    await fs.writeFile(path.join(fixture.directory, 'added.bin'), `version https://git-lfs.github.com/spec/v1\noid sha256:${added}\nsize 12\n`);
+    await fixture.git('add', '.');
+    await fixture.git('commit', '-m', 'one new LFS file');
+    const plan = await fixture.service.plan(fixture.pushRequest);
+    const result = await fixture.service.execute(plan.operationId);
+    expect(result, JSON.stringify(result)).toMatchObject({ state: 'succeeded' });
+    const upload = fixture.calls.find((call) => call.args.includes('--object-id'));
+    expect(upload.args.slice(upload.args.indexOf('lfs'))).toEqual(['lfs', 'push', '--object-id', 'openchamber-lfs', added]);
+  });
+
   it.each(['missing', 'system', 'wrong-endpoint', 'wrong-credential', 'client-missing'])('blocks LFS and Git publication for %s', async (problem) => {
     const fixture = await createLfsPublicationFixture();
     if (problem === 'missing') fixture.validateGitAuxiliaryContext.mockRejectedValue(Object.assign(new Error('private endpoint details'), { code: 'GIT_AUXILIARY_AUTHORIZATION_REQUIRED' }));
