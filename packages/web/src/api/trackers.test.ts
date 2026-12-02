@@ -142,6 +142,16 @@ describe('web trackers: the neutral routes', () => {
     });
   });
 
+  it('keeps a saved filter id opaque from the provider answer to the next request', async () => {
+    trackerServer((path) => Response.json(path.endsWith('/filters')
+      ? { connected: true, filters: [{ id: '  f-1  ', name: 'My queue' }] }
+      : { connected: true, items: [], cursor: null, hasMore: false }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    await expect(api.savedFilters('linear')).resolves.toEqual({ connected: true, filters: [{ id: '  f-1  ', name: 'My queue' }] });
+    await api.list('linear', { savedFilter: '  f-1  ' });
+    expect(lastPath()).toBe('/api/tracker/linear/items/list?savedFilter=++f-1++');
+  });
+
   it('reads an item with its comments and children', async () => {
     trackerServer(() => Response.json({
       connected: true,

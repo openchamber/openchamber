@@ -108,13 +108,16 @@ export const createWebTrackerAPI = ({
       const trimmed = value?.trim();
       if (trimmed) params.set(key, trimmed);
     };
+    const setOpaque = (key: string, value: string | null | undefined) => {
+      if (value !== undefined && value !== null && value !== '') params.set(key, value);
+    };
     set('query', options?.query);
     set('cursor', options?.cursor);
     set('state', options?.state);
     set('people', options?.people);
     set('priority', options?.priority);
     set('containerId', options?.containerId);
-    set('savedFilter', options?.savedFilter);
+    setOpaque('savedFilter', options?.savedFilter);
     const query = params.toString();
     return query ? `?${query}` : '';
   };

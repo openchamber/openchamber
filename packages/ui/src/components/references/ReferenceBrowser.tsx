@@ -85,7 +85,7 @@ const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser 
         : (people === 'any' ? null : t(TRACKER_PEOPLE_LABEL_KEYS[people]));
     const savedName = saved
         ? browser.savedFilters.find((filter) => filter.id === saved)?.name
-            ?? (browser.savedFiltersSettled ? null : t('references.picker.filter.group.saved'))
+            ?? (browser.savedFiltersSettled && browser.savedFiltersConnected ? null : t('references.picker.filter.group.saved'))
         : null;
     const summary = [savedName, statusText, peopleText, source === 'repository' ? labelSummary : priority === 'all' ? null : t(TRACKER_PRIORITY_LABEL_KEYS[priority])]
         .filter(Boolean)
@@ -116,12 +116,13 @@ const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser 
             group(t('references.picker.filter.group.people'), repository.people, REPOSITORY_PEOPLE[browser.repositoryKind], (option) => t(REPOSITORY_PEOPLE_LABEL_KEYS[option]), (option) => browser.selectRepositoryFilter({ people: option }), peopleQualifier),
         ]
         : [
-            ...(filters.saved && (browser.savedFilters.length > 0 || (saved !== '' && !browser.savedFiltersSettled)) ? [{
+            ...(filters.saved ? [{
                 label: t('references.picker.filter.group.saved'),
                 value: saved,
                 options: trackerSavedFilterOptions(browser.savedFilters, t('references.picker.filter.state.all')),
                 onSelect: (next: string) => browser.selectTrackerFilter({ saved: next }),
                 taken: false,
+                searchable: true,
             }] : []),
             group(t('references.picker.filter.group.status'), state, trackerDescriptor.stateFilters, (option) => trackerStateFilterLabel(option, t), (option) => browser.selectTrackerFilter({ state: option })),
             ...(filters.people ? [group(t('references.picker.filter.group.people'), people, TRACKER_PEOPLE_FILTERS, (option) => t(TRACKER_PEOPLE_LABEL_KEYS[option]), (option) => browser.selectTrackerFilter({ people: option }))] : []),

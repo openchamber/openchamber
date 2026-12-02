@@ -298,9 +298,13 @@ describe('reading and writing through an extension tracker', () => {
     expect(await h.tracker.states('p-1')).toEqual({ connected: true, states: [{ id: 's-1', name: 'Open', category: 'todo', position: 0 }] });
     const updated = await h.tracker.updateState({ id: 'id-PROJ-1', stateId: 's-9' });
     expect(updated.item).toMatchObject({ provider: 'ext-youtrack', state: { id: 's-9', category: 'done' } });
-    // Defaults the shell leaves out are filled in before the service sees them.
+    // Defaults the shell leaves out are filled in before the service sees them, and an unscoped
+    // list keeps the payload every provider knew before saved filters existed.
     await h.tracker.list();
-    expect(h.calls.at(-1).request.input).toEqual({ state: 'open', people: 'any', priority: 'all', containerId: null, savedFilter: null });
+    expect(h.calls.at(-1).request.input).toEqual({ state: 'open', people: 'any', priority: 'all', containerId: null });
+    // The id is opaque: surrounding whitespace is part of it.
+    await h.tracker.list({ savedFilter: '  f-1  ' });
+    expect(h.calls.at(-1).request.input).toMatchObject({ savedFilter: '  f-1  ' });
     expect(await h.tracker.filters()).toEqual({ connected: true, filters: [{ id: 'f-1', name: 'My queue' }, { id: 'f-2', name: 'Reported by me' }] });
     expect(h.calls.at(-1).request).toMatchObject({ method: 'filters.list', input: {}, session: { instance: INSTANCE, account: { id: 'u-1', login: 'mona' } } });
   });

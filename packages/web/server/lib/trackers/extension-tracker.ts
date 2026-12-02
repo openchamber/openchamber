@@ -532,7 +532,16 @@ export function createExtensionTracker({
         if (data.item) return connected({ items: [withProvider(summaryOf(data.item))], cursor: null, hasMore: false });
         if (direct.linked) return connected({ items: [], cursor: null, hasMore: false });
       }
-      const data = await forwardAs('items.list', json({ query, cursor, state: state ?? 'open', people: people ?? 'any', priority: priority ?? 'all', containerId: containerId ?? null, savedFilter: savedFilter ?? null }));
+      const listInput: Parameters<typeof json>[0] = {
+        query,
+        cursor,
+        state: state ?? 'open',
+        people: people ?? 'any',
+        priority: priority ?? 'all',
+        containerId: containerId ?? null,
+      };
+      if (savedFilter) listInput.savedFilter = savedFilter;
+      const data = await forwardAs('items.list', json(listInput));
       return connected(data && { items: data.items.map((item) => withProvider(item)), cursor: data.cursor, hasMore: data.hasMore });
     },
     get: async (itemId: string) => {

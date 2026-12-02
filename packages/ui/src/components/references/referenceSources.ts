@@ -61,7 +61,7 @@ const repositoryLists = createListCache<RepositoryReference>((reference) => refe
 const repositoryAcrossLists = createListCache<AcrossReference>((reference) => `${reference.directory}\n${reference.url}`);
 const trackerLists = createListCache<TrackerItemSummary>((item) => item.id);
 const trackerDetails = createValueCache<TrackerItem>();
-const trackerSavedFilterLists = createValueCache<TrackerSavedFilter[]>();
+const trackerSavedFilterLists = createValueCache<TrackerSavedFilterRead>();
 const repositoryDetails = createValueCache<RepositoryReferenceDetail>();
 
 export type ReferenceSourceStatus = 'ready' | 'disconnected' | 'unsupported';
@@ -224,7 +224,7 @@ export function useRepositorySourceStatus(directory: string | null): ReferenceSo
     return hosts.length > 0 || (defaultChecked && !anyConnected) ? 'disconnected' : 'ready';
 }
 
-const useTrackerAccount = (provider: string | null): string => useTrackerAuthStore((state) => (
+export const useTrackerAccountId = (provider: string | null): string => useTrackerAuthStore((state) => (
     provider ? currentTrackerAccountId(state.entries[provider]) : ''
 ));
 
@@ -340,27 +340,33 @@ export function useRepositoryAcrossProvider(directories: readonly string[] | nul
 }
 
 const NO_SAVED_FILTERS: TrackerSavedFilter[] = [];
-const UNREAD_SAVED_FILTERS: TrackerSavedFilterRead = { filters: NO_SAVED_FILTERS, settled: false };
+const UNREAD_SAVED_FILTERS: TrackerSavedFilterRead = { filters: NO_SAVED_FILTERS, settled: false, connected: false };
 
 export type TrackerSavedFilterRead = {
     filters: readonly TrackerSavedFilter[];
     settled: boolean;
+    connected: boolean;
 };
 
 export function useTrackerSavedFilters(options: { enabled: boolean; provider: string | null }): TrackerSavedFilterRead {
     const { trackers } = useRuntimeAPIs();
     const { enabled, provider } = options;
-    const account = useTrackerAccount(provider);
+    const account = useTrackerAccountId(provider);
     const key = enabled && trackers && provider ? JSON.stringify([getRuntimeKey(), provider, account]) : null;
-    const fetch = React.useCallback(async (): Promise<TrackerSavedFilter[]> => {
-        if (!trackers || !provider) return [];
+    const fetch = React.useCallback(async (): Promise<TrackerSavedFilterRead> => {
+        if (!trackers || !provider) return UNREAD_SAVED_FILTERS;
         const result = await trackers.savedFilters(provider);
-        return result.connected === false ? [] : result.filters;
+        return result.connected === false
+            ? { filters: NO_SAVED_FILTERS, settled: true, connected: false }
+            : { filters: result.filters, settled: true, connected: true };
     }, [provider, trackers]);
     const cached = useCachedValue(trackerSavedFilterLists, key, fetch);
     const settled = cached.status === 'ready';
-    const filters = settled ? cached.value : NO_SAVED_FILTERS;
-    return React.useMemo(() => (settled ? { filters, settled } : UNREAD_SAVED_FILTERS), [filters, settled]);
+    const read = settled ? cached.value : UNREAD_SAVED_FILTERS;
+    return React.useMemo(
+        () => (settled ? { filters: read.filters, settled, connected: read.connected } : UNREAD_SAVED_FILTERS),
+        [read.connected, read.filters, settled],
+    );
 }
 
 export function useTrackerReferenceList(options: {
@@ -372,7 +378,7 @@ export function useTrackerReferenceList(options: {
 }) {
     const { trackers } = useRuntimeAPIs();
     const { enabled, provider, filter, query } = options;
-    const account = useTrackerAccount(provider);
+    const account = useTrackerAccountId(provider);
     const containerId = options.containerId ?? null;
     const text = query.trim();
     const { state, people, priority, saved } = filter;
@@ -559,7 +565,7 @@ export function useTrackerItemDetail(item: { provider: string; id: string; ident
     const { trackers } = useRuntimeAPIs();
     const provider = item?.provider ?? null;
     const itemId = item?.id ?? null;
-    const account = useTrackerAccount(provider);
+    const account = useTrackerAccountId(provider);
     const key = provider && itemId && trackers ? trackerDetailKey(provider, account, itemId) : null;
     const fetch = React.useCallback(async () => {
         if (!trackers || !provider || !itemId) throw new Error('Trackers are not available here');

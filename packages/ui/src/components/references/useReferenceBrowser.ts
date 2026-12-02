@@ -4,6 +4,7 @@ import * as React from 'react';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
+import { useTrackerReferenceFilter } from '@/hooks/useTrackerReferenceFilter';
 import type { ChangeRequestListStatus, Label, RepositoryReference, RepositoryReferenceKind, RepositoryReferenceFilter } from '@/lib/api/types';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { useSourceControlProvider, useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
@@ -18,8 +19,6 @@ import {
     referencePickerItemKey,
     trackerOfSource,
     DEFAULT_REPOSITORY_FILTER,
-    DEFAULT_TRACKER_FILTER,
-    normalizedTrackerFilter,
     REPOSITORY_PEOPLE,
     REPOSITORY_STATES,
     type ReferencePickerItem,
@@ -38,14 +37,17 @@ import {
     useTrackerItemDetail,
     useTrackerReferenceList,
     useTrackerSavedFilters,
+    useTrackerAccountId,
 } from './referenceSources';
 import { useRepositoryFilterMemory } from './useRepositoryFilterMemory';
 import { useTrackerDescriptor } from '@/lib/trackers/registry';
 import { useTrackerSourceStatus } from '@/lib/trackers/sources';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+
+import { trackerFilterOwnerKey } from './trackerFilterMemory';
 
 let lastRepositoryKind: RepositoryReferenceKind = 'issue';
 const lastRepositoryFilter = new Map<RepositoryReferenceKind, RepositoryReferenceFilter>();
-const lastTrackerFilter = new Map<string, TrackerReferenceFilter>();
 
 const NO_REFERENCES: RepositoryReference[] = [];
 const NO_DIRECTORIES: readonly string[] = [];
@@ -94,18 +96,19 @@ export function useReferenceBrowser({
     const tracker = trackerOfSource(source);
     const trackerDescriptor = useTrackerDescriptor(tracker);
     const trackerStatus = useTrackerSourceStatus(tracker);
-    const { filters: trackerSavedFilters, settled: savedFiltersSettled } = useTrackerSavedFilters({
+    const trackerAccount = useTrackerAccountId(tracker);
+    const trackerFilterKey = tracker ? trackerFilterOwnerKey(getRuntimeKey(), tracker, trackerAccount) : null;
+    const { filters: trackerSavedFilters, settled: savedFiltersSettled, connected: savedFiltersConnected } = useTrackerSavedFilters({
         enabled: tracker !== null && trackerStatus === 'ready' && trackerDescriptor.capabilities.filters.saved,
         provider: tracker,
     });
-    const [chosenFilter, setTrackerFilter] = React.useState<{ tracker: string; filter: TrackerReferenceFilter } | null>(null);
-    const rememberedFilter = (chosenFilter && chosenFilter.tracker === tracker ? chosenFilter.filter : undefined)
-        ?? (tracker ? lastTrackerFilter.get(tracker) : undefined)
-        ?? DEFAULT_TRACKER_FILTER;
-    const trackerFilter = React.useMemo<TrackerReferenceFilter>(
-        () => normalizedTrackerFilter(rememberedFilter, trackerDescriptor, trackerSavedFilters, savedFiltersSettled),
-        [rememberedFilter, trackerDescriptor, trackerSavedFilters, savedFiltersSettled],
-    );
+    const { filter: trackerFilter, select: chooseTrackerFilter } = useTrackerReferenceFilter({
+        ownerKey: trackerFilterKey,
+        descriptor: trackerDescriptor,
+        savedFilters: trackerSavedFilters,
+        savedFiltersSettled,
+        savedFiltersConnected,
+    });
     const [query, setQueryState] = React.useState('');
     const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
     const [highlightedKey, setHighlightedKey] = React.useState<string | null>(null);
@@ -272,10 +275,7 @@ export function useReferenceBrowser({
         setHighlightedKey(null);
     };
     const selectTrackerFilter = (patch: Partial<TrackerReferenceFilter>) => {
-        if (!tracker) return;
-        const filter = { ...trackerFilter, ...patch };
-        lastTrackerFilter.set(tracker, filter);
-        setTrackerFilter({ tracker, filter });
+        chooseTrackerFilter(patch);
         setHighlightedKey(null);
     };
     const setQuery = React.useCallback((value: string) => {
@@ -338,6 +338,7 @@ export function useReferenceBrowser({
         trackerFilter,
         savedFilters: trackerSavedFilters,
         savedFiltersSettled,
+        savedFiltersConnected,
         query,
         debouncedQuery,
         setQuery,

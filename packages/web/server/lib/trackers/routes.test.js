@@ -169,6 +169,10 @@ describe('tracker routes', () => {
       query: 'login', cursor: 'c1', state: 'inReview', people: 'me', priority: 'high', containerId: 'team-1', savedFilter: 'f-1',
     });
 
+    // The provider's saved-filter id is opaque: the route keeps its surrounding whitespace.
+    await request(app).get('/api/tracker/fake/items/list?savedFilter=%20f-1%20').expect(200);
+    expect(tracker.list).toHaveBeenLastCalledWith(expect.objectContaining({ savedFilter: ' f-1 ' }));
+
     for (const query of [{ state: 'started' }, { people: 'someone' }, { priority: 'p1' }]) {
       const response = await request(app).get('/api/tracker/fake/items/list').query(query).expect(400);
       expect(response.body.code).toBe('INVALID');

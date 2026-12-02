@@ -43,6 +43,12 @@ const readString = <T>(value: T) => {
 
 const queryValue = (req: Request, key: string) => readString(req.query?.[key]);
 
+const opaqueQueryValue = (req: Request, key: string) => {
+  const raw = req.query?.[key];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return isString(value) ? String(value) : '';
+};
+
 const isUserError = (error: unknown): error is { code?: unknown; userError?: unknown; message?: unknown } => error !== null
   && (typeof error === 'object' || typeof error === 'function')
   && (('code' in error && error.code === 'INVALID') || ('userError' in error && error.userError === true));
@@ -56,7 +62,7 @@ function readListOptions(req: Request, descriptor: TrackerDescriptor) {
   const priority = queryValue(req, 'priority') || 'all';
   if (!isPriorityFilter(priority)) throw invalid(`Unknown priority filter: ${priority}`);
   if (priority !== 'all' && !descriptor.capabilities.filters.priority) throw invalid('This tracker has no priority filter');
-  const savedFilter = queryValue(req, 'savedFilter') || null;
+  const savedFilter = opaqueQueryValue(req, 'savedFilter') || null;
   if (savedFilter !== null && savedFilter.length > BOUNDS.savedFilter) throw invalid('saved filter id is too long');
   if (savedFilter !== null && !descriptor.capabilities.filters.saved) throw invalid('This tracker has no saved filters');
   return {

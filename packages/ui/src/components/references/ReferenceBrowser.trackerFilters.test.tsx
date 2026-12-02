@@ -111,8 +111,8 @@ const show = async (
 };
 
 describe('tracker saved filters', () => {
-  test('offers the filters the provider lists and sends the chosen one, remembering it for the tracker', async () => {
-    const reads = await show();
+  test('offers the filters the provider lists and sends the chosen one, remembering it for the account', async () => {
+    const reads = await show(undefined, readySavedFilters, 'remember-1');
     expect(current()?.savedFilters).toEqual(SAVED);
     expect(current()?.trackerFilter.saved).toBe('');
     expect(reads.at(-1)?.savedFilter).toBeUndefined();
@@ -125,7 +125,7 @@ describe('tracker saved filters', () => {
 
     await act(async () => root.unmount());
     root = createRoot(host);
-    await show();
+    await show(undefined, readySavedFilters, 'remember-1');
     expect(current()?.trackerFilter.saved).toBe('f-1');
   });
 
@@ -136,43 +136,78 @@ describe('tracker saved filters', () => {
     expect(reads.every((options) => options.savedFilter === undefined)).toBe(true);
   });
 
-  test('after an account switch, a remembered saved filter reaches the first read before the provider list answers', async () => {
-    await show();
+  test('never sends one account\'s saved filter on another account\'s first request', async () => {
+    await show(undefined, readySavedFilters, 'owner-a');
     await act(async () => { current()?.selectTrackerFilter({ saved: 'f-1' }); });
     await flush();
-    expect(current()?.trackerFilter.saved).toBe('f-1');
 
     await act(async () => root.unmount());
     root = createRoot(host);
     let answer: (value: { connected: boolean; filters: { id: string; name: string }[] }) => void = () => undefined;
     const pending = new Promise<{ connected: boolean; filters: { id: string; name: string }[] }>((resolve) => { answer = resolve; });
-    const reads = await show(undefined, () => pending, 'u-2');
+    const reads = await show(undefined, () => pending, 'owner-b');
 
-    expect(current()?.savedFilters).toEqual([]);
-    expect(current()?.trackerFilter.saved).toBe('f-1');
-    expect(reads.at(-1)?.savedFilter).toBe('f-1');
-    expect(document.body.textContent).toContain('Saved filters');
-
+    expect(current()?.trackerFilter.saved).toBe('');
+    expect(reads.every((options) => options.savedFilter === undefined)).toBe(true);
     await act(async () => { answer({ connected: true, filters: SAVED }); });
     await flush();
-    expect(current()?.trackerFilter.saved).toBe('f-1');
-    expect(reads.filter((options) => options.savedFilter === undefined)).toEqual([]);
-    expect(document.body.textContent).toContain('My queue');
-  });
+    expect(current()?.trackerFilter.saved).toBe('');
 
-  test('after an account switch, a failed saved-filters read keeps the remembered scope instead of clearing it', async () => {
-    await show();
+    // Both accounts may pick the same opaque id; each keeps its own.
     await act(async () => { current()?.selectTrackerFilter({ saved: 'f-1' }); });
     await flush();
-    expect(current()?.trackerFilter.saved).toBe('f-1');
+    expect(reads.at(-1)?.savedFilter).toBe('f-1');
 
     await act(async () => root.unmount());
     root = createRoot(host);
-    const reads = await show(undefined, async () => { throw new Error('filters are down'); }, 'u-3');
+    await show(undefined, readySavedFilters, 'owner-a');
+    expect(current()?.trackerFilter.saved).toBe('f-1');
+  });
 
-    expect(current()?.savedFilters).toEqual([]);
+  const seed = async (account: string, saved: string) => {
+    const { rememberTrackerFilter, trackerFilterOwnerKey } = await import('./trackerFilterMemory');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const { DEFAULT_TRACKER_FILTER } = await import('./referencePickerItems');
+    const key = trackerFilterOwnerKey(getRuntimeKey(), PROVIDER, account);
+    rememberTrackerFilter(key, { ...DEFAULT_TRACKER_FILTER, saved });
+    return key;
+  };
+
+  test('keeps the account\'s remembered scope while its list is pending or failed', async () => {
+    await seed('scope-1', 'f-1');
+    let answer: (value: { connected: boolean; filters: { id: string; name: string }[] }) => void = () => undefined;
+    const pending = new Promise<{ connected: boolean; filters: { id: string; name: string }[] }>((resolve) => { answer = resolve; });
+    const reads = await show(undefined, () => pending, 'scope-1');
     expect(current()?.trackerFilter.saved).toBe('f-1');
     expect(reads.at(-1)?.savedFilter).toBe('f-1');
+    await act(async () => { answer({ connected: true, filters: SAVED }); });
+    await flush();
+    expect(current()?.trackerFilter.saved).toBe('f-1');
+    expect(current()?.savedFilters).toEqual(SAVED);
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await seed('scope-2', 'f-1');
+    const failed = await show(undefined, async () => { throw new Error('filters are down'); }, 'scope-2');
+    expect(current()?.trackerFilter.saved).toBe('f-1');
+    expect(failed.every((options) => options.savedFilter === 'f-1')).toBe(true);
+  });
+
+  test('keeps the scope while the account is disconnected', async () => {
+    await seed('offline-1', 'f-1');
+    const reads = await show(undefined, async () => ({ connected: false, filters: [] }), 'offline-1');
+    expect(current()?.savedFiltersConnected).toBe(false);
+    expect(current()?.trackerFilter.saved).toBe('f-1');
+    expect(document.body.textContent).toContain('Saved filters');
     expect(reads.every((options) => options.savedFilter === 'f-1')).toBe(true);
+  });
+
+  test('clears a remembered saved filter that the settled list no longer offers', async () => {
+    const key = await seed('removed-1', 'f-9');
+    const reads = await show(undefined, readySavedFilters, 'removed-1');
+    expect(current()?.trackerFilter.saved).toBe('');
+    expect(reads.at(-1)?.savedFilter).toBeUndefined();
+    const { rememberedTrackerFilter } = await import('./trackerFilterMemory');
+    expect(rememberedTrackerFilter(key)?.saved).toBe('');
   });
 });
