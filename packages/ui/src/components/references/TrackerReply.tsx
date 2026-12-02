@@ -10,17 +10,25 @@ import type { TrackerItem } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
+import { currentTrackerAccountId, useTrackerAuthEntry } from '@/stores/useTrackerAuthStore';
+import { forgetTrackerReplyDraft, rememberTrackerReplyDraft, trackerReplyDraft, trackerReplyDraftKey } from './trackerReplyDrafts';
 
-export const TrackerReply: React.FC<{
+const TrackerReplyEditor: React.FC<{
     item: TrackerItem;
+    draftKey: string;
     onRefresh: () => void;
-}> = ({ item, onRefresh }) => {
+}> = ({ item, draftKey, onRefresh }) => {
     const { t } = useI18n();
     const { trackers } = useRuntimeAPIs();
-    const [text, setText] = React.useState('');
+    const [text, setText] = React.useState(() => trackerReplyDraft(draftKey) ?? '');
     const [busy, setBusy] = React.useState(false);
     const body = text.trim() ? text : null;
     const shortcut = formatShortcutForDisplay('mod+enter');
+
+    const change = (value: string) => {
+        setText(value);
+        rememberTrackerReplyDraft(draftKey, value);
+    };
 
     const comment = async () => {
         if (!body || busy || !trackers) return;
@@ -31,6 +39,7 @@ export const TrackerReply: React.FC<{
                 toast.error(t('sourceBoard.reply.toast.commentFailed', { reference: item.identifier }));
                 return;
             }
+            forgetTrackerReplyDraft(draftKey);
             setText('');
             toast.success(t('sourceBoard.reply.toast.commented', { reference: item.identifier }));
             onRefresh();
@@ -53,7 +62,7 @@ export const TrackerReply: React.FC<{
         <section className="flex flex-col gap-2 border-t border-edge pt-4" aria-label={t('sourceBoard.reply.label')}>
             <Textarea
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => change(event.target.value)}
                 onKeyDown={onKeyDown}
                 placeholder={t('sourceBoard.reply.placeholder')}
                 aria-label={t('sourceBoard.reply.label')}
@@ -70,4 +79,13 @@ export const TrackerReply: React.FC<{
             </div>
         </section>
     );
+};
+
+export const TrackerReply: React.FC<{
+    item: TrackerItem;
+    onRefresh: () => void;
+}> = ({ item, onRefresh }) => {
+    const account = currentTrackerAccountId(useTrackerAuthEntry(item.provider));
+    const draftKey = trackerReplyDraftKey(item.provider, account, item.identifier);
+    return <TrackerReplyEditor key={draftKey} item={item} draftKey={draftKey} onRefresh={onRefresh} />;
 };

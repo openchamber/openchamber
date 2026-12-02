@@ -547,10 +547,10 @@ export function createExtensionTracker({
     comments: Object.freeze({
       create: async ({ identifier, body }: { identifier: string; body: string }) => {
         const trimmedIdentifier = isPrimitiveText(identifier) ? identifier.trim().toUpperCase() : '';
-        const trimmedBody = isPrimitiveText(body) ? body.trim() : '';
-        if (!trimmedIdentifier || !trimmedBody) throw userError('identifier and body are required');
+        const commentBody = isPrimitiveText(body) ? body : '';
+        if (!trimmedIdentifier || !commentBody.trim()) throw userError('identifier and body are required');
         if (!identifierPattern.test(trimmedIdentifier)) throw userError(`identifier is not a ${label} identifier`);
-        const data = await forwardAs('comments.create', { identifier: trimmedIdentifier, body: trimmedBody });
+        const data = await forwardAs('comments.create', { identifier: trimmedIdentifier, body: commentBody });
         return connected(data && { comment: data.comment });
       },
     }),

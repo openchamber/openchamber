@@ -25,7 +25,13 @@ const { createRoot } = await import('react-dom/client');
 let root: Root;
 let host: HTMLDivElement;
 
-beforeEach(() => {
+beforeEach(async () => {
+    const [{ useTrackerAuthStore }, { forgetTrackerReplyDraft, trackerReplyDraftKey }] = await Promise.all([
+        import('@/stores/useTrackerAuthStore'),
+        import('./trackerReplyDrafts'),
+    ]);
+    useTrackerAuthStore.getState().resetForRuntimeSwitch();
+    for (const account of ['', 'a', 'b']) forgetTrackerReplyDraft(trackerReplyDraftKey('linear', account, item.identifier));
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -101,6 +107,35 @@ const show = async ({ comments, onRefresh }: { comments: boolean; onRefresh: () 
 const replyField = () => host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
 const replyButton = () => [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Comment');
 
+const setAccount = async (id: string) => {
+    const { useTrackerAuthStore } = await import('@/stores/useTrackerAuthStore');
+    await act(async () => {
+        useTrackerAuthStore.getState().setStatus('linear', { connected: true, account: { id, name: id, current: true } });
+    });
+};
+
+const showReply = async () => {
+    await setDescriptor(true);
+    const [{ TrackerReply }, { I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }] = await Promise.all([
+        import('./TrackerReply'),
+        import('@/lib/i18n'),
+        import('@/contexts/runtimeAPIContext'),
+        import('../../../../web/src/api'),
+    ]);
+    const apis = createWebAPIs();
+    if (!apis.trackers) throw new Error('The web runtime serves no tracker API');
+    const trackers = { ...apis.trackers, commentCreate: postComment };
+    await act(async () => {
+        root.render(
+            <I18nProvider>
+                <RuntimeAPIContext.Provider value={{ ...apis, trackers }}>
+                    <TrackerReply item={item} onRefresh={() => undefined} />
+                </RuntimeAPIContext.Provider>
+            </I18nProvider>,
+        );
+    });
+};
+
 const typeInto = async (element: HTMLTextAreaElement, value: string) => {
     const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')?.set;
     await act(async () => {
@@ -164,5 +199,40 @@ describe('replying to a tracker item', () => {
         await flush();
         expect(refreshed).toBe(0);
         expect(replyField()?.value).toBe('Still here');
+    });
+
+    test('keeps a refused draft for its account and never carries it to another', async () => {
+        answer = async () => { throw new Error('Tracker unavailable'); };
+        await setAccount('a');
+        await showReply();
+        const field = replyField();
+        if (!field) throw new Error('Expected the reply box');
+        await typeInto(field, 'For account A');
+        await act(async () => { replyButton()?.click(); });
+        await flush();
+        expect(replyField()?.value).toBe('For account A');
+
+        await setAccount('b');
+        expect(replyField()?.value).toBe('');
+        const other = replyField();
+        if (!other) throw new Error('Expected the reply box');
+        await typeInto(other, 'For account B');
+
+        await setAccount('a');
+        expect(replyField()?.value).toBe('For account A');
+        await setAccount('b');
+        expect(replyField()?.value).toBe('For account B');
+    });
+
+    test('restores an interrupted draft when the reply box comes back', async () => {
+        await setAccount('a');
+        await showReply();
+        const field = replyField();
+        if (!field) throw new Error('Expected the reply box');
+        await typeInto(field, 'Half written');
+
+        await act(async () => { root.render(null); });
+        await showReply();
+        expect(replyField()?.value).toBe('Half written');
     });
 });

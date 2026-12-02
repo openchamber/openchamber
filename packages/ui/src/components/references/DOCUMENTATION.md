@@ -24,6 +24,7 @@ every source, the repository's provider, each tracker and each extension, as its
 - List-backed change-request size is available only with changed-file diffs, and pipeline totals only with CI jobs. A detail read without those inputs leaves the totals unknown.
 - A followed tracker state can retain its existing id when its name changes. A transition to another state does not supply that state's id here.
 - Unsaved comment drafts include the writing account's provider, instance and account id in their scope, with an empty account marker while unknown. Switching that scope closes the current editor. Comment and item draft stores each retain at most 20 drafts, dropping the oldest.
+- A tracker reply draft includes the runtime, tracker, item identifier and writing account, so it follows that account across mount and disconnect and never appears for another account. A refused or disconnected post keeps it; a posted comment drops it. The reply draft store retains at most 20 drafts.
 - Closing or unmounting the image viewer restores application shortcuts, including when its preview disappears while the viewer is open.
 - A replacement scroll element owns a separate saved offset. Crossing the phone layout threshold or retrying a boundary must not restore an earlier element's offset into it.
 

@@ -190,8 +190,8 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
   app.post('/api/tracker/:provider/comments', parseJsonBody, handle('post comment', ({ req, tracker }) => {
     const body = readBody(req);
     const identifier = bounded(readString(body.identifier), BOUNDS.identifier, 'identifier');
-    const text = readString(body.body);
-    if (!identifier || !text) throw invalid('identifier and body are required');
+    const text = isString(body.body) ? String(body.body) : '';
+    if (!identifier || !text.trim()) throw invalid('identifier and body are required');
     return tracker.comments.create({ identifier, body: text });
   }, hasComments));
 
