@@ -134,7 +134,7 @@ A loopback address is a dev server or a container port the user just started, so
 
 ### Why `host.openCommit` reads the commit itself
 
-The guest only names a hash. The host validates it, reads the commit from the open project, selects it exactly as the Diff view's commit picker would, and opens the view in commit scope, so nothing the frame sends reaches git unchecked. The phone's Changes tab reads the same selection in its commit scope, once it shows that repository.
+The guest only names a hash. The host validates it, reads the commit from the open project, selects it exactly as the Diff view's commit picker would, and opens the view in commit scope, so nothing the frame sends reaches git unchecked. When the open folder is not a git repository itself, the host looks in the selected nested repository first and then in the other repositories found below the folder, the way the Diff view does. It selects the one that holds the commit, so the Diff view shows that repository. The phone's Changes tab reads the same selection in its commit scope, once it shows that repository.
 
 ### Why a command or resolve mounts a hidden frame
 
