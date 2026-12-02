@@ -712,8 +712,8 @@ rows (14 rem, 19.25 rem on touch).
 ## A remembered saved filter waits for the list
 
 The filter menu narrows a tracker board by a saved filter the provider declares.
-The choice is remembered per tracker in `lastTrackerFilter`, apart from the read
-that lists the filters. `useTrackerSavedFilters` therefore reports whether that
+The choice is remembered per runtime, tracker and signed-in account in
+`trackerFilterMemory`, apart from the read that lists the filters. `useTrackerSavedFilters` therefore reports whether that
 read has settled: while it is loading or has failed, `normalizedTrackerFilter`
 keeps the remembered id instead of reading the empty list as "no such filter".
 The first `items.list` already carries the id, so a remembered choice never
