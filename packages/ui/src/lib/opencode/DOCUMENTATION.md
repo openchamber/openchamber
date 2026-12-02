@@ -195,6 +195,15 @@ generic rendering.
 
 ### Catalogs and tool input
 
+- Model catalog reads, including image models, wait for the plugins of each contributing location.
+  After an empty plugin list, a successful empty `debug.location.list` allows
+  the read to proceed for backends without native locations. Native OpenCode
+  registers the location before answering the plugin request, so a cold
+  native catalog still waits for activation. An inventory probe runs alongside
+  plugin polling, so neither a stalled probe nor a transient plugin retry failure
+  delays a native catalog after activation. A successful empty probe can release
+  a stalled plugin retry. A failed inventory probe does not bypass the wait.
+  A failed plugin read is retried only while the inventory probe is pending.
 - Integration snapshots belong to the runtime and the directory they were read
   for (the Providers page reads for the project selected in Settings), and are
   provisional when Settings opens. A read first waits for that location's
