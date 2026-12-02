@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,5 +90,21 @@ test('a running app from the installed path is asked to quit without installing 
   const result = install(paths);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(running(), '');
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
+});
+
+test('an app started from a terminal is found and stopped too', { skip: !hasCompiler, timeout: 60_000 }, async (t) => {
+  const paths = stand(t);
+  const executable = path.join(paths.installed, 'Contents', 'MacOS', 'OpenChamber');
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  const source = path.join(paths.dir, 'app.c');
+  fs.writeFileSync(source, '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n');
+  assert.equal(spawnSync('cc', ['-o', executable, source]).status, 0);
+  const app = spawn(executable, [], { stdio: 'ignore' });
+  t.after(() => { try { app.kill('SIGKILL'); } catch {} });
+  const result = install(paths);
+  assert.equal(result.status, 0, result.stderr);
+  const [, signal] = app.exitCode !== null || app.signalCode !== null ? [app.exitCode, app.signalCode] : await once(app, 'exit');
+  assert.equal(signal ?? app.signalCode, 'SIGTERM');
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
 });

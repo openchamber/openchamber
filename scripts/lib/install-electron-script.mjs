@@ -12,7 +12,7 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, open
     `while kill -0 ${waitForPid} 2>/dev/null; do sleep 0.2; done`,
     `mkdir ${quote(lock)} 2>/dev/null || ${fail('Another desktop rebuild is installing.')}`,
     `trap ${quote(`rmdir ${quote(lock)}`)} EXIT`,
-    `app_pids() { ps -axo pid=,ppid=,comm= | awk -v exe=${executable} '$2 == 1 && $3 == exe { print $1 }'; }`,
+    `app_pids() { ps -axo pid=,ppid=,comm= | awk -v exe=${executable} '{ comm[$1] = $3; parent[$1] = $2 } END { for (pid in comm) if (comm[pid] == exe && comm[parent[pid]] != exe) print pid }'; }`,
     `pids=$(app_pids); if [ -n "$pids" ]; then kill -TERM $pids; fi`,
     `for i in $(seq 1 120); do [ -z "$(app_pids)" ] && break; sleep 1; done`,
     `if [ -n "$(app_pids)" ]; then ${fail('OpenChamber did not quit, so the new build was not installed.')}; fi`,
