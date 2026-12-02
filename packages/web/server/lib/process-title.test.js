@@ -17,4 +17,13 @@ describe('the executable a long-lived process starts from', () => {
     expect(titledExecutable(PROCESS_TITLES.git, app, 'win32', () => false)).toBe(app);
     expect(titledExecutable(PROCESS_TITLES.git, '/opt/OpenChamber/openchamber', 'linux', () => true)).toBe('/opt/OpenChamber/openchamber');
   });
+
+  it('on macOS is the app\'s helper stub, a background process Activity Monitor names by its title', () => {
+    const main = '/Applications/OpenChamber.app/Contents/MacOS/OpenChamber';
+    const helper = '/Applications/OpenChamber.app/Contents/Frameworks/OpenChamber Helper.app/Contents/MacOS/OpenChamber Helper';
+    expect(titledExecutable(PROCESS_TITLES.server, main, 'darwin', (file) => file === helper)).toBe(helper);
+    expect(titledExecutable(PROCESS_TITLES.openCode, helper, 'darwin', () => true)).toBe(helper);
+    expect(titledExecutable(PROCESS_TITLES.server, main, 'darwin', () => false)).toBe(main);
+    expect(titledExecutable(PROCESS_TITLES.server, '/usr/local/bin/node', 'darwin', () => true)).toBe('/usr/local/bin/node');
+  });
 });

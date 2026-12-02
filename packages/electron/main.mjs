@@ -33,6 +33,7 @@ import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
+import { createMacLoginAgent } from './server-service/login-agent.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
@@ -376,6 +377,8 @@ const quitRisk = createQuitRisk({ getServerHandle: () => state.serverHandle, get
 const backgroundServer = createBackgroundServer({ isServiceEnabled: isServerServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
 const quitAndStopServer = () => void requestQuitWithConfirmation({ stopServer: true });
 const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer });
+const macLoginAgent = process.platform === 'darwin' && app.isPackaged ? createMacLoginAgent({ app, mainExecutable: process.execPath }) : { available: false };
+const usesMacLoginAgent = () => macLoginAgent.available && isServerServiceEnabled() && backgroundServer.keepsRunning();
 
 const shutdownBackgroundServices = () => {
   if (!state.backgroundShutdownPromise) {
@@ -3535,6 +3538,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         return { supported: true, enabled: await readLinuxAutostartEnabled() };
       }
       if (process.platform !== 'darwin' && process.platform !== 'win32') return { supported: false, enabled: false };
+      if (usesMacLoginAgent()) return { supported: true, enabled: macLoginAgent.enabled() };
       const settings = app.getLoginItemSettings(getLoginItemOptions());
       return { supported: true, enabled: settings.openAtLogin === true };
     }
@@ -3550,6 +3554,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       }
       if (process.platform !== 'darwin' && process.platform !== 'win32') return { supported: false, enabled: false };
       const enabled = args.enabled === true;
+      if (usesMacLoginAgent()) return { supported: true, enabled: macLoginAgent.set(enabled) };
+      if (macLoginAgent.available && macLoginAgent.enabled()) macLoginAgent.set(false);
       const settingsArgs = {
         openAtLogin: enabled,
         ...(process.platform === 'win32' ? getLoginItemOptions() : { args: enabled ? [BACKGROUND_START_ARG] : [] }),

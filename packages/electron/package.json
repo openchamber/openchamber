@@ -143,6 +143,12 @@
     "npmRebuild": false,
     "mac": {
       "category": "public.app-category.developer-tools",
+      "extraFiles": [
+        {
+          "from": "resources/notifier-macos",
+          "to": "Helpers"
+        }
+      ],
       "icon": "resources/icons/icon.icns",
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "extendInfo": {

@@ -17,7 +17,7 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
   let kept = null;
 
   const start = () => {
-    const child = spawn(binary, [appId], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+    const child = spawn(binary, platform === 'darwin' ? ['--post'] : [appId], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
     const forget = () => {
       if (kept === child) kept = null;
     };
@@ -35,7 +35,7 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
     show: (payload) => {
       if (!available || payload.toastOnly) return false;
       const line = notifierLine(payload);
-      if (platform === 'win32') {
+      if (platform === 'win32' || platform === 'darwin') {
         start().stdin.end(line);
         return true;
       }

@@ -9,6 +9,7 @@ import { buildServiceLaunchEnv, launchKeyFor } from './launch.mjs';
 import { INHERITED_DESCRIPTORS_ENV, listInheritableDescriptors } from './inherited-descriptors.mjs';
 import { controlEndpoint, ensureRunDirectory } from './protocol.mjs';
 import { endpointAnswers } from './control-server.mjs';
+import { writeAgentLaunch } from './login-agent.mjs';
 
 const SERVER_LOG_MAX_BYTES = 5 * 1024 * 1024;
 const SERVICE_NODE_ARGS = [titleArg(PROCESS_TITLES.server), '--max-semi-space-size=4', '--heap-growing-percent=50'];
@@ -26,8 +27,14 @@ export const resolveServiceEntry = (mainDirectory) => {
   return fs.existsSync(bundled) ? bundled : path.join(mainDirectory, 'server-service', 'service.mjs');
 };
 
+const MAC_NOTIFIER = path.join('OpenChamber Notifications.app', 'Contents', 'MacOS', 'OpenChamber Notifications');
+
 export const resolveNotifierPath = ({ packaged, resourcesPath, mainDirectory, platform = process.platform }) => {
-  if (platform === 'darwin') return '';
+  if (platform === 'darwin') {
+    return packaged
+      ? path.join(resourcesPath, '..', 'Helpers', MAC_NOTIFIER)
+      : path.join(mainDirectory, 'resources', 'notifier-macos', MAC_NOTIFIER);
+  }
   const binary = platform === 'win32' ? 'openchamber-notifier.exe' : 'openchamber-notifier';
   return packaged
     ? path.join(resourcesPath, 'notifier', binary)
@@ -265,6 +272,13 @@ export const createDesktopServerService = ({
     start: async () => {
       const { info, warm } = await connect();
       port = info.port;
+      if (launch.packaged && process.platform === 'darwin') {
+        try {
+          writeAgentLaunch({ mainExecutable: process.execPath, launch, logsDir });
+        } catch (error) {
+          log.warn('[service] could not save the login agent launch:', error?.message || error);
+        }
+      }
       return { port, bootStatusSnapshot: warm ? await readBootStatusSnapshot(port, clientToken) : null };
     },
   };
