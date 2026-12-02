@@ -25,7 +25,7 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     globalSetup: ['./test/temporary-directory.ts'],
-    setupFiles: ['./test/isolated-data-dir.ts', './test/loopback-supertest.js'],
+    setupFiles: ['./test/isolated-data-dir.ts', './test/isolated-git-config.ts', './test/loopback-supertest.js'],
     env: {
       OPENCHAMBER_ENTERPRISE_MODE: '',
       DO_NOT_TRACK: '',
