@@ -303,7 +303,13 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
         return existing?.state.status === 'error' && !existing.retryDue && now() - existing.fetchedAt < retryPauseAfter(existing.failures ?? 1);
     };
 
-    const track = (key: string, request: Promise<Settled<T>>, forced = false): Promise<T> => {
+    const pauseAfterFailure = (key: string, failed: ValueRecord<T>) => {
+        wakeAfter(retryPauseAfter(failed.failures ?? 1), () => {
+            if (store.get(key) === failed) store.set(key, { ...failed, retryDue: true });
+        });
+    };
+
+    const track = (key: string, request: Promise<Settled<T>>, options: { forced?: boolean; paced?: boolean } = {}): Promise<T> => {
         const existing = store.get(key);
         if (existing?.state.status !== 'ready') {
             store.set(key, { state: { status: 'loading' }, fetchedAt: 0, forced: false, failures: existing?.failures });
@@ -311,15 +317,13 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
         const promise = request.then((outcome) => {
             inflight.delete(key);
             if (!outcome.ok) {
-                const failures = (store.get(key)?.failures ?? 0) + 1;
+                const failures = options.paced ? (store.get(key)?.failures ?? 0) + 1 : undefined;
                 const failed: ValueRecord<T> = { state: { status: 'error', error: outcome.message }, fetchedAt: now(), forced: false, failures };
                 store.set(key, failed);
-                wakeAfter(retryPauseAfter(failures), () => {
-                    if (store.get(key) === failed) store.set(key, { ...failed, retryDue: true });
-                });
+                if (options.paced) pauseAfterFailure(key, failed);
                 throw new Error(outcome.message);
             }
-            store.set(key, { state: { status: 'ready', value: outcome.value }, fetchedAt: now(), forced });
+            store.set(key, { state: { status: 'ready', value: outcome.value }, fetchedAt: now(), forced: Boolean(options.forced) });
             return outcome.value;
         });
         inflight.set(key, promise);
@@ -331,7 +335,7 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
         const running = inflight.get(key);
         if (options?.force) {
             const after = running ? running.then(() => undefined, () => undefined) : Promise.resolve();
-            return track(key, settle(after.then(fetch)), true);
+            return track(key, settle(after.then(fetch)), { forced: true });
         }
         if (existing?.state.status === 'ready' && isFresh(key)) {
             return Promise.resolve(existing.state.value);
@@ -352,7 +356,7 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
                     }
                     return { ok: false, message: 'Not in the answer' };
                 });
-                track(key, one).catch(() => undefined);
+                track(key, one, { paced: true }).catch(() => undefined);
             }
         }
     };
