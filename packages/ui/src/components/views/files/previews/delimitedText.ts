@@ -199,6 +199,52 @@ const recordSpans = (content: string, delimiter: string): Array<{ start: number;
   return records;
 };
 
+export const setDelimitedFields = (
+  content: string,
+  delimiter: TableDelimiter,
+  cells: ReadonlyArray<{ record: number; column: number; value: string }>,
+): string => {
+  const records = recordSpans(content, delimiter);
+  const inPlace: Array<FieldSpan & { text: string }> = [];
+  const outside: typeof cells[number][] = [];
+  for (const cell of cells) {
+    const fields = records[cell.record]?.fields;
+    const field = fields?.[cell.column];
+    if (!field) {
+      outside.push(cell);
+      continue;
+    }
+    const lone = fields.length === 1;
+    inPlace.push({ ...field, text: cell.value === '' && lone ? '""' : fieldText(cell.value, delimiter) });
+  }
+  inPlace.sort((left, right) => left.start - right.start);
+  const parts: string[] = [];
+  let at = 0;
+  for (const field of inPlace) {
+    parts.push(content.slice(at, field.start), field.text);
+    at = field.end;
+  }
+  parts.push(content.slice(at));
+  return outside.reduce((text, cell) => setDelimitedField(text, delimiter, cell.record, cell.column, cell.value), parts.join(''));
+};
+
+export const delimitedRecordText = (content: string, delimiter: TableDelimiter, record: number): string | undefined => {
+  const fields = recordSpans(content, delimiter)[record]?.fields;
+  return fields ? content.slice(fields[0].start, fields[fields.length - 1].end) : undefined;
+};
+
+export const insertDelimitedRecord = (content: string, delimiter: TableDelimiter, record: number, text: string): string => {
+  const target = recordSpans(content, delimiter)[record];
+  const ending = content.includes('\r\n') ? '\r\n' : '\n';
+  if (target) return `${content.slice(0, target.start)}${text}${ending}${content.slice(target.start)}`;
+  const separator = content === '' || /[\r\n]$/.test(content) ? '' : ending;
+  return `${content}${separator}${text}${ending}`;
+};
+
+export const delimitedColumnTexts = (content: string, delimiter: TableDelimiter, column: number): Array<string | null> => (
+  recordSpans(content, delimiter).map(({ fields }) => (fields[column] ? content.slice(fields[column].start, fields[column].end) : null))
+);
+
 export const shiftDelimitedRow = (content: string, delimiter: TableDelimiter, record: number, delta: 1 | -1): string => {
   const records = recordSpans(content, delimiter);
   const target = records[record];
@@ -209,14 +255,23 @@ export const shiftDelimitedRow = (content: string, delimiter: TableDelimiter, re
   return `${content.slice(0, target.start)}${width === 1 ? '""' : delimiter.repeat(width - 1)}${ending}${content.slice(target.start)}`;
 };
 
-export const shiftDelimitedColumn = (content: string, delimiter: TableDelimiter, column: number, delta: 1 | -1): string => {
+export const shiftDelimitedColumn = (
+  content: string,
+  delimiter: TableDelimiter,
+  column: number,
+  delta: 1 | -1,
+  texts?: ReadonlyArray<string | null>,
+): string => {
   const records = recordSpans(content, delimiter);
   let result = content;
-  for (const { fields } of [...records].reverse()) {
+  for (let record = records.length - 1; record >= 0; record -= 1) {
+    const { fields } = records[record];
     const field = fields[column];
     if (delta === 1) {
+      const value = texts ? texts[record] : '';
+      if (value === null || value === undefined) continue;
       const at = field ? field.start : fields[fields.length - 1].end;
-      const text = field ? delimiter : delimiter.repeat(column - fields.length + 1);
+      const text = field ? `${value}${delimiter}` : `${delimiter.repeat(column - fields.length + 1)}${value}`;
       result = `${result.slice(0, at)}${text}${result.slice(at)}`;
     } else if (field) {
       const isLast = column === fields.length - 1;
