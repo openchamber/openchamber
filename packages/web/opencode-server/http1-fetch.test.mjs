@@ -42,7 +42,8 @@ test('lowercase no_proxy wins over NO_PROXY, as in Node', () => {
 test('loopback always connects directly, and NO_PROXY=* stays bypass-all', () => {
   assert.equal(noProxyWithLoopback(undefined), 'localhost,127.0.0.1,::1,[::1]');
   assert.equal(noProxyWithLoopback(' * '), '*');
-  assert.equal(noProxyWithLoopback('internal.example, *'), 'internal.example,localhost,127.0.0.1,::1,[::1]');
+  assert.equal(noProxyWithLoopback('internal.example, *', { wildcardEntries: false }), 'internal.example,localhost,127.0.0.1,::1,[::1]');
+  assert.equal(noProxyWithLoopback('internal.example, *', { wildcardEntries: true }), 'internal.example,*,localhost,127.0.0.1,::1,[::1]');
 });
 
 const hasOpenSsl = (() => {
@@ -54,20 +55,24 @@ const hasOpenSsl = (() => {
   }
 })();
 
-const nodeInstallsEnvProxy = () => {
-  const env = { ...process.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:1', NODE_NO_WARNINGS: '1' };
-  delete env.NODE_OPTIONS;
-  const probe = "const name = (v) => globalThis[Symbol.for('undici.globalDispatcher.' + v)]?.constructor?.name; process.stdout.write(String(name(1) === 'EnvHttpProxyAgent' || name(2) === 'EnvHttpProxyAgent'))";
-  return execFileSync(process.execPath, ['-e', probe], { env, encoding: 'utf8' }) === 'true';
-};
-
-const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
+const cleanEnv = () => {
   const env = { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' };
   const cleared = new Set(['NODE_USE_ENV_PROXY', 'NODE_OPTIONS', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']);
   for (const name of Object.keys(env)) {
     if (cleared.has(name.toUpperCase())) delete env[name];
   }
-  if (envProxy) Object.assign(env, { NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1' });
+  return env;
+};
+
+const PROXY_PLACEHOLDER = { NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1' };
+
+const nodeInstallsEnvProxy = () => {
+  const probe = "const name = (v) => globalThis[Symbol.for('undici.globalDispatcher.' + v)]?.constructor?.name; process.stdout.write(String(name(1) === 'EnvHttpProxyAgent' || name(2) === 'EnvHttpProxyAgent'))";
+  return execFileSync(process.execPath, ['-e', probe], { env: { ...cleanEnv(), ...PROXY_PLACEHOLDER }, encoding: 'utf8' }) === 'true';
+};
+
+const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
+  const env = envProxy ? { ...cleanEnv(), ...PROXY_PLACEHOLDER } : cleanEnv();
   const child = spawn(process.execPath, [fixture, certDir, mode, client], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

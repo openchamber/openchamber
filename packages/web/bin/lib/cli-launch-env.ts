@@ -20,15 +20,9 @@ const LAUNCH_SETTINGS = new Set([
   'OPENCHAMBER_SKIP_OPENCODE_START',
 ]);
 
-const withoutUrlCredentials = (value: string) => {
-  const trimmed = value.trim();
-  if (!URL.canParse(trimmed)) return value;
-  const url = new URL(trimmed);
-  if (url.username === '' && url.password === '') return value;
-  url.username = '';
-  url.password = '';
-  return url.href;
-};
+const URL_USERINFO = /^(\s*[a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i;
+
+const withoutUrlCredentials = (value: string) => value.replace(URL_USERINFO, '$1');
 
 const launchEnvSchema = z.record(z.string(), z.string());
 

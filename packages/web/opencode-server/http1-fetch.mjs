@@ -6,10 +6,12 @@ export const nodeUsesEnvProxy = (scope = globalThis) => NODE_DISPATCHER_SYMBOLS.
   (name) => scope[Symbol.for(name)]?.constructor?.name === 'EnvHttpProxyAgent',
 );
 
-export const noProxyWithLoopback = (value) => {
+const bundledUndiciMajor = () => Number(String(process.versions.undici ?? '0').split('.')[0]);
+
+export const noProxyWithLoopback = (value, { wildcardEntries = bundledUndiciMajor() >= 8 } = {}) => {
   const listed = (value ?? '').trim();
   if (listed === '*') return listed;
-  const entries = listed.split(/[\s,]+/).filter((entry) => entry && entry !== '*');
+  const entries = listed.split(/[\s,]+/).filter((entry) => entry && (wildcardEntries || entry !== '*'));
   return [...entries, ...LOOPBACK_HOSTS].join(',');
 };
 

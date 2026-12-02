@@ -21,7 +21,8 @@ describe('launch settings an instance keeps across restart and update', () => {
   });
 
   it('keeps skip-start with the external OpenCode address, without the credentials an address carries', () => {
-    expect(captureLaunchEnv({ OPENCODE_HOST: ' https://user:secret@opencode.internal:4096', OPENCODE_SKIP_START: 'true' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:4096/', OPENCODE_SKIP_START: 'true' });
+    expect(captureLaunchEnv({ OPENCODE_HOST: ' https://user:secret@opencode.internal:4096', OPENCODE_SKIP_START: 'true' }, 'linux')).toEqual({ OPENCODE_HOST: ' https://opencode.internal:4096', OPENCODE_SKIP_START: 'true' });
+    expect(captureLaunchEnv({ OPENCODE_HOST: 'https://user:secret@opencode.internal:443' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:443' });
     expect(captureLaunchEnv({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' });
   });
 
