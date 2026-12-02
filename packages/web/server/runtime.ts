@@ -1291,8 +1291,8 @@ const permissionAutoAcceptRuntime = createPermissionAutoAcceptRuntime({
   readSettingsFromDiskMigrated,
   persistSettings,
   broadcastGlobalUiEvent: broadcastPermissionUiEvent,
-  evaluatePermission: (permission, directory) => routingRuntime.evaluatePermission(permission, directory),
-  onPermissionReplied: (permissionId) => routingRuntime.forgetPermission(permissionId),
+  evaluatePermission: (permission, directory, signal) => routingRuntime.evaluatePermission(permission, directory, signal),
+  onPermissionReplied: routingRuntime.forgetPermission,
   resolveLegacyEnabledMode: async () => ((await routingRuntime.legacySafetyNetEnabled()) ? 'safety' : 'auto'),
   readDefaultMode: spacePermissionDefaultFile
     ? () => readSpacePermissionDefault(spacePermissionDefaultFile)

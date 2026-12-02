@@ -152,9 +152,10 @@ Auto. There is no env gate — the feature shipped dark behind
 - Auto is offered (`autoReady`) with a usable classification provider
   (`jevAvailable`), `enabled`, a fallback model and at least two enabled
   categories.
-- Held permission decisions are cached for 15 minutes per request id so
-  reconnect reconciliation in `permission-auto-accept` does not re-ask Jev;
-  `permission.replied` forgets them.
+- Held permission decisions are cached for 15 minutes per session and request
+  ID in the reply URL so reconnect reconciliation does not re-ask Jev.
+  `permission.replied` forgets only that session's decision, including when
+  the list provided a numeric ID. Hold output keeps the original ID.
 - The send rewrite reads a body only in a session already marked as routed,
   which the URL alone answers; every other send, and anything that is not JSON,
   reaches the proxy as the stream it arrived as.

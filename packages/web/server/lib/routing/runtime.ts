@@ -17,6 +17,7 @@ import { readOpenCodeCredentials } from '../opencode/auth.js';
 import { waitForLocationPlugins } from '../opencode/location-plugins.js';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
 import { isRecord } from '../shared/object-guards.js';
+import { permissionRequestKey } from '../permission-auto-accept/request-id.js';
 import type { LegacyAuthFile } from '../opencode/auth.js';
 import type { CustomEndpoint, RoutingCategory, RoutingConfig, RoutingModel } from './store.js';
 import type { HistoryEntry } from './history.js';
@@ -144,7 +145,7 @@ export function createRoutingRuntime({
   isSessionWarm = () => false,
   now = Date.now,
 }: RoutingRuntimeOptions) {
-  const permissionDecisions = new Map<JsonValue, { at: number; result: PermissionVerdict }>();
+  const permissionDecisions = new Map<string, { permissionId: JsonValue; at: number; result: PermissionVerdict }>();
   const autoSessions = new Map<string, { directory: string | null; at: number }>();
   const AUTO_SESSION_LIMIT = 1000;
   const routedAgents = new Map<string, { agent: string; previous: string }>();
@@ -422,20 +423,24 @@ export function createRoutingRuntime({
     return resolved.decision;
   };
 
-  const evaluatePermission = async (permission: RoutingPermission | null | undefined, directory?: JsonValue) => {
-    if (!permission?.id) return { action: 'hold' };
-    const cached = permissionDecisions.get(permission.id);
+  const evaluatePermission = async (permission: RoutingPermission | null | undefined, directory?: JsonValue, signal?: AbortSignal) => {
+    if (signal?.aborted || !permission?.id) return { action: 'hold' };
+    const key = permissionRequestKey(permission.sessionID, permission.id);
+    const cached = permissionDecisions.get(key);
     if (cached && now() - cached.at < PERMISSION_DECISION_TTL_MS) return cached.result;
     const [config, access] = await Promise.all([store.readConfig(), resolveAccess()]);
+    if (signal?.aborted) return { action: 'hold' };
     if (!access.endpoint) return { action: 'hold', unavailable: true };
     let result: PermissionVerdict;
     try {
       const { answers } = await jev.ask(buildPermissionRequest(permission), access.endpoint);
+      if (signal?.aborted) return { action: 'hold' };
       const verdict = decidePermission(answers, { threshold: config.safetyNet.threshold });
       result = verdict.hold
         ? { action: 'hold', score: verdict.score, kind: verdict.kind }
         : { action: 'accept', score: verdict.score, kind: verdict.kind };
     } catch (error) {
+      if (signal?.aborted) return { action: 'hold' };
       const skipped = errorMessage(error);
       broadcast('openchamber:routing.safety-skipped', {
         permissionId: permission.id, sessionId: permission.sessionID, directory: directory ?? null, error: skipped,
@@ -447,7 +452,7 @@ export function createRoutingRuntime({
         permissionId: permission.id, sessionId: permission.sessionID, directory: directory ?? null, score: result.score, kind: result.kind,
       });
     }
-    permissionDecisions.set(permission.id, { at: now(), result });
+    permissionDecisions.set(key, { permissionId: permission.id, at: now(), result });
     return result;
   };
 
@@ -459,8 +464,8 @@ export function createRoutingRuntime({
     }
   };
 
-  const forgetPermission = (permissionId: string) => {
-    permissionDecisions.delete(permissionId);
+  const forgetPermission = (sessionId: string, permissionId: string) => {
+    permissionDecisions.delete(permissionRequestKey(sessionId, permissionId));
   };
 
   const updateConfig = async (input: Parameters<typeof parseEffectiveConfig>[0]) => {
@@ -567,8 +572,8 @@ export function createRoutingRuntime({
 
   const heldPermissions = () => {
     const held = [];
-    for (const [permissionId, entry] of permissionDecisions) {
-      if (entry.result.action === 'hold') held.push({ permissionId, score: entry.result.score, kind: entry.result.kind });
+    for (const { permissionId, result } of permissionDecisions.values()) {
+      if (result.action === 'hold') held.push({ permissionId, score: result.score, kind: result.kind });
     }
     return held;
   };

@@ -43,9 +43,18 @@ Lineage comes from session events and, when unknown, from the session record in 
 
 Unknown lineage and failed policy loads fail closed (`ask`). A failed pending-permission fetch is distinct from an empty successful response and never clears policy state.
 
+A `permission.replied` event invalidates that ID in every reconciliation
+already in progress. A pending list gathered before the reply cannot revive
+the request while another directory is still loading. The invalidations live
+only for that reconciliation.
+
 ## Safety net
 
 `evaluatePermission` (the routing runtime) is consulted in `safety` sessions only, before the reply. Only `accept` replies; anything else counts the request as handled without replying, so it stays on screen. A `permission.replied` event is passed to `onPermissionReplied` so the routing runtime forgets its cached decision.
+
+`permission.replied` invalidates the in-flight attempt before clearing its
+hold. An invalidated attempt cannot dispatch another classifier request or
+reply, retry a reply already sent, or publish a hold from a late result.
 
 Each request's outcome (`replied`, `held`, `ignored`, `failed`) is kept for a bounded while. `isPermissionAutoAnswered` lets notifications skip only a request that was actually answered: a held one still notifies. When its own lineage lookup fails, it waits for the request's outcome, so a reply that succeeds on retry sends no push.
 
@@ -85,16 +94,26 @@ The event hub and translator are typed, and translated properties expose `info`,
 JSON. That path checks only that the list is an array and the request ids are
 truthy. `RoutingPermission` in `../routing/jev.ts` keeps these fields as JSON
 values because the safety net forwards `action`, `resources` and `metadata`
-unchanged. Its decision cache and broadcast contracts preserve non-string ids
-and directories too.
+unchanged. Classifier inputs and broadcasts preserve non-string ids and
+directories too.
+
+### Why permission keys follow the reply URL
+
+The pending list can carry a numeric `23` while `permission.replied` names
+`"23"`. They address the same reply URL when the session ID also matches.
+Reconciliation, in-flight attempts, outcomes and the Safety Net decision
+cache use both route segments for lookup and cleanup. The original ID stays
+on the permission and in hold output. A segment that cannot be converted to
+a string stays a JSON value in the key so it cannot interrupt reconciliation
+of other requests.
 
 `contracts.ts` owns policy snapshots, cached lineage and runtime dependencies.
 Settings and HTTP bodies retain their JSON types until the existing checks
 establish a mode, session id or directory. JSON property reads distinguish
 objects from primitives and arrays, whose decoded values have none of the
 named fields this runtime reads. URI components and policy keys retain
-JavaScript's string conversion; permission objects and cache keys retain their
-original values.
+JavaScript's string conversion. Permission objects retain the original JSON
+values; permission cache keys follow the session and request route segments.
 
 Own-property checks remain necessary on policy dictionaries: `constructor`
 must not supply an inherited mode. String checks remain at the session, request

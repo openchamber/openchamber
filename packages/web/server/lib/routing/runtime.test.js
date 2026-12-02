@@ -74,6 +74,35 @@ const makeRuntime = ({
   return { runtime, store, jev, events, readConfigEntries };
 };
 
+describe('replied permission assessment', () => {
+  it.each(['before dispatch', 'during classification'])('does not publish or cache a hold after a reply %s', async (stage) => {
+    const { runtime, store, jev, events } = makeRuntime();
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const permission = { id: 'closed', sessionID: 's1', action: 'read', resources: ['guide.txt'] };
+    const controller = new AbortController();
+    const answers = { answers: { ask: { noul: 0.9 }, kind: { choice: 'read_only' } } };
+    const pause = async (value) => {
+      started.resolve();
+      await release.promise;
+      return value;
+    };
+    if (stage === 'before dispatch') store.readClassifierSource.mockImplementationOnce(() => pause(null));
+    else jev.ask.mockImplementationOnce(() => pause(answers));
+
+    const assessment = runtime.evaluatePermission(permission, '/demo', controller.signal);
+    await started.promise;
+    controller.abort();
+    runtime.forgetPermission(permission.sessionID, permission.id);
+    release.resolve();
+    await assessment;
+
+    expect(jev.ask).toHaveBeenCalledTimes(stage === 'before dispatch' ? 0 : 1);
+    expect(runtime.heldPermissions()).toEqual([]);
+    expect(events).toEqual([]);
+  });
+});
+
 describe('requestTextOf', () => {
   it('reads the prompt text a v2 send carries', () => {
     expect(requestTextOf({ text: '  fix the typo in README  ', files: [{ uri: 'data:...' }] })).toBe('fix the typo in README');
@@ -637,20 +666,37 @@ describe('evaluatePermission', () => {
     });
   });
 
-  it('holds a risky permission and remembers the decision', async () => {
+  it.each(['23', 23])('holds a risky permission %j and remembers the decision until reply', async (id) => {
     const { runtime, jev, events } = makeRuntime({ answers: { ask: { noul: 0.9 }, kind: { choice: 'git_history' } } });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'hold', score: 0.9, kind: 'git_history' });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'hold', score: 0.9, kind: 'git_history' });
+    expect(await runtime.evaluatePermission({ ...permission, id }, '/repo')).toEqual({ action: 'hold', score: 0.9, kind: 'git_history' });
+    expect(await runtime.evaluatePermission({ ...permission, id: '23' }, '/repo')).toEqual({ action: 'hold', score: 0.9, kind: 'git_history' });
     expect(jev.ask).toHaveBeenCalledTimes(1);
-    expect(events.filter((e) => e.type === 'openchamber:routing.permission-held')).toHaveLength(1);
-    expect(runtime.heldPermissions()).toEqual([{ permissionId: 'p1', score: 0.9, kind: 'git_history' }]);
-    runtime.forgetPermission('p1');
+    expect(events).toEqual([expect.objectContaining({
+      type: 'openchamber:routing.permission-held',
+      properties: expect.objectContaining({ permissionId: id }),
+    })]);
+    expect(runtime.heldPermissions()).toEqual([{ permissionId: id, score: 0.9, kind: 'git_history' }]);
+    runtime.forgetPermission(permission.sessionID, '23');
     expect(runtime.heldPermissions()).toEqual([]);
   });
 
   it('accepts a safe permission', async () => {
     const { runtime } = makeRuntime({ answers: { ask: { noul: 0.1 }, kind: { choice: 'read_only' } } });
     expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'accept', score: 0.1, kind: 'read_only' });
+  });
+
+  it('keeps Safety Net verdicts and cleanup separate for the same request ID in different sessions', async () => {
+    const { runtime, jev } = makeRuntime({ answers: { ask: { noul: 0.9 }, kind: { choice: 'git_history' } } });
+    const first = { ...permission, id: 23, sessionID: 'first' };
+    const second = { ...permission, id: '23', sessionID: 'second' };
+    expect((await runtime.evaluatePermission(first, '/repo')).action).toBe('hold');
+    jev.ask.mockResolvedValueOnce({ answers: { ask: { noul: 0.1 }, kind: { choice: 'read_only' } } });
+    expect((await runtime.evaluatePermission(second, '/repo')).action).toBe('accept');
+
+    runtime.forgetPermission('first', '23');
+    expect(runtime.heldPermissions()).toEqual([]);
+    expect((await runtime.evaluatePermission(second, '/repo')).action).toBe('accept');
+    expect(jev.ask).toHaveBeenCalledTimes(2);
   });
 
   it('holds when Jev is unreachable, tells the UI why, and asks again next time', async () => {

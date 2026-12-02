@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PERMISSION_MODES, isAutoAnsweringMode, isPermissionMode, toPermissionMode } from './modes.js';
+import { permissionRequestKey } from './request-id.js';
 import { sessionParentId } from '../session-lineage.js';
 import { isJsonObject, isString } from '../event-stream/guards.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
@@ -72,9 +73,9 @@ export function createPermissionAutoAcceptRuntime({
   let writePromise: Promise<PermissionPolicySnapshot | void> = Promise.resolve();
   const sessions = new Map<JsonValue, CachedSession>();
   const pendingForkModes = new Map<JsonValue, Promise<void>>();
-  const inFlight = new Map<JsonValue, Promise<boolean>>();
-  const reconcilePromises = new Map<string, Promise<void>>();
-  const outcomes = new Map<JsonValue, Promise<PermissionOutcome>>();
+  const inFlight = new Map<string, { task: Promise<boolean>; controller: AbortController }>();
+  const reconciliations = new Map<string, { task: Promise<void>; replied: Set<string> }>();
+  const outcomes = new Map<string, Promise<PermissionOutcome>>();
 
   const snapshot = () => {
     const legacySessions: PermissionPolicySnapshot['sessions'] = {};
@@ -221,12 +222,14 @@ export function createPermissionAutoAcceptRuntime({
 
   const isSessionAutoAccepting = async (sessionId: JsonValue, directory?: PermissionDirectory) => isAutoAnsweringMode(await resolveSessionMode(sessionId, directory));
 
-  const replyOnce = async (permission: JsonObject, directory: PermissionDirectory) => {
+  const replyOnce = async (permission: JsonObject, directory: PermissionDirectory, signal: AbortSignal) => {
     if (!permission?.id || !permission?.sessionID) return 'ignored';
     const mode = await resolveLineageMode(permission.sessionID, directory);
+    if (signal.aborted) return 'replied';
     if (mode === 'ask') return 'ignored';
     if (mode === 'safety') {
-      const verdict = evaluatePermission ? await evaluatePermission(permission, directory) : null;
+      const verdict = evaluatePermission ? await evaluatePermission(permission, directory, signal) : null;
+      if (signal.aborted) return 'replied';
       if (verdict?.action !== 'accept') return 'held';
     }
     await request(`/api/session/${encodeURIComponent(`${permission.sessionID}`)}/permission/${encodeURIComponent(`${permission.id}`)}/reply`, {
@@ -237,9 +240,9 @@ export function createPermissionAutoAcceptRuntime({
     return 'replied';
   };
 
-  const rememberOutcome = (permissionId: JsonValue, outcome: Promise<PermissionOutcome>) => {
-    outcomes.delete(permissionId);
-    outcomes.set(permissionId, outcome);
+  const rememberOutcome = (key: string, outcome: Promise<PermissionOutcome>) => {
+    outcomes.delete(key);
+    outcomes.set(key, outcome);
     if (outcomes.size > OUTCOME_CACHE_LIMIT) {
       const oldest = outcomes.keys().next();
       if (!oldest.done) outcomes.delete(oldest.value);
@@ -248,36 +251,41 @@ export function createPermissionAutoAcceptRuntime({
 
   const processPermission = (permission: JsonValue | undefined, directory?: PermissionDirectory) => {
     if (!isJsonObject(permission) || !permission.id) return Promise.resolve(false);
-    const key = permission.id;
+    const permissionId = permission.id;
+    const key = permissionRequestKey(permission.sessionID, permissionId);
     const existing = inFlight.get(key);
-    if (existing) return existing;
-    const outcome = (async (): Promise<PermissionOutcome> => {
+    if (existing) return existing.task;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const outcome = Promise.resolve().then(async (): Promise<PermissionOutcome> => {
       for (const delay of retryDelaysMs) {
+        if (signal.aborted) return 'replied';
         if (delay > 0) await wait(delay);
+        if (signal.aborted) return 'replied';
         try {
-          return await replyOnce(permission, directory);
+          return await replyOnce(permission, directory, signal);
         } catch (error) {
-          if (hasNotFoundStatus(error)) return 'replied';
+          if (signal.aborted || hasNotFoundStatus(error)) return 'replied';
         }
       }
       return 'failed';
-    })();
+    });
     rememberOutcome(key, outcome);
     void outcome.then((result) => {
-      if (result !== 'held' && result !== 'failed') return;
+      if (signal.aborted || (result !== 'held' && result !== 'failed')) return;
       broadcastGlobalUiEvent?.({
         type: 'openchamber:permission-auto-accept.left-for-user',
-        properties: { permissionId: key, sessionId: permission.sessionID, directory: directory ?? null },
+        properties: { permissionId, sessionId: permission.sessionID, directory: directory ?? null },
       });
     });
     const task = outcome.then((result) => result !== 'ignored' && result !== 'failed').finally(() => inFlight.delete(key));
-    inFlight.set(key, task);
+    inFlight.set(key, { task, controller });
     return task;
   };
 
   const isPermissionAutoAnswered = async (sessionId: JsonValue | undefined, directory?: PermissionDirectory, permissionId?: JsonValue) => {
     const wasReplied = async () => {
-      const outcome = permissionId ? outcomes.get(permissionId) : undefined;
+      const outcome = permissionId ? outcomes.get(permissionRequestKey(sessionId, permissionId)) : undefined;
       return outcome ? (await outcome) === 'replied' : false;
     };
     let mode;
@@ -304,14 +312,15 @@ export function createPermissionAutoAcceptRuntime({
       directories.filter(isDirectory).map((directory) => directory.trim()),
     ));
     const key = normalizedDirectories.length > 0 ? normalizedDirectories.join('\n') : 'all';
-    const existing = reconcilePromises.get(key);
-    if (existing) return existing;
+    const existing = reconciliations.get(key);
+    if (existing) return existing.task;
+    const replied = new Set<string>();
     const task = (async () => {
       await load();
       const scopes = normalizedDirectories.length > 0
         ? normalizedDirectories
         : Array.from(new Set(await runningSessionDirectories().catch(() => [])));
-      const pendingById = new Map<JsonValue, { permission: JsonObject; directory: PermissionDirectory }>();
+      const pendingById = new Map<string, { permission: JsonObject; directory: PermissionDirectory }>();
       for (const directory of scopes) {
         let payload;
         try {
@@ -324,13 +333,15 @@ export function createPermissionAutoAcceptRuntime({
         if (!pending) continue;
         for (const permission of pending) {
           if (!isJsonObject(permission) || !permission.id) continue;
-          pendingById.set(permission.id, { permission, directory: permission.directory ?? directory });
+          const key = permissionRequestKey(permission.sessionID, permission.id);
+          pendingById.set(key, { permission, directory: permission.directory ?? directory });
         }
       }
+      for (const id of replied) pendingById.delete(id);
       await Promise.all(Array.from(pendingById.values()).map(({ permission, directory }) =>
         processPermission(permission, directory)));
-    })().finally(() => { reconcilePromises.delete(key); });
-    reconcilePromises.set(key, task);
+    })().finally(() => { reconciliations.delete(key); });
+    reconciliations.set(key, { task, replied });
     return task;
   }
 
@@ -365,8 +376,13 @@ export function createPermissionAutoAcceptRuntime({
         continue;
       }
       if (payload.type === 'permission.replied') {
+        const sessionId = payload.properties?.sessionID;
         const permissionId = payload.properties?.requestID;
-        if (isString(permissionId) && permissionId) onPermissionReplied?.(permissionId);
+        if (!isString(sessionId) || !sessionId || !isString(permissionId) || !permissionId) continue;
+        const key = permissionRequestKey(sessionId, permissionId);
+        for (const reconciliation of reconciliations.values()) reconciliation.replied.add(key);
+        inFlight.get(key)?.controller.abort();
+        onPermissionReplied?.(sessionId, permissionId);
       }
     }
   };

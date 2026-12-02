@@ -357,12 +357,12 @@ describe('permission auto-accept runtime', () => {
     await expect(replied).resolves.toBe(true);
   });
 
-  it('retries a transient reply failure and deduplicates concurrent events', async () => {
+  it.each(['23', 23])('retries a transient reply failure and deduplicates concurrent requests for %j', async (id) => {
     let replyAttempts = 0;
     const fetchImpl = vi.fn(async (url, init = {}) => {
       const path = new URL(url).pathname;
       if (path === '/api/permission/request') return new Response('[]');
-      if (path === '/api/session/root/permission/perm/reply' && init.method === 'POST') {
+      if (path === '/api/session/root/permission/23/reply' && init.method === 'POST') {
         replyAttempts += 1;
         return replyAttempts === 1 ? new Response('', { status: 503 }) : Response.json({});
       }
@@ -373,11 +373,13 @@ describe('permission auto-accept runtime', () => {
       fetchImpl,
       retryDelaysMs: [0, 0],
     });
-    const permission = { id: 'perm', sessionID: 'root' };
+    const permission = { id, sessionID: 'root' };
     const first = runtime.processPermission(permission, '/project');
-    const second = runtime.processPermission(permission, '/project');
+    const second = runtime.processPermission({ ...permission, id: '23' }, '/project');
     await expect(Promise.all([first, second])).resolves.toEqual([true, true]);
     expect(replyAttempts).toBe(2);
+    await expect(runtime.processPermission(permission, '/project')).resolves.toBe(true);
+    expect(replyAttempts).toBe(3);
   });
 
   // A list without a directory answers for OpenCode's working directory only
@@ -425,6 +427,162 @@ describe('permission auto-accept runtime', () => {
     expect(await runtime.load()).toEqual({ sessions: { root: true }, modes: { root: 'auto' }, revision: 1 });
   });
 
+  it.each(['closed', 23])('does not revive replied permission %j from snapshots collected during reconciliation', async (id) => {
+    const secondRead = Promise.withResolvers();
+    const secondResponse = Promise.withResolvers();
+    const closed = { id, sessionID: 'root' };
+    const keepFirst = { id: 'keep-first', sessionID: 'root' };
+    const keepSecond = { id: 'keep-second', sessionID: 'root' };
+    let hold = true;
+    const evaluatePermission = vi.fn(async ({ id }) => ({ action: id === closed.id && hold ? 'hold' : 'accept' }));
+    const onPermissionReplied = vi.fn(() => { hold = false; });
+    const fetchImpl = vi.fn(async (url, init) => {
+      if (new URL(url).pathname !== '/api/permission/request') return Response.json({ data: {} });
+      if (directoryHeader(init) === '/first') return Response.json({ data: [closed, keepFirst] });
+      secondRead.resolve();
+      return secondResponse.promise;
+    });
+    const { runtime, emit } = createRuntime({
+      stored: { permissionAutoAccept: { sessions: { root: 'safety' } } },
+      fetchImpl,
+      evaluatePermission,
+      onPermissionReplied,
+    });
+    await runtime.processPermission(closed, '/first');
+    evaluatePermission.mockClear();
+
+    const reconcile = runtime.reconcilePending({ directories: ['/first', '/second'] });
+    await secondRead.promise;
+    emit({ type: 'permission.replied', properties: { sessionID: 'root', requestID: String(id) } }, '/first');
+    secondResponse.resolve(Response.json({ data: [closed, keepSecond] }));
+    await reconcile;
+
+    expect(onPermissionReplied).toHaveBeenCalledExactlyOnceWith('root', String(id));
+    expect(evaluatePermission.mock.calls.map(([permission, directory]) => [permission, directory])).toEqual([
+      [keepFirst, '/first'],
+      [keepSecond, '/second'],
+    ]);
+    const replies = fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => new URL(url).pathname);
+    expect(replies).toEqual([
+      '/api/session/root/permission/keep-first/reply',
+      '/api/session/root/permission/keep-second/reply',
+    ]);
+  });
+
+  it.each([false, true])('reconciles equal reply IDs in different sessions independently (reply event: %s)', async (answered) => {
+    const listed = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const first = { id: 23, sessionID: 'first' };
+    const second = { id: '23', sessionID: 'second' };
+    const fetchImpl = vi.fn(async (url) => {
+      if (new URL(url).pathname !== '/api/permission/request') return Response.json({ data: {} });
+      listed.resolve();
+      return release.promise;
+    });
+    const { runtime, emit } = createRuntime({
+      stored: { permissionAutoAccept: { sessions: { first: 'auto', second: 'auto' } } },
+      fetchImpl,
+    });
+    const task = runtime.reconcilePending({ directories: ['/project'] });
+    await listed.promise;
+    if (answered) emit({ type: 'permission.replied', properties: { sessionID: first.sessionID, requestID: '23' } });
+    release.resolve(Response.json({ data: [first, second] }));
+    await task;
+
+    const replies = fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => new URL(url).pathname);
+    expect(replies).toEqual(answered
+      ? ['/api/session/second/permission/23/reply']
+      : ['/api/session/first/permission/23/reply', '/api/session/second/permission/23/reply']);
+  });
+
+  it('cancels one session without changing a concurrent reply or the other session outcome', async () => {
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const first = { id: 23, sessionID: 'first' };
+    const second = { id: '23', sessionID: 'second' };
+    const evaluatePermission = vi.fn(async (permission) => {
+      if (permission.sessionID === first.sessionID) {
+        started.resolve();
+        await release.promise;
+        return { action: 'accept' };
+      }
+      return { action: 'hold' };
+    });
+    const broadcastGlobalUiEvent = vi.fn();
+    const { runtime, emit } = createRuntime({
+      stored: { permissionAutoAccept: { sessions: { first: 'safety', second: 'safety' } } },
+      evaluatePermission,
+      broadcastGlobalUiEvent,
+    });
+    const firstAttempt = runtime.processPermission(first, '/project');
+    await started.promise;
+    const secondAttempt = runtime.processPermission(second, '/project');
+    emit({ type: 'permission.replied', properties: { sessionID: first.sessionID, requestID: '23' } });
+    release.resolve();
+    await Promise.all([firstAttempt, secondAttempt]);
+
+    expect(evaluatePermission.mock.calls.map(([permission]) => permission)).toEqual([first, second]);
+    expect(broadcastGlobalUiEvent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      type: 'openchamber:permission-auto-accept.left-for-user',
+      properties: expect.objectContaining({ permissionId: '23', sessionId: 'second' }),
+    }));
+    await expect(runtime.isPermissionAutoAnswered('first', '/project', '23')).resolves.toBe(true);
+    await expect(runtime.isPermissionAutoAnswered('second', '/project', '23')).resolves.toBe(false);
+  });
+
+  it.each(['lineage', 'classifier accept', 'classifier hold', 'reply'].flatMap((stage) =>
+    ['pending', 23].map((id) => [stage, id]),
+  ))('stops a permission closed while waiting on %s for %j', async (stage, id) => {
+    const reachedWait = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const permission = { id, sessionID: 'child' };
+    const pause = async (what) => {
+      if (stage !== what) return;
+      reachedWait.resolve();
+      await release.promise;
+    };
+    const evaluatePermission = vi.fn(async () => {
+      if (stage.startsWith('classifier')) await pause(stage);
+      return { action: stage === 'classifier hold' ? 'hold' : 'accept' };
+    });
+    const fetchImpl = vi.fn(async (url) => {
+      const path = new URL(url).pathname;
+      if (path === '/api/session/child') {
+        await pause('lineage');
+        return Response.json({ data: { id: 'child', parentID: 'root' } });
+      }
+      if (path.endsWith('/reply')) {
+        await pause('reply');
+        return new Response(null, { status: 503 });
+      }
+      return Response.json({ data: {} });
+    });
+    const onPermissionReplied = vi.fn();
+    const broadcastGlobalUiEvent = vi.fn();
+    const { runtime, emit } = createRuntime({
+      stored: { permissionAutoAccept: { sessions: { root: 'safety' } } },
+      retryDelaysMs: [0, 0],
+      fetchImpl,
+      evaluatePermission,
+      onPermissionReplied,
+      broadcastGlobalUiEvent,
+    });
+    const task = runtime.processPermission(permission, '/project');
+    await reachedWait.promise;
+    emit({ type: 'permission.replied', properties: { sessionID: permission.sessionID, requestID: String(id) } });
+    release.resolve();
+    await task;
+
+    const replies = fetchImpl.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/reply'));
+    expect(replies).toHaveLength(stage === 'reply' ? 1 : 0);
+    expect(evaluatePermission).toHaveBeenCalledTimes(stage === 'lineage' ? 0 : 1);
+    if (stage !== 'lineage') expect(evaluatePermission.mock.calls[0][0]).toEqual(permission);
+    expect(onPermissionReplied).toHaveBeenCalledExactlyOnceWith(permission.sessionID, String(id));
+    expect(broadcastGlobalUiEvent).not.toHaveBeenCalledWith(expect.objectContaining({
+      type: 'openchamber:permission-auto-accept.left-for-user',
+    }));
+  });
+
   it('leaves a request held by the safety net unanswered and forgets it once replied', async () => {
     const fetchImpl = vi.fn(async () => new Response('[]'));
     const verdicts = { held: { action: 'hold', score: 0.9, kind: 'git_history' }, safe: { action: 'accept', score: 0.1 } };
@@ -452,7 +610,7 @@ describe('permission auto-accept runtime', () => {
     await expect(runtime.isPermissionAutoAnswered('root', '/project', 'held')).resolves.toBe(false);
 
     emit({ type: 'permission.replied', properties: { sessionID: 'root', requestID: 'held', reply: 'once' } });
-    expect(onPermissionReplied).toHaveBeenCalledWith('held');
+    expect(onPermissionReplied).toHaveBeenCalledWith('root', 'held');
   });
 
   it('tells clients about every request it left for the user, and only those', async () => {
@@ -510,7 +668,7 @@ describe('permission auto-accept runtime', () => {
 
     await runtime.reconcilePending({ directories: ['/project'] });
 
-    expect(evaluatePermission).toHaveBeenCalledWith(permission, '/project');
+    expect(evaluatePermission).toHaveBeenCalledWith(permission, '/project', expect.any(AbortSignal));
   });
 
   it.each([23, true, ['pending'], { name: 'pending' }])('keeps a truthy JSON permission id unchanged: %j', async (id) => {
@@ -527,7 +685,7 @@ describe('permission auto-accept runtime', () => {
 
     await runtime.reconcilePending({ directories: ['/project'] });
 
-    expect(evaluatePermission).toHaveBeenCalledWith(permission, '/project');
+    expect(evaluatePermission).toHaveBeenCalledWith(permission, '/project', expect.any(AbortSignal));
     expect(fetchImpl.mock.calls.some(([url]) => new URL(url).pathname === `/api/session/42/permission/${encodeURIComponent(id)}/reply`)).toBe(true);
   });
 
