@@ -24,6 +24,7 @@ export const createHttp1Dispatcher = (undici, { env = process.env, envProxy = no
 );
 
 export const useHttp1ForFetch = async ({ env = process.env, warn = (message) => process.stderr.write(`${message}\n`) } = {}) => {
+  const envProxy = nodeUsesEnvProxy();
   let undici;
   try {
     undici = await import('undici');
@@ -31,6 +32,6 @@ export const useHttp1ForFetch = async ({ env = process.env, warn = (message) => 
     warn(`[opencode-server] outbound requests keep the runtime's default protocol: undici did not load (${error instanceof Error ? error.message : String(error)})`);
     return false;
   }
-  undici.setGlobalDispatcher(createHttp1Dispatcher(undici, { env, envProxy: nodeUsesEnvProxy() }));
+  undici.setGlobalDispatcher(createHttp1Dispatcher(undici, { env, envProxy }));
   return true;
 };
