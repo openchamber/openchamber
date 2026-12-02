@@ -395,6 +395,14 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     setAdding(true);
   };
 
+  const reconnect = (accountId?: string) => {
+    if (accountId && accountId !== account?.id) {
+      void activateAccount(accountId).then(addAccount);
+      return;
+    }
+    addAccount();
+  };
+
   const connectButtons = (
     <div className="flex flex-wrap items-center gap-2">
       {showForms ? (
@@ -489,7 +497,16 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
               <p className="truncate text-xs text-muted-foreground">{t('settings.integrations.tracker.account.instance', { instance: connect.instance })}</p>
             ) : null}
             {invalidAccount ? <p className="typography-meta text-[var(--status-warning)]">{t('settings.integrations.tracker.invalid.hint', { provider })}</p> : null}
-            {attentionHealth ? <p className="typography-meta text-muted-foreground">{attentionHealth.reason}</p> : null}
+            {attentionHealth ? (
+              <>
+                <p className="typography-meta text-muted-foreground">{attentionHealth.reason}</p>
+                {canConnect ? (
+                  <Button type="button" size="sm" variant="outline" onClick={() => reconnect()} disabled={isBusy || isWaiting}>
+                    {t('settings.integrations.tracker.actions.reconnect')}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
           </div>
         ) : null}
 
@@ -519,6 +536,11 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
                           <p className="truncate text-xs text-muted-foreground">{entry.user.name}</p>
                         ) : null}
                       </div>
+                      {entry.health ? (
+                        <Button type="button" size="sm" variant="outline" onClick={() => reconnect(entry.id)} disabled={isBusy || isWaiting}>
+                          {t('settings.integrations.tracker.actions.reconnect')}
+                        </Button>
+                      ) : null}
                       <Button type="button" size="sm" variant="ghost" onClick={() => void activateAccount(entry.id)} disabled={isBusy || entry.status === 'invalid'}>
                         {t(copy.switchTo)}
                       </Button>

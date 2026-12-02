@@ -39,12 +39,13 @@ const accountSchema = z.object({
   connectedAt: z.number().int().nonnegative(),
   status: z.enum(['valid', 'invalid']),
   invalidReason: text(256).optional(),
-  health: z.object({
-    state: z.literal('needs-attention'),
-    reason: text(TRACKER_PROVIDER_HEALTH_REASON_MAX),
-    checkedAt: z.number().int().nonnegative(),
-  }).strict().optional(),
   credential: credentialSchema,
+}).strict();
+
+const healthEntrySchema = z.object({
+  state: z.literal('needs-attention'),
+  reason: text(TRACKER_PROVIDER_HEALTH_REASON_MAX),
+  checkedAt: z.number().int().nonnegative(),
 }).strict();
 
 const clientSchema = z.object({
@@ -79,8 +80,18 @@ const storeSchema = z.object({
   trackers: z.record(z.string().min(1).max(64), trackerSchema),
 }).strict();
 
+export const trackerAccountsStoreSchema = storeSchema;
+
+const healthStoreSchema = z.object({
+  version: z.literal(1),
+  trackers: z.record(z.string().min(1).max(64), z.record(text(256), healthEntrySchema)),
+}).strict();
+
+type AccountHealth = z.infer<typeof healthEntrySchema>;
+type HealthStore = z.infer<typeof healthStoreSchema>;
+
 export type TrackerCredential = z.infer<typeof credentialSchema>;
-export type StoredTrackerAccount = z.infer<typeof accountSchema>;
+export type StoredTrackerAccount = z.infer<typeof accountSchema> & { health?: AccountHealth };
 export type StoredTracker = z.infer<typeof trackerSchema>;
 type AccountStore = z.infer<typeof storeSchema>;
 type StoredClient = z.infer<typeof clientSchema>;
@@ -96,6 +107,9 @@ type HealthReport = { state: 'ok' } | { state: 'needs-attention'; reason: string
 
 const emptyStore = (): AccountStore => ({ version: 1, trackers: {} });
 const emptyTracker = (): StoredTracker => ({ instance: null, accounts: [], activeAccountId: null });
+const emptyHealthStore = (): HealthStore => ({ version: 1, trackers: {} });
+
+export const trackerAccountsHealthPersistPath = (dataDir: string) => path.join(dataDir, 'tracker-account-health.json');
 
 const corrupt = (persistPath: string, cause: unknown) => Object.assign(new Error(`Tracker accounts could not be read: ${persistPath}`), {
   code: 'INVALID_TRACKER_ACCOUNTS_STORE', cause,
@@ -128,6 +142,22 @@ const publicViewOf = (tracker: StoredTracker | null) => {
   };
 };
 
+const withHealth = (tracker: StoredTracker | null, health: Record<string, AccountHealth> | undefined): StoredTracker | null => {
+  if (!tracker || !health || Object.keys(health).length === 0) return tracker;
+  return {
+    ...tracker,
+    accounts: tracker.accounts.map((account) => (health[account.id] ? { ...account, health: health[account.id] } : account)),
+  };
+};
+
+const withoutAccountHealth = (health: HealthStore, providerId: string, accountId: string) => {
+  const accounts = health.trackers[providerId];
+  if (!accounts || !accounts[accountId]) return false;
+  delete accounts[accountId];
+  if (Object.keys(accounts).length === 0) delete health.trackers[providerId];
+  return true;
+};
+
 const sameTarget = (a: TrackerOAuthTarget, b: TrackerOAuthTarget) => Boolean(a && b) && a.authorizeUrl === b.authorizeUrl && a.tokenUrl === b.tokenUrl;
 
 const clearIfEmpty = (tracker: StoredTracker) => {
@@ -145,6 +175,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
   let chain: Promise<unknown> = Promise.resolve();
   let writeSequence = 0;
   const pendingConnections = new Map<string, symbol>();
+  const healthPersistPath = path.join(path.dirname(persistPath), 'tracker-account-health.json');
 
   const readStore = async () => {
     let raw;
@@ -165,6 +196,22 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     return parsed.data;
   };
 
+  const readHealthStore = async (): Promise<HealthStore> => {
+    let raw;
+    try {
+      raw = await fsImpl.readFile(healthPersistPath, 'utf8');
+    } catch {
+      return emptyHealthStore();
+    }
+    if (raw.trim().length === 0) return emptyHealthStore();
+    try {
+      const parsed = healthStoreSchema.safeParse(JSON.parse(raw));
+      return parsed.success ? parsed.data : emptyHealthStore();
+    } catch {
+      return emptyHealthStore();
+    }
+  };
+
   const writeStore = async (store: AccountStore) => {
     const parsed = storeSchema.safeParse(store);
     if (!parsed.success) throw new Error('Invalid tracker accounts store');
@@ -175,10 +222,20 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     await fsImpl.chmod(persistPath, 0o600);
   };
 
-  const mutate = <T>(change: (store: AccountStore) => { wrote?: boolean; result: T }) => {
+  const writeHealthStore = async (health: HealthStore) => {
+    const parsed = healthStoreSchema.safeParse(health);
+    if (!parsed.success) throw new Error('Invalid tracker account health store');
+    await fsImpl.mkdir(path.dirname(healthPersistPath), { recursive: true });
+    const tmp = `${healthPersistPath}.tmp-${process.pid}-${now()}-${(writeSequence += 1)}`;
+    await fsImpl.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    await fsImpl.rename(tmp, healthPersistPath);
+    await fsImpl.chmod(healthPersistPath, 0o600);
+  };
+
+  const mutate = <T>(change: (store: AccountStore) => { wrote?: boolean; result: T } | Promise<{ wrote?: boolean; result: T }>) => {
     const next = chain.catch(() => undefined).then(async () => {
       const store = await readStore();
-      const outcome = change(store);
+      const outcome = await change(store);
       if (outcome?.wrote !== false) await writeStore(store);
       return outcome?.result;
     });
@@ -208,11 +265,20 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       return pendingConnections.delete(providerId);
     },
 
-    read: async (providerId: string) => (await readStore()).trackers[providerId] ?? null,
-    publicView: async (providerId: string) => publicViewOf((await readStore()).trackers[providerId] ?? null),
-    list: async () => Object.fromEntries(Object.entries((await readStore()).trackers).map(([id, tracker]) => [id, publicViewOf(tracker)])),
+    read: async (providerId: string) => {
+      const [store, health] = await Promise.all([readStore(), readHealthStore()]);
+      return withHealth(store.trackers[providerId] ?? null, health.trackers[providerId]);
+    },
+    publicView: async (providerId: string) => {
+      const [store, health] = await Promise.all([readStore(), readHealthStore()]);
+      return publicViewOf(withHealth(store.trackers[providerId] ?? null, health.trackers[providerId]));
+    },
+    list: async () => {
+      const [store, health] = await Promise.all([readStore(), readHealthStore()]);
+      return Object.fromEntries(Object.entries(store.trackers).map(([id, tracker]) => [id, publicViewOf(withHealth(tracker, health.trackers[id]))]));
+    },
 
-    connect: (providerId: string, { instance, account, credential }: { instance: string; account: ConnectAccount; credential: TrackerCredential }, expectedConnection?: symbol) => mutate((store) => {
+    connect: (providerId: string, { instance, account, credential }: { instance: string; account: ConnectAccount; credential: TrackerCredential }, expectedConnection?: symbol) => mutate(async (store) => {
       if (expectedConnection !== undefined && pendingConnections.get(providerId) !== expectedConnection) return { wrote: false, result: null };
       pendingConnections.delete(providerId);
       const tracker = trackerIn(store, providerId);
@@ -235,7 +301,9 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       tracker.instance = instance;
       tracker.accounts = [...tracker.accounts.filter((candidate) => candidate.id !== account.id), stored];
       tracker.activeAccountId = account.id;
-      return { result: publicViewOf(tracker) };
+      const health = await readHealthStore();
+      if (withoutAccountHealth(health, providerId, account.id)) await writeHealthStore(health);
+      return { result: publicViewOf(withHealth(tracker, health.trackers[providerId])) };
     }),
 
     setClient: (providerId: string, { instance, clientId, clientSecret, target }: { instance: string; clientId: string; clientSecret?: string; target: TrackerOAuthTarget }) => mutate((store) => {
@@ -257,18 +325,20 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       return client && sameTarget(client.target, target) ? { id: client.id, secret: client.secret ?? '' } : null;
     },
 
-    activate: (providerId: string, accountId: string) => mutate((store) => {
+    activate: (providerId: string, accountId: string) => mutate(async (store) => {
       const tracker = store.trackers[providerId];
       const account = tracker?.accounts.find((candidate) => candidate.id === accountId && candidate.status === 'valid');
       if (!account || !tracker) return { wrote: false, result: false };
       tracker.activeAccountId = accountId;
-      delete account.health;
+      account.revision = randomUUID();
+      const health = await readHealthStore();
+      if (withoutAccountHealth(health, providerId, accountId)) await writeHealthStore(health);
       return { result: true };
     }),
 
     removeAccount: (providerId: string, accountId: string) => {
       pendingConnections.delete(providerId);
-      return mutate((store) => {
+      return mutate(async (store) => {
         const tracker = store.trackers[providerId];
         if (!tracker?.accounts.some((candidate) => candidate.id === accountId)) return { wrote: false, result: false };
         tracker.accounts = tracker.accounts.filter((candidate) => candidate.id !== accountId);
@@ -276,6 +346,8 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
           tracker.activeAccountId = tracker.accounts.find((candidate) => candidate.status === 'valid')?.id ?? null;
         }
         clearIfEmpty(tracker);
+        const health = await readHealthStore();
+        if (withoutAccountHealth(health, providerId, accountId)) await writeHealthStore(health);
         return { result: true };
       });
     },
@@ -292,17 +364,30 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       return { result: true };
     }),
 
-    setHealth: (providerId: string, accountId: string, health: HealthReport, expectedRevision?: string) => mutate((store) => {
-      const account = accountAt(store.trackers[providerId], accountId, expectedRevision);
-      if (!account) return { wrote: false, result: false };
-      if (health.state === 'ok') {
-        if (!account.health) return { wrote: false, result: true };
-        delete account.health;
-        return { result: true };
-      }
-      account.health = { state: 'needs-attention', reason: health.reason, checkedAt: now() };
-      return { result: true };
-    }),
+    setHealth: (providerId: string, accountId: string, report: HealthReport, expectedRevision?: string) => {
+      const next = chain.catch(() => undefined).then(async () => {
+        const store = await readStore();
+        if (!accountAt(store.trackers[providerId], accountId, expectedRevision)) {
+          return { accepted: false, changed: false, health: null };
+        }
+        const health = await readHealthStore();
+        const accounts = health.trackers[providerId] ?? {};
+        const previous = accounts[accountId] ?? null;
+        if (report.state === 'ok') {
+          if (!previous) return { accepted: true, changed: false, health: null };
+          withoutAccountHealth(health, providerId, accountId);
+          await writeHealthStore(health);
+          return { accepted: true, changed: true, health: null };
+        }
+        if (previous?.reason === report.reason) return { accepted: true, changed: false, health: previous };
+        const entry: AccountHealth = { state: 'needs-attention', reason: report.reason, checkedAt: now() };
+        health.trackers[providerId] = { ...accounts, [accountId]: entry };
+        await writeHealthStore(health);
+        return { accepted: true, changed: true, health: entry };
+      });
+      chain = next;
+      return next;
+    },
 
     updateCredential: (providerId: string, accountId: string, credential: TrackerCredential, expectedRevision?: string) => mutate((store) => {
       const account = accountAt(store.trackers[providerId], accountId, expectedRevision);
@@ -353,9 +438,14 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
 
     remove: (providerId: string) => {
       pendingConnections.delete(providerId);
-      return mutate((store) => {
+      return mutate(async (store) => {
         const had = Boolean(store.trackers[providerId]);
         delete store.trackers[providerId];
+        const health = await readHealthStore();
+        if (health.trackers[providerId]) {
+          delete health.trackers[providerId];
+          await writeHealthStore(health);
+        }
         return { wrote: had, result: had };
       });
     },

@@ -62,6 +62,7 @@ export type ExtensionTrackerOptions = {
   oauth: ReturnType<typeof createTrackerOAuth>;
   persistPath: string;
   proxy?: typeof proxyGuestServiceRequest | undefined;
+  healthChanged?: () => void;
   now?: () => number;
   createId?: () => string;
   warn?: (...args: unknown[]) => void;
@@ -116,7 +117,7 @@ const sameTarget = (a: TrackerOAuthTarget, b: TrackerOAuthTarget) => Boolean(a &
 
 export function createExtensionTracker({
   descriptor, guest, contribution, currentGuest, reconcile, accounts, handles, oauth, persistPath,
-  proxy = proxyGuestServiceRequest, now = Date.now, createId = () => crypto.randomUUID(), warn = (...args) => console.warn(...args),
+  proxy = proxyGuestServiceRequest, healthChanged, now = Date.now, createId = () => crypto.randomUUID(), warn = (...args) => console.warn(...args),
 }: ExtensionTrackerOptions) {
   const id = descriptor.id;
   const label = contribution.label;
@@ -260,10 +261,11 @@ export function createExtensionTracker({
         input,
       });
       if (answer.health) {
-        await accounts.setHealth(id, account.id, answer.health, account.revision).catch((error) => {
+        const report = await accounts.setHealth(id, account.id, answer.health, account.revision).catch((error) => {
           warn(`[trackers] ${id}: the account's health report could not be kept: ${hasErrorFields(error) ? error.message ?? error : error}`);
-          return false;
+          return null;
         });
+        if (report?.changed) healthChanged?.();
       }
       return answer.data;
     } catch (error) {

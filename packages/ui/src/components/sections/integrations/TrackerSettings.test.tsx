@@ -344,6 +344,25 @@ describe('TrackerSettings', () => {
     expect(container.textContent).toContain('The API token was revoked');
     // The other account keeps its ordinary row; the report belongs to one account.
     expect(container.textContent).toContain('Beta Org');
+    // The warning is display only: the account stays usable and can sign in again.
+    expect(buttonLabels()).toContain('Reconnect');
+    await click('Reconnect');
+    expect(calls).toContain('start:linear:web');
+    expect(pollTick).not.toBeNull();
+  });
+
+  test('reconnects a warned account that is not the current one', async () => {
+    const accounts = [
+      { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true },
+      { id: 'org-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false, health: { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 } },
+    ];
+    status = { connected: true, account: accounts[0], accounts };
+    await mount(linearLikeTrackerDescriptor({ capabilities: { ...linearLikeTrackerDescriptor().capabilities, multipleAccounts: true } }));
+    expect(container.textContent).toContain('The API token was revoked');
+    expect(buttonLabels()).toContain('Reconnect');
+    await click('Reconnect');
+    expect(calls).toContain('activate:linear:org-b');
+    expect(calls).toContain('start:linear:web');
   });
 
   test('the browser sign-in saves the client the user typed before it starts', async () => {
