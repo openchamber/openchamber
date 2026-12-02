@@ -3578,6 +3578,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.error.restartFailed': 'Nie udało się uruchomić ponownie, aby zainstalować aktualizację.',
   'updateDialog.error.restartUnavailable': 'Instalacja aktualizacji wymaga aplikacji desktopowej OpenChamber.',
   'updateDialog.error.updateFailed': 'Aktualizacja nie powiodła się',
+  'updateDialog.error.installFailed': 'Aktualizacja nie powiodła się. OpenChamber {version} nadal działa.',
   'mobileUpdate.toast.available.title': 'Dostępna aktualizacja OpenChamber',
   'mobileUpdate.toast.available.description': 'Wersja {version} jest gotowa dla Androida.',
   'mobileUpdate.toast.actions.download': 'Pobierz',

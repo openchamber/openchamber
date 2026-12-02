@@ -3451,6 +3451,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': 'فتح التحديث',
   'updateDialog.status.updating': 'جارٍ التحديث…',
   'updateDialog.error.updateFailed': 'تعذّر التحديث',
+  'updateDialog.error.installFailed': 'فشل التحديث. لا يزال OpenChamber {version} قيد التشغيل.',
   'updateDialog.error.takingLonger': 'يستغرق التحديث وقتًا أطول من المتوقع. انتظر قليلًا ثم حدّث الصفحة، أو شغّل: openchamber update',
   'updateDialog.error.signatureRejected': 'رُفض التحديث الذي تم تنزيله: توقيع الشيفرة لا يطابق هذا التثبيت. يعني هذا عادةً أن النسخة العاملة لم تُثبَّت من إصدار رسمي موقّع. ثبّت OpenChamber من إصدار رسمي ثم حدّث مجددًا.',
   'updateDialog.error.updaterDisabled': 'توقف المحدّث بعد فشل التثبيت. أغلق OpenChamber وافتحه مجددًا، ثم أعد محاولة التحديث.',

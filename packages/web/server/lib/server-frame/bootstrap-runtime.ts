@@ -232,6 +232,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getCachedZenModels,
       desktopUpdater,
       getOpenCodeCompatibility,
+      gracefulShutdown,
     });
 
     registerExternalBridgeRoutes?.(app);

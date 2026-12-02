@@ -3561,6 +3561,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'Update openen',
   'updateDialog.status.updating': 'Bijwerken...',
   'updateDialog.error.updateFailed': 'Kan niet bijwerken',
+  'updateDialog.error.installFailed': 'De update is mislukt. OpenChamber {version} draait nog steeds.',
   'updateDialog.error.takingLonger': 'De update duurt langer dan verwacht. Wacht even en vernieuw, of voer uit: openchamber update',
   'updateDialog.error.signatureRejected': 'De gedownloade update is geweigerd: de codesignatuur komt niet overeen met deze installatie. Meestal betekent dit dat de actieve versie niet is geïnstalleerd vanaf een officieel ondertekende release. Installeer OpenChamber vanaf een officiële release en werk daarna opnieuw bij.',
   'updateDialog.error.updaterDisabled': 'De updater is na een mislukte installatie gestopt. Sluit OpenChamber af, open het opnieuw en probeer de update opnieuw.',
