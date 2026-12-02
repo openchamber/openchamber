@@ -149,6 +149,7 @@ export const createDesktopServerService = ({
   onSessionsNotifiedWithoutMain = () => {},
   updater,
   onPortChanged,
+  onInstallChanged = () => {},
   onGaveUp,
   log,
 }) => {
@@ -218,6 +219,12 @@ export const createDesktopServerService = ({
       restarts.push(now);
       await delay(RESTART_DELAYS_MS[Math.min(attempt, RESTART_DELAYS_MS.length - 1)]);
       if (ending) return false;
+      if (serviceBuildId(launch.appVersion, launch.entryPath) !== launch.buildId) {
+        log.warn('[service] the installed app changed under the running one; restarting the app instead of the server');
+        gate?.close();
+        onInstallChanged();
+        return false;
+      }
       try {
         const { info } = await connect();
         log.info(`[service] reattached to the OpenChamber server (pid ${info.pid})`);

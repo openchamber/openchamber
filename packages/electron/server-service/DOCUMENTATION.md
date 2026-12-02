@@ -14,11 +14,16 @@ already answering for the profile, puts any other build in service mode
 (`isServerServiceEnabled`, `serverServiceSwitch` in `desktop.mjs`). If the old
 service will not stop, main fails to start rather than open the data beside it.
 
-On Linux the desktop app never updates a `.deb` or `.rpm` itself, so the
-package scripts stop the services running from `/opt/<product>/` when apt or dnf
-replaces or removes the files (`resources/linux/after-install.tpl`,
-`after-remove.tpl`); each starts again when its user opens the app. On Windows
-the installer finds the named processes by their path under the install folder.
+On Linux the app's own update stops the service before it installs the
+package. apt or dnf can replace or remove the files without the app, so the
+package scripts stop the services running from `/opt/<product>/`
+(`resources/linux/after-install.tpl`, `after-remove.tpl`); each starts again
+when its user opens the app. A window still open on the old version does not
+bring the server back from the replaced files: when the service entry on disk no
+longer matches the build main started, recovery restarts the whole app instead.
+An old service that holds the profile's endpoint but fails the handshake stops
+startup with an error rather than counting as absent. On Windows the installer
+finds the named processes by their path under the install folder.
 
 - `service.mjs` is the process. It runs under the app's own executable with
   `ELECTRON_RUN_AS_NODE=1`, applies the desktop's V8 flags and idle heap trim,

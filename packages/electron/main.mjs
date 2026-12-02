@@ -1345,10 +1345,14 @@ const startServerService = async (serverConfig) => {
     },
     updater: localDesktopUpdater,
     onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
+    onInstallChanged: () => void handleInvoke(null, 'desktop_restart'),
     onGaveUp: () => log.warn('[service] the OpenChamber server could not be restarted'),
     log,
   });
-  const { bootStatusSnapshot } = await service.start();
+  state.startingServer = service.handle;
+  const { bootStatusSnapshot } = await service.start().finally(() => {
+    state.startingServer = null;
+  });
   state.bootStatusSnapshot = bootStatusSnapshot;
   state.pushServerHostState = service.pushHostState;
   return service.handle;
@@ -1399,8 +1403,9 @@ const killSidecar = async () => {
   const handle = state.serverHandle;
   state.serverHandle = null;
   state.sidecarUrl = null;
-  if (!handle && !keepsServerAfterQuit() && serverServiceEnabled()) {
-    await stopRunningService({ userDataDir: app.getPath('userData'), log }).catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
+  const starting = state.startingServer;
+  if (!handle && starting && !keepsServerAfterQuit()) {
+    await starting.stop().catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
   }
   if (!handle) return;
   if (handle.detach && keepsServerAfterQuit()) return handle.detach();
