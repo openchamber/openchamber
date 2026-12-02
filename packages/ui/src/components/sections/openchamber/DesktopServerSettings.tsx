@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { SettingsCheckboxRow } from '@/components/sections/shared/SettingsSection';
-import { useDesktopServerService } from '@/hooks/useDesktopServerService';
+import type { useDesktopServerService } from '@/hooks/useDesktopServerService';
 import {
   isDesktopServerServiceActive,
   quitAndStopDesktopServer,
@@ -12,10 +12,14 @@ import {
 import { getIntlLocale, useI18n } from '@/lib/i18n';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 
-export const DesktopServerSettings: React.FC<{ onError: (message: string | null) => void }> = ({ onError }) => {
+type DesktopServerSettingsProps = {
+  onError: (message: string | null) => void;
+  service: ReturnType<typeof useDesktopServerService>;
+};
+
+export const DesktopServerSettings: React.FC<DesktopServerSettingsProps> = ({ onError, service: { status, refresh } }) => {
   const { t, locale } = useI18n();
   const active = isDesktopServerServiceActive();
-  const { status, refresh } = useDesktopServerService(active);
   const workingSessions = useGlobalSessionStatusStore((state) => state.activeSessionIds.size);
   const [busy, setBusy] = React.useState(false);
 

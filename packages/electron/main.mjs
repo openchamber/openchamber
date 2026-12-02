@@ -2470,6 +2470,7 @@ const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig =
 };
 
 const openMainWindow = async () => {
+  state.mainWindowRequested = true;
   if (!state.startupResolved) {
     await initialStartup.promise;
     if (state.mainWindow && !state.mainWindow.isDestroyed()) return state.mainWindow;
@@ -5388,7 +5389,7 @@ app.whenReady().then(async () => {
     log.info('[electron] started in background without window');
     initialStartup.resolve();
     replayDeferredAppEvents();
-    if (state.serverHandle?.detach && keepsServerAfterQuit() && BrowserWindow.getAllWindows().length === 0) {
+    if (state.serverHandle?.detach && keepsServerAfterQuit() && !state.mainWindowRequested && BrowserWindow.getAllWindows().length === 0) {
       log.info('[electron] started at login: the server keeps running and the app exits');
       return void performConfirmedQuit({ installOnQuit: false });
     }

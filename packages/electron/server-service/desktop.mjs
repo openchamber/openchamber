@@ -28,7 +28,7 @@ export const resolveNotifierPath = ({ packaged, resourcesPath, mainDirectory, pl
   const binary = platform === 'win32' ? 'openchamber-notifier.exe' : 'openchamber-notifier';
   return packaged
     ? path.join(resourcesPath, 'notifier', binary)
-    : path.join(mainDirectory, 'native', 'notifier', 'target', 'release', binary);
+    : path.join(mainDirectory, 'resources', 'notifier', binary);
 };
 
 export const serviceBuildId = (appVersion, entryPath) => {

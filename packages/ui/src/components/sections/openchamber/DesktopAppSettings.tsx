@@ -16,6 +16,7 @@ import {
 } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { isDesktopServerServiceActive } from '@/lib/desktopServerService';
+import { useDesktopServerService } from '@/hooks/useDesktopServerService';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { formatShortcutForDisplay, getCustomizableShortcutActions, UNASSIGNED_SHORTCUT } from '@/lib/shortcuts';
 import {
@@ -38,6 +39,8 @@ const SettingsErrorLine: React.FC<{ message: string | null }> = ({ message }) =>
 
 export const DesktopAppSettings: React.FC = () => {
   const { t } = useI18n();
+  const serverService = useDesktopServerService(isDesktopServerServiceActive());
+  const loginStartsOnlyServer = serverService.status?.keepRunning === true && serverService.status.blockedReason === null;
   const isLocalDesktop = isDesktopShell() && isDesktopLocalOriginActive();
   const isMacDesktop = isLocalDesktop
     && typeof window !== 'undefined'
@@ -288,7 +291,7 @@ export const DesktopAppSettings: React.FC = () => {
   return (
     <SettingsSection title={t('settings.layout.general.desktopApp.title')} contentClassName="space-y-3">
       <div className={SETTINGS_OPTION_STACK_CLASS}>
-        <DesktopServerSettings onError={setAppError} />
+        <DesktopServerSettings onError={setAppError} service={serverService} />
         {launchAtLoginSupported ? (
           <SettingsCheckboxRow
             settingsItem="sessions.desktop-launch-at-login"
@@ -299,7 +302,7 @@ export const DesktopAppSettings: React.FC = () => {
             }}
             disabled={isSavingLaunchAtLogin}
             label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
-            info={t(isDesktopServerServiceActive() ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
+            info={t(loginStartsOnlyServer ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
             ariaLabel={t('settings.openchamber.desktopNetwork.field.launchAtLoginAria')}
           />
         ) : null}

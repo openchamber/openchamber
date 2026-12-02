@@ -72,12 +72,17 @@ const takeBootSnapshot = (): HostSessionStatusSnapshot | null => {
   return parsed.success && parsed.data.complete === true ? parsed.data : null;
 };
 
-export const createGlobalSessionStatusSeeder = (): (() => Promise<void>) => {
+export const BOOT_STATUS_MAX_AGE_MS = 10_000;
+
+export const createGlobalSessionStatusSeeder = (now = Date.now): (() => Promise<void>) => {
   let boot = takeBootSnapshot();
   return () => {
+    if (!boot || inFlight) return seedGlobalSessionStatusFromHost();
     const snapshot = boot;
     boot = null;
-    return snapshot ? seedGlobalSessionStatusFromHost(() => Promise.resolve(snapshot)) : seedGlobalSessionStatusFromHost();
+    if (now() - snapshot.serverTime > BOOT_STATUS_MAX_AGE_MS) return seedGlobalSessionStatusFromHost();
+    const statusesOnly = { ...snapshot, pending: undefined, context: undefined };
+    return seedGlobalSessionStatusFromHost(() => Promise.resolve(statusesOnly)).then(() => seedGlobalSessionStatusFromHost());
   };
 };
 
