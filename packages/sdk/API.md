@@ -170,7 +170,7 @@ Access tokens never appear in `ready` or in request results.
 | `serviceRequest`    | same shape as `request`           | `Promise<{ status, body }>`    | Proxy to this guest's local service on loopback                                         |
 | `serviceStatus`     | —                                 | `Promise<{ status }>`          | `stopped`                                                                             |
 | `tracker.list`     | `options?: GuestTrackerListOptions` | `Promise<GuestTrackerListResult>` | Items of this extension's own tracker: `query`, `cursor`, `state`, `people`, `priority`, `containerId`. Only with `contributes.tracker`; `NOT_GRANTED` otherwise. The provider is the extension's, never a name the call sends |
-| `tracker.get`      | `id: string`                      | `Promise<GuestTrackerItemResult>` | One item with its description, comments, children and parent, or `null` when it is gone |
+| `tracker.get`      | `id: string`                      | `Promise<GuestTrackerItemResult>` | One item with its description, comments, children and parent, its `fields` rows and its container's `kind`/`parent`, or `null` when it is gone |
 | `tracker.filters`  | —                                 | `Promise<GuestTrackerFilterOptions>` | `{ name, stateFilters, people, priority }` as the tracker declares them; every read-only |
 | `readFile`        | `path: string`                    | `Promise<{ content }>`         | UTF-8 text. Relative = inside the open project (`files`); `/…` or `~/…` = declared `filesystem` pattern |
 | `writeFile`       | `path: string, content: string`   | `Promise<{ written: true }>`   | Atomic (temp + rename), creates parent folders. Same path rules                        |

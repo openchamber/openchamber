@@ -47,6 +47,16 @@ describe('guest tracker reads', () => {
     expect(guestTrackerResultSchema.safeParse({ op: 'list', result: { connected: true, items: [{ ...item, url: 'javascript:alert(1)' }], cursor: null, hasMore: false } }).success).toBe(false);
   });
 
+  test('carries a container kind and parent and the provider fields', () => {
+    const nested = {
+      ...item,
+      container: { id: 'board-1', key: 'B1', name: 'Board', kind: 'board' as const, parent: { id: 'PROJ', key: 'PROJ', name: 'Project X' } },
+      fields: [{ id: 'customfield_10016', label: 'Story points', value: '5' }],
+    };
+    expect(guestTrackerResultSchema.safeParse({ op: 'list', result: { connected: true, items: [nested], cursor: null, hasMore: false } }).success).toBe(true);
+    expect(guestTrackerResultSchema.safeParse({ op: 'get', result: { connected: true, item: nested } }).success).toBe(true);
+  });
+
   test('rides the tracker message type through both protocol directions', () => {
     const request = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'tracker', id: 't1', payload: { op: 'list', options: { state: 'open' } } };
     expect(guestMessageSchema.safeParse(request).success).toBe(true);

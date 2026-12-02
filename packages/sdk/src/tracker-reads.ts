@@ -14,7 +14,14 @@ export type GuestTrackerPriority = 'none' | 'urgent' | 'high' | 'medium' | 'low'
 
 export type GuestTrackerPerson = { name: string | null; avatarUrl: string | null };
 export type GuestTrackerItemState = { id: string | null; name: string; category: GuestTrackerStateCategory | null };
-export type GuestTrackerContainer = { id: string; key: string | null; name: string };
+export type GuestTrackerContainer = {
+  id: string;
+  key: string | null;
+  name: string;
+  kind?: 'project' | 'board' | 'sprint';
+  parent?: { id: string; key: string | null; name: string } | null;
+};
+export type GuestTrackerField = { id: string; label: string; value: string };
 export type GuestTrackerLabel = { id: string; name: string; color: string | null };
 export type GuestTrackerProgress = { total: number; done: number; more: boolean };
 
@@ -27,6 +34,7 @@ export type GuestTrackerItemSummary = {
   state: GuestTrackerItemState | null;
   priority?: GuestTrackerPriority | null;
   labels?: GuestTrackerLabel[];
+  fields?: GuestTrackerField[];
   assignee?: GuestTrackerPerson | null;
   container?: GuestTrackerContainer | null;
   parent?: GuestTrackerItemSummary | null;
