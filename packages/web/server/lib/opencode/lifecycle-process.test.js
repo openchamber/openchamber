@@ -124,7 +124,9 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             }
             const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8');
             const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-            const state = fields[0] === 'Z' ? 'Z' : 'L';
+            // `X` shows for a moment while this process reaps the worker. Read
+            // as alive, it made a stopped worker look like it survived.
+            const state = fields[0] === 'Z' || fields[0] === 'X' ? 'Z' : 'L';
             return { stdout: Buffer.from(`${state}12345678-1234-1234-1234-123456789abc:${fields[19]}:123456\n`) };
           }
           const rawEnvironment = await fs.readFile(`/proc/${pid}/environ`, 'utf8');
