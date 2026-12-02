@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createChangeRequestWorktreeSource } from './change-request-worktree.js';
+import { createChangeRequestWorktreeSource, createReadContexts } from './change-request-worktree.js';
 import { sourceControlProviderDescriptors } from './provider-descriptors.js';
 import { ownedOriginInstance } from './origin-instance.js';
 import { createProvider as createGiteaProvider } from '../gitea/provider.js';
@@ -249,5 +249,20 @@ describe('change request source for a worktree made by number', () => {
     readChangeRequestHead.mockRejectedValueOnce(gone);
 
     await expect(resolve({ directory: '/repo', number: 42 })).rejects.toBe(gone);
+  });
+});
+
+describe('read contexts of a directory', () => {
+  it('reads each connected instance through its first remote, origin first, so GitLab can come through upstream', async () => {
+    const readContexts = createReadContexts({
+      readBinding: async () => read({ remotes: [remote('upstream', 'https://gitlab.example.com/group/app.git'), remote('origin', 'git@github.com:me/app.git')] }),
+      providers: registryWith({ gitlabInstances: ['https://gitlab.example.com'] }),
+      readCurrentAccountId: async ({ provider, instance }) => `${provider}:${instance}#1`,
+    });
+
+    expect((await readContexts('/repo')).map((context) => [context.provider, context.instance, context.primaryRemote])).toEqual([
+      ['github', 'github.com', 'origin'],
+      ['gitlab', 'https://gitlab.example.com', 'upstream'],
+    ]);
   });
 });

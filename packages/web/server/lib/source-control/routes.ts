@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createBindingService } from './binding-service.js';
 import { createBindingStore } from './binding-storage.js';
-import { createChangeRequestWorktreeSource } from './change-request-worktree.js';
+import { createChangeRequestWorktreeSource, createReadContexts } from './change-request-worktree.js';
 import { createGitIdentityProvisioning } from '../git/identity-provisioning.js';
 import { createProfile, getProfiles, updateProfile } from '../git/identity-storage.js';
 import { resolveRepositoryIdentity } from './repository-identity.js';
@@ -393,6 +393,16 @@ export function registerSourceControlRoutes(app: Router, dependencies: SourceCon
     for (const { account, credential } of await listConnectedAccounts()) adoptConnectedAccount(account, credential);
   })().catch((cause: unknown) => console.warn('Failed to repair repository bindings of connected accounts:', errorFields(cause).message ?? cause));
 
+  const readContextOptions = {
+    readBinding: bindingService.get,
+    providers,
+    readCurrentAccountId: async ({ provider, instance }: { provider: string; instance: string }) => {
+      const impl = await providers.implementation(provider);
+      return impl ? impl.auth.readCurrentAccountId({ instance }) : null;
+    },
+  };
+  const readContexts = createReadContexts(readContextOptions);
+
   return Object.freeze({
     ...bindingService,
     backfillConnectedIdentities,
@@ -413,14 +423,13 @@ export function registerSourceControlRoutes(app: Router, dependencies: SourceCon
     readLiveSummaries: shell.readLiveSummaries,
     resolveChangeRequestSource: shell.resolveChangeRequestSource,
     invalidateBranchStatus: shell.invalidateBranchStatus,
-    resolveChangeRequestWorktreeSource: createChangeRequestWorktreeSource({
-      readBinding: bindingService.get,
-      providers,
-      readCurrentAccountId: async ({ provider, instance }) => {
-        const impl = await providers.implementation(provider);
-        return impl ? impl.auth.readCurrentAccountId({ instance }) : null;
-      },
-      readChangeRequestHead: shell.readChangeRequestHead,
-    }),
+    resolveChangeRequestWorktreeSource: createChangeRequestWorktreeSource({ ...readContextOptions, readChangeRequestHead: shell.readChangeRequestHead }),
+    readProviderRemote: async (directory: string, provider: string, instance: string) => {
+      const context = (await readContexts(directory))
+        .find((candidate) => candidate.provider === provider && candidate.instance.toLowerCase() === instance.toLowerCase());
+      if (!context) return null;
+      const impl = await providers.implementation(provider);
+      return { remote: context.primaryRemote, sshUrl: (await impl?.auth.readSshUrl?.({ instance: context.instance })) ?? null };
+    },
   });
 }

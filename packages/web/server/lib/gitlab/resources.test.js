@@ -1541,7 +1541,7 @@ describe('GitLab live summaries', () => {
       1: { ...openMR, iid: 1, has_conflicts: true, detailed_merge_status: 'conflict', head_pipeline: { status: 'success' } },
       2: { ...openMR, iid: 2, detailed_merge_status: 'not_approved', head_pipeline: { status: 'failed' } },
       3: { ...openMR, iid: 3, detailed_merge_status: 'mergeable', head_pipeline: { status: 'running' }, draft: true },
-      4: { ...openMR, iid: 4, state: 'merged', detailed_merge_status: 'not_open', head_pipeline: { status: 'success' } },
+      4: { ...openMR, iid: 4, state: 'merged', detailed_merge_status: 'not_open', head_pipeline: { status: 'success' }, source_project_id: 2 },
     };
     const { service, client } = setup({
       MergeRequests: {
@@ -1563,9 +1563,27 @@ describe('GitLab live summaries', () => {
       [3, 'open', true, true, 'clean', 'pending'],
       [4, 'merged', false, null, null, null],
     ]);
+    expect(summaries[3]).toMatchObject({ head: openMR.source_branch, headRepository: 'group/sub/app' });
+    expect(summaries[0]).not.toHaveProperty('headRepository');
     expect(issueSummaries.map((s) => [s.number, s.state])).toEqual([[7, 'open'], [8, 'completed']]);
     expect(client.MergeRequests.show).toHaveBeenCalledWith('group/sub/app', 1);
     expect(client.Issues.show).toHaveBeenCalledWith(7, { projectId: 'group/sub/app' });
+  });
+
+  it('names the source project of a merged fork merge request, and reads it only after the merge', async () => {
+    const fork = { ...openMR, source_project_id: 9, target_project_id: 2 };
+    const byNumber = { 1: { ...fork, iid: 1, state: 'merged' }, 2: { ...fork, iid: 2 } };
+    const showProject = vi.fn(async (id) => ({ id, path_with_namespace: 'me/app' }));
+    const { service } = setup({
+      MergeRequests: { ...setup().client.MergeRequests, show: vi.fn(async (_path, number) => byNumber[number]) },
+      Projects: { ...setup().client.Projects, show: showProject },
+    });
+
+    const { summaries } = await service.liveSummaries({ refs: [1, 2].map((number) => ({ owner: 'group/sub', repo: 'app', number })) });
+
+    expect(summaries[0]).toMatchObject({ state: 'merged', head: openMR.source_branch, headRepository: 'me/app' });
+    expect(summaries[1]).not.toHaveProperty('headRepository');
+    expect(showProject).toHaveBeenCalledExactlyOnceWith(9);
   });
 
   it('details add the failed jobs and the newest notes people wrote, read only when asked', async () => {
