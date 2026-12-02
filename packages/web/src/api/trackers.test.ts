@@ -25,6 +25,7 @@ const neutralItem = {
   assignee: { name: 'Ada', avatarUrl: null },
   container: { id: 'team-eng', key: 'ENG', name: 'Engineering' },
   labels: [{ id: 'l1', name: 'Bug', color: 'EB5757' }],
+  fields: [{ id: 'f1', label: 'Story points', value: '5' }],
   parent: null,
   progress: { total: 2, done: 1, more: false },
   updatedAt: '2026-09-30T10:00:00.000Z',
@@ -157,6 +158,8 @@ describe('web trackers: the neutral routes', () => {
     if (!result.connected || !result.item) throw new Error('expected an item');
     expect(result.item.comments).toEqual([{ id: 'c1', body: 'Still broken', createdAt: null, author: { name: 'Bob', avatarUrl: null } }]);
     expect(result.item.children?.map((child) => child.identifier)).toEqual(['ENG-13']);
+    // Provider fields are shown on the item only; a child's rows are dropped.
+    expect(result.item.children?.[0]?.fields).toBeUndefined();
     expect(result.item.childrenMore).toBe(true);
   });
 
