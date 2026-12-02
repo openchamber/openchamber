@@ -1783,6 +1783,7 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.revealFailed': '경로 표시 실패',
   'sidebarFilesTree.toast.filenameRequired': '파일 이름 필수',
   'sidebarFilesTree.toast.writeNotSupported': '쓰기를 지원하지 않음',
+  'sidebarFilesTree.toast.createNotSupported': '이 서버는 파일을 안전하게 만들 수 없습니다. 새 파일을 사용하려면 서버의 OpenChamber를 업데이트하세요',
   'sidebarFilesTree.toast.fileCreated': '파일 생성됨',
   'sidebarFilesTree.toast.operationFailed': '작업 실패',
   'sidebarFilesTree.toast.uploaded': '파일을 업로드했습니다',

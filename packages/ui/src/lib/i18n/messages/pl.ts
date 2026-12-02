@@ -3518,6 +3518,7 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.nameTaken': '{folder} zawiera już plik lub folder o nazwie {name}',
   'sidebarFilesTree.toast.revealFailed': 'Nie udało się pokazać ścieżki',
   'sidebarFilesTree.toast.writeNotSupported': 'Zapis nie jest obsługiwany',
+  'sidebarFilesTree.toast.createNotSupported': 'Ten serwer nie potrafi bezpiecznie tworzyć plików. Zaktualizuj na nim OpenChamber, aby używać opcji Nowy plik',
   'sortableTabsStrip.aria.tabs': 'Tabs',
   'terminalView.actions.hardRestart': 'Hard Restart',
   'terminalView.actions.hardRestartTitle': 'Force kill and create fresh session',

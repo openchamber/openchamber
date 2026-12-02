@@ -119,6 +119,7 @@ export function createContentCachedFiles(files: FilesAPI): { files: FilesAPI; di
     ...files,
     readFile: cachedReadFile,
     writeFile: files.writeFile ? (path, content) => mutate([path], () => files.writeFile!(path, content)) : undefined,
+    createFile: files.createFile ? (path) => mutate([path], () => files.createFile!(path)) : undefined,
     delete: files.delete ? (path) => mutate([path], () => files.delete!(path)) : undefined,
     rename: files.rename ? (oldPath, newPath) => mutate([oldPath, newPath], () => files.rename!(oldPath, newPath)) : undefined,
   };

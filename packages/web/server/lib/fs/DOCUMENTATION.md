@@ -11,7 +11,8 @@ Own filesystem API behavior for the web server runtime, including workspace-boun
 - `packages/web/server/lib/fs/ripgrep.ts`: where the ripgrep binary comes from.
 - `folder-change-watch.ts` owns signal-driven fingerprint/settle scheduling for extension packages, custom themes and settings files. Each root has one watcher, one 30-second safety interval and at most one pending fast check. Its first fingerprint starts at creation; stop closes the watcher, cancels timers and suppresses in-flight results. A changed fingerprint becomes reported only after its awaited notification succeeds, so a failed publication can be retried.
 - `git-directories.ts` is the walk behind `GET /api/fs/git-dirs`: it finds the git repositories below a folder and says whether it read every folder it meant to. The route in `routes.ts` resolves the workspace path and maps errors.
-- `text-write.ts` writes the Files panel's text saves for `POST /api/fs/write`: in place, one write per path at a time (see the decision on text writes below).
+- `text-write.ts` writes the Files panel's text saves for `POST /api/fs/write`: in place, one write per path at a time (see the decision on text writes below). It also creates New File's empty file for `POST /api/fs/create`, with `wx`, in the same per-path queue.
+- `text-file-routes.ts` registers `POST /api/fs/write` and `POST /api/fs/create`: the workspace checks, missing parent folders, and the order of requests to one path.
 - `packages/web/server/lib/fs/exec-command.ts`: runs one command in a workspace directory for `POST /api/fs/exec`. The timeout always answers and closes both output pipes; it signals the command's process group on POSIX and attempts a tree kill on Windows, falling back to the shell alone.
 
 ### Why folder change checks retain a safety interval
@@ -52,7 +53,8 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
       Add project dialog uses it to show a link to an added project as added.
     - `POST /api/fs/preview`
     - `GET /api/fs/preview/:grant/:path(*)`
-    - `POST /api/fs/write`
+    - `POST /api/fs/write` saves `{ path, content }` in place.
+    - `POST /api/fs/create` creates the empty file `{ path }` for New File, with missing parent folders, and never replaces anything: an existing file, folder or link at that name answers `409` with `reason: 'already-exists'` and stays as it was. It checks that the entry itself lies in the workspace (canonical parent folder, final name not followed), unlike a save, which follows a link at the name to its target; a link pointing outside the workspace or nowhere is therefore a taken name, not a refusal. See the decision on New File below.
     - `POST /api/fs/upload`
     - `POST /api/fs/delete`
     - `POST /api/fs/rename` — renames or moves within one workspace root and
@@ -338,6 +340,10 @@ The media viewer's consumers request single spans, so multi-range headers receiv
 ### Why text writes overwrite the file in place and not truncate it or rename a temporary file
 
 `/api/fs/write` saves files the user edits in the Files panel, so it writes the way an editor does: it opens the existing file, overwrites its bytes from the start, then truncates the old tail. A reader never sees the file empty, which is what the earlier `O_TRUNC` race broke. A same-directory temporary file renamed over the target was the previous design; it creates and renames entries in the folder, and watchers on the project (watchexec, dev servers) see that as a change of the folder itself, pass it through their extension filters and restart on every save. It also replaced the file with a new one, losing its mode (an executable script lost `+x`) and its hard links. A new file is created with `wx`, so a dangling link cannot create its target outside the workspace. Writes to one path run one after another inside the server, because two interleaved writes would let the later truncate pad or cut the other's bytes. The route also handles saves of one requested path in the order they arrived, path checks included: those checks take varying time, so without that a save could reach the write queue ahead of an earlier one, and the earlier content would end up on disk. The cost is that a reader in the middle of a write can see the new start with the old tail, and a crash or a full disk then leaves a partly written file, as in other editors; the Files panel keeps the draft and shows the save error, so saving again recovers it. The unchanged-content check runs inside the same queue, so it sees the result of every earlier save to that path. OpenChamber's own state files never go through this route and keep their atomic writers. Reads still retry an unexpectedly empty result when the preceding stat reports content, because other programs can truncate between stat and read. New uploads publish a flushed same-directory temporary file through a no-replace hard link so a racing destination remains intact.
+
+### Why New File has its own route and not a flag on the save
+
+New File must keep a file whose name is taken, while a save writes over the file it names. A create-only flag on `POST /api/fs/write` would be ignored by a server older than the flag, which would then empty the existing file. So New File calls `POST /api/fs/create`, which a server without it does not have: it passes the unknown path on to OpenCode, and the answer is a `404` or a response without `success: true`. The web client reads either as `reason: 'unsupported'`, the dialog stays open with its name and says that server cannot create files safely, and nothing falls back to `POST /api/fs/write`. A client older than the route still sends New File as a save, so on a current server it keeps the old behavior until the client updates.
 
 ### Why content search consumes chunks incrementally and not repeated growing buffers
 

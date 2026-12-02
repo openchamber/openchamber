@@ -1768,6 +1768,7 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.revealFailed': '定位路徑失敗',
   'sidebarFilesTree.toast.filenameRequired': '檔案名稱不能為空',
   'sidebarFilesTree.toast.writeNotSupported': '不支援寫入',
+  'sidebarFilesTree.toast.createNotSupported': '此伺服器無法安全地建立檔案。請更新該伺服器上的 OpenChamber 以使用新增檔案',
   'sidebarFilesTree.toast.fileCreated': '檔案已建立',
   'sidebarFilesTree.toast.operationFailed': '操作失敗',
   'sidebarFilesTree.toast.uploaded': '檔案已上傳',

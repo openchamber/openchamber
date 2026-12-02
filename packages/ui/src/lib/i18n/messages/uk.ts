@@ -1739,6 +1739,7 @@ export const dict: Record<I18nKey, string> = {
   "sidebarFilesTree.toast.revealFailed": "Не вдалося відкрити шлях",
   "sidebarFilesTree.toast.filenameRequired": "Потрібно вказати назву файлу",
   "sidebarFilesTree.toast.writeNotSupported": "Запис не підтримується",
+  "sidebarFilesTree.toast.createNotSupported": "Цей сервер не вміє безпечно створювати файли. Оновіть на ньому OpenChamber, щоб користуватися «Новий файл»",
   "sidebarFilesTree.toast.fileCreated": "Файл створено",
   "sidebarFilesTree.toast.operationFailed": "Операція не вдалася",
   "sidebarFilesTree.toast.uploaded": "Файли завантажено",

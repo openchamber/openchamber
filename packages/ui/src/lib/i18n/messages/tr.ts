@@ -1656,6 +1656,7 @@ export const dict = {
   'sidebarFilesTree.toast.revealFailed': 'Yol gösterilemedi',
   'sidebarFilesTree.toast.filenameRequired': 'Dosya adı gerekli',
   'sidebarFilesTree.toast.writeNotSupported': 'Yazma desteklenmiyor',
+  'sidebarFilesTree.toast.createNotSupported': 'Bu sunucu dosyaları güvenli biçimde oluşturamıyor. Yeni Dosya\'yı kullanmak için oradaki OpenChamber\'ı güncelleyin',
   'sidebarFilesTree.toast.fileCreated': 'Dosya oluşturuldu',
   'sidebarFilesTree.toast.operationFailed': 'İşlem başarısız',
   'sidebarFilesTree.toast.uploaded': 'Dosyalar karşıya yüklendi',
