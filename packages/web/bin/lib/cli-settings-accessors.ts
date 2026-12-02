@@ -6,6 +6,7 @@ import { withSettingsFileLock } from '../../server/lib/settings/settings-lock.js
 import { publishSettingsFile } from '../../server/lib/settings/settings-publication.js';
 import { createSettingsFileReplace } from '../../server/lib/settings/settings-file-replace.js';
 import { isPlainObject } from '../../server/lib/shared/guards.js';
+import { parseJsonFileText } from '../../server/lib/shared/json-values.js';
 
 export interface SettingsAccessorsDependencies {
   fsPromises: Pick<typeof FsPromises, 'readFile' | 'mkdir' | 'rename' | 'copyFile' | 'rm' | 'writeFile' | 'chmod' | 'open'>;
@@ -23,7 +24,7 @@ export const createSettingsAccessors = ({ fsPromises, path, dataDir, settingsFil
 
   const readSettingsFromDiskMigrated = async (): Promise<JsonValue> => {
     try {
-      return JSON.parse(await fsPromises.readFile(settingsPath, 'utf8'));
+      return parseJsonFileText(await fsPromises.readFile(settingsPath, 'utf8'));
     } catch {
       return {};
     }
@@ -44,7 +45,7 @@ export const createSettingsAccessors = ({ fsPromises, path, dataDir, settingsFil
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(raw);
+      parsed = parseJsonFileText(raw);
     } catch (error) {
       throw corruptSettingsError(error);
     }

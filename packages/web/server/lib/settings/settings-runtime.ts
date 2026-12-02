@@ -33,6 +33,7 @@ import {
   seedPreferencesFrom,
   serializePreferencesDocument,
 } from './settings-files.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 
 type Normalization = ReturnType<typeof createSettingsNormalizationRuntime>;
 type Helpers = ReturnType<typeof createSettingsHelpers>;
@@ -162,8 +163,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const readJsonFile = async (filePath: string) => {
     try {
-      const raw = await fsPromises.readFile(filePath, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = parseJsonFileText(await fsPromises.readFile(filePath, 'utf8'));
       return hasFields(parsed) ? parsed : null;
     } catch (error) {
       if (hasErrorCode(error) && error.code === 'ENOENT') {
@@ -611,7 +611,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       }
       throw error;
     }
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = parseJsonFileText(raw);
     if (!hasFields(parsed) || Array.isArray(parsed)) {
       throw new Error('Settings file is malformed (non-object payload)');
     }

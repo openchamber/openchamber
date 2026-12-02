@@ -12,6 +12,7 @@ import { launchKeyFor, readServiceLaunch } from './launch.mjs';
 import { backgroundServerBlockedReason } from './background.mjs';
 import { createNativeNotifier } from './notifier.mjs';
 import { closeInheritedDescriptors } from './inherited-descriptors.mjs';
+import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
 
 closeInheritedDescriptors();
 v8.setFlagsFromString('--no-sparkplug');
@@ -34,7 +35,7 @@ provideLoginShellEnvSnapshot(launch.loginShellEnv);
 
 const readSettings = () => {
   try {
-    const parsed = settingsRootSchema.safeParse(JSON.parse(fs.readFileSync(launch.settingsPath, 'utf8')));
+    const parsed = settingsRootSchema.safeParse(parseJsonFileText(fs.readFileSync(launch.settingsPath, 'utf8')));
     return parsed.success ? parsed.data : {};
   } catch {
     return {};

@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
 
 const settingsRootSchema = z.looseObject({});
 
@@ -36,7 +37,7 @@ export const readJsonObjectForUpdate = async (filePath, options = {}) => {
 
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const parsed = settingsRootSchema.safeParse(JSON.parse(await readFile(filePath)));
+      const parsed = settingsRootSchema.safeParse(parseJsonFileText(await readFile(filePath)));
       if (parsed.success) return parsed.data;
       throw new Error(`${path.basename(filePath)} does not hold a JSON object`);
     } catch (error) {
