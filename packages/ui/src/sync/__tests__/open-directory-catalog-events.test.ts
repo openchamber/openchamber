@@ -4,6 +4,7 @@ import { opencodeClient } from "@/lib/opencode/client"
 import { ChildStoreManager } from "../child-store"
 import { createEventRoutingIndex, handleEvent, wakeDormantLocations } from "../sync-context"
 import { getRuntimeKey } from "@/lib/runtime-switch"
+import { recordDirectoryRequest } from "@/lib/directoryRequests"
 import { useAgentsStore } from "@/stores/useAgentsStore"
 import { useMcpStore } from "@/stores/useMcpStore"
 import { useConfigStore } from "@/stores/useConfigStore"
@@ -31,6 +32,7 @@ describe("catalog events for an open directory", () => {
   beforeEach(() => {
     childStores = new ChildStoreManager()
     childStores.ensureChild("/open", { bootstrap: false })
+    recordDirectoryRequest("/open")
     agentLoads = 0
     directoryAgentReads = []
     directoryConfigReads = []
@@ -71,7 +73,8 @@ describe("catalog events for an open directory", () => {
     expect(directoryAgentReads).toEqual([])
   })
 
-  test("agent.updated in a directory without a store re-reads it too", async () => {
+  test("agent.updated in an opened directory without a store re-reads it too", async () => {
+    recordDirectoryRequest("/far")
     handleEvent("/far", agentUpdated, childStores, createEventRoutingIndex(), getRuntimeKey())
 
     await new Promise((resolve) => setTimeout(resolve, CATALOG_SETTLE_MS))
