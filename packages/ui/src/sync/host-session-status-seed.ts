@@ -72,9 +72,13 @@ const takeBootSnapshot = (): HostSessionStatusSnapshot | null => {
   return parsed.success && parsed.data.complete === true ? parsed.data : null;
 };
 
-export const seedGlobalSessionStatusFromBoot = (): void => {
-  const boot = takeBootSnapshot();
-  if (boot) void seedGlobalSessionStatusFromHost(() => Promise.resolve(boot)).catch(() => undefined);
+export const createGlobalSessionStatusSeeder = (): (() => Promise<void>) => {
+  let boot = takeBootSnapshot();
+  return () => {
+    const snapshot = boot;
+    boot = null;
+    return snapshot ? seedGlobalSessionStatusFromHost(() => Promise.resolve(snapshot)) : seedGlobalSessionStatusFromHost();
+  };
 };
 
 export const seedGlobalSessionStatusFromHost = (read = readHostSnapshot): Promise<void> => {
