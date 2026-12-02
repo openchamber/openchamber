@@ -1,13 +1,17 @@
 import React from 'react';
+import { Popover } from '@base-ui/react/popover';
 
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { DatePicker } from '@/components/ui/date-time';
+import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { SettingsChipGroup } from '@/components/sections/shared/SettingsSection';
+import { settingsChipClassName } from '@/components/sections/shared/settingsChip.styles';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
+import { getIntlLocale, useI18n } from '@/lib/i18n';
 import type { I18nKey } from '@/lib/i18n';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import type { UsageModel, UsageStats } from '@/lib/opencode/session-stats';
@@ -25,18 +29,32 @@ import {
   cacheHitRate,
   costPerMillionTokens,
   isEmptyReport,
+  isPresetRange,
+  isValidCustomRange,
   isSameLocalDay,
+  localDateKey,
   projectDisplayName,
   reasoningShare,
   tokenSegments,
   toolSuccessRate,
   type ActivityBar,
   type TokenSegmentKey,
+  type UsageCustomRange,
+  type UsagePresetRange,
   type UsageRange,
 } from './usageStatsModel';
-import { selectUsageStatsEntry, selectUsageToolsEntry, useTodayRollover, useUsageStatsStore, type UsageToolsEntry } from './usageStatsStore';
+import {
+  selectUsageStatsEntry,
+  selectUsageToolsEntry,
+  useTodayRollover,
+  useUsageRangeStore,
+  useUsageStatsStore,
+  type UsageToolsEntry,
+} from './usageStatsStore';
 
 const ALL_PROJECTS = '__all__';
+
+const CUSTOM_RANGE = 'custom';
 
 const TOKEN_SEGMENT_CLASSES = {
   input: 'bg-chart-1',
@@ -58,7 +76,7 @@ const RANGE_LABEL_KEYS = {
   '30d': 'usageStats.range.30d',
   '90d': 'usageStats.range.90d',
   all: 'usageStats.range.all',
-} as const satisfies Record<UsageRange, I18nKey>;
+} as const satisfies Record<UsagePresetRange, I18nKey>;
 
 function useUsageStats(range: UsageRange, projectDirectory: string | null) {
   const request = React.useMemo(() => ({ range, projectDirectory }), [range, projectDirectory]);
@@ -87,10 +105,13 @@ function useUsageStats(range: UsageRange, projectDirectory: string | null) {
 }
 
 export function UsageStatsView({ className }: { className?: string }): React.ReactNode {
-  const { t } = useI18n();
-  const intlLocale = getCurrentIntlLocale();
+  const { t, locale } = useI18n();
+  const intlLocale = getIntlLocale(locale);
   const projects = useProjectsInSidebarOrder(useProjectsStore((store) => store.projects));
-  const [range, setRange] = React.useState<UsageRange>('30d');
+  const range = useUsageRangeStore((store) => store.range);
+  const lastCustom = useUsageRangeStore((store) => store.lastCustom);
+  const choosePreset = useUsageRangeStore((store) => store.choosePreset);
+  const applyCustom = useUsageRangeStore((store) => store.applyCustom);
   const [projectChoice, setProjectChoice] = React.useState<string>(ALL_PROJECTS);
   const selectedProject = projects.find((project) => project.id === projectChoice) ?? null;
   const { entry, refresh, tools } = useUsageStats(range, selectedProject?.path ?? null);
@@ -105,7 +126,7 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
       decimal: new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }),
       percent: new Intl.NumberFormat(intlLocale, { style: 'percent', maximumFractionDigits: 1 }),
       cost: new Intl.NumberFormat(intlLocale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }),
-      day: new Intl.DateTimeFormat(intlLocale, { month: 'short', day: 'numeric', year: 'numeric' }),
+      day: new Intl.DateTimeFormat(intlLocale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }),
       milliseconds: new Intl.NumberFormat(intlLocale, { style: 'unit', unit: 'millisecond', unitDisplay: 'short', maximumFractionDigits: 0 }),
       seconds: new Intl.NumberFormat(intlLocale, { style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 1 }),
       wholeSeconds: new Intl.NumberFormat(intlLocale, { style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 0 }),
@@ -118,11 +139,20 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <SettingsChipGroup
-            value={range}
-            onChange={setRange}
+            value={isPresetRange(range) ? range : CUSTOM_RANGE}
+            onChange={(next) => {
+              if (next !== CUSTOM_RANGE) choosePreset(next);
+            }}
             aria-label={t('usageStats.range.label')}
             options={USAGE_RANGES.map((option) => ({ value: option, label: t(RANGE_LABEL_KEYS[option]) }))}
-          />
+          >
+            <CustomRangeChip
+              range={isPresetRange(range) ? lastCustom : range}
+              selected={!isPresetRange(range)}
+              dayFormat={formats.day}
+              onApply={applyCustom}
+            />
+          </SettingsChipGroup>
           <Select value={selectedProject ? selectedProject.id : ALL_PROJECTS} onValueChange={setProjectChoice}>
             <SelectTrigger className="w-fit min-w-[140px] max-w-64" aria-label={t('usageStats.scope.label')}>
               <SelectValue>
@@ -194,6 +224,87 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
         )}
       </div>
     </ScrollableOverlay>
+  );
+}
+
+function CustomRangeChip({ range, selected, dayFormat, onApply }: {
+  range: UsageCustomRange | null;
+  selected: boolean;
+  dayFormat: Intl.DateTimeFormat;
+  onApply: (range: UsageCustomRange) => void;
+}): React.ReactNode {
+  const { t } = useI18n();
+  const fieldId = React.useId();
+  const [open, setOpen] = React.useState(false);
+  const [draft, setDraft] = React.useState<UsageCustomRange>({ start: '', end: '' });
+  const label = selected && range
+    ? dayFormat.formatRange(parseDay(range.start), parseDay(range.end))
+    : t('usageStats.range.custom');
+  return (
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next) {
+          const today = localDateKey(new Date());
+          setDraft(range ?? { start: today, end: today });
+        }
+        setOpen(next);
+      }}
+    >
+      <Popover.Trigger
+        render={<Button type="button" variant="ghost" size="sm" aria-pressed={selected} className={settingsChipClassName(selected)} />}
+      >
+        <span dir="auto">{label}</span>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="start" sideOffset={6} collisionPadding={8} className="z-50">
+          <Popover.Popup
+            aria-label={t('usageStats.range.custom')}
+            className={cn(dropdownMenuPopupClass, 'flex w-fit max-w-[calc(100vw-2rem)] flex-col gap-3 p-3')}
+          >
+            <div className="flex flex-wrap gap-3">
+              <div className="flex flex-col gap-1">
+                <span id={`${fieldId}-start-label`} className="typography-micro text-muted-foreground">{t('usageStats.range.customStart')}</span>
+                <DatePicker
+                  value={draft.start}
+                  onChange={(start) => setDraft((previous) => ({ ...previous, start }))}
+                  placeholder={t('usageStats.range.customPick')}
+                  id={`${fieldId}-start`}
+                  ariaLabelledBy={`${fieldId}-start-label ${fieldId}-start`}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <span id={`${fieldId}-end-label`} className="typography-micro text-muted-foreground">{t('usageStats.range.customEnd')}</span>
+                <DatePicker
+                  value={draft.end}
+                  onChange={(end) => setDraft((previous) => ({ ...previous, end }))}
+                  placeholder={t('usageStats.range.customPick')}
+                  id={`${fieldId}-end`}
+                  ariaLabelledBy={`${fieldId}-end-label ${fieldId}-end`}
+                />
+              </div>
+            </div>
+            <div className="flex min-h-8 items-center gap-3">
+              <p className="w-0 min-w-0 flex-1 typography-micro text-muted-foreground" role="status">
+                {draft.end < draft.start ? t('usageStats.range.customEndBeforeStart') : null}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                className="shrink-0"
+                disabled={!isValidCustomRange(draft)}
+                onClick={() => {
+                  onApply(draft);
+                  setOpen(false);
+                }}
+              >
+                {t('usageStats.range.customApply')}
+              </Button>
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -295,7 +406,7 @@ function Section({
 
 const parseDay = (key: string): Date => {
   const [year, month, day] = key.split('-').map(Number);
-  return new Date(year, month - 1, day);
+  return new Date(Date.UTC(year, month - 1, day));
 };
 
 function ActivityChart({ stats, formats }: { stats: UsageStats; formats: Formats }): React.ReactNode {

@@ -9,6 +9,7 @@ import { isNewSetting } from '@/lib/settings/newSettings';
 import { isSettingsAnchorAvailable, type SettingsSearchAvailabilityContext } from '@/lib/settings/search';
 import { cn } from '@/lib/utils';
 import { SettingsInfoHint } from './SettingsInfoHint';
+import { settingsChipClassName } from './settingsChip.styles';
 
 const SETTINGS_TRIGGER_WIDTH_CLASS = 'w-fit max-w-[28ch]';
 
@@ -502,6 +503,7 @@ interface SettingsChipGroupProps<T extends string> {
   onChange: (value: T) => void;
   className?: string;
   'aria-label'?: string;
+  children?: React.ReactNode;
 }
 
 const ChipTooltip: React.FC<{
@@ -560,6 +562,7 @@ export function SettingsChipGroup<T extends string>({
   onChange,
   className,
   'aria-label': ariaLabel,
+  children,
 }: SettingsChipGroupProps<T>) {
   return (
     <div
@@ -580,13 +583,7 @@ export function SettingsChipGroup<T extends string>({
             size="sm"
             disabled={option.disabled}
             aria-pressed={selected}
-            className={cn(
-              'rounded-md !font-normal',
-              selected
-                ? option.selectedClassName
-                  ?? 'oc-raised bg-[var(--surface-background)] text-foreground hover:bg-[var(--surface-background)] dark:bg-[var(--surface-elevated)] dark:hover:bg-[var(--surface-elevated)]'
-                : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
-            )}
+            className={settingsChipClassName(selected, option.selectedClassName)}
             onClick={() => onChange(option.value)}
           >
             {option.label}
@@ -599,6 +596,7 @@ export function SettingsChipGroup<T extends string>({
           </ChipTooltip>
         );
       })}
+      {children}
     </div>
   );
 }
