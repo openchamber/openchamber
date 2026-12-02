@@ -27,7 +27,7 @@ import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactSize } from './artifactMeta';
-import { parseDelimitedText, setDelimitedField, type TableDelimiter } from './delimitedText';
+import { parseDelimitedText, setDelimitedFields, type TableDelimiter } from './delimitedText';
 import { reversalOf, shiftColumnChange, shiftRowChange, stepHistory, type TableEdit, type TableHistoryEntry } from './tableHistory';
 import { columnName } from '@/sync/document-attachments';
 import { markSeen, traceTableRows } from './cellTraces';
@@ -938,7 +938,7 @@ export const TableArtifact: React.FC<{
     inputOf,
     commit: (cells) => {
       const edits = cells.map((cell) => ({ record: cell.row + 1, column: cell.column, expected: inputOf(cell.row, cell.column), value: cell.input }));
-      pushStep({ change: { kind: 'cells', cells: edits }, text: edits.reduce((text, cell) => setDelimitedField(text, delimiter, cell.record, cell.column, cell.value), latest.current) });
+      pushStep({ change: { kind: 'cells', cells: edits }, text: setDelimitedFields(latest.current, delimiter, edits) });
     },
     undo: () => travel(undoStack, redoStack),
     redo: () => travel(redoStack, undoStack),
