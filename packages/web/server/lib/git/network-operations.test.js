@@ -36,6 +36,7 @@ const CLONE_CREDENTIAL = {
 };
 const temporaryDirectories = [];
 const execFileAsync = promisify(execFile);
+const LFS_FILTER_CONFIG = 'filter.lfs.clean\ngit-lfs clean -- %f\0';
 // The read of the person's own line-ending and LFS settings before a pull rebase.
 const OWN_CONFIG_PATTERN = '^(core\\.(autocrlf|eol|safecrlf|attributesfile)|filter\\.lfs\\.clean|lfs\\.extension\\..*)$';
 
@@ -2556,6 +2557,7 @@ process.exit(safe ? 0 : 1);
         if (inLfsChild && args.includes('check-attr')) return { code: 0, stdout: 'asset.bin\0filter\0lfs\0' };
         if (inLfsChild && args.includes('--batch-check')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n` };
         if (inLfsChild && args.includes('--batch')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n` };
+        if (inLfsChild && command.includes('config --includes')) return { code: 0, stdout: LFS_FILTER_CONFIG };
         if (command.includes('HEAD:.lfsconfig') || command.includes('config --includes')) return { code: 1 };
         if (command.includes('lfs version')) return inLfsChild ? { code: 0, stdout: 'git-lfs/3.0' } : { code: 1 };
         return { code: 0 };
@@ -2792,7 +2794,8 @@ process.exit(safe ? 0 : 1);
         if (args.includes('--batch-check')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(LFS_POINTER)}\n` };
         if (args.includes('--batch')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(LFS_POINTER)}\n${LFS_POINTER}\n` };
         if (command.includes('lfs version')) return { code: 0, stdout: 'git-lfs/3.0' };
-        if (command.includes('HEAD:.lfsconfig') || command.includes('HEAD:.gitmodules') || command.includes('config --includes')) return { code: 1 };
+        if (command.includes('config --includes')) return { code: 0, stdout: LFS_FILTER_CONFIG };
+        if (command.includes('HEAD:.lfsconfig') || command.includes('HEAD:.gitmodules')) return { code: 1 };
         return { code: 0 };
       },
     });
@@ -2830,7 +2833,7 @@ process.exit(safe ? 0 : 1);
         kind: 'lfs', rawEndpoint: LFS_ENDPOINT, parentRemote: 'publish',
       }));
       expect(lfsTransfers(setupValue.calls).map((call) => call.args.slice(call.args.indexOf(`lfs.url=${LFS_ENDPOINT}`) + 1)))
-        .toEqual([['lfs', 'fetch', 'publish', 'HEAD'], ['lfs', 'checkout']]);
+        .toEqual([['lfs', 'fetch', 'publish', 'HEAD'], ['-c', 'filter.lfs.clean=git-lfs clean -- %f', 'lfs', 'checkout']]);
     });
 
     it('starts no transfer without an auxiliary grant', async () => {
@@ -3295,11 +3298,54 @@ process.exit(safe ? 0 : 1);
     });
   });
 
+  it('blocks hydration before fetching when git-lfs runs but its filter is not installed', async ({ skip }) => {
+    const { parent, directory, env, git } = await createLocalRepository();
+    env.GIT_CONFIG_GLOBAL = path.join(parent, 'global.gitconfig');
+    env.LC_ALL = 'C';
+    try {
+      await git('lfs', 'version');
+    } catch (error) {
+      if (error.code === 1 && error.stderr.includes("'lfs' is not a git command")) skip('git-lfs is not installed');
+      throw error;
+    }
+    const clean = execFileAsync('git', ['lfs', 'clean', '--', 'asset.bin'], { cwd: directory, env });
+    clean.child.stdin.end('hydrated LFS content\n');
+    await fs.writeFile(path.join(directory, 'asset.bin'), (await clean).stdout);
+    const endpoint = 'https://localhost:9/lfs-fixture.git';
+    await git('remote', 'add', 'origin', endpoint);
+    await fs.writeFile(path.join(directory, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+    await git('add', '.');
+    await git('commit', '-m', 'LFS asset');
+
+    const systemAuthority = (remote) => ({
+      endpoint: remote, endpointFingerprint: fingerprintRemoteUrl(remote), transportMode: 'system', transportRevision: 'one',
+    });
+    const spawnGit = vi.fn(spawn);
+    const result = await createNetworkOperations({
+      validateGitTransportContext: async () => systemAuthority(endpoint),
+      validateGitAuxiliaryContext: async ({ rawEndpoint }) => systemAuthority(rawEndpoint),
+      credentialResolver: { resolve: vi.fn() },
+      inheritedEnv: env,
+      runtimeIdentity: { id: 'fixture', platform: 'web' },
+      spawnImpl: spawnGit,
+    }).hydrateBoundCheckout({
+      directory, parentRemoteName: 'origin',
+      repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 2, configRevision: 'config_one' },
+    });
+
+    expect(result).toMatchObject({
+      status: 'client-missing',
+      lfs: [{ path: '.', status: 'client-missing', error: { code: 'GIT_LFS_CLIENT_MISSING' } }],
+    });
+    expect(spawnGit.mock.calls.some(([, args]) => args.includes('lfs') && args.includes('fetch'))).toBe(false);
+  });
+
   // Past the old 256-record ceiling too: a repository of thousands of LFS
   // files reaches the same client check instead of a discovery failure.
   it.each([1, 3_000])('returns the stable missing git-lfs result for %i LFS files without starting an LFS transfer', async (count) => {
     const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${'d'.repeat(64)}\nsize 12\n`;
     const files = Array.from({ length: count }, (_, index) => `assets/asset-${index}.bin`);
+    const lfsUrl = `${ENDPOINT}/info/lfs`;
     const batch = (child, separator) => child.stdin.read().toString().slice(0, -1).split(separator);
     const setupValue = setup({
       spawnResponder: ({ args }) => {
@@ -3317,7 +3363,8 @@ process.exit(safe ? 0 : 1);
         if (command.includes('cat-file --batch')) return { onSpawn: ({ child }) => {
           child.stdout.write(batch(child, '\n').map(() => `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n`).join(''));
         } };
-        if (command.includes('HEAD:.lfsconfig') || command.includes('config --includes')) return { code: 1 };
+        if (command.includes('HEAD:.lfsconfig')) return { code: 1 };
+        if (command.includes('config --includes')) return { code: 0, stdout: LFS_FILTER_CONFIG };
         if (command.includes('lfs version')) return { code: 1, stderr: 'git-lfs is not installed at /private/bin' };
         return { code: 0 };
       },
@@ -3333,7 +3380,8 @@ process.exit(safe ? 0 : 1);
       submodules: [],
       lfs: [{
         path: '.', status: 'client-missing',
-        error: { code: 'GIT_LFS_CLIENT_MISSING', message: 'Git LFS is required for this checkout; install git-lfs and retry' },
+        endpoint: { displayUrl: lfsUrl, fingerprint: fingerprintRemoteUrl(lfsUrl) },
+        error: { code: 'GIT_LFS_CLIENT_MISSING', message: 'Install Git LFS on the server if needed, then run git lfs install and retry.' },
       }],
     });
     expect(setupValue.calls.some((call) => call.args.includes('fetch') && call.args.includes('lfs'))).toBe(false);
@@ -3549,7 +3597,7 @@ process.exit(safe ? 0 : 1);
         if (command.includes('cat-file --batch-check')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n` };
         if (command.includes('cat-file --batch')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n` };
         if (command.includes('HEAD:.lfsconfig')) return { code: 0, stdout: `lfs.url\n${lfsEndpoint}\0` };
-        if (command.includes('config --includes')) return { code: 1 };
+        if (command.includes('config --includes')) return { code: 0, stdout: LFS_FILTER_CONFIG };
         if (command.includes('lfs version')) return { code: 0, stdout: 'git-lfs/3.0' };
         return { code: 0 };
       },
@@ -3611,7 +3659,7 @@ process.exit(safe ? 0 : 1);
         if (command.includes('cat-file --batch-check')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n` };
         if (command.includes('cat-file --batch')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n` };
         if (command.includes('HEAD:.lfsconfig')) return configuredEndpoint ? { code: 0, stdout: `lfs.url\n${configuredEndpoint}\0` } : { code: 1 };
-        if (command.includes('config --includes')) return { code: 1 };
+        if (command.includes('config --includes')) return { code: 0, stdout: LFS_FILTER_CONFIG };
         if (command.includes('lfs version')) return { code: 0, stdout: 'git-lfs/3.0' };
         return { code: 0 };
       },
@@ -3914,6 +3962,7 @@ process.exit(safe ? 0 : 1);
         if (args.includes('--batch-check')) return { stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n` };
         if (args.includes('--batch')) return { stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n`,
           onSpawn: () => { if (grant === 'timeout') vi.setSystemTime(Date.now() + 1_001); } };
+        if (args.includes('^(lfs\\.|filter\\.lfs\\.|remote\\..*\\.lfsurl$)')) return { stdout: LFS_FILTER_CONFIG };
         if (args.includes('lfs') && args.includes('version')) return { stdout: 'git-lfs/3.0' };
         return { code: 0 };
       },
@@ -4346,30 +4395,38 @@ process.exit(safe ? 0 : 1);
     expect(await binding.get(destination)).toMatchObject({ revision: 0, binding: null });
   });
 
-  it('retains and binds a checked-out clone whose LFS hydration is incomplete', async () => {
-    const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-network-clone-lfs-missing-'));
-    temporaryDirectories.push(parent);
-    const destination = path.join(parent, 'repository');
-    const temporary = path.join(parent, '.repository.openchamber-git_operation_one.tmp');
+  it.each(['matching', 'overlong'])('retains a clone that needs Git LFS setup when its endpoint is %s', async (endpointKind) => {
+    const { parent, directory, git } = await createLocalRepository();
+    await git('remote', 'add', 'origin', ENDPOINT);
+    const destination = path.join(parent, 'checkout');
+    const temporary = path.join(parent, '.checkout.openchamber-git_operation_one.tmp');
     const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${'e'.repeat(64)}\nsize 8\n`;
+    await fs.writeFile(path.join(directory, 'asset.bin'), pointer);
+    const endpoints = [`${ENDPOINT}/info/lfs`, 'https://example.net/unrelated.git/info/lfs']
+      .map((displayUrl) => ({ displayUrl, fingerprint: fingerprintRemoteUrl(displayUrl) }));
+    const overlongUrl = endpointKind === 'overlong' ? `https://example.net/${'x'.repeat(4096)}` : undefined;
+    const binding = createBindingService({ store: createBindingStore({ filePath: path.join(parent, 'bindings.json') }), resolveRepository: resolveRepositoryIdentity });
     const setupValue = setup({
+      bindClonedRepository: binding.bindClonedRepository,
       spawnResponder: ({ args }) => {
         const command = args.join(' ');
-        if (args.includes('clone')) return { code: 0, onSpawn: () => fs.writeFile(path.join(temporary, 'asset.bin'), pointer) };
+        if (args.includes('clone')) return { code: 0, onSpawn: () => fs.cp(directory, temporary, { recursive: true }) };
         if (command.includes('config --blob HEAD:.gitmodules')) return { code: 1 };
         if (command.includes('ls-tree -rz')) return { code: 0 };
         if (command.includes('ls-files -z')) return { code: 0, stdout: 'asset.bin\0' };
         if (command.includes('check-attr')) return { code: 0, stdout: 'asset.bin\0filter\0lfs\0' };
         if (command.includes('cat-file --batch-check')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n` };
         if (command.includes('cat-file --batch')) return { code: 0, stdout: `${SHA} blob ${Buffer.byteLength(pointer)}\n${pointer}\n` };
+        if (command.includes('HEAD:.lfsconfig') && overlongUrl) return { code: 0, stdout: `lfs.url\n${overlongUrl}\0` };
         if (command.includes('HEAD:.lfsconfig') || command.includes('config --includes')) return { code: 1 };
-        if (command.includes('lfs version')) return { code: 1 };
+        if (command.includes('lfs version')) return { code: 0, stdout: 'git-lfs/3.0' };
         return { code: 0 };
       },
     });
     const plan = await setupValue.service.plan({
       operation: 'clone', remoteUrl: ENDPOINT, destinationPath: destination,
-      transportMode: 'managed', credentialAccount: CLONE_ACCOUNT,
+      transportMode: 'system', unverifiedConfirmed: true,
+      auxiliaryGrants: endpoints.map((endpoint) => ({ kind: 'lfs', endpoint, transportMode: 'anonymous' })),
     });
 
     const result = await setupValue.service.execute(plan.operationId);
@@ -4378,6 +4435,11 @@ process.exit(safe ? 0 : 1);
       state: 'partial', error: { code: 'GIT_LFS_CLIENT_MISSING' },
       hydration: { status: 'client-missing' },
       completedSteps: expect.arrayContaining(['checked-out', 'updated-local-repository']),
+    });
+    if (overlongUrl) expect(result.hydration.lfs[0].endpoint).toBeUndefined();
+    await expect(binding.get(destination)).resolves.toMatchObject({
+      revision: 1,
+      binding: { auxiliary: overlongUrl ? [] : [{ kind: 'lfs', endpoint: endpoints[0], mode: 'anonymous', readiness: 'ready' }] },
     });
     await expect(fs.readFile(path.join(destination, 'asset.bin'), 'utf8')).resolves.toBe(pointer);
     await expect(fs.stat(temporary)).rejects.toMatchObject({ code: 'ENOENT' });
