@@ -84,7 +84,7 @@ import { useI18n } from '@/lib/i18n';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { useSidebarConversationSearch } from '../useSidebarConversationSearch';
 import { searchScopeQuery, type SearchScope } from '@/lib/search/omniQuery';
-import { resolveSidebarSearchScope, sidebarSearchMetadata } from '../sidebarConversationSearch';
+import { resolveSidebarSearchScope, sidebarSearchMetadata, useExcludeChildSearchResults } from '../sidebarConversationSearch';
 import type { ConversationResultProject } from '@/components/search/conversationResultContext';
 import { formatDirectoryName } from '@/lib/utils';
 
@@ -229,10 +229,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     isAdmitted: searchScope.isSessionAdmitted,
     directories: searchScope.directories,
   });
-  const conversationResults = React.useMemo(() => {
-    const childIds = new Set(allSearchSessions.flatMap((session) => (session.parentID ? [session.id] : [])));
-    return childIds.size === 0 ? conversationSearch.results : conversationSearch.results.filter((result) => !childIds.has(result.sessionId));
-  }, [allSearchSessions, conversationSearch.results]);
+  const conversationResults = useExcludeChildSearchResults(conversationSearch.results, allSearchSessions);
   const searchTotalCount = conversationSearch.totalCount;
   const searchRevealKey = `${view.searchText}\0${view.searchScope}`;
   const [revealedSearchSections, setRevealedSearchSections] = React.useState<ReadonlySet<SearchResultSection>>(NO_REVEALED_SECTIONS);

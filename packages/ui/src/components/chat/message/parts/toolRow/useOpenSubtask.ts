@@ -21,7 +21,7 @@ export function useOpenSubtask() {
             useSessionUIStore.getState().setCurrentSession(sessionId, directory);
         } else {
             useUIStore.getState().openContextPanelTab(directory, {
-                mode: 'chat', dedupeKey: `session:${sessionId}`, label, readOnly: true,
+                mode: 'chat', dedupeKey: `session:${sessionId}`, label, sessionTitleFallback: label, readOnly: true,
             });
         }
     }, [column, directory, isVSCode]);

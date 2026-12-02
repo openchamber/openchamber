@@ -254,6 +254,28 @@ describe("compaction events", () => {
 })
 
 describe("message events", () => {
+  test("an assistant message backfills missing agent and model on the session without overwriting existing values", () => {
+    const draft = state()
+    draft.session = [{ ...draft.session[0], agent: undefined, model: undefined }]
+    apply(draft, {
+      type: "message.updated",
+      properties: { info: assistant({ id: "msg_b", agent: "build", providerID: "openai", modelID: "gpt-5", variant: "high" }) },
+    })
+    expect(draft.session[0]).toMatchObject({
+      agent: "build",
+      model: { providerID: "openai", id: "gpt-5", variant: "high" },
+    })
+
+    apply(draft, {
+      type: "message.updated",
+      properties: { info: assistant({ id: "msg_c", agent: "plan", providerID: "anthropic", modelID: "claude" }) },
+    })
+    expect(draft.session[0]).toMatchObject({
+      agent: "build",
+      model: { providerID: "openai", id: "gpt-5", variant: "high" },
+    })
+  })
+
   test("a patch completes the assistant message without replacing unrelated fields", () => {
     const draft = state()
     const changed = apply(draft, {

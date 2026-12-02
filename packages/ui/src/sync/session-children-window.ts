@@ -80,6 +80,20 @@ const createState = (runtimeKey: string): WindowState => ({
 })
 
 let state = createState("")
+let childLinkVersion = 0
+const childLinkListeners = new Set<() => void>()
+
+const notifyChildLinksChanged = (): void => {
+  childLinkVersion += 1
+  for (const listener of childLinkListeners) listener()
+}
+
+export const subscribeChildLinks = (listener: () => void): (() => void) => {
+  childLinkListeners.add(listener)
+  return () => { childLinkListeners.delete(listener) }
+}
+
+export const getChildLinkVersion = (): number => childLinkVersion
 
 const current = (): WindowState => {
   ensureStarted()
@@ -87,6 +101,7 @@ const current = (): WindowState => {
   if (state.runtimeKey !== runtimeKey) {
     state.cancelRetry?.()
     state = createState(runtimeKey)
+    notifyChildLinksChanged()
   }
   return state
 }
@@ -163,6 +178,7 @@ function loadSessionChildLinks(): Promise<boolean> {
       }
       target.retryAttempt = 0
       if (target.gap === gap) target.linksStale = false
+      notifyChildLinksChanged()
       forgetUnlinkedChildren(target)
       void reconcileGoneEvicted(target)
       if (lastSidebarRequest) requestSidebarChildren(lastSidebarRequest)
@@ -191,12 +207,16 @@ export function noteSessionChildEvent(event: SyncEvent): void {
   if (event.type === "session.created") {
     const { info } = event.properties
     touch(target, info.id)
-    if (info.parentID) target.links.apply({ kind: "set", childId: info.id, link: { parentID: info.parentID, directory: info.directory, archived: Boolean(info.time?.archived), linked: metadataParent(info) === info.parentID } })
+    if (info.parentID) {
+      target.links.apply({ kind: "set", childId: info.id, link: { parentID: info.parentID, directory: info.directory, archived: Boolean(info.time?.archived), linked: metadataParent(info) === info.parentID } })
+      notifyChildLinksChanged()
+    }
     return
   }
   if (event.type === "session.deleted") {
     touch(target, event.properties.sessionID)
     target.links.apply({ kind: "remove", childId: event.properties.sessionID })
+    notifyChildLinksChanged()
     return
   }
   if (event.type !== "session.patched") return
@@ -208,9 +228,11 @@ export function noteSessionChildEvent(event: SyncEvent): void {
     if (linkedParent && (!link || link.linked)) {
       const held = heldSession(sessionID)
       target.links.apply({ kind: "link", childId: sessionID, parentID: linkedParent, directory: held?.directory, archived: Boolean(held?.time?.archived) })
+      notifyChildLinksChanged()
     } else if (!linkedParent) {
       target.links.apply({ kind: "unlink", childId: sessionID })
       if (link?.linked) target.windowLoaded.delete(sessionID)
+      notifyChildLinksChanged()
     }
   }
   if (patch.directory !== undefined) target.links.apply({ kind: "move", childId: sessionID, directory: patch.directory })
