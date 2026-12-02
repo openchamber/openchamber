@@ -37,6 +37,7 @@ const { usePluginsStore } = await import('@/stores/usePluginsStore');
 const { useSkillsStore } = await import('@/stores/useSkillsStore');
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
+const { toast } = await import('@/components/ui');
 const { IntegrationsCatalogView } = await import('./IntegrationsCatalogView');
 const initialUI = useUIStore.getState();
 const initialMcpConfig = useMcpConfigStore.getState();
@@ -311,6 +312,44 @@ test('a started sign-in survives the server reconnecting as pending', async () =
     expect(browser.document.body.textContent?.includes('Waiting for authorization')).toBe(true);
   } finally {
     for (const spy of [...lists, ...connects, ...statuses, ...cancels]) spy.mockRestore();
+  }
+});
+
+test('installing an MCP integration neither restarts OpenCode nor reports a failed connection', async () => {
+  // A restart stops every reply that is running, in every session. OpenCode
+  // picks the new server up from the config file a moment later; until then it
+  // answers a connect with "not found", which is not a failure.
+  const created: string[] = [];
+  useMcpConfigStore.setState({
+    createMcp: async (draft) => {
+      created.push(draft.name);
+      return { ok: true };
+    },
+  });
+  useMcpStore.setState({
+    connect: async (name) => {
+      throw new Error(`MCP server not found: ${name}`);
+    },
+  });
+  const errors = spyOn(toast, 'error');
+  const requests = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+  try {
+    await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+    const body = browser.document.body;
+    const card = findClickable([...body.querySelectorAll('main [role="button"]')], 'Redocly');
+    if (!card) throw new Error('Redocly card missing');
+    await act(async () => card.click());
+    const install = [...body.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Install');
+    if (!(install instanceof HTMLElement)) throw new Error('Install button missing');
+    await act(async () => install.click());
+
+    expect(created).toEqual(['redocly']);
+    const urls = requests.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
+    expect(urls.filter((url) => url.includes('/api/config/reload'))).toEqual([]);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    requests.mockRestore();
+    errors.mockRestore();
   }
 });
 

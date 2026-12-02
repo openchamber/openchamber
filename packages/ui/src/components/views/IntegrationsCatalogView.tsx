@@ -24,7 +24,6 @@ import { type IntegrationCatalogStatusTone } from '@/components/sections/integra
 import { McpOAuthSignIn } from '@/components/sections/mcp/McpOAuthSignIn';
 import { MCP_DRAFT_OAUTH_UNSET } from '@/components/sections/mcp/mcpDraft';
 import { cn } from '@/lib/utils';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useMcpConfigStore, type McpDraft } from '@/stores/useMcpConfigStore';
@@ -409,31 +408,13 @@ export function IntegrationsCatalogView(): React.ReactNode {
               description: result.warning || undefined,
             });
           }
-          try {
-            const response = await runtimeFetch('/api/config/reload', { method: 'POST' });
-            if (!response.ok) {
-              const payload = await response.json().catch(() => null);
-              if (payload?.requiresManualRestart) {
-                toast.warning(payload?.message ?? undefined);
-              }
-            }
-          } catch {
-            // The reload is best-effort: the sign-in panel's own retry
-            // (McpOAuthSignIn) still picks the integration up late.
-          }
           if (component.auth === 'oauth') {
             setSelectedId(entry.id);
             setPendingSignInId(entry.id);
           }
-          try {
-            await useMcpStore.getState().connect(entry.id, currentDirectory);
-          } catch {
-            if (component.auth === 'oauth') {
-              await useMcpStore.getState().refresh({ directory: currentDirectory, silent: true }).catch(() => undefined);
-            } else {
-              toast.error(t('integrationsCatalog.connect.failed', { name: entry.name }));
-            }
-          }
+          // OpenCode connects the new server itself once its file watcher reads
+          // the config; a connect sent before that answers "not found".
+          await useMcpStore.getState().refresh({ directory: currentDirectory, silent: true }).catch(() => undefined);
         } else if (component.kind === 'plugin') {
           if (isPluginInstalled(component)) continue;
           const result = await createPluginEntry({ spec: component.spec, scope: 'user' });
