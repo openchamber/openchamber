@@ -13,7 +13,8 @@ model. Two settings drive it, both off by default:
   shown when the model has levels; cleared when the model changes).
 
 The module owns the managed OpenCode plugin that reports limit failures
-(`runtime.ts`, `PLUGIN_SOURCE`), the decision (`decide`), and the
+(`runtime.ts`, `PLUGIN_SOURCE`), the decision (`decide`), the queue that
+orders every account switch the server knows of (`withAccountWrite`), and the
 `openchamber:limit-failover` event the clients turn into a toast
 (`packages/ui/src/hooks/useLimitFailoverNotices.ts`). The managed config layer
 (`../opencode/managed-config-file.js`) lists the plugin; the plugin reaches the
@@ -37,9 +38,15 @@ same token.
    OpenCode's proposed decision, the provider's stored accounts and the active
    one to `POST /api/openchamber/limit-failover`.
 3. `decide` answers `activate-credential`, `switch-model`, `retry` or `none`.
-   A switch carries a ticket.
-4. The plugin calls `credential.activate` or `session.switchModel` and sets the
-   decision to retry now. OpenCode repeats the same step, and every attempt
+   A switch carries a ticket and holds the account queue until it settles, at
+   most `ACCOUNT_LEASE_MS`; a model switch holds it too, so no account switch
+   lands between the plugin's reread and its model switch.
+4. The plugin reads the active account again. If it is no longer the one it
+   reported, someone else switched in between: it switches nothing, settles
+   the ticket as not applied and retries on the new account. Otherwise it
+   calls `credential.activate`, unless half of `ACCOUNT_LEASE_MS` has passed
+   since it sent the report, or `session.switchModel` for a model switch.
+   Either success sets the decision to retry now. OpenCode repeats the same step, and every attempt
    resolves the active credential and the session's model again
    (`core/src/model-resolver.ts`, `session/runner/llm.ts` in OpenCode), so the
    next attempt runs on the new account or model and no tool call repeats.
@@ -72,22 +79,40 @@ accounts first, then moved to the fallback.
   `DEFAULT_EXHAUSTION_MS`. The marks live in memory, so a server restart
   forgets them and the next failure marks the account again.
 - Clients hear about a switch only after the plugin made it.
+- The failover plugin is the only failover writer of the active account, in
+  the managed plugin and the external bridge alike. An extension switch
+  (`../guests/provider-accounts.ts`) runs in `withAccountWrite`, so it never
+  lands between a decision and the plugin's write, and no decision runs while
+  an extension's read, comparison, write and confirmation are in progress.
+- A confirmed extension switch calls `noteAccountSwitch`, which gives the new
+  account the same one-retry grace as a failover switch.
+- A report whose plugin left before the answer settles its ticket at once, so
+  the queue does not wait out the lease for a write that will never come.
+- A ticket settled as failed forgets only the switch marker it set itself, so
+  a late failure never erases the grace of a newer switch to that account.
+- An extension switch that waited `QUEUED_WRITE_GIVE_UP_MS` (15 s) for the
+  queue fails without writing, so it never lands after the SDK call (30 s)
+  has already reported a failure to the extension.
 - With no stored account active (an environment key serves the provider),
   every stored account is a candidate.
 - The fallback model is never chosen for a session already on it, so a limit
   on the fallback ends in OpenCode's own error and not in a loop.
-- Decisions run one at a time.
+- Decisions and extension switches run one at a time, in one queue.
 - `policy.ts` derives report input and parsed output types from the existing
   Zod schema. HTTP reports and provider error bodies still pass through those
   schemas; stored model selections still use the shared string parser.
 - Optional fallback settings accept explicit `undefined` because the settings
   normalizer writes it when a stored selection is empty.
-- Concurrent failures on the same account share a pending activation decision
-  and produce no second announcement. An unsettled ticket expires silently;
+- Concurrent failures on the same account share one switch and produce no
+  second announcement: the later decision waits for the first ticket, then
+  tells its plugin to activate the same account, which the plugin's reread
+  turns into a plain retry. An unsettled ticket expires silently;
   a plugin that stops mid-switch cannot claim that a switch happened.
-- Works only with an OpenCode OpenChamber starts: an external OpenCode
-  (`OPENCODE_HOST`, skip-start) and VS Code never load the plugin, the
-  Settings hints say so, and VS Code hides both controls.
+- Works only while the OpenChamber server runs: the decision state lives
+  there, and a plugin without a callback address, or whose server does not
+  answer, leaves OpenCode's own decision and writes nothing. OpenChamber
+  starts the managed plugin; a local external OpenCode needs the configured
+  external plugin bridge. VS Code loads neither and hides both controls.
 
 ## Decisions
 
@@ -102,8 +127,7 @@ report type. The settings reader can return unchecked stored fields, so the
 runtime keeps the array check and narrows string selections before calling the
 model parser. Other selection values still produce no model or variant.
 Ticket announcements and decision results use the
-runtime's exported contracts. The serialized queue holds either a decision or
-the `undefined` returned by its rejection handler.
+runtime's exported contracts.
 
 ### Why the generated plugin has no imports and not shared server dependencies
 
@@ -116,6 +140,25 @@ The settings could be written into the generated plugin the way the agent
 tools are. The account choice also needs state only the server keeps (which
 accounts ran out and when they reset), so the decision lives there and the
 plugin stays a reporter that executes the answer.
+
+### Why the plugin writes the account under a server lease, and not the server
+
+Failover and an extension can both switch accounts, and OpenCode's
+`credential.activate` takes no expected-current account, so two writers can
+undo each other. The server could make every failover write itself, in one
+queue with extension writes. It cannot for the external bridge: the bridge
+can run in an OpenCode process the server does not talk to, so the server
+would need a second path there, and a write over HTTP after the plugin
+disconnected needs its own cancellation rules. Instead the plugin stays the
+one failover writer everywhere, and the server's queue covers the window
+between a decision and that write: no extension write runs until the ticket
+settles, and the plugin's reread inside that window catches a switch made
+before the decision. The lease expires so a plugin that dies mid-switch blocks
+extension switches for at most `ACCOUNT_LEASE_MS`. The plugin starts its write
+only within the first half of the lease, leaving the other half for the
+in-process write to finish before the queue moves on.
+
+Settings → Providers writes to OpenCode directly and is not in the queue.
 
 ### Why the plugin loads only while an option is on
 
@@ -139,5 +182,5 @@ The plugin reads the active account when the hook runs, not the account the
 failed request used. Sessions on one account fail together: after the first
 report switches A to B, a second session's request that went out with A reports
 B as active. Marking B as exhausted then would be wrong, so within
-`SWITCH_GRACE_MS` of a switch each session gets one retry on the new account
-without a mark. A second failure from that session on that account is real.
+`SWITCH_GRACE_MS` of a switch, by failover or an extension, each session gets
+one retry on the new account without a mark. A second failure from that session on that account is real.
