@@ -2527,6 +2527,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptNavigator.aria': '提示詞導覽',
   'chat.promptNavigator.currentPrompt': '目前提示',
   'chat.promptNavigator.loadMore': '載入更多提示',
+  'chat.promptNavigator.searchPlaceholder': '搜尋提示詞...',
+  'chat.promptNavigator.emptySearch': '沒有符合的提示詞',
   'chat.timeline.relative.justNow': '剛剛',
   'chat.timeline.relative.minutesAgo': '{count} 分鐘前',
   'chat.timeline.relative.hoursAgo': '{count} 小時前',

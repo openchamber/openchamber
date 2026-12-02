@@ -2550,6 +2550,8 @@ export const dict = {
   'chat.promptNavigator.aria': 'Promptnavigatie',
   'chat.promptNavigator.currentPrompt': 'Huidige prompt',
   'chat.promptNavigator.loadMore': 'Meer prompts laden',
+  'chat.promptNavigator.searchPlaceholder': 'Prompts zoeken...',
+  'chat.promptNavigator.emptySearch': 'Geen overeenkomende prompts',
   'chat.timeline.relative.justNow': 'zojuist',
   'chat.timeline.relative.minutesAgo': '{count} min geleden',
   'chat.timeline.relative.hoursAgo': '{count} u geleden',

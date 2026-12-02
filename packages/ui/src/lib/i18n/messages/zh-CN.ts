@@ -2516,6 +2516,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptNavigator.aria': '提示词导航',
   'chat.promptNavigator.currentPrompt': '当前提示',
   'chat.promptNavigator.loadMore': '加载更多提示',
+  'chat.promptNavigator.searchPlaceholder': '搜索提示词...',
+  'chat.promptNavigator.emptySearch': '没有匹配的提示词',
   'chat.timeline.relative.justNow': '刚刚',
   'chat.timeline.relative.minutesAgo': '{count} 分钟前',
   'chat.timeline.relative.hoursAgo': '{count} 小时前',

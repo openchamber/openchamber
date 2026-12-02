@@ -2281,6 +2281,8 @@ export const dict = {
   'chat.promptNavigator.aria': 'Prompt-Navigation',
   'chat.promptNavigator.currentPrompt': 'Aktueller Prompt',
   'chat.promptNavigator.loadMore': 'Weitere Prompts laden',
+  'chat.promptNavigator.searchPlaceholder': 'Prompts durchsuchen...',
+  'chat.promptNavigator.emptySearch': 'Keine passenden Prompts',
   'chat.timeline.relative.justNow': 'gerade jetzt',
   'chat.timeline.relative.minutesAgo': '{count}m her',
   'chat.timeline.relative.hoursAgo': '{count}h her',

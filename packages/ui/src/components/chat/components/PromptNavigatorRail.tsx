@@ -3,12 +3,15 @@ import type { Part } from '@/lib/opencode/model';
 
 import { Icon } from '@/components/icon/Icon';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
+import { Input } from '@/components/ui/input';
 import { useI18n, type I18nKey, type I18nParams } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionMessageLoader } from '@/sync/sync-context';
 import { useSourceControlDescriptorOf, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
+import { useHeightMorph } from '@/lib/motion/useSizeMorph';
 import { cn } from '@/lib/utils';
 import { getMessagePreview } from '../lib/messagePreview';
+import { PROMPT_NAVIGATOR_SEARCH_THRESHOLD, filterPromptEntries } from '../lib/promptNavigatorSearch';
 import { useChatColumnActions } from '../chatColumnSession';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -75,8 +78,12 @@ export function PromptNavigatorRail({
     const isKeyboardNavOpen = useUIStore((state) => (pinned ? false : state.isPromptNavigatorPanelOpen));
     const setPromptNavigatorPanelOpen = useUIStore((state) => state.setPromptNavigatorPanelOpen);
     const listRef = React.useRef<HTMLDivElement | null>(null);
+    const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+    const panelRef = React.useRef<HTMLDivElement | null>(null);
+    useHeightMorph(panelRef);
     const [isHoverOpen, setIsHoverOpen] = React.useState(false);
     const [highlightedIndex, setHighlightedIndex] = React.useState<number | null>(null);
+    const [searchQuery, setSearchQuery] = React.useState('');
     const isOpen = isHoverOpen || isKeyboardNavOpen;
 
     const messageLoader = useSessionMessageLoader();
@@ -91,13 +98,19 @@ export function PromptNavigatorRail({
         () => buildPromptEntries(turnIds, previewsByTurnId, t, descriptorOf),
         [descriptorOf, previewsByTurnId, t, turnIds],
     );
+    const isSearchShown = prompts.length > PROMPT_NAVIGATOR_SEARCH_THRESHOLD;
+    const effectiveQuery = isSearchShown ? searchQuery : '';
+    const filteredPrompts = React.useMemo(
+        () => filterPromptEntries(prompts, previewsByTurnId, effectiveQuery),
+        [effectiveQuery, previewsByTurnId, prompts],
+    );
     const activeIndex = React.useMemo(() => {
         if (!activeTurnId) {
             return -1;
         }
-        return prompts.findIndex((prompt) => prompt.turnId === activeTurnId);
-    }, [activeTurnId, prompts]);
-    const currentIndex = activeIndex >= 0 ? activeIndex : prompts.length - 1;
+        return filteredPrompts.findIndex((prompt) => prompt.turnId === activeTurnId);
+    }, [activeTurnId, filteredPrompts]);
+    const currentIndex = activeIndex >= 0 ? activeIndex : filteredPrompts.length - 1;
 
     const emptyPreviewLabel = t('chat.timeline.noTextContent');
     const currentPromptLabel = t('chat.promptNavigator.currentPrompt');
@@ -129,6 +142,7 @@ export function PromptNavigatorRail({
         clearTimers();
         setIsHoverOpen(false);
         setHighlightedIndex(null);
+        setSearchQuery('');
         closeKeyboardNav();
     }, [clearTimers, closeKeyboardNav]);
 
@@ -160,18 +174,19 @@ export function PromptNavigatorRail({
             hideTimerRef.current = null;
             setIsHoverOpen(false);
             setHighlightedIndex(null);
+            setSearchQuery('');
         }, PANEL_HIDE_DELAY_MS);
     }, [clearTimers, isHoverOpen, isKeyboardNavOpen]);
 
     const handleSelect = React.useCallback((index: number) => {
-        const prompt = prompts[index];
+        const prompt = filteredPrompts[index];
         if (!prompt) {
             return;
         }
         onSelectTurn(prompt.turnId);
         suppressHoverRef.current = true;
         close();
-    }, [close, onSelectTurn, prompts]);
+    }, [close, filteredPrompts, onSelectTurn]);
 
     const currentIndexRef = React.useRef(currentIndex);
     currentIndexRef.current = currentIndex;
@@ -197,28 +212,43 @@ export function PromptNavigatorRail({
         if (added <= 0 || !previousFirst || prompts[0]?.turnId === previousFirst) {
             return;
         }
-        setHighlightedIndex((index) => (index === null ? null : index + added));
+        setHighlightedIndex((index) => {
+            if (index === null) {
+                return null;
+            }
+            if (effectiveQuery.trim()) {
+                return filteredPrompts.length > 0 ? 0 : null;
+            }
+            return index + added;
+        });
         const list = listRef.current;
         const oldFirstRow = list ? document.getElementById(rowId(previousFirst)) : null;
         const newFirstRow = list?.firstElementChild;
         if (list && oldFirstRow && newFirstRow instanceof HTMLElement) {
             list.scrollTop += oldFirstRow.offsetTop - newFirstRow.offsetTop;
         }
-    }, [prompts]);
+    }, [effectiveQuery, filteredPrompts.length, prompts]);
+
+    const handleSearchChange = React.useCallback((value: string) => {
+        setSearchQuery(value);
+        const hasFirstMatch = value.trim().length > 0
+            && filterPromptEntries(prompts, previewsByTurnId, value).length > 0;
+        setHighlightedIndex(hasFirstMatch ? 0 : null);
+    }, [previewsByTurnId, prompts]);
 
     React.useEffect(() => {
         if (!isKeyboardNavOpen) {
             return;
         }
-        listRef.current?.focus();
+        (isSearchShown ? searchInputRef : listRef).current?.focus();
         setHighlightedIndex((index) => index ?? currentIndex);
-    }, [currentIndex, isKeyboardNavOpen]);
+    }, [currentIndex, isKeyboardNavOpen, isSearchShown]);
 
     const moveHighlight = React.useCallback((index: number) => {
-        const next = Math.max(0, Math.min(prompts.length - 1, index));
+        const next = Math.max(0, Math.min(filteredPrompts.length - 1, index));
         setHighlightedIndex(next);
         const list = listRef.current;
-        const prompt = prompts[next];
+        const prompt = filteredPrompts[next];
         const row = list && prompt ? document.getElementById(rowId(prompt.turnId)) : null;
         if (!list || !row) {
             return;
@@ -228,10 +258,10 @@ export function PromptNavigatorRail({
         } else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
             list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight;
         }
-    }, [prompts]);
+    }, [filteredPrompts]);
 
     const handleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-        if (prompts.length === 0) {
+        if (filteredPrompts.length === 0) {
             return;
         }
         const current = highlightedIndex ?? currentIndex;
@@ -245,7 +275,7 @@ export function PromptNavigatorRail({
         }
         if (event.key === 'Home' || event.key === 'End') {
             event.preventDefault();
-            moveHighlight(event.key === 'Home' ? 0 : prompts.length - 1);
+            moveHighlight(event.key === 'Home' ? 0 : filteredPrompts.length - 1);
             return;
         }
         if (event.key === 'Enter' || event.key === ' ') {
@@ -258,9 +288,32 @@ export function PromptNavigatorRail({
             close();
             listRef.current?.blur();
         }
-    }, [close, currentIndex, handleSelect, highlightedIndex, moveHighlight, prompts.length]);
+    }, [close, currentIndex, filteredPrompts.length, handleSelect, highlightedIndex, moveHighlight]);
 
-    const handleListBlur = React.useCallback((event: React.FocusEvent<HTMLDivElement>) => {
+    const handleSearchKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            if (filteredPrompts.length === 0) {
+                return;
+            }
+            event.preventDefault();
+            const current = highlightedIndex ?? currentIndex;
+            moveHighlight(current + (event.key === 'ArrowDown' ? 1 : -1));
+            return;
+        }
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            if (filteredPrompts.length > 0) {
+                handleSelect(highlightedIndex ?? currentIndex);
+            }
+            return;
+        }
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            close();
+        }
+    }, [close, currentIndex, filteredPrompts.length, handleSelect, highlightedIndex, moveHighlight]);
+
+    const handlePanelBlur = React.useCallback((event: React.FocusEvent<HTMLDivElement>) => {
         if (event.currentTarget.contains(event.relatedTarget)) {
             return;
         }
@@ -275,7 +328,7 @@ export function PromptNavigatorRail({
 
     const tickCount = Math.min(prompts.length, INDICATOR_TICKS);
     const currentTick = resolveIndicatorTick(currentIndex, prompts.length, tickCount);
-    const highlightedPrompt = highlightedIndex !== null ? prompts[highlightedIndex] : undefined;
+    const highlightedPrompt = highlightedIndex !== null ? filteredPrompts[highlightedIndex] : undefined;
 
     return (
         <nav
@@ -286,11 +339,30 @@ export function PromptNavigatorRail({
         >
             {isOpen ? (
                 <div
+                    ref={panelRef}
+                    onBlur={handlePanelBlur}
                     className={cn(
                         'pointer-events-auto flex max-h-[min(100%,24rem)] w-full max-w-80 flex-col overflow-hidden rounded-xl',
                         'oc-glass-popover oc-glass-floating',
                     )}
                 >
+                    {isSearchShown ? (
+                        <div className="relative mx-1 mt-1 shrink-0">
+                            <Icon
+                                name="search"
+                                className="pointer-events-none absolute inset-s-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                            />
+                            <Input
+                                ref={searchInputRef}
+                                inputSize="compact"
+                                value={searchQuery}
+                                placeholder={t('chat.promptNavigator.searchPlaceholder')}
+                                onChange={(event) => handleSearchChange(event.target.value)}
+                                onKeyDown={handleSearchKeyDown}
+                                className="ps-8"
+                            />
+                        </div>
+                    ) : null}
                     {canLoadEarlier ? (
                         <button
                             type="button"
@@ -325,10 +397,13 @@ export function PromptNavigatorRail({
                         outerClassName="min-h-0"
                         className="relative overscroll-contain p-1 outline-none"
                         onKeyDown={handleKeyDown}
-                        onBlur={handleListBlur}
                         disableHorizontal
                     >
-                        {prompts.map((prompt, index) => {
+                        {filteredPrompts.length === 0 ? (
+                            <div className="cursor-default truncate rounded-lg px-2 py-1.5 typography-meta text-muted-foreground">
+                                {t('chat.promptNavigator.emptySearch')}
+                            </div>
+                        ) : filteredPrompts.map((prompt, index) => {
                             const isActive = index === activeIndex;
                             const isHighlighted = index === highlightedIndex;
                             const text = prompt.preview.trim() || emptyPreviewLabel;

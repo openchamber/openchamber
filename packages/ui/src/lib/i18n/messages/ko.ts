@@ -2550,6 +2550,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptNavigator.aria': '프롬프트 탐색',
   'chat.promptNavigator.currentPrompt': '현재 프롬프트',
   'chat.promptNavigator.loadMore': '더 많은 프롬프트 불러오기',
+  'chat.promptNavigator.searchPlaceholder': '프롬프트 검색...',
+  'chat.promptNavigator.emptySearch': '일치하는 프롬프트 없음',
   'chat.timeline.relative.justNow': '방금 전',
   'chat.timeline.relative.minutesAgo': '{count}분 전',
   'chat.timeline.relative.hoursAgo': '{count}시간 전',

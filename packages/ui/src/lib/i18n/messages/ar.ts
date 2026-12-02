@@ -2437,6 +2437,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptNavigator.aria': 'التنقل بين الطلبات',
   'chat.promptNavigator.currentPrompt': 'الطلب الحالي',
   'chat.promptNavigator.loadMore': 'تحميل المزيد من الطلبات',
+  'chat.promptNavigator.searchPlaceholder': 'البحث في الطلبات...',
+  'chat.promptNavigator.emptySearch': 'لا توجد طلبات مطابقة',
   'chat.timeline.relative.justNow': 'الآن',
   'chat.timeline.relative.minutesAgo': 'قبل {count} د',
   'chat.timeline.relative.hoursAgo': 'قبل {count} س',

@@ -2436,6 +2436,8 @@ export const dict = {
   'chat.promptNavigator.aria': 'ניווט בין הנחיות',
   'chat.promptNavigator.currentPrompt': 'ההנחיה הנוכחית',
   'chat.promptNavigator.loadMore': 'טען הנחיות נוספות',
+  'chat.promptNavigator.searchPlaceholder': 'חיפוש הנחיות...',
+  'chat.promptNavigator.emptySearch': 'אין הנחיות תואמות',
   'chat.timeline.relative.justNow': 'עכשיו',
   'chat.timeline.relative.minutesAgo': 'לפני {count} דק\'',
   'chat.timeline.relative.hoursAgo': 'לפני {count} שע\'',
