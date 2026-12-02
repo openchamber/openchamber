@@ -9,13 +9,14 @@ const MANIFEST = path.join('assets', 'manifest.json');
 const MIN_BUNDLED_NODE_MAJOR = 22;
 const MIN_BUNDLED_NODE_MINOR_FOR_22 = 16;
 const MIN_BUNDLED_NODE_MAJOR_AFTER_22 = 24;
-const nodeCompatibilityCache = new Map<string, boolean>();
+const nodeVersionCache = new Map<string, string>();
 
 export type BundledOpenCodeServerLaunch = {
   binary: string;
   args: string[];
   env: Record<string, string>;
   wrapperType: 'bundled-server';
+  nodeVersion: string | null;
 };
 
 const entries = (directories: ReadonlyArray<string | null | undefined>): string[] => directories
@@ -167,16 +168,9 @@ export const isSupportedBundledNodeVersion = (version: string | undefined | null
   return major >= MIN_BUNDLED_NODE_MAJOR_AFTER_22 || (major === MIN_BUNDLED_NODE_MAJOR && minor >= MIN_BUNDLED_NODE_MINOR_FOR_22);
 };
 
-export const canRunBundledOpenCodeServer = (
-  resolveNodeBinary: () => string | null | undefined,
-): boolean => {
-  if (!process.versions.bun) {
-    return Boolean(process.versions.electron) || isSupportedBundledNodeVersion(process.versions.node);
-  }
-  const nodeBinary = resolveNodeBinary()?.trim();
-  if (!nodeBinary) return false;
+const externalNodeVersion = (nodeBinary: string): string => {
   const key = canonicalPath(nodeBinary);
-  const cached = nodeCompatibilityCache.get(key);
+  const cached = nodeVersionCache.get(key);
   if (cached !== undefined) return cached;
   const result = spawnSync(nodeBinary, [
     '-e',
@@ -188,9 +182,25 @@ export const canRunBundledOpenCodeServer = (
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   const output = result.status === 0 ? result.stdout.trim() : '';
-  const supported = output !== 'bun' && isSupportedBundledNodeVersion(output);
-  nodeCompatibilityCache.set(key, supported);
-  return supported;
+  nodeVersionCache.set(key, output);
+  return output;
+};
+
+export const bundledOpenCodeNodeVersion = (resolveNodeBinary: () => string | null | undefined): string | null => {
+  if (!process.versions.bun) return process.versions.node ?? null;
+  const nodeBinary = resolveNodeBinary()?.trim();
+  if (!nodeBinary) return null;
+  const version = externalNodeVersion(nodeBinary);
+  return version && version !== 'bun' ? version : null;
+};
+
+export const canRunBundledOpenCodeServer = (
+  resolveNodeBinary: () => string | null | undefined,
+): boolean => {
+  if (!process.versions.bun) {
+    return Boolean(process.versions.electron) || isSupportedBundledNodeVersion(process.versions.node);
+  }
+  return isSupportedBundledNodeVersion(bundledOpenCodeNodeVersion(resolveNodeBinary));
 };
 
 export const resolvePackageBundledOpenCodeServerDir = (
@@ -240,6 +250,7 @@ export const bundledOpenCodeServerLaunch = (
   args: [titleArg(PROCESS_TITLES.openCode), entry],
   env: bundledServerEnv(),
   wrapperType: 'bundled-server',
+  nodeVersion: bundledOpenCodeNodeVersion(resolveNodeBinary),
 });
 
 export const isRetiredBundledCliSetting = (configured: string): boolean => {
