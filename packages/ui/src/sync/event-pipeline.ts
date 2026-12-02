@@ -17,6 +17,7 @@ import { spaceCreationStepSchema, spaceTaskTitleSchema, type SpaceTaskTitle } fr
 import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
 import { countSyncPerformance } from "./performance-diagnostics"
+import { coalesceKey, mergeCoalesced } from "./event-coalescing"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
 
 const FLUSH_FRAME_MS = 100
@@ -346,48 +347,6 @@ type AttemptAbortReason =
   | `${"ws" | "sse"}_${string}`
   | null
 
-function coalesceKey(event: SyncEvent): string | undefined {
-  switch (event.type) {
-    case "session.status":
-      return `session.status:${event.properties.sessionID}`
-    case "session.patched":
-      return `session.patched:${event.properties.sessionID}`
-    case "message.patched":
-      return `message.patched:${event.properties.sessionID}:${event.properties.messageID}`
-    case "message.part.delta":
-      return `message.part.delta:${event.properties.messageID}:${event.properties.partID}:${event.properties.field}`
-    case "vcs.branch.updated":
-      return "vcs.branch.updated"
-    default:
-      return undefined
-  }
-}
-
-function mergeCoalesced(previous: SyncEvent, next: SyncEvent): SyncEvent {
-  if (previous.type === "session.status" && next.type === "session.status") {
-    const turnStart = next.properties.turnStart ?? previous.properties.turnStart
-    return turnStart && next.properties.status.type !== "idle"
-      ? { ...next, properties: { ...next.properties, turnStart } }
-      : next
-  }
-  if (previous.type === "message.part.delta" && next.type === "message.part.delta") {
-    return { ...next, properties: { ...next.properties, delta: previous.properties.delta + next.properties.delta } }
-  }
-  if (previous.type === "session.patched" && next.type === "session.patched") {
-    const time = previous.properties.patch.time || next.properties.patch.time
-      ? { time: { ...previous.properties.patch.time, ...next.properties.patch.time } }
-      : {}
-    return { ...next, properties: { ...next.properties, patch: { ...previous.properties.patch, ...next.properties.patch, ...time } } }
-  }
-  if (previous.type === "message.patched" && next.type === "message.patched") {
-    const time = previous.properties.patch.time || next.properties.patch.time
-      ? { time: { ...previous.properties.patch.time, ...next.properties.patch.time } }
-      : {}
-    return { ...next, properties: { ...next.properties, patch: { ...previous.properties.patch, ...next.properties.patch, ...time } } }
-  }
-  return next
-}
-
 export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   const {
     sdk,
@@ -599,6 +558,10 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
           d.coalesced.delete(`session.patched:${sessionID}`)
         }
       }
+    }
+
+    if (event.type === "session.revert.committed") {
+      d.coalesced.delete(`session.patched:${event.properties.sessionID}`)
     }
 
     const key = coalesceKey(event)
