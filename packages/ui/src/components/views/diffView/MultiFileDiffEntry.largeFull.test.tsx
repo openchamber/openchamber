@@ -37,9 +37,9 @@ const installDom = () => {
   }
   const previousFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async () => new Promise<Response>(() => {}), previousFetch);
-  return () => {
+  return async () => {
     globalThis.fetch = previousFetch;
-    dom.happyDOM.cancelAsync();
+    await dom.happyDOM.abort();
     for (const [name, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
@@ -58,6 +58,7 @@ test('an oversized whole-file read waits for its own approval, and Find stays on
   const { SyncProvider } = await import('@/sync/sync-context');
   const { createWebAPIs } = await import('../../../../../web/src/api/index');
   const { MultiFileDiffEntry } = await import('../DiffView');
+  const { terminateWorkerPoolsForTests } = await import('@/contexts/DiffWorkerProvider');
 
   const file = { path: 'src/big.ts', index: '', working_dir: 'M', insertions: 600, deletions: 0, isNew: false };
   const range: ComparisonDiffResult = { status: 'large', patch: '@@ -1,1 +1,1 @@\n-a\n+b\n', changedLines: 600 };
@@ -97,6 +98,7 @@ test('an oversized whole-file read waits for its own approval, and Find stays on
     expect(findFullContext).not.toContain(true);
   } finally {
     await act(async () => root.unmount());
-    restoreDom();
+    await terminateWorkerPoolsForTests();
+    await restoreDom();
   }
 });
