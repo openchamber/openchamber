@@ -1,5 +1,6 @@
 import { registerOpenCodeProxy } from '../opencode/proxy.js';
 import type { OpenCodeProxyDependencies } from '../opencode/proxy.js';
+import { holdSessionLocationDuringMove } from '../openchamber-sessions/session-location-gate.js';
 import { pathLooksUserConfigured, mergePathValues } from '../opencode/path-utils.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
@@ -250,6 +251,7 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
       chatsRoot,
       getSessionDirectoryCanonicalizer,
     };
+    app.use('/api', holdSessionLocationDuringMove);
     registerOpenCodeProxy(app, proxyDependencies);
   };
 
