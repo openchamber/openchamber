@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { managedOpenCodeProxyEnv, managedOpenCodeSpawnEnv, nodeHonorsProxyEnv } from './managed-proxy-env.js';
+import { dropOverriddenProxyVariables, managedOpenCodeProxyEnv, managedOpenCodeSpawnEnv, nodeHonorsProxyEnv, sameProxyValue } from './managed-proxy-env.js';
 
 const listen = async (handler) => {
   const server = http.createServer(handler);
@@ -118,6 +118,27 @@ describe('the managed OpenCode child behind a proxy', () => {
     expect(proxy).toEqual({ state: 'unsupported-node', nodeVersion: '22.16.0' });
     expect(env.NODE_USE_ENV_PROXY).toBeUndefined();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Node 22.16.0'));
+  });
+
+  it('lets a proxy set in Settings win in either spelling over an inherited one', () => {
+    const inherited = { HTTPS_PROXY: 'http://shell:1', https_proxy: 'http://shell:1', HTTP_PROXY: 'http://shell:2', PATH: '/bin' };
+    const merged = { ...dropOverriddenProxyVariables(inherited, { https_proxy: 'http://settings:3' }), https_proxy: 'http://settings:3' };
+    const { env } = managedOpenCodeSpawnEnv(merged, { wrapperType: null });
+    expect([env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY]).toEqual(['http://settings:3', 'http://settings:3', 'http://shell:2']);
+  });
+
+  it('treats an empty proxy variable like an absent one when matching a surviving worker', () => {
+    expect(sameProxyValue('', undefined)).toBe(true);
+    expect(sameProxyValue(undefined, undefined)).toBe(true);
+    expect(sameProxyValue('http://corp:3128', undefined)).toBe(false);
+    expect(sameProxyValue('localhost', 'localhost,127.0.0.1')).toBe(false);
+  });
+
+  it('does not warn about an old Node when everything bypasses the proxy', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { proxy } = managedOpenCodeSpawnEnv({ HTTP_PROXY: 'http://corp:3128', NO_PROXY: '*' }, { wrapperType: 'bundled-server', nodeVersion: '22.16.0' });
+    expect(proxy).toEqual({ state: 'env' });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('knows which Node versions read the proxy from the environment', () => {

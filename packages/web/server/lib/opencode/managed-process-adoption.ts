@@ -5,7 +5,7 @@ import { readOpenCodeInfo } from './compatibility.js';
 import { waitForManagedPortRelease } from './network-runtime.js';
 import type { ManagedProcessCandidate, ManagedProcessRecovery, ManagedProcessRegistry } from './managed-process-registry.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLifecycleDependencies } from './lifecycle.js';
-import { MANAGED_PROXY_KEYS } from './managed-proxy-env.js';
+import { MANAGED_PROXY_KEYS, sameProxyValue } from './managed-proxy-env.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 interface AdoptionTarget {
@@ -66,7 +66,7 @@ const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target:
     const normalized = name === 'OPENCODE_CONFIG' || name === 'OPENCODE_CONFIG_CONTENT'
       ? oldValue?.replaceAll(`${previous}/`, `${current}/`)
       : oldValue;
-    if (normalized !== expected[name]) return null;
+    if (MANAGED_PROXY_KEYS.includes(name) ? !sameProxyValue(normalized, expected[name]) : normalized !== expected[name]) return null;
   }
   if (expected.OPENCHAMBER_AGENT_TOOL_URL && !/^[A-Za-z0-9_-]{43}$/.test(env.OPENCHAMBER_AGENT_TOOL_TOKEN ?? '')) return null;
 

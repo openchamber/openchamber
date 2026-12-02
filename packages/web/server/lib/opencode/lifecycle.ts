@@ -21,7 +21,7 @@ import type { Application } from '../shared/http-contracts.js';
 import type { DiagnosticJournal } from '../diagnostics/contracts.js';
 import type { EnvironmentVariables, ProcessEnvironment } from '../environment/variables.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
-import { managedOpenCodeSpawnEnv, setActiveOpenCodeProxy } from './managed-proxy-env.js';
+import { dropOverriddenProxyVariables, managedOpenCodeSpawnEnv, setActiveOpenCodeProxy } from './managed-proxy-env.js';
 
 export type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
 export type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
@@ -395,6 +395,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const closeManagedOpenCodeChild = async (child: ChildProcess) => {
     const pid = child?.pid;
+    setActiveOpenCodeProxy(null);
     try {
       await terminateChildProcess(child);
     } finally {
@@ -746,7 +747,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       : {};
     const managedOpenCodeEnv = await getManagedOpenCodeEnv();
     const userEnvironment = getUserEnvironment();
-    const inheritedEnv = overlayEnvironment({ ...shellEnv, ...process.env, PATH: envPath }, userEnvironment);
+    const inheritedEnv = overlayEnvironment(dropOverriddenProxyVariables({ ...shellEnv, ...process.env, PATH: envPath }, userEnvironment), userEnvironment);
     const processEnv = stripAppImageLauncherEnv(stripAppImageArgv0Leak(prepareManagedOpenCodeEnv(assignInjectedEnv(
       { ...inheritedEnv },
       {

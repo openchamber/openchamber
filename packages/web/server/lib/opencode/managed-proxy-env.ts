@@ -29,6 +29,7 @@ export type ManagedOpenCodeRuntime = { wrapperType?: string | null | undefined; 
 export const managedOpenCodeProxyEnv = (env: NodeJS.ProcessEnv, runtime: ManagedOpenCodeRuntime): ManagedOpenCodeProxyLaunch => {
   const proxyEnv = resolveOutboundProxyEnv(env);
   if (!proxyEnv) return { env: {}, proxy: { state: 'none' } };
+  const bypassesAll = proxyEnv.NO_PROXY === '*';
   const vars: ManagedOpenCodeProxyLaunch['env'] = { NO_PROXY: proxyEnv.NO_PROXY, no_proxy: proxyEnv.NO_PROXY };
   for (const [name, value] of [['HTTP_PROXY', proxyEnv.HTTP_PROXY], ['HTTPS_PROXY', proxyEnv.HTTPS_PROXY]] as const) {
     if (!value) continue;
@@ -37,7 +38,7 @@ export const managedOpenCodeProxyEnv = (env: NodeJS.ProcessEnv, runtime: Managed
   }
   const wrapper = runtime.wrapperType ?? null;
   if (!wrapper || !NODE_WRAPPERS.has(wrapper)) return { env: vars, proxy: { state: 'env' } };
-  if (wrapper !== 'bundled-server' || nodeHonorsProxyEnv(runtime.nodeVersion)) return { env: { ...vars, NODE_USE_ENV_PROXY: '1' }, proxy: { state: 'env' } };
+  if (bypassesAll || wrapper !== 'bundled-server' || nodeHonorsProxyEnv(runtime.nodeVersion)) return { env: { ...vars, NODE_USE_ENV_PROXY: '1' }, proxy: { state: 'env' } };
   return { env: vars, proxy: { state: 'unsupported-node', nodeVersion: runtime.nodeVersion ?? null } };
 };
 
@@ -53,6 +54,20 @@ export const managedOpenCodeSpawnEnv = (processEnv: ProcessEnvironment | undefin
 };
 
 export const MANAGED_PROXY_KEYS = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy', 'NODE_USE_ENV_PROXY'];
+
+const PROXY_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'];
+
+export const dropOverriddenProxyVariables = (inherited: ProcessEnvironment, settings: Record<string, string | undefined>): ProcessEnvironment => {
+  const next = { ...inherited };
+  for (const name of PROXY_NAMES) {
+    if (!(name in settings) && !(name.toLowerCase() in settings)) continue;
+    delete next[name];
+    delete next[name.toLowerCase()];
+  }
+  return next;
+};
+
+export const sameProxyValue = (left: string | undefined, right: string | undefined) => (left || undefined) === (right || undefined);
 
 let activeProxy: ManagedOpenCodeProxy | null = null;
 
