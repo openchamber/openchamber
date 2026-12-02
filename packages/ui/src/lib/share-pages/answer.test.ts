@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import { isBackgroundReportEntry } from '@/components/chat/lib/timelineRoles';
-import type { SyntheticMessage } from '@/lib/opencode/model';
+import type { Message, SyntheticMessage } from '@/lib/opencode/model';
 import { readSessionNotice } from '@/lib/opencode/session-notices';
-import { isTurnBoundary } from '@/sync/transcript-cut';
+import { transcriptCutAfterMessage } from '@/sync/transcript-cut';
 import { readShareAnswer } from './answer';
 
 // The shape `web/server/lib/share-pages` admits into the session that shared the page.
@@ -25,10 +25,13 @@ describe('a shared page answer', () => {
       summary: 'Schema: B\nWhen: Friday',
       output: '```json\n{\n  "value": "b"\n}\n```',
     });
-    // Its own row opening a turn, like a workflow report: never a plugin notice, and a fork after it starts there.
+    const previous: Message = {
+      id: 'msg_previous', sessionID: message.sessionID, role: 'assistant', agent: 'build',
+      providerID: 'fixture', modelID: 'stub', finish: 'stop', time: { created: 0, completed: 1 },
+    };
     expect(isBackgroundReportEntry(message)).toBe(true);
     expect(readSessionNotice(message)).toBeUndefined();
-    expect(isTurnBoundary(message)).toBe(true);
+    expect(transcriptCutAfterMessage([previous, message], previous.id)).toBe(message.id);
   });
 
   test('keeps a body without a summary line whole', () => {
