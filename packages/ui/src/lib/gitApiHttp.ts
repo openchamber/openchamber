@@ -1249,7 +1249,7 @@ export async function getGitFileDiff(directory: string, options: GetGitFileDiffO
 export async function revertGitFile(
   directory: string,
   filePath: string,
-  options?: { scope?: 'all' | 'working' }
+  options?: { scope?: 'all' | 'working' | 'unstaged' }
 ): Promise<void> {
   if (!filePath) {
     throw new Error('path is required to revert git changes');
