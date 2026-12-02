@@ -3980,6 +3980,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'Zachować {name}? Drugie uruchomienie zostanie zarchiwizowane, a jego worktree usunięte. Jego pracę można będzie odzyskać.',
   'multirun.overview.keep.done': 'Zachowano {name}',
   'multirun.overview.keep.failed': 'Nie udało się posprzątać pozostałych uruchomień.',
+  'multirun.overview.keep.inUsePlural': 'Zachowano {name}. Worktree ({count}) zostają: wciąż są w nich otwarte czaty.',
+  'multirun.overview.keep.inUseSingle': 'Zachowano {name}. Worktree uruchomienia {other} zostaje: wciąż jest w nim otwarty czat.',
   'multirun.overview.keep.partialPlural': 'Zachowano {name}. Nie udało się posprzątać uruchomień ({count}), pozostawiono je bez zmian.',
   'multirun.overview.keep.partialSingle': 'Zachowano {name}. Jednego uruchomienia nie udało się posprzątać, pozostawiono je bez zmian.',
   'multirun.overview.keep.working': 'Sprzątanie…',

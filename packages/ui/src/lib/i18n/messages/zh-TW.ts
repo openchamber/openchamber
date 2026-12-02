@@ -3975,6 +3975,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '保留 {name}？另一次執行將被封存，其 worktree 將被移除。它的工作仍可復原。',
   'multirun.overview.keep.done': '已保留 {name}',
   'multirun.overview.keep.failed': '無法清理其他執行。',
+  'multirun.overview.keep.inUsePlural': '已保留 {name}。{count} 個 worktree 中仍有開啟的對話，因此保留。',
+  'multirun.overview.keep.inUseSingle': '已保留 {name}。{other} 的 worktree 中仍有開啟的對話，因此保留。',
   'multirun.overview.keep.partialPlural': '已保留 {name}。{count} 次執行無法清理，已保持原樣。',
   'multirun.overview.keep.partialSingle': '已保留 {name}。有一次執行無法清理，已保持原樣。',
   'multirun.overview.keep.working': '正在清理…',

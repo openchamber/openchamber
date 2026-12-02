@@ -3975,6 +3975,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '{name} behouden? De andere uitvoering wordt gearchiveerd en de worktree verwijderd. Het werk blijft terug te halen.',
   'multirun.overview.keep.done': '{name} behouden',
   'multirun.overview.keep.failed': 'Kan de andere uitvoeringen niet opruimen.',
+  'multirun.overview.keep.inUsePlural': '{name} behouden. {count} worktrees blijven: daarin zijn nog chats open.',
+  'multirun.overview.keep.inUseSingle': '{name} behouden. De worktree van {other} blijft: daarin is nog een chat open.',
   'multirun.overview.keep.partialPlural': '{name} behouden. {count} uitvoeringen konden niet worden opgeruimd en zijn gelaten zoals ze waren.',
   'multirun.overview.keep.partialSingle': '{name} behouden. Eén uitvoering kon niet worden opgeruimd en is gelaten zoals die was.',
   'multirun.overview.keep.working': 'Opruimen…',

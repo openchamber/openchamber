@@ -244,10 +244,15 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
     try {
       const keptLabel = nameOf(sessionId);
       const result = await keepRunMember(run, sessionId, sessionById);
+      const leftCount = result.failures.length + result.inUseIds.length;
       if (result.failures.length > 0) {
-        toast.error(result.failures.length === 1
-          ? t('multirun.overview.keep.partialSingle', { name: keptLabel, count: result.failures.length })
-          : t('multirun.overview.keep.partialPlural', { name: keptLabel, count: result.failures.length }));
+        toast.error(leftCount === 1
+          ? t('multirun.overview.keep.partialSingle', { name: keptLabel, count: leftCount })
+          : t('multirun.overview.keep.partialPlural', { name: keptLabel, count: leftCount }));
+      } else if (result.inUseIds.length === 1) {
+        toast.info(t('multirun.overview.keep.inUseSingle', { name: keptLabel, other: nameOf(result.inUseIds[0]) }));
+      } else if (result.inUseIds.length > 1) {
+        toast.info(t('multirun.overview.keep.inUsePlural', { name: keptLabel, count: result.inUseIds.length }));
       } else {
         toast.success(t('multirun.overview.keep.done', { name: keptLabel }));
       }

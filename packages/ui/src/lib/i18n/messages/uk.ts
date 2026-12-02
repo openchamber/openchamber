@@ -3976,6 +3976,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'Залишити {name}? Інший запуск буде архівовано, а його worktree видалено. Його роботу можна буде відновити.',
   'multirun.overview.keep.done': 'Залишено {name}',
   'multirun.overview.keep.failed': 'Не вдалося прибрати інші запуски.',
+  'multirun.overview.keep.inUsePlural': 'Залишено {name}. Кілька worktree ({count}) лишаються: у них ще відкриті чати.',
+  'multirun.overview.keep.inUseSingle': 'Залишено {name}. Worktree запуску {other} лишається: у ньому ще відкритий чат.',
   'multirun.overview.keep.partialPlural': 'Залишено {name}. Запуски ({count}) не вдалося прибрати, їх залишено як є.',
   'multirun.overview.keep.partialSingle': 'Залишено {name}. Один запуск не вдалося прибрати, його залишено як є.',
   'multirun.overview.keep.working': 'Прибираю…',

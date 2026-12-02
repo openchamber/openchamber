@@ -109,15 +109,26 @@ the kept one:
    HEAD and branch untouched;
 3. archives its chat;
 4. removes its worktree and local branch, unless another active chat still
-   lives there.
+   lives anywhere inside it; the worktree and branch then stay, and the toast
+   names the run that stayed.
 
 A member of a project opened on a folder of its repository runs in that folder
 of its worktree (`<worktree>/ai`). `memberLocation.locateRunMember` finds the
 checkout that holds the member's directory and never answers a checkout that
 holds a registered project: git lists the primary checkout `repo` among the
 worktrees of the project `repo/ai`, and removing it would remove the project.
-OpenCode lists sessions by exact directory, so step 4 asks both the worktree
-root and the member's folder for other active chats.
+
+### Why step 4 lists every session and not the worktree's directories
+
+OpenCode lists sessions by exact directory. Asking only the worktree root and
+the member's folder missed a chat moved into another folder of the worktree
+(`<worktree>/src`), so Keep deleted the checkout under a live chat, and the chat
+vanished from the sidebar with it. Step 4 lists every session once per Keep and
+keeps a worktree when a session lies inside it (`worktreeUse.sessionsInWorktree`,
+the prefix test the rest of the app uses) whose parent chain reaches neither the
+member nor an archived chat. Archiving leaves subagent sessions unarchived, so
+counting them would keep every worktree whose lane ran a subagent. A listing
+failure stops the removal.
 
 A failed step stops cleanup for that member only and leaves its worktree in
 place; the result reports it. The project root is never removed. Snapshot refs
