@@ -947,6 +947,20 @@ its full width while it fits, the name truncates first, and a status longer
 than the row less a stub of the name truncates too, with the full text in the
 row's tooltip.
 
+Providers with limit rows have a disclosure on their name row. They start open
+and fold independently of the Usage section. The active headline and refresh
+still use all the same quota data when providers are folded. A status-only row
+has no disclosure; if limits return, the provider's previous choice applies.
+The account name truncates first in a narrow panel, and its full text is the
+row's tooltip: the label sits under the row's click target, so a `title` on the
+name itself would never show.
+
+### Why folded provider rows stay mounted
+
+The provider body uses `hidden` to leave the layout, tab order and accessibility
+tree. Unmounting it on a provider fold would reset the pending state of a gift
+reset already underway, making a second press possible on reopening.
+
 ## Actions
 
 Rows that name something the app can already show are buttons:
@@ -1242,10 +1256,11 @@ Git context surface being opened first.
 
 ## Persisted panel state
 
-Expanded sections (`workStatusExpandedSections`, keyed by a stable section id)
-and the scroll offset (`workStatusScrollTop`) live in the persisted
-`useUIStore`. Component state would not do: the content unmounts every time the
-context panel opens, which would silently discard the user's arrangement.
+Expanded sections and the scroll offset (`workStatusScrollTop`) live in the
+device-local persisted `useUIStore`. `workStatusExpandedSections` keeps section
+choices by stable id and provider choices as `usage:provider:<providerId>`,
+separate from the top-level `usage` choice. The content can unmount when the
+context panel opens, so component state would lose the user's arrangement.
 
 The scroll offset is restored in the scroller's callback ref, at the moment it
 attaches, and read through `useUIStore.getState()` rather than a subscription —

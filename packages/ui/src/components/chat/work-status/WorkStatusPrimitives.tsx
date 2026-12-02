@@ -156,6 +156,7 @@ type RowProps = {
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   ariaLabel?: string;
   expanded?: boolean;
+  controlsId?: string;
   tooltip?: React.ReactNode;
   className?: string;
   labelDir?: 'auto' | 'ltr';
@@ -172,6 +173,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   onClick,
   ariaLabel,
   expanded,
+  controlsId,
   tooltip,
   className,
   labelDir,
@@ -231,6 +233,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
         aria-label={ariaLabel}
         aria-labelledby={ariaLabel ? undefined : labelId}
         aria-expanded={expanded}
+        aria-controls={controlsId}
         className="absolute inset-0 rounded-[inherit] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
       />
       <div className={cn('pointer-events-none relative flex min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', twoLines ? 'items-start' : 'items-center', touch ? 'gap-3' : 'gap-2')}>
