@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import type { AgentWithExtras } from '@/stores/useAgentsStore';
 
@@ -73,7 +73,8 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => 
   return Response.json({ data: [] });
 });
 
-const { useAgentsStore, invalidateAgentsLoadCache, invalidateAllAgentsLoadCaches, isAgentBuiltIn } = await import('@/stores/useAgentsStore');
+const { useAgentsStore, invalidateAgentsLoadCache, invalidateAllAgentsLoadCaches, isAgentBuiltIn, selectAgentsForDirectory } = await import('@/stores/useAgentsStore');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
 
 const sdkAgent = (name: string, mode: 'primary' | 'subagent'): ListedAgent => ({
   id: name,
@@ -274,5 +275,46 @@ describe('useAgentsStore load generations', () => {
     expect(await joinedLoad).toBe(true);
     expect(listRequests).toBe(2);
     expect(agentNames()).toEqual(['new-agent']);
+  });
+});
+
+describe('useAgentsStore project switches', () => {
+  const SECOND = '/workspace/second-project';
+  const { projects, activeProjectId } = useProjectsStore.getState();
+
+  beforeEach(() => {
+    useProjectsStore.setState({ projects: [{ id: 'first', path: DIRECTORY }, { id: 'second', path: SECOND }], activeProjectId: 'first' });
+  });
+
+  afterEach(() => {
+    useProjectsStore.setState({ projects, activeProjectId });
+  });
+
+  test('a project that becomes active lists its agents when they match the previous project', async () => {
+    listedAgents = [sdkAgent('build', 'primary')];
+    await useAgentsStore.getState().loadAgents(DIRECTORY);
+
+    useProjectsStore.setState({ activeProjectId: 'second' });
+    await useAgentsStore.getState().loadAgents(SECOND);
+
+    expect(selectAgentsForDirectory(useAgentsStore.getState(), SECOND).map((agent) => agent.name)).toEqual(['build']);
+  });
+
+  test("a load that finishes after a project switch keeps the active project's agents in the mirror", async () => {
+    listedAgents = [sdkAgent('build', 'primary')];
+    let openGate = () => {};
+    listGate = new Promise((resolve) => { openGate = resolve; });
+    const firstLoad = useAgentsStore.getState().loadAgents(DIRECTORY);
+    await waitUntil(() => listRequests === 1);
+    listGate = null;
+
+    useProjectsStore.setState({ activeProjectId: 'second' });
+    listedAgents = [sdkAgent('reviewer', 'subagent')];
+    await useAgentsStore.getState().loadAgents(SECOND);
+    openGate();
+
+    expect(await firstLoad).toBe(true);
+    expect(agentNames()).toEqual(['build']);
+    expect(useAgentsStore.getState().agents.map((agent) => agent.name)).toEqual(['reviewer']);
   });
 });
