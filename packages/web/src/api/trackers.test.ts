@@ -63,11 +63,11 @@ describe('web trackers: an extension tracker\'s status', () => {
         { id: 'u-1', name: 'Mona', instance: 'https://a.example.com', current: false },
         { id: 'u-2', name: 'Bob', instance: 'https://b.example.com', current: true },
       ],
-      connect: { instance: 'https://b.example.com', instances: { kind: 'user', label: 'Server address' }, hasClient: true, clients: ['https://a.example.com'], redirectUri: null },
+      connect: { instance: 'https://b.example.com', instances: { kind: 'user', label: 'Server address' }, hasClient: true, redirectUri: null },
     }));
     const status = await createWebTrackerAPI({ fetch: fetchMock }).authStatus('ext-youtrack');
     expect(status.accounts?.map((account) => `${account.id}@${account.instance}`)).toEqual(['u-1@https://a.example.com', 'u-2@https://b.example.com']);
-    expect(status.connect).toMatchObject({ instance: 'https://b.example.com', hasClient: true, clients: ['https://a.example.com'] });
+    expect(status.connect).toMatchObject({ instance: 'https://b.example.com', hasClient: true });
   });
 });
 

@@ -3,7 +3,7 @@ import React from 'react';
 import { useTrackerDescriptors } from './registry';
 import type { TrackerDescriptor, TrackerProviderId } from './types';
 
-type TrackerUrlMatch = { provider: TrackerProviderId; identifier: string };
+type TrackerUrlMatch = { provider: TrackerProviderId; identifier: string; instance: string };
 
 export type TrackerUrlMatcher = (url: string) => TrackerUrlMatch | null;
 
@@ -33,6 +33,11 @@ const compile = (descriptors: readonly TrackerDescriptor[]): CompiledPattern[] =
   });
 });
 
+export const trackerInstanceOfUrl = (value: string): string | null => {
+  const url = parseUrl(value.trim());
+  return url && (url.protocol === 'http:' || url.protocol === 'https:') ? url.origin : null;
+};
+
 export const createTrackerUrlMatcher = (descriptors: readonly TrackerDescriptor[]): TrackerUrlMatcher => {
   const patterns = compile(descriptors);
   return (value) => {
@@ -44,11 +49,11 @@ export const createTrackerUrlMatcher = (descriptors: readonly TrackerDescriptor[
       const match = pattern.path.exec(url.pathname);
       if (!match) continue;
       if (pattern.query === null) {
-        if (match[1]) return { provider: pattern.provider, identifier: match[1].toUpperCase() };
+        if (match[1]) return { provider: pattern.provider, identifier: match[1].toUpperCase(), instance: url.origin };
         continue;
       }
       const candidate = url.searchParams.get(pattern.query);
-      if (candidate && pattern.identifier.test(candidate)) return { provider: pattern.provider, identifier: candidate.toUpperCase() };
+      if (candidate && pattern.identifier.test(candidate)) return { provider: pattern.provider, identifier: candidate.toUpperCase(), instance: url.origin };
     }
     return null;
   };

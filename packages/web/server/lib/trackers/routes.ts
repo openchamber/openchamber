@@ -225,8 +225,11 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
     const identifier = readString(body.identifier);
     if (identifier.length > 128) throw invalid('identifier is too long');
     const sessionOrigin = readString(body.sessionOrigin);
+    const instance = readString(body.instance);
+    if (instance.length > 2_048) throw invalid('instance is too long');
     const input: TrackerSessionStatusInput = { kind, sessionId };
     if (identifier) input.identifier = identifier;
+    if (instance) input.instance = instance;
     if (sessionOrigin) input.sessionOrigin = sessionOrigin;
     return tracker.sessionStatus.post(input);
   }, hasSessionStatus));

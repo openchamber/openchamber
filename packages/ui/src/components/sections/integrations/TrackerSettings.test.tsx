@@ -278,7 +278,7 @@ describe('TrackerSettings', () => {
     label: 'YouTrack', instances: { kind: 'user', label: 'Server address', placeholder: 'https://youtrack.example.com' },
     authMethods: ['oauth', 'token'], token: { scheme: 'bearer', username: false, scopes: ['YouTrack'], createPath: '/tokens' }, oauth: { scopes: ['YouTrack'] },
   };
-  const connect = { instance: null, instances: { kind: 'user' as const, label: 'Server address', placeholder: 'https://youtrack.example.com' }, hasClient: false, clients: [], redirectUri: 'http://localhost/api/tracker/ext-youtrack/oauth/callback' };
+  const connect = { instance: null, instances: { kind: 'user' as const, label: 'Server address', placeholder: 'https://youtrack.example.com' }, hasClient: false, redirectUri: 'http://localhost/api/tracker/ext-youtrack/oauth/callback' };
 
   test('an extension tracker asks for the server, offers the token and the client forms, and connects with a token', async () => {
     status = { connected: false, connect };

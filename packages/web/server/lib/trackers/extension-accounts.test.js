@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { TRACKER_SESSION_RECORDS_MAX, createTrackerAccounts, trackerAccountsPersistPath } from './extension-accounts.js';
+import { TRACKER_CLIENTS_MAX, TRACKER_SESSION_RECORDS_MAX, createTrackerAccounts, trackerAccountKey, trackerAccountsPersistPath, trackerAccountsSnapshotPath } from './extension-accounts.js';
 
 const dirs = [];
 const store = async () => {
@@ -19,7 +19,14 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
 
-const mona = { id: 'u-1', login: 'mona', name: 'Mona' };
+const SITE = 'https://yt.example.com';
+const key = (id, instance = SITE) => trackerAccountKey(instance, id);
+const account = (id, login, name) => {
+  const value = { providerId: id, login };
+  if (name) value.name = name;
+  return value;
+};
+const mona = account('u-1', 'mona', 'Mona');
 const token = (value) => ({ kind: 'token', token: value, login: null });
 const target = { authorizeUrl: 'https://yt.example.com/hub/auth', tokenUrl: 'https://yt.example.com/hub/token' };
 
@@ -32,8 +39,8 @@ describe('tracker accounts', () => {
     const view = await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('secret-1') }, connection);
     expect(view).toEqual({
       instance: 'https://yt.example.com',
-      accounts: [{ id: 'u-1', login: 'mona', name: 'Mona', instance: 'https://yt.example.com', connectedAt: 1_001, status: 'valid', method: 'token' }],
-      activeAccountId: 'u-1',
+      accounts: [{ id: key('u-1'), login: 'mona', name: 'Mona', instance: 'https://yt.example.com', connectedAt: 1_001, status: 'valid', method: 'token' }],
+      activeAccountId: key('u-1'),
       hasClient: false,
       clients: [],
     });
@@ -51,18 +58,18 @@ describe('tracker accounts', () => {
   it('a second account joins the instance and becomes current; the same account connecting again is replaced', async () => {
     const { accounts } = await store();
     await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
-    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: { id: 'u-2', login: 'bob' }, credential: token('b') });
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: account('u-2', 'bob'), credential: token('b') });
     let view = await accounts.publicView('ext-yt');
-    expect(view.accounts.map((account) => account.id)).toEqual(['u-1', 'u-2']);
-    expect(view.activeAccountId).toBe('u-2');
-    expect(await accounts.activate('ext-yt', 'u-1')).toBe(true);
+    expect(view.accounts.map((entry) => entry.id)).toEqual([key('u-1'), key('u-2')]);
+    expect(view.activeAccountId).toBe(key('u-2'));
+    expect(await accounts.activate('ext-yt', key('u-1'))).toBe(true);
     expect(await accounts.activate('ext-yt', 'nope')).toBe(false);
-    expect((await accounts.publicView('ext-yt')).activeAccountId).toBe('u-1');
+    expect((await accounts.publicView('ext-yt')).activeAccountId).toBe(key('u-1'));
 
     await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: { ...mona, name: 'Mona L.' }, credential: token('a2') });
     view = await accounts.publicView('ext-yt');
-    expect(view.accounts.map((account) => `${account.id}:${account.name ?? ''}`)).toEqual(['u-2:', 'u-1:Mona L.']);
-    expect((await accounts.read('ext-yt')).accounts.find((account) => account.id === 'u-1').credential.token).toBe('a2');
+    expect(view.accounts.map((entry) => `${entry.id}:${entry.name ?? ''}`)).toEqual([`${key('u-2')}:`, `${key('u-1')}:Mona L.`]);
+    expect((await accounts.read('ext-yt')).accounts.find((entry) => entry.key === key('u-1')).credential.token).toBe('a2');
   });
 
   it('keeps accounts of two servers side by side, each with its own credential and OAuth client', async () => {
@@ -72,30 +79,29 @@ describe('tracker accounts', () => {
     const targetA = { authorizeUrl: `${siteA}/hub/auth`, tokenUrl: `${siteA}/hub/token` };
     const targetB = { authorizeUrl: `${siteB}/hub/auth`, tokenUrl: `${siteB}/hub/token` };
     await accounts.connect('ext-yt', { instance: siteA, account: mona, credential: token('a') });
-    await accounts.connect('ext-yt', { instance: siteB, account: { id: 'u-9', login: 'bob' }, credential: token('z') });
+    await accounts.connect('ext-yt', { instance: siteB, account: account('u-9', 'bob'), credential: token('z') });
     let view = await accounts.publicView('ext-yt');
-    expect(view.accounts.map((account) => `${account.id}@${account.instance}`)).toEqual([`u-1@${siteA}`, `u-9@${siteB}`]);
-    expect((await accounts.read('ext-yt')).accounts.map((account) => account.credential.token)).toEqual(['a', 'z']);
+    expect(view.accounts.map((entry) => `${entry.id}@${entry.instance}`)).toEqual([`${key('u-1', siteA)}@${siteA}`, `${key('u-9', siteB)}@${siteB}`]);
+    expect((await accounts.read('ext-yt')).accounts.map((entry) => entry.credential.token)).toEqual(['a', 'z']);
     // The active account's server is the one the view reports.
     expect(view.instance).toBe(siteB);
-    expect(await accounts.activate('ext-yt', 'u-1')).toBe(true);
+    expect(await accounts.activate('ext-yt', key('u-1', siteA))).toBe(true);
     expect((await accounts.publicView('ext-yt')).instance).toBe(siteA);
 
     await accounts.setClient('ext-yt', { instance: siteA, clientId: 'client-a', clientSecret: 'sa', target: targetA });
     await accounts.setClient('ext-yt', { instance: siteB, clientId: 'client-b', clientSecret: 'sb', target: targetB });
-    expect(await accounts.readClient('ext-yt', siteA, targetA)).toEqual({ id: 'client-a', secret: 'sa' });
-    expect(await accounts.readClient('ext-yt', siteB, targetB)).toEqual({ id: 'client-b', secret: 'sb' });
-    expect(await accounts.readClient('ext-yt', siteA, targetB)).toBeNull();
+    expect(await accounts.readClient('ext-yt', targetA)).toEqual({ id: 'client-a', secret: 'sa' });
+    expect(await accounts.readClient('ext-yt', targetB)).toEqual({ id: 'client-b', secret: 'sb' });
+    expect(await accounts.readClient('ext-yt', { ...targetA, tokenUrl: 'https://a.example.com/moved' })).toBeNull();
     view = await accounts.publicView('ext-yt');
     expect(view.clients).toEqual([siteA, siteB]);
     expect(view.hasClient).toBe(true);
   });
 
-  it('a version 1 store becomes version 2: each account takes the tracker\'s server and its client, and the next write drops the old fields', async () => {
+  it('a version 1 store becomes version 2: each account takes the tracker\'s server and its client, and a snapshot lets the previous release reopen it', async () => {
     const { accounts, dir } = await store();
     const site = 'https://yt.example.com';
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(trackerAccountsPersistPath(dir), JSON.stringify({
+    const original = JSON.stringify({
       version: 1,
       trackers: {
         'ext-yt': {
@@ -107,12 +113,14 @@ describe('tracker accounts', () => {
           preferences: { sessionComments: true },
         },
       },
-    }));
+    });
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(trackerAccountsPersistPath(dir), original);
     const view = await accounts.publicView('ext-yt');
-    expect(view.accounts).toEqual([{ id: 'u-1', login: 'mona', name: 'Mona', instance: site, connectedAt: 900, status: 'valid', method: 'token' }]);
+    expect(view.accounts).toEqual([{ id: key('u-1', site), login: 'mona', name: 'Mona', instance: site, connectedAt: 900, status: 'valid', method: 'token' }]);
     expect(view.instance).toBe(site);
     expect(view.clients).toEqual([site]);
-    expect(await accounts.readClient('ext-yt', site, target)).toEqual({ id: 'client-1', secret: 'shh' });
+    expect(await accounts.readClient('ext-yt', target)).toEqual({ id: 'client-1', secret: 'shh' });
     expect(await accounts.mapping('ext-yt')).toEqual({ defaultProjectPath: '/repo', containerProjectPaths: {} });
     expect(await accounts.preferences('ext-yt')).toEqual({ sessionComments: true });
 
@@ -123,6 +131,14 @@ describe('tracker accounts', () => {
     expect(written.trackers['ext-yt'].client).toBeUndefined();
     expect(written.trackers['ext-yt'].accounts[0].instance).toBe(site);
     expect(written.trackers['ext-yt'].clients).toEqual({ [site]: { id: 'client-1', secret: 'shh', target } });
+
+    const snapshot = trackerAccountsSnapshotPath(trackerAccountsPersistPath(dir));
+    expect(await fs.readFile(snapshot, 'utf8')).toBe(original);
+    if (process.platform !== 'win32') expect((await fs.stat(snapshot)).mode & 0o777).toBe(0o600);
+    // A rollback restores the snapshot over the store: the previous release reads
+    // the same accounts, client and mapping without asking anyone to reconnect.
+    await fs.copyFile(snapshot, trackerAccountsPersistPath(dir));
+    expect(JSON.parse(await fs.readFile(trackerAccountsPersistPath(dir), 'utf8'))).toEqual(JSON.parse(original));
   });
 
   it('disconnecting one account keeps the other account, its server and its client', async () => {
@@ -131,22 +147,70 @@ describe('tracker accounts', () => {
     const siteB = 'https://b.example.com';
     const targetB = { authorizeUrl: `${siteB}/hub/auth`, tokenUrl: `${siteB}/hub/token` };
     await accounts.connect('ext-yt', { instance: siteA, account: mona, credential: token('a') });
-    await accounts.connect('ext-yt', { instance: siteB, account: { id: 'u-9', login: 'bob' }, credential: token('z') });
+    await accounts.connect('ext-yt', { instance: siteB, account: account('u-9', 'bob'), credential: token('z') });
     await accounts.setClient('ext-yt', { instance: siteB, clientId: 'client-b', clientSecret: 'sb', target: targetB });
-    expect(await accounts.removeAccount('ext-yt', 'u-9')).toBe(true);
+    expect(await accounts.removeAccount('ext-yt', key('u-9', siteB))).toBe(true);
     const view = await accounts.publicView('ext-yt');
-    expect(view.accounts.map((account) => `${account.id}@${account.instance}`)).toEqual([`u-1@${siteA}`]);
+    expect(view.accounts.map((entry) => `${entry.id}@${entry.instance}`)).toEqual([`${key('u-1', siteA)}@${siteA}`]);
     expect(view.instance).toBe(siteA);
-    expect(view.activeAccountId).toBe('u-1');
+    expect(view.activeAccountId).toBe(key('u-1', siteA));
     expect(view.clients).toEqual([siteB]);
-    expect(await accounts.readClient('ext-yt', siteB, targetB)).toEqual({ id: 'client-b', secret: 'sb' });
+    expect(await accounts.readClient('ext-yt', targetB)).toEqual({ id: 'client-b', secret: 'sb' });
+  });
+
+  it('the same provider account id on two servers is two accounts: switching and disconnecting one isolates the other', async () => {
+    const { accounts } = await store();
+    const siteA = 'https://a.example.com';
+    const siteB = 'https://b.example.com';
+    // The same provider user id, mona, signs in on both servers.
+    await accounts.connect('ext-yt', { instance: siteA, account: mona, credential: token('a') });
+    await accounts.connect('ext-yt', { instance: siteB, account: mona, credential: token('b') });
+    let view = await accounts.publicView('ext-yt');
+    expect(view.accounts.map((entry) => `${entry.id}@${entry.instance}`)).toEqual([`${key('u-1', siteA)}@${siteA}`, `${key('u-1', siteB)}@${siteB}`]);
+    expect((await accounts.read('ext-yt')).accounts.map((entry) => entry.credential.token)).toEqual(['a', 'b']);
+    expect(view.activeAccountId).toBe(key('u-1', siteB));
+
+    expect(await accounts.activate('ext-yt', key('u-1', siteA))).toBe(true);
+    view = await accounts.publicView('ext-yt');
+    expect(view.activeAccountId).toBe(key('u-1', siteA));
+    expect(view.instance).toBe(siteA);
+    // Writing off mona on B leaves mona on A current and valid.
+    expect(await accounts.markInvalid('ext-yt', key('u-1', siteB), 'unauthorized')).toBe(true);
+    view = await accounts.publicView('ext-yt');
+    expect(view.accounts.find((entry) => entry.id === key('u-1', siteA))?.status).toBe('valid');
+    expect(view.accounts.find((entry) => entry.id === key('u-1', siteB))?.status).toBe('invalid');
+    expect(view.instance).toBe(siteA);
+    // Disconnecting mona on A leaves mona on B, even though it is invalid.
+    expect(await accounts.removeAccount('ext-yt', key('u-1', siteA))).toBe(true);
+    view = await accounts.publicView('ext-yt');
+    expect(view.accounts.map((entry) => entry.id)).toEqual([key('u-1', siteB)]);
+    expect(view.instance).toBe(siteB);
+    expect((await accounts.read('ext-yt')).accounts[0].credential.token).toBe('b');
+  });
+
+  it('keeps a bounded number of saved OAuth clients, one per server', async () => {
+    const { accounts } = await store();
+    for (let index = 0; index < TRACKER_CLIENTS_MAX; index += 1) {
+      const site = `https://s${index}.example.com`;
+      await accounts.setClient('ext-yt', { instance: site, clientId: `client-${index}`, target: { authorizeUrl: `${site}/auth`, tokenUrl: `${site}/token` } });
+    }
+    const overflow = 'https://overflow.example.com';
+    await expect(accounts.setClient('ext-yt', {
+      instance: overflow,
+      clientId: 'client-overflow',
+      target: { authorizeUrl: `${overflow}/auth`, tokenUrl: `${overflow}/token` },
+    })).rejects.toMatchObject({ code: 'CLIENTS_FULL' });
+    expect((await accounts.publicView('ext-yt')).clients).toHaveLength(TRACKER_CLIENTS_MAX);
+    // Replacing an existing server's client is still allowed at the bound.
+    await accounts.setClient('ext-yt', { instance: 'https://s0.example.com', clientId: 'client-0b', target: { authorizeUrl: 'https://s0.example.com/auth', tokenUrl: 'https://s0.example.com/token' } });
+    expect(await accounts.readClient('ext-yt', { authorizeUrl: 'https://s0.example.com/auth', tokenUrl: 'https://s0.example.com/token' })).toEqual({ id: 'client-0b', secret: '' });
   });
 
   it('a disconnect wins over a connect whose verification is still pending', async () => {
     const { accounts } = await store();
     const connection = accounts.beginConnect('ext-yt');
     // Nothing is connected yet; the disconnect still invalidates the pending connect.
-    expect(await accounts.removeAccount('ext-yt', 'u-1')).toBe(false);
+    expect(await accounts.removeAccount('ext-yt', key('u-1'))).toBe(false);
     expect(await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') }, connection)).toBeNull();
     expect(await accounts.publicView('ext-yt')).toEqual({ instance: null, accounts: [], activeAccountId: null, hasClient: false, clients: [] });
     // A later connect's identity supersedes an earlier one too.
@@ -161,13 +225,13 @@ describe('tracker accounts', () => {
     await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
     const before = (await accounts.read('ext-yt')).accounts[0];
     await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
-    expect(await accounts.markInvalid('ext-yt', 'u-1', 'unauthorized', before.revision)).toBe(false);
+    expect(await accounts.markInvalid('ext-yt', key('u-1'), 'unauthorized', before.revision)).toBe(false);
     expect((await accounts.publicView('ext-yt')).accounts[0].status).toBe('valid');
     const current = (await accounts.read('ext-yt')).accounts[0];
-    expect(await accounts.markInvalid('ext-yt', 'u-1', 'unauthorized', current.revision)).toBe(true);
+    expect(await accounts.markInvalid('ext-yt', key('u-1'), 'unauthorized', current.revision)).toBe(true);
     expect((await accounts.publicView('ext-yt')).accounts[0]).toMatchObject({ status: 'invalid', invalidReason: 'unauthorized' });
     // An invalid account cannot be made current.
-    expect(await accounts.activate('ext-yt', 'u-1')).toBe(false);
+    expect(await accounts.activate('ext-yt', key('u-1'))).toBe(false);
   });
 
   it('refreshes an OAuth credential against its revision and keeps the client only for the same id and endpoints', async () => {
@@ -176,19 +240,19 @@ describe('tracker accounts', () => {
     await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: minted });
     const revision = (await accounts.read('ext-yt')).accounts[0].revision;
     const refreshed = { ...minted, accessToken: 'at-2', refreshToken: 'rt-2', expiresAt: 9_000 };
-    expect(await accounts.updateCredential('ext-yt', 'u-1', refreshed, 'stale-revision')).toBeNull();
-    const next = await accounts.updateCredential('ext-yt', 'u-1', refreshed, revision);
+    expect(await accounts.updateCredential('ext-yt', key('u-1'), refreshed, 'stale-revision')).toBeNull();
+    const next = await accounts.updateCredential('ext-yt', key('u-1'), refreshed, revision);
     expect(next).not.toBe(revision);
     expect((await accounts.read('ext-yt')).accounts[0]).toMatchObject({ revision: next, credential: refreshed, status: 'valid' });
 
     await accounts.setClient('ext-yt', { instance: 'https://yt.example.com', clientId: 'client-1', clientSecret: 'shh', target });
-    expect(await accounts.readClient('ext-yt', 'https://yt.example.com', target)).toEqual({ id: 'client-1', secret: 'shh' });
+    expect(await accounts.readClient('ext-yt', target)).toEqual({ id: 'client-1', secret: 'shh' });
     await accounts.setClient('ext-yt', { instance: 'https://yt.example.com', clientId: 'client-1', clientSecret: '', target });
-    expect(await accounts.readClient('ext-yt', 'https://yt.example.com', target)).toEqual({ id: 'client-1', secret: 'shh' });
+    expect(await accounts.readClient('ext-yt', target)).toEqual({ id: 'client-1', secret: 'shh' });
     await accounts.setClient('ext-yt', { instance: 'https://yt.example.com', clientId: 'client-2', clientSecret: '', target });
-    expect(await accounts.readClient('ext-yt', 'https://yt.example.com', target)).toEqual({ id: 'client-2', secret: '' });
-    expect(await accounts.readClient('ext-yt', 'https://yt.example.com', { ...target, tokenUrl: 'https://yt.example.com/moved' })).toBeNull();
-    expect(await accounts.readClient('ext-yt', 'https://other.example.com', target)).toBeNull();
+    expect(await accounts.readClient('ext-yt', target)).toEqual({ id: 'client-2', secret: '' });
+    expect(await accounts.readClient('ext-yt', { ...target, tokenUrl: 'https://yt.example.com/moved' })).toBeNull();
+    expect(await accounts.readClient('ext-yt', { ...target, authorizeUrl: 'https://other.example.com/hub/auth' })).toBeNull();
     expect((await accounts.publicView('ext-yt')).hasClient).toBe(true);
     expect((await accounts.publicView('ext-yt')).clients).toEqual(['https://yt.example.com']);
   });
@@ -201,7 +265,7 @@ describe('tracker accounts', () => {
     await accounts.setPreferences('ext-yt', { sessionComments: true });
     await accounts.writeSessionRecord('ext-yt', 'ses_1', { identifier: 'PROJ-1', sessionOrigin: 'https://app.example.com', started: true, completed: false, failure: false });
     expect(await accounts.mapping('ext-yt')).toEqual({ defaultProjectPath: '/repo', containerProjectPaths: { 'p-1': '/repo' } });
-    expect(await accounts.removeAccount('ext-yt', 'u-1')).toBe(true);
+    expect(await accounts.removeAccount('ext-yt', key('u-1'))).toBe(true);
     expect(await accounts.publicView('ext-yt')).toEqual({ instance: null, accounts: [], activeAccountId: null, hasClient: false, clients: [] });
     expect(await accounts.mapping('ext-yt')).toEqual({ defaultProjectPath: null, containerProjectPaths: {} });
     expect(await accounts.preferences('ext-yt')).toEqual({ sessionComments: true });

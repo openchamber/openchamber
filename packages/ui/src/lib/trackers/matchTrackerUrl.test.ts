@@ -11,14 +11,14 @@ describe('createTrackerUrlMatcher', () => {
   // The same table the server's `matchLinearUrl` follows.
   for (const [url, identifier] of LINEAR_URL_CASES) {
     test(`reads ${JSON.stringify(url)} as ${identifier ?? 'no item'}`, () => {
-      expect(match(url)).toEqual(identifier ? { provider: 'linear', identifier } : null);
+      expect(match(url)).toEqual(identifier ? { provider: 'linear', identifier, instance: new URL(url).origin } : null);
     });
   }
 
   test('reads each tracker through its own patterns, in registry order', () => {
     const both = createTrackerUrlMatcher([linearLikeTrackerDescriptor(), acmeTrackerDescriptor()]);
-    expect(both('https://tickets.example.com/t/OPS-7')).toEqual({ provider: 'acme-tickets', identifier: 'OPS-7' });
-    expect(both('https://linear.app/openchamber/issue/ENG-1')).toEqual({ provider: 'linear', identifier: 'ENG-1' });
+    expect(both('https://tickets.example.com/t/OPS-7')).toEqual({ provider: 'acme-tickets', identifier: 'OPS-7', instance: 'https://tickets.example.com' });
+    expect(both('https://linear.app/openchamber/issue/ENG-1')).toEqual({ provider: 'linear', identifier: 'ENG-1', instance: 'https://linear.app' });
   });
 
   test('reads the identifier from the query parameter a pattern names, checked against the identifier shape', () => {
@@ -31,8 +31,8 @@ describe('createTrackerUrlMatcher', () => {
       ],
       identifierPattern: '^[A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16}$',
     })]);
-    expect(jira('https://jira.example.com/jira/software/projects/OPS/boards/1?selectedIssue=ops-7')).toEqual({ provider: 'ext-jira', identifier: 'OPS-7' });
-    expect(jira('https://jira.example.com/browse/OPS-7')).toEqual({ provider: 'ext-jira', identifier: 'OPS-7' });
+    expect(jira('https://jira.example.com/jira/software/projects/OPS/boards/1?selectedIssue=ops-7')).toEqual({ provider: 'ext-jira', identifier: 'OPS-7', instance: 'https://jira.example.com' });
+    expect(jira('https://jira.example.com/browse/OPS-7')).toEqual({ provider: 'ext-jira', identifier: 'OPS-7', instance: 'https://jira.example.com' });
     // A query value that is not an identifier, or a missing parameter, is no item.
     expect(jira('https://jira.example.com/jira/software/projects/OPS/boards/1?selectedIssue=../etc')).toBeNull();
     expect(jira('https://jira.example.com/jira/software/projects/OPS/boards/1')).toBeNull();
@@ -53,7 +53,7 @@ describe('createTrackerUrlMatcher over an extension\'s compiled templates', () =
     })]);
     for (const [url, expected] of urls) {
       test(`${template}: reads ${JSON.stringify(url)} as ${expected ?? 'no item'}`, () => {
-        expect(match(url)).toEqual(expected ? { provider: 'ext-table', identifier: expected } : null);
+        expect(match(url)).toEqual(expected ? { provider: 'ext-table', identifier: expected, instance: new URL(url).origin } : null);
       });
     }
   }

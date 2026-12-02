@@ -12,7 +12,7 @@ const trackers = {
   list: () => ['linear', 'broken'],
   implementation: async (id) => {
     if (id === 'broken') throw new Error('load failed');
-    return { matchUrl: matchLinearUrl };
+    return { matchUrl: (url) => { const identifier = matchLinearUrl(url); return identifier ? { identifier } : null; } };
   },
 };
 

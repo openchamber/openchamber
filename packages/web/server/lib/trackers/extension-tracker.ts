@@ -223,14 +223,22 @@ export function createExtensionTracker({
 
   const currentAccount = (stored: StoredTracker | null) => {
     if (!stored) return null;
-    const active = stored.accounts.find((account) => account.id === stored.activeAccountId && account.status === 'valid');
+    const active = stored.accounts.find((account) => account.key === stored.activeAccountId && account.status === 'valid');
     return active ?? stored.accounts.find((account) => account.status === 'valid') ?? null;
+  };
+
+  const accountOn = (stored: StoredTracker | null, instance: string | null | undefined) => {
+    if (!stored) return null;
+    if (!instance) return currentAccount(stored);
+    const active = currentAccount(stored);
+    if (active?.instance === instance) return active;
+    return stored.accounts.find((account) => account.instance === instance && account.status === 'valid') ?? null;
   };
 
   const freshAccount = async (stored: StoredTracker | null, account: StoredTrackerAccount) => {
     const credential = account.credential;
     if (credential.kind !== 'oauth' || !credential.refreshToken || credential.expiresAt === null || credential.expiresAt - now() > OAUTH_REFRESH_LEEWAY_MS) return account;
-    const client = await accounts.readClient(id, account.instance, credential.target);
+    const client = await accounts.readClient(id, credential.target);
     if (!client) return account;
     let tokens;
     try {
@@ -240,27 +248,31 @@ export function createExtensionTracker({
       return account;
     }
     const renewed: TrackerCredential = { kind: 'oauth', accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? credential.refreshToken, expiresAt: tokens.expiresAt, target: credential.target };
-    const revision = await accounts.updateCredential(id, account.id, renewed, account.revision);
+    const revision = await accounts.updateCredential(id, account.key, renewed, account.revision);
     if (!revision) return currentAccount(await accounts.read(id));
     return { ...account, revision, credential: renewed };
   };
 
-  const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K]) => {
+  const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K], instance?: string | null) => {
     requireLive();
     const stored = await accounts.read(id);
-    const current = currentAccount(stored);
-    const account = current ? await freshAccount(stored, current) : null;
-    if (!account || !stored) return null;
+    const current = accountOn(stored, instance);
+    if (!current) {
+      if (instance) throw routeError(409, 'INSTANCE_NOT_CONNECTED', `${label} has no usable account on ${instance}; connect one on that server first.`);
+      return null;
+    }
+    const account = await freshAccount(stored, current);
+    if (!stored || !account) return null;
     try {
       return await forward(method, {
         instance: account.instance,
         credential: credentialOf(account.credential),
-        account: { id: account.id, login: account.login },
+        account: { id: account.providerId, login: account.login },
         input,
       });
     } catch (error) {
       if (hasErrorFields(error) && error.kind === 'invalid-token') {
-        const invalidated = await accounts.markInvalid(id, account.id, 'unauthorized', account.revision).catch(() => false);
+        const invalidated = await accounts.markInvalid(id, account.key, 'unauthorized', account.revision).catch(() => false);
         if (invalidated) warn(`[trackers] ${id}: the server refused the account's credential; connect it again in Settings → Integrations`);
       }
       throw error;
@@ -274,16 +286,17 @@ export function createExtensionTracker({
     return routeError(isHttpStatus(error.status) ? error.status : 400, error.code ?? 'CONNECT_FAILED', errorMessageSchema.parse(error.message));
   };
 
-  const instanceFor = (stored: StoredTracker | null, typed: string | undefined) => {
+  const typedInstance = (typed: string | undefined) => (isText(typed) && typed.trim() ? normalizeTrackerInstance(typed.trim()) : null);
+  const instanceRequired = () => routeError(400, 'INSTANCE_REQUIRED', `Enter the server address as an https origin, like ${('placeholder' in contribution.instances && contribution.instances.placeholder) || 'https://example.org'}.`);
+  const instanceMismatch = (site: string, typed: string | null) => routeError(409, 'INSTANCE_MISMATCH', `The connected accounts live on ${site}; disconnect them before connecting to ${typed}.`);
+
+  const accountInstanceFor = (stored: StoredTracker | null, typed: string | undefined) => {
     if (fixedOrigin) return fixedOrigin;
-    const typedText = isText(typed) ? typed.trim() : '';
-    const typedOrigin = typedText ? normalizeTrackerInstance(typedText) : null;
+    const typedOrigin = typedInstance(typed);
     const accountInstances = [...new Set((stored?.accounts ?? []).map((account) => account.instance))];
     if (accountInstances.length > 0 && contribution.capabilities.multipleAccounts !== true) {
       const [single] = accountInstances;
-      if (single !== undefined && typedOrigin && typedOrigin !== single) {
-        throw routeError(409, 'INSTANCE_MISMATCH', `The connected accounts live on ${single}; disconnect them before connecting to ${typedOrigin}.`);
-      }
+      if (single !== undefined && typedOrigin && typedOrigin !== single) throw instanceMismatch(single, typedOrigin);
       if (single !== undefined) return single;
     }
     if (typedOrigin) return typedOrigin;
@@ -292,7 +305,20 @@ export function createExtensionTracker({
     if (known.length === 1 && only !== undefined) return only;
     const active = currentAccount(stored);
     if (active) return active.instance;
-    throw routeError(400, 'INSTANCE_REQUIRED', `Enter the server address as an https origin, like ${('placeholder' in contribution.instances && contribution.instances.placeholder) || 'https://example.org'}.`);
+    throw instanceRequired();
+  };
+
+  const oauthInstanceFor = (stored: StoredTracker | null, typed: string | undefined) => {
+    if (fixedOrigin) return fixedOrigin;
+    const typedOrigin = typedInstance(typed);
+    const clientSites = Object.keys(stored?.clients ?? {});
+    const site = currentAccount(stored)?.instance ?? (clientSites.length === 1 ? clientSites[0] : null);
+    if (site) {
+      if (typedOrigin && typedOrigin !== site) throw instanceMismatch(site, typedOrigin);
+      return site;
+    }
+    if (typedOrigin) return typedOrigin;
+    throw instanceRequired();
   };
 
   const requireRoom = (stored: StoredTracker | null) => {
@@ -302,7 +328,7 @@ export function createExtensionTracker({
   };
 
   const accountOf = (verified: ProviderData['auth.verify'], login?: string | null) => {
-    const account: Parameters<ReturnType<typeof createTrackerAccounts>['connect']>[1]['account'] = { id: verified.account.id, login: login ?? verified.account.login ?? null };
+    const account: Parameters<ReturnType<typeof createTrackerAccounts>['connect']>[1]['account'] = { providerId: verified.account.id, login: login ?? verified.account.login ?? null };
     if (verified.account.name) account.name = verified.account.name;
     if (verified.account.avatarUrl) account.avatarUrl = verified.account.avatarUrl;
     return account;
@@ -311,7 +337,7 @@ export function createExtensionTracker({
   const toTrackerAccount = (account: StoredTrackerAccount, current: boolean) => {
     const name = account.name ?? account.login ?? null;
     const view: TrackerAccount = {
-      id: account.id,
+      id: account.key,
       name,
       instance: account.instance,
       user: { name, avatarUrl: account.avatarUrl ?? null },
@@ -332,12 +358,12 @@ export function createExtensionTracker({
       instances.placeholder = contribution.instances.placeholder;
     }
     const clients = Object.keys(stored?.clients ?? {});
-    const active = stored?.accounts.find((account) => account.id === stored.activeAccountId) ?? stored?.accounts[0] ?? null;
+    const active = stored?.accounts.find((account) => account.key === stored.activeAccountId) ?? stored?.accounts[0] ?? null;
+    const site = fixedOrigin ?? active?.instance ?? null;
     const info: TrackerConnectInfo = {
-      instance: fixedOrigin ?? active?.instance ?? null,
+      instance: site,
       instances,
-      hasClient: clients.length > 0,
-      clients,
+      hasClient: site ? clients.includes(site) : clients.length > 0,
       redirectUri: oauthAuth && origin ? trackerRedirectUri(origin, id) : null,
     };
     return info;
@@ -347,7 +373,7 @@ export function createExtensionTracker({
     const stored = await accounts.read(id);
     const current = currentAccount(stored);
     const connect = connectInfo(stored, origin ?? null);
-    const views = (stored?.accounts ?? []).map((account) => toTrackerAccount(account, current !== null && account.id === current.id));
+    const views = (stored?.accounts ?? []).map((account) => toTrackerAccount(account, current !== null && account.key === current.key));
     if (!current) return views.length > 0 ? { connected: false, accounts: views, connect } : { connected: false, connect };
     return { connected: true, account: toTrackerAccount(current, true), accounts: views, connect };
   };
@@ -362,14 +388,19 @@ export function createExtensionTracker({
   }
   const summaryOf = ({ description: _description, comments: _comments, children: _children, childrenMore: _childrenMore, ...summary }: ProviderItem) => summary;
 
-  const matchUrl = createDescriptorUrlMatcher(descriptor);
+  const descriptorMatcher = createDescriptorUrlMatcher(descriptor);
+  const matchUrl = (value: string) => {
+    const identifier = descriptorMatcher(value);
+    if (!identifier || !isText(value) || !URL.canParse(value.trim())) return null;
+    return { identifier, instance: new URL(value.trim()).origin };
+  };
   const identifierPattern = new RegExp(descriptor.identifierPattern);
   const directIdentifierOf = (query: string | undefined) => {
     const text = isText(query) ? query.trim() : '';
     if (!text) return null;
     const linked = matchUrl(text);
-    if (linked) return { identifier: linked, linked: true };
-    return identifierPattern.test(text) ? { identifier: text.toUpperCase(), linked: false } : null;
+    if (linked) return { identifier: linked.identifier, linked: true, instance: linked.instance };
+    return identifierPattern.test(text) ? { identifier: text.toUpperCase(), linked: false, instance: null } : null;
   };
 
   const start = async ({ callbackOrigin, instance }: Parameters<TrackerImplementation['auth']['start']>[0] = {}) => {
@@ -378,9 +409,9 @@ export function createExtensionTracker({
     if (!callbackOrigin) throw routeError(400, 'ORIGIN_REQUIRED', 'The sign-in needs the address this OpenChamber is opened at.');
     const stored = await accounts.read(id);
     requireRoom(stored);
-    const origin = instanceFor(stored, instance);
+    const origin = oauthInstanceFor(stored, instance);
     const target = oauthTargetOf(oauthAuth, origin);
-    const client = await accounts.readClient(id, origin, target);
+    const client = await accounts.readClient(id, target);
     if (!client) throw routeError(400, 'CLIENT_MISSING', 'Save the client id first.');
     const connection = accounts.beginConnect(id);
     return oauth.start({
@@ -431,7 +462,7 @@ export function createExtensionTracker({
     if (login && !isProviderUsername(login)) throw routeError(400, 'USERNAME_INVALID', `${label} cannot sign in with this username: use Latin letters, digits and punctuation other than ":".`);
     const stored = await accounts.read(id);
     requireRoom(stored);
-    const origin = instanceFor(stored, instance);
+    const origin = accountInstanceFor(stored, instance);
     const credential: TrackerCredential = { kind: 'token', token: secret, login };
     const connection = accounts.beginConnect(id);
     let verified;
@@ -455,7 +486,7 @@ export function createExtensionTracker({
     if (!trimmedId) throw routeError(400, 'CLIENT_MISSING', 'Client id is missing.');
     const stored = await accounts.read(id);
     requireLive();
-    const origin = instanceFor(stored, instance);
+    const origin = oauthInstanceFor(stored, instance);
     const view = await accounts.setClient(id, {
       instance: origin, clientId: trimmedId, clientSecret: isPrimitiveText(clientSecret) ? clientSecret.trim() : '', target: oauthTargetOf(oauthAuth, origin),
     });
@@ -470,7 +501,7 @@ export function createExtensionTracker({
     oauth.dropProvider(id);
     accounts.cancelConnect(id);
     if (!target) return { removed: false };
-    const removed = await accounts.removeAccount(id, target.id);
+    const removed = await accounts.removeAccount(id, target.key);
     void Promise.resolve().then(reconcile).catch(() => undefined);
     return { removed };
   };
@@ -486,22 +517,34 @@ export function createExtensionTracker({
     const existing = await accounts.sessionRecord(id, sessionId);
     if (existing?.[kind] === true) return { connected: true, posted: false, skipped: 'already-posted' };
     if (kind !== 'started' && existing?.started !== true) return { connected: true, posted: false, skipped: 'not-started' };
+    const destination = existing?.instance ?? (isText(input.instance) && input.instance.trim() ? normalizeTrackerInstance(input.instance) : null);
+    if (!accountOn(stored, destination)) return { connected: true, posted: false, skipped: 'account-not-connected' };
     const identifier = String(input.identifier ?? '').trim().toUpperCase() || existing?.identifier || '';
     if (!identifier) throw userError('identifier is required');
     if (!identifierPattern.test(identifier)) throw userError(`identifier is not a ${label} identifier`);
     const sessionOrigin = readSessionOrigin(input.sessionOrigin) || existing?.sessionOrigin || '';
     if (!isPublicSessionOrigin(sessionOrigin)) return { connected: true, posted: false, skipped: 'origin-not-public' };
     const body = buildSessionStatusComment({ kind, sessionUrl: buildSessionOpenUrl(sessionId, sessionOrigin) });
-    const answer = await forwardAs('comments.create', { identifier, body });
+    let answer;
+    try {
+      answer = await forwardAs('comments.create', { identifier, body }, destination);
+    } catch (error) {
+      if (error instanceof TrackerRouteError && error.code === 'INSTANCE_NOT_CONNECTED') return { connected: true, posted: false, skipped: 'account-not-connected' };
+      throw error;
+    }
     if (!answer) return { connected: false };
     if (!answer.comment) return { connected: true, posted: false, skipped: 'issue-not-found' };
-    if (!disposed) await accounts.writeSessionRecord(id, sessionId, {
-      identifier,
-      sessionOrigin,
-      started: existing?.started === true || kind === 'started',
-      completed: existing?.completed === true || kind === 'completed',
-      failure: existing?.failure === true || kind === 'failure',
-    });
+    if (!disposed) {
+      const record: Parameters<typeof accounts.writeSessionRecord>[2] = {
+        identifier,
+        sessionOrigin,
+        started: existing?.started === true || kind === 'started',
+        completed: existing?.completed === true || kind === 'completed',
+        failure: existing?.failure === true || kind === 'failure',
+      };
+      if (destination) record.instance = destination;
+      await accounts.writeSessionRecord(id, sessionId, record);
+    }
     return { connected: true, posted: true, commentId: answer.comment.id };
   };
   const postSessionStatus = (input: TrackerSessionStatusInput) => {
@@ -537,7 +580,7 @@ export function createExtensionTracker({
     list: async ({ query, cursor, state, people, priority, containerId }: TrackerListOptions = {}) => {
       const direct = directIdentifierOf(query);
       if (direct) {
-        const data = await forwardAs('items.get', { id: direct.identifier });
+        const data = await forwardAs('items.get', { id: direct.identifier }, direct.linked ? direct.instance : null);
         if (data === null) return connected(null);
         if (data.item) return connected({ items: [withProvider(summaryOf(data.item))], cursor: null, hasMore: false });
         if (direct.linked) return connected({ items: [], cursor: null, hasMore: false });
@@ -546,7 +589,9 @@ export function createExtensionTracker({
       return connected(data && { items: data.items.map((item) => withProvider(item)), cursor: data.cursor, hasMore: data.hasMore });
     },
     get: async (itemId: string) => {
-      const data = await forwardAs('items.get', { id: itemId });
+      const direct = directIdentifierOf(itemId);
+      const routed = direct?.linked ? direct : null;
+      const data = await forwardAs('items.get', { id: routed?.identifier ?? itemId }, routed?.instance ?? null);
       return connected(data && { item: withProvider(data.item) });
     },
     states: async (containerId: string) => connected(await forwardAs('states.list', { containerId })),

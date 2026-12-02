@@ -64,7 +64,6 @@ export type TrackerConnectInfo = {
   instance: string | null;
   instances: { kind: 'fixed'; origin: string } | { kind: 'user'; label: string; placeholder?: string };
   hasClient: boolean;
-  clients?: string[];
   redirectUri: string | null;
 };
 
@@ -103,7 +102,7 @@ export type TrackerMappingView = {
 export type TrackerMappingRequest = { defaultProjectPath: unknown; containerProjectPaths: object };
 export type TrackerPreferences = { sessionComments: boolean };
 export type TrackerSessionStatusKind = 'started' | 'completed' | 'failure';
-export type TrackerSessionStatusInput = { kind: TrackerSessionStatusKind; sessionId: string; identifier?: string; sessionOrigin?: string };
+export type TrackerSessionStatusInput = { kind: TrackerSessionStatusKind; sessionId: string; identifier?: string; instance?: string; sessionOrigin?: string };
 export type TrackerSessionStatusResult = Connected<{ posted?: boolean; skipped?: string; commentId?: string }>;
 
 export type TrackerRuntimeEvent = {
@@ -145,7 +144,7 @@ export interface TrackerImplementation {
   states(containerId: string): Promise<Connected<{ states: TrackerWorkflowState[] }>>;
   updateState(input: { id: string; stateId: string }): Promise<Connected<{ item: TrackerItem | null }>>;
   liveSummaries(identifiers: string[]): Promise<Connected<{ items: TrackerLiveSummaryWire[] }>>;
-  matchUrl(url: string): string | null;
+  matchUrl(url: string): { identifier: string; instance?: string | null } | null;
   mapping?: {
     get(): Promise<Connected<TrackerMappingView>>;
     set(input: TrackerMappingRequest): Promise<Connected<TrackerMappingView>>;

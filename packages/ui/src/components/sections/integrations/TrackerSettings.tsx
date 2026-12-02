@@ -117,8 +117,6 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const needsInstance = Boolean(extension) && connect?.instances.kind === 'user'
     && (!connect.instance || (capabilities.multipleAccounts && adding));
   const instanceOrigin = needsInstance ? typedOrigin(instance) : connect?.instance ?? null;
-  const clientSites = connect?.clients ?? [];
-  const hasClientForTarget = instanceOrigin && clientSites.length > 0 ? clientSites.includes(instanceOrigin) : Boolean(connect?.hasClient);
   const tokenFormat = extension?.tracker.token;
   const needsUsername = takesToken && tokenFormat?.username === true;
   const createTokenUrl = tokenFormat?.createPath && instanceOrigin ? `${instanceOrigin}${tokenFormat.createPath}` : null;
@@ -153,7 +151,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           return;
         }
         const nextClientId = clientId.trim();
-        if (nextClientId || !hasClientForTarget) {
+        if (nextClientId || !connect?.hasClient) {
           if (!nextClientId) {
             toast.error(t('settings.integrations.tracker.toast.clientRequired'));
             return;
@@ -198,7 +196,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     } finally {
       setIsBusy(false);
     }
-  }, [clientId, clientSecret, hasClientForTarget, copy, extension, failureText, instance, instanceInput, needsInstance, provider, providerId, refreshTrackerStatus, stopWaiting, t, trackers]);
+  }, [clientId, clientSecret, connect?.hasClient, copy, extension, failureText, instance, instanceInput, needsInstance, provider, providerId, refreshTrackerStatus, stopWaiting, t, trackers]);
 
   const connectToken = React.useCallback(async () => {
     if (!trackers) return;
@@ -332,7 +330,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           />
         </SettingsStackedField>
       ) : null}
-      {formMethod === 'oauth' && !hasClientForTarget ? (
+      {formMethod === 'oauth' && !connect?.hasClient ? (
         <>
           <SettingsStackedField label={t('settings.integrations.tracker.field.clientId')} controlClassName="w-full max-w-none">
             <Input value={clientId} onChange={(event) => setClientId(event.target.value)} autoComplete="off" spellCheck={false} className={fieldClass} disabled={isBusy || isWaiting} />
@@ -390,7 +388,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
 
   const addAccount = () => {
     const picksSite = capabilities.multipleAccounts && connect?.instances.kind === 'user';
-    if (!extension || (!picksSite && formMethod === 'oauth' && !bothMethods && hasClientForTarget && !needsInstance)) {
+    if (!extension || (!picksSite && formMethod === 'oauth' && !bothMethods && connect?.hasClient && !needsInstance)) {
       void startConnect();
       return;
     }

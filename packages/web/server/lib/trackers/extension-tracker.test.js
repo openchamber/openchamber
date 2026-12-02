@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { trackerProviderTimeoutMs } from '@openchamber/sdk';
 
 import { createOutboundHandles } from '../source-control/outbound-handles.js';
-import { createTrackerAccounts, trackerAccountsPersistPath } from './extension-accounts.js';
+import { createTrackerAccounts, trackerAccountKey, trackerAccountsPersistPath } from './extension-accounts.js';
 import { buildExtensionTrackerDescriptor } from './extension-descriptor.js';
 import { createTrackerOAuth } from './extension-oauth.js';
 import { createExtensionTracker, isTrackerGuest, normalizeTrackerInstance } from './extension-tracker.js';
@@ -35,6 +35,7 @@ const trackerGuest = (overrides = {}) => ({
 });
 
 const INSTANCE = 'https://yt.example.com';
+const accountKey = (providerId, instance = INSTANCE) => trackerAccountKey(instance, providerId);
 const summary = (identifier = 'PROJ-1') => ({
   id: `id-${identifier}`, identifier, title: `Item ${identifier}`, url: `${INSTANCE}/issue/${identifier}`,
   state: { id: 's-1', name: 'Open', category: 'todo' }, priority: 'high', labels: [], assignee: null, container: { id: 'p-1', key: 'PROJ', name: 'Project' },
@@ -47,7 +48,7 @@ afterEach(async () => {
 });
 
 /** An adapter over a real account store and real handles, with a scripted service and a scripted server behind the handles. */
-const harness = async ({ guest = trackerGuest(), server = async () => new Response('{}', { status: 200 }), instance = null, wrapAccounts = (value) => value } = {}) => {
+const harness = async ({ guest = trackerGuest(), server = async () => new Response('{}', { status: 200 }), instance = null, instances, wrapAccounts = (value) => value } = {}) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-tracker-'));
   dirs.push(dir);
   let clock = Date.now();
@@ -78,7 +79,8 @@ const harness = async ({ guest = trackerGuest(), server = async () => new Respon
     return typeof answer === 'string' ? { status: 200, body: answer } : { status: 200, body: JSON.stringify(answer) };
   };
   const reconcile = vi.fn(async () => {});
-  const descriptor = buildExtensionTrackerDescriptor({ guestId: guest.id, contribution: guest.tracker, instance });
+  const descriptorInput = { guestId: guest.id, contribution: guest.tracker, instance };
+  const descriptor = buildExtensionTrackerDescriptor(instances ? { ...descriptorInput, instances } : descriptorInput);
   const tracker = createExtensionTracker({
     descriptor, guest, contribution: guest.tracker,
     currentGuest: async () => catalog,
@@ -108,7 +110,7 @@ describe('isTrackerGuest and the typed instance', () => {
     });
     await h.accounts.connect('ext-youtrack', {
       instance: INSTANCE,
-      account: { id: 'u-1', login: 'mona' },
+      account: { providerId: 'u-1', login: 'mona' },
       credential: { kind: 'token', token: 'secret-1', login: null },
     });
     await expect(h.tracker.list()).rejects.toThrow("Cannot read properties of null (reading 'header')");
@@ -151,7 +153,7 @@ describe('connecting an extension tracker with a token', () => {
   it('probes the instance, verifies through the service with a handle that carries the token, stores the account and reports it', async () => {
     const h = await harness();
     const view = await connect(h);
-    expect(view).toMatchObject({ instance: INSTANCE, activeAccountId: 'u-1', accounts: [{ id: 'u-1', login: 'mona', name: 'Mona', status: 'valid', method: 'token' }] });
+    expect(view).toMatchObject({ instance: INSTANCE, activeAccountId: accountKey('u-1'), accounts: [{ id: accountKey('u-1'), login: 'mona', name: 'Mona', status: 'valid', method: 'token' }] });
     expect(h.calls.map((call) => call.request.method)).toEqual(['auth.probe', 'auth.verify']);
     expect(h.calls[0].request).toMatchObject({ v: 1, provider: 'ext-youtrack', session: { instance: INSTANCE, account: null } });
     expect(h.calls[0].params).toMatchObject({ guestId: 'youtrack', path: '/tracker', method: 'POST', granted: ['service'] });
@@ -162,7 +164,7 @@ describe('connecting an extension tracker with a token', () => {
     const status = await h.tracker.auth.status({ origin: 'https://app.example.com' });
     expect(status).toMatchObject({
       connected: true,
-      account: { id: 'u-1', name: 'Mona', instance: INSTANCE, current: true, status: 'valid', method: 'token' },
+      account: { id: accountKey('u-1'), name: 'Mona', instance: INSTANCE, current: true, status: 'valid', method: 'token' },
       connect: { instance: INSTANCE, instances: { kind: 'user', label: 'Server address' }, hasClient: false, redirectUri: 'https://app.example.com/api/tracker/ext-youtrack/oauth/callback' },
     });
     expect(JSON.stringify(status)).not.toContain('secret-1');
@@ -224,11 +226,11 @@ describe('connecting an extension tracker with a token', () => {
     const first = connect(h, { token: 'secret-1' });
     await vi.waitFor(() => expect(releaseFirst).toBeDefined());
     const second = await connect(h, { token: 'secret-2' });
-    expect(second.activeAccountId).toBe('u-2');
+    expect(second.activeAccountId).toBe(accountKey('u-2'));
     releaseFirst();
     await expect(first).rejects.toMatchObject({ status: 409, code: 'CONNECT_SUPERSEDED' });
     const status = await h.tracker.auth.status();
-    expect(status.accounts.map((account) => account.id)).toEqual(['u-2']);
+    expect(status.accounts.map((account) => account.id)).toEqual([accountKey('u-2')]);
     expect(JSON.stringify(await h.accounts.read('ext-youtrack'))).not.toContain('secret-1');
   });
 
@@ -251,8 +253,8 @@ describe('connecting an extension tracker with a token', () => {
     await connect(h);
     h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-2', login: 'bob', name: 'Bob' } } });
     const view = await connect(h, { instance: other, token: 'secret-2' });
-    expect(view.accounts.map((account) => `${account.id}@${account.instance}`)).toEqual([`u-1@${INSTANCE}`, `u-2@${other}`]);
-    expect(view.activeAccountId).toBe('u-2');
+    expect(view.accounts.map((account) => `${account.id}@${account.instance}`)).toEqual([`${accountKey('u-1')}@${INSTANCE}`, `${accountKey('u-2', other)}@${other}`]);
+    expect(view.activeAccountId).toBe(accountKey('u-2', other));
     expect(view.instance).toBe(other);
 
     // The active account decides the server: the credential and its site travel together.
@@ -260,8 +262,8 @@ describe('connecting an extension tracker with a token', () => {
     expect(h.calls.at(-1).request.session).toMatchObject({ instance: other, account: { id: 'u-2', login: 'bob' } });
     expect(h.calls.at(-1).request.session.handle).toBeTruthy();
 
-    const switched = await h.tracker.auth.activate('u-1');
-    expect(switched).toMatchObject({ connected: true, account: { id: 'u-1', instance: INSTANCE }, connect: { instance: INSTANCE } });
+    const switched = await h.tracker.auth.activate(accountKey('u-1'));
+    expect(switched).toMatchObject({ connected: true, account: { id: accountKey('u-1'), instance: INSTANCE }, connect: { instance: INSTANCE } });
     await h.tracker.list();
     expect(h.calls.at(-1).request.session).toMatchObject({ instance: INSTANCE, account: { id: 'u-1' } });
     expect(await h.tracker.auth.activate('nope')).toBeNull();
@@ -269,7 +271,7 @@ describe('connecting an extension tracker with a token', () => {
     // Disconnecting the active account leaves the other account on its own server.
     expect(await h.tracker.auth.disconnect()).toEqual({ removed: true });
     const remaining = await h.tracker.auth.status();
-    expect(remaining.account).toMatchObject({ id: 'u-2', instance: other });
+    expect(remaining.account).toMatchObject({ id: accountKey('u-2', other), instance: other });
     expect(remaining.connect.instance).toBe(other);
     await h.tracker.list();
     expect(h.calls.at(-1).request.session).toMatchObject({ instance: other, account: { id: 'u-2' } });
@@ -277,7 +279,7 @@ describe('connecting an extension tracker with a token', () => {
     // Nothing typed: a connect uses the active account's server.
     h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-3', login: 'cara' } } });
     const joined = await h.tracker.auth.connectToken({ token: 'x' });
-    expect(joined).toMatchObject({ instance: other, activeAccountId: 'u-3' });
+    expect(joined).toMatchObject({ instance: other, activeAccountId: accountKey('u-3', other) });
   });
 
   it('with one account per tracker, another server is refused while accounts live here', async () => {
@@ -300,6 +302,28 @@ describe('reading and writing through an extension tracker', () => {
     expect(await h.tracker.mapping.get()).toEqual({ connected: false });
     expect(await h.tracker.mapping.set({ defaultProjectPath: '/repo', containerProjectPaths: {} })).toEqual({ connected: false });
     expect(h.calls).toHaveLength(0);
+  });
+
+  it('routes a URL lookup and a detail read to the account of that site, and refuses a site whose account is unusable', async () => {
+    const other = 'https://other.example.com';
+    const h = await harness({ instances: [INSTANCE, other] });
+    await connect(h);
+    // The same provider account id signs in on both servers.
+    h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-1', login: 'mona' } } });
+    await connect(h, { instance: other });
+    await h.tracker.list({ query: `${other}/issue/PROJ-9` });
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'items.get', input: { id: 'PROJ-9' }, session: { instance: other, account: { id: 'u-1' } } });
+    await h.tracker.get(`${INSTANCE}/issue/PROJ-7`);
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'items.get', input: { id: 'PROJ-7' }, session: { instance: INSTANCE, account: { id: 'u-1' } } });
+
+    // B is written off; A stays connected. The B link is refused, never answered with A's issue.
+    const stored = await h.accounts.read('ext-youtrack');
+    const onB = stored.accounts.find((account) => account.key === accountKey('u-1', other));
+    await h.accounts.markInvalid('ext-youtrack', onB.key, 'unauthorized', onB.revision);
+    const sent = h.calls.length;
+    await expect(h.tracker.list({ query: `${other}/issue/PROJ-9` })).rejects.toMatchObject({ status: 409, code: 'INSTANCE_NOT_CONNECTED' });
+    await expect(h.tracker.get(`${other}/issue/PROJ-9`)).rejects.toMatchObject({ status: 409, code: 'INSTANCE_NOT_CONNECTED' });
+    expect(h.calls).toHaveLength(sent);
   });
 
   it('forwards reads as the current account and sets the provider on every item, parent and child', async () => {
@@ -380,7 +404,7 @@ describe('reading and writing through an extension tracker', () => {
     await expect(h.tracker.list()).rejects.toMatchObject({ status: 401, kind: 'invalid-token' });
     const status = await h.tracker.auth.status();
     // Written off, not gone: the card shows the account with the reason, on its server, and can remove it.
-    expect(status).toMatchObject({ connected: false, accounts: [{ id: 'u-1', instance: INSTANCE, status: 'invalid', invalidReason: 'unauthorized', current: false }], connect: { instance: INSTANCE } });
+    expect(status).toMatchObject({ connected: false, accounts: [{ id: accountKey('u-1'), instance: INSTANCE, status: 'invalid', invalidReason: 'unauthorized', current: false }], connect: { instance: INSTANCE } });
     expect(h.warnings.join('\n')).toContain('refused');
     // With every account written off, reads answer disconnected and send nothing.
     const sent = h.calls.length;
@@ -416,7 +440,7 @@ describe('reading and writing through an extension tracker', () => {
     await expect(connect(h, { token: 'secret-2' })).rejects.toMatchObject({ status: 503, code: 'TRACKER_UNAVAILABLE' });
     await expect(h.tracker.sessionStatus.post({ kind: 'started', sessionId: 'ses_1', identifier: 'PROJ-1', sessionOrigin: 'https://app.example.com' })).resolves.toMatchObject({ skipped: 'disabled' });
     const status = await h.tracker.auth.status();
-    expect(status).toMatchObject({ connected: true, accounts: [{ id: 'u-1', status: 'valid' }] });
+    expect(status).toMatchObject({ connected: true, accounts: [{ id: accountKey('u-1'), status: 'valid' }] });
     // The deadline handed to the proxy, and to the handle, is the method's own.
     const byMethod = Object.fromEntries(h.calls.map((call) => [call.request.method, call.params.timeoutMs]));
     expect(byMethod['items.list']).toBe(trackerProviderTimeoutMs('items.list'));
@@ -447,7 +471,7 @@ describe('reading and writing through an extension tracker', () => {
     const result = await h.tracker.liveSummaries(identifiers);
     expect(result.connected && result.items).toHaveLength(60);
     expect(h.calls.filter((call) => call.request.method === 'items.liveSummaries').map((call) => call.request.input.identifiers.length)).toEqual([50, 10]);
-    expect(h.tracker.matchUrl('https://yt.example.com/issue/proj-7')).toBe('PROJ-7');
+    expect(h.tracker.matchUrl('https://yt.example.com/issue/proj-7')).toEqual({ identifier: 'PROJ-7', instance: INSTANCE });
     expect(h.tracker.matchUrl('https://other.example.com/issue/PROJ-7')).toBeNull();
   });
 
@@ -510,6 +534,36 @@ describe('session comments on an extension tracker', () => {
     await expect(post(h, { kind: 'started', sessionId: 'ses_5', identifier: 'not an identifier' })).rejects.toMatchObject({ code: 'INVALID' });
   });
 
+  it('posts a session comment to the site its session started on, never to the site active at the end', async () => {
+    const other = 'https://other.example.com';
+    const h = await harness({ instances: [INSTANCE, other] });
+    await connect(h);
+    h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-1', login: 'mona' } } });
+    await connect(h, { instance: other });
+    await h.tracker.preferences.set({ sessionComments: true });
+    // A session started on A keeps writing to A after the active account switches to B.
+    expect(await post(h, { kind: 'started', sessionId: 'ses_a', identifier: 'PROJ-1', instance: INSTANCE })).toMatchObject({ posted: true });
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'comments.create', session: { instance: INSTANCE, account: { id: 'u-1' } } });
+    await h.tracker.auth.activate(accountKey('u-1', other));
+    expect(await post(h, { kind: 'completed', sessionId: 'ses_a' })).toMatchObject({ posted: true });
+    expect(h.calls.at(-1).request.session).toMatchObject({ instance: INSTANCE });
+
+    // A session started on B keeps writing to B after the active account switches back to A.
+    expect(await post(h, { kind: 'started', sessionId: 'ses_b', identifier: 'PROJ-2', instance: other })).toMatchObject({ posted: true });
+    await h.tracker.auth.activate(accountKey('u-1', INSTANCE));
+    expect(await post(h, { kind: 'completed', sessionId: 'ses_b' })).toMatchObject({ posted: true });
+    expect(h.calls.at(-1).request.session).toMatchObject({ instance: other });
+
+    // B is written off: its session is skipped, and A is never asked to take the comment.
+    const stored = await h.accounts.read('ext-youtrack');
+    const onB = stored.accounts.find((account) => account.key === accountKey('u-1', other));
+    await h.accounts.markInvalid('ext-youtrack', onB.key, 'unauthorized', onB.revision);
+    const sent = h.calls.length;
+    expect(await post(h, { kind: 'started', sessionId: 'ses_c', identifier: 'PROJ-3', instance: other }))
+      .toEqual({ connected: true, posted: false, skipped: 'account-not-connected' });
+    expect(h.calls).toHaveLength(sent);
+  });
+
   it('two kinds posted at once keep both flags, and a post that finishes after removal leaves no record behind', async () => {
     const h = await harness();
     await connect(h);
@@ -563,7 +617,7 @@ describe('the browser sign-in of an extension tracker', () => {
     tokenServer();
     await expect(h.tracker.auth.completeAuthorization({ code: 'c', state: 'wrong', error: '', errorDescription: '' })).rejects.toMatchObject({ code: 'STATE_MISMATCH' });
     const view = await h.tracker.auth.completeAuthorization({ code: 'code-1', state: url.searchParams.get('state'), error: '', errorDescription: '' });
-    expect(view).toMatchObject({ instance: INSTANCE, activeAccountId: 'u-1', accounts: [{ id: 'u-1', method: 'oauth', status: 'valid' }] });
+    expect(view).toMatchObject({ instance: INSTANCE, activeAccountId: accountKey('u-1'), accounts: [{ id: accountKey('u-1'), method: 'oauth', status: 'valid' }] });
     // The exchange went to the token endpoint resolved against the instance, with the verifier; the service saw the bearer only through the handle.
     const exchange = fetch.mock.calls[0];
     expect(String(exchange[0])).toBe('https://yt.example.com/hub/api/rest/oauth2/token');
@@ -586,7 +640,7 @@ describe('the browser sign-in of an extension tracker', () => {
     await vi.waitFor(() => expect(release).toBeDefined());
     await expect(h.tracker.auth.completeAuthorization({ code: '', state: 'x', error: 'access_denied', errorDescription: 'The user said no' })).rejects.toMatchObject({ code: 'STATE_MISMATCH' });
     release();
-    expect(await tokenConnect).toMatchObject({ activeAccountId: 'u-2' });
+    expect(await tokenConnect).toMatchObject({ activeAccountId: accountKey('u-2') });
     await expect(h.tracker.auth.completeAuthorization({ code: '', state: againState, error: 'access_denied', errorDescription: 'The user said no' })).rejects.toMatchObject({ code: 'OAUTH_DENIED', message: 'The user said no' });
     await expect(h.tracker.auth.completeAuthorization({ code: '', state: againState, error: 'access_denied', errorDescription: '' })).rejects.toMatchObject({ code: 'STATE_MISMATCH' });
   });
@@ -606,23 +660,26 @@ describe('the browser sign-in of an extension tracker', () => {
     await vi.waitFor(() => expect(release).toBeDefined());
     await expect(h.tracker.auth.completeAuthorization({ code: '', state, error: 'access_denied', errorDescription: 'no' })).rejects.toMatchObject({ code: 'OAUTH_DENIED' });
     release();
-    expect(await tokenConnect).toMatchObject({ activeAccountId: 'u-2' });
+    expect(await tokenConnect).toMatchObject({ activeAccountId: accountKey('u-2') });
   });
 
-  it('a client saved before any account pins no server, and each server keeps its own client', async () => {
+  it('a client saved before any account starts a sign-in there; once an account exists its server is the only one', async () => {
     const h = await harness();
     await h.tracker.auth.setOAuthClient({ instance: 'https://typo.example.com', clientId: 'client-1', clientSecret: 's3' });
     // The card keeps asking for the address: a mistyped one is corrected by typing again.
-    expect((await h.tracker.auth.status()).connect).toMatchObject({ instance: null, hasClient: true, clients: ['https://typo.example.com'] });
+    expect((await h.tracker.auth.status()).connect).toMatchObject({ instance: null, hasClient: true });
+    const early = await h.tracker.auth.start({ origin: 'web', callbackOrigin: 'https://app.example.com' });
+    expect(new URL(early.authorizationUrl).origin).toBe('https://typo.example.com');
+
     const view = await connect(h);
     expect(view.instance).toBe(INSTANCE);
-    expect((await h.tracker.auth.status()).connect).toMatchObject({ instance: INSTANCE });
-    // A second server keeps its own client; the account's server still stands for the card.
-    await h.tracker.auth.setOAuthClient({ instance: 'https://other.example.com', clientId: 'client-2' });
-    expect(await h.accounts.readClient('ext-youtrack', INSTANCE, { authorizeUrl: `${INSTANCE}/hub/api/rest/oauth2/auth`, tokenUrl: `${INSTANCE}/hub/api/rest/oauth2/token` })).toBeNull();
-    const info = (await h.tracker.auth.status()).connect;
-    expect(info).toMatchObject({ instance: INSTANCE });
-    expect(info.clients.sort()).toEqual(['https://other.example.com', 'https://typo.example.com']);
+    // The saved client is on another server, so this server still needs one of its own.
+    expect((await h.tracker.auth.status()).connect).toMatchObject({ instance: INSTANCE, hasClient: false });
+    // A single connected site still stands: the saved client for another server does not switch the sign-in.
+    await expect(h.tracker.auth.start({ origin: 'web', callbackOrigin: 'https://app.example.com' })).rejects.toMatchObject({ code: 'CLIENT_MISSING' });
+    await expect(h.tracker.auth.setOAuthClient({ instance: 'https://other.example.com', clientId: 'client-2' })).rejects.toMatchObject({ code: 'INSTANCE_MISMATCH' });
+    const client = await h.tracker.auth.setOAuthClient({ instance: INSTANCE, clientId: 'client-1', clientSecret: 's3' });
+    expect(client).toMatchObject({ instance: INSTANCE, hasClient: true });
   });
 
   it('a disconnect between start and callback wins; the saved client stays until the last account leaves', async () => {

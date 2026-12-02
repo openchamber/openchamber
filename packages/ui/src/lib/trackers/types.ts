@@ -76,7 +76,6 @@ export type TrackerConnectInfo = {
   instance: string | null;
   instances: { kind: 'fixed'; origin: string } | { kind: 'user'; label: string; placeholder?: string };
   hasClient: boolean;
-  clients?: string[];
   redirectUri: string | null;
 };
 
@@ -150,6 +149,7 @@ export type TrackerSessionStatusPostInput = {
   kind: TrackerSessionStatusKind;
   sessionId: string;
   identifier?: string;
+  instance?: string;
   sessionOrigin?: string;
 };
 

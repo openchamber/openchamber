@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { enterpriseBlockedCapabilities } from '../guests/enterprise.js';
 import { createOutboundHandles } from '../source-control/outbound-handles.js';
-import { createTrackerAccounts, trackerAccountsPersistPath } from './extension-accounts.js';
+import { createTrackerAccounts, trackerAccountKey, trackerAccountsPersistPath } from './extension-accounts.js';
 import { createTrackerOAuth } from './extension-oauth.js';
 import { createExtensionTrackers } from './extension-trackers.js';
 import { createTrackerRegistry } from './registry.js';
@@ -99,7 +99,7 @@ describe('extension trackers follow the catalog', () => {
     const second = await h.registry.implementation('ext-youtrack');
     expect(second).not.toBe(first);
     release();
-    expect(await connecting).toMatchObject({ instance: 'https://yt.example.com', activeAccountId: 'u-1' });
+    expect(await connecting).toMatchObject({ instance: 'https://yt.example.com', activeAccountId: trackerAccountKey('https://yt.example.com', 'u-1') });
     expect((await second.auth.status()).connected).toBe(true);
   });
 
@@ -111,7 +111,7 @@ describe('extension trackers follow the catalog', () => {
     // The adapter asked for a reconcile; wait for it.
     await h.trackers.reconcile();
     expect(h.registry.descriptor('ext-youtrack').urlPatterns).toEqual([{ host: 'yt.example.com', path: expect.stringContaining('^/issue/') }]);
-    expect((await h.registry.implementation('ext-youtrack')).matchUrl('https://yt.example.com/issue/PROJ-1')).toBe('PROJ-1');
+    expect((await h.registry.implementation('ext-youtrack')).matchUrl('https://yt.example.com/issue/PROJ-1')).toEqual({ identifier: 'PROJ-1', instance: 'https://yt.example.com' });
     expect(h.emitChanged).toHaveBeenCalledTimes(2);
   });
 
@@ -129,14 +129,14 @@ describe('extension trackers follow the catalog', () => {
     expect(h.registry.descriptor('ext-youtrack').urlPatterns.map((pattern) => pattern.host)).toEqual(['c.example.com']);
     await tracker.auth.connectToken({ instance: 'https://a.example.com', token: 't' });
     await h.accounts.connect('ext-youtrack', {
-      instance: 'https://b.example.com', account: { id: 'u-2', login: 'bob' }, credential: { kind: 'token', token: 't2', login: null },
+      instance: 'https://b.example.com', account: { providerId: 'u-2', login: 'bob' }, credential: { kind: 'token', token: 't2', login: null },
     });
     await h.trackers.reconcile();
     expect(h.registry.descriptor('ext-youtrack').urlPatterns.map((pattern) => pattern.host)).toEqual(['a.example.com', 'b.example.com', 'c.example.com']);
     const second = await h.registry.implementation('ext-youtrack');
-    expect(second.matchUrl('https://b.example.com/issue/PROJ-2')).toBe('PROJ-2');
+    expect(second.matchUrl('https://b.example.com/issue/PROJ-2')).toEqual({ identifier: 'PROJ-2', instance: 'https://b.example.com' });
 
-    await h.accounts.removeAccount('ext-youtrack', 'u-2');
+    await h.accounts.removeAccount('ext-youtrack', trackerAccountKey('https://b.example.com', 'u-2'));
     await h.trackers.reconcile();
     expect(h.registry.descriptor('ext-youtrack').urlPatterns.map((pattern) => pattern.host)).toEqual(['a.example.com', 'c.example.com']);
     expect((await h.registry.implementation('ext-youtrack')).matchUrl('https://b.example.com/issue/PROJ-2')).toBeNull();
@@ -171,7 +171,7 @@ describe('extension trackers follow the catalog', () => {
     await h.trackers.reconcile();
     const tracker = await h.registry.implementation('ext-youtrack');
     await h.accounts.connect('ext-youtrack', {
-      instance: 'https://yt.example.com', account: { id: 'u-1', login: 'mona', name: 'Mona' }, credential: { kind: 'token', token: 'secret-1', login: null },
+      instance: 'https://yt.example.com', account: { providerId: 'u-1', login: 'mona', name: 'Mona' }, credential: { kind: 'token', token: 'secret-1', login: null },
     });
     // The catalog applies the policy on every read: a blocked guest keeps its row, loses the grant and names what was blocked.
     h.state.catalog = [guestRow({ capabilityGrants: [], enterpriseBlocked: ['service'] })];

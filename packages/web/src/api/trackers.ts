@@ -218,7 +218,7 @@ export const createWebTrackerAPI = ({
       if (await onLegacyWire()) return legacy.sessionStatusPost(provider, input);
       return call(provider, '/session-status', {
         method: 'POST',
-        body: JSON.stringify({ kind: input.kind, sessionId: input.sessionId, identifier: input.identifier, sessionOrigin: input.sessionOrigin }),
+        body: JSON.stringify({ kind: input.kind, sessionId: input.sessionId, identifier: input.identifier, instance: input.instance, sessionOrigin: input.sessionOrigin }),
       }, sessionStatusResultSchema, 'Failed to post session status');
     },
 

@@ -22,6 +22,8 @@ const patternSchema = z.string().min(1).max(2_048).refine(compiles);
 
 const flag = z.boolean().catch(false);
 
+export const TRACKER_URL_PATTERNS_MAX = 512;
+
 const descriptorSchema = z.object({
   id: trackerProviderIdSchema,
   name: z.string().min(1).max(64),
@@ -45,7 +47,7 @@ const descriptorSchema = z.object({
     path: patternSchema,
     query: z.object({ name: z.string().min(1).max(64) }).optional().catch(undefined),
   }).nullable().catch(null))
-    .max(8)
+    .max(TRACKER_URL_PATTERNS_MAX)
     .transform((patterns) => patterns.filter((pattern): pattern is { host: string; path: string; query?: { name: string } } => pattern !== null)),
   identifierPattern: patternSchema,
 }) satisfies z.ZodType<TrackerDescriptor>;
