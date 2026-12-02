@@ -23,7 +23,7 @@ console.log('[service] started by the login agent');
 
 const appVersion = JSON.parse(fs.readFileSync(launch.packageJsonPath, 'utf8')).version ?? '';
 const shell = process.env.SHELL || os.userInfo().shell || '/bin/zsh';
-const loginShellEnv = await createShellEnvironmentLoader({ env: { ...process.env, SHELL: shell } }).load().catch(() => null);
+const loginShellEnv = await createShellEnvironmentLoader({ env: { ...process.env, SHELL: shell } })().catch(() => null);
 
 Object.assign(process.env, buildServiceLaunchEnv({}, {
   ...launch,
