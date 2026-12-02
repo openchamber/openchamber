@@ -488,6 +488,44 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
     expect(staged(repo)).toHaveLength(count);
   });
 
+  it.runIf(path.sep === '/')('fails without committing another staged file whose status name lost its trailing space', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    write(repo, PLAIN, 'new plain\n');
+    write(repo, 'notes ', 'notes\n');
+    runGit(repo, ['add', '--', PLAIN, 'notes ']);
+    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [] })).rejects.toThrow(/did not match/);
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toEqual(['notes ', PLAIN].sort());
+  });
+
+  it.runIf(path.sep === '/')('fails without committing another staged file whose name is not UTF-8', async () => {
+    const repo = await repoWith({});
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'staged\n', encoding: 'utf8' }).trim();
+    const others = Array.from({ length: 70 }, (_, index) => Buffer.from(`100644 ${blob}\tother-${index}\0`));
+    execFileSync('git', ['update-index', '-z', '--index-info'], {
+      cwd: repo, input: Buffer.concat([...others, Buffer.from(`100644 ${blob}\tbad-`), Buffer.from([0xff]), Buffer.from('\0')]),
+    });
+    write(repo, PLAIN, 'new plain\n');
+    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] })).rejects.toThrow(/could not be read/);
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(staged(repo)).toHaveLength(71);
+  });
+
+  it.runIf(path.sep === '/')('fails without committing a deletion when a staged rename has a newline in its name', async () => {
+    const repo = await repoWith({ old: 'renamed\n' });
+    const head = runGit(repo, ['rev-parse', 'HEAD']).trim();
+    runGit(repo, ['mv', 'old', 'new\nname']);
+    // More other staged paths than the server narrows by pathspec.
+    for (let index = 0; index < 70; index += 1) write(repo, `other-${index}`, 'other\n');
+    runGit(repo, ['add', '--', '.']);
+    write(repo, PLAIN, 'new plain\n');
+    await expect(commit(repo, 'Add the plain page', { files: [PLAIN], stageFiles: [PLAIN] })).rejects.toThrow();
+    expect(runGit(repo, ['rev-parse', 'HEAD']).trim()).toBe(head);
+    expect(runGit(repo, ['ls-files', '-z', '--', 'old', 'new\nname'])).toBe('new\nname\0');
+  });
+
   it.runIf(path.sep === '/')('unstages the deletion of a file whose name starts with a colon', async () => {
     const repo = await repoWith({ ':name': 'committed\n' });
     runGit(repo, ['rm', '--quiet', '--', ':(literal):name']);

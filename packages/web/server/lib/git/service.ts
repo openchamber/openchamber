@@ -2,7 +2,7 @@ import { createGitPathError, expandDirectoryEntries, GIT_PATH_IS_NESTED_REPOSITO
 import { z } from 'zod';
 import { simpleGit } from './simple-git-loader.js';
 import { createSerialRefresh } from './serial-refresh.js';
-import { readIndexEntries, restoreIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
+import { readIndexEntries, restoreIndexEntries, unstageIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
 import { stripAppImageLauncherEnv } from '../inherited-env.js';
 import fs from 'fs';
 import path from 'path';
@@ -4008,7 +4008,7 @@ export async function commit(directory: string, message: string, options: { file
 
           if (otherStagedPaths.length > 0) {
             temporarilyUnstagedEntries = await readIndexEntries(git, otherStagedPaths);
-            await git.raw(['restore', '--staged', '--', ...otherStagedPaths.map(literalPathspec)]);
+            await unstageIndexEntries(git, feedGit, temporarilyUnstagedEntries);
           }
         }
 
