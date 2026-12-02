@@ -1,6 +1,7 @@
 import { describe, expect, test, beforeEach, afterEach, mock } from "bun:test"
 import type { PermissionRequest } from "@/types/permission"
 import type { WorktreeMetadata } from "@/types/worktree"
+import type { MessagePage } from "@/lib/opencode/client"
 import type { FormRequest } from "@/lib/opencode/model"
 import type { InputState } from "./input-store"
 
@@ -22,7 +23,9 @@ const sessionMessageRecords = new Map<string, Array<{ info: Message; parts: Part
 let sessionMessageRead: ((sessionID: string, messageID: string) => { info: Message; parts: Part[] } | Promise<{ info: Message; parts: Part[] }>) | null = null
 // Optional cursor pages for getSessionMessages: the request's cursor selects
 // the page by index, so a paged lookup can be pinned without the flat records.
-let cursorMessagePages: Array<{ items: Array<{ info: Message; parts: Part[] }>; cursor: { next?: string } }> | null = null
+let cursorMessagePages: Array<MessagePage | Error> | null = null
+// Runs once a page is read and before it is returned, so the server can change while the reply is held.
+let afterMessagePageRead: (() => void) | null = null
 const sessionRecords = new Map<string, Session>()
 // Records the server returns for a session no sync store holds, so a test can
 // shape the cache-miss read without the lookup chain finding the record.
@@ -137,6 +140,8 @@ mock.module("@/lib/opencode/client", () => ({
       replyCalls.push({ method: "session.messages", params: { sessionID: sessionId, directory, limit: options?.limit, cursor: options?.cursor } })
       await messageReadGate
       const page = cursorMessagePages ? cursorMessagePages[Number(options?.cursor ?? "0")] : undefined
+      afterMessagePageRead?.()
+      if (page instanceof Error) throw page
       if (page) return page
       return { items: sessionMessageRecords.get(sessionId) ?? [], cursor: {} }
     }),
@@ -623,7 +628,7 @@ import { agentUnavailableFrom, isFormRequestNotFoundError } from "./form-request
 import { INITIAL_STATE } from "./types"
 import type { State } from "./types"
 import type { DirectoryStore } from "./child-store"
-import type { Message, Metadata, Part, Session, SessionStatus, ToolPart } from "@/lib/opencode/model"
+import type { AssistantMessage, Message, Metadata, Part, Session, SessionStatus, ToolPart, UserMessage } from "@/lib/opencode/model"
 import type { LinkedGuestIssue, LinkedIssue } from "@/lib/linkedIssues"
 import { DEFERRED_ANSWER_LEAD_IN, DEFERRED_QUESTION_NOTE, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { buildFormAnswer, type FormValues } from "../components/chat/formCardState"
@@ -3122,6 +3127,36 @@ describe("forkAfterMessage", () => {
       expect(selectedSessions).toEqual([{ sessionId: forkedSession.id, directoryHint: sourceSession.directory }])
     })
 
+    for (const outcome of ["a 404", "a fork"] as const) {
+      test(`${entrypoint} neither retries nor opens after switching away and back while the fork returns ${outcome}`, async () => {
+        // SAFETY: the fork lookup reads only id, role, completion time and finish from these records.
+        const messages = [
+          message("msg-user-1", "user"),
+          { ...message("msg-answer-1", "assistant"), time: { created: 1, completed: 2 }, finish: "stop" },
+          message("msg-user-2", "user"),
+        ] as Message[]
+        const source = createStore({}, {
+          session: [sourceSession], message: { [sourceSession.id]: messages },
+          session_status: { [sourceSession.id]: { type: "busy" } },
+        })
+        const actions = await import("./session-actions")
+        actions.setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+        if (outcome === "a 404") sessionForkError = notFound("Message")
+        beforeSessionForkResolve = () => {
+          switchRuntimeEndpoint({ apiBaseUrl: "http://other-runtime.test", runtimeKey: "other-runtime" })
+          switchRuntimeEndpoint({ apiBaseUrl: "http://fork-runtime.test", runtimeKey: "fork-runtime" })
+        }
+
+        await (entrypoint === "forkAfterMessage"
+          ? actions.forkAfterMessage(sourceSession.id, "msg-answer-1")
+          : actions.forkFromLastCompletedTurn(sourceSession.id)).catch(() => null)
+
+        expect(replyCalls.filter((call) => call.method === "session.fork")).toHaveLength(1)
+        expect(selectedSessions).toEqual([])
+        expect(source.getState().session).toEqual([sourceSession])
+      })
+    }
+
     test(`${entrypoint} leaves the source open after two 404s`, async () => {
       const messages = [
         message("msg-user-1", "user"),
@@ -3464,9 +3499,36 @@ describe("forkFromLastCompletedTurn", () => {
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
     time: { created: 1, updated: 1 },
   }
-  // SAFETY: the turn lookup reads only id, role, time.completed, and finish.
-  const message = (id: string, role: "user" | "assistant", completed?: number, finish?: "stop" | "tool-calls") =>
-    ({ id, role, sessionID: sourceSession.id, finish, time: completed === undefined ? { created: 1 } : { created: 1, completed } }) as Message
+  const user = (id: string): UserMessage => ({ id, role: "user", sessionID: sourceSession.id, time: { created: 1 } })
+  const assistant = (id: string, completed?: number, finish?: AssistantMessage["finish"]): AssistantMessage => ({
+    id, role: "assistant", sessionID: sourceSession.id, agent: "build", providerID: "fixture", modelID: "repro",
+    time: { created: 1, completed }, finish,
+  })
+  const runningPrompt = user("u2")
+  const toolStep = assistant("a2-step", 3, "tool-calls")
+  const liveStep = assistant("a2-live")
+  const activeTurn = [runningPrompt, toolStep, liveStep]
+  const page = (messages: (Message | MessagePage["items"][number])[], next?: string): MessagePage => ({
+    items: messages.map((item) => "info" in item ? item : { info: item, parts: [] }), cursor: { next },
+  })
+  const ended: Message = { id: "idle-a1", role: "idle", sessionID: sourceSession.id, time: { created: 2 }, outcome: "succeeded" }
+  const lengthLimited = { ...assistant("a1", 3, "length"), time: { created: 1, streamed: 2, completed: 3 } }
+  const outputLimitNote: Message = {
+    id: "continue-after-limit", sessionID: sourceSession.id, role: "synthetic", time: { created: 3 },
+    text: "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.",
+  }
+  const limitTool = { ...buildToolPart("glob", sourceSession.id, "completed", "a2-limit"), tool: "glob" }
+
+  async function setupFork(messages: Message[], status: "busy" | "idle" = "busy") {
+    const source = createStore({}, {
+      session: [sourceSession],
+      message: { [sourceSession.id]: messages },
+      session_status: { [sourceSession.id]: { type: status } },
+    })
+    const { forkFromLastCompletedTurn, setActionRefs } = await import("./session-actions")
+    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+    return { source, fork: () => forkFromLastCompletedTurn(sourceSession.id) }
+  }
 
   beforeEach(() => {
     replyCalls.length = 0
@@ -3477,23 +3539,16 @@ describe("forkFromLastCompletedTurn", () => {
     beforeSessionForkResolve = null
   })
 
-  test("skips a running turn, including its already completed steps", async () => {
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2),
-      message("u2", "user"),
-      message("a2-step", "assistant", 3),
-      message("a2-live", "assistant"),
-    ]
-    const source = createStore({}, {
-      session: [sourceSession],
-      message: { [sourceSession.id]: transcript },
-      session_status: { [sourceSession.id]: { type: "busy" } },
-    })
-    const { forkFromLastCompletedTurn, setActionRefs } = await import("./session-actions")
-    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+  afterEach(() => {
+    cursorMessagePages = null
+    sessionMessageRead = null
+    afterMessagePageRead = null
+  })
 
-    await forkFromLastCompletedTurn(sourceSession.id)
+  test("skips a running turn, including its already completed steps", async () => {
+    const { fork } = await setupFork([user("u1"), assistant("a1", 2), runningPrompt, assistant("a2-step", 3), liveStep])
+
+    await fork()
 
     expect(replyCalls).toEqual([{
       method: "session.fork",
@@ -3501,54 +3556,204 @@ describe("forkFromLastCompletedTurn", () => {
     }])
   })
 
-  test("copies the whole transcript when the session is idle", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2)]
-    expect(findLastCompletedTurnMessageId(transcript, false)).toBe("a1")
+  for (const [window, local] of [["trimmed", activeTurn], ["evicted", activeTurn.slice(1)]] as const) {
+    test(`forks before the running turn when the old answer is outside the ${window} window`, async () => {
+      const context: Message = { id: "context-for-u2", sessionID: sourceSession.id, role: "synthetic", text: "Context for the running prompt", time: { created: 1 } }
+      cursorMessagePages = [
+        page([liveStep, toolStep], "1"),
+        page([runningPrompt], "2"),
+        page([context, assistant("a1", 2, "stop"), user("u1")]),
+      ]
+      const { fork, source } = await setupFork(local)
+      const loadedIDs = source.getState().message[sourceSession.id].map(({ id }) => id)
+
+      expect(await fork()).toEqual(sessionForkResult)
+
+      expect(replyCalls.filter((call) => call.method === "session.fork")).toEqual([{
+        method: "session.fork",
+        params: { sessionID: sourceSession.id, messageID: "context-for-u2", directory: sourceSession.directory },
+      }])
+      expect(selectedSessions).toEqual([{ sessionId: "session-fork", directoryHint: sourceSession.directory }])
+      expect(source.getState().message[sourceSession.id].map(({ id }) => id)).toEqual(loadedIDs)
+    })
+  }
+
+  for (const continuation of ["output-limit note", "reworded note", "local tool result", "compaction without a note"] as const) {
+    test(`leaves the length-limited step in the running turn after a ${continuation}`, async () => {
+      const lateSteer = user("u3")
+      const compaction: Message = { id: "auto-compact", role: "compaction", sessionID: sourceSession.id, time: { created: 3 }, reason: "auto", status: "completed", summary: "Running context" }
+      const note = continuation === "output-limit note" ? [outputLimitNote]
+        : continuation === "reworded note" ? [{ ...outputLimitNote, text: "The reply was cut at the output limit; continue in smaller steps." }]
+        : []
+      cursorMessagePages = [
+        page([liveStep, lateSteer, compaction], "1"),
+        page([
+          ...note,
+          { info: { ...lengthLimited, id: "a2-limit" }, parts: continuation === "local tool result" ? [limitTool] : [] },
+          runningPrompt, ended, assistant("a1", 2, "stop"), user("u1"),
+        ]),
+      ]
+      const { fork } = await setupFork([lateSteer, liveStep])
+
+      await fork()
+
+      expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
+    })
+  }
+
+  test("keeps a length-limited answer if the server confirms its turn ended", async () => {
+    const earlier = [user("u0"), assistant("a0", 1, "stop"), user("u1")]
+    cursorMessagePages = [page([liveStep, toolStep, runningPrompt], "1"), page([ended, outputLimitNote, lengthLimited, ...[...earlier].reverse()])]
+    const { fork } = await setupFork([...earlier, lengthLimited, ...activeTurn])
+
+    await fork()
+
+    expect(replyCalls[0]?.method).toBe("session.messages")
+    expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
   })
 
-  test("refuses when no turn has finished", async () => {
-    const source = createStore({}, {
-      session: [sourceSession],
-      message: { [sourceSession.id]: [message("u1", "user"), message("a1", "assistant")] },
-      session_status: { [sourceSession.id]: { type: "busy" } },
-    })
-    const { forkFromLastCompletedTurn, NothingToForkError, setActionRefs } = await import("./session-actions")
-    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
+  for (const { version, reply } of [
+    { version: "migrated OpenCode 1.x", reply: assistant("a1", 2, "length") },
+    { version: "OpenCode 2.0.2", reply: lengthLimited },
+    { version: "OpenCode 2.0.2 with a provider tool", reply: { info: lengthLimited, parts: [{ ...limitTool, messageID: "a1", executed: true }] } },
+  ]) {
+    test(`keeps the length-limited answer from ${version} without idle records`, async () => {
+      cursorMessagePages = [page([liveStep, toolStep, runningPrompt], "1"), page([reply, user("u1")])]
+      const { fork } = await setupFork(activeTurn)
 
-    await expect(forkFromLastCompletedTurn(sourceSession.id)).rejects.toThrow(NothingToForkError)
-    expect(replyCalls).toEqual([])
+      await fork()
+
+      expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
+    })
+  }
+
+  for (const [change, laterPages, before] of [
+    ["a prompt from another client", [page([liveStep, toolStep, runningPrompt, { id: "context-for-u2", sessionID: sourceSession.id, role: "synthetic", text: "Context", time: { created: 2 } }, ended, assistant("a1", 2, "stop"), user("u1")])], "context-for-u2"],
+    ["a revert of the read's newest record", [page([assistant("a1", 2, "stop"), user("u1")])], null],
+  ] as const) {
+    test(`keeps the idle snapshot after ${change} lands while the history read is held`, async () => {
+      cursorMessagePages = [page([ended, assistant("a1", 2, "stop"), user("u1")])]
+      afterMessagePageRead = () => {
+        afterMessagePageRead = null
+        cursorMessagePages = [...laterPages]
+      }
+      const { fork } = await setupFork([], "idle")
+
+      const result = fork()
+
+      if (before) {
+        expect(await result).toEqual(sessionForkResult)
+        expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe(before)
+      } else {
+        await expect(result).rejects.toThrow("Session history changed")
+        expect(replyCalls.some(({ method }) => method === "session.fork")).toBe(false)
+      }
+    })
+  }
+
+  test("leaves out a turn another client started before the idle snapshot's history read", async () => {
+    cursorMessagePages = [page([toolStep, runningPrompt, ended, assistant("a1", 2, "stop"), user("u1")])]
+    const { fork } = await setupFork([], "idle")
+
+    expect(await fork()).toEqual(sessionForkResult)
+
+    expect(replyCalls.find(({ method }) => method === "session.fork")?.params.messageID).toBe("u2")
+  })
+
+  const failedCompaction: Message = { id: "failed-compaction", role: "compaction", sessionID: sourceSession.id, time: { created: 3 }, reason: "auto", status: "failed", summary: "" }
+  for (const [name, remainder, before] of [
+    ["copies the idle transcript whole", [assistant("a1", 2, "stop")], undefined],
+    ["keeps a settled step when auto-compaction stopped the idle turn", [assistant("a1", 2, "tool-calls"), failedCompaction], "failed-compaction"],
+  ] as const) {
+    test(name, async () => {
+      const { fork } = await setupFork([user("u1"), ...remainder], "idle")
+
+      await fork()
+
+      expect(replyCalls).toEqual([{
+        method: "session.fork",
+        params: { sessionID: sourceSession.id, messageID: before, directory: sourceSession.directory },
+      }])
+    })
+  }
+
+  test("refuses when no turn has finished", async () => {
+    cursorMessagePages = [page([liveStep, toolStep], "1"), page([runningPrompt], "2"), page([])]
+    sessionMessageRead = (_sessionId, id) => {
+      if (id !== "u2") throw notFound("Message")
+      return { info: runningPrompt, parts: [] }
+    }
+    const { NothingToForkError } = await import("./session-actions")
+    const { fork } = await setupFork(activeTurn)
+
+    await expect(fork()).rejects.toThrow(NothingToForkError)
+    expect(replyCalls.map(({ method, params }) => [method, params.cursor ?? params.messageID])).toEqual([
+      ["session.messages", undefined], ["session.messages", "1"], ["session.messages", "2"], ["session.message", "u2"],
+    ])
     expect(selectedSessions).toEqual([])
   })
 
-  // OpenCode 2 opens turns without a user prompt too; the lookup must not
-  // treat those openers as part of the finished turn before them.
-  // SAFETY: the boundary lookup reads only role, time, and metadata; this
-  // fixture carries exactly the synthetic report fields readSubagentRun parses.
-  const subagentReport = {
+  for (const [failure, olderPage, error] of [
+    ["rejects", new Error("message read failed"), "message read failed"],
+    ["repeats its cursor", page([runningPrompt], "1"), "Session history pagination made no progress"],
+    ["is empty with more history promised", page([], "2"), "Session history pagination made no progress"],
+    ["looks terminal after its cursor anchor was deleted", page([]), "MessageNotFoundError"],
+  ] as const) {
+    test(`reports a history error when an older page ${failure}`, async () => {
+      cursorMessagePages = [page([liveStep, toolStep], "1"), olderPage]
+      const { fork } = await setupFork(activeTurn)
+
+      await expect(fork()).rejects.toThrow(error)
+      expect(replyCalls.some((call) => call.method === "session.fork")).toBe(false)
+      expect(selectedSessions).toEqual([])
+    })
+  }
+
+  for (const [outcome, firstPage] of [
+    ["returns a page", page([liveStep, toolStep], "1")],
+    ["rejects", new Error("message read failed")],
+  ] as const) {
+    test(`stops quietly after switching away and back even if the old read ${outcome}`, async () => {
+      cursorMessagePages = [firstPage, page([runningPrompt, assistant("a1", 2, "stop")])]
+      const { fork } = await setupFork(activeTurn)
+      let release = () => {}
+      messageReadGate = new Promise<void>((resolve) => { release = resolve })
+      try {
+        const result = fork()
+        switchRuntimeEndpoint({ apiBaseUrl: "http://other-runtime.test", runtimeKey: "other-runtime" })
+        switchRuntimeEndpoint({ apiBaseUrl: "http://fork-runtime.test", runtimeKey: "fork-runtime" })
+        release()
+        expect(await result).toBeNull()
+        expect(replyCalls.map((call) => call.method)).toEqual(["session.messages"])
+        expect(selectedSessions).toEqual([])
+      } finally {
+        messageReadGate = null
+      }
+    })
+  }
+
+  const subagentReport: Message = {
     id: "msg-subagent-report",
     role: "synthetic",
     sessionID: sourceSession.id,
     time: { created: 1 },
     metadata: { source: "subagent", childID: "child-1", state: "completed" },
     text: "<subagent>\nchild done\n</subagent>",
-  } as Message
-  // SAFETY: the boundary lookup reads only role and time; compaction is a
-  // TURN_BOUNDARY_ROLES member, so no other Message field is dereferenced.
-  const compactionOpener = {
+  }
+  const compactionOpener: Message = {
     id: "msg-compaction-opener",
     role: "compaction",
     sessionID: sourceSession.id,
     time: { created: 1 },
-  } as Message
-  // SAFETY: the boundary lookup reads only role and time; shell is a
-  // TURN_BOUNDARY_ROLES member, so no other Message field is dereferenced.
-  const shellOpener = {
+    reason: "manual", status: "completed", summary: "Earlier context",
+  }
+  const shellOpener: Message = {
     id: "msg-shell-opener",
     role: "shell",
     sessionID: sourceSession.id,
     time: { created: 1 },
-  } as Message
+    shellID: "shell-1", command: "pwd", status: "running",
+  }
   const shellCompletion: Message = {
     id: "msg-shell-completion",
     role: "synthetic",
@@ -3558,90 +3763,30 @@ describe("forkFromLastCompletedTurn", () => {
     text: "<shell>\ndone\n</shell>",
   }
 
-  test("finds the finished reply when the running turn resumed from a background subagent", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), subagentReport, message("a-live", "assistant")]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
+  for (const [name, tail, before] of [
+    // OpenCode 2 opens turns without a user prompt too; the lookup must not
+    // treat those openers as part of the finished turn before them.
+    ["cuts at a background subagent report that opens a turn", [subagentReport], "msg-subagent-report"],
+    ["cuts at a background command result that opens a turn", [shellCompletion], "msg-shell-completion"],
+    ["cuts at a compaction that opens a turn", [compactionOpener], "msg-compaction-opener"],
+    ["cuts at a shell run that opens a turn", [shellOpener], "msg-shell-opener"],
+    // OpenCode steers these into a turn that is still running: they arrive right
+    // after a step that ended on tool calls, so they do not open a new turn.
+    ["leaves a report steered into the running turn in the parent", [runningPrompt, toolStep, subagentReport], "u2"],
+    ["leaves a mid-turn compaction in the parent", [runningPrompt, toolStep, compactionOpener], "u2"],
+    ["leaves a prompt steered into the running turn in the parent", [runningPrompt, toolStep, user("u3")], "u2"],
+  ] as const) {
+    test(name, async () => {
+      const { fork } = await setupFork([user("u1"), assistant("a1", 2), ...tail, liveStep])
 
-  test("finds the finished reply when the running turn resumed from a background command", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), shellCompletion, message("a-live", "assistant")]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
+      await fork()
 
-  test("finds the finished reply when the running turn was opened by a compaction", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), compactionOpener, message("a-live", "assistant")]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  test("finds the finished reply when the running turn was opened by a shell run", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), shellOpener, message("a-live", "assistant")]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  // OpenCode steers these into a turn that is still running: they arrive right
-  // after a step that ended on tool calls, so they do not open a new turn.
-  test("does not treat a report steered into the running turn as its opener", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2, "stop"),
-      message("u2", "user"),
-      message("a2", "assistant", 3, "tool-calls"),
-      subagentReport,
-      message("a-live", "assistant"),
-    ]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  test("does not treat a compaction inside the running turn as its opener", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2, "stop"),
-      message("u2", "user"),
-      message("a2", "assistant", 3, "tool-calls"),
-      compactionOpener,
-      message("a-live", "assistant"),
-    ]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  test("does not treat a prompt typed during the running turn as its opener", async () => {
-    const { findLastCompletedTurnMessageId } = await import("./session-actions")
-    const transcript = [
-      message("u1", "user"),
-      message("a1", "assistant", 2, "stop"),
-      message("u2", "user"),
-      message("a2", "assistant", 3, "tool-calls"),
-      message("u3", "user"),
-      message("a-live", "assistant"),
-    ]
-    expect(findLastCompletedTurnMessageId(transcript, true)).toBe("a1")
-  })
-
-  test("forks from the finished reply while a subagent-resumed turn streams", async () => {
-    const transcript = [message("u1", "user"), message("a1", "assistant", 2), subagentReport, message("a-live", "assistant")]
-    const source = createStore({}, {
-      session: [sourceSession],
-      message: { [sourceSession.id]: transcript },
-      session_status: { [sourceSession.id]: { type: "busy" } },
+      expect(replyCalls).toEqual([{
+        method: "session.fork",
+        params: { sessionID: sourceSession.id, messageID: before, directory: sourceSession.directory },
+      }])
     })
-    const { forkFromLastCompletedTurn, setActionRefs } = await import("./session-actions")
-    setActionRefs(createChildStores([[sourceSession.directory, source]]), () => sourceSession.directory)
-
-    await forkFromLastCompletedTurn(sourceSession.id)
-
-    // Cut at the subagent report: the finished reply is kept, the in-flight
-    // turn after it is not copied into the fork.
-    expect(replyCalls).toEqual([{
-      method: "session.fork",
-      params: { sessionID: sourceSession.id, messageID: "msg-subagent-report", directory: sourceSession.directory },
-    }])
-  })
+  }
 })
 
 describe("revertToMessage passes session directory", () => {
