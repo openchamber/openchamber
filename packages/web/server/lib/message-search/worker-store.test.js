@@ -37,6 +37,28 @@ describe('the message search store that closes when idle', () => {
     }
   });
 
+  it('closes cleanly while a reopen is failing, so a rebuild can replace the index', async () => {
+    vi.useFakeTimers();
+    try {
+      let opens = 0;
+      let failReopen = () => {};
+      const store = await createIdleClosingStore(() => {
+        opens += 1;
+        if (opens === 1) return Promise.resolve({ counts: async () => ({}), close: async () => undefined });
+        return new Promise((_, reject) => { failReopen = () => reject(new Error('database disk image is malformed')); });
+      }, { idleMs: 1_000 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      const read = store.counts();
+      await vi.advanceTimersByTimeAsync(0);
+      const closed = store.close();
+      failReopen();
+      await expect(read).rejects.toThrow('malformed');
+      await expect(closed).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('never closes under a call in flight', async () => {
     vi.useFakeTimers();
     try {

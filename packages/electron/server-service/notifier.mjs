@@ -18,12 +18,16 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
 
   const start = () => {
     const child = spawn(binary, [appId], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    child.on('error', (error) => log.warn('[service] the notifier could not start:', error?.message || error));
-    child.stdin.on('error', () => {});
-    child.stderr.on('data', (chunk) => log.warn(`[notifier] ${String(chunk).trim()}`));
-    child.once('exit', () => {
+    const forget = () => {
       if (kept === child) kept = null;
+    };
+    child.on('error', (error) => {
+      forget();
+      log.warn('[service] the notifier could not start:', error?.message || error);
     });
+    child.stdin.on('error', forget);
+    child.stderr.on('data', (chunk) => log.warn(`[notifier] ${String(chunk).trim()}`));
+    child.once('close', forget);
     return child;
   };
 
@@ -36,8 +40,7 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
         return true;
       }
       kept ??= start();
-      kept.stdin.write(line);
-      return true;
+      return kept.stdin.write(line);
     },
     close: () => kept?.stdin.end(),
   };

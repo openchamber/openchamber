@@ -38,11 +38,10 @@ pub fn run(app_name: &str) -> Result<(), String> {
     let notifications = proxy(&connection).map_err(|error| error.to_string())?;
     let (sender, events) = mpsc::channel::<Event>();
 
+    let signals = proxy(&connection).map_err(|error| error.to_string())?;
+    let stream = signals.receive_all_signals().map_err(|error| error.to_string())?;
     let signal_sender = sender.clone();
-    let signal_connection = connection.clone();
     std::thread::spawn(move || {
-        let Ok(signals) = proxy(&signal_connection) else { return };
-        let Ok(stream) = signals.receive_all_signals() else { return };
         for message in stream {
             let header = message.header();
             let member = header.member().map(|name| name.to_string()).unwrap_or_default();
@@ -89,7 +88,12 @@ pub fn run(app_name: &str) -> Result<(), String> {
             Ok(Event::InputClosed) => input_open = false,
             Ok(Event::Invoked(id)) => {
                 if let Some(Some(url)) = open.get(&id) {
-                    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                    let url = url.clone();
+                    std::thread::spawn(move || {
+                        if let Ok(mut opener) = std::process::Command::new("xdg-open").arg(url).spawn() {
+                            let _ = opener.wait();
+                        }
+                    });
                 }
             }
             Ok(Event::Closed(id)) => {

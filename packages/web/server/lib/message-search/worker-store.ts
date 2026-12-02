@@ -295,7 +295,7 @@ export const createIdleClosingStore = async (
       const store = current;
       current = null;
       await closing;
-      if (store) await (await store).close();
+      if (store) await store.then((opened) => opened.close(), () => undefined);
     },
   };
 };

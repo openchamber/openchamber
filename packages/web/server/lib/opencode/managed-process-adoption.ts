@@ -26,7 +26,8 @@ export const managedLaunchFingerprint = async (binary: string, args: string[]) =
     const stat = await fs.stat(mountedPath(file) && APPIMAGE ? APPIMAGE : file, { bigint: true });
     return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   }));
-  return createHash('sha256').update(JSON.stringify([normalize(binary), args.map(normalize), files])).digest('hex');
+  const launchArgs = args.filter((arg) => !arg.startsWith('--title='));
+  return createHash('sha256').update(JSON.stringify([normalize(binary), launchArgs.map(normalize), files])).digest('hex');
 };
 
 export const managedUserEnvironmentKeyList = 'OPENCHAMBER_MANAGED_USER_ENV_KEYS';

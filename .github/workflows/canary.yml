@@ -170,6 +170,7 @@ jobs:
           bun run prepare:opencode-server
           bun run verify:opencode-server
           bun run prepare:ripgrep
+          bun run build:notifier
           bun run bundle:main
           bun run rebuild:native
           # package.mjs applies the Canary icons (scripts/canary-build-config.mjs).
@@ -295,6 +296,7 @@ jobs:
           bun run prepare:opencode-server
           bun run verify:opencode-server
           bun run prepare:ripgrep
+          bun run build:notifier
 
       - name: Bundle main process
         working-directory: packages/electron
@@ -359,6 +361,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust for the notifier
+        shell: bash
+        run: |
+          if ! command -v cargo > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
         with:
           ref: ${{ needs.prepare.outputs.sha }}
 
@@ -420,6 +430,7 @@ jobs:
           bun run prepare:opencode-server
           bun run verify:opencode-server
           bun run prepare:ripgrep
+          bun run build:notifier
           bun run bundle:main
           bun run rebuild:native
           node ./scripts/package.mjs --linux --${{ matrix.arch }} --publish=never

@@ -24,6 +24,12 @@ takes the app's id as its only argument. A click opens `url`, an
   AppUserModelID with protocol activation and exits, so it never has to stay
   alive for the click.
 - A notification with the same tag replaces the previous one.
+- Linux: the helper subscribes to the click and close signals before it reads
+  its first notification, and exits with an error when it cannot.
+- Packaging builds it for the target architecture (`build:notifier`, in every
+  release workflow), and the Windows signing flow signs it with the app.
+  Windows still needs a toast activator CLSID on the Start menu shortcut, or
+  Action Center drops a toast whose app has exited before the user clicks it.
 
 ## Decisions
 
