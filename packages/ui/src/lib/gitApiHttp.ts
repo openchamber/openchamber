@@ -211,7 +211,7 @@ const networkOperationTracking = new Map<string, NetworkOperationTracking>();
 
 const isSafeDisplayEndpoint = (value: string): boolean => {
   if (!value.includes('://')) {
-    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     return Boolean(match && !/[?#]/.test(value) && !match[1].startsWith('-')
       && match[1].split('/').every((part) => part && part !== '.' && part !== '..'));
   }
