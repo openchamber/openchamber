@@ -281,6 +281,7 @@ mock.module("@/stores/useConfigStore", () => ({
     }),
   },
   selectConfigAgentsForDirectory: () => listedAgents.map((id) => ({ id })),
+  selectProvidersForDirectory: () => [],
   selectCatalogLoadedForDirectory: () => true,
 }))
 
