@@ -311,9 +311,16 @@ describe('reading and writing through an extension tracker', () => {
     // The same provider account id signs in on both servers.
     h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-1', login: 'mona' } } });
     await connect(h, { instance: other });
-    await h.tracker.list({ query: `${other}/issue/PROJ-9` });
-    expect(h.calls.at(-1).request).toMatchObject({ method: 'items.get', input: { id: 'PROJ-9' }, session: { instance: other, account: { id: 'u-1' } } });
-    await h.tracker.get(`${INSTANCE}/issue/PROJ-7`);
+    h.answers['items.get'] = (request) => ({
+      ok: true,
+      data: { item: { ...summary(request.input.id), url: `${request.session.instance}/issue/${request.input.id}` } },
+    });
+    // The same issue key lives on both servers: the B link answers B's item, never A's.
+    const fromB = await h.tracker.list({ query: `${other}/issue/PROJ-7` });
+    expect(fromB).toMatchObject({ items: [{ identifier: 'PROJ-7', url: `${other}/issue/PROJ-7` }] });
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'items.get', input: { id: 'PROJ-7' }, session: { instance: other, account: { id: 'u-1' } } });
+    const fromA = await h.tracker.get(`${INSTANCE}/issue/PROJ-7`);
+    expect(fromA).toMatchObject({ item: { identifier: 'PROJ-7', url: `${INSTANCE}/issue/PROJ-7` } });
     expect(h.calls.at(-1).request).toMatchObject({ method: 'items.get', input: { id: 'PROJ-7' }, session: { instance: INSTANCE, account: { id: 'u-1' } } });
 
     // B is written off; A stays connected. The B link is refused, never answered with A's issue.
@@ -321,8 +328,8 @@ describe('reading and writing through an extension tracker', () => {
     const onB = stored.accounts.find((account) => account.key === accountKey('u-1', other));
     await h.accounts.markInvalid('ext-youtrack', onB.key, 'unauthorized', onB.revision);
     const sent = h.calls.length;
-    await expect(h.tracker.list({ query: `${other}/issue/PROJ-9` })).rejects.toMatchObject({ status: 409, code: 'INSTANCE_NOT_CONNECTED' });
-    await expect(h.tracker.get(`${other}/issue/PROJ-9`)).rejects.toMatchObject({ status: 409, code: 'INSTANCE_NOT_CONNECTED' });
+    await expect(h.tracker.list({ query: `${other}/issue/PROJ-7` })).rejects.toMatchObject({ status: 409, code: 'INSTANCE_NOT_CONNECTED' });
+    await expect(h.tracker.get(`${other}/issue/PROJ-7`)).rejects.toMatchObject({ status: 409, code: 'INSTANCE_NOT_CONNECTED' });
     expect(h.calls).toHaveLength(sent);
   });
 
