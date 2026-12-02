@@ -1,8 +1,7 @@
-import path from 'node:path';
 import { z } from 'zod';
 import { ENTERPRISE_MODE_ERROR } from '../enterprise-mode.js';
 import type { LegacyAuthEntry } from '../opencode/auth.js';
-import type { JevAnswers, JevRequest, RoutingPermission } from './jev.js';
+import type { JevAnswers, JevRequest } from './jev.js';
 
 export const OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions';
 export const OPENAI_DECISIONS_MODEL = 'gpt-6-luna';
@@ -87,25 +86,6 @@ const responseSchema = z.object({
     z.object({ name: z.string(), type: z.literal('choice'), choice: z.string(), confidence: probability }),
   ])),
 });
-
-const permissionPaths = z.array(z.string().min(1).max(1024)).min(1).max(32);
-const hasControlCharacter = (text: string) => {
-  for (const char of text) {
-    const code = char.charCodeAt(0);
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
-};
-
-export const openAIPermissionEvidence = (permission: RoutingPermission) => {
-  if (permission.action !== 'read') return null;
-  const paths = permissionPaths.safeParse(permission.resources);
-  if (!paths.success || paths.data.some((p) =>
-    path.posix.isAbsolute(p) || path.win32.isAbsolute(p)
-    || /[\\:*?[\]~]/u.test(p) || hasControlCharacter(p) || p.split('/').includes('..')
-  )) return null;
-  return { action: permission.action, resources: paths.data };
-};
 
 const encodeRequest = ({ state, questions }: JevRequest, key: string) => {
   const input = JSON.stringify(state);

@@ -40,8 +40,8 @@ Auto. There is no env gate — the feature shipped dark behind
   first maps the request to Google's shape (`toGeminiDecisionsRequest`). The first timed-out
   request per Jev or Gemini endpoint keeps running in the background (see the decision
   below).
-- `openai-decisions.ts` owns direct OpenAI credential eligibility, permission
-  evidence, HTTP encoding and answer validation. Its results use the same
+- `openai-decisions.ts` owns direct OpenAI credential eligibility, HTTP
+  encoding and answer validation. Its results use the same
   internal scores as the other sources.
 - `history.ts` — the last three settled turns through session assist's
   `loadAssistContext` (text parts only, attached quotes included, no files or
@@ -115,15 +115,11 @@ Auto. There is no env gate — the feature shipped dark behind
 - The safety net accepts only on a verdict from Jev. With no usable
   classification provider it holds quietly (the session behaves like `ask`);
   when a classifier fails it holds and broadcasts `openchamber:routing.safety-skipped`
-  with the error. Jev and Gemini failures can be retried on reconnect. An OpenAI
-  hold stays manual for that permission until `permission.replied`, even when
-  the OpenAI key disappears and another classifier is available. It runs whether
+  with the error. Failures can be retried on reconnect. Safety Net runs whether
   or not Auto routing is enabled: the routing config's
   `safetyNet.enabled` is no longer read except once, by
   `legacySafetyNetEnabled`, when the permission policy converts pre-modes
   entries. `safetyNet.threshold` still applies.
-  An OpenAI acceptance is never cached and the permission responder checks the
-  live enterprise policy again immediately before acting on it.
 - A category without a model uses the fallback model *and* variant; a variant
   only travels with the model it was chosen for. A category agent replaces the
   session's agent, and the runtime remembers which agent it replaced. A send
@@ -401,19 +397,20 @@ Classification providers:
   adds yes/no criteria to predicate instructions. It maps answers by name;
   `choice.confidence` drives Auto and `predicate.probability` becomes `noul`.
   One refusal, missing answer or invalid answer fails the entire batch. Auto
-  uses the model fallback, Safety Net waits, and turn-end and goal checks
+  uses the model fallback, and turn-end and goal checks
   follow their existing failure paths. It sends no redirects or retries and
   caps the request at 256 KiB and the response at 64 KiB.
 
-  Safety Net sends only the action and concrete relative paths for a read.
-  Commands, edits and other actions whose full effect needs extra evidence
-  stay manual. Permission metadata can contain commands, file contents and
-  secrets, so it never goes to OpenAI. The model does not widen this evidence.
-  When OpenAI is selected but unavailable, Safety Net holds without using
-  another classifier or reusing its approvals. Losing a credential must not
-  widen permission evidence or what can be accepted automatically.
+  Safety Net is unavailable while OpenAI Decisions is the selected classifier,
+  even if another classifier is answering for Auto. It leaves requests for
+  the user before building a permission payload or reusing a cached approval.
+  This keeps permission details off the direct OpenAI endpoint and avoids a
+  separate approval policy for one classifier.
   Enterprise mode blocks direct calls, including when OpenAI already serves
   the session through OpenCode; a Jev pin cannot enable the direct adapter.
+  Auto resolves the scoped credential context once per send. It rechecks the
+  current classifier choice and enterprise policy at dispatch without looking
+  up the same OpenAI credential again.
 - `typesafe`: `api.typesafe.ai/v1/systemone` as `jev-latest` with the key saved
   in `routing-auth.json`. Saving a key also picks it.
 - `custom`: any endpoint that speaks the System One API, with the URL, model
@@ -461,8 +458,8 @@ fallback either: a Google key in OpenCode or the environment is no choice to
 send excerpts to Google, and a user who picked another source before Gemini
 existed would otherwise start doing so the day that pick stops working.
 OpenAI is also never a fallback destination. If OpenAI is picked and its key
-becomes unavailable, the existing availability fallback order applies without
-changing the saved pick, except that Safety Net leaves the permission manual.
+becomes unavailable, the existing availability fallback order still applies to
+Auto and other supported features without changing the saved pick.
 An OpenAI request failure never tries another classifier.
 The OpenCode keys are read on every request, so a key added or removed in
 OpenCode counts from the next request on.
@@ -489,14 +486,14 @@ limited time", and the keys are what users fall back to when it ends.
 ## Events
 
 Broadcast on the OpenChamber control stream: `openchamber:routing.updated`
-(availability, including `jevAvailable`), `openchamber:routing.decision` (per
+(availability, including `jevAvailable` and `safetyNetAvailable`), `openchamber:routing.decision` (per
 send), `openchamber:routing.permission-held`,
 `openchamber:routing.safety-skipped`. Showing the held request itself is not
 routing's job: the permission auto-accept runtime reports every request it
 left for the user (`../permission-auto-accept/DOCUMENTATION.md`).
 
 `/api/routing` keeps `jevSource` (`typesafe` or `zen-free`) for clients from
-before the classifier pick and adds `jevAvailable`, `classifier` and
+before the classifier pick and adds `jevAvailable`, `safetyNetAvailable`, `classifier` and
 `classification` (both `selected`, `effective`, `sources`). `classification`
 is the full picture. `classifier` is what v2.0.2 clients parse: their schema
 knows only `zen-promo`, `zen-key` and `typesafe` and rejects the whole state

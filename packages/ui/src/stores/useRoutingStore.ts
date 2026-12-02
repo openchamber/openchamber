@@ -39,7 +39,7 @@ interface RoutingStoreState extends RoutingState {
   load: () => Promise<void>;
   resetForRuntime: () => void;
   applyState: (state: RoutingState) => void;
-  applyAvailability: (state: { available: boolean; autoReady: boolean; jevAvailable: boolean; tokenPresent: boolean; jevSource: RoutingJevSource }) => void;
+  applyAvailability: (state: { available: boolean; autoReady: boolean; jevAvailable: boolean; safetyNetAvailable?: boolean | undefined; tokenPresent: boolean; jevSource: RoutingJevSource }) => void;
   recordDecision: (decision: RoutingDecision) => void;
   holdPermission: (held: RoutingHeldPermission) => void;
   releasePermission: (permissionId: string) => void;
@@ -86,8 +86,8 @@ export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
     set({ ...state, held: state.heldPermissions ? heldRecord(state.heldPermissions) : get().held, loaded: true, loadError: null });
   },
 
-  applyAvailability: ({ available, autoReady, jevAvailable, tokenPresent, jevSource }) => {
-    set({ available, autoReady, jevAvailable, tokenPresent, jevSource });
+  applyAvailability: ({ available, autoReady, jevAvailable, safetyNetAvailable, tokenPresent, jevSource }) => {
+    set({ available, autoReady, jevAvailable, safetyNetAvailable: safetyNetAvailable ?? false, tokenPresent, jevSource });
     if (available) void get().load();
   },
 
@@ -159,4 +159,6 @@ export const useRoutingStore = create<RoutingStoreState>()((set, get) => ({
 
 export const selectAutoReady = (state: RoutingStoreState): boolean => state.available && state.autoReady;
 
-export const selectSafetyNetAvailable = (state: RoutingStoreState): boolean => state.available && state.jevAvailable;
+export const selectClassifierAvailable = (state: RoutingStoreState): boolean => state.available && state.jevAvailable;
+
+export const selectSafetyNetAvailable = (state: RoutingStoreState): boolean => state.available && state.safetyNetAvailable;

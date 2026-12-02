@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { useRoutingStore, selectAutoReady, selectSafetyNetAvailable } from './useRoutingStore';
+import { useRoutingStore, selectAutoReady, selectClassifierAvailable, selectSafetyNetAvailable } from './useRoutingStore';
 import { ROUTING_UNAVAILABLE } from '@/lib/routing/routingApi';
 
 describe('useRoutingStore', () => {
@@ -15,11 +15,24 @@ describe('useRoutingStore', () => {
     expect(selectAutoReady(useRoutingStore.getState())).toBe(false);
   });
 
-  test('offers the safety net only while a classification provider answers', () => {
-    expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(false);
-    useRoutingStore.getState().applyState({ ...ROUTING_UNAVAILABLE, available: true, jevAvailable: true });
+  test('uses the safety net capability independently of Auto and other classifier features', () => {
+    const { applyState, applyAvailability, resetForRuntime } = useRoutingStore.getState();
+    const capabilities = { available: true, autoReady: true, jevAvailable: true, tokenPresent: true, jevSource: 'typesafe' } as const;
+    applyState({ ...ROUTING_UNAVAILABLE, ...capabilities, safetyNetAvailable: true });
     expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(true);
-    useRoutingStore.getState().applyState({ ...ROUTING_UNAVAILABLE, available: true, jevAvailable: false });
+
+    applyAvailability({ ...capabilities, safetyNetAvailable: false });
+    const updated = useRoutingStore.getState();
+    expect(selectAutoReady(updated)).toBe(true);
+    expect(selectClassifierAvailable(updated)).toBe(true);
+    expect(selectSafetyNetAvailable(updated)).toBe(false);
+
+    applyAvailability({ ...capabilities, safetyNetAvailable: true });
+    expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(true);
+    applyAvailability(capabilities);
+    expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(false);
+    expect(selectClassifierAvailable(useRoutingStore.getState())).toBe(true);
+    resetForRuntime();
     expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(false);
   });
 

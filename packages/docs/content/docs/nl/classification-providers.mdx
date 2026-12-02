@@ -66,13 +66,13 @@ Heeft de provider **Google** in OpenCode al een API-sleutel, dan kunt u het veld
 
 ### OpenAI Decisions
 
-Stuurt classificatieverzoeken rechtstreeks naar OpenAI. Onder [Wat krijgt Jev te zien?](#wat-krijgt-jev-te-zien) staat welke gespreksgegevens een classificatieprovider kan ontvangen. Met OpenAI Decisions verstuurt het vangnet alleen toegestane leesverzoeken met paden relatief aan het project. Over andere verzoeken beslist u zelf.
+Stuurt classificatieverzoeken rechtstreeks naar OpenAI. Onder [Wat krijgt Jev te zien?](#wat-krijgt-jev-te-zien) staat welke gespreksgegevens een classificatieprovider kan ontvangen. Kies een andere classificatieprovider om het vangnet te gebruiken. Zolang OpenAI Decisions is geselecteerd, beslist u zelf over verzoeken die het vangnet anders zou beoordelen. Het vangnet deelt geen machtigingsdetails met OpenAI.
 
 1. Stel `OPENAI_API_KEY` in de omgeving van de OpenChamber-server in. Inloggen bij ChatGPT levert geen API-sleutel op.
 2. Kies **OpenAI Decisions** en klik op **Testen**. Controleer of **OpenAI Decisions** in het resultaat staat. De test gebruikt de provider die op dat moment antwoordt. Dat kan een andere provider zijn dan uw opgeslagen keuze.
 
 Als een verzoek aan OpenAI mislukt, stuurt OpenChamber het niet opnieuw naar een andere classificatieprovider.
-Als OpenAI Decisions is geselecteerd maar niet beschikbaar is, laat het vangnet je zelf over machtigingsverzoeken beslissen in plaats van een andere provider te gebruiken.
+Als OpenAI Decisions niet beschikbaar is en een andere provider antwoordt voor Auto, blijft het vangnet niet beschikbaar.
 
 ### TypeSafe API-sleutel
 

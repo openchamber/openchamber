@@ -66,13 +66,13 @@ Se o provedor **Google** no OpenCode já tiver uma chave de API, você pode pula
 
 ### OpenAI Decisions
 
-Envia solicitações de classificação diretamente à OpenAI. Em [O que o Jev vê](#o-que-o-jev-vê) estão os dados de conversa que um classificador pode receber. Com OpenAI Decisions, a rede de segurança só envia solicitações de leitura elegíveis com caminhos relativos ao projeto. As demais permissões continuam manuais.
+Envia solicitações de classificação diretamente à OpenAI. Em [O que o Jev vê](#o-que-o-jev-vê) estão os dados de conversa que um classificador pode receber. Escolha outro provedor de classificação para usar a rede de segurança. Enquanto o OpenAI Decisions estiver selecionado, você decide sobre as solicitações que a rede de segurança avaliaria. A rede de segurança não envia detalhes de permissões à OpenAI.
 
 1. Configure `OPENAI_API_KEY` no ambiente do servidor do OpenChamber. Entrar no ChatGPT não fornece uma chave de API.
 2. Selecione **OpenAI Decisions** e clique em **Testar**. Confira se o resultado mostra **OpenAI Decisions**. O teste usa o provedor que está respondendo, que pode ser diferente da opção salva.
 
 Se uma solicitação à OpenAI falhar, o OpenChamber não a reenvia a outro provedor de classificação.
-Se o OpenAI Decisions estiver selecionado, mas indisponível, a rede de segurança deixa os pedidos de permissão para você decidir, em vez de usar outro provedor.
+Se o OpenAI Decisions estiver indisponível e outro classificador responder para o Auto, a rede de segurança continua indisponível.
 
 ### Chave de API da TypeSafe
 

@@ -54,7 +54,7 @@ export interface RoutingAttempt {
 }
 
 export type RoutingBroadcastProperties = (RoutingAttempt & Selection['decision'])
-  | { available: boolean; autoReady: boolean; jevAvailable: boolean; tokenPresent: boolean; jevSource: string }
+  | { available: boolean; autoReady: boolean; jevAvailable: boolean; safetyNetAvailable: boolean; tokenPresent: boolean; jevSource: string }
   | { permissionId: RoutingPermission['id']; sessionId: RoutingPermission['sessionID']; directory: JsonValue; error: string }
   | { permissionId: RoutingPermission['id']; sessionId: RoutingPermission['sessionID']; directory: JsonValue; score: number; kind: string | null };
 
@@ -62,7 +62,6 @@ export interface PermissionVerdict {
   action: 'hold' | 'accept';
   score: number;
   kind: string | null;
-  canAccept?: () => boolean;
 }
 
 export interface CacheHoldInput extends SessionScope {

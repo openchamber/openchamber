@@ -66,13 +66,13 @@ If the **Google** provider in OpenCode already has an API key, you can skip the 
 
 ### OpenAI Decisions
 
-Sends classification requests directly to OpenAI. See [What Jev sees](#what-jev-sees) for the conversation data a classifier can receive. With OpenAI Decisions, the safety net sends only eligible read requests with project-relative paths. Other permission requests stay manual.
+Sends classification requests directly to OpenAI. See [What Jev sees](#what-jev-sees) for the conversation data a classifier can receive. Choose another classification provider to use Safety Net. While OpenAI Decisions is selected, requests that Safety Net would check stay manual. Safety Net sends no permission details to OpenAI.
 
 1. Set `OPENAI_API_KEY` in the environment of the OpenChamber server. Signing in to ChatGPT does not provide an API key.
 2. Select **OpenAI Decisions** and press **Test**. Check that the result names **OpenAI Decisions**. The test uses the provider that is currently answering, which can differ from your saved choice.
 
 If a request to OpenAI fails, OpenChamber does not resend it to another classification provider.
-If OpenAI Decisions is selected but unavailable, the safety net leaves permission requests for you instead of using another provider.
+If OpenAI Decisions is unavailable and another classifier answers for Auto, Safety Net stays unavailable.
 
 ### TypeSafe API key
 

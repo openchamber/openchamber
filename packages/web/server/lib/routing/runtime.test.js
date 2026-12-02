@@ -5,7 +5,6 @@ import { excerptHead, excerptHeadTail, turnsToHistory } from './history.js';
 import { createJevClient, decidePermission, decideRouting } from './jev.js';
 import { classifierEndpoint, parseCustomEndpointUrl, resolveClassifier } from './classifier.js';
 import { readOpenAIDecisionsCredential } from './openai-decisions.js';
-import { createPermissionAutoAcceptRuntime } from '../permission-auto-accept/runtime.js';
 
 const AUTO = { providerID: 'openchamber', id: 'auto' };
 const FALLBACK = { model: { providerID: 'anthropic', modelID: 'claude-sonnet-5' }, variant: 'medium' };
@@ -24,7 +23,7 @@ const readyConfig = () => {
 const makeRuntime = ({
   config = readyConfig(), token = 'key', classifierSource = null, customEndpoint = null, geminiKey = null, providerKeys = {}, zenPromotionActive = true,
   enterprise = false, pinned = null, catalog = [], answers, askError, lastAnswer = null, configEntries = [], nowMs = 1_000_000_000,
-  warmSessions = [], readOpenAI = async () => ({ status: 'api_key_required' }), classifierFetch,
+  warmSessions = [], readOpenAI = async () => ({ status: 'api_key_required' }), classifierFetch, readSessionHistory,
   // The agent OpenCode holds per session; tests switch it the way a send does.
   sessionAgents = {},
 } = {}) => {
@@ -67,7 +66,7 @@ const makeRuntime = ({
       if (catalog instanceof Error) throw catalog;
       return catalog;
     },
-    readSessionHistory: async () => ({ history: [], lastAnswer }),
+    readSessionHistory: readSessionHistory ?? (async () => ({ history: [], lastAnswer })),
     readConfigEntries,
     readSessionAgent: async ({ sessionId }) => {
       if (sessionAgents.unreadable) throw new Error('OpenCode down');
@@ -156,7 +155,7 @@ describe('OpenAI Decisions runtime', () => {
     expect(JSON.stringify(state)).not.toContain(key);
     const selected = makeRuntime({ classifierSource: source, readOpenAI: credential, token: null });
     expect(await selected.runtime.describe()).toMatchObject({
-      autoReady: true, classifier: null, jevSource: 'zen-free', classification: { selected: source, effective: source },
+      autoReady: true, safetyNetAvailable: false, classifier: null, jevSource: 'zen-free', classification: { selected: source, effective: source },
     });
     expect(resolveClassifier({
       selected: 'zen-key', openaiKey: key, zenPromotionActive: true,
@@ -173,11 +172,12 @@ describe('OpenAI Decisions runtime', () => {
     readOpenAI.mockResolvedValueOnce({ status: 'credential_unavailable' });
     expect(await runtime.describe()).toMatchObject({
       openaiDecisionsStatus: 'credential_unavailable',
+      autoReady: true,
+      safetyNetAvailable: false,
       classification: { selected: source, effective: 'typesafe' },
     });
-    readOpenAI.mockResolvedValueOnce({ status: 'api_key_required' });
+    readOpenAI.mockResolvedValue({ status: 'api_key_required' });
     expect(await runtime.testClassifier()).toMatchObject({ source: 'typesafe', ok: true });
-    readOpenAI.mockResolvedValueOnce({ status: 'api_key_required' });
     const routed = await runtime.resolveAutoSelection({
       sessionId: 'auto', model: AUTO, directory: '/demo', requestText: 'Classify this synthetic prompt.',
     });
@@ -185,20 +185,31 @@ describe('OpenAI Decisions runtime', () => {
     expect(store.writeClassifierSource).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('holds when OpenAI is selected but unavailable, with cached acceptance: %s', async (cached) => {
+  it.each(['ready', 'api_key_required', 'credential_unavailable'])('leaves all permissions manual when OpenAI is selected: %s', async (status) => {
     const edit = { ...permission, action: 'edit', metadata: { note: 'synthetic edit details' } };
     const classifierFetch = vi.fn(async () => Response.json({ answers: {
       ask: { noul: 0.01 }, kind: { choice: 'read_only' },
     } }));
-    const { runtime, store } = makeRuntime({ classifierSource: cached ? 'typesafe' : source, classifierFetch });
-    if (cached) {
-      expect(await runtime.evaluatePermission(edit, '/demo')).toMatchObject({ action: 'accept' });
-      store.readClassifierSource.mockResolvedValue(source);
-    }
+    const readOpenAI = vi.fn(async () => status === 'ready' ? { status, key } : { status });
+    const { runtime, store, events } = makeRuntime({ classifierSource: 'typesafe', readOpenAI, classifierFetch });
+    expect(await runtime.evaluatePermission(edit, '/demo')).toMatchObject({ action: 'accept' });
+    store.readClassifierSource.mockResolvedValue(source);
+    await runtime.setClassifierSource(source);
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'openchamber:routing.updated',
+      properties: expect.objectContaining({ autoReady: true, jevAvailable: true, safetyNetAvailable: false }),
+    }));
     classifierFetch.mockClear();
+    readOpenAI.mockClear();
 
     await expect(runtime.evaluatePermission(edit, '/demo')).resolves.toMatchObject({ action: 'hold' });
+    await expect(runtime.evaluatePermission({ ...permission, id: 'read' }, '/demo')).resolves.toMatchObject({ action: 'hold' });
     expect(classifierFetch).not.toHaveBeenCalled();
+    expect(readOpenAI).not.toHaveBeenCalled();
+    store.readClassifierSource.mockResolvedValue('typesafe');
+    expect(await runtime.describe()).toMatchObject({ safetyNetAvailable: true });
+    await expect(runtime.evaluatePermission({ ...permission, id: 'read' }, '/demo')).resolves.toMatchObject({ action: 'accept' });
+    expect(classifierFetch).toHaveBeenCalledOnce();
   });
 
   it('uses the real confidence and falls back to the model without another classifier on refusal', async () => {
@@ -214,23 +225,7 @@ describe('OpenAI Decisions runtime', () => {
     expect(classifierFetch.mock.calls.map(([url]) => url)).toEqual(Array(3).fill('https://api.openai.com/v1/decisions'));
   });
 
-  it('holds without sufficient evidence, at threshold and if any answer is missing', async () => {
-    const classifierFetch = vi.fn()
-      .mockResolvedValueOnce(reply({ type: 'predicate', name: 'ask', probability: 0.6 }, choice('kind', 'read_only')))
-      .mockResolvedValueOnce(reply({ type: 'predicate', name: 'ask', probability: 0 }));
-    const { runtime } = makeRuntime({ classifierSource: source, readOpenAI: credential, classifierFetch });
-    expect(await runtime.evaluatePermission({ ...permission, id: 'shell', action: 'shell', resources: ['opaque tool input'] }, '/demo')).toMatchObject({ action: 'hold' });
-    for (const resource of ['../private.txt', 'a\u0000b', 'a\nb', 'a\u001fb', 'a\u007fb']) {
-      expect(await runtime.evaluatePermission({ ...permission, id: resource, resources: [resource] }, '/demo')).toMatchObject({ action: 'hold' });
-    }
-    expect(classifierFetch).not.toHaveBeenCalled();
-    expect(await runtime.evaluatePermission(permission, '/demo')).toMatchObject({ action: 'hold', score: 0.6 });
-    expect(JSON.parse(JSON.parse(classifierFetch.mock.calls[0][1].body).input)).toEqual({ permission: { type: 'read', patterns: ['guide.txt'] } });
-    expect(await runtime.evaluatePermission({ ...permission, id: 'id2' }, '/demo')).toMatchObject({ action: 'hold', skipped: 'Invalid OpenAI Decisions response' });
-    expect(classifierFetch).toHaveBeenCalledTimes(2);
-  });
-
-  it.each(['refusal', 'incomplete', 'invalid', 'timeout'])('falls back in Auto and leaves Safety Net manual on %s', async (failure) => {
+  it.each(['refusal', 'incomplete', 'invalid', 'timeout'])('falls back in Auto on %s', async (failure) => {
     vi.useFakeTimers();
     try {
       const classifierFetch = vi.fn(async (_url, { body, signal }) => {
@@ -240,26 +235,19 @@ describe('OpenAI Decisions runtime', () => {
             signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
           });
         }
-        const ask = { name: 'ask', type: 'predicate', probability: 0.01 };
         switch (failure) {
           case 'refusal': return reply({ name: first, type: 'refusal' });
-          case 'incomplete': return first === 'ask' ? reply(ask) : reply();
-          default: return first === 'ask'
-            ? reply({ ...ask, probability: -0.01 }, choice('kind', 'read_only'))
-            : reply(choice('category', 'hard', 1.01));
+          case 'incomplete': return reply();
+          default: return reply(choice('category', 'hard', 1.01));
         }
       });
       const { runtime } = makeRuntime({ classifierSource: source, readOpenAI: credential, classifierFetch });
       const routed = runtime.resolveAutoSelection({
         sessionId: 'auto', model: AUTO, directory: '/demo', requestText: 'Classify this synthetic prompt.',
       });
-      const held = runtime.evaluatePermission(permission, '/demo');
       await vi.advanceTimersByTimeAsync(4000);
       expect((await routed).decision).toMatchObject({ reason: 'error', modelID: FALLBACK.model.modelID, variant: 'medium' });
-      expect(await held).toMatchObject({
-        action: 'hold', skipped: failure === 'timeout' ? 'Jev timed out after 4000ms' : 'Invalid OpenAI Decisions response',
-      });
-      expect(classifierFetch.mock.calls.map(([url]) => url)).toEqual(Array(2).fill('https://api.openai.com/v1/decisions'));
+      expect(classifierFetch.mock.calls.map(([url]) => url)).toEqual(['https://api.openai.com/v1/decisions']);
       if (failure === 'timeout') {
         expect(classifierFetch.mock.calls.every(([, { signal }]) => signal.aborted)).toBe(true);
       }
@@ -268,102 +256,55 @@ describe('OpenAI Decisions runtime', () => {
     }
   });
 
-  it('does not reuse an OpenAI acceptance after enterprise turns on', async () => {
+  it.each([false, true])('looks up saved-key context once per Auto send with enterprise enabled at dispatch: %s', async (lockAtDispatch) => {
     let enterprise = false;
-    const classifierFetch = vi.fn(async () => reply({ type: 'predicate', name: 'ask', probability: 0.01 }, choice('kind', 'read_only')));
-    const readOpenAI = vi.fn(credential);
-    const { runtime, store } = makeRuntime({ classifierSource: source, readOpenAI, classifierFetch, enterprise: () => enterprise });
-    const accepted = await runtime.evaluatePermission(permission, '/demo');
-    expect(accepted.action).toBe('accept');
-    expect(accepted.canAccept()).toBe(true);
-    enterprise = true;
-    expect(accepted.canAccept()).toBe(false);
-    expect((await runtime.evaluatePermission(permission, '/demo')).action).toBe('hold');
-    expect(await runtime.describe()).toMatchObject({ enterpriseMode: true, classification: { selected: 'off', effective: null } });
-    await expect(runtime.setClassifierSource(source)).rejects.toMatchObject({ status: 403, code: 'enterprise_mode' });
-    expect(readOpenAI).toHaveBeenCalledTimes(1);
-    expect(classifierFetch).toHaveBeenCalledTimes(1);
-    expect(store.writeClassifierSource).not.toHaveBeenCalled();
-  });
-
-  it('keeps an OpenAI failure manual across reconciliation and key loss until permission.replied', async () => {
-    const readOpenAI = vi.fn(credential);
-    let now = 1_000;
-    const classifierFetch = vi.fn(async (url) => {
-      if (url === 'https://api.openai.com/v1/decisions') throw new Error(`upstream client error: ${key}`);
-      return Response.json({ answers: { ask: { noul: 0.01 }, kind: { choice: 'read_only' } } });
-    });
-    const { runtime: routing, events, store } = makeRuntime({ classifierSource: source, readOpenAI, classifierFetch, nowMs: () => now });
-    let pending = [permission];
-    let receive;
-    const upstream = vi.fn(async (url) => {
-      const path = new URL(url).pathname;
-      if (path === '/api/permission/request') return Response.json({ data: pending });
-      return Response.json({ data: {} });
-    });
-    const permissions = createPermissionAutoAcceptRuntime({
-      globalEventHub: {
-        subscribeEvent: (handler) => { receive = handler; return () => {}; },
-        subscribeStatus: () => () => {},
+    const readProviderContext = vi.fn(async () => ({
+      provider: {
+        id: 'openai', activation: 'auto', package: '@opencode/ai/providers/openai/responses',
+        settings: { baseURL: 'https://api.openai.com/v1' },
       },
-      buildOpenCodeUrl: (path) => `http://opencode.invalid${path}`,
-      getOpenCodeAuthHeaders: () => ({}),
-      readSettingsFromDiskMigrated: async () => ({ permissionAutoAccept: { sessions: { [permission.sessionID]: 'safety' } } }),
-      persistSettings: async () => {},
-      evaluatePermission: routing.evaluatePermission,
-      onPermissionReplied: routing.forgetPermission,
-      fetchImpl: upstream,
-      retryDelaysMs: [0],
-    });
-    const stop = permissions.start();
-    try {
-      const directories = ['/demo'];
-      await permissions.processPermission(permission, directories[0]);
-      expect(events).toContainEqual(expect.objectContaining({
-        type: 'openchamber:routing.safety-skipped',
-        properties: expect.objectContaining({ error: 'Could not reach OpenAI Decisions' }),
-      }));
-      expect(JSON.stringify(events)).not.toContain(key);
-      readOpenAI.mockResolvedValue({ status: 'api_key_required' });
-      now += 60 * 60 * 1000;
-      await permissions.reconcilePending({ directories });
-      expect(classifierFetch).toHaveBeenCalledTimes(1);
-      expect(upstream.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/reply'))).toBe(false);
-
-      pending = [];
-      receive({ directory: '/demo', translated: () => [{
-        type: 'permission.replied', properties: { requestID: permission.id },
-      }] });
-      store.readClassifierSource.mockResolvedValue('typesafe');
-      await expect(routing.evaluatePermission(permission, '/demo')).resolves.toMatchObject({ action: 'accept' });
-      expect(classifierFetch).toHaveBeenCalledTimes(2);
-    } finally {
-      stop();
-    }
-  });
-
-  it.each(['ready', 'api_key_required'])('does not send classifier evidence after reply during access resolution: %s', async (status) => {
-    const resolutionStarted = Promise.withResolvers();
-    const access = Promise.withResolvers();
-    const controller = new AbortController();
-    const classifierFetch = vi.fn(async () => Response.json({ answers: {
-      ask: { noul: 0.01 }, kind: { choice: 'read_only' },
-    } }));
-    const { runtime, events } = makeRuntime({
-      classifierSource: source, classifierFetch,
-      readOpenAI: () => {
-        resolutionStarted.resolve();
-        return access.promise;
+      config: [],
+    }));
+    const classifierFetch = vi.fn(async () => reply({ type: 'refusal', name: 'category' }));
+    const { runtime } = makeRuntime({
+      classifierSource: source,
+      classifierFetch,
+      enterprise: () => enterprise,
+      readOpenAI: (directory) => readOpenAIDecisionsCredential({
+        readStored: async () => ({ type: 'api', key }),
+        readProviderContext: () => readProviderContext(directory),
+      }),
+      readSessionHistory: async () => {
+        enterprise = lockAtDispatch;
+        return { history: [], lastAnswer: null };
       },
     });
-    const assessment = runtime.evaluatePermission(permission, '/demo', controller.signal);
-    await resolutionStarted.promise;
-    controller.abort();
-    runtime.forgetPermission(permission.id);
-    access.resolve({ status, key });
-    await expect(assessment).resolves.toEqual({ action: 'hold' });
+    const routed = await runtime.resolveAutoSelection({
+      sessionId: 'auto', model: AUTO, directory: '/demo', requestText: 'Classify this synthetic prompt.',
+    });
+
+    expect(readProviderContext).toHaveBeenCalledExactlyOnceWith('/demo');
+    expect(classifierFetch.mock.calls.map(([url]) => url)).toEqual(lockAtDispatch ? [] : ['https://api.openai.com/v1/decisions']);
+    expect(routed.decision).toMatchObject({ reason: 'error', modelID: FALLBACK.model.modelID, variant: 'medium' });
+  });
+
+  it('does not dispatch to OpenAI when classification is turned off while Auto reads history', async () => {
+    const classifierFetch = vi.fn(async () => reply(choice('category', 'hard')));
+    const { runtime, store } = makeRuntime({
+      classifierSource: source,
+      classifierFetch,
+      readOpenAI: credential,
+      readSessionHistory: async () => {
+        store.readClassifierSource.mockResolvedValue('off');
+        return { history: [], lastAnswer: null };
+      },
+    });
+    const routed = await runtime.resolveAutoSelection({
+      sessionId: 'auto', model: AUTO, directory: '/demo', requestText: 'Classify this synthetic prompt.',
+    });
+
     expect(classifierFetch).not.toHaveBeenCalled();
-    expect(events).toEqual([]);
+    expect(routed.decision).toMatchObject({ reason: 'error', modelID: FALLBACK.model.modelID, variant: 'medium' });
   });
 });
 

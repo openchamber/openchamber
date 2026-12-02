@@ -14,7 +14,7 @@ import { JevAccessNote, SettingsInlineLink } from '@/components/sections/classif
 import { openClassificationProviders } from '@/components/sections/classification/classifierSources';
 import { useI18n } from '@/lib/i18n';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
-import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
+import { selectClassifierAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS, SESSION_GOAL_MAX_AUTO_TURNS_LIMIT } from '@/lib/sessionGoalTurnLimit';
 import { useUIStore, type SessionGoalChecker } from '@/stores/useUIStore';
 
@@ -26,7 +26,7 @@ export const SessionGoalCheckerField: React.FC<{ disabled?: boolean }> = ({ disa
   const { t } = useI18n();
   const checker = useUIStore((state) => state.sessionGoalChecker);
   const setChecker = useUIStore((state) => state.setSessionGoalChecker);
-  const jevAvailable = useRoutingStore(selectSafetyNetAvailable);
+  const jevAvailable = useRoutingStore(selectClassifierAvailable);
   const canSetUpJev = !useEnterpriseMode();
   const shown: SessionGoalChecker = jevAvailable ? checker : 'small-model';
 
@@ -103,4 +103,3 @@ export const SessionGoalMaxTurnsField: React.FC<{ disabled?: boolean }> = ({ dis
     </SettingsFieldRow>
   );
 };
-

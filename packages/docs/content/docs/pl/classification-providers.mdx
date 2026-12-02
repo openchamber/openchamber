@@ -66,13 +66,13 @@ Jeśli dostawca **Google** w OpenCode ma już klucz API, możesz pominąć pole 
 
 ### OpenAI Decisions
 
-Wysyła zapytania klasyfikacyjne bezpośrednio do OpenAI. W sekcji [Co widzi Jev](#co-widzi-jev) opisano, jakie dane rozmowy może otrzymać dostawca klasyfikacji. Przy OpenAI Decisions mechanizm bezpieczeństwa wysyła tylko kwalifikujące się prośby o odczyt ze ścieżkami względnymi wobec projektu. Pozostałe prośby o uprawnienia rozpatrujesz ręcznie.
+Wysyła zapytania klasyfikacyjne bezpośrednio do OpenAI. W sekcji [Co widzi Jev](#co-widzi-jev) opisano, jakie dane rozmowy może otrzymać dostawca klasyfikacji. Wybierz innego dostawcę klasyfikacji, aby korzystać z mechanizmu bezpieczeństwa. Gdy wybrano OpenAI Decisions, samodzielnie rozpatrujesz prośby, które zwykle ocenia mechanizm bezpieczeństwa. Mechanizm nie wysyła szczegółów uprawnień do OpenAI.
 
 1. Ustaw `OPENAI_API_KEY` w środowisku serwera OpenChamber. Logowanie do ChatGPT nie zapewnia klucza API.
 2. Wybierz **OpenAI Decisions** i kliknij **Testuj**. Sprawdź, czy w wyniku widnieje **OpenAI Decisions**. Test używa dostawcy, który aktualnie odpowiada, więc może on różnić się od zapisanego wyboru.
 
 Jeśli zapytanie do OpenAI się nie powiedzie, OpenChamber nie wyśle go ponownie do innego dostawcy klasyfikacji.
-Jeśli wybrano OpenAI Decisions, ale usługa jest niedostępna, mechanizm ochronny pozostawia decyzję o uprawnieniach użytkownikowi, zamiast korzystać z innego dostawcy.
+Jeśli OpenAI Decisions jest niedostępny i za Auto odpowiada inny dostawca, mechanizm bezpieczeństwa nadal jest niedostępny.
 
 ### Klucz API TypeSafe
 

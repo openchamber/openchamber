@@ -66,13 +66,13 @@ Si le fournisseur **Google** d’OpenCode a déjà une clé API, vous pouvez lai
 
 ### OpenAI Decisions
 
-Envoie les demandes de classification directement à OpenAI. [Ce que Jev voit](#ce-que-jev-voit) décrit les données de conversation qu’un modèle de classification peut recevoir. Avec OpenAI Decisions, le filet de sécurité envoie uniquement les demandes de lecture admissibles avec des chemins relatifs au projet. Les autres permissions restent manuelles.
+Envoie les demandes de classification directement à OpenAI. [Ce que Jev voit](#ce-que-jev-voit) décrit les données de conversation qu’un modèle de classification peut recevoir. Choisissez un autre fournisseur de classification pour utiliser le filet de sécurité. Tant qu’OpenAI Decisions est sélectionné, vous traitez vous-même les demandes que le filet de sécurité examinerait. Le filet de sécurité n’envoie aucun détail de ces demandes à OpenAI.
 
 1. Définissez `OPENAI_API_KEY` dans l’environnement du serveur OpenChamber. Se connecter à ChatGPT ne fournit pas de clé API.
 2. Sélectionnez **OpenAI Decisions** et cliquez sur **Tester**. Vérifiez que le résultat indique **OpenAI Decisions**. Le test utilise le fournisseur actif, qui peut différer de votre choix enregistré.
 
 Si une demande à OpenAI échoue, OpenChamber ne la renvoie pas à un autre fournisseur de classification.
-Si OpenAI Decisions est sélectionné mais indisponible, le filet de sécurité vous laisse décider des autorisations au lieu de consulter un autre fournisseur.
+Si OpenAI Decisions est indisponible et qu’un autre fournisseur répond pour Auto, le filet de sécurité reste indisponible.
 
 ### Clé API TypeSafe
 

@@ -3,7 +3,7 @@ import { useSession } from '@/sync/sync-context';
 import { getSessionGoal, type SessionGoalPayload } from '@/lib/sessionGoalMetadata';
 import { fetchGoalObjectiveContent } from '@/lib/goalObjectiveFiles';
 import { useUIStore } from '@/stores/useUIStore';
-import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
+import { selectClassifierAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useSmallModelAvailability } from '@/hooks/useSmallModelAvailability';
 
 export interface SessionGoalState {
@@ -21,7 +21,7 @@ export function useSessionGoal(sessionId: string, directory?: string): SessionGo
 }
 
 export function useGoalCheckAvailable(directory: string | undefined, active: boolean): boolean {
-  const jevAvailable = useRoutingStore(selectSafetyNetAvailable);
+  const jevAvailable = useRoutingStore(selectClassifierAvailable);
   const checker = useUIStore((state) => state.sessionGoalChecker);
   const jevChecks = jevAvailable && checker === 'classifier';
   const smallModel = useSmallModelAvailability(directory, active && !jevChecks);

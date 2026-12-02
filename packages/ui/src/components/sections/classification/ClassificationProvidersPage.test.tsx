@@ -170,6 +170,7 @@ test('saves OpenAI only on selection and names it when it answers the test', asy
     await act(async () => { openaiRow(container)?.click(); });
     expect(saved).toBe(true);
     expect(openaiRow(container)?.getAttribute('aria-pressed')).toBe('true');
+    expect(openaiRow(container)?.textContent).toContain('Choose another classification provider to use Safety Net.');
 
     expect(await runClassifierTest(container)).toContain('Works: OpenAI Decisions answered');
   }, async (request) => {
@@ -196,6 +197,7 @@ test('keeps unavailable OpenAI selected while showing the effective fallback', a
     const row = openaiRow(container);
     expect(row?.getAttribute('aria-pressed')).toBe('true');
     expect(row?.getAttribute('aria-disabled')).toBe('true');
+    expect(row?.textContent).toContain('Choose another classification provider to use Safety Net.');
     expect(container.textContent).toContain('Jev goes through TypeSafe API key');
     expect(await runClassifierTest(container)).toContain('Works: TypeSafe API key answered');
   }, async (request) => {

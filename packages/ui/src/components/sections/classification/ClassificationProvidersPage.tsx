@@ -284,11 +284,11 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
                       onSelect={() => void pick('openai-decisions')}
                       disabled={!openaiDecisions.usable}
                       label={t('settings.classification.source.openaiDecisions.name')}
-                      description={openaiDecisions.usable
+                      description={`${openaiDecisions.usable
                         ? t('settings.classification.source.openaiDecisions.description')
                         : openaiDecisionsStatus === 'credential_unavailable'
                           ? t('settings.classification.source.openaiDecisions.credentialUnavailable')
-                          : t('settings.classification.source.openaiDecisions.missing')}
+                          : t('settings.classification.source.openaiDecisions.missing')} ${t('settings.classification.source.openaiDecisions.safetyUnavailable')}`}
                     />
                   ) : null}
                   <SettingsRadioOption

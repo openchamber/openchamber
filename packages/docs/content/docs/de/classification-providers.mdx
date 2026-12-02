@@ -66,13 +66,13 @@ Hat der Anbieter **Google** in OpenCode schon einen API-Schlüssel, kannst du da
 
 ### OpenAI Decisions
 
-Sendet Klassifizierungsanfragen direkt an OpenAI. Unter [Was Jev sieht](#was-jev-sieht) steht, welche Gesprächsdaten ein Klassifizierungsanbieter erhalten kann. Mit OpenAI Decisions sendet das Sicherheitsnetz nur geeignete Leseanfragen mit projektbezogenen relativen Pfaden. Andere Berechtigungsanfragen entscheidest du selbst.
+Sendet Klassifizierungsanfragen direkt an OpenAI. Unter [Was Jev sieht](#was-jev-sieht) steht, welche Gesprächsdaten ein Klassifizierungsanbieter erhalten kann. Wähle einen anderen Klassifizierungsanbieter, um das Sicherheitsnetz zu nutzen. Solange OpenAI Decisions ausgewählt ist, entscheidest du selbst über die Anfragen, die sonst das Sicherheitsnetz prüfen würde. Das Sicherheitsnetz sendet keine Berechtigungsdetails an OpenAI.
 
 1. Setze `OPENAI_API_KEY` in der Umgebung des OpenChamber-Servers. Eine Anmeldung bei ChatGPT liefert keinen API-Schlüssel.
 2. Wähle **OpenAI Decisions** und klicke auf **Testen**. Prüfe, ob im Ergebnis **OpenAI Decisions** steht. Der Test verwendet den Anbieter, der gerade antwortet. Das kann ein anderer als der gespeicherte sein.
 
 Schlägt eine Anfrage an OpenAI fehl, sendet OpenChamber sie nicht an einen anderen Klassifizierungsanbieter.
-Ist OpenAI Decisions ausgewählt, aber nicht verfügbar, überlässt das Sicherheitsnetz die Berechtigungsanfragen dir, statt einen anderen Anbieter zu nutzen.
+Ist OpenAI Decisions nicht verfügbar und antwortet ein anderer Anbieter für Auto, bleibt das Sicherheitsnetz deaktiviert.
 
 ### TypeSafe-API-Schlüssel
 

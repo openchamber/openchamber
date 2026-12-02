@@ -30,6 +30,7 @@ export const PermissionDefaultModeField: React.FC<PermissionDefaultModeFieldProp
   const mode = useUIStore((state) => state.permissionDefaultMode);
   const setMode = useUIStore((state) => state.setPermissionDefaultMode);
   const safetyAvailable = useRoutingStore(selectSafetyNetAvailable);
+  const openAIPicked = useRoutingStore((state) => state.classifier?.selected === 'openai-decisions');
   const providerName = useClassifierSourceName(useRoutingStore((state) => state.classifier?.effective ?? null));
   const shown = displayedPermissionMode(mode, safetyAvailable);
 
@@ -48,7 +49,9 @@ export const PermissionDefaultModeField: React.FC<PermissionDefaultModeFieldProp
     if (value === 'safety' && !safetyAvailable) {
       return (
         <>
-          {t('settings.sessions.permissions.explain.safetyUnavailable')}
+          {openAIPicked
+            ? t('settings.classification.source.openaiDecisions.safetyUnavailable')
+            : t('settings.sessions.permissions.explain.safetyUnavailable')}
           {' '}
           <SettingsInlineLink onClick={openClassificationProviders}>{t('settings.jevAccess.setUp')}</SettingsInlineLink>
         </>

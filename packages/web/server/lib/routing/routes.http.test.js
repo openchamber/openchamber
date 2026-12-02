@@ -304,7 +304,7 @@ describe('routing routes', () => {
       registerRoutingPromptRewrite(app, runtime);
       app.use((_req, res) => res.sendStatus(204));
       const state = await request(app).get('/api/routing').expect(200);
-      expect(state.body).toMatchObject({ openaiDecisionsStatus: 'ready', classification: { effective: 'openai-decisions' } });
+      expect(state.body).toMatchObject({ openaiDecisionsStatus: 'ready', safetyNetAvailable: false, classification: { effective: 'openai-decisions' } });
       expect(state.text).not.toContain(key);
       await request(app).post('/api/routing/classifier/test').send({}).expect(200).expect(({ body }) => {
         expect(body).toMatchObject({ ok: true, source: 'openai-decisions', model: 'gpt-6-luna' });

@@ -66,13 +66,13 @@ OpenCode'daki **Google** sağlayıcısında zaten bir API anahtarı varsa alanı
 
 ### OpenAI Decisions
 
-Sınıflandırma isteklerini doğrudan OpenAI’ye gönderir. Bir sınıflandırıcının alabileceği konuşma verileri için [Jev neyi görür](#jev-neyi-görür) bölümüne bakın. OpenAI Decisions ile güvenlik ağı yalnızca projeye göreli yollar kullanan uygun okuma isteklerini gönderir. Diğer izinlere siz karar verirsiniz.
+Sınıflandırma isteklerini doğrudan OpenAI’ye gönderir. Bir sınıflandırıcının alabileceği konuşma verileri için [Jev neyi görür](#jev-neyi-görür) bölümüne bakın. Güvenlik ağını kullanmak için başka bir sınıflandırma sağlayıcısı seçin. OpenAI Decisions seçiliyken güvenlik ağının değerlendireceği izin isteklerini siz yanıtlarsınız. Güvenlik ağı izin ayrıntılarını OpenAI’ye göndermez.
 
 1. OpenChamber sunucusunun ortamında `OPENAI_API_KEY` değişkenini ayarlayın. ChatGPT’de oturum açmak bir API anahtarı sağlamaz.
 2. **OpenAI Decisions** seçeneğini seçip **Test et** düğmesine basın. Sonuçta **OpenAI Decisions** yazdığını kontrol edin. Test, o anda yanıt veren sağlayıcıyı kullanır; bu, kaydettiğiniz seçimden farklı olabilir.
 
 OpenAI’ye gönderilen bir istek başarısız olursa OpenChamber isteği başka bir sınıflandırma sağlayıcısına tekrar göndermez.
-OpenAI Decisions seçili ancak kullanılamıyorsa güvenlik ağı başka bir sağlayıcıya başvurmaz ve izinleri sizin kararınıza bırakır.
+OpenAI Decisions kullanılamadığında Auto için başka bir sağlayıcı yanıt verse bile güvenlik ağı kullanılamaz.
 
 ### TypeSafe API anahtarı
 

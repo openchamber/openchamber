@@ -51,13 +51,17 @@ describe('routingStateSchema', () => {
       effective: 'typesafe',
       sources: [...legacySources, { id: 'openai-decisions', usable: false }],
     };
-    const state = routingStateSchema.parse({ ...base, classification, openaiDecisionsStatus: 'credential_unavailable' });
+    const state = routingStateSchema.parse({
+      ...base, classification, autoReady: true, safetyNetAvailable: false, openaiDecisionsStatus: 'credential_unavailable',
+    });
     expect(state.classifier).toEqual(classification);
+    expect(state).toMatchObject({ autoReady: true, jevAvailable: true, safetyNetAvailable: false });
     expect(state.openaiDecisionsStatus).toBe('credential_unavailable');
     for (const status of ['api_key_required', 'ready']) {
       expect(routingStateSchema.parse({ ...base, classification, openaiDecisionsStatus: status }).openaiDecisionsStatus).toBe(status);
     }
     expect(routingStateSchema.parse({ ...base, classification }).openaiDecisionsStatus).toBeUndefined();
+    expect(routingStateSchema.parse({ ...base, classification }).safetyNetAvailable).toBe(false);
     expect(routingStateSchema.parse({ ...base, classification, openaiDecisionsStatus: 'future' }).classifier).toEqual(classification);
   });
 
@@ -65,6 +69,7 @@ describe('routingStateSchema', () => {
     const state = routingStateSchema.parse({ ...base, classifier: { selected: 'zen-promo', effective: 'zen-promo', sources: legacySources } });
     expect(state.classifier?.selected).toBe('zen-promo');
     expect(state.classifier?.sources).toHaveLength(3);
+    expect(state.safetyNetAvailable).toBe(true);
   });
 
   test('a source this build does not know neither fails the state nor shows up', () => {
