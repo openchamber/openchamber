@@ -63,7 +63,7 @@ import { resolveSidebarSectionMembership, resolveVisibleSidebarSections } from '
 import { useSidebarPages } from '../pages/useSidebarPages';
 import { buildSidebarWorkFacts } from '../sections/workFacts';
 import { useSidebarClocks, useSidebarLiveFacts, useSidebarPlanSessions } from '../sections/useSidebarLiveFacts';
-import { useSidebarSectionsUiStore } from '../sections/sectionActions';
+import { useSidebarSectionsUiStore, useSidebarSectionsView } from '../sections/sectionActions';
 import { DEFAULT_PIN_LIST, sidebarSectionReadsLiveState, sidebarSectionReadsPlans, type SidebarWorkFacts } from '@/lib/sidebarSections';
 import { useRemovingWorktreePaths } from '@/lib/worktrees/worktreeRemovalState';
 import { buildSessionRootIndex, buildSidebarWorkIndex, buildWorktreeArchiveAnchors, isFiledInFolder, isGroupWork, orderInWorkWorks, selectInWorkSessions, orderSidebarWorks, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
@@ -466,8 +466,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const detailedZoneRows = useSessionDisplayStore((state) => state.detailedZoneRows);
   const savedSections = useSessionDisplayStore((state) => state.sections);
   const hiddenSections = useSessionDisplayStore((state) => state.hiddenSections);
-  const sectionDraft = useSidebarSectionsUiStore((state) => state.draft);
-  const sectionDraftIsNew = useSidebarSectionsUiStore((state) => state.draftIsNew);
+  const { draft: sectionDraft, draftIsNew: sectionDraftIsNew, focus: focusSection, focusPending } = useSidebarSectionsView();
   const listsPages = !topology.isVSCode && !view.mobileVariant;
   const sidebarPages = useSidebarPages(listsPages);
   const visibleSections = React.useMemo(() => resolveVisibleSidebarSections({
@@ -475,12 +474,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     hiddenSections,
     draft: sectionDraft,
     draftIsNew: sectionDraftIsNew,
+    focus: focusSection,
     show: { chats: showChatsSection, pinned: showPinnedSection, work: sessionWorkEnabled && showWorkSection },
     keepWorkInPlace,
     keepPinnedInPlace,
     customSections: !topology.isVSCode,
     pages: listsPages,
-  }), [hiddenSections, keepPinnedInPlace, keepWorkInPlace, listsPages, savedSections, sectionDraft, sectionDraftIsNew, sessionWorkEnabled, showChatsSection, showPinnedSection, showWorkSection, topology.isVSCode]);
+  }), [hiddenSections, keepPinnedInPlace, keepWorkInPlace, listsPages, savedSections, sectionDraft, sectionDraftIsNew, focusSection, sessionWorkEnabled, showChatsSection, showPinnedSection, showWorkSection, topology.isVSCode]);
   const showPinned = visibleSections.some((section) => section.kind === 'pinned');
   const showWork = visibleSections.some((section) => section.kind === 'work');
   const customTimeSections = visibleSections.some((section) => section.kind === 'custom' && section.section.grouping === 'time');
@@ -606,13 +606,13 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     const pinned = [...pinnedSessions.map(sessionRef), ...pinnedWorktrees];
     if (!customTimeSections) return { pinned, work: listed, all: [] };
     const all = orderSidebarWorks(getTimeOrderedSessions(), workIndex, (session) => (
-      !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)))
+      !session.time?.archived && (!isChatDirectoryPath(session.directory) || (customPinSections && isPinnedRoot(session)) || (focusSection !== null && listedAsRoot(session, collection.nestedSessionIds, showSubagentSessions)))
     ), worktreeArchive.anchors, (session) => isChatDirectoryPath(session.directory) ? sessionRef(session) : undefined);
     const seen = new Set(all.map((ref) => ref.key));
     const unstarted = workIndex.groupWorks.filter((ref) => !seen.has(ref.key));
     const leads = (ref: SidebarWorkRef): boolean => ref.kind === 'group' && Boolean(ref.group.space && liveSpaceIds.has(ref.group.space.id));
     return { pinned, work: listed, all: [...unstarted.filter(leads), ...all, ...unstarted.filter((ref) => !leads(ref))] };
-  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
+  }, [collection.orderedSessions, getTimeOrderedSessions, collection.nestedSessionIds, collection.pinnedSessionIds, customPinSections, customTimeSections, draftPlacement, focusSection, isPinnedWork, liveSpaceIds, openDraftDirectory, openDraftSpaceId, ownership.bySessionId, pinnedInWork, removingWorktreePaths, sessionRootIndex, showPinned, showSubagentSessions, showWork, workIndex, worktreeArchive]);
   const projectIds = React.useMemo(() => new Set(projectSections.map((section) => section.project.id)), [projectSections]);
   const folderByMember = React.useMemo(() => {
     const byMember = new Map<string, SidebarFolderMembership>();
@@ -773,10 +773,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
         const { section: definition, preview } = section;
         return definition.grouping === 'project'
           ? { kind: 'project-group', id: definition.id, name: definition.name, projectIds: membership.projectGroups.get(definition.id) ?? [], hideWhenEmpty: definition.hideWhenEmpty, preview }
-          : { kind: 'custom', id: definition.id, name: definition.name, entries: customEntries.get(definition.id) ?? EMPTY_WORK_ENTRIES, hideWhenEmpty: definition.hideWhenEmpty, preview };
+          : { kind: 'custom', id: definition.id, name: definition.name, entries: customEntries.get(definition.id) ?? EMPTY_WORK_ENTRIES, hideWhenEmpty: definition.hideWhenEmpty, preview, pending: section.focus ? focusPending : undefined };
       }
     }
-  }), [customEntries, membership.claimedProjectIds, membership.projectGroups, pageStates, visibleSections]);
+  }), [customEntries, membership.claimedProjectIds, membership.projectGroups, focusPending, pageStates, visibleSections]);
   const urlMatcher = useRepositoryUrlMatcher();
   const shownPrs = React.useMemo(() => {
     const targets = new Map<string, { directory: string; branch: string }>();
