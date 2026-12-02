@@ -92,7 +92,7 @@ describe('readSessionsInWorktree', () => {
     let notifications = 0;
     const unsubscribe = subscribeSessionsInWorktree(manager, () => {
       notifications += 1;
-    });
+    }, '/repo-feature');
 
     expect(readSessionsInWorktree(manager, '/repo-feature')).toEqual([]);
 

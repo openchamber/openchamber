@@ -129,7 +129,8 @@ export interface SharePagesOptions {
   resolveRelayBase: () => Promise<string>;
   now?: () => number;
   sleep?: (duration: number) => Promise<void>;
-  setIntervalImpl?: (callback: () => void, duration: number) => { unref?: () => void };
+  setIntervalImpl?: typeof setInterval;
+  clearIntervalImpl?: typeof clearInterval;
   logger?: Pick<Console, 'warn'>;
 }
 
@@ -204,6 +205,7 @@ export const createSharePagesRuntime = ({
   now = Date.now,
   sleep = (duration) => new Promise((resolve) => setTimeout(resolve, duration)),
   setIntervalImpl = setInterval,
+  clearIntervalImpl = clearInterval,
   logger = console,
 }: SharePagesOptions) => {
   const locks = new Map<string, Promise<unknown>>();
@@ -227,6 +229,7 @@ export const createSharePagesRuntime = ({
   };
 
   const persist = async (group: ShareGroup) => {
+    if (group.recipients.some(needsWork)) ensureHeartbeat();
     await store.save(group);
     announce(group);
   };
@@ -372,7 +375,6 @@ export const createSharePagesRuntime = ({
       await uploadOne(group, recipient, document);
       await persist(group);
     }
-    ensureHeartbeat();
     return viewOf(group);
   };
 
@@ -389,6 +391,7 @@ export const createSharePagesRuntime = ({
       await persist(group);
     } catch (error) {
       Object.assign(recipient, before);
+      if (needsWork(recipient)) ensureHeartbeat();
       throw error;
     }
   };
@@ -529,6 +532,7 @@ export const createSharePagesRuntime = ({
         if (isClosable(recipient) && isRelayBaseAllowed(group.relayBase)) await closeShare(group, recipient).catch(() => undefined);
       }
     }
+    await stopHeartbeatWhenIdle();
   };
 
   let ticking: Promise<void> | null = null;
@@ -551,18 +555,30 @@ export const createSharePagesRuntime = ({
   const hasLiveWork = async () => (await store.list()).some((group) => group.recipients.some(needsWork));
 
   let heartbeat: ReturnType<NonNullable<SharePagesOptions['setIntervalImpl']>> | null = null;
+  let liveRevision = 0;
   let lastBeatAt = 0;
+  const stopHeartbeatWhenIdle = async () => {
+    if (heartbeat === null) return false;
+    const revision = liveRevision;
+    const live = await hasLiveWork().catch(() => null);
+    if (live === false && revision === liveRevision && heartbeat !== null) {
+      clearIntervalImpl(heartbeat);
+      heartbeat = null;
+    }
+    return live !== null && heartbeat !== null;
+  };
   const beat = async () => {
     const at = now();
     const gap = at - lastBeatAt;
     lastBeatAt = at;
-    if (!(await hasLiveWork().catch(() => false))) return;
+    if (!(await stopHeartbeatWhenIdle())) return;
     if (gap > WAKE_GAP_MS || at - lastPollAt >= POLL_INTERVAL_MS) await poll();
   };
   function ensureHeartbeat() {
-    if (heartbeat) return;
+    liveRevision += 1;
+    if (heartbeat !== null) return;
     lastBeatAt = now();
-    heartbeat = setIntervalImpl(() => { void beat(); }, HEARTBEAT_MS);
+    heartbeat = setIntervalImpl(beat, HEARTBEAT_MS);
     heartbeat.unref?.();
   }
 
@@ -597,6 +613,7 @@ export const createSharePagesRuntime = ({
       }
       Object.assign(recipient, { status: 'cancelled', relayClosed: true, error: null });
       await persist(group);
+      await stopHeartbeatWhenIdle();
       return viewOf(group);
     });
   };
@@ -609,7 +626,7 @@ export const createSharePagesRuntime = ({
 
   const start = async () => {
     await store.load();
-    ensureHeartbeat();
+    if (await hasLiveWork()) ensureHeartbeat();
     await resumeUploads();
     await poll();
   };

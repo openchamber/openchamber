@@ -1,8 +1,8 @@
 export { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL, OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
 export { GUEST_SCROLLBAR_CSS, GUEST_SCROLLBAR_SCRIPT } from './scrollbar-style.ts';
 export { guestFramePolicy } from './frame-policy.ts';
-export type { GuestLoadState, GuestProject, GuestWorktree, GuestSessionActivity, GuestSessionRecord, GuestSessionLink, GuestSessionContext, GuestSessionTokenTotals, GuestDirectoryCoverage, GuestProjectsSnapshot, GuestWorktreesSnapshot, GuestSessionsSnapshot, GuestWorkspaceSnapshot, GuestWorkspaceQuery, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestStorageRequest, GuestStorageResult, GuestStorageOptions, GuestStorageScope, GuestSessionWorktree } from './workspace.ts';
-export { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_KEYS_MAX, GUEST_STORAGE_VALUE_BYTES, GUEST_STORAGE_TOTAL_BYTES, GUEST_DEVICE_STORAGE_TOTAL_BYTES } from './workspace.ts';
+export type { GuestLoadState, GuestProject, GuestProjectIcon, GuestWorktree, GuestSessionActivity, GuestSessionRecord, GuestSessionLink, GuestSessionContext, GuestSessionTokenTotals, GuestDirectoryCoverage, GuestProjectsSnapshot, GuestWorktreesSnapshot, GuestSessionsSnapshot, GuestWorkspaceSnapshot, GuestWorkspaceQuery, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestStorageRequest, GuestStorageResult, GuestStorageOptions, GuestStorageScope, GuestSessionWorktree } from './workspace.ts';
+export { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_KEYS_MAX, GUEST_STORAGE_VALUE_BYTES, GUEST_STORAGE_TOTAL_BYTES, GUEST_DEVICE_STORAGE_TOTAL_BYTES, GUEST_PROJECT_ICON_MAX_BYTES, GUEST_PROJECT_ICON_DATA_URL_MAX } from './workspace.ts';
 export type {
   GuestRunningShell,
   GuestEndedShell,
@@ -251,8 +251,8 @@ export type {
   ServiceSessionSent,
   ServiceSessionStart,
   ServiceSessionStarted,
-  ServiceSessionStatus,
-  ServiceSessionStopped,
+  ServiceSessionStatus, ServiceSessionStopped,
+  ServiceProviderAccount, ServiceProviderAccounts, ServiceProviderAccountActivation, ServiceProviderAccountActivationResult,
 } from './service-host.ts';
 export {
   GUEST_WAITS_MAX,
@@ -400,8 +400,9 @@ export {
   isGuestPopoverRequest,
 } from './popover.ts';
 export type { GuestPopoverAnchor, GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest, GuestPopoverSide } from './popover.ts';
-export { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX, isGuestCommitSha } from './navigation.ts';
-export type { OpenCommitRequest, OpenWalkthroughRequest } from './navigation.ts';
+export { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX, isGuestCommitSha, PROJECT_KNOWLEDGE_TABS } from './navigation.ts';
+export type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest, ProjectKnowledgeTab } from './navigation.ts';
+export type { GuestSessionLinkMessage, GuestSessionUnlinkMessage, SessionLinkRequest, SessionUnlinkRequest } from './session-links.ts';
 export {
   clampAttachRequest,
   clampBadgeCount,
@@ -522,7 +523,6 @@ export type {
   GuestRequestMessage,
   GuestRequestMethod,
   GuestPromptMessage,
-  GuestSessionLinkMessage,
   GuestStartSessionMessage,
   GuestRequestResult,
   GuestSettings,
@@ -774,7 +774,7 @@ export type {
   TrackerProviderContainer,
   TrackerProviderContainersData,
   TrackerProviderDataByMethod,
-  TrackerProviderError,
+  TrackerProviderError, TrackerProviderField,
   TrackerProviderInputs,
   TrackerProviderItem,
   TrackerProviderItemData,

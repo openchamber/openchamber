@@ -1,22 +1,18 @@
-import { execFile } from 'node:child_process';
-import type { ExecFileOptions, ExecFileOptionsWithBufferEncoding, ExecFileOptionsWithStringEncoding } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 
 import { directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
+import { execGit, type GitExecOptions } from '../git-process/index.js';
 import { normalizeGitOutputPath } from './output-path.js';
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from './git-launch.js';
 
-const execFileOnDisk = promisify(execFile);
-
-export function execFileAsync(file: string, args: string[], options: ExecFileOptionsWithStringEncoding): Promise<{ stdout: string; stderr: string }>;
-export function execFileAsync(file: string, args: string[], options: ExecFileOptionsWithBufferEncoding): Promise<{ stdout: Buffer; stderr: Buffer }>;
-export async function execFileAsync(file: string, args: string[], options: ExecFileOptions): Promise<{ stdout: string | Buffer; stderr: string | Buffer }> {
-  if (!options.cwd) return execFileOnDisk(file, args, options);
+export function execFileAsync(file: string, args: string[], options: GitExecOptions & { encoding: 'buffer' }): Promise<{ stdout: Buffer; stderr: Buffer }>;
+export function execFileAsync(file: string, args: string[], options: GitExecOptions & { encoding?: BufferEncoding }): Promise<{ stdout: string; stderr: string }>;
+export async function execFileAsync(file: string, args: string[], options: GitExecOptions) {
+  if (!options.cwd) return execGit(file, args, options);
   const directory = String(options.cwd);
   await directoryReachability.assertReachable(directory);
-  return execFileOnDisk(file, gitArgsIn(directory, args), { ...options, cwd: GIT_LAUNCH_DIRECTORY });
+  return execGit(file, gitArgsIn(directory, args), { ...options, cwd: GIT_LAUNCH_DIRECTORY });
 }
 
 export const directoryExists = async (directoryPath: string) => {

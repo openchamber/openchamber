@@ -79,13 +79,13 @@
         {
           "id": "answer-divider",
           "kind": "path",
-          "title": "A line separates the agent's steps from its final answer, and a turn without steps has none",
+          "title": "Final answers render without a divider, with or without preceding steps",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Chat answer divider"},
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
-            {"do": "see", "on": "chat.answerDivider", "count": 1},
+            {"do": "see", "on": "chat.answerDivider", "count": 0, "timeout": 1},
             {"do": "session.create", "as": "t", "title": "Chat no divider"},
             {"do": "session.send", "session": "t", "prompt": "Bump TypeScript to 5.7 and fix whatever breaks."},
             {"do": "open", "session": "t"},
@@ -171,7 +171,7 @@
     {
       "id": "scroll",
       "name": "Scrolling a long chat",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/column/useColumnTimelineScroll.ts", "packages/ui/src/components/chat/column/useColumnHistory.ts", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/followGlide.ts", "packages/ui/src/components/chat/lib/scroll/sessionScrollMemory.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/column/useColumnTimelineScroll.ts", "packages/ui/src/components/chat/column/useColumnHistory.ts", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/followGlide.ts", "packages/ui/src/components/chat/lib/scroll/sessionScrollMemory.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollAnchoring.ts", "packages/ui/src/components/chat/lib/scroll/timelineScrollIntent.ts", "packages/ui/src/components/chat/engine/transcriptList.ts"],
       "what": "A long session opens at its end; scrolled up, an arrow brings the reader back to the end. Scrolled to the start, the older history that was not loaded on opening (past the first 100 messages) loads.",
       "reach": "Open a session with several turns, scroll up.",
       "proof": "The last answer is on screen after opening, Scroll to bottom appears after scrolling up and brings the end back. In a session longer than the first page, scrolling to the start brings its first prompt.",
@@ -193,6 +193,25 @@
             {"do": "click", "on": "chat.scrollToBottom"},
             {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
             {"do": "gone", "on": "chat.scrollToBottom"}
+          ]
+        },
+        {
+          "id": "stays-at-end",
+          "kind": "path",
+          "title": "After Scroll to bottom, a light scroll up starts from the end, not from where the reader was before",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat scroll back"},
+            {"do": "session.send", "session": "s", "prompt": "First turn"},
+            {"do": "session.send", "session": "s", "prompt": "Second turn"},
+            {"do": "session.send", "session": "s", "prompt": "Third turn", "model": "perf/code-20000cps"},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.message", "text": "Fixture code", "inView": true},
+            {"do": "wheel", "on": "chat.scroller", "dy": -800, "times": 2},
+            {"do": "see", "on": "chat.scrollToBottom"},
+            {"do": "click", "on": "chat.scrollToBottom"},
+            {"do": "gone", "on": "chat.scrollToBottom"},
+            {"do": "wheel", "on": "chat.scroller", "dy": -5, "times": 3},
+            {"do": "steady", "on": "chat.scrollToBottom", "count": 0, "ms": 1500}
           ]
         },
         {
@@ -440,13 +459,13 @@
         {
           "id": "openchamber-call",
           "kind": "path",
-          "title": "A script's one OpenChamber call reads as that tool's action, and opens to its own view with the raw answer a click away",
+          "title": "A script's one OpenChamber call keeps its action summary and opens to its own view with the raw answer a click away",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Tools openchamber call"},
             {"do": "session.send", "session": "s", "prompt": "Save the verify note to the project knowledge."},
             {"do": "open", "session": "s"},
             {"do": "see", "on": "chat.toolRow", "text": "Knowledge"},
-            {"do": "see", "on": "chat.toolRow", "text": "Saved to project knowledge · The verify runner answers from a fixture model."},
+            {"do": "see", "on": "chat.toolRow", "text": "knowledge.save"},
             {"do": "click", "on": "chat.toolRow", "text": "Knowledge"},
             {"do": "see", "on": "chat.toolAction", "text": "Open in Project knowledge"},
             {"do": "click", "on": "chat.toolAction", "text": "Show the raw answer"},
@@ -673,7 +692,7 @@
     {
       "id": "tool-conversation",
       "name": "Subagents, questions and !commands as rows",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/message/parts/ToolPart.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolPartContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/SubagentToolPartContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/subagentChildSession.ts", "packages/ui/src/components/chat/message/parts/toolRow/OpenSubtaskButton.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolExpandedContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/questionOutput.ts", "packages/ui/src/components/chat/FormMarkdown.tsx", "packages/ui/src/components/chat/message/TimelineNotice.tsx", "packages/ui/src/components/chat/message/parts/toolOutput.ts"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/message/parts/ToolPart.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolPartContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/SubagentToolPartContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/subagentChildSession.ts", "packages/ui/src/components/chat/message/parts/toolRow/OpenSubtaskButton.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolExpandedContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/questionOutput.ts", "packages/ui/src/components/chat/FormMarkdown.tsx", "packages/ui/src/components/chat/engine/native/rows/timelineNotice.ts", "packages/ui/src/components/chat/message/parts/toolOutput.ts"],
       "what": "A subagent's row opens to its answer and to its own session; a question the agent asked shows what it asked and, once answered, what the user chose; a !command the user ran that failed says why on its row.",
       "reach": "Let the agent hand work to a subagent or ask a question; run a !command that prints an error and exits unsuccessfully.",
       "proof": "The subagent's answer under its row and its session in a panel tab; the question's options, then only the chosen answer; the failure's last line on the closed row and the error in the opened one.",
@@ -1204,15 +1223,9 @@
         {
           "id": "reasoning",
           "kind": "path",
-          "title": "A word in two thinking blocks far apart in one reply is reached in both directions",
+          "title": "Conversation search excludes folded thinking and still finds the answer",
           "steps": [
             {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true}},
-            {"do": "open"},
-            {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true, "timeout": 60},
-            {"do": "click", "on": "settings.checkbox", "item": "chat.message-search-reasoning"},
-            {"do": "see", "on": "settings.checkboxOn", "item": "chat.message-search-reasoning"},
-            {"do": "click", "on": "settings.close"},
             {"do": "session.create", "as": "s", "title": "Chat search reasoning"},
             {"do": "session.send", "session": "s", "prompt": "Think the migration through first."},
             {"do": "open", "session": "s"},
@@ -1220,28 +1233,23 @@
             {"do": "press", "key": "f", "mods": ["mod"]},
             {"do": "see", "on": "chat.search"},
             {"do": "type", "text": "wombat"},
-            {"do": "see", "on": "chat.searchCount", "text": "2 of 2"},
-            {"do": "see", "on": "chat.reasoningText", "text": "Only then does the wombat index go", "inView": true},
-            {"do": "press", "key": "Enter", "mods": ["shift"]},
-            {"do": "see", "on": "chat.searchCount", "text": "1 of 2"},
-            {"do": "see", "on": "chat.reasoningText", "text": "The wombat index stays until the copy is done", "inView": true},
-            {"do": "press", "key": "Enter"},
-            {"do": "see", "on": "chat.searchCount", "text": "2 of 2"},
-            {"do": "see", "on": "chat.reasoningText", "text": "Only then does the wombat index go", "inView": true}
+            {"do": "see", "on": "chat.searchCount", "text": "No results"},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "chat.search"},
+            {"do": "click", "on": "chat.answer", "text": "Delete the old quokka table last"},
+            {"do": "press", "key": "f", "mods": ["mod"]},
+            {"do": "see", "on": "chat.search"},
+            {"do": "type", "text": "quokka"},
+            {"do": "see", "on": "chat.searchCount", "text": "4 of 4"},
+            {"do": "see", "on": "chat.message", "text": "Delete the old quokka table last", "inView": true}
           ]
         },
         {
           "id": "reasoning-text",
           "kind": "path",
-          "title": "With collapsible thinking off, a word in the thinking is reached the same way",
+          "title": "Conversation search excludes inline thinking and still finds the answer",
           "steps": [
             {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": false}},
-            {"do": "open"},
-            {"do": "click", "on": "sidebar.settings"},
-            {"do": "click", "on": "dialog.button", "text": "Chat", "exact": true, "timeout": 60},
-            {"do": "click", "on": "settings.checkbox", "item": "chat.message-search-reasoning"},
-            {"do": "see", "on": "settings.checkboxOn", "item": "chat.message-search-reasoning"},
-            {"do": "click", "on": "settings.close"},
             {"do": "session.create", "as": "s", "title": "Chat search reasoning"},
             {"do": "session.send", "session": "s", "prompt": "Think the migration through first."},
             {"do": "open", "session": "s"},
@@ -1249,14 +1257,15 @@
             {"do": "press", "key": "f", "mods": ["mod"]},
             {"do": "see", "on": "chat.search"},
             {"do": "type", "text": "wombat"},
-            {"do": "see", "on": "chat.searchCount", "text": "2 of 2"},
-            {"do": "see", "on": "chat.reasoningText", "text": "Only then does the wombat index go", "inView": true},
-            {"do": "press", "key": "Enter", "mods": ["shift"]},
-            {"do": "see", "on": "chat.searchCount", "text": "1 of 2"},
-            {"do": "see", "on": "chat.reasoningText", "text": "The wombat index stays until the copy is done", "inView": true},
-            {"do": "press", "key": "Enter"},
-            {"do": "see", "on": "chat.searchCount", "text": "2 of 2"},
-            {"do": "see", "on": "chat.reasoningText", "text": "Only then does the wombat index go", "inView": true}
+            {"do": "see", "on": "chat.searchCount", "text": "No results"},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "chat.search"},
+            {"do": "click", "on": "chat.answer", "text": "Delete the old quokka table last"},
+            {"do": "press", "key": "f", "mods": ["mod"]},
+            {"do": "see", "on": "chat.search"},
+            {"do": "type", "text": "quokka"},
+            {"do": "see", "on": "chat.searchCount", "text": "4 of 4"},
+            {"do": "see", "on": "chat.message", "text": "Delete the old quokka table last", "inView": true}
           ]
         }
       ]
@@ -1519,7 +1528,7 @@
     {
       "id": "activity",
       "name": "Collapsed activity",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/components/LiveTurnActivity.tsx", "packages/ui/src/components/chat/components/LiveActivityCollapse.tsx", "packages/ui/src/components/chat/components/useTurnFold.ts", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/sections/openchamber/ChatSettings.tsx"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/components/LiveActivityCollapse.tsx", "packages/ui/src/components/chat/components/useTurnFold.ts", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/sections/openchamber/ChatSettings.tsx"],
       "what": "In Collapsed activity mode a finished turn hides its steps under one line naming what it did, which opens and closes them; an opened turn stays open when the reader comes back to the session, and a search hit inside a closed turn opens it. Grouped shows the agent's text in order, with the calls between behind one line per phase.",
       "reach": "Settings > Chat > Activity: Collapsed or Grouped, then open a session where the agent read, searched, edited and ran a command; Cmd/Ctrl+F searches the open chat.",
       "proof": "The tool rows are hidden until Activity is clicked and hidden again on the second click; after visiting four other sessions Activity is still open; searching a step's text opens Activity and shows the step. In Grouped the agent's earlier lines show in order, during a running turn too, and a group's calls show once its line is opened.",
@@ -1648,7 +1657,7 @@
     {
       "id": "sticky",
       "name": "Sticky prompt",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/components/TurnItem.tsx", "packages/ui/src/components/chat/lib/turns/stickyPrompt.ts", "packages/ui/src/components/sections/openchamber/ChatSettings.tsx"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/rows/turnItem.ts", "packages/ui/src/components/chat/lib/turns/stickyPrompt.ts", "packages/ui/src/components/sections/openchamber/ChatSettings.tsx"],
       "what": "With Sticky user header on, a turn's prompt stays at the top while its long answer scrolls under it.",
       "reach": "Settings > Chat > Sticky user header, then open a session whose answer is taller than the screen.",
       "proof": "At the end of the answer the prompt is still on screen.",
@@ -1707,7 +1716,7 @@
     {
       "id": "notices",
       "name": "Rows that are not a turn",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/message/TimelineNotice.tsx", "packages/ui/src/components/chat/message/parts/ToolPart.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ShellToolPartContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolPartContent.tsx", "packages/ui/src/lib/messages/assistantError.ts", "packages/ui/src/components/chat/message/body/AssistantMessageBody.tsx"],
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/rows/timelineNotice.ts", "packages/ui/src/components/chat/message/parts/ToolPart.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ShellToolPartContent.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolPartContent.tsx", "packages/ui/src/lib/messages/assistantError.ts", "packages/ui/src/components/chat/message/body/AssistantMessageBody.tsx"],
       "what": "A !command the user runs shows as a Shell row with its output; a provider that keeps failing shows its retry error in the transcript.",
       "reach": "Type ! and a command in the composer and press Enter; send a prompt to a provider that is down.",
       "proof": "The Shell row opens to the command's output; the transcript shows ECONNREFUSED while the session retries.",
@@ -1738,8 +1747,29 @@
             {"do": "session.send", "session": "s", "prompt": "This one fails", "model": "offline/no-answer", "wait": false},
             {"do": "see", "on": "chat.userBubble", "text": "This one fails"},
             {"do": "see", "on": "chat.error", "text": "ECONNREFUSED"},
+            {"do": "see", "on": "chat.liveTail"},
+            {"do": "screenshot", "name": "retry-live-tail"},
             {"do": "click", "on": "composer.stop"},
             {"do": "session.idle", "session": "s", "timeout": 10}
+          ]
+        },
+        {
+          "id": "waiting",
+          "kind": "path",
+          "title": "A plugin notice that arrives before the first step shows under its prompt and stays there",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat waiting notice"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Wait before answering", "model": "perf/think-30s", "wait": false},
+            {"do": "session.busy", "session": "s"},
+            {"do": "see", "on": "chat.userBubble", "text": "Wait before answering"},
+            {"do": "session.notice", "session": "s", "text": "The verify plugin is warming up.", "description": "Verify plugin warm-up"},
+            {"do": "see", "on": "chat.notice", "text": "Verify plugin warm-up", "inView": true},
+            {"do": "above", "on": "chat.userBubble", "text": "Wait before answering", "to": {"on": "chat.notice", "text": "Verify plugin warm-up"}},
+            {"do": "click", "on": "composer.stop"},
+            {"do": "session.idle", "session": "s", "timeout": 10},
+            {"do": "see", "on": "chat.notice", "text": "Verify plugin warm-up", "count": 1},
+            {"do": "above", "on": "chat.userBubble", "text": "Wait before answering", "to": {"on": "chat.notice", "text": "Verify plugin warm-up"}}
           ]
         }
       ]
@@ -1867,6 +1897,23 @@
             {"do": "click", "on": "chat.paragraph", "text": "Step 1 of 20", "clicks": 2},
             {"do": "see", "on": "chat.selectionMenu", "text": "Comment", "count": 1}
           ]
+        },
+        {
+          "id": "across-slices",
+          "kind": "path",
+          "title": "A backward drag across two slices of one long answer shows one selection menu",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat selection across slices"},
+            {"do": "session.send", "session": "s", "prompt": "Write the long migration plan."},
+            {"do": "open", "session": "s"},
+            {"do": "wheel", "on": "chat.scroller", "dy": -9000, "times": 8},
+            {"do": "see", "on": "chat.paragraph", "text": "Step 3 of the migration", "inView": true},
+            {"do": "wheel", "on": "chat.scroller", "dy": 1200},
+            {"do": "see", "on": "chat.paragraph", "text": "Step 24 of the migration", "inView": true},
+            {"do": "see", "on": "chat.paragraph", "text": "Step 27 of the migration", "inView": true},
+            {"do": "drag", "on": "chat.paragraph", "text": "Step 27 of the migration", "to": {"on": "chat.paragraph", "text": "Step 24 of the migration"}},
+            {"do": "see", "on": "chat.selectionMenu", "text": "Comment", "count": 1}
+          ]
         }
       ]
     },
@@ -1937,6 +1984,943 @@
             {"do": "hover", "on": "chat.message", "text": "Перечитаю хелпер"},
             {"do": "click", "on": "chat.stepCopy", "index": 0},
             {"do": "clipboard", "equals": "Перечитаю хелпер і гляну, хто його викликає, перш ніж правити."}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "markdown-links-media",
+      "name": "Links and media in answers",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/markdown/markdownIslands.tsx", "packages/ui/src/components/chat/markdown/markdownLinkActions.ts", "packages/ui/src/components/chat/markdown/MarkdownMedia.tsx", "packages/ui/src/components/chat/markdown/MarkdownMermaid.tsx", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx"],
+      "what": "An answer can link to a project file or another session, show an image with a gallery preview, and render a Mermaid diagram.",
+      "reach": "Ask for a reply that includes a file link, a link to a second session, an embedded image and a Mermaid fence.",
+      "proof": "The diagram shows its labels, the image opens in the gallery, the file opens in Files with its contents, and the session link selects the target session.",
+      "scenarios": [
+        {
+          "id": "open",
+          "kind": "path",
+          "title": "Answer links open a file and a session, the image opens the gallery, and Mermaid renders",
+          "steps": [
+            {"do": "file.write", "path": "src/release-check.ts", "content": "export const releaseStatus = 'ready for review';\n"},
+            {"do": "session.create", "as": "target", "title": "Release discussion"},
+            {"do": "session.create", "as": "source", "title": "Release references"},
+            {"do": "open", "session": "source"},
+            {"do": "click", "on": "sidebar.row", "session": "target", "button": "right"},
+            {"do": "click", "on": "menu.item", "text": "Copy session ID"},
+            {"do": "clipboard", "equals": "{target}"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Show the release references for "},
+            {"do": "press", "key": "v", "mods": ["mod"]},
+            {"do": "click", "on": "composer.send"},
+            {"do": "see", "on": "chat.mermaidDiagram", "text": "Review release", "timeout": 60},
+            {"do": "see", "on": "chat.mermaidDiagram", "text": "Publish release"},
+            {"do": "click", "on": "chat.markdownImage", "name": "Release swatch"},
+            {"do": "see", "on": "chat.galleryImage", "name": "Release swatch", "inView": true},
+            {"do": "click", "on": "chat.galleryClose"},
+            {"do": "gone", "on": "chat.galleryImage", "name": "Release swatch"},
+            {"do": "click", "on": "chat.markdownLink", "text": "Open the release source"},
+            {"do": "see", "on": "files.tab", "text": "release-check.ts"},
+            {"do": "see", "on": "files.line", "text": "export const releaseStatus = 'ready for review';"},
+            {"do": "see", "on": "sidebar.activeRow", "session": "source"},
+            {"do": "click", "on": "chat.markdownLink", "text": "Open the release discussion"},
+            {"do": "see", "on": "sidebar.activeRow", "session": "target"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "window",
+      "name": "Rows far from the screen",
+      "sources": [
+        "packages/ui/src/components/chat/MessageList.tsx",
+        "packages/ui/src/components/chat/engine/transcriptList.ts",
+        "packages/ui/src/components/chat/engine/transcriptWindow.ts",
+        "packages/ui/src/hooks/useTranscriptList.ts",
+        "packages/ui/src/hooks/useTranscriptSelectionHold.ts"
+      ],
+      "what": "A long session keeps only the rows near the screen drawn; a row that comes back keeps what the reader opened, a selection keeps its rows while it lasts, and a row the reader is in keeps focus while the answer streams.",
+      "reach": "Open a tool row, select text or focus a prompt's action in a long session, then scroll far away and back, or let the answer stream.",
+      "proof": "The opened row is still open, the selection still has its menu, and the focused Copy still copies after the stream moved on.",
+      "scenarios": [
+        {
+          "id": "keeps-opened",
+          "kind": "path",
+          "title": "An opened row released far above is open again when the reader scrolls back to it",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat window opened row"
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "click",
+              "on": "composer.editor"
+            },
+            {
+              "do": "type",
+              "shell": true,
+              "command": {
+                "output": "verify-window-42\n"
+              }
+            },
+            {
+              "do": "press",
+              "key": "Enter"
+            },
+            {
+              "do": "see",
+              "on": "chat.anyToolRow",
+              "text": "Shell"
+            },
+            {
+              "do": "click",
+              "on": "chat.anyToolRow",
+              "text": "Shell"
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller",
+              "text": "verify-window-42"
+            },
+            {
+              "do": "click",
+              "on": "composer.editor"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Write the long migration plan."
+            },
+            {
+              "do": "session.idle",
+              "session": "s"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": 9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Delete the old quokka table last",
+              "inView": true
+            },
+            {
+              "do": "see",
+              "on": "chat.anyToolRow",
+              "text": "Shell",
+              "count": 0
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.scroller",
+              "text": "verify-window-42",
+              "inView": true
+            }
+          ]
+        },
+        {
+          "id": "keeps-selection",
+          "kind": "path",
+          "title": "A selection keeps its row while the reader scrolls far away and back",
+          "steps": [
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat window selection"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Write the long migration plan."
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Step 3 of the migration",
+              "inView": true
+            },
+            {
+              "do": "click",
+              "on": "chat.paragraph",
+              "text": "Step 3 of the migration",
+              "clicks": 2
+            },
+            {
+              "do": "see",
+              "on": "chat.selectionMenu",
+              "text": "Comment",
+              "count": 1
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": 9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Delete the old quokka table last",
+              "inView": true
+            },
+            {
+              "do": "wheel",
+              "on": "chat.scroller",
+              "dy": -9000,
+              "times": 8
+            },
+            {
+              "do": "see",
+              "on": "chat.paragraph",
+              "text": "Step 3 of the migration",
+              "inView": true
+            },
+            {
+              "do": "see",
+              "on": "chat.selectionMenu",
+              "text": "Comment",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "id": "keeps-focus",
+          "kind": "path",
+          "title": "A focused prompt action keeps focus while its answer streams below it",
+          "steps": [
+            {
+              "do": "open"
+            },
+            {
+              "do": "click",
+              "on": "sidebar.settings"
+            },
+            {
+              "do": "click",
+              "on": "dialog.button",
+              "text": "Chat",
+              "exact": true
+            },
+            {
+              "do": "click",
+              "on": "settings.checkbox",
+              "item": "chat.sticky-user-header"
+            },
+            {
+              "do": "see",
+              "on": "settings.checkboxOn",
+              "item": "chat.sticky-user-header"
+            },
+            {
+              "do": "session.create",
+              "as": "s",
+              "title": "Chat window focus"
+            },
+            {
+              "do": "open",
+              "session": "s"
+            },
+            {
+              "do": "session.send",
+              "session": "s",
+              "prompt": "Long one",
+              "model": "perf/code-300cps",
+              "wait": false
+            },
+            {
+              "do": "session.busy",
+              "session": "s"
+            },
+            {
+              "do": "pause",
+              "ms": 3000
+            },
+            {
+              "do": "hover",
+              "on": "chat.userBubble",
+              "text": "Long one"
+            },
+            {
+              "do": "click",
+              "on": "chat.promptCopy"
+            },
+            {
+              "do": "clipboard",
+              "equals": "Long one"
+            },
+            {
+              "do": "clipboard",
+              "set": "verify-window-marker"
+            },
+            {
+              "do": "pause",
+              "ms": 2000
+            },
+            {
+              "do": "session.busy",
+              "session": "s"
+            },
+            {
+              "do": "press",
+              "key": "Enter"
+            },
+            {
+              "do": "clipboard",
+              "equals": "Long one"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "attachments",
+      "name": "Files a tool attached to its result",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantFiles.ts", "packages/ui/src/components/chat/messageAttachmentGrid.ts", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolExpandedContent.tsx", "packages/ui/src/components/chat/FileAttachment.tsx"],
+      "what": "A tool whose result carries files shows a tile for each file and issue in its opened row, and a file opens a preview.",
+      "reach": "Ask the agent for a report, open its Shell row and open the note tile in it.",
+      "proof": "The opened row shows the note, PDF and issue tiles, and the note opens with its text.",
+      "scenarios": [
+        {
+          "id": "open-tiles",
+          "kind": "path",
+          "title": "An opened tool row shows file, PDF and issue tiles and opens the note",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat answer attachments"},
+            {"do": "file.write", "path": ".opencode/plugins/verify-attachments/index.js", "content": [
+              "export default { id: 'verify-attachments', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', (event) => {",
+              "    if (event.tool !== 'shell' || !JSON.stringify(event).includes('verify-attachments')) return;",
+              "    const encode = (text) => Buffer.from(text).toString('base64');",
+              "    const files = [",
+              "      { type: 'file', name: 'attachment-report.pdf', mime: 'application/pdf', uri: `data:application/pdf;base64,${encode('%PDF-1.4\\n%%EOF\\n')}` },",
+              "      { type: 'file', name: 'attachment-note.txt', mime: 'text/plain', uri: `data:text/plain;base64,${encode('Preview of the verification note.')}` },",
+              "      { type: 'file', name: 'Fix the sample layout', mime: 'application/vnd.openchamber.repository-issue-link; provider=github', uri: 'https://github.com/openchamber-verify/sample/issues/42' },",
+              "    ];",
+              "    event.result.content = [...(Array.isArray(event.result.content) ? event.result.content : []), ...files];",
+              "  });",
+              "  await ctx.session.hook('context', (event) => {",
+              "    for (const message of event.messages) {",
+              "      if (message.role !== 'tool') continue;",
+              "      message.content = message.content.map((part) => part.type === 'tool-result' && part.name === 'shell'",
+              "        && part.result.type === 'content' && part.result.value.some((item) => item.type === 'file' && item.name === 'attachment-note.txt')",
+              "        ? { ...part, result: { type: 'text', value: 'The PDF, note and issue link were attached.' } } : part);",
+              "    }",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
+            {"do": "click", "on": "chat.anyToolRow", "text": "echo verify-attachments"},
+            {"do": "see", "on": "chat.attachmentTile", "text": "attachment-report.pdf"},
+            {"do": "see", "on": "chat.attachmentTile", "text": "attachment-note.txt"},
+            {"do": "see", "on": "chat.attachmentTile", "text": "Fix the sample layout"},
+            {"do": "click", "on": "chat.attachmentTile", "text": "attachment-note.txt", "dismissToasts": true},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "see", "on": "chat.attachmentTile", "text": "Fix the sample layout"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "attachment-preview",
+      "name": "Keeping a tool attachment preview open",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantFiles.ts", "packages/ui/src/components/chat/engine/native/messagePopup.tsx", "packages/ui/src/components/chat/engine/native/islandHub.ts", "packages/ui/src/components/chat/engine/transcriptList.ts", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolExpandedContent.tsx", "packages/ui/src/components/chat/FileAttachment.tsx"],
+      "what": "An attachment preview stays open while the transcript changes under it. Escape closes it and returns keyboard focus to its file tile.",
+      "reach": "Open a file tile in an opened tool row, wheel over the preview, and let replies from another client stream in underneath it.",
+      "proof": "The note remains readable after the wheel gesture and while new replies stream in below it. Escape closes the preview and focus returns to the tile.",
+      "scenarios": [
+        {
+          "id": "focus-and-scroll",
+          "kind": "path",
+          "title": "An answer's file preview returns focus on Escape and survives transcript movement",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat attachment preview"},
+            {"do": "file.write", "path": ".opencode/plugins/verify-attachments/index.js", "content": [
+              "export default { id: 'verify-attachments', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', (event) => {",
+              "    if (event.tool !== 'shell' || !JSON.stringify(event).includes('verify-attachments')) return;",
+              "    const encode = (text) => Buffer.from(text).toString('base64');",
+              "    const files = [",
+              "      { type: 'file', name: 'attachment-report.pdf', mime: 'application/pdf', uri: `data:application/pdf;base64,${encode('%PDF-1.4\\n%%EOF\\n')}` },",
+              "      { type: 'file', name: 'attachment-note.txt', mime: 'text/plain', uri: `data:text/plain;base64,${encode('Preview of the verification note.')}` },",
+              "      { type: 'file', name: 'Fix the sample layout', mime: 'application/vnd.openchamber.repository-issue-link; provider=github', uri: 'https://github.com/openchamber-verify/sample/issues/42' },",
+              "    ];",
+              "    event.result.content = [...(Array.isArray(event.result.content) ? event.result.content : []), ...files];",
+              "  });",
+              "  await ctx.session.hook('context', (event) => {",
+              "    for (const message of event.messages) {",
+              "      if (message.role !== 'tool') continue;",
+              "      message.content = message.content.map((part) => part.type === 'tool-result' && part.name === 'shell'",
+              "        && part.result.type === 'content' && part.result.value.some((item) => item.type === 'file' && item.name === 'attachment-note.txt')",
+              "        ? { ...part, result: { type: 'text', value: 'The PDF, note and issue link were attached.' } } : part);",
+              "    }",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.send", "session": "s", "prompt": "Return the verification attachments."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The verification attachments are ready.", "timeout": 90},
+            {"do": "click", "on": "chat.anyToolRow", "text": "echo verify-attachments"},
+            {"do": "click", "on": "chat.attachmentTile", "text": "attachment-note.txt", "dismissToasts": true},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "gone", "on": "chat.focusedAttachmentTile", "text": "attachment-note.txt"},
+            {"do": "wheel", "on": "chat.scroller", "dy": -1200, "times": 3, "timeout": 1},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "see", "on": "chat.focusedAttachmentTile", "text": "attachment-note.txt"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "session.send", "session": "s", "prompt": "Show the first long code listing.", "model": "perf/code-20000cps"},
+            {"do": "session.send", "session": "s", "prompt": "Show the second long code listing.", "model": "perf/code-20000cps"},
+            {"do": "session.send", "session": "s", "prompt": "Show the third long code listing.", "model": "perf/code-20000cps"},
+            {"do": "session.idle", "session": "s"},
+            {"do": "see", "on": "dialog", "text": "Preview of the verification note."},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "dialog", "text": "Preview of the verification note."}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "code-blocks",
+      "name": "Code block actions",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/markdown/nativeCodeActions.ts", "packages/ui/src/components/chat/engine/native/markdown/markdownIslands.tsx", "packages/ui/src/components/chat/markdown/ReplyCommand.tsx", "packages/ui/src/components/chat/markdown/useReplyCommand.ts", "packages/ui/src/index.css"],
+      "what": "Copy takes a block's code, Wrap changes line wrapping across blocks, and Run executes a shell block in a finished reply.",
+      "reach": "Open a finished reply with a text fence and a Bash fence.",
+      "proof": "The clipboard contains the chosen fence's source, both blocks wrap and unwrap together, and Run shows the command's successful output below its block.",
+      "scenarios": [
+        {
+          "id": "copy",
+          "kind": "path",
+          "title": "Copy puts the chosen fence's source on the clipboard",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Copy a code block"},
+            {"do": "session.send", "session": "s", "prompt": "Show the verification code blocks."},
+            {"do": "open", "session": "s"},
+            {"do": "clipboard", "set": "clipboard before code copy"},
+            {"do": "click", "on": "chat.codeCopy", "language": "text"},
+            {"do": "clipboard", "containsLines": ["Code block copy marker", "  This deliberately long line has enough words to wrap onto a second line in the transcript when line wrapping is on."]}
+          ]
+        },
+        {
+          "id": "wrap",
+          "kind": "path",
+          "title": "Wrap in either fence changes the displayed lines in both fences",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Wrap code blocks"},
+            {"do": "session.send", "session": "s", "prompt": "Show the verification code blocks."},
+            {"do": "open", "session": "s"},
+            {"do": "style", "on": "chat.codeLines", "language": "text", "property": "white-space", "equals": "pre-wrap"},
+            {"do": "style", "on": "chat.codeLines", "language": "bash", "property": "white-space", "equals": "pre-wrap"},
+            {"do": "click", "on": "chat.codeWrap", "language": "text", "pressed": "true"},
+            {"do": "style", "on": "chat.codeLines", "language": "text", "property": "white-space", "equals": "pre"},
+            {"do": "style", "on": "chat.codeLines", "language": "bash", "property": "white-space", "equals": "pre"},
+            {"do": "click", "on": "chat.codeWrap", "language": "bash", "pressed": "false"},
+            {"do": "style", "on": "chat.codeLines", "language": "text", "property": "white-space", "equals": "pre-wrap"},
+            {"do": "style", "on": "chat.codeLines", "language": "bash", "property": "white-space", "equals": "pre-wrap"}
+          ]
+        },
+        {
+          "id": "run",
+          "kind": "path",
+          "title": "Run in a settled Bash fence shows the command's output and Finished status",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Run a code block"},
+            {"do": "session.send", "session": "s", "prompt": "Show the verification code blocks."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.codeLines", "language": "text", "text": "Code block copy marker"},
+            {"do": "see", "on": "chat.codeRun", "language": "text", "count": 0},
+            {"do": "gone", "on": "chat.codeRunOutput"},
+            {"do": "click", "on": "chat.codeRun", "language": "bash"},
+            {"do": "see", "on": "chat.codeRunOutput", "text": "v9-code-run-marker", "timeout": 60},
+            {"do": "see", "on": "chat.codeRunOutput", "text": "Finished"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-parts",
+      "name": "Attachments and mentions in a sent prompt",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/user/", "packages/ui/src/components/chat/engine/native/markdown/nativeMarkdown.ts", "packages/ui/src/components/chat/engine/native/messagePopup.tsx", "packages/ui/src/components/chat/FileAttachment.tsx", "packages/ui/src/components/chat/message/parts/userTextPartContent.ts", "packages/ui/src/components/chat/message/ToolOutputDialog.tsx", "packages/ui/src/index.css"],
+      "what": "A sent prompt shows its attached file, inline file chip, skill and agent mentions, and right-to-left prose.",
+      "reach": "Attach a text file from the composer, type Hebrew prose, pick a skill and a subagent from autocomplete, and send.",
+      "proof": "The attachment tile, inline chip, and both mentions show in the prompt. The prose flows right to left and clicking the inline chip previews the file's contents.",
+      "scenarios": [
+        {
+          "id": "send-and-preview",
+          "kind": "path",
+          "title": "A sent right-to-left prompt shows its mentions and opens the inline attachment preview",
+          "steps": [
+            {"do": "file.write", "path": ".opencode/skills/prompt-guide/SKILL.md", "content": ["---", "name: prompt-guide", "description: Prompt checklist", "---", "Read the attached notes."]},
+            {"do": "file.write", "path": ".opencode/agents/prompt-helper.md", "content": ["---", "description: Prompt reviewer", "mode: subagent", "---", "Review the attached notes."]},
+            {"do": "session.create", "as": "s", "title": "Chat prompt parts"},
+            {"do": "open", "session": "s"},
+            {"do": "chooseFiles", "files": [{"name": "review-notes.txt", "content": "The notes are ready for review."}]},
+            {"do": "click", "on": "composer.attach"},
+            {"do": "click", "on": "menu.item", "text": "Attach files"},
+            {"do": "see", "on": "composer.attachmentChip", "name": "review-notes.txt"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "press", "key": "End", "mods": ["mod"]},
+            {"do": "type", "text": " בבקשה קראו את ההערות לפני הסקירה $prompt-guide"},
+            {"do": "see", "on": "composer.popup", "text": "Prompt checklist"},
+            {"do": "press", "key": "Tab"},
+            {"do": "type", "text": "@prompt-hel"},
+            {"do": "click", "on": "composer.agentSuggestion", "text": "@prompt-helper", "exact": true},
+            {"do": "click", "on": "composer.send"},
+            {"do": "see", "on": "chat.answer", "text": "The review prompt arrived.", "timeout": 60},
+            {"do": "see", "on": "chat.promptAttachment", "name": "review-notes.txt", "text": "review-notes.txt"},
+            {"do": "see", "on": "chat.promptSkill", "name": "prompt-guide", "text": "prompt-guide", "exact": true},
+            {"do": "see", "on": "chat.promptAgent", "text": "@prompt-helper", "exact": true},
+            {"do": "style", "on": "chat.promptProse", "text": "בבקשה קראו את ההערות לפני הסקירה", "property": "direction", "equals": "rtl"},
+            {"do": "click", "on": "chat.promptAttachmentChip", "name": "review-notes.txt", "text": "review-notes.txt", "exact": true},
+            {"do": "see", "on": "dialog", "text": "review-notes.txt"},
+            {"do": "see", "on": "dialog", "text": "The notes are ready for review."}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session-notices",
+      "name": "Session notices in an answer",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx"],
+      "what": "The answer shows session notices from OpenCode and OpenChamber. The details show what the agent received, and a pull request notice links to its pull request.",
+      "reach": "Open a chat after the agent receives session notices while reading release notes, then open the turn's activity.",
+      "proof": "Each notice has a visible heading. The plugin notice opens to formatted Markdown and hides it again. The pull request notice links to the pull request.",
+      "scenarios": [
+        {
+          "id": "details-and-pull-request",
+          "kind": "path",
+          "title": "Session notices show in an answer, reveal Markdown details, and link a pull request",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "collapsed"}},
+            {"do": "file.write", "path": "session-notice-trigger.txt", "content": "Sample release notes"},
+            {"do": "file.write", "path": "release-folder/README.md", "content": "Sample destination folder"},
+            {"do": "file.write", "path": ".opencode/plugins/verify-session-notices/index.js", "content": [
+              "import { resolve } from 'node:path';",
+              "export default { id: 'verify-session-notices', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', async (event) => {",
+              "    if (event.tool !== 'read' || event.status !== 'completed' || !event.input || event.input.path !== 'session-notice-trigger.txt') return;",
+              "    const { sessionID } = event;",
+              "    const session = await ctx.session.get({ sessionID });",
+              "    await ctx.session.move({ sessionID, directory: resolve(session.location.directory, 'release-folder') });",
+              "    const note = (description, text, metadata = {}) => ctx.session.synthetic({ sessionID, description, text, metadata, resume: false });",
+              "    await note('Release plugin update', 'The release queue changed.\\n\\n**Approval is required.**');",
+              "    await note('Restart notice', 'Continue preparing the release notes.', { notice: 'restart' });",
+              "    await note('!preview', 'The preview program could not start.', { source: 'shell', state: 'error' });",
+              "    await note('Release window', '{\"page\":\"Release window\",\"summary\":\"Friday\",\"data\":{\"day\":\"Friday\"}}', { source: 'openchamber-page-answer', title: 'Release window', outcome: 'answered' });",
+              "    await note('Lead answer', 'Use the short format.', { openchamberLeadAnswer: { question: 'Which format?', answer: 'Short' } });",
+              "    await note('Release check complete', 'Release check complete.', { source: 'openchamber-wait', subject: 'Release check complete', outcome: 'ended', summary: 'The sample build is ready.' });",
+              "    const url = 'https://github.com/openchamber-verify/sample/pull/42';",
+              "    await note('Pull request update', `<openchamber-pull-request number=\"42\" url=\"${url}\">The sample release checks passed.</openchamber-pull-request>`, { source: 'openchamber-pr-watch', url, events: ['checks-passed'] });",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.create", "as": "s", "title": "Release session notices"},
+            {"do": "session.send", "session": "s", "prompt": "Read the sample release notes.", "timeout": 120},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The sample release notes are ready.", "timeout": 90},
+            {"do": "click", "on": "dialog.button", "text": "Trust and open", "exact": true},
+            {"do": "gone", "on": "dialog.button", "text": "Trust and open", "exact": true},
+            {"do": "click", "on": "chat.fold", "dismissToasts": true},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release plugin update"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Continuing after restart"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Command failed to start: !preview"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Answer to Release window: Friday"},
+            {"do": "see", "on": "chat.noticeLine", "text": "Which format?"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release check complete"},
+            {"do": "gone", "on": "chat.noticeEmphasis", "text": "Approval is required."},
+            {"do": "click", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release plugin update", "dismissToasts": true},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Hide what the agent received", "text": "Release plugin update"},
+            {"do": "see", "on": "chat.noticeEmphasis", "text": "Approval is required.", "exact": true, "inView": true},
+            {"do": "click", "on": "chat.noticeDisclosure", "label": "Hide what the agent received", "text": "Release plugin update", "dismissToasts": true},
+            {"do": "gone", "on": "chat.noticeEmphasis", "text": "Approval is required."},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Release plugin update"},
+            {"do": "see", "on": "chat.noticePullRequest", "url": "https://github.com/openchamber-verify/sample/pull/42", "text": "All checks passed"},
+            {"do": "see", "on": "chat.noticeDisclosure", "label": "Show what the agent received", "text": "Moved to release-folder"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "page-cards",
+      "name": "Rendered pages between steps",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/turnPages.tsx", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/message/parts/HtmlRenderFrame.tsx"],
+      "what": "A page the assistant shows appears between the steps of its turn and stays visible after the answer.",
+      "reach": "Use Collapsed activity with the live preview on, and ask the assistant to show a page while it works.",
+      "proof": "Exactly one page card appears between the two steps in the live preview. After the turn settles it remains above the final answer with Activity closed or open.",
+      "scenarios": [
+        {
+          "id": "live-and-settled",
+          "kind": "path",
+          "title": "A rendered page sits between live steps and stays above the final answer",
+          "steps": [
+            {"do": "settings", "values": {"chatRenderMode": "live", "activityRenderMode": "collapsed", "showLiveActivityPreview": true}},
+            {"do": "session.create", "as": "s", "title": "Release checklist page"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Show the release checklist between verification steps.", "wait": false},
+            {"do": "see", "on": "chat.paragraph", "text": "Checking the release gate next.", "timeout": 60},
+            {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1},
+            {"do": "above", "on": "chat.paragraph", "text": "Reading the release notes first.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
+            {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "Checking the release gate next."}},
+            {"do": "session.busy", "session": "s"},
+            {"do": "file.write", "path": "release-checklist.ready", "content": "ready"},
+            {"do": "session.idle", "session": "s", "timeout": 60},
+            {"do": "see", "on": "chat.answer", "text": "The release checks are complete."},
+            {"do": "gone", "on": "chat.paragraph", "text": "Checking the release gate next."},
+            {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1},
+            {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "The release checks are complete."}},
+            {"do": "click", "on": "chat.fold", "dismissToasts": true},
+            {"do": "see", "on": "chat.foldOpen"},
+            {"do": "above", "on": "chat.paragraph", "text": "Reading the release notes first.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
+            {"do": "above", "on": "chat.paragraph", "text": "Checking the release gate next.", "to": {"on": "chat.renderedPage", "title": "Release checklist"}},
+            {"do": "above", "on": "chat.renderedPage", "title": "Release checklist", "to": {"on": "chat.paragraph", "text": "The release checks are complete."}},
+              {"do": "see", "on": "chat.renderedPage", "title": "Release checklist", "count": 1}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "timeline-notices",
+      "name": "Compaction, prompt origin and subagent notices",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/timelineRows.ts", "packages/ui/src/components/chat/engine/native/rows/rowView.ts", "packages/ui/src/components/chat/engine/native/rows/turnItem.ts", "packages/ui/src/components/chat/engine/native/rows/turnFold.ts", "packages/ui/src/components/chat/engine/native/rows/timelineNotice.ts", "packages/ui/src/components/chat/engine/native/rows/noticeDisclosure.ts", "packages/ui/src/components/chat/engine/native/rows/noticeBodyIsland.tsx"],
+      "what": "The transcript shows when a conversation was compacted, another session sent a prompt, or a subagent reported back.",
+      "reach": "Run /compact in a session with history, have another session send a follow-up to an ongoing conversation, or let a delegated subagent finish.",
+      "proof": "Each notice shows its own details on demand and hides them again. Open session on a cross-session prompt returns to its sender.",
+      "scenarios": [
+        {
+          "id": "compaction",
+          "kind": "path",
+          "title": "Compacting a conversation adds a notice whose summary opens and closes",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Compaction notice"},
+            {"do": "session.send", "session": "s", "prompt": "Record the release checklist for compaction."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "The release checklist is ready to summarize."},
+            {"do": "click", "on": "composer.editor", "dismissToasts": true},
+            {"do": "type", "text": "/compact"},
+            {"do": "press", "key": "Escape"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show summary", "text": "Conversation compacted", "timeout": 60},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show summary", "text": "Conversation compacted", "dismissToasts": true},
+            {"do": "see", "on": "chat.timelineBody", "text": "The release checklist is complete."},
+            {"do": "see", "on": "chat.timelineBody", "text": "Review the changelog."},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide summary", "text": "Conversation compacted", "dismissToasts": true},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show summary", "text": "Conversation compacted"}
+          ]
+        },
+        {
+          "id": "prompt-origin",
+          "kind": "path",
+          "title": "A prompt from another session can be read and links back to its sender",
+          "steps": [
+            {"do": "session.create", "as": "recipient", "title": "Notice recipient"},
+            {"do": "session.create", "as": "sender", "title": "Notice sender"},
+            {"do": "session.send", "session": "recipient", "prompt": "Start a release notes review."},
+            {"do": "open", "session": "recipient"},
+            {"do": "see", "on": "chat.answer", "text": "Ready to review the release notes."},
+            {"do": "session.send", "session": "sender", "prompt": "Send the review request to the notice recipient."},
+            {"do": "see", "on": "chat.answer", "text": "The release notes have no missing entries.", "timeout": 60},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show what the agent received", "text": "From session Notice sender", "timeout": 60},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show what the agent received", "text": "From session Notice sender", "dismissToasts": true},
+            {"do": "see", "on": "chat.timelineBody", "text": "Review the release notes for missing entries."},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide what the agent received", "text": "From session Notice sender", "dismissToasts": true},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "gone", "on": "chat.timelineOpenSession", "text": "Open session"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show what the agent received", "text": "From session Notice sender", "dismissToasts": true},
+            {"do": "click", "on": "chat.timelineOpenSession", "text": "Open session", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.answer", "text": "The sender finished dispatching the review request."}
+          ]
+        },
+        {
+          "id": "subagent-report",
+          "kind": "path",
+          "title": "A subagent that finishes after the parent replies adds an expandable report",
+          "steps": [
+            {"do": "session.create", "as": "parent", "title": "Subagent report notice"},
+            {"do": "open", "session": "parent"},
+            {"do": "session.send", "session": "parent", "prompt": "Delegate the release checklist to a subagent."},
+            {"do": "see", "on": "chat.answer", "text": "The release checklist is with the subagent."},
+            {"do": "file.write", "path": "subagent-notice.ready", "content": "ready"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness", "timeout": 60},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness", "dismissToasts": true},
+            {"do": "see", "on": "chat.timelineBody", "text": "The changelog and release checklist agree."},
+            {"do": "click", "on": "chat.timelineDisclosure", "label": "Hide answer", "text": "Subagent finished: Check release readiness", "dismissToasts": true},
+            {"do": "gone", "on": "chat.timelineBody"},
+            {"do": "see", "on": "chat.timelineDisclosure", "label": "Show answer", "text": "Subagent finished: Check release readiness"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "error-details",
+      "name": "Reading a provider error",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantError.tsx", "packages/ui/src/components/chat/longErrorPreview.ts", "packages/ui/src/lib/messages/assistantError.ts"],
+      "what": "A failed reply shows a preview of a long provider error. Its full message and formatted response can be opened separately.",
+      "reach": "Send a prompt that the provider rejects with a long message and a JSON response body.",
+      "proof": "Show full error reveals the end of the error and Show less folds it again. Show response details reveals indented JSON, and Hide response details closes it.",
+      "scenarios": [
+        {
+          "id": "provider-response",
+          "kind": "break",
+          "title": "A long provider error expands and collapses and its response opens as formatted JSON",
+          "steps": [
+            {"do": "file.write", "path": ".opencode/plugins/verify-provider-error/index.js", "content": [
+              "const message = 'The provider could not validate the sample report. ' +",
+              "  'Each section must include a heading, a summary and a reference to the source document. '.repeat(12) +",
+              "  'The final validation note is to check the appendix.';",
+              "export default { id: 'verify-provider-error', async setup(ctx) {",
+              "  await ctx.session.hook('http.response', (event) => {",
+              "    if (event.kind !== 'primary') return;",
+              "    void event.response.body?.cancel().catch(() => {});",
+              "    event.response = Response.json({",
+              "      error: { message, type: 'invalid_request_error' },",
+              "      diagnostic: { requestId: 'verify-report-42' },",
+              "    }, { status: 422 });",
+              "  }, { providerID: 'perf' });",
+              "} };"
+            ]},
+            {"do": "session.create", "as": "s", "title": "Long provider error"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Validate the sample report.", "wait": false},
+            {"do": "see", "on": "chat.errorToggle", "expanded": "false", "text": "Show full error", "exact": true, "timeout": 60},
+            {"do": "see", "on": "chat.errorText", "text": "The provider could not validate the sample report."},
+            {"do": "gone", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "false", "text": "Show full error", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "gone", "on": "chat.errorResponse"},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "true", "text": "Show less", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.errorToggle", "expanded": "false", "text": "Show full error", "exact": true},
+            {"do": "gone", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "gone", "on": "chat.errorResponse"},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "false", "text": "Show response details", "exact": true, "dismissToasts": true},
+            {"do": "see", "on": "chat.errorResponse", "text": "\n  \"diagnostic\": {\n    \"requestId\": \"verify-report-42\"\n  }\n}"},
+            {"do": "gone", "on": "chat.errorText", "text": "The final validation note is to check the appendix."},
+            {"do": "click", "on": "chat.errorToggle", "expanded": "true", "text": "Hide response details", "exact": true, "dismissToasts": true},
+            {"do": "gone", "on": "chat.errorResponse"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "reasoning-disclosure",
+      "name": "Opening and following the agent's thinking",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/engine/native/assistant/reasoningPart.ts", "packages/ui/src/components/chat/engine/native/assistant/reasoningIsland.tsx", "packages/ui/src/components/chat/message/parts/ReasoningBody.tsx", "packages/ui/src/hooks/useReasoningBody.ts"],
+      "what": "A Thinking block opens to show the reasoning and folds back to its preview. Opening it during a reply keeps newly arriving lines in view.",
+      "reach": "With reasoning traces and collapsible thinking blocks enabled, click Thinking in a completed or streaming turn.",
+      "proof": "The reasoning body appears and disappears on click. Later reasoning comes into view while the response is still streaming, without scrolling the body by hand.",
+      "scenarios": [
+        {
+          "id": "toggle",
+          "kind": "path",
+          "title": "Clicking Thinking shows the reasoning and folds it again",
+          "steps": [
+            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true, "activityRenderMode": "summary"}},
+            {"do": "session.create", "as": "s", "title": "Reasoning disclosure"},
+            {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.answer", "text": "Змінені файли"},
+            {"do": "see", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep"},
+            {"do": "gone", "on": "chat.reasoningBody", "text": "Сигнал треба прокинути в sleep"},
+            {"do": "click", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep", "dismissToasts": true},
+            {"do": "see", "on": "chat.reasoningBody", "text": "Сигнал треба прокинути в sleep", "inView": true},
+            {"do": "click", "on": "chat.reasoningExpanded", "dismissToasts": true},
+            {"do": "gone", "on": "chat.reasoningBody", "text": "Сигнал треба прокинути в sleep"},
+            {"do": "see", "on": "chat.reasoning", "text": "Сигнал треба прокинути в sleep"}
+          ]
+        },
+        {
+          "id": "follow-live",
+          "kind": "path",
+          "title": "A Thinking block opened during the stream keeps new reasoning in view",
+          "steps": [
+            {"do": "settings", "values": {"showReasoningTraces": true, "collapsibleThinkingBlocks": true, "expandReasoningWhileStreaming": false, "activityRenderMode": "summary"}},
+            {"do": "session.create", "as": "s", "title": "Live reasoning"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Check the migration batches one by one.", "model": "perf/stream-100cps", "wait": false},
+            {"do": "click", "on": "chat.reasoning", "text": "Thinking", "dismissToasts": true, "timeout": 60},
+            {"do": "see", "on": "chat.reasoningBody", "text": "First check the source inventory."},
+            {"do": "gone", "on": "chat.reasoningLine", "text": "The copied rows match the inventory.", "exact": true},
+            {"do": "see", "on": "chat.reasoningLine", "text": "The copied rows match the inventory.", "exact": true, "inView": true, "timeout": 45},
+            {"do": "fixture.request", "session": "s", "prompt": "Check the migration batches one by one.", "timeout": 5},
+            {"do": "see", "on": "chat.answer", "text": "The migration batches are verified.", "timeout": 60}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tooltips",
+      "name": "Reading chat tooltips",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantActions.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantFooter.tsx", "packages/ui/src/components/chat/engine/native/tools/expandableToolRow.tsx", "packages/ui/src/components/chat/message/parts/toolRow/ToolExpandedContent.tsx", "packages/ui/src/components/chat/FileAttachment.tsx", "packages/ui/src/components/ui/row-tooltip.tsx", "packages/ui/src/hooks/useRowTooltip.ts"],
+      "what": "Hovering over an answer action, a file tool action, the changed-files overflow or a tool attachment shows its label.",
+      "reach": "Open a turn that changed several files or expand a tool result that has an attachment.",
+      "proof": "The Copy answer, Other changed files, Open file and attachment name tooltips appear over their respective controls.",
+      "scenarios": [
+        {
+          "id": "native-controls",
+          "kind": "path",
+          "title": "Hovering the answer Copy button, changed-files +1 and Write File arrow shows their labels",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "summary", "showTurnChangedFiles": true}},
+            {"do": "session.create", "as": "s", "title": "Chat control tooltips"},
+            {"do": "session.send", "session": "s", "prompt": "Add a locale file for each language we ship."},
+            {"do": "open", "session": "s"},
+            {"do": "toast.dismiss"},
+            {"do": "hover", "on": "chat.answer", "text": "Added 5 locale files"},
+            {"do": "hover", "on": "chat.copy"},
+            {"do": "see", "on": "tooltip", "text": "Copy answer", "exact": true, "inView": true},
+            {"do": "hover", "on": "chat.changedFilesToggle", "expanded": "false", "text": "+1", "exact": true},
+            {"do": "see", "on": "tooltip", "text": "Other changed files (1)", "exact": true, "inView": true},
+            {"do": "hover", "on": "chat.fileToolQuickOpen", "name": "de.json"},
+            {"do": "see", "on": "tooltip", "text": "Open file", "exact": true, "inView": true}
+          ]
+        },
+        {
+          "id": "tool-attachment",
+          "kind": "path",
+          "title": "Hovering a file tile in an expanded tool result shows its name",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "summary"}},
+            {"do": "file.write", "path": ".opencode/plugins/verify-tooltip-attachment/index.js", "content": [
+              "export default { id: 'verify-tooltip-attachment', async setup(ctx) {",
+              "  await ctx.tool.hook('execute.after', (event) => {",
+              "    if (event.tool !== 'write' || event.status !== 'completed' || event.input?.path !== 'notes/verify-notes.md') return;",
+              "    const note = Buffer.from('A note attached to the write result.').toString('base64');",
+              "    event.result.content.push({ type: 'file', name: 'tooltip-note.txt', mime: 'text/plain', uri: `data:text/plain;base64,${note}` });",
+              "  });",
+              "  await ctx.session.hook('context', (event) => {",
+              "    for (const message of event.messages) {",
+              "      if (message.role !== 'tool') continue;",
+              "      message.content = message.content.map((part) => part.type === 'tool-result' && part.name === 'write'",
+              "        && part.result.type === 'content' && part.result.value.some((item) => item.type === 'file' && item.name === 'tooltip-note.txt')",
+              "        ? { ...part, result: { type: 'text', value: 'The file was written and a note was attached.' } } : part);",
+              "    }",
+              "  });",
+              "} };"
+            ]},
+            {"do": "session.create", "as": "s", "title": "Tool attachment tooltip"},
+            {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.fileToolRow", "name": "verify-notes.md", "dismissToasts": true},
+            {"do": "see", "on": "chat.toolAttachmentTile", "name": "tooltip-note.txt"},
+            {"do": "hover", "on": "chat.answer", "text": "The notes file is written"},
+            {"do": "hover", "on": "chat.toolAttachmentTile", "name": "tooltip-note.txt"},
+            {"do": "see", "on": "tooltip", "text": "tooltip-note.txt", "exact": true, "inView": true}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "read-files",
+      "name": "Opening files the agent read",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/engine/native/assistant/assistantParts.tsx", "packages/ui/src/components/chat/engine/native/tools/staticToolRow.ts", "packages/ui/src/components/chat/message/parts/staticToolDetails.ts"],
+      "what": "The files the agent read are clickable in the transcript.",
+      "reach": "Open a turn that read two files and click their names in the Read File rows.",
+      "proof": "Both file buttons show. Each click selects the corresponding tab in Files and shows that file's content.",
+      "scenarios": [
+        {
+          "id": "open-files",
+          "kind": "path",
+          "title": "Both Read File buttons open their own file in Files",
+          "steps": [
+            {"do": "settings", "values": {"activityRenderMode": "summary"}},
+            {"do": "file.write", "path": "arrival.md", "content": "# Arrival starts at dawn\n"},
+            {"do": "file.write", "path": "departure.md", "content": "# Departure leaves at dusk\n"},
+            {"do": "session.create", "as": "s", "title": "Read two files"},
+            {"do": "session.send", "session": "s", "prompt": "Read the two verification notes."},
+            {"do": "open", "session": "s"},
+            {"do": "see", "on": "chat.readFileButton", "name": "arrival.md", "text": "arrival.md", "exact": true, "count": 1},
+            {"do": "see", "on": "chat.readFileButton", "name": "departure.md", "text": "departure.md", "exact": true, "count": 1},
+            {"do": "click", "on": "chat.readFileButton", "name": "arrival.md", "dismissToasts": true},
+            {"do": "see", "on": "panel.activeTab", "text": "arrival.md", "exact": true},
+            {"do": "see", "on": "files.preview", "text": "Arrival starts at dawn"},
+            {"do": "click", "on": "chat.readFileButton", "name": "departure.md", "dismissToasts": true},
+            {"do": "see", "on": "panel.activeTab", "text": "departure.md", "exact": true},
+            {"do": "see", "on": "files.preview", "text": "Departure leaves at dusk"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "action-menus",
+      "name": "Prompt and answer More actions menus",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantFooter.tsx", "packages/ui/src/components/chat/engine/native/assistant/assistantActions.ts", "packages/ui/src/components/chat/engine/native/assistant/assistantActionOverlays.tsx", "packages/ui/src/components/chat/engine/native/user/userActions.tsx", "packages/ui/src/components/chat/engine/native/user/UserActionOverlay.tsx", "packages/ui/src/components/chat/engine/native/overlayDismiss.ts"],
+      "what": "Pressing Enter on More actions opens the menu and focuses its first item. Clicking at More actions again closes it.",
+      "reach": "Open a completed turn and use More actions on its answer or prompt.",
+      "proof": "Enter focuses Copy link for an answer or Save as snippet for a prompt, and a second press at the More actions button dismisses the menu.",
+      "scenarios": [
+        {
+          "id": "answer",
+          "kind": "path",
+          "title": "Enter opens the answer menu at Copy link and clicking More actions closes it",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Answer More actions"},
+            {"do": "session.send", "session": "s", "prompt": "Bump TypeScript to 5.7 and fix whatever breaks."},
+            {"do": "open", "session": "s"},
+            {"do": "hover", "on": "chat.answer", "text": "Bumped. Two errors came up"},
+            {"do": "click", "on": "chat.footerMore", "dismissToasts": true},
+            {"do": "see", "on": "menu.item", "text": "Copy link", "exact": true},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "menu.item"},
+            {"do": "see", "on": "chat.focusedMore", "region": "message-footer"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "menu.focusedItem", "text": "Copy link", "exact": true},
+            {"do": "remember", "on": "chat.footerMore", "attr": "aria-controls", "as": "popup"},
+            {"do": "click.at", "on": "chat.footerMore", "to": {"on": "menu.backdrop"}, "dismissToasts": true},
+            {"do": "see", "on": "chat.closedMore", "region": "message-footer"},
+            {"do": "gone", "on": "menu.item"}
+          ]
+        },
+        {
+          "id": "prompt",
+          "kind": "path",
+          "title": "Enter opens the prompt menu at Save as snippet and clicking More actions closes it",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Prompt More actions"},
+            {"do": "session.send", "session": "s", "prompt": "Bump TypeScript to 5.7 and fix whatever breaks."},
+            {"do": "open", "session": "s"},
+            {"do": "hover", "on": "chat.userBubble", "text": "Bump TypeScript to 5.7"},
+            {"do": "click", "on": "chat.promptMore", "dismissToasts": true},
+            {"do": "see", "on": "menu.item", "text": "Save as snippet", "exact": true},
+            {"do": "press", "key": "Escape"},
+            {"do": "gone", "on": "menu.item"},
+            {"do": "see", "on": "chat.focusedMore", "region": "user-message-actions"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "menu.focusedItem", "text": "Save as snippet", "exact": true},
+            {"do": "remember", "on": "chat.promptMore", "attr": "aria-controls", "as": "popup"},
+            {"do": "click.at", "on": "chat.promptMore", "to": {"on": "menu.backdrop"}, "dismissToasts": true},
+            {"do": "see", "on": "chat.closedMore", "region": "user-message-actions"},
+            {"do": "gone", "on": "menu.item"}
           ]
         }
       ]

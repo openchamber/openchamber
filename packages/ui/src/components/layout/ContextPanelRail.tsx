@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStableCallback } from '@/hooks/useStableCallback';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { hasReceivedPages, useReceivedPages } from '@/components/chat/sharePages/received/receivedPagesStore';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
@@ -45,10 +46,12 @@ import {
   UNASSIGNED_SHORTCUT,
 } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
-import { useEffectiveGitDirectory, useGitStatus, useGitStore } from '@/stores/useGitStore';
+import { useGitStore } from '@/stores/useGitStore';
+import { useProjectRepositories } from '@/hooks/useProjectRepositories';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { normalizePath } from '@/lib/pathNormalization';
+import { countChangedFiles } from '@/lib/projectRepositories';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useSourceControlProvider, useSourceControlProviders } from '@/lib/source-control/providers/registry';
@@ -70,6 +73,7 @@ import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { startZoneDragGesture, type ZoneDragGesture } from './zoneDrag';
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
+import { useSubagentsSurfaceShown } from '@/components/chat/subagents/panel';
 import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 
 const RAIL_TOOLTIP_DELAY_MS = 150;
@@ -92,7 +96,7 @@ type RailItemProps = {
   onSelect: (surface: ContextSurfaceDescriptor) => void;
 };
 
-const ContextPanelRailItem: React.FC<RailItemProps> = ({
+const ContextPanelRailItem = React.memo<RailItemProps>(({
   surface,
   isActive,
   showActivityDot,
@@ -139,7 +143,7 @@ const ContextPanelRailItem: React.FC<RailItemProps> = ({
               'flex h-7 w-7 touch-none select-none items-center justify-center rounded-md transition-colors',
               isActive
                 ? 'oc-selected text-interactive-selection-foreground'
-                : 'text-muted-foreground hover:text-foreground',
+                : 'oc-quiet-icon hover:text-foreground',
             )}
           >
             <GuestIcon
@@ -147,7 +151,7 @@ const ContextPanelRailItem: React.FC<RailItemProps> = ({
               iconSrc={surface.iconSrc}
               className="h-[17px] w-[17px]"
             />
-            {showOrderNumber && orderNumber != null ? (
+            {showOrderNumber && orderNumber != null && orderNumber <= 10 ? (
               <span
                 aria-hidden="true"
                 className="absolute inset-e-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-surface-muted px-1 text-[0.625rem] font-medium leading-none text-muted-foreground"
@@ -190,7 +194,7 @@ const ContextPanelRailItem: React.FC<RailItemProps> = ({
     </ContextMenu>
     </div>
   );
-};
+});
 
 type RailIcon = { icon: IconName; iconSrc?: string };
 
@@ -228,22 +232,6 @@ export const ContextPanelRail: React.FC = () => {
   const changeRequestTerm = repositoryProvider === 'none' ? 'pullRequest' : trackerDescriptor.terminology.changeRequest;
   const { screenWidth } = useDeviceInfo();
   const gitRoot = panelContentDirectory(useDraftSpaceTarget(), effectiveDirectory ?? null);
-  const gitDirectory = useEffectiveGitDirectory(gitRoot);
-  const gitStatus = useGitStatus(gitDirectory);
-  const { git } = useRuntimeAPIs();
-  const ensureGitStatus = useGitStore((state) => state.ensureStatus);
-  const fetchGitStatus = useGitStore((state) => state.fetchStatus);
-  React.useEffect(() => {
-    if (!git || !gitRoot || !gitDirectory || gitDirectory === gitRoot) return;
-    void runBackgroundNetworkTask(() => ensureGitStatus(gitDirectory, git));
-    const root = normalizePath(gitRoot);
-    const repository = normalizePath(gitDirectory);
-    return sessionEvents.onGitRefreshHint((hint) => {
-      const hinted = normalizePath(hint.directory);
-      if (hinted !== root && hinted !== repository) return;
-      void runBackgroundNetworkTask(() => fetchGitStatus(gitDirectory, git, { silent: true }));
-    });
-  }, [ensureGitStatus, fetchGitStatus, git, gitDirectory, gitRoot]);
 
   const surfaceSwitchPrefix = React.useMemo(
     () => getEffectiveShortcutPrefix('switch_context_surface', shortcutOverrides),
@@ -327,12 +315,11 @@ export const ContextPanelRail: React.FC = () => {
   const tabs = panelState?.tabs ?? EMPTY_TABS;
   const workflowsShown = useWorkflowsSurfaceShown(tabs, effectiveDirectory || null);
   const receivedPagesShown = hasReceivedPages(useReceivedPages());
+  const subagentsShown = useSubagentsSurfaceShown();
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),
     [contextSurfaceZones, panelState],
   );
-  const changedFilesCount = gitStatus?.files.length ?? 0;
-
   const surfaces = React.useMemo(() => {
     return getVisibleContextRailSurfaces({
       railOrder: contextRailOrder,
@@ -343,9 +330,28 @@ export const ContextPanelRail: React.FC = () => {
       sourceControlConnected,
       workflowsShown,
       receivedPagesShown,
+      subagentsShown,
       extras: guestSurfaces,
     }).map((surface) => (surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface));
-  }, [contextRailHiddenSurfaces, contextRailOrder, guestSurfaces, receivedPagesShown, repositoryProvider, screenWidth, sourceControlConnected, tabs, trackerDescriptor, workflowsShown]);
+  }, [contextRailHiddenSurfaces, contextRailOrder, guestSurfaces, receivedPagesShown, repositoryProvider, screenWidth, sourceControlConnected, subagentsShown, tabs, trackerDescriptor, workflowsShown]);
+  const showsGitBadge = !workStatusPanelVisible && surfaces.some((surface) => surface.id === 'git');
+  const repositories = useProjectRepositories(gitRoot, { visible: showsGitBadge, background: true });
+  const changedFilesCount = showsGitBadge ? countChangedFiles(repositories) : 0;
+  const { gitDirectory } = repositories;
+  const { git } = useRuntimeAPIs();
+  const ensureGitStatus = useGitStore((state) => state.ensureStatus);
+  const fetchGitStatus = useGitStore((state) => state.fetchStatus);
+  React.useEffect(() => {
+    if (showsGitBadge || !git || !gitRoot || !gitDirectory || gitDirectory === gitRoot) return;
+    void runBackgroundNetworkTask(() => ensureGitStatus(gitDirectory, git));
+    const root = normalizePath(gitRoot);
+    const repository = normalizePath(gitDirectory);
+    return sessionEvents.onGitRefreshHint((hint) => {
+      const hinted = normalizePath(hint.directory);
+      if (hinted !== root && hinted !== repository) return;
+      void runBackgroundNetworkTask(() => fetchGitStatus(gitDirectory, git, { silent: true }));
+    });
+  }, [ensureGitStatus, fetchGitStatus, git, gitDirectory, gitRoot, showsGitBadge]);
 
   const hasTrackerItems = tabs.some((tab) => tab.mode === 'pr' && tab.targetPath);
   React.useEffect(() => {
@@ -415,6 +421,11 @@ export const ContextPanelRail: React.FC = () => {
     }
     return runs;
   }, [surfaces]);
+  const groupIds = React.useMemo(() => groups.map((group) => group.map((surface) => surface.id)), [groups]);
+  const selectSurface = useStableCallback((selected: ContextSurfaceDescriptor) => {
+    if (isPluginContextPanelMode(selected.mode)) clearGuestBadge(pluginIdFromMode(selected.mode));
+    openContextSurface(directoryKey, selected.mode);
+  });
   const collisionDetection = React.useCallback<CollisionDetection>((args) => {
     const activeSurface = surfaces.find((surface) => surface.id === args.active.id);
     if (!activeSurface) return closestCenter(args);
@@ -450,11 +461,11 @@ export const ContextPanelRail: React.FC = () => {
         {groups.map((group, groupIndex) => (
           <React.Fragment key={contextSurfaceGroup(group[0])}>
           {groupIndex > 0 ? <div aria-hidden="true" className="h-1.5 shrink-0" /> : null}
-          <SortableContext items={group.map((surface) => surface.id)} strategy={verticalListSortingStrategy}>
+          <SortableContext items={groupIds[groupIndex]} strategy={verticalListSortingStrategy}>
           {group.map((surface) => {
             orderNumber += 1;
             const label = surface.label ?? t(changeRequestCopy(surface.labelKey, changeRequestTerm));
-            const gitChangedCount = surface.id === 'git' && !workStatusPanelVisible ? changedFilesCount : 0;
+            const gitChangedCount = surface.id === 'git' ? changedFilesCount : 0;
             const guestBadgeCount = isPluginContextPanelMode(surface.mode) && !shownModes.has(surface.mode)
               ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
               : 0;
@@ -493,10 +504,7 @@ export const ContextPanelRail: React.FC = () => {
                   : null}
                 orderNumber={orderNumber}
                 showOrderNumber={revealNumbers}
-                onSelect={(selected) => {
-                  if (isPluginContextPanelMode(selected.mode)) clearGuestBadge(pluginIdFromMode(selected.mode));
-                  openContextSurface(directoryKey, selected.mode);
-                }}
+                onSelect={selectSurface}
               />
             );
           })}
@@ -514,7 +522,7 @@ export const ContextPanelRail: React.FC = () => {
               type="button"
               aria-label={inContextWindow ? t('contextPanel.window.return') : t('contextPanel.window.open')}
               onClick={inContextWindow ? returnPanelToOwner : detachPanel.detach}
-              className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+              className="oc-quiet-icon flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-foreground"
             >
               <Icon name={inContextWindow ? 'picture-in-picture-2' : 'external-link'} className="h-[17px] w-[17px]" />
             </button>
@@ -530,7 +538,7 @@ export const ContextPanelRail: React.FC = () => {
             type="button"
             aria-label={t('contextRail.configure.open')}
             onClick={() => setIsSurfacesDialogOpen(true)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
+            className="oc-quiet-icon flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:text-foreground"
           >
             <Icon name="list-settings" className="h-[17px] w-[17px]" />
           </button>

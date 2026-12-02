@@ -1,0 +1,1258 @@
+import React, { act } from 'react';
+import { afterEach, expect, test } from 'bun:test';
+import { plugin } from 'bun';
+import { Window } from 'happy-dom';
+import type { GitStatus } from '@/lib/api/types';
+import type { PendingDiffScope } from '@/stores/useUIStore';
+import { changed, comparisonRoutes, connectGitHub, createRepositoriesServer, remoteRoutes, staged, status, type Posted, type Route } from './repositoriesServer.fixture';
+
+// Bun does not implement Vite's worker URL imports.
+plugin({ name: 'git-view-worker-url', setup(build) {
+  build.onLoad({ filter: /\?worker&url$/ }, () => ({
+    contents: `export default ${JSON.stringify(import.meta.resolve('@pierre/diffs/worker/worker.js'))};`,
+    loader: 'js',
+  }));
+} });
+
+// The success toasts the panel raises, in order. No toaster is mounted in these tests.
+const recordToasts = async () => {
+  const { toast } = await import('@/components/ui');
+  const reported: string[] = [];
+  const original = { success: toast.success, info: toast.info, warning: toast.warning, error: toast.error };
+  toast.success = (message, options) => { reported.push(`success: ${String(message)}`); return original.success(message, options); };
+  toast.info = (message, options) => { reported.push(`info: ${String(message)}`); return original.info(message, options); };
+  toast.warning = (message, options) => { reported.push(`warning: ${String(message)}`); return original.warning(message, options); };
+  toast.error = (message, options) => { reported.push(`error: ${String(message)}`); return original.error(message, options); };
+  cleanups.push(() => { Object.assign(toast, original); });
+  return reported;
+};
+
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const mountGitView = async (options: {
+  root: string;
+  nested?: string[];
+  complete?: boolean;
+  statuses: Array<[string, GitStatus]>;
+  hold?: string[];
+  routes?: Route;
+}) => {
+  const { root, nested = [], complete } = options;
+  const dom = new Window({ url: 'http://localhost' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  const globals = {
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
+    sessionStorage: dom.sessionStorage, customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
+    MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver, IntersectionObserver: dom.IntersectionObserver,
+    getComputedStyle: dom.getComputedStyle.bind(dom), requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const domClasses = Object.fromEntries(Object.getOwnPropertyNames(dom)
+    .filter((name) => /^(?:HTML\w*|SVG\w*)Element$|^\w*Event$|^(?:Element|Node|Document|DocumentFragment|ShadowRoot|Range|Selection|Text|Comment|NodeFilter|DOMParser)$/.test(name))
+    .map((name) => [name, Object.getOwnPropertyDescriptor(dom, name)?.value]));
+  for (const [name, value] of Object.entries({ ...domClasses, ...globals })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  const server = createRepositoriesServer(root, nested, complete, new Map(options.statuses), options.hold ?? [], options.routes);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(server.respond, originalFetch);
+
+  const { createRoot } = await import('react-dom/client');
+  const { I18nProvider } = await import('@/lib/i18n');
+  const { OpenCode } = await import('@opencode/client');
+  const { SyncProvider } = await import('@/sync/sync-context');
+  const sdk = OpenCode.make({ baseUrl: 'http://git-repositories.test', fetch: () => new Promise<Response>(() => undefined) });
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  const { useContextWindowStore } = await import('@/lib/contextWindow/store');
+  useContextWindowStore.setState({ followedDirectory: root });
+  const { GitView } = await import('../GitView');
+
+  // The mode menu lives in the panel's toolbar, outside this view; the panel hands the chosen mode down as `diffScope`.
+  let chooseScope: (scope: PendingDiffScope | null) => void = () => {};
+  const Scoped: React.FC = () => {
+    const [scope, setScope] = React.useState<PendingDiffScope | null>(null);
+    chooseScope = setScope;
+    return <GitView isActive diffScope={scope} />;
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const reactRoot = createRoot(container);
+  const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+  const until = async (reached: () => boolean) => {
+    const deadline = performance.now() + 20_000;
+    while (!reached() && performance.now() < deadline) await frame();
+    expect(reached()).toBe(true);
+  };
+  cleanups.push(async () => {
+    await act(async () => reactRoot.unmount());
+    globalThis.fetch = originalFetch;
+    useContextWindowStore.setState({ followedDirectory: null });
+    await dom.happyDOM.abort();
+    for (const [name, value] of originals) {
+      if (value) Object.defineProperty(globalThis, name, value);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  });
+  await act(async () => {
+    reactRoot.render(<SyncProvider sdk={sdk} directory={root}><I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}>
+      <Scoped />
+    </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
+  });
+
+  const repositoryRows = () => [...container.querySelectorAll<HTMLElement>('[data-repository-row]')];
+  const rowOf = (directory: string) => repositoryRows().find((row) => row.getAttribute('data-repository-row') === directory);
+  const stageButtonIn = (directory: string, path: string) => {
+    const marks = [...container.querySelectorAll<HTMLElement>(`[data-repository-row], button[aria-label="Stage ${path}"]`)];
+    const row = marks.findIndex((mark) => mark.getAttribute('data-repository-row') === directory);
+    const next = row < 0 ? undefined : marks[row + 1];
+    return next?.hasAttribute('data-repository-row') ? undefined : next;
+  };
+  const commitTitle = () => [...container.querySelectorAll('h3, span')].map((node) => node.textContent ?? '').find((text) => text.startsWith('Commit')) ?? null;
+  const click = (element: HTMLElement | null | undefined) => act(async () => { element?.click(); });
+  const messageField = () => container.querySelector('textarea');
+  const draft = () => messageField()?.value ?? '';
+  const activate = async (directory: string) => {
+    await click(rowOf(directory)?.querySelector<HTMLElement>('button:not([aria-expanded])'));
+    await until(() => rowOf(directory)?.getAttribute('aria-current') === 'true');
+  };
+  const writeDraft = async (text: string) => {
+    if (!messageField()) {
+      await click([...container.querySelectorAll<HTMLElement>('button[aria-expanded="false"]')].find((button) => button.textContent?.startsWith('Commit')));
+    }
+    await until(() => Boolean(messageField()));
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set?.call(messageField(), text);
+      messageField()?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  const frames = async (count: number) => {
+    for (let index = 0; index < count; index += 1) await frame();
+  };
+  const repositoryOf = (element: Element | null | undefined): string | null => {
+    let found: string | null = null;
+    for (const mark of container.querySelectorAll('[data-repository-row], [data-in-repository-probe]')) {
+      if (mark === element) return found;
+      found = mark.getAttribute('data-repository-row') ?? found;
+    }
+    return null;
+  };
+  const fileHeaders = () => [...container.querySelectorAll<HTMLElement>('[role="button"][aria-expanded]')];
+  const headerIn = (directory: string, path: string) => fileHeaders().find((header) => {
+    header.setAttribute('data-in-repository-probe', '');
+    const owner = repositoryOf(header);
+    header.removeAttribute('data-in-repository-probe');
+    return owner === directory && Boolean(header.querySelector(`button[aria-label$=" ${path}"]`));
+  });
+  const expandedFiles = () => fileHeaders().filter((header) => header.getAttribute('aria-expanded') === 'true').map((header) => {
+    header.setAttribute('data-in-repository-probe', '');
+    const owner = repositoryOf(header);
+    header.removeAttribute('data-in-repository-probe');
+    return `${(owner ?? '').slice(root.length) || '/'} ${header.querySelector('button[aria-label^="Stage "], button[aria-label^="Unstage "]')?.getAttribute('aria-label')?.replace(/^(Stage|Unstage) /, '')}`;
+  });
+  return {
+    container, dom, posted: server.posted, requests: server.requests, fileReads: server.fileReads, statusReads: server.statusReads, statuses: server.statuses, release: server.release, held: server.held,
+    until, frames, repositoryRows, rowOf, stageButtonIn, scope: (next: PendingDiffScope) => act(async () => chooseScope(next)), commitTitle, click, messageField, draft, activate, writeDraft, button,
+    repositoryOf, headerIn, expandedFiles,
+  };
+};
+
+test('two repositories sharing a path are staged apart, and the one acted in becomes the one a commit goes to', async () => {
+  const root = '/project-two-repositories';
+  const view = await mountGitView({
+    root,
+    nested: [`${root}/api`, `${root}/web`, `${root}/docs`],
+    complete: true,
+    statuses: [
+      [root, status('main', [changed('README.md')])],
+      [`${root}/api`, status('feature/api', [changed('src/index.ts')])],
+      [`${root}/web`, status('main', [changed('src/index.ts')])],
+      [`${root}/docs`, status('main')],
+    ],
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+
+  expect(view.repositoryRows().map((row) => row.getAttribute('data-repository-row'))).toEqual([root, `${root}/api`, `${root}/web`]);
+  expect(view.container.querySelectorAll('button[aria-label="Stage src/index.ts"]').length).toBe(2);
+  expect(view.rowOf(root)?.getAttribute('aria-current')).toBe('true');
+  expect(view.commitTitle()).toBe('Commit to project-two-repositories');
+  expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('project-two-repositories');
+  expect(view.container.querySelector('[data-clean-repositories]')?.textContent).toContain('1 more repository without changes');
+
+  await view.click(view.stageButtonIn(`${root}/api`, 'src/index.ts'));
+  await view.until(() => view.posted.some((post) => post.route === 'stage'));
+
+  expect(view.posted).toEqual([{ route: 'stage', directory: `${root}/api`, body: { paths: ['src/index.ts'] } }]);
+  await view.until(() => view.rowOf(`${root}/api`)?.getAttribute('aria-current') === 'true');
+  expect(view.rowOf(root)?.getAttribute('aria-current')).toBeNull();
+  expect(view.commitTitle()).toBe('Commit to api');
+  expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('api');
+  expect(view.container.querySelectorAll('button[aria-label="Unstage src/index.ts"]').length).toBe(1);
+  expect(view.stageButtonIn(`${root}/web`, 'src/index.ts')).toBeDefined();
+
+  await view.until(() => Boolean(view.container.querySelector('textarea')));
+  const message = view.container.querySelector('textarea');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(view.dom.HTMLTextAreaElement.prototype, 'value')?.set?.call(message, 'api: change');
+    message?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const commitButton = () => view.container.querySelector<HTMLButtonElement>('button[aria-label="Commit"]');
+  await view.until(() => commitButton()?.disabled === false);
+  await view.click(commitButton());
+  await view.until(() => view.posted.some((post) => post.route === 'commit'));
+
+  const commit = view.posted.find((post) => post.route === 'commit');
+  expect(commit?.directory).toBe(`${root}/api`);
+  expect(commit?.body.message).toBe('api: change');
+  expect(commit?.body.files).toEqual(['src/index.ts']);
+}, 60_000);
+
+test('a project with one repository shows no repository row and no repository name', async () => {
+  const root = '/project-one-repository';
+  const view = await mountGitView({ root, complete: true, statuses: [[root, status('main', [changed('README.md')])]] });
+  await view.until(() => Boolean(view.container.querySelector('button[aria-label="Stage README.md"]')));
+
+  expect(view.repositoryRows()).toEqual([]);
+  expect(Boolean(view.container.querySelector('[data-git-header-repository]'))).toBe(false);
+  expect(Boolean(view.container.querySelector('[data-clean-repositories]'))).toBe(false);
+  expect(Boolean(view.container.querySelector('[data-repository-search-incomplete]'))).toBe(false);
+  expect(view.commitTitle()).toBe('Commit');
+}, 60_000);
+
+test('the list says the search was cut short only when it was', async () => {
+  const statusesOf = (root: string): Array<[string, GitStatus]> => [
+    [root, status('main', [changed('README.md')])],
+    [`${root}/api`, status('main', [changed('src/index.ts')])],
+  ];
+  const incomplete = '/project-incomplete-search';
+  const cut = await mountGitView({ root: incomplete, nested: [`${incomplete}/api`], complete: false, statuses: statusesOf(incomplete) });
+  await cut.until(() => cut.repositoryRows().length === 2);
+  expect(cut.container.querySelector('[data-repository-search-incomplete]')?.textContent).toContain('did not look through every folder');
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+
+  for (const [root, complete] of [['/project-complete-search', true], ['/project-unknown-search', undefined]] as const) {
+    const whole = await mountGitView({ root, nested: [`${root}/api`], complete, statuses: statusesOf(root) });
+    await whole.until(() => whole.repositoryRows().length === 2);
+    expect(Boolean(whole.container.querySelector('[data-repository-search-incomplete]'))).toBe(false);
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  }
+}, 60_000);
+
+test('a repository project whose search for other repositories failed says so, and Retry searches again', async () => {
+  const root = '/project-failed-search';
+  let searchFails = true;
+  const view = await mountGitView({
+    root,
+    nested: [`${root}/api`],
+    complete: true,
+    statuses: [[root, status('main', [changed('README.md')])], [`${root}/api`, status('main', [changed('src/index.ts')])]],
+    routes: ({ url }) => (url.pathname === '/api/fs/git-dirs' && searchFails ? Response.json({ error: 'Permission denied' }, { status: 500 }) : undefined),
+  });
+  const failedRow = () => view.container.querySelector<HTMLElement>('[data-repository-search-failed]');
+  await view.until(() => Boolean(failedRow()));
+
+  expect(failedRow()?.textContent).toContain('Couldn\'t look for other repositories');
+  expect(view.repositoryRows().map((row) => row.getAttribute('data-repository-row'))).toEqual([root]);
+  expect(Boolean(view.container.querySelector('button[aria-label="Stage README.md"]'))).toBe(true);
+
+  searchFails = false;
+  await view.click(failedRow()?.querySelector('button'));
+  await view.until(() => view.repositoryRows().length === 2);
+  expect(failedRow()).toBeNull();
+}, 60_000);
+
+test('Revert all acts in the active repository, names it, and is not offered when it has nothing to revert', async () => {
+  const root = '/project-revert-all';
+  const view = await mountGitView({
+    root,
+    nested: [`${root}/api`, `${root}/docs`],
+    complete: true,
+    statuses: [
+      [root, status('main', [changed('README.md')])],
+      [`${root}/api`, status('main', [changed('src/index.ts'), changed('src/server.ts')])],
+      [`${root}/docs`, status('main')],
+    ],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  const buttons = (text: string) => [...document.querySelectorAll<HTMLElement>('button')].filter((button) => button.textContent?.trim() === text);
+  const revertButtons = () => [...view.container.querySelectorAll<HTMLElement>('button')]
+    .map((button) => button.textContent?.trim() ?? '').filter((text) => text.startsWith('Revert all'));
+
+  expect(revertButtons()).toEqual(['Revert all in project-revert-all']);
+  await view.click(buttons('Revert all in project-revert-all')[0]);
+  await view.until(() => buttons('Revert all').length === 1);
+  expect(document.body.textContent).toContain('Revert 1 changed file in project-revert-all? This cannot be undone.');
+
+  await view.click(buttons('Revert all')[0]);
+  await view.until(() => view.posted.some((post) => post.route === 'revert'));
+  await view.until(() => revertButtons().length === 0);
+  expect(view.posted.filter((post) => post.route === 'revert').map((post) => [post.directory, post.body.path])).toEqual([[root, 'README.md']]);
+  expect(view.container.querySelectorAll('button[aria-label^="Stage src/"]').length).toBe(2);
+
+  await view.click(view.rowOf(`${root}/api`)?.querySelector<HTMLElement>('button:not([aria-expanded])'));
+  await view.until(() => view.rowOf(`${root}/api`)?.getAttribute('aria-current') === 'true');
+  expect(revertButtons()).toEqual(['Revert all in api']);
+
+  await view.click(view.container.querySelector<HTMLElement>('[data-clean-repositories] > button'));
+  await view.click(view.rowOf(`${root}/docs`));
+  await view.until(() => view.rowOf(`${root}/docs`)?.getAttribute('aria-current') === 'true');
+  expect(revertButtons()).toEqual([]);
+  expect(view.container.querySelectorAll('button[aria-label^="Stage src/"]').length).toBe(2);
+  expect(view.posted.filter((post) => post.route === 'revert').length).toBe(1);
+}, 60_000);
+
+const commitBoxProject = (root: string): Array<[string, GitStatus]> => [
+  [root, status('main', [changed('README.md')])],
+  [`${root}/api`, { ...status('main', [staged('src/index.ts'), changed('src/other.ts')]), tracking: 'origin/main' }],
+  [`${root}/web`, status('main', [changed('src/app.ts')])],
+];
+
+test('a commit started in one repository leaves the draft and the commit box of the repository opened meanwhile alone', async () => {
+  const root = '/project-commit-box';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const view = await mountGitView({ root, nested: [api, web], complete: true, statuses: commitBoxProject(root), hold: ['/api/git/commit'] });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(web);
+  await view.writeDraft('web: draft');
+  await view.activate(api);
+  await view.writeDraft('api: change');
+  await view.until(() => view.button('Commit')?.disabled === false);
+
+  await view.click(view.button('Commit'));
+  await view.until(() => view.held('/api/git/commit') === 1);
+  await view.activate(web);
+  expect(view.draft()).toBe('web: draft');
+  expect(view.messageField()?.disabled).toBe(false);
+  expect(view.container.textContent).not.toContain('Committing');
+
+  view.release('/api/git/commit', Response.json({ error: 'The hook refused the commit' }, { status: 500 }));
+  await view.frames(8);
+  expect(view.draft()).toBe('web: draft');
+  await view.activate(api);
+  await view.until(() => view.messageField()?.disabled === false);
+  expect(view.draft()).toBe('api: change');
+  expect(view.posted.filter((post) => post.route === 'commit')).toEqual([]);
+
+  await view.until(() => view.button('Commit')?.disabled === false);
+  const readsBefore = view.statusReads.filter((directory) => directory === api).length;
+  await view.click(view.button('Commit'));
+  await view.until(() => view.held('/api/git/commit') === 1);
+  await view.activate(web);
+  view.release('/api/git/commit');
+  await view.until(() => view.statusReads.filter((directory) => directory === api).length > readsBefore);
+  await view.frames(8);
+  expect(view.draft()).toBe('web: draft');
+  expect(view.messageField()?.disabled).toBe(false);
+  expect(view.posted.filter((post) => post.route === 'commit').map((post) => [post.directory, post.body.message])).toEqual([[api, 'api: change']]);
+
+  await view.activate(api);
+  expect(view.draft()).toBe('');
+  await view.activate(web);
+  expect(view.draft()).toBe('web: draft');
+}, 90_000);
+
+test('a commit message generated for one repository appears in that repository only', async () => {
+  const root = '/project-generated-message';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true, statuses: commitBoxProject(root), hold: ['/api/small-model/generate'],
+    routes: ({ url }) => {
+      if (url.pathname === '/api/git/log') return Response.json({ all: [], latest: null, total: 0 });
+      if (url.pathname === '/api/magic-prompts') return Response.json({ version: 1, overrides: {} });
+      if (url.pathname === '/api/git/diff') return Response.json({ diff: '' });
+      return undefined;
+    },
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(web);
+  await view.writeDraft('web: draft');
+  await view.activate(api);
+  await view.until(() => view.button('Generate commit message')?.disabled === false);
+
+  await view.click(view.button('Generate commit message'));
+  await view.until(() => view.held('/api/small-model/generate') === 1);
+  await view.activate(web);
+  expect(Boolean(view.button('Generate commit message')?.querySelector('.animate-spin'))).toBe(false);
+  view.release('/api/small-model/generate', Response.json({ text: JSON.stringify({ subject: 'feat: describe the api change', highlights: [] }) }));
+  await view.frames(8);
+  expect(view.draft()).toBe('web: draft');
+
+  await view.activate(api);
+  await view.until(() => view.draft() !== '');
+  expect(view.draft()).toBe('feat: describe the api change');
+  await view.activate(web);
+  expect(view.draft()).toBe('web: draft');
+}, 90_000);
+
+test('commit and sync pushes and refreshes the repository it was pressed in, whichever is open when the commit returns', async () => {
+  const root = '/project-commit-and-sync';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const endpoint = { displayUrl: 'https://example.com/team/repo.git', fingerprint: 'f'.repeat(64) };
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true, statuses: commitBoxProject(root), hold: ['/api/git/commit'],
+    routes: ({ url, directory, body, posted }) => {
+      if (url.pathname === '/api/source-control/binding') {
+        return Response.json({
+          status: 'missing', revision: 0, binding: null,
+          repository: { repositoryId: `repository ${directory}`, configRevision: 'config', bare: false, remotes: [{ name: 'origin', fetch: endpoint, push: endpoint }] },
+        });
+      }
+      if (url.pathname === '/api/git/contributor-destinations') return Response.json({ kind: 'ordinary' });
+      if (url.pathname === '/api/git/branches') return Response.json({ all: ['main'], current: 'main', branches: { main: { commit: 'abc1234' } } });
+      if (url.pathname === '/api/git/log') return Response.json({ all: [], latest: null, total: 0 });
+      if (url.pathname === '/api/git/network-operations') {
+        posted.push({ route: 'push', directory: body.directory ?? null, body });
+        return Response.json({ error: 'The remote refused the push', code: 'INVALID_REQUEST' }, { status: 400 });
+      }
+      return undefined;
+    },
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(web);
+  await view.writeDraft('web: draft');
+  await view.activate(api);
+  await view.writeDraft('api: change');
+  await view.until(() => view.button('Commit and sync')?.disabled === false);
+
+  await view.click(view.button('Commit and sync'));
+  await view.until(() => view.held('/api/git/commit') === 1);
+  await view.activate(web);
+  view.release('/api/git/commit');
+  await view.until(() => view.posted.some((post) => post.route === 'push'));
+  const afterPush = () => view.requests.slice(view.requests.indexOf('/api/git/network-operations ') + 1);
+  await view.until(() => afterPush().includes('/api/git/log /api'));
+  expect(afterPush().filter((request) => request.startsWith('/api/git/log '))).toEqual(['/api/git/log /api']);
+
+  expect(view.posted.filter((post) => post.route === 'push').map((post) => post.directory)).toEqual([api]);
+  expect(view.posted.filter((post) => post.route === 'commit').map((post) => post.directory)).toEqual([api]);
+  expect(view.draft()).toBe('web: draft');
+  expect(view.messageField()?.disabled).toBe(false);
+  await view.activate(api);
+  await view.until(() => view.messageField()?.disabled !== true);
+  expect(view.draft()).toBe('');
+}, 90_000);
+
+const sharedPathProject = (root: string): Array<[string, GitStatus]> => [
+  [root, status('main', [changed('README.md'), changed('src/index.ts')])],
+  [`${root}/web`, status('main', [changed('src/index.ts')])],
+  [`${root}/docs`, status('main')],
+];
+
+test('find reveals a match in another repository without making that repository active, and a click on its file does', async () => {
+  const root = '/project-find-reveal';
+  const web = `${root}/web`;
+  const view = await mountGitView({
+    root, nested: [web], complete: true,
+    statuses: [[root, status('main', [changed('README.md')])], [web, status('main', [changed('src/app.ts')])]],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  await view.activate(web);
+  await view.writeDraft('web: draft');
+
+  const { shortcutRegistry } = await import('@/lib/shortcuts');
+  await act(async () => {
+    for (const handler of shortcutRegistry.getAll('find_in_file')) handler(new KeyboardEvent('keydown', { key: 'f', metaKey: true }));
+  });
+  await view.until(() => Boolean(view.container.querySelector('[data-diff-find-bar] input')));
+  const field = view.container.querySelector<HTMLInputElement>('[data-diff-find-bar] input');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(view.dom.HTMLInputElement.prototype, 'value')?.set?.call(field, 'changed in the root');
+    field?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await view.until(() => view.expandedFiles().includes('/ README.md'));
+
+  expect(view.rowOf(web)?.getAttribute('aria-current')).toBe('true');
+  expect(view.rowOf(root)?.getAttribute('aria-current')).toBeNull();
+  expect(view.commitTitle()).toBe('Commit to web');
+  expect(view.draft()).toBe('web: draft');
+
+  await view.click(view.headerIn(root, 'README.md'));
+  await view.click(view.headerIn(root, 'README.md'));
+  await view.until(() => view.rowOf(root)?.getAttribute('aria-current') === 'true');
+  expect(view.commitTitle()).toBe('Commit to project-find-reveal');
+}, 90_000);
+
+test('a file asked for by its path from the project root opens in the repository that holds it', async () => {
+  const root = '/project-requested-file';
+  const web = `${root}/web`;
+  const view = await mountGitView({ root, nested: [web, `${root}/docs`], complete: true, statuses: sharedPathProject(root) });
+  await view.until(() => view.repositoryRows().length === 2);
+  const { useUIStore } = await import('@/stores/useUIStore');
+
+  await act(async () => useUIStore.setState({ pendingDiffFile: 'web/src/index.ts', pendingDiffStaged: false, pendingDiffScope: 'working' }));
+  await view.until(() => view.expandedFiles().length > 0);
+  expect(view.expandedFiles()).toEqual(['/web src/index.ts']);
+  expect(view.rowOf(web)?.getAttribute('aria-current')).toBe('true');
+}, 90_000);
+
+test('a file asked for in the root is not answered by the same path in a nested repository', async () => {
+  const root = '/project-requested-root-file';
+  const web = `${root}/web`;
+  const view = await mountGitView({
+    root, nested: [web], complete: true,
+    statuses: [[root, status('main', [staged('src/index.ts')])], [web, status('main', [changed('src/index.ts')])]],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  await view.activate(web);
+  const { useUIStore } = await import('@/stores/useUIStore');
+
+  await act(async () => useUIStore.setState({ pendingDiffFile: 'src/index.ts', pendingDiffStaged: false, pendingDiffScope: 'working' }));
+  await view.until(() => view.expandedFiles().length > 0);
+  expect(view.expandedFiles()).toEqual(['/ src/index.ts']);
+  expect(view.rowOf(root)?.getAttribute('aria-current')).toBe('true');
+}, 90_000);
+
+test('a comment on a file of a nested repository is kept under its path from the project root', async () => {
+  const root = '/project-comment-label';
+  const web = `${root}/web`;
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+  const { readComposerDraftTarget } = await import('@/hooks/useComposerAddress');
+  const view = await mountGitView({ root, nested: [web, `${root}/docs`], complete: true, statuses: sharedPathProject(root) });
+  await view.until(() => view.repositoryRows().length === 2);
+  await act(async () => useSessionUIStore.setState({ currentSessionId: 'ses_comment_label' }));
+  const target = readComposerDraftTarget(root);
+  expect(target).not.toBeNull();
+  const note = (fileLabel: string, text: string) => ({
+    source: 'diff' as const, fileLabel, startLine: 0, endLine: 0, code: '', language: '', text, origin: { kind: 'working-tree' as const },
+  });
+  await act(async () => {
+    if (!target) return;
+    useInlineCommentDraftStore.getState().addDraft(target, note('web/src/index.ts', 'a note on the web file'));
+    useInlineCommentDraftStore.getState().addDraft(target, note('src/index.ts', 'a note on the root file'));
+  });
+  const holdersOf = (text: string) => [...view.container.querySelectorAll<HTMLElement>('p, span, div')]
+    .filter((node) => node.childElementCount === 0 && node.textContent === text)
+    .map((node) => {
+      node.setAttribute('data-in-repository-probe', '');
+      const owner = view.repositoryOf(node);
+      node.removeAttribute('data-in-repository-probe');
+      return owner;
+    });
+  await view.until(() => holdersOf('a note on the web file').length > 0);
+
+  expect(holdersOf('a note on the web file')).toEqual([web]);
+  expect(holdersOf('a note on the root file')).toEqual([root]);
+  await act(async () => {
+    if (target) useInlineCommentDraftStore.getState().clearDrafts(target);
+    useSessionUIStore.setState({ currentSessionId: null });
+  });
+}, 90_000);
+
+test('a folder that is no repository with one clean repository inside shows no repository row and names that repository in the header', async () => {
+  const root = '/project-plain-folder';
+  const only = `${root}/only`;
+  const view = await mountGitView({ root, nested: [only], complete: true, statuses: [[only, status('main')]] });
+  await view.until(() => view.container.textContent?.includes('Working tree clean') === true);
+
+  expect(view.repositoryRows()).toEqual([]);
+  expect(Boolean(view.container.querySelector('[data-clean-repositories]'))).toBe(false);
+  expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('only');
+}, 90_000);
+
+test('a discard in a repository that is not active goes to that repository and leaves the active one, and a stage or an unstage there makes it active', async () => {
+  const root = '/project-nested-actions';
+  const web = `${root}/web`;
+  const view = await mountGitView({
+    root, nested: [web, `${root}/docs`], complete: true,
+    statuses: [[root, status('main', [changed('README.md'), changed('src/index.ts')])], [web, status('main', [changed('src/index.ts'), staged('src/ready.ts')])], [`${root}/docs`, status('main')]],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  const current = () => view.repositoryRows().find((row) => row.getAttribute('aria-current') === 'true')?.getAttribute('data-repository-row');
+  const hunks = () => view.posted.filter((post) => post.route === 'hunk').map((post) => [post.directory, post.body.path, post.body.action]);
+  const hunkButton = (label: string) => view.container.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+  const confirm = async (label: string) => {
+    const button = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button, [role="alertdialog"] button')].find((entry) => entry.textContent?.trim() === label);
+    await view.until(() => Boolean(button()));
+    await view.click(button());
+  };
+  // The repository's next status read ends after anything the action switched could have shown.
+  const afterReadOf = async (directory: string, act: () => Promise<void>) => {
+    const reads = view.statusReads.filter((read) => read === directory).length;
+    await act();
+    await view.until(() => view.statusReads.filter((read) => read === directory).length > reads);
+  };
+
+  await view.click(view.headerIn(web, 'src/index.ts'));
+  await view.until(() => Boolean(hunkButton('Stage hunk 1')));
+  await view.activate(root);
+  await view.click(hunkButton('Stage hunk 1'));
+  await view.until(() => current() === web);
+  expect(hunks()).toEqual([[web, 'src/index.ts', 'stage']]);
+
+  await view.activate(root);
+  await afterReadOf(web, async () => {
+    await view.click(hunkButton('Discard hunk 1'));
+    await confirm('Discard');
+    await view.until(() => hunks().length === 2);
+  });
+  expect(hunks()[1]).toEqual([web, 'src/index.ts', 'discard']);
+  expect([current(), view.commitTitle()]).toEqual([root, 'Commit to project-nested-actions']);
+
+  const discard = () => view.headerIn(web, 'src/index.ts')?.querySelector<HTMLElement>('button[aria-label="Revert changes in src/index.ts"]');
+  await act(async () => view.headerIn(web, 'src/index.ts')?.focus());
+  await view.until(() => Boolean(discard()));
+  await view.click(discard());
+  await confirm('Revert file');
+  await view.until(() => !view.headerIn(web, 'src/index.ts'));
+  expect(view.posted.filter((post) => post.route === 'revert').map((post) => [post.directory, post.body.path])).toEqual([[web, 'src/index.ts']]);
+  expect([current(), view.commitTitle()]).toEqual([root, 'Commit to project-nested-actions']);
+  expect(Boolean(view.headerIn(root, 'src/index.ts'))).toBe(true);
+
+  await view.click(view.button('Unstage src/ready.ts'));
+  await view.until(() => current() === web);
+  expect(view.commitTitle()).toBe('Commit to web');
+}, 90_000);
+
+test('a stage that fails is put back in its own repository only', async () => {
+  const root = '/project-failed-stage';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true,
+    statuses: [[root, status('main')], [api, status('main', [changed('src/index.ts')])], [web, status('main', [changed('src/index.ts')])]],
+    routes: ({ url, directory, body, posted }) => {
+      if (url.pathname !== '/api/git/stage' || directory !== api) return undefined;
+      posted.push({ route: 'stage refused', directory, body });
+      return Response.json({ error: 'The index is locked' }, { status: 500 });
+    },
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  const unstageIn = (directory: string) => {
+    const marks = [...view.container.querySelectorAll<HTMLElement>('[data-repository-row], button[aria-label="Unstage src/index.ts"]')];
+    const row = marks.findIndex((mark) => mark.getAttribute('data-repository-row') === directory);
+    const next = row < 0 ? undefined : marks[row + 1];
+    return next?.hasAttribute('data-repository-row') ? undefined : next;
+  };
+
+  await view.click(view.stageButtonIn(web, 'src/index.ts'));
+  await view.until(() => view.posted.some((post) => post.route === 'stage'));
+  await view.click(view.stageButtonIn(api, 'src/index.ts'));
+  await view.until(() => view.posted.some((post) => post.route === 'stage refused'));
+  // The status reconcile 15 s later would put the file back by itself; the rollback does it at once.
+  await view.frames(10);
+
+  expect(Boolean(view.stageButtonIn(api, 'src/index.ts'))).toBe(true);
+  expect(unstageIn(api)).toBeUndefined();
+  expect(unstageIn(web)).toBeDefined();
+  expect(view.stageButtonIn(web, 'src/index.ts')).toBeUndefined();
+}, 90_000);
+
+test('a fetch is reported and refreshed in the repository it started in, whichever is open when it returns', async () => {
+  const root = '/project-fetch-elsewhere';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const endpoint = { displayUrl: 'https://example.com/team/repo.git', fingerprint: 'f'.repeat(43) };
+  const execute = '/api/git/network-operations/operation-fetch-one/execute';
+  const planOf = (body: Posted['body']) => {
+    const { directory: _directory, transportMode, operation, fetchScope, ...request } = { transportMode: 'system', operation: 'fetch', fetchScope: 'remote', ...body };
+    return {
+      operationId: 'operation-fetch-one', runtimeIdentity: { id: 'runtime-one', platform: 'web' },
+      transport: { mode: transportMode, verification: { status: 'unverified', reason: 'system-credentials' } },
+      target: { operation, fetchScope, ...request, force: true },
+      completedSteps: new Array<string>(), state: 'planned',
+    };
+  };
+  const plans: Array<ReturnType<typeof planOf>> = [];
+  const reported = await recordToasts();
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true, statuses: commitBoxProject(root), hold: [execute],
+    routes: ({ url, directory, body, posted }) => {
+      if (url.pathname === '/api/source-control/binding') {
+        return Response.json({
+          status: 'missing', revision: 0, binding: null,
+          repository: { repositoryId: `repository ${directory}`, configRevision: 'config', bare: false, remotes: [{ name: 'origin', fetch: endpoint, push: endpoint }] },
+        });
+      }
+      if (url.pathname === '/api/git/remotes') return Response.json([{ name: 'origin', fetchUrl: endpoint.displayUrl, pushUrl: endpoint.displayUrl }]);
+      if (url.pathname === '/api/git/branches') return Response.json({ all: ['main'], current: 'main', branches: { main: { commit: 'abc1234' } } });
+      if (url.pathname === '/api/git/log') return Response.json({ all: [], latest: null, total: 0 });
+      if (url.pathname === '/api/git/network-operations') {
+        posted.push({ route: 'fetch', directory: body.directory ?? null, body });
+        plans.push(planOf(body));
+        return Response.json(plans.at(-1));
+      }
+      return undefined;
+    },
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.until(() => view.button('More sync actions')?.disabled === false);
+
+  await view.click(view.button('More sync actions'));
+  const fetchItem = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.includes('Fetch from'));
+  await view.until(() => Boolean(fetchItem()));
+  await view.click(fetchItem());
+  await view.until(() => view.held(execute) === 1);
+  await view.activate(web);
+  view.release(execute, Response.json({ ...plans[0], state: 'succeeded', completedSteps: ['validated', 'transferred'] }));
+  const afterFetch = () => view.requests.slice(view.requests.indexOf(`${execute} `) + 1);
+  await view.until(() => afterFetch().includes('/api/git/log /api'));
+
+  expect(view.posted.filter((post) => post.route === 'fetch').map((post) => post.directory)).toEqual([api]);
+  expect(reported).toEqual(['success: Fetched from origin (in api)']);
+  expect(view.rowOf(web)?.getAttribute('aria-current')).toBe('true');
+}, 90_000);
+
+test('a folder that is no repository with two clean repositories inside lists them and names the active one', async () => {
+  const root = '/project-plain-folder-two';
+  const [one, two] = [`${root}/one`, `${root}/two`];
+  const view = await mountGitView({ root, nested: [one, two], complete: true, statuses: [[one, status('main')], [two, status('main')]] });
+  await view.until(() => Boolean(view.container.querySelector('[data-clean-repositories]')));
+
+  expect(view.container.querySelector('[data-clean-repositories]')?.textContent).toContain('2 repositories without changes');
+  expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('one');
+  expect(view.container.textContent).toContain('Working tree clean');
+}, 30_000);
+
+const publishingProject = (root: string): Array<[string, GitStatus]> => [
+  [root, status('main', [changed('README.md')])],
+  [`${root}/api`, { ...status('main', [staged('src/index.ts'), changed('src/other.ts')]), tracking: 'origin/main', ahead: 1 }],
+  [`${root}/web`, { ...status('main', [staged('src/app.ts'), changed('src/more.ts')]), tracking: 'origin/main', ahead: 1 }],
+];
+
+test('a push remembered for one repository is not reused for a push in another', async () => {
+  const root = '/project-remembered-push';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const reported = await recordToasts();
+  const view = await mountGitView({ root, nested: [api, web], complete: true, statuses: publishingProject(root), hold: ['/api/git/commit'], routes: remoteRoutes('remembered') });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.writeDraft('api: change');
+  await view.until(() => view.button('Commit and sync')?.disabled === false);
+  await view.click(view.button('Commit and sync'));
+  await view.until(() => view.held('/api/git/commit') === 1);
+  await view.activate(web);
+  view.release('/api/git/commit');
+  await view.until(() => view.requests.includes('/api/git/network-operations/remembered-1/execute '));
+  await view.until(() => view.requests.slice(view.requests.indexOf('/api/git/network-operations/remembered-1/execute ')).includes('/api/git/log /api'));
+
+  await view.writeDraft('web: change');
+  await view.until(() => view.button('Commit and sync')?.disabled === false);
+  await view.click(view.button('Commit and sync'));
+  await view.until(() => view.held('/api/git/commit') === 1);
+  view.release('/api/git/commit');
+  await view.until(() => view.posted.filter((post) => post.route === 'push').length === 2);
+
+  expect(view.posted.filter((post) => post.route === 'commit').map((post) => post.directory)).toEqual([api, web]);
+  expect(view.posted.filter((post) => post.route === 'push').map((post) => post.directory)).toEqual([api, web]);
+  await view.until(() => reported.length === 4);
+  // The push line is worded by the hour and the weekday; what is owed here is the repository it names.
+  expect([reported[0], reported[2]]).toEqual(['success: Commit created (in api)', 'success: Commit created']);
+  expect([reported[1], reported[3]].map((line) => [line.startsWith('success: '), line.endsWith(' (in api)'), line.includes(' (in ')])).toEqual([[true, true, true], [true, false, false]]);
+}, 120_000);
+
+test('a sync finishes, is reported and refreshes its repository when another repository is opened while it runs', async () => {
+  const root = '/project-sync-elsewhere';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const execute = '/api/git/network-operations/sync-elsewhere-1/execute';
+  const reported = await recordToasts();
+  const view = await mountGitView({ root, nested: [api, web], complete: true, statuses: publishingProject(root), hold: [execute], routes: remoteRoutes('sync-elsewhere') });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.until(() => view.button('Sync Changes')?.disabled === false);
+
+  await view.click(view.button('Sync Changes'));
+  await view.until(() => view.held(execute) === 1);
+  await view.activate(web);
+  view.release(execute);
+  const afterSync = () => view.requests.slice(view.requests.indexOf(`${execute} `) + 1);
+  await view.until(() => afterSync().includes('/api/git/log /api'));
+
+  expect(view.posted.filter((post) => post.route === 'sync').map((post) => post.directory)).toEqual([api]);
+  expect(reported).toEqual(['success: Pushed to origin (in api)']);
+  expect(view.rowOf(web)?.getAttribute('aria-current')).toBe('true');
+}, 120_000);
+
+test('a request for a file that is no change ends with the next read of its repository, or as soon as the user picks a repository', async () => {
+  const root = '/project-request-expires';
+  const web = `${root}/web`;
+  const view = await mountGitView({
+    root, nested: [web], complete: true,
+    statuses: [[root, status('main', [changed('README.md')])], [web, status('main', [changed('src/app.ts')])]],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { sessionEvents } = await import('@/lib/sessionEvents');
+  const readsOf = (directory: string) => view.statusReads.filter((read) => read === directory).length;
+  const ask = (path: string) => act(async () => useUIStore.setState({ pendingDiffFile: path, pendingDiffStaged: false, pendingDiffScope: 'working' }));
+  const change = async (paths: string[]) => {
+    view.statuses.set(web, status('main', paths.map(changed)));
+    await act(async () => sessionEvents.requestGitRefresh({ directory: web }));
+    await view.until(() => view.rowOf(web)?.textContent?.endsWith(String(paths.length)) === true);
+    await view.frames(8);
+  };
+
+  const before = readsOf(web);
+  await ask('web/src/gone.ts');
+  await view.until(() => view.rowOf(web)?.getAttribute('aria-current') === 'true');
+  await view.until(() => readsOf(web) > before);
+  await view.frames(8);
+  await change(['src/app.ts', 'src/gone.ts']);
+  expect(view.expandedFiles()).toEqual([]);
+
+  const unread = readsOf(web);
+  await ask('web/src/later.ts');
+  await view.frames(4);
+  await view.activate(root);
+  expect(readsOf(web)).toBe(unread);
+  await change(['src/app.ts', 'src/gone.ts', 'src/later.ts']);
+  expect(view.expandedFiles()).toEqual([]);
+  expect(view.rowOf(root)?.getAttribute('aria-current')).toBe('true');
+
+  await ask('web/src/app.ts');
+  await view.until(() => view.expandedFiles().length === 1);
+  expect(view.expandedFiles()).toEqual(['/web src/app.ts']);
+  expect(view.rowOf(web)?.getAttribute('aria-current')).toBe('true');
+}, 120_000);
+
+test('commit and sync is not offered while its repository has a network operation running; commit is', async () => {
+  const root = '/project-commit-during-fetch';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const execute = '/api/git/network-operations/during-fetch-1/execute';
+  const view = await mountGitView({ root, nested: [api, web], complete: true, statuses: publishingProject(root), hold: [execute], routes: remoteRoutes('during-fetch') });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.writeDraft('api: change');
+  await view.until(() => view.button('Commit and sync')?.disabled === false);
+
+  await view.click(view.button('More sync actions'));
+  const fetchItem = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.includes('Fetch from'));
+  await view.until(() => Boolean(fetchItem()));
+  await view.click(fetchItem());
+  await view.until(() => view.held(execute) === 1);
+
+  expect(view.button('Commit and sync')?.disabled).toBe(true);
+  expect(view.button('Commit')?.disabled).toBe(false);
+  view.release(execute);
+  await view.until(() => view.button('Commit and sync')?.disabled === false);
+}, 120_000);
+
+test('a discovered folder that turns out to be no repository does not switch the repository list on', async () => {
+  const root = '/project-folder-no-repository';
+  const view = await mountGitView({ root, nested: [`${root}/notes`], complete: true, statuses: [[root, status('main', [changed('README.md')])]] });
+  await view.until(() => Boolean(view.container.querySelector('button[aria-label="Stage README.md"]')));
+  await view.frames(20);
+
+  expect(view.repositoryRows().map((row) => row.getAttribute('data-repository-row'))).toEqual([]);
+  expect(Boolean(view.container.querySelector('[data-git-header-repository]'))).toBe(false);
+  expect(view.commitTitle()).toBe('Commit');
+}, 120_000);
+
+test('a sync that is refused before it starts still refreshes its repository', async () => {
+  const root = '/project-sync-refused';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const reported = await recordToasts();
+  const remote = remoteRoutes('sync-refused');
+  let refuses = false;
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true, statuses: publishingProject(root),
+    routes: (request) => {
+      if (refuses && request.url.pathname === '/api/source-control/binding') {
+        return Response.json({ status: 'missing', revision: 0, binding: null, repository: { repositoryId: `repository ${request.directory}`, configRevision: 'config', bare: false, remotes: [] } });
+      }
+      return remote(request);
+    },
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.until(() => view.button('Sync Changes')?.disabled === false);
+  refuses = true;
+  const pressedAt = view.requests.length;
+
+  await view.click(view.button('Sync Changes'));
+  await view.until(() => reported.length > 0);
+  await view.until(() => view.requests.slice(pressedAt).includes('/api/git/log /api'));
+  expect(reported).toEqual(['info: This repository has no remote to publish to.']);
+  expect(view.posted.filter((post) => post.route === 'sync')).toEqual([]);
+}, 120_000);
+
+test('a sync is cancelled when the branch of its own repository changes before anything is sent', async () => {
+  const root = '/project-sync-branch-changed';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const destinations = '/api/git/contributor-destinations';
+  const reported = await recordToasts();
+  const view = await mountGitView({ root, nested: [api, web], complete: true, statuses: publishingProject(root), hold: [destinations], routes: remoteRoutes('sync-branch-changed') });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.activate(api);
+  await view.until(() => view.button('Sync Changes')?.disabled === false);
+  const { sessionEvents } = await import('@/lib/sessionEvents');
+
+  await view.click(view.button('Sync Changes'));
+  await view.until(() => view.held(destinations) === 1);
+  const before = view.statuses.get(api);
+  if (before) view.statuses.set(api, { ...before, current: 'other', tracking: 'origin/other' });
+  await act(async () => sessionEvents.requestGitRefresh({ directory: api }));
+  await view.until(() => view.rowOf(api)?.textContent?.includes('other') === true);
+  view.release(destinations);
+  await view.until(() => reported.length > 0);
+
+  expect(reported).toEqual(['info: The branch or its remotes changed in the meantime. Nothing was pushed; choose where to push again.']);
+  expect(view.posted.filter((post) => post.route === 'sync')).toEqual([]);
+}, 120_000);
+
+test('a file staged in a repository that was not the active one stays staged when a status read answers before the stage does', async () => {
+  const root = '/project-stage-read-race';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true, hold: ['/api/git/stage'],
+    statuses: [[root, status('main', [changed('README.md')])], [api, status('main', [changed('src/index.ts')])], [web, status('main', [changed('src/index.ts')])]],
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  await view.until(() => Boolean(view.stageButtonIn(api, 'src/index.ts')));
+  const readsOf = (directory: string) => view.statusReads.filter((read) => read === directory).length;
+  const before = readsOf(api);
+
+  await view.click(view.stageButtonIn(api, 'src/index.ts'));
+  await view.until(() => view.held('/api/git/stage') === 1);
+  await view.until(() => readsOf(api) > before);
+  await view.frames(8);
+  view.release('/api/git/stage');
+  await view.until(() => view.posted.some((post) => post.route === 'stage'));
+  const inOrder = () => [...view.container.querySelectorAll('button[aria-label$="tage src/index.ts"]')].map((button) => button.getAttribute('aria-label'));
+  const soon = performance.now() + 3000;
+  while (inOrder()[0] !== 'Unstage src/index.ts' && performance.now() < soon) await view.frames(1);
+
+  expect(inOrder()).toEqual(['Unstage src/index.ts', 'Stage src/index.ts']);
+}, 120_000);
+
+test('a conflict reported for one repository keeps that repository: its dialog aborts there after another repository was made active', async () => {
+  const root = '/project-conflict-elsewhere';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const merging: GitStatus = { ...status('main', [changed('src/index.ts')]), mergeInProgress: { head: 'abc1234', message: 'Merge feature' } };
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true, hold: ['/api/git/merge/continue'],
+    statuses: [[root, status('main', [changed('README.md')])], [api, merging], [web, status('main', [changed('src/index.ts')])]],
+    routes: ({ url, directory, posted }) => {
+      if (url.pathname === '/api/git/merge/continue') return Response.json({ success: false, conflict: true, conflictFiles: ['src/index.ts'] });
+      if (url.pathname === '/api/git/conflict-details') return Response.json({ error: 'not read here' }, { status: 500 });
+      if (url.pathname !== '/api/git/merge/abort') return undefined;
+      posted.push({ route: 'abort', directory, body: {} });
+      return Response.json({ success: true });
+    },
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  const named = (label: string) => [...document.querySelectorAll<HTMLElement>('button')].find((entry) => entry.textContent?.trim() === label);
+
+  await view.activate(api);
+  await view.until(() => Boolean(named('Continue')));
+  await view.click(named('Continue'));
+  await view.until(() => view.held('/api/git/merge/continue') === 1);
+  await view.activate(web);
+  view.release('/api/git/merge/continue');
+  await view.until(() => Boolean(named('Abort Merge')));
+  await view.click(named('Abort Merge'));
+  await view.until(() => view.posted.some((post) => post.route === 'abort'));
+
+  expect(view.posted.filter((post) => post.route === 'abort').map((post) => post.directory)).toEqual([api]);
+}, 120_000);
+
+test('Commit sends the staged paths and asks for nothing more to be staged, so a later edit of a staged file stays out', async () => {
+  const root = '/project-commit-request';
+  const view = await mountGitView({ root, statuses: [[root, status('main', [{ path: 'src/index.ts', index: 'M', working_dir: 'M' }, changed('README.md')])]] });
+  await view.until(() => Boolean(view.container.querySelector('button[aria-label="Unstage src/index.ts"]')));
+
+  await view.writeDraft('change the index');
+  await view.until(() => view.button('Commit')?.disabled === false);
+  await view.click(view.button('Commit'));
+  await view.until(() => view.posted.some((post) => post.route === 'commit'));
+
+  expect(view.posted.filter((post) => post.route === 'commit').map((post) => post.body)).toEqual([
+    { message: 'change the index', addAll: false, files: ['src/index.ts'], stageFiles: [] },
+  ]);
+}, 120_000);
+
+test('the question before a discard names the repository when several are listed, and only then', async () => {
+  const question = () => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].map((dialog) => dialog.textContent ?? '').join(' ');
+  const ask = async (view: Awaited<ReturnType<typeof mountGitView>>, directory: string) => {
+    const discard = () => view.headerIn(directory, 'src/index.ts')?.querySelector<HTMLElement>('button[aria-label="Revert changes in src/index.ts"]');
+    await act(async () => view.headerIn(directory, 'src/index.ts')?.focus());
+    await view.until(() => Boolean(discard()));
+    await view.click(discard());
+    await view.until(() => question().includes('This will discard'));
+  };
+  const root = '/project-discard-question';
+  const web = `${root}/web`;
+  const listed = await mountGitView({ root, nested: [web, `${root}/docs`], complete: true, statuses: sharedPathProject(root) });
+  await listed.until(() => listed.repositoryRows().length === 2);
+  await ask(listed, web);
+  expect(question()).toContain('This will discard your local changes in src/index.ts in web.');
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+
+  const one = '/project-discard-one';
+  const single = await mountGitView({ root: one, statuses: [[one, status('main', [changed('src/index.ts')])]] });
+  await single.until(() => Boolean(single.container.querySelector('button[aria-label="Stage src/index.ts"]')));
+  const header = () => single.container.querySelector<HTMLElement>('[role="button"][aria-expanded]');
+  await act(async () => header()?.focus());
+  await single.until(() => Boolean(single.container.querySelector('button[aria-label="Revert changes in src/index.ts"]')));
+  await single.click(single.container.querySelector<HTMLElement>('button[aria-label="Revert changes in src/index.ts"]'));
+  await single.until(() => question().includes('This will discard'));
+  expect(question()).toContain('This will discard your local changes in src/index.ts.');
+}, 120_000);
+
+test('a comment on a file of the one repository inside a folder is kept under its path from the folder', async () => {
+  const root = '/project-folder-label';
+  const only = `${root}/only`;
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+  const { readComposerDraftTarget } = await import('@/hooks/useComposerAddress');
+  const view = await mountGitView({ root, nested: [only], complete: true, statuses: [[only, status('main', [changed('src/index.ts')])]] });
+  await view.until(() => Boolean(view.container.querySelector('button[aria-label="Stage src/index.ts"]')));
+  await act(async () => useSessionUIStore.setState({ currentSessionId: 'ses_folder_label' }));
+  const target = readComposerDraftTarget(root);
+  const note = (fileLabel: string, text: string) => ({
+    source: 'diff' as const, fileLabel, startLine: 0, endLine: 0, code: '', language: '', text, origin: { kind: 'working-tree' as const },
+  });
+  await act(async () => {
+    if (!target) return;
+    useInlineCommentDraftStore.getState().addDraft(target, note('only/src/index.ts', 'a note under the folder path'));
+    useInlineCommentDraftStore.getState().addDraft(target, note('src/index.ts', 'a note under the bare path'));
+  });
+  await view.until(() => view.container.textContent?.includes('a note under the folder path') === true);
+
+  expect(view.container.textContent).not.toContain('a note under the bare path');
+  expect(view.container.querySelector('[data-git-header-repository]')?.textContent).toBe('only');
+  await act(async () => {
+    if (target) useInlineCommentDraftStore.getState().clearDrafts(target);
+    useSessionUIStore.setState({ currentSessionId: null });
+  });
+}, 120_000);
+
+test('stash and retry acts in the repository the merge was refused in, after another repository became active', async () => {
+  const root = '/project-stash-retry';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const remote = remoteRoutes('stash-retry');
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true, hold: ['/api/git/merge'],
+    statuses: [[root, status('main', [changed('README.md')])], [api, status('feature', [changed('src/index.ts')])], [web, status('main', [changed('src/app.ts')])]],
+    routes: (request) => {
+      const { url, directory, posted } = request;
+      if (url.pathname === '/api/git/branches') {
+        const current = directory === api ? 'feature' : 'main';
+        return Response.json({ all: ['feature', 'main'], current, branches: { main: { commit: 'abc1234' }, feature: { commit: 'def5678' } } });
+      }
+      if (url.pathname === '/api/git/branch-base') return Response.json({ base: 'main' });
+      if (url.pathname === '/api/git/merge') return Response.json({ error: 'Your local changes would be overwritten by merge' }, { status: 500 });
+      if (url.pathname !== '/api/git/stash') return remote(request);
+      posted.push({ route: 'stash', directory, body: {} });
+      return Response.json({ success: true });
+    },
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  const item = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent?.trim() === label);
+  const pressIn = (title: string, label: string) => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
+    .filter((dialog) => dialog.textContent?.includes(title))
+    .flatMap((dialog) => [...dialog.querySelectorAll<HTMLButtonElement>('button')])
+    .find((entry) => entry.textContent?.trim() === label);
+
+  await view.activate(api);
+  await view.click(view.button('Repository views'));
+  await view.until(() => Boolean(item('Update branch')));
+  await view.click(item('Update branch'));
+  await view.until(() => pressIn('Update branch', 'Merge')?.disabled === false);
+  await view.click(pressIn('Update branch', 'Merge'));
+  await view.until(() => view.held('/api/git/merge') === 1);
+  await act(async () => useUIStore.setState({ pendingDiffFile: 'web/src/app.ts', pendingDiffStaged: false, pendingDiffScope: 'working' }));
+  await view.until(() => view.rowOf(web)?.getAttribute('aria-current') === 'true');
+  view.release('/api/git/merge');
+  await view.until(() => Boolean(pressIn('Uncommitted Changes', 'Merge')));
+  await view.click(pressIn('Uncommitted Changes', 'Merge'));
+  await view.until(() => view.posted.some((post) => post.route === 'stash'));
+
+  expect(view.posted.filter((post) => post.route === 'stash').map((post) => post.directory)).toEqual([api]);
+}, 120_000);
+
+test('a folder whose repositories are never picked automatically lists them with no header and no commit box, and a click on one makes it active', async () => {
+  const root = '/project-none-active';
+  const [one, two] = [`${root}/.one/a`, `${root}/.two/b`];
+  const view = await mountGitView({
+    root, nested: [one, two], complete: true,
+    statuses: [[one, status('main', [changed('src/index.ts')])], [two, status('main', [changed('src/app.ts')])]],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  const branch = () => view.container.querySelector('.branch-selector__trigger');
+  const named = () => view.container.querySelector('[data-git-header-repository]')?.textContent ?? null;
+
+  expect(view.repositoryRows().map((row) => row.getAttribute('data-repository-row'))).toEqual([one, two]);
+  expect(Boolean(branch())).toBe(false);
+  expect(view.commitTitle()).toBe(null);
+  expect(view.container.textContent).not.toContain('Checking repository');
+
+  await view.click(view.rowOf(one)?.querySelector<HTMLElement>('button:not([aria-expanded])'));
+  await view.until(() => named() === '.one/a');
+  await view.until(() => view.commitTitle() === 'Commit to .one/a');
+  expect(Boolean(branch())).toBe(true);
+  expect(Boolean(view.stageButtonIn(one, 'src/index.ts'))).toBe(true);
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+
+  const alone = '/project-one-hidden';
+  const hidden = `${alone}/.tools/kit`;
+  const single = await mountGitView({ root: alone, nested: [hidden], complete: true, statuses: [[hidden, status('main', [changed('src/index.ts')])]] });
+  await single.until(() => single.repositoryRows().length === 1);
+  expect(single.commitTitle()).toBe(null);
+  await single.click(single.rowOf(hidden)?.querySelector<HTMLElement>('button:not([aria-expanded])'));
+  await single.until(() => single.container.querySelector('[data-git-header-repository]')?.textContent === '.tools/kit');
+  await single.until(() => Boolean(single.container.querySelector('button[aria-label="Stage src/index.ts"]')));
+  expect(single.repositoryRows().length).toBe(0);
+}, 120_000);
+
+test('the Branch, Commit and pull request modes ask about the active repository and follow it to the next one', async () => {
+  const root = '/project-modes';
+  const [api, web] = [`${root}/api`, `${root}/web`];
+  cleanups.push(await connectGitHub());
+  const view = await mountGitView({
+    root, nested: [api, web], complete: true,
+    statuses: [[root, status('main', [changed('README.md')])], [api, status('feature/api-routes', [changed('src/index.ts')])], [web, status('feature/web-theme', [changed('src/index.ts')])]],
+    routes: comparisonRoutes((directory) => (directory === api ? 'feature/api-routes' : directory === web ? 'feature/web-theme' : 'main')),
+  });
+  await view.until(() => view.repositoryRows().length === 3);
+  // The directories each mode asked about, from the moment the repository became active.
+  const askedBy = async (directory: string) => {
+    const from = view.requests.length;
+    const of = (path: string) => view.requests.slice(from).filter((request) => request.startsWith(`${path} `)).map((request) => request.slice(path.length + 1));
+    await view.activate(directory);
+    await view.scope('branch');
+    await view.until(() => of('/api/git/range-files').length > 0);
+    const logs = of('/api/git/log').length;
+    await view.scope('commit');
+    await view.until(() => of('/api/git/log').length > logs);
+    await view.scope('pr');
+    await view.until(() => of('/api/source-control/github/pulls/list').length > 0);
+    await view.scope('working');
+    await view.until(() => view.repositoryRows().length === 3);
+    return {
+      base: [...new Set(of('/api/git/branch-base'))], branch: [...new Set(of('/api/git/range-files'))],
+      commit: [...new Set(of('/api/git/log'))], pullRequests: [...new Set(of('/api/source-control/github/pulls/list'))],
+    };
+  };
+
+  expect(await askedBy(api)).toEqual({ base: ['/api'], branch: ['/api'], commit: ['/api'], pullRequests: ['/api'] });
+  expect(await askedBy(web)).toEqual({ base: ['/web'], branch: ['/web'], commit: ['/web'], pullRequests: ['/web'] });
+}, 120_000);
+
+test('a file marked reviewed is marked in its own repository only, and the mark moves on to the next unreviewed file, into the next repository', async () => {
+  const root = '/project-reviewed';
+  const web = `${root}/web`;
+  const view = await mountGitView({ root, nested: [web, `${root}/docs`], complete: true, statuses: sharedPathProject(root) });
+  await view.until(() => view.repositoryRows().length === 2);
+  const check = (directory: string, path: string) => view.headerIn(directory, path)?.closest('[data-review-file-path]')
+    ?.querySelector<HTMLElement>('button[aria-label="Mark as reviewed"], button[aria-label="Unmark as reviewed"]');
+  const reviewed = (directory: string, path: string) => check(directory, path)?.getAttribute('aria-label') === 'Unmark as reviewed';
+  const current = () => view.repositoryRows().find((row) => row.getAttribute('aria-current') === 'true')?.getAttribute('data-repository-row');
+
+  await view.click(view.headerIn(root, 'src/index.ts'));
+  await act(async () => view.headerIn(root, 'src/index.ts')?.focus());
+  await view.until(() => Boolean(check(root, 'src/index.ts')));
+  await view.click(check(root, 'src/index.ts'));
+
+  await view.until(() => view.expandedFiles().join() === '/web src/index.ts');
+  expect(current()).toBe(web);
+  const marks = async (directory: string, path: string) => {
+    await act(async () => view.headerIn(directory, path)?.focus());
+    await view.until(() => Boolean(check(directory, path)));
+    return reviewed(directory, path);
+  };
+  expect([await marks(root, 'src/index.ts'), await marks(web, 'src/index.ts'), await marks(root, 'README.md')]).toEqual([true, false, false]);
+}, 90_000);
+
+test('a file marked reviewed in a repository that is not active stays marked when the panel reads that repository again', async () => {
+  const root = '/project-reviewed-kept';
+  const api = `${root}/api`;
+  const counted = (paths: string[]): GitStatus => ({
+    ...status('main', paths.map(changed)),
+    diffStats: { staged: {}, working: Object.fromEntries(paths.map((path) => [path, { insertions: 3, deletions: 1 }])) },
+  });
+  const project: Array<[string, GitStatus]> = [[root, counted(['README.md'])], [api, counted(['src/index.ts'])]];
+  const check = (view: Awaited<ReturnType<typeof mountGitView>>) => view.headerIn(api, 'src/index.ts')?.closest('[data-review-file-path]')
+    ?.querySelector<HTMLElement>('button[aria-label="Mark as reviewed"], button[aria-label="Unmark as reviewed"]');
+
+  const first = await mountGitView({ root, nested: [api], complete: true, statuses: project });
+  await first.until(() => first.repositoryRows().length === 2);
+  await first.click(first.headerIn(api, 'src/index.ts'));
+  await act(async () => first.headerIn(api, 'src/index.ts')?.focus());
+  await first.until(() => Boolean(check(first)));
+  await first.click(check(first));
+  await first.until(() => check(first)?.getAttribute('aria-label') === 'Unmark as reviewed');
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+
+  // A new window on the same runtime: nothing is read yet, the root is active, and `api` is read light first.
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const { getRuntimeKey } = await import('@/lib/runtime-switch');
+  useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  useGitStore.getState().selectNestedRepo(root, root);
+  const again = await mountGitView({ root, nested: [api], complete: true, statuses: project });
+  await again.until(() => again.headerIn(api, 'src/index.ts')?.textContent?.includes('+3') === true);
+  expect(again.rowOf(api)?.getAttribute('aria-current')).not.toBe('true');
+  await act(async () => again.headerIn(api, 'src/index.ts')?.focus());
+  await again.until(() => Boolean(check(again)));
+  expect(check(again)?.getAttribute('aria-label')).toBe('Unmark as reviewed');
+}, 120_000);
+
+test('a file is marked reviewed where the status never carries line counts', async () => {
+  const root = '/project-no-counts';
+  const web = `${root}/web`;
+  const uncounted = (answer: GitStatus): GitStatus => ({ ...answer, diffStats: undefined });
+  const view = await mountGitView({
+    root, nested: [web], complete: true,
+    statuses: [[root, uncounted(status('main', [changed('README.md')]))], [web, uncounted(status('main', [changed('src/index.ts')]))]],
+  });
+  await view.until(() => view.repositoryRows().length === 2);
+  const check = (directory: string, path: string) => view.headerIn(directory, path)?.closest('[data-review-file-path]')
+    ?.querySelector<HTMLElement>('button[aria-label="Mark as reviewed"], button[aria-label="Unmark as reviewed"]');
+  const shows = async (directory: string, path: string) => {
+    await act(async () => view.headerIn(directory, path)?.focus());
+    await view.until(() => Boolean(check(directory, path)));
+    return check(directory, path)?.getAttribute('aria-label');
+  };
+
+  await view.click(view.headerIn(root, 'README.md'));
+  expect(await shows(root, 'README.md')).toBe('Mark as reviewed');
+  await view.click(check(root, 'README.md'));
+  await view.until(() => view.expandedFiles().includes('/web src/index.ts'));
+  expect(await shows(root, 'README.md')).toBe('Unmark as reviewed');
+  expect(await shows(web, 'src/index.ts')).toBe('Mark as reviewed');
+  await view.click(check(web, 'src/index.ts'));
+  await view.until(() => !view.expandedFiles().includes('/web src/index.ts'));
+  expect(await shows(web, 'src/index.ts')).toBe('Unmark as reviewed');
+}, 120_000);
+
+test('a diff opened in a repository whose line counts have not arrived yet is read once, when they arrive', async () => {
+  const root = '/project-early-open';
+  const web = `${root}/web`;
+  const counts = '/api/git/status full /web';
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const view = await mountGitView({ root, nested: [web, `${root}/docs`], complete: true, statuses: sharedPathProject(root), hold: [counts] });
+  await view.until(() => view.repositoryRows().length === 2 && view.held(counts) === 1);
+  const diffReads = () => view.requests.filter((request) => request === '/api/git/diff /web');
+  expect(useGitStore.getState().directories.get(web)?.linesOwed).toBe(true);
+
+  await view.click(view.headerIn(web, 'src/index.ts'));
+  await view.until(() => view.expandedFiles().includes('/web src/index.ts'));
+  await view.until(() => {
+    while (view.held(counts) > 0) view.release(counts);
+    return useGitStore.getState().directories.get(web)?.linesOwed === false && diffReads().length > 0;
+  });
+  expect(diffReads()).toEqual(['/api/git/diff /web']);
+}, 120_000);
+
+test('a diff on its way is not read again when its repository becomes active and the rest of its files are read ahead', async () => {
+  const root = '/project-read-ahead';
+  const web = `${root}/web`;
+  const diff = '/api/git/diff';
+  const { useGitStore } = await import('@/stores/useGitStore');
+  const view = await mountGitView({
+    root, nested: [web], complete: true, hold: [diff],
+    statuses: [[root, status('main', [changed('README.md')])], [web, status('main', [changed('src/index.ts'), changed('src/app.ts')])]],
+  });
+  await view.until(() => view.repositoryRows().length === 2 && useGitStore.getState().directories.get(web)?.linesOwed === false);
+  const diffReads = () => view.requests.filter((request) => request === '/api/git/diff /web');
+
+  await view.click(view.headerIn(web, 'src/index.ts'));
+  await view.until(() => diffReads().length > 0 && view.fileReads.includes('/web src/app.ts'));
+  expect(view.fileReads.filter((read) => read === '/web src/index.ts')).toEqual([]);
+  expect(diffReads()).toEqual(['/api/git/diff /web']);
+}, 120_000);

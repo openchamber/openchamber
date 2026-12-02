@@ -261,10 +261,12 @@ function OwnedImage({
           className={cn('block h-auto max-w-full overflow-hidden rounded-lg bg-muted/10 p-0 cursor-zoom-in', !drawn && 'hidden')}
           aria-label={name}
           data-oc-media-gallery="true"
-          onClick={() => {
+          onClick={(event) => {
             const element = ref.current;
-            if (element && context?.onShowPopup) {
-              void owner?.openGallery(element, context.onShowPopup).catch(() => {});
+            const showPopup = context?.onShowPopup;
+            if (element && showPopup) {
+              const trigger = event.currentTarget;
+              void owner?.openGallery(element, (popup) => showPopup(popup, trigger)).catch(() => {});
             }
           }}
         >

@@ -10,6 +10,8 @@ const boundsSchema = z.object({
   width: z.number().finite().positive(),
   height: z.number().finite().positive(),
   maximized: z.boolean().catch(false),
+  fullscreen: z.boolean().optional().catch(undefined),
+  boundsSource: z.string().optional(),
 });
 
 const stateSchema = z.object({

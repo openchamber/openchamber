@@ -917,13 +917,24 @@ describe('Gitea label filtering', () => {
     expect(calls.filter((call) => call.url.pathname === '/api/v1/repos/bob/app/issues').at(-1).url.searchParams.has('labels')).toBe(false);
   });
 
-  it('refuses a label containing a comma before any provider call', async () => {
-    const { service, calls } = setup();
-    await expect(service.listChangeRequests('/repo', { labels: ['bug,docs'] }))
-      .rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_READ_CONTEXT', status: 400 });
-    await expect(service.listIssues('/repo', { labels: ['bug,docs'] }))
-      .rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_READ_CONTEXT', status: 400 });
-    expect(calls).toHaveLength(0);
+  it('matches a label containing a comma on the rows, since the upstream parameter cannot carry it', async () => {
+    const { service, calls } = setup({
+      'GET /repos/alice/app/issues': () => pullsPage([
+        { number: 9, title: 'Both', labels: [{ name: 'bug' }, { name: 'ui, mobile' }] },
+        { number: 8, title: 'Bug only', labels: [{ name: 'bug' }] },
+      ]),
+      'GET /repos/alice/app/pulls/9': { ...fixtures.forkPull, number: 9 },
+    });
+
+    const page = await service.listChangeRequests('/repo', { labels: ['bug', 'ui, mobile'] });
+    const issues = calls.filter((call) => call.url.pathname === '/api/v1/repos/alice/app/issues');
+    expect(issues.at(-1).url.searchParams.get('labels')).toBe('bug');
+    expect(page.items.map((item) => item.number)).toEqual([9]);
+
+    const alone = await service.listChangeRequests('/repo', { labels: ['ui, mobile'] });
+    expect(calls.filter((call) => call.url.pathname === '/api/v1/repos/alice/app/issues').at(-1).url.searchParams.has('labels')).toBe(false);
+    expect(calls.some((call) => call.url.pathname === '/api/v1/repos/alice/app/pulls')).toBe(false);
+    expect(alone.items.map((item) => item.number)).toEqual([9]);
   });
 });
 

@@ -39,10 +39,11 @@ const createHarness = (scroll: { scrollHeight: number; scrollTop: number; client
     };
 };
 
-/** A turn whose top edge sits this many pixels below the container's top. */
-const turnAt = (viewportTop: number): HTMLElement => {
+/** A turn this many pixels below the top of the transcript's content, in document order. */
+const turnAt = (container: HTMLElement, contentTop: number): HTMLElement => {
     const element = document.createElement('div');
-    element.getBoundingClientRect = () => new DOMRect(0, viewportTop);
+    element.getBoundingClientRect = () => new DOMRect(0, contentTop - container.scrollTop);
+    container.appendChild(element);
     return element;
 };
 
@@ -67,9 +68,9 @@ describe('createScrollSpy', () => {
         });
 
         spy.setContainer(container);
-        spy.register(turnAt(-120), 'previous');
+        spy.register(turnAt(container, 750), 'previous');
         // Its top is still below the reading line at this scroll position.
-        spy.register(turnAt(120), 'final');
+        spy.register(turnAt(container, 990), 'final');
         drainFrames();
 
         expect(activeTurnIds).toEqual(['final']);
@@ -85,8 +86,8 @@ describe('createScrollSpy', () => {
         spy.setContainer(container);
         // The turn above shows only its tail in the top 120px of the viewport;
         // the turn below owns the rest of it.
-        spy.register(turnAt(-500), 'previous');
-        spy.register(turnAt(120), 'next');
+        spy.register(turnAt(container, 500), 'previous');
+        spy.register(turnAt(container, 1_120), 'next');
         drainFrames();
 
         expect(activeTurnIds).toEqual(['next']);
@@ -100,8 +101,8 @@ describe('createScrollSpy', () => {
         });
 
         spy.setContainer(container);
-        spy.register(turnAt(-2_000), 'first');
-        spy.register(turnAt(900), 'second');
+        spy.register(turnAt(container, 0), 'first');
+        spy.register(turnAt(container, 2_900), 'second');
         drainFrames();
 
         // Both positions still put the reading line inside the first turn.
@@ -124,8 +125,8 @@ describe('createScrollSpy', () => {
         });
 
         spy.setContainer(container);
-        spy.register(turnAt(0), 'first');
-        spy.register(turnAt(1_500), 'second');
+        spy.register(turnAt(container, 0), 'first');
+        spy.register(turnAt(container, 1_500), 'second');
         drainFrames();
 
         expect(activeTurnIds).toEqual(['first']);

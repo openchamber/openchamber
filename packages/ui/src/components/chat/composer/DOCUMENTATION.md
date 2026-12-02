@@ -110,7 +110,8 @@ loading session, an expanded composer and a pinned chat show the dock as
 before.
 
 On a phone the dock's body is clamped to the room above the keyboard
-(`useMobileAutocompleteMaxHeight`). iOS Safari raises the keyboard after the
+(`useMobileAutocompleteMaxHeight`), up to the top of `<main>`; the lead
+digest bound is `/btw`'s alone. iOS Safari raises the keyboard after the
 answer box takes focus, so the clamp shrinks the body under a box Safari has
 already revealed, and Safari does not reveal it again until the first
 keystroke. The dock therefore scrolls the focused field back into view
@@ -570,9 +571,9 @@ session works, the status row's height) through
 `--scroll-shadow-end-inset`, so a row that
 does reach the composer, as the newest lines of a live reply do while the
 follow glide is still catching up, dissolves above the box instead of being
-cut in half by its top edge. That inset applies only while a reply streams
+cut in half by its top edge. That inset applies only while a reply streams or the session retries,
 and the view follows it (`data-live-tail` on the chat column, set by
-`ChatContainer` from the timeline's `isFollowingProgrammatically`: no
+`ChatContainer` from the session status and the timeline's `isFollowingProgrammatically`: no
 scroll-to-bottom pill and no reader gesture); at rest and while the reader scrolls history the rows slide
 under the composer, which is what makes the composer read as
 floating. There the end fade is longer instead (`--scroll-shadow-end-size`):
@@ -724,6 +725,30 @@ and bumps `valueRevision` on `ComposerEditor`. The editor's `value` prop is
 current text; the revision makes the editor write a value equal to the one it
 last rendered with, which happens because typing no longer renders it (type
 after a render, then the app restores the text of that render).
+
+### Why a draft switch empties the undo history
+
+One CodeMirror view serves every session, so its undo history recorded the
+write that swapped one session's draft for another: Cmd+Z right after a switch
+put the previous session's text into this one, and walking undo and redo went
+through other sessions' drafts. `setMessage(text, { otherDraft: true })` bumps
+`historyRevision`, and the editor writes the text, then empties its history
+(`emptyUndoHistory`: CodeMirror keeps a history field through a reconfigure
+that still includes it, so the history compartment is reconfigured to nothing
+and back).
+The draft switch in `useComposerDraft` passes it, except when the draft on
+screen moves to a new identity (a new-session draft becoming its session, a
+`/btw` draft reaching its fork through `migrateDraft`), so undo of what was
+just typed survives. A parallel-composer variant passes it when it is added
+(the copy starts with the same text), switched to, or replaces the removed one
+on screen. The revision the history was last emptied for lives in the view
+store next to the retained view, so a remount (the mobile composer collapsing)
+still empties the history the view brought along. Every other app write (a
+completion, a chip, a restored send) stays in the history and undoes as an
+edit. Keeping one history per draft and swapping it on a switch was the
+alternative; CodeMirror can only restore a history by rebuilding the whole
+editor state, which a switch would then pay for, and undo of edits made before
+leaving a session is not something a user expects after coming back to it.
 
 A glass surface never carries its own shadow: the shadow sits on a wrapper
 (or the glass moves to an inner layer). Chromium grows a backdrop-filter
@@ -1229,7 +1254,13 @@ DOM-only tests cannot verify these.
 
 `editor/` wraps CodeMirror. The document is a plain string: `getValue()` is
 exactly what gets sent, so nothing downstream serializes a rich document model
-back into a prompt.
+back into a prompt. `.cm-content` reserves a physical 12px right gutter inside
+`.cm-scroller` (wider than `OverlayScrollbar`'s 10px vertical thumb hit area) so
+RTL lines and full LTR lines stay clickable clear of the scrollbar; callers that
+frame the composer (`renderComposerForm`, `MobileCommentComposer`) keep their
+right host padding at 0 so the scrollbar sits in that gutter instead of inset
+over the text. `hostMouseDown` ignores presses on `[data-overlay-scrollbar-thumb]`
+so dragging the scrollbar leaves the caret where it is.
 
 ### Why word gestures share a script-aware boundary
 
@@ -1391,13 +1422,27 @@ Do not dilute it again or substitute the primary action color. Both composer
 caret paths follow the elevated field foreground; the file editor/terminal cursor
 color may belong to a different background. The iOS system overlay owns its visible selection fill.
 
-The content element keeps the existing correction policy: on in the mobile UI,
-off elsewhere. CodeMirror also reads the attribute and reverts Apple and
+The content element keeps the existing correction policy: on in the mobile UI
+and on Windows, off elsewhere. CodeMirror also reads the attribute and reverts Apple and
 Android's insert-period-on-double-space only when its value is exactly `off`.
 `editor/autocorrect.ts` uses the HTML standard's
 [ASCII case-insensitive `autocorrect` keywords](https://html.spec.whatwg.org/multipage/interaction.html#attr-autocorrect)
-to keep desktop word correction off while avoiding that CodeMirror-only
+to keep word correction off on desktop other than Windows while avoiding that CodeMirror-only
 revert. Its platform checks deliberately match CodeMirror's own browser flags.
+
+### Why Windows keeps autocorrect on
+
+Windows text suggestions on a physical keyboard replace a half-typed word by
+selecting it and inserting the suggestion. In a field with `autocorrect="off"`,
+which CodeMirror sets by default, Chromium on Windows shows the suggestion but
+drops that replacement; only next-word suggestions land (#7837). A plain
+`contenteditable` with the same attribute fails the same way, and a plain one
+without it works, so the attribute is the cause and EditContext is not:
+CodeMirror enables EditContext on Android only, whatever `EDIT_CONTEXT` says.
+Windows therefore gets `on`, the value a plain textarea has, and accepting a
+suggestion replaces the word as in other apps. The same holds for fields that
+pass no `autoCorrect` of their own, such as comments and the reference text
+editor: `ComposerEditor` defaults to `on` on Windows and `off` elsewhere.
 
 `composerLanguage.ts` retokenizes the whole document on every change. The
 composer holds a prompt, not a source file: it is short enough that a full pass
@@ -2004,11 +2049,21 @@ the frame's gap. Flex layout leaves the list the space remaining after the heade
 and hint; it has no minimum height that can push the search field above the chat.
 
 In session scope the composer merges two sources, oldest first: the visible
-transcript's user prompts (`useUserMessageHistory` in `sync-context.tsx`), so
+transcript's user prompts (`useTranscriptHistory` in `sync-context.tsx`), so
 sessions that predate the persisted store still recall, and the persisted
 session bucket, which adds attachments and keeps prompts a revert hid from the
 timeline. A prompt present in both collapses to the persisted entry. Global
-scope reads the persisted runtime bucket only.
+scope reads the persisted runtime bucket only. Shell mode never browses that
+list: it recalls the transcript's shell commands alone (`role: 'shell'`
+messages, text from `command`, no attachments), so commands and prompts stay
+apart in both directions. Commands come from the current session's loaded
+transcript only, which includes shell rows a fork copied from its parent; the
+origin of a command is not checked. The navigator identity carries the input mode, so switching modes
+resets the recall cursor instead of pointing it into the other list.
+`useComposerHistoryValues` rebuilds the browsed values only when the active
+mode's list changes: recall compares attachments by reference, so rebuilding
+the prompt values when a shell command arrives would move the cursor and drop
+an edit to a recalled prompt.
 
 ## BTW composer
 
@@ -2297,6 +2352,20 @@ guessing: `bun run profile:ios frames` records where the composer, its riders
 and the transcript stand on every frame of a keyboard open, and
 `profile:ios keyboard` times tap to keyboard. The simulator's timing is the
 Mac's, not the phone's.
+
+### Why the focused browser pin measures the composer slot
+
+On mobile draft pages and in Android browser chats, the focused normal-height
+form takes the horizontal overlap of its live `[data-composer-slot]` and the
+visual viewport. The slot still follows the column after the form becomes fixed,
+when measuring the form would read back its last pinned width. The viewport alone
+cannot account for the column's edges. Both measurements use physical horizontal
+coordinates in either direction.
+
+The form stays in normal flow until the overlap has usable width. Once pinned,
+a transient empty overlap keeps the last usable horizontal bounds, and vertical
+tracking continues. The pin applies both horizontal bounds before measuring
+height so the vertical position accounts for text rewrapping.
 
 ## Run in parallel
 

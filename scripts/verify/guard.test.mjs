@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -73,6 +73,22 @@ test("a process the guarded one starts is guarded too, and only a serving OpenCo
     assert.equal(openCodeArmed(log, since), true)
     assert.equal(openCodeArmed(log, Date.now() + 1000), false)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("a nested Bun script cannot read a GitHub token from the checkout dotenv file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-guard-dotenv-"))
+  try {
+    writeFileSync(join(dir, ".env"), "GH_TOKEN=verify-dotenv-sentinel\n")
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { probe: "bun probe.mjs" } }))
+    writeFileSync(join(dir, "probe.mjs"), "console.log(Boolean(process.env.GH_TOKEN));\n")
+    const env = { ...process.env, ...guardEnv(join(dir, "guard.log")) }
+    delete env.GH_TOKEN
+    const result = spawnSync(resolveBunExecutable(), ["run", "probe"], { cwd: dir, env, encoding: "utf8", timeout: 10_000 })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), "false")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test("a scenario that asked a hosted model is not retried into a pass", async () => {

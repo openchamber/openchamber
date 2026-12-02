@@ -13,19 +13,19 @@ export function useCommitCelebration() {
 
   const committed = (
     summary: { insertions: number; deletions: number },
-    { pushAfter, origin }: { pushAfter?: boolean; origin?: HTMLElement },
+    { pushAfter, origin, named = (message) => message }: { pushAfter?: boolean; origin?: HTMLElement; named?: (message: string) => string },
   ): boolean => {
     const line = copy ? netDeletionLine(copy, summary, getCurrentIntlLocale(), seed()) : null;
-    if (line) toast.success(line.title, { description: line.description });
-    else toast.success(t('gitView.toast.commitCreated'));
+    if (line) toast.success(named(line.title), { description: line.description });
+    else toast.success(named(t('gitView.toast.commitCreated')));
     if (line && !pushAfter) triggerFireworks({ kind: 'deletion', origin });
     return line !== null;
   };
 
-  const pushed = ({ deletion, origin }: { deletion: boolean; origin?: HTMLElement }) => {
+  const pushed = ({ deletion, origin, named = (message) => message }: { deletion: boolean; origin?: HTMLElement; named?: (message: string) => string }) => {
     const line = copy ? pushLine(copy, new Date(), getCurrentIntlLocale(), seed()) : null;
-    if (line) toast.success(line.title, { description: line.description });
-    else toast.success(t('gitView.publish.succeeded'));
+    if (line) toast.success(named(line.title), { description: line.description });
+    else toast.success(named(t('gitView.publish.succeeded')));
     triggerFireworks({ kind: deletion ? 'deletion' : 'push', origin });
   };
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { z } from 'zod';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { Metadata, ToolInput, ToolPart as ToolPartType } from '@/lib/opencode/model';
@@ -9,16 +10,10 @@ import { isEditTool, isPatchTool, isWriteTool, toolInputPath } from '@/lib/openc
 import { getApplyPatchFilePath, getFirstChangedLineFromMetadata, getPrimaryDiffFromMetadata, getPrimaryToolPath, resolveToolQuickOpenTarget } from '../toolDiffUtils';
 import { openApplyPatchFileInEditor } from '../applyPatchEditorAction';
 import { getRelativePath } from './toolPaths';
+import type { RuntimeAPIs } from '@/lib/api/types';
+import type { MobileAppActions } from '@/apps/mobileAppContext';
 
-export const useToolRowOpenActions = ({
-    part,
-    normalizedPartTool,
-    input,
-    metadata,
-    currentDirectory,
-    isTaskTool,
-    onToggle,
-}: {
+type ToolRowOpenActionInput = {
     part: ToolPartType;
     normalizedPartTool: string;
     input: ToolInput | undefined;
@@ -26,17 +21,35 @@ export const useToolRowOpenActions = ({
     currentDirectory: string;
     isTaskTool: boolean;
     onToggle: (toolId: string) => void;
-}) => {
-    const runtime = React.useContext(RuntimeAPIContext);
-    const mobileActions = useMobileAppActions();
+};
+const optionalPath = z.string().optional();
 
-    const openApplyPatchFile = (file: Record<string, unknown>, event: React.MouseEvent<HTMLButtonElement>) => {
+const readQuickOpenTarget = (isTaskTool: boolean, toolName: string, input: ToolInput | undefined, metadata: Metadata | undefined, currentDirectory: string) => {
+    if (isTaskTool) return null;
+    const target = resolveToolQuickOpenTarget(toolName, input, metadata);
+    if (!target) return null;
+    return {
+        absolutePath: toAbsoluteFilePath(currentDirectory, target.filePath),
+        line: target.line,
+        toolDiff: target.patch,
+        toolName,
+    };
+};
+
+export const createToolRowOpenActions = (
+    args: ToolRowOpenActionInput,
+    runtime: RuntimeAPIs | null,
+    mobileActions: MobileAppActions | null,
+    quickOpenTarget = readQuickOpenTarget(args.isTaskTool, args.normalizedPartTool || args.part.tool, args.input, args.metadata, args.currentDirectory),
+) => {
+    const { part, normalizedPartTool, input, metadata, currentDirectory, isTaskTool, onToggle } = args;
+    const openApplyPatchFile = (file: Metadata, element: HTMLElement, event: { stopPropagation(): void }) => {
         if (!runtime?.editor) {
             return;
         }
 
         event.stopPropagation();
-        if (hasTextSelectionInside(event.currentTarget)) {
+        if (hasTextSelectionInside(element)) {
             return;
         }
         const rawPath = getApplyPatchFilePath(file);
@@ -56,18 +69,18 @@ export const useToolRowOpenActions = ({
             return;
         }
 
-        let filePath: unknown;
+        let filePath: string | null | undefined;
         let targetLine: number | undefined;
         let toolDiff: string | undefined;
         if (isEditTool(normalizedPartTool)) {
-            filePath = input?.filePath || input?.file_path || input?.path || metadata?.filePath || metadata?.file_path || metadata?.path;
-            if (typeof filePath === 'string') {
+            filePath = optionalPath.safeParse(input?.filePath || input?.file_path || input?.path || metadata?.filePath || metadata?.file_path || metadata?.path).data;
+            if (filePath !== undefined) {
                 toolDiff = getPrimaryDiffFromMetadata(normalizedPartTool, metadata, filePath);
                 targetLine = getFirstChangedLineFromMetadata(normalizedPartTool, metadata, filePath);
             }
         } else if (isPatchTool(normalizedPartTool)) {
             filePath = getPrimaryToolPath(normalizedPartTool, input, metadata);
-            if (typeof filePath === 'string') {
+            if (filePath != null) {
                 toolDiff = getPrimaryDiffFromMetadata(normalizedPartTool, metadata, filePath);
                 targetLine = getFirstChangedLineFromMetadata(normalizedPartTool, metadata, filePath);
             }
@@ -75,7 +88,7 @@ export const useToolRowOpenActions = ({
             filePath = toolInputPath(input);
         }
 
-        if (typeof filePath === 'string') {
+        if (filePath != null) {
             e.stopPropagation();
             const absolutePath = toAbsoluteFilePath(currentDirectory, filePath);
             if (runtime.runtime.isVSCode && toolDiff && (isEditTool(normalizedPartTool) || isPatchTool(normalizedPartTool))) {
@@ -89,12 +102,12 @@ export const useToolRowOpenActions = ({
         }
     };
 
-    const handleMainRowClick = (event: React.MouseEvent<HTMLDivElement>) => {
-        if (hasTextSelectionInside(event.currentTarget)) return;
+    const handleMainRowClick = (element: HTMLElement, event: { stopPropagation(): void }) => {
+        if (hasTextSelectionInside(element)) return;
         handleMainClick(event);
     };
 
-    const handleMainKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const handleMainKeyDown = (event: Pick<KeyboardEvent, 'target' | 'currentTarget' | 'key' | 'preventDefault' | 'stopPropagation'>) => {
         if (event.target !== event.currentTarget) return;
         if (event.key !== 'Enter' && event.key !== ' ') {
             return;
@@ -102,19 +115,6 @@ export const useToolRowOpenActions = ({
         event.preventDefault();
         handleMainClick(event);
     };
-
-    const quickOpenTarget = React.useMemo<{ absolutePath: string; line?: number; toolDiff?: string; toolName: string } | null>(() => {
-        if (isTaskTool) return null;
-        const toolName = normalizedPartTool || part.tool;
-        const target = resolveToolQuickOpenTarget(toolName, input, metadata);
-        if (!target) return null;
-        return {
-            absolutePath: toAbsoluteFilePath(currentDirectory, target.filePath),
-            line: target.line,
-            toolDiff: target.patch,
-            toolName,
-        };
-    }, [isTaskTool, normalizedPartTool, part.tool, input, metadata, currentDirectory]);
 
     const openQuickTarget = () => {
         if (!quickOpenTarget) return;
@@ -129,7 +129,7 @@ export const useToolRowOpenActions = ({
             return;
         }
         const uiStore = useUIStore.getState();
-        if (typeof line === 'number' && Number.isFinite(line)) {
+        if (line !== undefined && Number.isFinite(line)) {
             uiStore.openContextFileAtLine(currentDirectory, absolutePath, Math.max(1, Math.trunc(line)), 1);
         } else {
             uiStore.openContextFile(currentDirectory, absolutePath);
@@ -137,10 +137,28 @@ export const useToolRowOpenActions = ({
         mobileActions?.openFiles();
     };
 
-    const handleQuickOpen = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const handleQuickOpen = (event: { stopPropagation(): void }) => {
         event.stopPropagation();
         openQuickTarget();
     };
 
     return { openApplyPatchFile, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen };
+};
+
+export const useToolRowOpenActions = (args: ToolRowOpenActionInput) => {
+    const runtime = React.useContext(RuntimeAPIContext);
+    const mobileActions = useMobileAppActions();
+    const { isTaskTool, input, metadata, currentDirectory } = args;
+    const toolName = args.normalizedPartTool || args.part.tool;
+    const quickOpenTarget = React.useMemo(
+        () => readQuickOpenTarget(isTaskTool, toolName, input, metadata, currentDirectory),
+        [isTaskTool, toolName, input, metadata, currentDirectory],
+    );
+    const actions = createToolRowOpenActions(args, runtime, mobileActions, quickOpenTarget);
+    return {
+        ...actions,
+        openApplyPatchFile: (file: Metadata, event: React.MouseEvent<HTMLButtonElement>) =>
+            actions.openApplyPatchFile(file, event.currentTarget, event),
+        handleMainRowClick: (event: React.MouseEvent<HTMLDivElement>) => actions.handleMainRowClick(event.currentTarget, event),
+    };
 };

@@ -38,11 +38,10 @@ describe('message search helpers', () => {
     globalThis.fetch = fetchStub;
     try {
       await searchMessages({ query: 'alpha', limit: 20 });
-      await searchConversations({ query: 'alpha', lifecycle: 'all', exclude: ['ses_a', 'ses_b'], includeReasoning: false, limit: 20 });
+      await searchConversations({ query: 'alpha', lifecycle: 'all', exclude: ['ses_a', 'ses_b'], limit: 20 });
       expect(new URL(urls[0], 'http://localhost').searchParams.getAll('exclude')).toEqual([]);
       const params = new URL(urls[1], 'http://localhost').searchParams;
       expect(params.getAll('exclude')).toEqual(['ses_a', 'ses_b']);
-      expect(params.get('reasoning')).toBe('0');
     } finally {
       globalThis.fetch = originalFetch;
     }

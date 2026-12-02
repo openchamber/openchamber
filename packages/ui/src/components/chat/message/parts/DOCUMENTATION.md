@@ -66,23 +66,23 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 
 - `ReasoningPart.tsx`
   - Thinking block UI (`ReasoningTimelineBlock`), summary + optional duration.
+  - Assistant and notice rows in the DOM transcript draw their own disclosure headers. They share text cleanup, summary formatting and the measured `ReasoningBody` with the React disclosure.
   - Live reasoning displays throttled partial paragraphs, so an expanded trace does not stay empty until a paragraph finishes. The 100 ms throttle limits updates; assistant answer text retains its block-level reveal.
   - The collapsed header keeps up to 400 characters of the summary in the DOM; CSS truncates at the real row width. A per-row measured character budget was rejected because a ResizeObserver per row would re-render the chat on every frame of a sidebar animation, the cost `useWorkStatusVisibility` records.
+  - The collapsed header text is `markdownToPlainText` from `@/lib/markdownText` through `getReasoningSummary` in `reasoningPresentation.ts`, which the React disclosure and the native assistant and notice rows share; its rules, the rejected parser alternative and the fence-pattern cost live in `lib/DOCUMENTATION.md`. Code spans and fences reach the header verbatim, so an underscore or a comment inside them survives, and emphasis is unwrapped only where the renderer would apply it.
   - Presentation titles accept inline content. `TimelineNotice` uses this for completed compactions, appending the recorded `providerID/id` in the description color (also on empty-summary rows). Attribution comes from the stored compaction message or `session.compaction.ended`, never the current session selection. Running, failed, and older model-less compactions have no attribution. Custom presentation headers can shrink and wrap long identifiers; ordinary thinking rows retain their existing layout.
 
-- `components/LiveTurnActivity.tsx` (relative to the chat folder)
+- `engine/native/rows/turnFold.ts` (relative to the chat folder)
   - Owns the optional turn disclosure. `MessageList` enables it when Activity
     Default is Collapsed and the turn has visible Activity content.
   - The turn's rows (`lib/turns/timelineRows.ts`) are the fold's header,
-    the steps once it is opened, and the final answer; `TurnFold` draws the
-    header and, folded, what stays in view. `components/LiveActivityCollapse.tsx`
-    shows or hides the folded content at once; `components/liveActivityContext.ts` scopes the final message's non-text
-    disclosure without changing message context or tool rendering.
+    the steps once it is opened, and the final answer. The native fold draws
+    the header and the collapsed preview; the final row receives its own
+    activity input for the final message's non-text disclosure.
   - `lib/turns/liveActivity.ts` owns final-answer and interruption boundaries.
   - `lib/turns/liveActivitySummary.ts` derives the changed files and line counts
     from tool results. The fold's header says what the turn did the way a group
-    line in Grouped does (`ActivityDescriptionText` in
-    `components/ActivityGroupLine.tsx`), counted over every call of the turn,
+    line in Grouped does (`engine/native/rows/lines.ts`), counted over every call of the turn,
     the answer's own included, except notices and the pages hoisted to the
     answer, also while it runs.
 
@@ -112,9 +112,9 @@ Use this doc when you ask an agent to change tool/header/description behavior.
   - The bootstrap moves a tooltip or popup the page positions itself back inside the frame when it sticks out past an edge (`translate`, so the page's own `transform` still applies). Only absolutely or fixed positioned elements that are partly inside are moved; one wholly outside, wider than the frame, or inside a box that scrolls or clips is left alone. Hover counts as a trigger, because a CSS `:hover` tooltip changes nothing in the DOM. The tool description also asks agents to keep tooltips inside the page.
   - In the mobile layout (`useUIStore.isMobile`) the page has no full screen or download: it is already as wide as the screen.
   - Full screen opens the page in a dialog, inset from its edges and as tall as the page up to the window, past which the page scrolls. Download saves the page with the theme it was viewed in; on Capacitor it goes through the native share sheet, and VS Code shows no download because its bridge has no save route for HTML.
-  - A page can name an image file on the machine by its absolute path (`renderPageImages.ts`). The page cannot read files, so before drawing it the chat asks the image grant route for the paths the page names (the server checks them against the call's stored HTML; see `packages/web/server/lib/markdown-image-grants/`), reads each through `/api/fs/raw` as a data URL and puts it in place of the path. A data URL, not the asset URL: the asset URL carries the URL auth token, which the page's script would see. The page is drawn once its images are in, never before and again after, since a second draw reloads it; its space stays reserved meanwhile. The chat sends every path the page names in one request with the page's call id, and the server shows them in page order while their files add up to 25 MB; the agent's tool result names the rest. An image that does not load keeps its path. VS Code reads workspace images through its file bridge, one by one in page order up to the same 25 MB, since no server weighs the page there, and has no temporary-directory images. A page that scrolls away is remembered with its images in place so it comes back without reading them again; remembered pages are bounded by their total length, 100 MB of characters (about a byte each), and past it the oldest go and read their images again when scrolled back to.
+  - A page can name an image file on the machine by its absolute path (`renderPageImages.ts`). The page cannot read files, so before drawing it the chat asks the image grant route for the paths the page names (the server checks them against the call's stored HTML; see `packages/web/server/lib/markdown-image-grants/`), reads each through `/api/fs/raw` as a data URL and puts it in place of the path. A data URL, not the asset URL: the asset URL carries the URL auth token, which the page's script would see. The page is drawn once its images are in, never before and again after, since a second draw reloads it and drops what the user typed; meanwhile its reserved space shows a loading line and full screen is hidden, since the dialog would draw the page twice too. The wait has one 30 s deadline for the grant request and every read together, the same as chat markdown's document image reads: past it the page draws with the images that arrived, so a request that never answers cannot leave a waiting page blank with nothing to answer on. A page drawn at the deadline is not remembered, so scrolling back to it tries its images again. The deadline is a plain timer on its own controller (`runBeforeDeadline`), not `AbortSignal.any` or `AbortSignal.timeout`: iOS WebViews before 17.4 lack them, and the throw there would draw every such page without images. The chat sends every path the page names in one request with the page's call id, and the server shows them in page order while their files add up to 25 MB; the agent's tool result names the rest. An image that does not load keeps its path. VS Code reads workspace images through its file bridge, one by one in page order up to the same 25 MB, since no server weighs the page there, and has no temporary-directory images. A page that scrolls away is remembered with its images in place so it comes back without reading them again; remembered pages are bounded by their total length, 100 MB of characters (about a byte each), and past it the oldest go and read their images again when scrolled back to.
   - VS Code's webview CSP allows inline scripts but no remote ones, and a `srcdoc` page inherits that policy, so the tool description tells agents to draw with inline SVG or their own script.
-  - With Activity collapsed, a page is never folded away, and neither is the text of an earlier step that holds a UI block (`ShownPartCard` draws either). `LiveTurnActivity` collects the turn's pages (`getShownPages`) and `LiveTurnHoistedPagesContext` keeps their rows out of the fold, so an opened fold does not draw them twice. While the turn works, and in a turn that ended without a final answer (stopped, failed), the pages sit right below the fold, and what the agent did after the last page (more steps, the reply it is still writing) is drawn below them, so the page stays put while new work appears under it; once the final answer arrives, the final message draws them above its first answer text. With Activity expanded there is no fold, and a page sits where its call ran.
+  - With Activity collapsed, a page is never folded away, and neither is the text of an earlier step that holds a UI block (`ShownPartCard` draws either). The native fold collects the turn's pages (`getShownPages`) and passes their IDs to assistant rows so they are drawn once. While the turn works, and in a turn that ended without a final answer (stopped, failed), the pages sit right below the fold, and what the agent did after the last page (more steps, the reply it is still writing) is drawn below them, so the page stays put while new work appears under it; once the final answer arrives, the final message draws them above its first answer text. With Activity expanded, a page sits where its call ran.
   - A completed UI page hoisted outside a message body gets the chat column's selection menu; a waiting form keeps its existing behavior. Its quotes carry the source message and render part as their rendering identity, with offsets inside that page. The highlight layer finds the same page after it moves; reveal maps its source to the final message row when one draws it, without rewriting sent messages. The column owns the menu so an open comment survives the page moving or the fold changing rows.
 
 - `BlockLine.tsx`
@@ -559,21 +559,20 @@ was removed; a stored `chatRenderMode: 'sorted'` reads as Collapsed Activity
 timeline without a turn disclosure. Collapsed adds one Activity header after
 completion or interruption while preserving the original rows, their order, and
 their individual controls. The header is one line naming what the turn did; the word
-Activity stands there only while nothing can be named. Opened, its rows are
-indented behind a side line, without tool subgroups, height cap or inner scroller. Subagent calls alone do not make a turn collapsible. Grouped
+Activity stands there only while nothing can be named. Opened, its rows stand
+at the turn's own indent, with no side line, tool subgroups, height cap or inner scroller. Subagent calls alone do not make a turn collapsible. Grouped
 draws one line per phase of work instead (turn projection, *Why Grouped splits by
 phase and not only by text*).
 
 The active turn has its Activity header from the first step. Folded, it shows
 only the latest 7 rows (a text, a reasoning block or a tool call each;
 `lib/turns/activityRows.ts`); the header counts the earlier ones ("+N more")
-and opens them all. `LiveTurnActivity` leaves out the messages entirely above
-the cut and tells the message it cuts into, through
-`ActivityRowSkipContext`, how many of its first rows `MessageBody` skips; both
-count with the same rule. When the cut moves down, `useActivityRowGlide`
+and opens them all. The native fold leaves out messages entirely above
+the cut and passes a row skip to the assistant message it cuts into; both
+count with the same rule. When the cut moves down, `glideActivityRows`
 replays the jump as a 220 ms glide of the rows (FLIP, `transform` only, skipped
 with reduced motion). While the turn works what stays in view (the rows
-above and below its pages) never shrinks (`useLiveRowsFloor`): it keeps the
+above and below its pages) never shrinks (`observeLiveRowsFloor`): it keeps the
 tallest height it has had, its rows right under the header and the space it
 keeps below the newest row, where the next step lands (kept above the rows, it
 read as a hole under the header). Rows differ in height (a one-line text, a tool row), so a step that
@@ -697,13 +696,24 @@ type its title out. Opening a session whose live turn had over a hundred
 tool calls started an animation for each of them, and the switch felt heavy.
 Rows now appear as they are, and no list of revealed calls is kept per message.
 
-### Why empty reasoning does not separate the answer
+### Why row icon buttons stay 16px on touch
 
-`MessageBody` omits reasoning containing only whitespace or default-ignorable
-characters before adding its React element. The final-answer divider counts
-preceding rendered elements, so adding a reasoning element whose child returns
-`null` would leave a divider above a direct answer. Visible reasoning and tool
-rows keep their divider.
+The quick-open, subagent and image-expand icons in a tool row carry
+`oc-row-icon-button` (`ICON_ACTION_CLASS` in the native engine). `mobile.css`
+leaves them out of the 36px button floor, which stretched every row carrying
+one to 48px. They keep the floor's 36px width, and a positioned `::after`
+reaches 36px tall around the icon, so the row keeps its height. The hit area
+never reaches sideways past the button's own box: the gap to the label or a
+Read row's file path shrinks with the spacing setting, and a wider hit area
+took taps meant to expand the row or open the file.
+
+### Why the final answer has no divider
+
+A line between the turn's work and its final answer could show only once the
+turn ended (`hasStopFinish`): until then the text might be a note before more
+tool calls. With room of its own it pushed the finished answer down the moment
+the turn ended; drawn in the gap the row above leaves, it sat pressed against
+the text. Neither looked right, so the answer follows the work with no line.
 
 ### Why media reconnects in layout setup
 
@@ -899,7 +909,7 @@ native, unusable-patch and long-diagnostic cases.
 - The result of a session the agent dispatched with `returnResult` arrives as a `synthetic` message with `source: "openchamber-session"` (`@/lib/opencode/dispatched-session`, delivered by the server's `lib/dispatch-results`). It is a background report like a subagent run (`isBackgroundReportEntry`): it opens a turn, so the woken agent's reply renders below it, and a fork after an answer cuts before it. `TimelineNotice` renders it as one collapsed row, `Session finished: <title>` (failed / stopped variants carry the status icon), that opens to the answer as Markdown with an `Open session` action going through `openSessionLink`.
 - A session notice is a labelled message OpenCode, a plugin or OpenChamber puts into a session: a `synthetic` message with a `description`, or the `system` message OpenCode writes when the session's instructions change. `@/lib/opencode/session-notices` decides which ones the timeline shows (plugin notices, a restart, a `!command` that could not start, a move to another folder), and its header lists every kind, shown and hidden, with the reason; change that list there when a kind turns out to be noise. The rest about the session's instructions (skills, MCP servers, instruction files, "Loaded AGENTS.md") stays hidden as noise. The live `session.instructions.updated` event gets the `instructionSources` metadata OpenCode stores, so a live move reads like one loaded from history. A shown notice draws through `SessionNoticeBlock` as one folded row with an info icon (a `!command` that could not start takes the error icon) that opens to the text the model received. A pull request wake is one line that opens the pull request and does not expand, since its text only repeats the line. An extension wait's wake is titled by the wait and opens to the extension's report (`summary` in the message metadata), which can run longer than the description's first line. The answer to a page an agent showed with `answerLater` is titled by the page and the user's choice and opens to the data the page sent (or the parser's errors for a page that could not be drawn); the row reads the JSON line inside the envelope, because the prose around it is instructions to the agent, and a declined page is one line that does not expand. `attachSyntheticContext` places it: a notice that lands while a step runs becomes a row of that step, the final step included after it answers (the notice came before the step's `time.completed`) and also when a prompt was queued behind the running step; one that lands before the run's first step joins that step, and until the step exists turn projection keeps it in the prompt's turn (`TurnRecord.waitingNotices`, drawn by `TurnItem`), so it shows even when the run fails or is stopped before its first token and the turn stays the live tail. The row is a tool part only OpenChamber makes (`SESSION_NOTICE_TOOL`) that records whether it sits before or after the step's own parts, so Activity counts and trims it with the step's other rows and `MessageBody` draws it as a notice; `streamingTailEntry` puts these rows back before or after the step's live parts, and a turn whose only row is a notice gets no Activity fold (`hasLiveActivity`). A notice after an answer stays its own entry between turns; when a step follows, the last such notice opens that step's turn, as a hidden one did before, and a notice the answer took moves out of it to open that turn.
 - Reasoning streaming presentation derives from the live stream phase (`streaming`/`cooldown`), never from missing persisted timing: a cached part without `time.end` is not live, and a part whose `time.end` is set never streams (issue #2020).
-- Text that draws nothing takes no space (#5215). `lib/invisibleText.ts` supplies the shared test for whitespace and Unicode default-ignorable characters. Part renderers and turn projection use it for whole parts. `MarkdownArrivalBlock` omits an invisible-only streaming block before creating its wrapper; `remarkVisibleBlocks` in `streamdownPlugins.ts` filters top-level source ranges after disclosure reconstruction, including static rendering which bypasses that wrapper. Its source view omits the leading BOM as the parser does, so node offsets still identify the intended text. Both checks use the complete source block, so code fences and joiners inside visible text remain intact. The shared predicate avoids divergent definitions of empty text; CSS `:empty` cannot detect zero-width characters.
+- Text that draws nothing takes no space (#5215). `lib/invisibleText.ts` supplies the shared test for whitespace and Unicode default-ignorable characters. Part renderers and turn projection use it for whole parts. `MarkdownStreamBlock` omits an invisible-only streaming block before creating its wrapper; `remarkVisibleBlocks` in `streamdownPlugins.ts` filters top-level source ranges after disclosure reconstruction, including static rendering which bypasses that wrapper. Its source view omits the leading BOM as the parser does, so node offsets still identify the intended text. Both checks use the complete source block, so code fences and joiners inside visible text remain intact. The shared predicate avoids divergent definitions of empty text; CSS `:empty` cannot detect zero-width characters.
 - Assistant text parts carry the same part-finalization gate (`assistantTextVisibility.ts`): the block-level reveal (`lib/streamTextCommit.ts`) holds a still-growing part's unfinished block, and the reply takes new text at most every 400 ms, while a part sealed with `time.end` renders in full immediately — including while the turn stays blocked on a pending question or permission ask (#3277).
 
 ## Invariants

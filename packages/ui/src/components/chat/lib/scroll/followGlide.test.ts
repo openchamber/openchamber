@@ -151,12 +151,16 @@ describe('createFollowGlide', () => {
         expect(glide.isHeadingTo(1400, 1000)).toBe(true);
         time = 500;
         expect(glide.isHeadingTo(1400, 1100)).toBe(true);
+        // Asking whether it is aimed at the end leaves the motion sample alone.
+        expect(glide.isAimedAt(1400)).toBe(true);
+        expect(glide.isHeadingTo(1400, 1150)).toBe(true);
         // The end moved on: aim again.
         expect(glide.isHeadingTo(1450, 1200)).toBe(false);
         // Stopped short where it landed: checked against the true end again.
         expect(glide.isHeadingTo(1400, 1200)).toBe(false);
         node.dispatchEvent(new dom.Event('scrollend'));
         expect(settled).toBe(1);
+        expect(glide.isAimedAt(1400)).toBe(false);
         glide.stop();
         node.dispatchEvent(new dom.Event('scrollend'));
         expect(settled).toBe(1);

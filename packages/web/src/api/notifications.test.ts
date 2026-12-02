@@ -293,6 +293,39 @@ describe('web notifications API', () => {
     expect(created).toHaveLength(0);
   });
 
+  it('opens the reply a notification is about, not just its session', async () => {
+    installWindowMock();
+    installFocusedDocument();
+    const showNotification = vi.fn(async () => undefined);
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        serviceWorker: {
+          getRegistration: vi.fn(async () => ({
+            active: {},
+            showNotification,
+          })),
+        },
+      },
+    });
+    installNotificationMock(() => undefined);
+
+    const { createWebNotificationsAPI } = await import('./notifications');
+    const api = createWebNotificationsAPI();
+
+    await expect(api.notifyAgentCompletion({
+      title: 'Ready',
+      body: 'Done',
+      tag: 'ready-ses_123',
+      sessionId: 'ses_123',
+      messageId: 'msg_1',
+    })).resolves.toBe(true);
+
+    expect(showNotification).toHaveBeenCalledWith('Ready', expect.objectContaining({
+      data: { url: '/?session=ses_123&message=msg_1', sessionId: 'ses_123' },
+    }));
+  });
+
   it('routes a foreground notification click to the notified session', async () => {
     const assign = vi.fn();
     const focus = vi.fn();
@@ -404,12 +437,13 @@ describe('web notifications API', () => {
       body: 'Done',
       tag: 'ready-ses_123',
       sessionId: 'ses_123',
+      messageId: 'msg_1',
       runtimeKey: 'host:abc123',
     })).resolves.toBe(true);
 
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith('desktop_notify', {
-      payload: expect.objectContaining({ sessionId: 'ses_123', runtimeKey: 'host:abc123' }),
+      payload: expect.objectContaining({ sessionId: 'ses_123', messageId: 'msg_1', runtimeKey: 'host:abc123' }),
     });
   });
 });

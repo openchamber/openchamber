@@ -2,6 +2,7 @@ import React from 'react';
 
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import type { ToolPart } from '@/lib/opencode/model';
 import {
     ImageGrantRequestError,
@@ -13,6 +14,7 @@ import {
 const LOCAL_IMAGE_RE = /(["'`])((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])(?:(?!\1)[^<>\n])*?\.(?:png|jpe?g|gif|webp))\1|url\(\s*((?:file:\/\/|\/(?!\/)|[A-Za-z]:[\\/])[^"'`<>()\s]*?\.(?:png|jpe?g|gif|webp))\s*\)/gi;
 const PAGE_IMAGE_BUDGET_BYTES = 25 * 1024 * 1024;
 const OLDER_SERVER_MAX_IMAGES = 12;
+const PAGE_IMAGES_DEADLINE_MS = 30_000;
 
 export function renderPageImageSources(html: string): string[] {
     const sources = new Set<string>();
@@ -45,6 +47,28 @@ export function prepareRenderPageImages(
         if (!olderServer || sources.length <= OLDER_SERVER_MAX_IMAGES || signal.aborted) throw error;
         return prepare({ sources: sources.slice(0, OLDER_SERVER_MAX_IMAGES), directory, sessionId, messageId, signal });
     });
+}
+
+export async function runBeforeDeadline<T>(
+    pageSignal: AbortSignal,
+    deadlineMs: number,
+    run: (signal: AbortSignal) => Promise<T>,
+): Promise<{ value: T; timedOut: boolean }> {
+    const controller = new AbortController();
+    let timedOut = false;
+    const stop = () => controller.abort(pageSignal.reason);
+    const cancelDeadline = afterDelay(deadlineMs, () => {
+        timedOut = true;
+        controller.abort(new DOMException('Page images timed out', 'TimeoutError'));
+    });
+    if (pageSignal.aborted) stop();
+    else pageSignal.addEventListener('abort', stop, { once: true });
+    try {
+        return { value: await run(controller.signal), timedOut };
+    } finally {
+        cancelDeadline();
+        pageSignal.removeEventListener('abort', stop);
+    }
 }
 
 async function loadRenderPageImages({ sources, sessionId, messageId, callId, directory, signal }: {
@@ -113,14 +137,15 @@ export function useRenderPageHtml(part: ToolPart, html: string): string | null {
             return;
         }
         const controller = new AbortController();
-        loadRenderPageImages({ sources, sessionId, messageId, callId, directory, signal: controller.signal })
-            .catch(() => new Map<string, string>())
-            .then((images) => {
-                if (controller.signal.aborted) return;
-                const page = { html, inlined: inlineRenderPageImages(html, images) };
-                rememberPage(partId, page.html, page.inlined);
-                setLoaded(page);
-            });
+        runBeforeDeadline(controller.signal, PAGE_IMAGES_DEADLINE_MS, (signal) => (
+            loadRenderPageImages({ sources, sessionId, messageId, callId, directory, signal })
+                .catch(() => new Map<string, string>())
+        )).then(({ value: images, timedOut }) => {
+            if (controller.signal.aborted) return;
+            const page = { html, inlined: inlineRenderPageImages(html, images) };
+            if (!timedOut) rememberPage(partId, page.html, page.inlined);
+            setLoaded(page);
+        });
         return () => controller.abort();
     }, [callId, directory, html, messageId, partId, sessionId, sources]);
 

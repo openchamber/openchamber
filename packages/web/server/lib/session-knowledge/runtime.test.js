@@ -223,6 +223,8 @@ describe('when to link', () => {
       expect(guidance).toContain('openchamber directly');
     }
     expect(DISPATCH_GUIDANCE).toContain('session.send');
+    expect(DISPATCH_GUIDANCE).toMatch(/only from session\.create with ownWork: true/);
+    expect(DISPATCH_GUIDANCE).toMatch(/session\.send or session\.fork, pass returnResult: true with the prompt/);
     expect(DISPATCH_GUIDANCE).toContain('subagent tool');
   });
 
@@ -550,6 +552,37 @@ describe('when a source will not load', () => {
       projectContextRuntime: { readContext: async () => { throw new Error('unreadable'); } },
     });
     expect((await entriesFor(runtime))[MEMORY]).toContain('Uses bun');
+  });
+
+  for (const [source, outage] of [
+    ['session metadata', { readSessionMetadata: async () => { throw new Error('unreadable'); } }],
+    ['project context', { projectContextRuntime: { readContext: async () => { throw new Error('unreadable'); } } }],
+  ]) {
+    test(`pinned context the session holds survives ${source} that will not load`, async () => {
+      const instructionEntries = createEntriesStub();
+      const store = pinnedStore();
+      await createRuntime({ ...store, instructionEntries }).sync('ses_a', DIRECTORY);
+      const delivered = instructionEntries.held.get(PINNED);
+      expect(delivered).toContain('Pinned note body.');
+
+      await createRuntime({ ...store, instructionEntries, ...outage }).sync('ses_a', DIRECTORY);
+      expect(instructionEntries.held.get(PINNED)).toBe(delivered);
+    });
+  }
+
+  test('an unpin still clears the pinned entry while the project context will not load', async () => {
+    const instructionEntries = createEntriesStub();
+    const store = pinnedStore();
+    await createRuntime({ ...store, instructionEntries }).sync('ses_a', DIRECTORY);
+    const broken = createRuntime({
+      ...store,
+      instructionEntries,
+      projectContextRuntime: { readContext: async () => { throw new Error('unreadable'); } },
+    });
+    await broken.setPin('ses_a', DIRECTORY, 'note', 'n1', false);
+    await broken.setPin('ses_a', DIRECTORY, 'plan', 'p1', false);
+    await broken.sync('ses_a', DIRECTORY);
+    expect(instructionEntries.held.has(PINNED)).toBe(false);
   });
 });
 

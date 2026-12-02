@@ -260,11 +260,11 @@ export const writeCachedCatalogWhenSettled = (
   directoryKey: string,
   update: CachedCatalog,
   isSuperseded: () => boolean,
-  schedule: (callback: () => void, delayMs: number) => void = (callback, delayMs) => { setTimeout(callback, delayMs); },
+  schedule: (callback: () => Promise<void>, delayMs: number) => void = (callback, delayMs) => { setTimeout(callback, delayMs); },
 ): void => {
-  schedule(() => {
+  schedule(async () => {
     if (isSuperseded()) return;
-    void writeCachedCatalog(runtimeKey, directoryKey, update);
+    await writeCachedCatalog(runtimeKey, directoryKey, update);
   }, CATALOG_PERSIST_SETTLE_MS);
 };
 

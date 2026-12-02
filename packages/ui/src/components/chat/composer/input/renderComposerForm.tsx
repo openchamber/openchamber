@@ -71,7 +71,7 @@ type Dependencies = {
     dropState: Pick<ReturnType<typeof useComposerDropState>, 'isDragging' | 'dropZoneRef' | 'isInternalDrag'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef' | 'composerViewStore'>;
-    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision'>;
+    draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision' | 'editorHistoryRevision'>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileControlsPanel' | 'setMobileControlsPanel'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'isBtwPanelVisible' | 'hasPendingPermission' | 'btwPanel'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw'>;
@@ -119,7 +119,7 @@ export function renderComposerForm({
     const { isDragging, dropZoneRef, isInternalDrag } = dropState;
     const { t } = i18n;
     const { composerRef, composerViewStore } = editorState;
-    const { composerText, editorValueRevision } = draftText;
+    const { composerText, editorValueRevision, editorHistoryRevision } = draftText;
     const { mobileControlsPanel, setMobileControlsPanel } = mobilePanels;
     const {
         isBtwActive, claimAttachmentSlot, messageSelectionActive, currentSessionId,
@@ -441,6 +441,7 @@ export function renderComposerForm({
                                 data-testid="chat-input"
                                 value={composerText.get()}
                                 valueRevision={editorValueRevision}
+                                historyRevision={editorHistoryRevision}
                                 languageContext={languageContext}
                                 onChange={handleEditorChange}
                                 onKeyDown={handleEditorKeyDown}
@@ -467,7 +468,8 @@ export function renderComposerForm({
                                 boundSelector={isMobile ? '[data-composer-bound]' : undefined}
                                 boundGapPx={MOBILE_COMPOSER_BOUND_GAP_PX}
                                 className={cn(
-                                    'min-h-[52px] px-3 relative z-10',
+                                    // oxlint-disable-next-line openchamber/no-physical-sides -- OverlayScrollbar anchors to physical right; .cm-content reserves the 12px right gutter inside the scroller
+                                    'min-h-[52px] pl-3 pr-0 relative z-10',
                                     isComposerExpanded
                                         ? cn('h-full min-h-0', isMobile ? 'py-2.5' : 'py-4')
                                         : isMobile

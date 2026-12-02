@@ -10,6 +10,7 @@ import { configureDevDataDir } from '../dev-data-dir.mjs';
 import { createShellEnvironmentLoader } from '../shell-environment.mjs';
 import { injectedEnvKeys } from '@openchamber/web/server/lib/injected-env.js';
 import { waitForHmrApi } from './hmr-readiness.mjs';
+import { buildMacOSProcessProbe } from './opencode-server-staging.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -60,7 +61,7 @@ function resolveBundledOpenCodeServerEnv() {
       `[electron:dev] bundled OpenCode server missing at ${entry}; falling back to PATH. ` +
         'Run `bun run --cwd packages/electron prepare:opencode-server` to stage it.',
     );
-    return {};
+    if (process.platform !== 'darwin') return {};
   }
   return { OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCodeServerDir };
 }
@@ -224,6 +225,16 @@ async function main() {
   let hmrUiPort = '';
 
   ensureElectronInstalled();
+  if (process.platform === 'darwin' && !fs.existsSync(path.join(bundledOpenCodeServerDir, 'opencode-process-probe'))) {
+    const tools = spawnSync('/usr/bin/xcode-select', ['-p'], { stdio: 'ignore' });
+    if (tools.status === 0) {
+      try {
+        buildMacOSProcessProbe(bundledOpenCodeServerDir, process.arch);
+      } catch (error) {
+        console.warn('[electron:dev] could not build the managed OpenCode process probe:', error.message);
+      }
+    }
+  }
   const bundledOpenCodeServerEnv = resolveBundledOpenCodeServerEnv();
 
   if (useBundledUi) {

@@ -1,5 +1,4 @@
 import React from 'react';
-import type { LegendListRef } from '@legendapp/list/react';
 
 import { useUIStore } from '@/stores/useUIStore';
 import { FadeInDisabledProvider } from './message/FadeInOnReveal';
@@ -10,17 +9,23 @@ import type { ChatMessageEntry } from './lib/turns/types';
 import { LiveTailSource } from './timeline/LiveTailSource';
 import { createLiveTailStore } from './timeline/liveTailStore';
 import { RowsSnapshot } from './timeline/RowsSnapshot';
-import { TimelineList } from './timeline/TimelineList';
 import { useStableEvent } from './timeline/useStableEvent';
 import { useTurnExpansion } from './timeline/useTurnExpansion';
 import { useDisplayMessages } from './timeline/useDisplayMessages';
 import { useTimelineRows } from './timeline/useTimelineRows';
 import { useApprovalFooter } from './timeline/useApprovalFooter';
 import { useUserSendAnimation } from './timeline/useUserSendAnimation';
-import { useTimelineListBinding } from './timeline/useTimelineListBinding';
 import { useTimelineRowIndexes } from './timeline/useTimelineRowIndexes';
 import { useFoldMotion } from '@/hooks/useFoldMotion';
+import { useScrollHoverPause } from '@/hooks/useScrollHoverPause';
 import { useMessageListHandle } from './timeline/useMessageListHandle';
+import { useTranscriptList } from '@/hooks/useTranscriptList';
+import { DelegatedTooltip } from '@/components/ui/row-tooltip';
+import { IslandHost } from './engine/native/IslandHost';
+import { TranscriptSelectionMenu } from './engine/native/TranscriptSelectionMenu';
+import { IslandHub } from './engine/native/islandHub';
+import { useNativeContext } from './engine/native/useNativeContext';
+import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 import type {
     ListMetrics,
     MessageListHandle,
@@ -40,9 +45,8 @@ interface MessageListProps {
     isLoadingOlder: boolean;
     scrollToBottom?: () => void;
     directory?: string;
-    registerList?: (list: LegendListRef | null) => void;
+    registerList?: (list: TimelineListHandle | null) => void;
     endPinningReleased?: boolean;
-    composerOverlayHeight?: number;
     onIsAtEndChange?: (isAtEnd: boolean) => void;
     onListMetricsChange?: (metrics: ListMetrics) => void;
     onTimelineDataChange?: () => void;
@@ -62,7 +66,6 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     directory,
     registerList,
     endPinningReleased = false,
-    composerOverlayHeight = 0,
     onIsAtEndChange,
     onListMetricsChange,
     onTimelineDataChange,
@@ -105,13 +108,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     const footerWithApprovals = useApprovalFooter(sessionKey, directory, baseDisplayMessages, trailingStreamingEntry, listFooter);
 
     const [liveTail] = React.useState(createLiveTailStore);
-    const {
-        listRef,
-        handleRegisterList,
-        stableIsAtEndChange,
-        stableTimelineDataChange,
-        stableListMetricsChange,
-    } = useTimelineListBinding({ registerList, onIsAtEndChange, onTimelineDataChange, onListMetricsChange });
+    const listRef = React.useRef<TimelineListHandle | null>(null);
     const { shouldAnimateUserMessage, onUserAnimationConsumed } = useUserSendAnimation(sessionKey, messages);
 
     const showLiveActivityPreview = useUIStore((state) => state.showLiveActivityPreview);
@@ -158,28 +155,44 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         turnExpansion,
     ]);
 
+    const [hub] = React.useState(() => new IslandHub());
+    const nativeContext = useNativeContext(hub, sessionKey, directory);
+
+    const transcript = useTranscriptList({
+        sessionKey,
+        rows,
+        stickyRowIndices,
+        endPinningReleased,
+        showReasoningTraces,
+        collapsibleThinkingBlocks,
+        registerList,
+        onIsAtEndChange,
+        onListMetricsChange,
+        onTimelineDataChange,
+        listRef,
+        hub,
+        rowContext,
+        nativeContext,
+    });
+
+    useScrollHoverPause(transcript.scroller);
+    const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);
+
     return (
         <FadeInDisabledProvider disabled>
             <RowsSnapshot rows={rows} onBeforeChange={captureSelfClosing} />
             <LiveTailSource entry={trailingStreamingEntry} directory={directory}
                 showTurnChangedFiles={showTurnChangedFiles} store={liveTail} />
-            <TimelineList
-                key={sessionKey}
-                rows={rows}
-                stickyRowIndices={stickyRowIndices}
-                registerList={handleRegisterList}
-                composerOverlayHeight={composerOverlayHeight}
-                onIsAtEndChange={stableIsAtEndChange}
-                onListMetricsChange={stableListMetricsChange}
-                onTimelineDataChange={stableTimelineDataChange}
-                listHeader={listHeader}
-                listFooter={footerWithApprovals}
-                scrollContainerProps={scrollContainerProps}
-                rowContext={rowContext}
-                endPinningReleased={endPinningReleased}
-                showReasoningTraces={showReasoningTraces}
-                collapsibleThinkingBlocks={collapsibleThinkingBlocks}
-            />
+            <div ref={transcript.setScroller} {...scrollContainerProps} data-transcript="">
+                <div className="oc-transcript-content">
+                    <div ref={transcript.setHeader}>{listHeader}</div>
+                    <div ref={transcript.setList} />
+                    <div ref={transcript.setFooter} data-list-row="footer">{footerWithApprovals}</div>
+                </div>
+                <IslandHost hub={hub} />
+                <DelegatedTooltip containerRef={tooltipRoot} />
+                <TranscriptSelectionMenu scroller={transcript.scroller} sessionKey={sessionKey} />
+            </div>
         </FadeInDisabledProvider>
     );
 });

@@ -110,16 +110,63 @@ describe('openchamber session state store', () => {
   });
 
   /** OpenCode's archive route; ids in `refused` answer an error. */
-  const fakeArchive = ({ refused = [] as string[] } = {}) => {
+  const fakeArchive = ({ refused = [] as string[], archived = {} as Record<string, number | null> } = {}) => {
     const calls: Array<[string, boolean]> = [];
+    const removed: Array<[string, string | undefined]> = [];
+    const state = { ...archived };
     const openCode: SessionArchiveOnOpenCode = {
-      setArchived: async (sessionID, archived) => {
-        calls.push([sessionID, archived]);
+      setArchived: async (sessionID, archive) => {
+        calls.push([sessionID, archive]);
         if (refused.includes(sessionID)) throw Object.assign(new Error('missing'), { name: 'SessionNotFoundError' });
+        await Promise.resolve();
+        state[sessionID] = archive ? 1000 : null;
+      },
+      readArchivedAt: async (sessionID) => (sessionID in state ? state[sessionID] : undefined),
+      remove: async (sessionID, directory) => {
+        if (!(sessionID in state)) return 'missing';
+        removed.push([sessionID, directory]);
+        delete state[sessionID];
+        return 'removed';
       },
     };
-    return { openCode, calls };
+    return { openCode, calls, removed, state };
   };
+
+  it('deletes a session only while it is still archived before the cutoff, after a restore queued ahead of it', async () => {
+    // ses_legacy is archived only in the file an older version left.
+    const memory = createMemoryFs({ [dataFile('sessions-archive.json')]: JSON.stringify({ ses_legacy: 100 }) });
+    const store = createSessionStateStore({ dataDir: '/data', fsPromises: memory.fsPromises, now: () => 1000 });
+    // More sessions than the restore sends at once; the one a delete races is last.
+    const others = ['ses_r1', 'ses_r2', 'ses_r3', 'ses_r4', 'ses_r5', 'ses_r6'];
+    const { openCode, removed, state } = fakeArchive({
+      archived: { ...Object.fromEntries(others.map((id) => [id, 100])), ses_old: 100, ses_restored: 100, ses_recent: 900, ses_active: null, ses_legacy: null },
+    });
+
+    const restore = store.unarchive([...others, 'ses_restored'], openCode);
+    const outcomes = await Promise.all(['ses_old', 'ses_restored', 'ses_recent', 'ses_active', 'ses_legacy', 'ses_gone']
+      .map((id) => store.deleteIfArchivedBefore(id, 500, '/repo', openCode)));
+    await restore;
+
+    assert.deepEqual(outcomes, ['deleted', 'kept', 'kept', 'kept', 'deleted', 'missing']);
+    assert.deepEqual(removed.sort(), [['ses_legacy', '/repo'], ['ses_old', '/repo']]);
+    assert.deepEqual(Object.keys(state).sort(), ['ses_active', 'ses_r1', 'ses_r2', 'ses_r3', 'ses_r4', 'ses_r5', 'ses_r6', 'ses_recent', 'ses_restored']);
+    assert.deepEqual(await store.readArchived(), {});
+  });
+
+  it('keeps a session whose archive file cannot be read', async () => {
+    const memory = createMemoryFs();
+    memory.fsPromises.readFile = async () => { throw new Error('EACCES'); };
+    const store = createSessionStateStore({ dataDir: '/data', fsPromises: memory.fsPromises, now: () => 1000 });
+    const { openCode, removed } = fakeArchive({ archived: { ses_old: 100 } });
+    const warn = console.warn;
+    console.warn = () => undefined;
+    try {
+      await assert.rejects(store.deleteIfArchivedBefore('ses_old', 500, undefined, openCode), /could not be read/);
+    } finally {
+      console.warn = warn;
+    }
+    assert.deepEqual(removed, []);
+  });
 
   it('archives and restores on OpenCode, reports what it refused, and writes no file', async () => {
     const memory = createMemoryFs();

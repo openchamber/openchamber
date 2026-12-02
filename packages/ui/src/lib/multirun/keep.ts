@@ -5,6 +5,7 @@ import { snapshotGitWorktree } from '@/lib/gitApi';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { listProjectWorktrees, removeProjectWorktree, type ProjectRef } from '@/lib/worktrees/worktreeManager';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
+import { sessionsInWorktree } from '@/lib/worktrees/worktreeUse';
 import { listGlobalSessionPages, type SessionPageLister } from '@/stores/globalSessions';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -15,11 +16,12 @@ import type { MultiRunSummary } from './runs';
 
 const listSessionPage: SessionPageLister = (options) => opencodeClient.listSessionsPage(options);
 
-type KeepFailureReason = 'membership-changed' | 'snapshot-failed' | 'archive-failed' | 'worktree-in-use' | 'worktree-removal-failed';
+type KeepFailureReason = 'membership-changed' | 'snapshot-failed' | 'archive-failed' | 'worktree-removal-failed';
 
 export type KeepRunResult = {
   keptSessionId: string;
   archivedIds: string[];
+  inUseIds: string[];
   failures: Array<{ sessionId: string; reason: KeepFailureReason }>;
 };
 
@@ -50,6 +52,19 @@ export async function resolveRunMemberLocation(session: Session, run: MultiRunSu
   });
 }
 
+export function worktreeHasOtherActiveChat(sessions: readonly Session[], worktreePath: string, memberId: string): boolean {
+  const byId = new Map(sessions.map((session) => [session.id, session]));
+  const belongsToGoneWork = (session: Session): boolean => {
+    const seen = new Set<string>();
+    for (let entry: Session | undefined = session; entry && !seen.has(entry.id); entry = entry.parentID ? byId.get(entry.parentID) : undefined) {
+      if (entry.id === memberId || entry.time?.archived) return true;
+      seen.add(entry.id);
+    }
+    return false;
+  };
+  return sessionsInWorktree(sessions, worktreePath).some((session) => !belongsToGoneWork(session));
+}
+
 export async function keepRunMember(
   run: MultiRunSummary,
   keptSessionId: string,
@@ -59,7 +74,7 @@ export async function keepRunMember(
   const assertCurrent = () => {
     if (getRuntimeKey() !== runtimeKey) throw new Error('Runtime changed');
   };
-  const result: KeepRunResult = { keptSessionId, archivedIds: [], failures: [] };
+  const result: KeepRunResult = { keptSessionId, archivedIds: [], inUseIds: [], failures: [] };
   const others = run.memberIds.filter((id) => id !== keptSessionId);
 
   for (const sessionId of others) {
@@ -108,13 +123,10 @@ export async function keepRunMember(
     if (!worktree || !location) continue;
 
     try {
-      const directories = [...new Set([worktree.path, current.directory].map((entry) => normalizePath(entry) ?? entry))];
-      const remaining = (await Promise.all(directories.map((directory) => (
-        listGlobalSessionPages(listSessionPage, { directory, pageSize: 500 })
-      )))).flat();
+      const sessions = await listGlobalSessionPages(listSessionPage, { pageSize: 500 });
       assertCurrent();
-      if (remaining.some((session) => session.id !== sessionId && !session.time?.archived)) {
-        result.failures.push({ sessionId, reason: 'worktree-in-use' });
+      if (worktreeHasOtherActiveChat(sessions, worktree.path, sessionId)) {
+        result.inUseIds.push(sessionId);
         continue;
       }
       await removeProjectWorktree(location.project, worktree, { deleteLocalBranch: true });

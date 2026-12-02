@@ -48,8 +48,13 @@
     font-size: inherit !important;
   }
 
-  /* Improve touch targets for mobile */
-  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([role="checkbox"]):not([role="switch"]),
+  /* Improve touch targets for mobile. Icon buttons inside a chat tool row are
+     excluded: the row itself is the touch target, and giving them the floor
+     stretches every row that carries one from 36 to 48px, out of rhythm with
+     the rows around it. The rules below restore their hit area without
+     growing the row, because a button in a static row (a Read row with an
+     image) has no row-level tap to fall back on. */
+  :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([role="checkbox"]):not([role="switch"]):not(.oc-row-icon-button),
   :root.mobile-pointer:not(.desktop-runtime) .btn,
   :root.mobile-pointer:not(.desktop-runtime) [role="button"],
   /* Static chat tool rows: not interactive as a whole, but they must share
@@ -57,6 +62,24 @@
   :root.mobile-pointer:not(.desktop-runtime) .oc-static-tool-row {
     min-height: 36px;
     min-width: 36px;
+  }
+
+  /* The button keeps the 36px-wide lane every touch button gets, but stays
+     as short as its icon; the hit area reaches 36px tall without growing the
+     row. It never reaches sideways past the button's own box, so at any
+     interface size or spacing it cannot cover the label or file path beside
+     it, and a tap there still expands the row or opens the file. */
+  :root.mobile-pointer:not(.desktop-runtime) .oc-row-icon-button {
+    position: relative;
+    min-width: 36px;
+  }
+  :root.mobile-pointer:not(.desktop-runtime) .oc-row-icon-button::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(50% - 18px);
+    height: 36px;
   }
 
   /* List rows ask for a full finger's height; the minimum above must not cut it. */
@@ -985,6 +1008,15 @@
   border-end-end-radius: 0;
   transform-origin: bottom;
   transition: transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Android draws the sheet under the navigation bar, and a three-button bar is
+   taller than the iOS home indicator the visual inset is sized for. Keep the
+   action row above the whole inset, as .oc-bottom-safe-surface does; Android 14
+   and older already have the WebView above the bar. */
+:root.oc-capacitor-app.oc-platform-android:not(.oc-android-below-status-bar)
+  [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"] {
+  padding-bottom: calc(1rem + var(--oc-safe-area-bottom, 0px));
 }
 
 [data-slot="dialog-layer"][data-sheet] > [data-slot="dialog-content"][data-starting-style],

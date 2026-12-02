@@ -375,6 +375,8 @@ test('the mounted poller recovers real store failure and starts a fresh load on 
     cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   }], cursor: {} });
   const list = spyOn(opencodeClient, 'listSessionsPage').mockResolvedValue(session('restored'));
+  const realNow = Date.now;
+  Date.now = () => 1_800_000_000_000;
   const clock = timers();
   // happy-dom returns Node timer handles; retain that contract while controlling time.
   const originalTimeout = dom.setTimeout.bind(dom);
@@ -446,6 +448,7 @@ test('the mounted poller recovers real store failure and starts a fresh load on 
     await act(async () => root.unmount());
     reset();
     for (const spy of [fetch, home, host, list, timeout, clear]) spy.mockRestore();
+    Date.now = realNow;
     await dom.happyDOM.close();
     for (const [name, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);

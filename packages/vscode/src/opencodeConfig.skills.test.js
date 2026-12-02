@@ -6,10 +6,17 @@ import path from 'node:path';
 
 import {
   BUILT_IN_SKILL_LOCATION,
+  createSkill,
   discoverSkills,
   getSkillSources,
   mergeDiscoveredSkills,
+  updateSkill,
 } from './opencodeConfig';
+import {
+  deleteSkillSupportingFile,
+  readSkillSupportingFile,
+  writeSkillSupportingFile,
+} from './skill-supporting-files';
 
 describe('VS Code skill discovery parity', () => {
   test('lists one skill per directory and skips hidden, dependency and nested ones', () => {
@@ -107,5 +114,152 @@ describe('VS Code skill discovery parity', () => {
     expect(sources.md.description).toBe('Customize opencode');
     expect(sources.md.instructions).toBe('# Customize opencode\n\nUse for config work.');
     expect(sources.md.fields).toEqual(['description', 'instructions']);
+  });
+});
+
+describe('VS Code skill supporting files', () => {
+  const withSkillDir = (run) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-skill-files-')));
+    const skillDir = path.join(root, 'skill');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: demo\ndescription: demo skill\n---\nBody\n', 'utf8');
+    try {
+      run({ root, skillDir });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test('reads, writes and deletes a nested supporting file', () => {
+    withSkillDir(({ skillDir }) => {
+      writeSkillSupportingFile(skillDir, 'notes/example.txt', 'hello');
+      expect(readSkillSupportingFile(skillDir, 'notes/example.txt')).toBe('hello');
+
+      deleteSkillSupportingFile(skillDir, 'notes/example.txt');
+      expect(readSkillSupportingFile(skillDir, 'notes/example.txt')).toBeNull();
+      expect(fs.existsSync(path.join(skillDir, 'notes'))).toBe(false);
+      expect(fs.existsSync(skillDir)).toBe(true);
+    });
+  });
+
+  test('keeps names that only start with two dots inside the skill directory', () => {
+    withSkillDir(({ skillDir }) => {
+      writeSkillSupportingFile(skillDir, '..notes.md', 'dots');
+      expect(fs.readFileSync(path.join(skillDir, '..notes.md'), 'utf8')).toBe('dots');
+      expect(readSkillSupportingFile(skillDir, '..notes.md')).toBe('dots');
+      deleteSkillSupportingFile(skillDir, '..notes.md');
+      expect(fs.existsSync(path.join(skillDir, '..notes.md'))).toBe(false);
+    });
+  });
+
+  test('refuses a write or read that leaves the skill directory', () => {
+    withSkillDir(({ root, skillDir }) => {
+      expect(() => writeSkillSupportingFile(skillDir, '../escape.txt', 'x')).toThrow();
+      expect(fs.existsSync(path.join(root, 'escape.txt'))).toBe(false);
+
+      fs.writeFileSync(path.join(root, 'secret.txt'), 'secret', 'utf8');
+      expect(() => readSkillSupportingFile(skillDir, '../secret.txt')).toThrow();
+      expect(() => readSkillSupportingFile(skillDir, path.join(root, 'secret.txt'))).toThrow();
+    });
+  });
+
+  test('refuses a delete that leaves the skill directory', () => {
+    withSkillDir(({ root, skillDir }) => {
+      const victim = path.join(root, 'victim.txt');
+      fs.writeFileSync(victim, 'keep', 'utf8');
+
+      expect(() => deleteSkillSupportingFile(skillDir, '../victim.txt')).toThrow();
+      expect(fs.readFileSync(victim, 'utf8')).toBe('keep');
+    });
+  });
+
+  // A file link needs elevation on Windows.
+  test.skipIf(process.platform === 'win32')('refuses paths that leave the skill directory through a symlink', () => {
+    withSkillDir(({ root, skillDir }) => {
+      const outside = path.join(root, 'outside');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret', 'utf8');
+      fs.symlinkSync(outside, path.join(skillDir, 'linked-dir'), 'dir');
+      fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(skillDir, 'linked-file.txt'));
+      fs.symlinkSync(path.join(outside, 'missing.txt'), path.join(skillDir, 'dangling.txt'));
+
+      expect(() => readSkillSupportingFile(skillDir, 'linked-dir/secret.txt')).toThrow();
+      expect(() => readSkillSupportingFile(skillDir, 'linked-file.txt')).toThrow();
+      expect(() => writeSkillSupportingFile(skillDir, 'linked-file.txt', 'overwritten')).toThrow();
+      expect(() => writeSkillSupportingFile(skillDir, 'linked-dir/new/escape.txt', 'x')).toThrow();
+      expect(() => writeSkillSupportingFile(skillDir, 'dangling.txt', 'x')).toThrow();
+      expect(() => deleteSkillSupportingFile(skillDir, 'linked-dir/secret.txt')).toThrow();
+
+      expect(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf8')).toBe('secret');
+      expect(fs.readdirSync(outside).sort()).toEqual(['secret.txt']);
+    });
+  });
+});
+
+describe('VS Code skill supporting files in create and update', () => {
+  const withProject = (run) => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-skill-batch-')));
+    try {
+      run({ root });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test('a create with an escaping supporting file leaves no skill behind', () => {
+    withProject(({ root }) => {
+      expect(() => createSkill('escape-create', {
+        description: 'demo',
+        instructions: 'Body',
+        supportingFiles: [
+          { path: 'ok.txt', content: 'ok' },
+          { path: '../../escape.txt', content: 'x' },
+        ],
+      }, root, 'project')).toThrow();
+
+      expect(fs.existsSync(path.join(root, '.opencode', 'skills', 'escape-create'))).toBe(false);
+      expect(fs.existsSync(path.join(root, '.opencode', 'escape.txt'))).toBe(false);
+    });
+  });
+
+  test('a create whose supporting files collide leaves no skill behind', () => {
+    withProject(({ root }) => {
+      expect(() => createSkill('collide-create', {
+        description: 'demo',
+        instructions: 'Body',
+        supportingFiles: [
+          { path: 'notes', content: 'file' },
+          { path: 'notes/example.txt', content: 'nested' },
+        ],
+      }, root, 'project')).toThrow();
+
+      expect(fs.existsSync(path.join(root, '.opencode', 'skills', 'collide-create'))).toBe(false);
+    });
+  });
+
+  test('an update with an escaping supporting file changes nothing', () => {
+    withProject(({ root }) => {
+      createSkill('escape-update', {
+        description: 'before',
+        instructions: 'Body',
+        supportingFiles: [{ path: 'keep.txt', content: 'keep' }],
+      }, root, 'project');
+      const skillDir = path.join(root, '.opencode', 'skills', 'escape-update');
+      const skillMd = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+
+      expect(() => updateSkill('escape-update', {
+        description: 'after',
+        supportingFiles: [
+          { path: 'keep.txt', delete: true },
+          { path: 'new.txt', content: 'new' },
+          { path: '../outside.txt', content: 'x' },
+        ],
+      }, root)).toThrow();
+
+      expect(fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8')).toBe(skillMd);
+      expect(fs.readFileSync(path.join(skillDir, 'keep.txt'), 'utf8')).toBe('keep');
+      expect(fs.existsSync(path.join(skillDir, 'new.txt'))).toBe(false);
+      expect(fs.existsSync(path.join(root, '.opencode', 'skills', 'outside.txt'))).toBe(false);
+    });
   });
 });

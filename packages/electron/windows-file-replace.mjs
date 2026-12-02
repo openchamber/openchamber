@@ -13,7 +13,6 @@ const isTransientWindowsFileError = (error, platform) => {
   const code = error?.code;
   return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
 };
-
 export const replaceFileWithRetry = async (source, target, options = {}) => {
   const platform = options.platform ?? process.platform;
   const rename = options.rename ?? fsp.rename;
@@ -46,27 +45,5 @@ export const readJsonObjectForUpdate = async (filePath, options = {}) => {
       if (delay === undefined) throw error;
       await wait(delay);
     }
-  }
-};
-
-export const writeJsonFile = async (filePath, data) => {
-  const directory = path.dirname(filePath);
-  const created = await fsp.mkdir(directory, { recursive: true, mode: 0o700 });
-  if (created && process.platform !== 'win32') await fsp.chmod(directory, 0o700);
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
-    const handle = await fsp.open(tmp, 'r+');
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    if (process.platform !== 'win32') await fsp.chmod(tmp, 0o600);
-    await replaceFileWithRetry(tmp, filePath);
-    if (process.platform !== 'win32') await fsp.chmod(filePath, 0o600);
-  } catch (error) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw error;
   }
 };

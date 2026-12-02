@@ -49,9 +49,10 @@ export const isSupportedOpenCodeVersion = (version: string) => versionSchema.saf
   && releaseParts(version)[0] === 2
   && !isOlderThanMinimum(version);
 
-export const readOpenCodeInfo = async (response: Response) => {
+export const readOpenCodeInfo = async (response: Response, { propagateBodyError = false } = {}) => {
   if (!response.ok) return null;
-  const parsed = infoSchema.safeParse(await response.json().catch(() => null));
+  const body = response.json();
+  const parsed = infoSchema.safeParse(await (propagateBodyError ? body : body.catch(() => null)));
   return parsed.success ? parsed.data : null;
 };
 

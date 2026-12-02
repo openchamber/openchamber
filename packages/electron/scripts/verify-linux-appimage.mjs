@@ -13,7 +13,7 @@ export { readElfArchitecture };
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
 const workspaceRoot = path.resolve(electronRoot, '../..');
-const REQUIRED_NATIVE_MODULES = ['pty.node', 'sherpa-onnx.node'];
+const REQUIRED_NATIVE_MODULES = ['pty.node', 'sherpa-onnx.node', 'piper-phonemize.node'];
 
 export const linuxAppImageArchSuffix = (architecture) => (
   architecture === 'x64' ? 'x86_64' : 'arm64'

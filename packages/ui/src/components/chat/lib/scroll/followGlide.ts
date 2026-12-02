@@ -28,6 +28,7 @@ interface FollowGlideOptions {
 export interface FollowGlide {
     aim: (target: number, stateEnd: number, instant: boolean) => void;
     isHeadingTo: (stateEnd: number, stateScroll: number) => boolean;
+    isAimedAt: (stateEnd: number) => boolean;
     stop: () => void;
     dispose: () => void;
 }
@@ -35,14 +36,16 @@ export interface FollowGlide {
 const createNativeFollowGlide = (options: FollowGlideOptions): FollowGlide => {
     const { node, onSettle } = options;
     const now = options.now ?? (() => performance.now());
-    let glide: { lastTop: number; issuedAt: number; stateEnd: number } | null = null;
+    let glide: { lastTop: number; issuedAt: number; stateEnd: number; landed: boolean } | null = null;
     const landed = () => {
-        if (glide) onSettle();
+        if (!glide) return;
+        glide.landed = true;
+        onSettle();
     };
     node.addEventListener('scrollend', landed);
     return {
         aim: (target, stateEnd, instant) => {
-            glide = { lastTop: node.scrollTop, issuedAt: now(), stateEnd };
+            glide = { lastTop: node.scrollTop, issuedAt: now(), stateEnd, landed: false };
             node.scrollTo({ top: target, behavior: instant ? 'auto' : 'smooth' });
         },
         isHeadingTo: (stateEnd, stateScroll) => {
@@ -51,6 +54,7 @@ const createNativeFollowGlide = (options: FollowGlideOptions): FollowGlide => {
             glide.lastTop = stateScroll;
             return moving && Math.abs(glide.stateEnd - stateEnd) <= 1;
         },
+        isAimedAt: (stateEnd) => glide !== null && !glide.landed && Math.abs(glide.stateEnd - stateEnd) <= 1,
         stop: () => { glide = null; },
         dispose: () => {
             glide = null;
@@ -144,5 +148,5 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
         frame !== null && Math.abs(aimedStateEnd - stateEnd) <= 1
     );
 
-    return { aim, isHeadingTo, stop, dispose: stop };
+    return { aim, isHeadingTo, isAimedAt: isHeadingTo, stop, dispose: stop };
 };

@@ -9,17 +9,55 @@ on:
   schedule:
     - cron: '17 2 * * *'
   workflow_dispatch:
+    inputs:
+      base:
+        description: Git ref to compare against. Leave empty to play the whole net.
+        type: string
 
 concurrency:
-  group: behavior-net-${{ github.ref }}
+  group: behavior-net${{ inputs.base && '-changed' || '' }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # Resolve once so every shard compares against the same commit.
+  base:
+    name: Resolve the base
+    if: inputs.base
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.base.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Resolve the base
+        id: base
+        env:
+          BASE_REF: ${{ inputs.base }}
+        run: |
+          ref=$BASE_REF
+          remote_ref=$BASE_REF
+          if [[ "$BASE_REF" == origin/* ]]; then
+            ref=refs/remotes/$BASE_REF
+            remote_ref=refs/heads/${BASE_REF#origin/}
+          fi
+          if ! commit=$(git rev-parse --verify --quiet --end-of-options "${ref}^{commit}"); then
+            if ! git check-ref-format --allow-onelevel "$remote_ref" ||
+               ! git fetch --no-tags origin -- "$remote_ref" ||
+               ! commit=$(git rev-parse --verify --quiet 'FETCH_HEAD^{commit}'); then
+              printf 'Could not resolve behavior net base "%s" to a commit.\n' "$BASE_REF" >&2
+              exit 1
+            fi
+          fi
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
   net:
     name: net (${{ matrix.part }}/6)
+    needs: base
+    if: ${{ !cancelled() && (!inputs.base || needs.base.result == 'success') }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 60
     strategy:
@@ -28,6 +66,11 @@ jobs:
         part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the pinned base
+        if: inputs.base
+        env:
+          BASE_COMMIT: ${{ needs.base.outputs.commit }}
+        run: git fetch --no-tags --depth=1 origin -- "$BASE_COMMIT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -35,12 +78,20 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Play the net
-        run: bun run verify -- --retry-failed --shard ${{ matrix.part }}/6
+        env:
+          BASE_COMMIT: ${{ needs.base.outputs.commit }}
+        run: |
+          args=(--retry-failed --shard ${{ matrix.part }}/6)
+          if [ -n "$BASE_COMMIT" ]; then
+            args+=(--changed --base "$BASE_COMMIT")
+          fi
+          bun run verify -- "${args[@]}"
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: behavior-net-${{ matrix.part }}
+          if-no-files-found: ${{ inputs.base && 'ignore' || 'warn' }}
           path: |
             tmp/verify/**/summary.json
             tmp/verify/**/result.json
@@ -53,7 +104,7 @@ jobs:
     needs: net
     # A red part still recorded what its scenarios requested; the recorder
     # keeps what a failed feature had before.
-    if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: always() && !inputs.base && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
       contents: write

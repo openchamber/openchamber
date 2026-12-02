@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { PopupOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { cn } from '@/lib/utils';
 import type { ComposerLanguageContext } from '../language/tokenize';
-import type { ComposerAutoCorrect } from './autocorrect';
+import { defaultEditorAutoCorrect, type ComposerAutoCorrect } from './autocorrect';
 import { composerLanguage, setLanguageContext } from './composerLanguage';
 import { composerBidi } from './bidi';
 import { replaceWithCaret } from './documentEdits';
@@ -58,6 +58,7 @@ export interface ComposerEditorHandle {
 export interface ComposerEditorProps {
     value: string;
     valueRevision?: number;
+    historyRevision?: number;
     onChange: (change: ComposerChange) => void;
     onSelectionChange?: (selection: ComposerSelection) => void;
     onKeyDown?: (event: KeyboardEvent) => boolean;
@@ -99,6 +100,7 @@ function isDeferredSyntheticEvent(event: KeyboardEvent): boolean {
     return Boolean((event as unknown as { synthetic?: boolean }).synthetic);
 }
 
+const historyCompartment = new Compartment();
 const editableCompartment = new Compartment();
 const placeholderCompartment = new Compartment();
 const enterKeyHintCompartment = new Compartment();
@@ -124,18 +126,20 @@ function placeholderContentAttributes(text: string) {
 }
 
 const valuePropWrite = Annotation.define<true>();
+const defaultAutoCorrect = defaultEditorAutoCorrect();
 
 export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, ComposerEditorProps>(
     function ComposerEditor(props, ref) {
         const {
             value,
             valueRevision,
+            historyRevision,
             languageContext,
             placeholder,
             editable = true,
             spellCheck = false,
             returnKeySends = false,
-            autoCorrect = 'off',
+            autoCorrect = defaultAutoCorrect,
             autoCapitalize = 'none',
             fillContainer = false,
             maxLines = 8,
@@ -197,7 +201,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                 state: EditorState.create({
                     doc: handlersRef.current.value,
                     extensions: [
-                        history(),
+                        historyCompartment.of(history()),
                         drawSelection(),
                         timerCaretBlink(),
                         composerSelectionExtension(),
@@ -263,7 +267,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                         }),
                         EditorView.contentAttributes.of({
                             spellcheck: String(handlersRef.current.spellCheck ?? false),
-                            autocorrect: handlersRef.current.autoCorrect ?? 'off',
+                            autocorrect: handlersRef.current.autoCorrect ?? defaultAutoCorrect,
                             autocapitalize: handlersRef.current.autoCapitalize ?? 'none',
                             ...(handlersRef.current['aria-label']
                                 ? { 'aria-label': handlersRef.current['aria-label'] }
@@ -304,23 +308,29 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
             // oxlint-disable-next-line react-hooks/exhaustive-deps
         }, []);
 
+        const localHistoryEmptiedForRevision = React.useRef(historyRevision);
+        if (store && !store.historyEmptiedForRevision) store.historyEmptiedForRevision = { current: historyRevision };
+        const historyEmptiedForRevision = store?.historyEmptiedForRevision ?? localHistoryEmptiedForRevision;
         React.useEffect(() => {
             const view = viewRef.current;
             if (!view) return;
             const current = view.state.doc.toString();
-            if (current === value) return;
-            if (view.compositionStarted) return;
-            view.dispatch({
-                ...replaceWithCaret(view.state, 0, current.length, value),
-                annotations: valuePropWrite.of(true),
-            });
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                    if (viewRef.current !== view) return;
-                    view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight;
+            if (current !== value && !view.compositionStarted) {
+                view.dispatch({
+                    ...replaceWithCaret(view.state, 0, current.length, value),
+                    annotations: valuePropWrite.of(true),
                 });
-            });
-        }, [value, valueRevision]);
+                requestAnimationFrame(() => {
+                    requestAnimationFrame(() => {
+                        if (viewRef.current !== view) return;
+                        view.scrollDOM.scrollTop = view.scrollDOM.scrollHeight;
+                    });
+                });
+            }
+            if (historyEmptiedForRevision.current === historyRevision) return;
+            historyEmptiedForRevision.current = historyRevision;
+            emptyUndoHistory(view);
+        }, [value, valueRevision, historyRevision, historyEmptiedForRevision]);
 
         React.useEffect(() => {
             viewRef.current?.dispatch({ effects: setLanguageContext.of(languageContext) });
@@ -508,6 +518,11 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
         );
     },
 ));
+
+function emptyUndoHistory(view: EditorView): void {
+    view.dispatch({ effects: historyCompartment.reconfigure([]) });
+    view.dispatch({ effects: historyCompartment.reconfigure(history()) });
+}
 
 function readSelection(state: EditorState): ComposerSelection {
     const range = state.selection.main;

@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -39,7 +40,7 @@ const getApiKey = (auth: LegacyAuthFile) => {
 
 export const isConfigured = (auth: LegacyAuthFile) => Boolean(getApiKey(auth));
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: HyperDependencies = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: HyperDependencies = {}) => {
   const apiKey = getApiKey(await readAuth());
 
   if (!apiKey) {

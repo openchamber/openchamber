@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
     getRowBottom,
-    resolveRealContentEndOffset,
+    lastRowBelowView,
     resolveTimelineIsAtEnd,
     type TimelineListMeasurementState,
 } from './timelineScrollAnchoring';
@@ -45,54 +45,6 @@ describe('getRowBottom', () => {
     });
 });
 
-describe('resolveRealContentEndOffset', () => {
-    test('puts the last row bottom on the viewport end', () => {
-        const state = buildState({
-            positions: [0, 1000],
-            sizes: [1000, 200],
-            scroll: 0,
-            scrollLength: 700,
-        });
-
-        expect(resolveRealContentEndOffset({ state })).toBe(500);
-    });
-
-    test('ignores content length inflated by reserved end space or stale sizes', () => {
-        // The list still reports a far larger content length than the measured
-        // rows; the end offset must follow the rows, not that length.
-        const state = buildState({
-            positions: [0, 300],
-            sizes: [300, 100],
-            scroll: 900,
-            scrollLength: 700,
-        });
-
-        expect(resolveRealContentEndOffset({ state })).toBe(0);
-    });
-
-    test('lands where the scroll node ends: header, rows and footer', () => {
-        // A 120-turn session as measured: a 48 px header above rows that end
-        // at 34100, a 196 px footer, a 952 px viewport; scrollHeight 34344.
-        const state = buildState({
-            positions: [0, 29248],
-            sizes: [29248, 4852],
-            scrollLength: 952,
-        });
-
-        expect(resolveRealContentEndOffset({ state, headerSize: 48, footerSize: 196 })).toBe(34344 - 952);
-    });
-
-    test('returns null for an empty timeline and for unmeasured last rows', () => {
-        expect(resolveRealContentEndOffset({
-            state: buildState({ positions: [], sizes: [] }),
-        })).toBeNull();
-
-        expect(resolveRealContentEndOffset({
-            state: buildState({ positions: [0, 100], sizes: [100] }),
-        })).toBeNull();
-    });
-});
-
 describe('resolveTimelineIsAtEnd', () => {
     test('uses a 40px band regardless of viewport height', () => {
         expect(resolveTimelineIsAtEnd({ contentLength: 2000, scroll: 1400, scrollLength: 600 })).toBe(true);
@@ -102,13 +54,15 @@ describe('resolveTimelineIsAtEnd', () => {
         expect(resolveTimelineIsAtEnd({ contentLength: 2000, scroll: 1900, scrollLength: 60 })).toBe(true);
         expect(resolveTimelineIsAtEnd({ contentLength: 2000, scroll: 1899, scrollLength: 60 })).toBe(false);
     });
+});
 
-    test('falls back to the list flags when distances are unavailable', () => {
-        expect(resolveTimelineIsAtEnd({ isNearEnd: true, isAtEnd: false })).toBe(true);
-        expect(resolveTimelineIsAtEnd({ isAtEnd: true })).toBe(true);
-    });
-
-    test('reports nothing without a state', () => {
-        expect(resolveTimelineIsAtEnd(undefined)).toBe(undefined);
+describe('lastRowBelowView', () => {
+    test('reports a last row ending more than 40px below what the composer leaves visible', () => {
+        // Rows end at 1500; the viewport shows 600 to 1300, the composer covers its bottom 100.
+        const state = buildState({ positions: [0, 900], sizes: [900, 600], scroll: 600, scrollLength: 700 });
+        expect(lastRowBelowView(state, 100)).toBe(true);
+        expect(lastRowBelowView({ ...state, scroll: 860 }, 100)).toBe(false);
+        expect(lastRowBelowView({ ...state, scroll: 859 }, 100)).toBe(true);
+        expect(lastRowBelowView(buildState({ positions: [], sizes: [] }), 0)).toBe(false);
     });
 });

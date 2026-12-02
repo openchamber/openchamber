@@ -103,7 +103,19 @@ export function createOctokit(token: AuthJson, accountId = '', host = ''): Ident
   if (isString(token)) hash.update(token);
   else hash.update(token);
   const cacheIdentity = `github:${hash.digest('base64url')}`;
-  const options: ConstructorParameters<typeof Octokit>[0] = { auth: token, request: { fetch: createConditionalFetch(cacheIdentity, host) } };
+  const options: ConstructorParameters<typeof Octokit>[0] = {
+    auth: token,
+    request: { fetch: createConditionalFetch(cacheIdentity, host) },
+    log: {
+      debug: () => {},
+      info: () => {},
+      warn: console.warn.bind(console),
+      error: (message: string, ...args: unknown[]) => {
+        if (/^GET \/user\/emails\b.* - (403|404)\b/.test(message)) return;
+        console.error(message, ...args);
+      },
+    },
+  };
   const normalizedHost = String(host ?? '').trim().toLowerCase();
   if (normalizedHost && normalizedHost !== 'github.com') {
     options.baseUrl = gitHubApiBaseUrl(normalizedHost);

@@ -150,12 +150,8 @@ interface ToolEntryOptions {
 export interface ResultFields {
   ok: boolean;
   action: AgentToolInput['action'];
-  data?: Awaited<ReturnType<NonNullable<AgentToolDependencies['executeAction']>>> | {
-    partial: true;
-    partialAction: unknown;
-    sessionId: unknown;
-    directory: unknown;
-  };
+  data?: Awaited<ReturnType<NonNullable<AgentToolDependencies['executeAction']>>>
+    | { partial: true; partialAction: unknown; sessionId: unknown; directory: unknown };
   error?: { message: string; kind: 'usage' | 'runtime' };
   exitCode?: number;
 }
@@ -166,7 +162,7 @@ const ACTIONS = new Set(Object.keys(AGENT_TOOL_ACTION_TITLES));
 const WEB_PARAMETER_NAMES = ['url', 'ref', 'selector', 'text', 'value', 'submit', 'direction', 'viewport', 'label', 'tabId', 'to', 'toSelector', 'key', 'paths', 'accept', 'dialog', 'gone', 'timeoutMs'];
 const MEMORY_ONLY_PARAMETER_NAMES = ['body', 'scope', 'memoryId', 'type'];
 const MEMORY_PARAMETER_NAMES = [...MEMORY_ONLY_PARAMETER_NAMES, 'title'];
-const SCHEDULE_ONLY_PARAMETER_NAMES = ['taskId', 'name', 'targetSessionId', 'daily', 'weekly', 'once', 'time', 'cron', 'timezone', 'disabled', 'runInWorktree', 'baseBranch', 'cleanupWorktree'];
+const SCHEDULE_ONLY_PARAMETER_NAMES = ['taskId', 'name', 'targetSessionId', 'daily', 'weekly', 'once', 'time', 'cron', 'timezone', 'disabled', 'permissionAutoAccept', 'runInWorktree', 'baseBranch', 'cleanupWorktree'];
 const SCHEDULE_PARAMETER_NAMES = [...SCHEDULE_ONLY_PARAMETER_NAMES, 'projectId', 'directory', 'prompt', 'model', 'variant', 'agent', 'goal', 'goalTokenBudget'];
 
 const SCHEDULE_PARAMETER_OVERRIDES = {
@@ -233,6 +229,7 @@ const ALL_PARAMETER_PROPERTIES = {
   cron: { type: 'string' },
   timezone: { type: 'string', description: 'IANA' },
   disabled: { type: 'boolean' },
+  permissionAutoAccept: { type: 'boolean', description: 'New task sessions auto-accept permission requests; only when the user asks. Not with targetSessionId' },
   runInWorktree: { type: 'boolean', description: 'Run each run in a fresh worktree of the project (git only); conflicts with targetSessionId' },
   baseBranch: { type: 'string', description: 'Source ref the isolated run branches from (git only); default the checked-out HEAD at run time' },
   cleanupWorktree: { type: 'boolean', description: 'False keeps the run\'s worktree and branch for review; default removes them when the run settles (git only)' },
@@ -286,7 +283,7 @@ const MEMORY_PARAMETER_PROPERTIES = {
 
 const KNOWLEDGE_PARAMETER_PROPERTIES = {
   ...pickParameters(['projectId', 'directory']),
-  kind: { type: 'string', enum: ['note', 'todo', 'plan'] },
+  kind: { type: 'string', enum: ['note', 'todo', 'plan'], description: 'On list: only that kind; the other lists come back empty' },
   id: { type: 'string', description: 'From list or save; omit on save to create' },
   body: { type: 'string', description: 'Note at most 3000 characters, todo 1000, plan (whole markdown) 200000' },
   completed: { type: 'boolean', description: 'Todo state; false reopens it' },
@@ -408,7 +405,7 @@ export const managedPermissionRules = ({ includeWorkflow = false }: Pick<PluginO
 );
 
 const CONTROL_TOOL_DESCRIPTION = "OpenChamber projects, sessions and worktrees. One action per call; projectId or directory scope it, default this session's directory. "
-  + "A session you create, send to or fork belongs to the user, who follows and talks to it. Dispatch one when the user asks, even for work related to yours, with any agent, optionally in a new worktree. A session you start to get work done and collect its answer takes ownWork, also when the user told you to delegate; smaller pieces go to the subagent tool. A dispatch returns at once; returnResult brings its final answer back here as a message. session.send always starts a new prompt. "
+  + "A session you create, send to or fork belongs to the user, who follows and talks to it. Dispatch one when the user asks, even for work related to yours, with any agent, optionally in a new worktree. A session you start to get work done and collect its answer takes ownWork on create or returnResult on send or fork, also when the user told you to delegate; smaller pieces go to the subagent tool. A dispatch returns at once; returnResult brings its final answer back here as a message. session.send always starts a new prompt. "
   + "session.moveToWorktree moves this session into a new worktree on a new branch from the default branch, taking the changed files you name in carry. It can help when the checkout looks busy: someone's pull request branch, uncommitted changes, another session here, a branch changed between your messages. Whether that fits depends on how the user works: ask, unless the request already calls for separate work, such as a pull request of its own. Unlike git worktree add, the session moves along and the branch starts from the default branch. "
   + "This tool cannot delete sessions or worktrees.";
 
@@ -843,22 +840,20 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     keepAliveMs,
   } = dependencies;
   const projectActions = dependencies.projectActions ? createProjectActionsTool(dependencies.projectActions) : null;
-  const pluginRoot = path.join(instanceDir, 'agent-tool');
-  const pluginDirectory = path.join(pluginRoot, PLUGIN_ID);
-  const pluginPath = path.join(pluginDirectory, 'index.js');
-  const pluginManifestPath = path.join(pluginDirectory, 'package.json');
+  const pluginDirectory = path.join(instanceDir, 'agent-tool', PLUGIN_ID);
   let activeToken: string | null = null;
 
   const { callbackHost, isSameMachineAddress } = createCallbackAddress(getActiveHost);
 
-  const materializePlugin = async ({ includeControl = true, includeSchedule = false, includeWeb = true, includeMemory = true, includeKnowledge = false, includeNotify = false, includeRender = false, includeShare = false, includeImage = false, includeSecret = false, includeUsage = false, includeTerminal = false, includeActions = false, includeWorkflow = false }: PluginOptions = {}) => {
+  const materializePlugin = async ({ includeControl = true, includeSchedule = false, includeWeb = true, includeMemory = true, includeKnowledge = false, includeNotify = false, includeRender = false, includeShare = false, includeImage = false, includeSecret = false, includeUsage = false, includeTerminal = false, includeActions = false, includeWorkflow = false }: PluginOptions = {}, targetDir = instanceDir) => {
     if (!includeControl && !includeSchedule && !includeWeb && !includeMemory && !includeKnowledge && !includeNotify && !includeRender && !includeImage && !includeSecret && !includeUsage && !includeTerminal && !includeActions && !includeWorkflow) {
       throw new Error('At least one OpenChamber managed tool must be enabled to inject the plugin');
     }
-    await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await fsPromises.writeFile(pluginManifestPath, PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(pluginPath, createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare: includeRender && includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }), { mode: 0o600 });
-    return pluginDirectory;
+    const directory = path.join(targetDir, 'agent-tool', PLUGIN_ID);
+    await fsPromises.mkdir(directory, { recursive: true });
+    await fsPromises.writeFile(path.join(directory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
+    await fsPromises.writeFile(path.join(directory, 'index.js'), createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare: includeRender && includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow }), { mode: 0o600 });
+    return directory;
   };
 
   const createChildEnv = () => {
@@ -1013,6 +1008,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
   return {
     pluginDirectory,
     materializePlugin,
+    useChildToken: (token: string) => { activeToken = token; },
     createChildEnv,
     ensureBridgeCredentials,
     authorizeRequest: authorize,

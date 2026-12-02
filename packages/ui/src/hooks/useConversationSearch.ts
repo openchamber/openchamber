@@ -22,8 +22,6 @@ const EMPTY_COUNTS = new Map<string, number>();
 
 export function useConversationSearch({ enabled, text, lifecycle, searchIn, author, metadataItems, directories, isAdmitted, branchOnly = false, contentDebounceMs = 150, pageSize = 20 }: Options) {
   const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled);
-  const messageSearchReasoningEnabled = useUIStore((state) => state.messageSearchReasoningEnabled);
-  const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
   const metadata = React.useMemo(() => (enabled && searchIn !== 'messages' ? rankConversationMetadata(metadataItems, text, { titlesOnly: searchIn === 'titles', branchOnly }) : EMPTY_MATCHES), [branchOnly, enabled, metadataItems, searchIn, text]);
   const metadataIds = React.useMemo(() => (enabled ? metadata.map((match) => match.sessionId) : EMPTY_IDS), [enabled, metadata]);
   const canCount = metadataIds.length <= 200;
@@ -36,13 +34,12 @@ export function useConversationSearch({ enabled, text, lifecycle, searchIn, auth
       return counts;
     }, new Map<string, number>());
   }, [enabled, metadataIds, metadataItems]);
-  const reasoningAvailable = messageSearchReasoningEnabled && showReasoningTraces;
-  const normalizedAuthor = author === 'reasoning' && !reasoningAvailable ? 'any' : author;
+  const normalizedAuthor = author === 'reasoning' ? 'any' : author;
   const [runtimeKey, setRuntimeKey] = React.useState(getRuntimeKey);
   const [content, setContent] = React.useState<ContentState>(idle);
   const [pagingKey, setPagingKey] = React.useState<string | null>(null);
   const metadataIdsKey = canCount ? [...metadataIds].sort().join('\n') : 'too-many';
-  const requestKey = `${runtimeKey}\0${enabled}\0${text}\0${lifecycle}\0${searchIn}\0${(directories ?? []).join('\n')}\0${normalizedAuthor}\0${reasoningAvailable}\0${messageSearchEnabled}\0${isVSCodeRuntime()}\0${metadataIdsKey}`;
+  const requestKey = `${runtimeKey}\0${enabled}\0${text}\0${lifecycle}\0${searchIn}\0${(directories ?? []).join('\n')}\0${normalizedAuthor}\0${messageSearchEnabled}\0${isVSCodeRuntime()}\0${metadataIdsKey}`;
   const requestKeyRef = React.useRef(requestKey);
   const scopeRef = React.useRef({ directories, exclude: canCount ? metadataIds : undefined });
   scopeRef.current = { directories, exclude: canCount ? metadataIds : undefined };
@@ -64,8 +61,8 @@ export function useConversationSearch({ enabled, text, lifecycle, searchIn, auth
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       setContent({ ...idle, key: requestKey, status: { kind: 'loading' } });
-      const role = normalizedAuthor === 'user' ? 'user' : normalizedAuthor === 'assistant' ? 'assistant' : normalizedAuthor === 'reasoning' ? 'reasoning' : null;
-      searchConversations({ query: text, lifecycle, ...scopeRef.current, role, includeReasoning: reasoningAvailable, limit: pageSize, signal: controller.signal }).then(async (result) => {
+      const role = normalizedAuthor === 'user' ? 'user' : normalizedAuthor === 'assistant' ? 'assistant' : null;
+      searchConversations({ query: text, lifecycle, ...scopeRef.current, role, limit: pageSize, signal: controller.signal }).then(async (result) => {
         if (controller.signal.aborted || generationRef.current !== generation || requestKeyRef.current !== requestKey) return;
         if (result.status === 'query-too-short') { setContent({ ...idle, key: requestKey, status: { kind: 'too-short' } }); return; }
         if (result.status === 'unavailable') {
@@ -87,7 +84,7 @@ export function useConversationSearch({ enabled, text, lifecycle, searchIn, auth
       pagingOperationRef.current = null;
       if (generationRef.current === generation) generationRef.current += 1;
     };
-  }, [enabled, text, lifecycle, searchIn, normalizedAuthor, messageSearchEnabled, pageSize, requestKey, contentDebounceMs, reasoningAvailable]);
+  }, [enabled, text, lifecycle, searchIn, normalizedAuthor, messageSearchEnabled, pageSize, requestKey, contentDebounceMs]);
 
   const shown = content.key === requestKey ? content : idle;
   const contentHitBySession = React.useMemo(() => {
@@ -126,7 +123,7 @@ export function useConversationSearch({ enabled, text, lifecycle, searchIn, auth
     pagingOperationRef.current = operation;
     const controller = new AbortController();
     pageControllerRef.current = controller;
-    const role = normalizedAuthor === 'user' ? 'user' : normalizedAuthor === 'assistant' ? 'assistant' : normalizedAuthor === 'reasoning' ? 'reasoning' : null;
+    const role = normalizedAuthor === 'user' ? 'user' : normalizedAuthor === 'assistant' ? 'assistant' : null;
     setPagingKey(key);
     setContent((current) => current.key === key && current.status.kind === 'ready' ? { ...current, status: { ...current.status, pageError: false } } : current);
     const failPage = () => {
@@ -139,12 +136,12 @@ export function useConversationSearch({ enabled, text, lifecycle, searchIn, auth
       if (pageControllerRef.current === controller) pageControllerRef.current = null;
       setPagingKey((current) => (current === key ? null : current));
     };
-    void searchConversations({ query: text, lifecycle, ...scopeRef.current, role, includeReasoning: reasoningAvailable, before: content.next, limit: pageSize, signal: controller.signal }).then((result) => {
+    void searchConversations({ query: text, lifecycle, ...scopeRef.current, role, before: content.next, limit: pageSize, signal: controller.signal }).then((result) => {
       if (controller.signal.aborted || generationRef.current !== generation || requestKeyRef.current !== key) return;
       if (result.status !== 'ok') { failPage(); return; }
       setContent((current) => current.key === key ? { ...current, hits: [...current.hits, ...result.hits], next: result.next, status: current.status.kind === 'ready' ? { ...current.status, hasMore: result.next !== null, pageError: false } : current.status } : current);
     }, failPage).finally(finish);
-  }, [content, lifecycle, normalizedAuthor, pageSize, reasoningAvailable, text]);
+  }, [content, lifecycle, normalizedAuthor, pageSize, text]);
 
   const contentReady = shown.status.kind === 'ready';
   const exactDirectoryTotals = React.useMemo(() => {

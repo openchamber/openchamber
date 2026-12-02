@@ -46,6 +46,7 @@ export const HelpDialog: React.FC = () => {
   const isHelpDialogOpen = useUIStore((state) => state.isHelpDialogOpen);
   const setHelpDialogOpen = useUIStore((state) => state.setHelpDialogOpen);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
 
   const shortcuts: ShortcutSection[] = [
     {
@@ -377,7 +378,7 @@ export const HelpDialog: React.FC = () => {
             const action = shortcut.id ? getShortcutAction(shortcut.id) : undefined;
             const descriptionKey = shortcut.descriptionKey
               ?? (action?.customizable ? action.settingsLabelKey : undefined);
-            if (!descriptionKey || (action && !isShortcutAvailable(action))) return null;
+            if (!descriptionKey || (action && !isShortcutAvailable(action, overviewFeatureAvailable))) return null;
             if (shortcut.id && !getEffectiveShortcutCombo(shortcut.id, shortcutOverrides)) {
               return null;
             }

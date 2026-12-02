@@ -5,10 +5,10 @@ import { canChangeReferenceBase } from './referenceBaseChange';
 const changeable = { linked: false, baseChange: true, hasContext: true, hasOnChanged: true };
 
 describe('the base pencil on the branch row', () => {
-  test('is hidden only when the host explicitly denies branch write access', () => {
+  test('is offered only when branch writes are allowed', () => {
     expect(canChangeReferenceBase({ ...changeable, branchWriteAccess: false })).toBe(false);
     expect(canChangeReferenceBase({ ...changeable, branchWriteAccess: true })).toBe(true);
-    expect(canChangeReferenceBase(changeable)).toBe(true);
+    expect(canChangeReferenceBase(changeable)).toBe(false);
   });
 
   test('is hidden without the host write, a read context, or a refresh to run', () => {

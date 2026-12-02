@@ -21,6 +21,17 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 
 ## Decisions
 
+### Why the desktop window's token is not a trusted device
+
+The desktop main process starts this server in its own process and opens a window
+on it. `desktop-local-token.ts` holds one random token main issues at launch; it
+lives only in memory, is replaced at the next launch, and `authenticateBearerToken`
+accepts it from a loopback peer outside the relay without touching the store. It authenticates as an in-memory `desktop-local` record, the kind the management routes treat as the owner, so the window can pair, list and revoke devices. A
+device record would put the window in the trusted-device list, where revoking it
+would lock the owner's own window out, and would have to exist before the server
+starts so the window can paint without waiting. The decision and the window side
+are in `packages/electron/DOCUMENTATION.md`.
+
 ### Why raw inputs and stored records have separate types
 
 HTTP routes pass unparsed body fields to creation and redemption, and both stores

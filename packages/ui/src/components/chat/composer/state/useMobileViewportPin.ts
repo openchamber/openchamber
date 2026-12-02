@@ -66,9 +66,10 @@ function createPinTracker(measure: () => boolean): PinTracker {
     return { wake, stop };
 }
 
-function listenForPinMoves(form: HTMLFormElement, vv: VisualViewport, wake: () => void): () => void {
+function listenForPinMoves(form: HTMLFormElement, vv: VisualViewport, wake: () => void, slot?: Element): () => void {
     const resize = new ResizeObserver(wake);
     resize.observe(form);
+    if (slot) resize.observe(slot);
     form.addEventListener('focusin', wake);
     form.addEventListener('pointerdown', wake);
     vv.addEventListener('resize', wake);
@@ -135,32 +136,51 @@ export function useMobileViewportPin(options: MobileViewportPinOptions): void {
         if (!isDraftScreen && !isAndroidBrowser()) return;
         const vv = window.visualViewport;
         const form = formRef.current;
-        if (!vv || !form) return;
+        const slot = form?.closest('[data-composer-slot]');
+        if (!vv || !form || !slot) return;
 
-        const rect = form.getBoundingClientRect();
-        form.style.position = 'fixed';
-        form.style.left = `${Math.floor(rect.left)}px`;
-        form.style.width = `${Math.floor(rect.width)}px`;
-        form.style.zIndex = '40';
-        form.style.background = 'var(--background)';
-
+        let lastLeft: number | undefined;
+        let lastWidth: number | undefined;
         let lastTop = Number.NaN;
         const tracker = createPinTracker(() => {
+            const rect = slot.getBoundingClientRect();
+            const vvLeft = vv.offsetLeft;
+            const left = Math.ceil(Math.max(rect.left, vvLeft));
+            const width = Math.floor(Math.min(rect.right, vvLeft + vv.width)) - left;
+            const hasBounds = width > 0;
+            const pinning = lastWidth === undefined;
+            if (pinning && !hasBounds) return false;
+
             const layoutBottom = document.documentElement.clientHeight;
             const vvBottom = vv.offsetTop + vv.height;
+            if (pinning) {
+                form.style.position = 'fixed';
+                form.style.zIndex = '40';
+                form.style.background = 'var(--background)';
+            }
+            if (hasBounds) {
+                if (left !== lastLeft) {
+                    lastLeft = left;
+                    form.style.left = `${left}px`;
+                }
+                if (width !== lastWidth) {
+                    lastWidth = width;
+                    form.style.width = `${width}px`;
+                }
+            }
             const top = Math.max(0, Math.floor(Math.min(vvBottom, layoutBottom) - form.offsetHeight));
             if (top === lastTop) return false;
             lastTop = top;
             form.style.top = `${top}px`;
             return true;
         });
-        const stopListening = listenForPinMoves(form, vv, tracker.wake);
+        const stopListening = listenForPinMoves(form, vv, tracker.wake, slot);
         tracker.wake();
 
         return () => {
             stopListening();
             tracker.stop();
-            releaseForm(form);
+            if (lastWidth !== undefined) releaseForm(form);
         };
     }, [formRef, isDraftScreen, isFocused, isFullscreen, isMobile]);
 

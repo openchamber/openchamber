@@ -622,6 +622,61 @@ describe('settings runtime', () => {
     } finally { watch?.stop(); await cleanup(); }
   });
 
+  it('lets an already-running managed config refresh seed missing preferences during reconciliation', async () => {
+    const startSettingsRead = Promise.withResolvers();
+    let runningRefresh = Promise.resolve();
+    const refreshed = vi.fn(() => {
+      startSettingsRead.resolve();
+      return runningRefresh;
+    });
+    const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime({
+      onManagedPluginSettingsChanged: refreshed,
+    });
+    const preferences = path.join(tempRoot, 'preferences.json');
+    let watch;
+    try {
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":false}');
+      await fsPromises.writeFile(preferences, '{');
+      watch = runtime.watchSettingsFiles({ onChange: () => {} });
+      await watch.ready;
+      await fsPromises.unlink(preferences);
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":true}');
+      runningRefresh = startSettingsRead.promise.then(async () => { await runtime.readSettingsFromDiskMigrated(); });
+      await runtime.reconcileExternalSettings({ source: 'settings', changedKeys: ['agentWebToolEnabled'] });
+      expect(refreshed).toHaveBeenCalledOnce();
+      expect(JSON.parse(await fsPromises.readFile(preferences, 'utf8'))).toEqual({ version: 1, fields: {} });
+    } finally { watch?.stop(); startSettingsRead.resolve(); await runningRefresh; await cleanup(); }
+  });
+
+  it('applies and announces a reconciled edit if lock cleanup fails after publication', async () => {
+    const refreshed = vi.fn();
+    const announced = vi.fn();
+    const { runtime, settingsFilePath, cleanup } = await createRuntime({ onManagedPluginSettingsChanged: refreshed });
+    const unsubscribe = runtime.subscribeTakenInSettings(announced);
+    const unlink = fsPromises.unlink;
+    let watch;
+    let unlinkSpy;
+    try {
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":false}');
+      watch = runtime.watchSettingsFiles({ onChange: () => {} });
+      await watch.ready;
+      await fsPromises.writeFile(settingsFilePath, '{"agentWebToolEnabled":true}');
+      const change = { source: 'settings', changedKeys: ['agentWebToolEnabled'] };
+      unlinkSpy = vi.spyOn(fsPromises, 'unlink').mockImplementation(async (filePath) => {
+        if (filePath === `${settingsFilePath}.lock`) {
+          throw Object.assign(new Error('Injected lock unlink failure'), { code: 'EIO' });
+        }
+        return unlink(filePath);
+      });
+      await expect(runtime.reconcileExternalSettings(change)).rejects.toMatchObject({ code: 'SOURCE_CONTROL_LOCK_FAILED' });
+      unlinkSpy.mockRestore();
+      expect(refreshed).toHaveBeenCalledOnce();
+      expect(announced).toHaveBeenCalledExactlyOnceWith([change]);
+      await expect(runtime.reconcileExternalSettings(change)).resolves.toEqual([]);
+      expect(refreshed).toHaveBeenCalledOnce();
+    } finally { unlinkSpy?.mockRestore(); unsubscribe(); watch?.stop(); await cleanup(); }
+  });
+
   it('gives an edited surface its new selection without removing the inherited selection of another surface', async () => {
     const { runtime, tempRoot, cleanup } = await createRuntime({ mergePersistedSettings: (current, changes) => ({ ...current, ...changes }) });
     try {
@@ -1481,6 +1536,32 @@ describe('settings runtime', () => {
 describe('settings runtime: preferences.json split', () => {
   const readJson = async (filePath) => JSON.parse(await fsPromises.readFile(filePath, 'utf8'));
 
+  it('publishes the initial preferences only once when startup readers overlap', async () => {
+    const readerCount = 7;
+    const initialReads = Promise.withResolvers();
+    let completedReads = 0;
+    const readFile = async (filePath, ...args) => {
+      try {
+        return await fsPromises.readFile(filePath, ...args);
+      } finally {
+        if (path.basename(filePath) === 'preferences.json') {
+          if (++completedReads === readerCount) initialReads.resolve();
+          await initialReads.promise;
+        }
+      }
+    };
+    const writeFile = vi.fn(fsPromises.writeFile);
+    const { runtime, tempRoot, cleanup } = await createRuntime({ fs: { ...fsPromises, readFile, writeFile } });
+    try {
+      const results = await Promise.all(Array.from({ length: readerCount }, () => runtime.readSettingsFromDisk()));
+      expect(results).toEqual(Array.from({ length: readerCount }, () => ({})));
+      expect(writeFile.mock.calls.filter(([file]) => file.includes('preferences.json.tmp-'))).toHaveLength(1);
+      expect(await readJson(path.join(tempRoot, 'preferences.json'))).toEqual({ version: 1, fields: {} });
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('seeds preferences.json from the profile keys of an existing settings.json and leaves that file intact', async () => {
     const { runtime, settingsFilePath, tempRoot, cleanup } = await createRuntime();
     try {
@@ -1846,6 +1927,96 @@ describe('settings runtime: notification templates', () => {
       });
     } finally {
       await cleanup();
+    }
+  });
+});
+
+describe('settings runtime with the real sanitizer', () => {
+  it('loads projects and allows subsequent saves when settings.json and preferences.json hold empty usage and effort maps', async () => {
+    const { createSettingsHelpers } = await import('./settings-helpers.js');
+    const helpers = createSettingsHelpers({
+      normalizePathForPersistence: (value) => value,
+      normalizeDirectoryPath: (value) => value,
+      normalizeTunnelBootstrapTtlMs: (value) => value,
+      normalizeTunnelSessionTtlMs: (value) => value,
+      normalizeTunnelProvider: (value) => value,
+      normalizeTunnelMode: (value) => value,
+      normalizeOptionalPath: (value) => value,
+      normalizeManagedRemoteTunnelHostname: (value) => value,
+      normalizeManagedRemoteTunnelPresets: () => undefined,
+      normalizeManagedRemoteTunnelPresetTokens: () => undefined,
+      normalizeStringArray: (input) => (Array.isArray(input) ? input : []),
+      sanitizeModelRefs: () => undefined,
+      sanitizeSkillCatalogs: () => undefined,
+      sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+    });
+
+    const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-settings-empty-usage-'));
+    try {
+      const projectPath = path.join(tempRoot, 'project');
+      await fsPromises.mkdir(projectPath);
+      const settingsFilePath = path.join(tempRoot, 'settings.json');
+      const preferencesFilePath = path.join(tempRoot, 'preferences.json');
+      const projectId = createProjectIdFromPath(projectPath);
+      const savedGroups = { openai: { customGroups: [{ id: 'g', label: 'G', models: ['gpt'], order: 0 }] } };
+
+      await fsPromises.writeFile(settingsFilePath, JSON.stringify({
+        projects: [{ id: projectId, path: projectPath }],
+        activeProjectId: projectId,
+        usageSelectedModels: {},
+      }));
+      await fsPromises.writeFile(preferencesFilePath, JSON.stringify({
+        version: 1,
+        fields: {
+          usageSelectedModels: { value: {}, updatedAt: 1 },
+          usageCollapsedFamilies: { value: {}, updatedAt: 1 },
+          usageExpandedFamilies: { value: { claude: ['sonnet'] }, updatedAt: 1 },
+          usageModelGroups: { value: savedGroups, updatedAt: 1 },
+          recentEfforts: { value: {}, updatedAt: 1 },
+          lastUsedEfforts: { value: {}, updatedAt: 1 },
+        },
+      }));
+
+      const runtime = createSettingsRuntime({
+        fsPromises,
+        path,
+        crypto,
+        SETTINGS_FILE_PATH: settingsFilePath,
+        sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : undefined),
+        sanitizeSettingsUpdate: helpers.sanitizeSettingsUpdate,
+        mergePersistedSettings: helpers.mergePersistedSettings,
+        normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
+        normalizeStringArray: (values) => (Array.isArray(values) ? values.filter((v) => typeof v === 'string') : []),
+        formatSettingsResponse: helpers.formatSettingsResponse,
+        resolveDirectoryCandidate: (value) => value,
+        normalizeManagedRemoteTunnelHostname: (value) => value,
+        normalizeManagedRemoteTunnelPresets: (value) => value,
+        normalizeManagedRemoteTunnelPresetTokens: (value) => value,
+        syncManagedRemoteTunnelConfigWithPresets: async () => {},
+        upsertManagedRemoteTunnelToken: async () => {},
+      });
+
+      const initial = await runtime.readSettingsFromDiskMigrated();
+      expect(initial.projects).toEqual([expect.objectContaining({ id: projectId, path: projectPath })]);
+
+      const malformed = await runtime.persistSettings({ usageExpandedFamilies: { claude: 42 } });
+      expect(malformed.usageExpandedFamilies).toEqual({ claude: ['sonnet'] });
+      const keptPreferences = JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8'));
+      expect(keptPreferences.fields.usageExpandedFamilies.value).toEqual({ claude: ['sonnet'] });
+      expect((await runtime.readSettingsFromDiskMigrated()).usageExpandedFamilies).toEqual({ claude: ['sonnet'] });
+
+      const malformedGroups = await runtime.persistSettings({ usageModelGroups: { anthropic: { customGroups: 42 } } });
+      expect(malformedGroups.usageModelGroups).toEqual(savedGroups);
+      expect(JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8')).fields.usageModelGroups.value).toEqual(savedGroups);
+
+      const saved = await runtime.persistSettings({ usageExpandedFamilies: { claude: [] } });
+      expect(saved.projects).toEqual([expect.objectContaining({ id: projectId, path: projectPath })]);
+      expect(saved.usageExpandedFamilies).toEqual({});
+
+      const storedPreferences = JSON.parse(await fsPromises.readFile(preferencesFilePath, 'utf8'));
+      expect(storedPreferences.fields.usageExpandedFamilies.value).toEqual({});
+    } finally {
+      await fsPromises.rm(tempRoot, { recursive: true, force: true });
     }
   });
 });

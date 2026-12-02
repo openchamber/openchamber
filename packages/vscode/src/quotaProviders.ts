@@ -12,7 +12,9 @@ import { isRecord, toProviderEntity } from './opencode-config-v2';
 import { fetchExeDevUsage } from './exeDevQuota';
 import { readConsoleBudgets, withConsoleBudgets, type ConsoleBudgets } from '../../web/server/lib/quota/console-budgets.js';
 import { miniMaxStatusError } from '../../web/server/lib/quota/providers/minimax-status.js';
+import { codexUnauthorizedMessage } from '../../web/server/lib/quota/providers/codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from '../../web/server/lib/quota/providers/codex-cli.js';
+import { codexCredentialEntry } from '../../web/server/lib/quota/providers/codex-credential.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
 import { formatCredits } from '../../web/server/lib/quota/utils/formatters.js';
 import { fetchCursorSummaryWindow } from '../../web/server/lib/quota/providers/cursor-summary.js';
@@ -723,8 +725,7 @@ export const listConfiguredQuotaProviders = async () => {
     configured.add('claude');
   }
 
-  const openaiAuth = normalizeAuthEntry(getAuthEntry(auth, ['openai', 'codex', 'chatgpt']));
-  if (openaiAuth && ((openaiAuth as Record<string, unknown>).access || (openaiAuth as Record<string, unknown>).token)) {
+  if (codexCredentialEntry(auth)) {
     configured.add('codex');
   }
 
@@ -856,7 +857,7 @@ const codexUsageFromCli = async (): Promise<ProviderResult | null> => {
 
 const fetchCodexQuota = async (): Promise<ProviderResult> => {
   const auth = await readOpenCodeCredentials();
-  const entry = normalizeAuthEntry(getAuthEntry(auth, ['openai', 'codex', 'chatgpt'])) as Record<string, unknown> | null;
+  const entry = codexCredentialEntry(auth);
   const accessToken = (entry?.access as string | undefined) ?? (entry?.token as string | undefined);
   const accountId = entry?.accountId as string | undefined;
 
@@ -866,10 +867,9 @@ const fetchCodexQuota = async (): Promise<ProviderResult> => {
     const response = await requestCodexUsage(accessToken, accountId);
     if (response.ok) return codexUsageResult(await codexUsagePayloadOf(response));
     if (response.status !== 401) return codexFailure(`API error: ${response.status}`);
-
     const body = codexErrorBodySchema.safeParse(await response.json().catch(unlessTimedOut));
     if (!body.success || body.data.error.type !== 'rejected_by_access_enforcement') {
-      return codexFailure('Session expired \u2014 please re-authenticate with OpenAI');
+      return codexFailure(codexUnauthorizedMessage(entry));
     }
     return await codexUsageFromCli()
       ?? codexFailure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');

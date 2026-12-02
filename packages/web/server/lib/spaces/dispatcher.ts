@@ -157,6 +157,7 @@ const FORWARDED_RESPONSE_HEADERS = new Set([
   'date',
   'x-accel-buffering',
   'x-next-cursor',
+  'x-file-encoding',
 ]);
 
 const DROPPED_QUERY_PARAMETERS = ['oc_url_token', 'oc_client_token'];

@@ -124,7 +124,7 @@ const toControlError = (cause: unknown, model: string) => {
   const tag = controlErrorFields(cause)?._tag;
   const message = asNonEmptyString(controlErrorFields(cause)?.message) || 'Image generation failed';
   if (tag === 'ModelNotFoundError') {
-    return new OpenChamberControlError(`The image model ${model} is no longer available. Ask the user to choose another in Settings > General > OpenChamber Tools`, 409);
+    return new OpenChamberControlError(`${message.replace(/[.\s]+$/, '')}. If this keeps happening, ask the user to choose another image model in Settings > General > OpenChamber Tools`, 409);
   }
   if (tag === 'UnsupportedModelError') {
     return new OpenChamberControlError(`${model} cannot generate images. Ask the user to choose an image model in Settings > General > OpenChamber Tools`, 409);

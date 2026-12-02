@@ -21,4 +21,12 @@ test('reads saved state and drops broken bounds', () => {
   );
   assert.deepEqual(readContextWindowState({ owners: 'yes', bounds: { x: 'a', y: 0, width: 1, height: 1 } }), { owners: [], bounds: null });
   assert.deepEqual(readContextWindowState(undefined), { owners: [], bounds: null });
+  assert.equal(
+    readContextWindowState({ owners: [], bounds: { x: 10, y: 20, width: 800, height: 600, maximized: true, boundsSource: 'normal' } }).bounds.boundsSource,
+    'normal',
+  );
+  assert.equal(
+    readContextWindowState({ owners: [], bounds: { x: 0, y: 0, width: 1600, height: 1000, maximized: false, fullscreen: true } }).bounds.fullscreen,
+    true,
+  );
 });

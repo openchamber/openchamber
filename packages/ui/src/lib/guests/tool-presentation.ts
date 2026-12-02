@@ -60,7 +60,7 @@ export const matchGuestToolRule = (rules: readonly GuestToolRule[], fullToolName
 let cachedGuests: readonly InstalledGuest[] | null = null;
 let cachedRules: GuestToolRule[] = EMPTY_RULES;
 
-const rulesForCatalog = (guests: readonly InstalledGuest[]): GuestToolRule[] => {
+export const rulesForCatalog = (guests: readonly InstalledGuest[]): GuestToolRule[] => {
   if (guests !== cachedGuests) {
     cachedGuests = guests;
     cachedRules = compileGuestToolRules(guests);

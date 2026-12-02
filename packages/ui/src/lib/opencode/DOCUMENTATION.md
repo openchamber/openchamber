@@ -129,6 +129,7 @@ generic rendering.
   states. Text and reasoning ordinals count separately by kind, and tool parts
   use call IDs. A text item followed by another content item is sealed even
   while its message remains open, keeping its final line visible after reload.
+- Use the provider request's start time for live and stored assistant messages so replay leaves their sequence intact.
 - Inbox projection marks user and synthetic rows pending until a delivery event
   or a history read confirms them. An enqueue echo does not prove delivery.
 - Local interrupted message and tool closures yield to later server completions.
@@ -152,14 +153,15 @@ generic rendering.
 - Config folding preserves named entries from lower-priority documents. Policy
   decisions read every document because the effective document retains only the
   last policy list. Policy ordering and legacy resource spellings mirror
-  OpenCode; connected Console workspace statements are outside this read.
+  OpenCode. The pinned OpenCode returns a connected Console workspace's config
+  as one more document, so its policies are read too; that document can come
+  without a file path, and Settings then names no deciding file.
+  Provider policy matching uses the server's config paths to follow Windows
+  case-insensitive matching even when Settings runs on a different device.
 
 ### Transcript and result contracts
 
-- Message lookup walks cursor pages until a match or exhaustion, with a repeated
-  cursor ending the walk. A fixed window cannot prove absence because plumbing
-  messages can displace conversation records. Evicted history resumes from the
-  oldest retained message using OpenCode's cursor format.
+- Message lookup walks cursor pages until a match or exhaustion. Callers that need proof of absence, such as `/fork`, follow the server cursor with the default page size. An explicit limit makes the SDK adapter drop the cursor on a short page, which cannot prove exhaustion. These lookups reject a repeated cursor or an empty page that promises more history. They also verify the anchor of an empty continuation: OpenCode returns an empty page both at the start of history and when a concurrent revert deletes the anchor. If that record no longer exists, the read fails. Other lookups stop at a repeated cursor. Evicted history resumes from the oldest retained message using OpenCode's cursor format.
 - Context records are admitted before their prompt or slash command. Visible
   context IDs precede the prompt ID. A staged revert commits before any context
   is admitted because committing deletes records beyond its boundary. The
@@ -190,6 +192,15 @@ generic rendering.
 
 ### Catalogs and tool input
 
+- Model catalog reads, including image models, wait for the plugins of each contributing location.
+  After an empty plugin list, a successful empty `debug.location.list` allows
+  the read to proceed for backends without native locations. Native OpenCode
+  registers the location before answering the plugin request, so a cold
+  native catalog still waits for activation. An inventory probe runs alongside
+  plugin polling, so neither a stalled probe nor a transient plugin retry failure
+  delays a native catalog after activation. A successful empty probe can release
+  a stalled plugin retry. A failed inventory probe does not bypass the wait.
+  A failed plugin read is retried only while the inventory probe is pending.
 - Integration snapshots belong to the runtime and the directory they were read
   for (the Providers page reads for the project selected in Settings), and are
   provisional when Settings opens. A read first waits for that location's

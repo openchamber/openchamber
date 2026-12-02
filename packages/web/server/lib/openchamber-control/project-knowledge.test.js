@@ -120,6 +120,15 @@ describe('project knowledge control actions', () => {
     });
   });
 
+  it('lists only the kind it is asked for, so todos are not pushed out by long notes', async () => {
+    const { service, context } = setup();
+    const list = (kind) => service.execute('knowledge.list', { kind }, '/repo');
+    expect(await list('todo')).toMatchObject({ notes: [], todos: context.todos, plans: [] });
+    expect(await list('note')).toMatchObject({ notes: context.notes, todos: [], plans: [] });
+    expect(await list('plan')).toMatchObject({ notes: [], todos: [], plans: [{ id: 'plan-1', path: '/data/plans/plan.md' }] });
+    await expect(list('task')).rejects.toMatchObject({ statusCode: 400 });
+  });
+
   it('dispatches every kind through save and delete', async () => {
     const { service, runtime, context } = setup();
     const owner = createProjectIdFromPath('/repo');

@@ -13,10 +13,12 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -64,6 +66,7 @@ import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
 import { diffReviewedI18n } from './diff-reviewed.i18n';
+import { gitRepositoriesI18n } from './git-repositories.i18n';
 import { contextWindowI18n } from './context-window.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
@@ -183,7 +186,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.hydration.identity': 'Identidade para este servidor',
   'gitView.hydration.authorizationNeeded': 'Alguns submódulos ou arquivos LFS estão em servidores que o OpenChamber ainda não alcança. Escolha uma identidade para cada um e baixe de novo.',
   'gitView.hydration.chooseEndpoint': 'Escolha um servidor',
-  'gitView.hydration.lfsMissing': 'O Git LFS não está instalado. Instale o git-lfs e baixe de novo.',
+  'gitView.hydration.lfsMissing': 'Se necessário, instale o Git LFS no servidor. Execute git lfs install com a conta que executa o OpenChamber e tente baixar de novo.',
   'gitView.hydration.kind.submodule': 'Submódulo',
   'gitView.hydration.kind.lfs': 'Git LFS',
   'gitView.hydration.status.succeeded': 'Concluído',
@@ -191,7 +194,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.hydration.status.cancelled': 'Cancelado',
   'gitView.hydration.status.authorization-required': 'Autorização necessária',
   'gitView.hydration.status.invalid': 'Configuração inválida',
-  'gitView.hydration.status.client-missing': 'Git LFS não instalado',
+  'gitView.hydration.status.client-missing': 'É preciso configurar o Git LFS',
   'gitView.hydration.status.not-needed': 'Não necessário',
   'gitView.publish.title': 'Publicar',
   'gitView.publish.pushTo': 'Push para…',
@@ -228,10 +231,12 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n['pt-BR'],
   ...fileEditorAidsI18n['pt-BR'],
   ...htmlRenderI18n['pt-BR'],
+  ...browserAuthI18n['pt-BR'],
   ...documentToolbarI18n['pt-BR'],
   ...uiBlocksI18n['pt-BR'],
   ...updateDialogCanaryI18n['pt-BR'], ...updateIdleI18n['pt-BR'],
   ...aboutReleaseNotesI18n['pt-BR'],
+  ...connectionUnavailableI18n['pt-BR'],
   ...updateCheckErrorsI18n['pt-BR'],
   ...secretRequestI18n['pt-BR'],
   ...questionsInChatI18n['pt-BR'],
@@ -278,6 +283,7 @@ export const dict: Record<I18nKey, string> = {
   ...integrationsCatalogI18n['pt-BR'],
   ...diffFindI18n['pt-BR'],
   ...diffReviewedI18n['pt-BR'],
+  ...gitRepositoriesI18n['pt-BR'],
   ...contextWindowI18n['pt-BR'],
   ...markdownOutlineI18n['pt-BR'],
   ...markdownGithubI18n['pt-BR'],
@@ -484,6 +490,7 @@ export const dict: Record<I18nKey, string> = {
   "mobile.sessions.showMore": "Mostrar mais {count}",
   "mobile.sessions.search.section.archived": "Arquivadas",
   "mobile.sessions.clearSearchAria": "Limpar busca",
+  "mobile.sessions.showAllAria": "Mostrar todas as sessões",
   "mobile.header.noProject": "Selecione um projeto",
   "mobile.header.activeSession": "Sessão ativa",
   "mobile.header.noSession": "Nenhuma sessão ativa",
@@ -882,6 +889,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.session.export.dialog.confirm": "Exportar",
   "sessions.sidebar.session.status.active": "Sessão ativa",
   "sessions.sidebar.session.status.unread": "Atualizações não lidas",
+  'sessions.sidebar.session.status.failed': 'Último turno falhou',
   "sessions.sidebar.session.status.backgroundSubagent": "Subagente em execução em segundo plano",
   "sessions.sidebar.session.status.backgroundCommand": "Comando em execução em segundo plano",
   "sessions.sidebar.session.status.backgroundImage": "Imagem sendo gerada em segundo plano",
@@ -1029,11 +1037,13 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.sessionDialogs.worktree.label": "Worktree",
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Caminho de worktree não disponível.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "As alterações sem commit serão perdidas.",
+  "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Não foi possível verificar as alterações sem commit. Elas serão perdidas.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Excluir branch remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Informações de branch remota indisponíveis",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Excluir branch local",
   "sessions.sidebar.sessionDialogs.actions.deleting": "Excluindo…",
   "sessions.sidebar.sessionDialogs.actions.deleteWorktree": "Excluir worktree",
+  "sessions.sidebar.sessionDialogs.actions.deleteAnyway": "Excluir mesmo assim",
   "gitView.branch.branchToMergeInto": "Branch de destino do merge",
   "gitView.branch.branchToRebaseOnto": "branch de destino do rebase",
   "gitView.branch.create": "Criar nova branch...",
@@ -1271,7 +1281,7 @@ export const dict: Record<I18nKey, string> = {
   "gitView.stashes.actions.pop": "Pop",
   "gitView.stashes.actions.stashCurrent": "Stash current changes",
   "gitView.stashes.actions.stashCurrentWithCount": "Stash {count} files",
-  "gitView.stashes.confirm.drop": "Drop {ref}?",
+  "gitView.stashes.confirm.drop": "Drop {name}?",
   "gitView.stashes.description": "Save, restore, and clean up Git stashes for this repository.",
   "gitView.stashes.empty.list": "No stashes yet.",
   "gitView.stashes.empty.search": "No matching stashes.",
@@ -1335,7 +1345,7 @@ export const dict: Record<I18nKey, string> = {
   "worktree.bootstrap.toast.failed": "Falha na configuração do worktree",
   "worktree.bootstrap.toast.failedDescription": "O worktree foi criado, mas a configuração em segundo plano não terminou.",
   'worktree.bootstrap.toast.authorizationRequired': 'O OpenChamber não alcança o repositório ou seus submódulos. Configure o acesso em Configurar repositório e tente de novo.',
-  "worktree.bootstrap.toast.lfsClientMissing": "Instale o Git LFS no servidor e tente configurar o worktree novamente.",
+  "worktree.bootstrap.toast.lfsClientMissing": "Se necessário, instale o Git LFS no servidor. Execute git lfs install no servidor com a conta que executa o OpenChamber e tente configurar o worktree novamente.",
   "worktree.bootstrap.toast.invalidConfiguration": "Revise a configuração de submódulos e do Git LFS do repositório e tente novamente.",
   "worktree.bootstrap.toast.repositoryTooManyFiles": "O repositório tem arquivos demais.",
   "worktree.bootstrap.toast.branchNameConflict": "O nome do branch conflita com um branch existente: o mesmo nome, ou um aninhado dentro do outro. Renomeie o branch e crie o worktree novamente.",
@@ -1670,6 +1680,7 @@ export const dict: Record<I18nKey, string> = {
   "contextPanel.browser.crashed": "Esta página parou de responder",
   "contextPanel.browser.crashedHint": "A página falhou várias vezes seguidas. Recarregue para tentar de novo.",
   "contextPanel.browser.devServers.title": "Servidores de desenvolvimento em execução",
+  "contextPanel.browser.devServers.otherFolders": "Outros",
   "projectActions.toast.multipleServers": "Vários servidores iniciaram — escolha um no painel do navegador",
   "contextPanel.browser.devServers.justStarted": "Recém-iniciados",
   "contextPanel.browser.devServers.unavailable": "Não foi possível verificar os servidores de desenvolvimento em execução.",
@@ -1688,6 +1699,7 @@ export const dict: Record<I18nKey, string> = {
   "contextPanel.browser.annotate.commentPlaceholder": "Descreva a mudança...",
   "contextPanel.browser.annotate.submit": "Anexar",
   "contextPanel.tab.closeTabAria": "Fechar aba {label}",
+  "contextPanel.tab.menu.openInMainChat": "Abrir no chat principal",
   "contextPanel.tab.menu.close": "Fechar",
   "contextPanel.tab.menu.closeOthers": "Fechar outras",
   "contextPanel.tab.menu.closeToLeft": "Fechar abas à esquerda",
@@ -1731,6 +1743,7 @@ export const dict: Record<I18nKey, string> = {
   "sidebarFilesTree.toast.revealFailed": "Não foi possível revelar o caminho",
   "sidebarFilesTree.toast.filenameRequired": "O nome de arquivo é obrigatório",
   "sidebarFilesTree.toast.writeNotSupported": "A escrita não é compatível",
+  "sidebarFilesTree.toast.createNotSupported": "Este servidor não consegue criar arquivos com segurança. Atualize o OpenChamber nele para usar Novo arquivo",
   "sidebarFilesTree.toast.fileCreated": "Arquivo criado",
   "sidebarFilesTree.toast.operationFailed": "Não foi possível completar a operación",
   "sidebarFilesTree.toast.uploaded": "Arquivos enviados",
@@ -3290,6 +3303,7 @@ export const dict: Record<I18nKey, string> = {
   "relayConnection.limitReached.title": "O Relay recusou a conexão",
   "relayConnection.limitReached.description": "Dispositivos ou reconexões demais para esta instância. Feche o OpenChamber em outro dispositivo ou aguarde um minuto e tente de novo.",
   "relayConnection.limitReached.retry": "Tentar de novo",
+  "miniChat.window.title": "Minichat",
   "miniChat.header.newSession": "Nova sessão",
   "miniChat.header.session": "Sessão",
   "miniChat.header.defaultAgent": "Agente padrão",
@@ -3503,6 +3517,7 @@ export const dict: Record<I18nKey, string> = {
   "updateDialog.actions.openMobileUpdate": "Abrir atualização",
   "updateDialog.status.updating": "Atualizando...",
   "updateDialog.error.updateFailed": "Não foi possível atualizar",
+  "updateDialog.error.installFailed": "A atualização falhou. O OpenChamber {version} continua em execução.",
   "updateDialog.error.takingLonger": "A atualização está demorando mais do que o esperado. Aguarde um pouco e atualize, ou execute: openchamber update",
   "updateDialog.error.signatureRejected": "A atualização baixada foi rejeitada: a assinatura de código não corresponde a esta instalação. Isso costuma significar que a cópia em execução não foi instalada a partir de uma versão oficial assinada. Instale o OpenChamber a partir de uma versão oficial e atualize novamente.",
   "updateDialog.error.updaterDisabled": "O atualizador parou após uma instalação com falha. Feche o OpenChamber, abra-o de novo e tente atualizar outra vez.",
@@ -3965,6 +3980,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'Manter {name}? A outra execução é arquivada e seu worktree removido. O trabalho dela continua recuperável.',
   'multirun.overview.keep.done': '{name} mantido',
   'multirun.overview.keep.failed': 'Não foi possível limpar as outras execuções.',
+  'multirun.overview.keep.inUsePlural': '{name} mantido. {count} worktrees continuam: ainda há chats abertos neles.',
+  'multirun.overview.keep.inUseSingle': '{name} mantido. O worktree de {other} continua: ainda há um chat aberto nele.',
   'multirun.overview.keep.partialPlural': '{name} mantido. {count} execuções não puderam ser limpas e ficaram como estavam.',
   'multirun.overview.keep.partialSingle': '{name} mantido. Uma execução não pôde ser limpa e ficou como estava.',
   'multirun.overview.keep.working': 'Limpando…',

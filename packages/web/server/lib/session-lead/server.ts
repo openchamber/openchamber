@@ -9,6 +9,7 @@ import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js
 import { inheritedFromParentPatch } from '../openchamber-sessions/fork-inheritance.js';
 import { readLead } from './metadata.js';
 import { createSessionLeadRuntime } from './runtime.js';
+import type { GlobalStreamStatus } from '../event-stream/global-hub.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { LeadActionDependencies } from './actions.js';
@@ -20,16 +21,12 @@ const childrenSchema = z.object({
   sessions: z.array(z.object({ id: z.string(), title: z.string().optional(), status: z.object({ type: z.string() }).optional() })),
 });
 
-const leadsSchema = z.object({
-  sessions: z.array(z.object({ id: z.string(), directory: z.string().optional() })),
-});
-
 interface WorkflowApprovalSettings {
   agentWorkflowAutoApprove?: unknown;
   agentWorkflowAutoApproveLeads?: unknown;
 }
 
-interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet'> {
+interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads'> {
   dataDir: string;
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   updateMetadata: LeadActionDependencies['updateMetadata'];
@@ -48,6 +45,7 @@ export const createSessionLeadServer = ({
   resolveSessionDirectory,
   syncBriefEntry,
   executeControl,
+  listLeads,
   readWorkflowSettings,
   createError,
   buildOpenCodeUrl,
@@ -70,7 +68,7 @@ export const createSessionLeadServer = ({
     isSessionWarm,
     quiet,
     listChildren: async (sessionId) => childrenSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: sessionId })).sessions,
-    listLeads: async () => leadsSchema.parse(await executeControl('session.list', { leads: true })).sessions.map(({ id, directory }) => ({ id, directory: directory ?? '' })),
+    listLeads,
     clearInherited: async (sessionId, parentId, directory) => {
       const parent = await readSessionMetadata(parentId, { directory });
       return updateMetadata(sessionId, inheritedFromParentPatch(parent), directory);
@@ -86,6 +84,11 @@ export const createSessionLeadServer = ({
     registerResult,
     createError,
   });
+
+  const onStreamStatus = (status: GlobalStreamStatus) => {
+    if (status.type === 'connect') void runtime.resumeSleep();
+    else if (status.type === 'disconnect' || status.type === 'error') runtime.pauseResume();
+  };
 
   const actions = createLeadActions({
     getSession: async (sessionId) => {
@@ -129,7 +132,8 @@ export const createSessionLeadServer = ({
     readBriefForEntry: briefEntry.forEntry,
     actions,
     processPayload: runtime.processPayload,
-    resumeSleep: runtime.resumeSleep,
+    onStreamStatus,
+    pauseResume: runtime.pauseResume,
     startsWorkflowWithoutApproval,
     registerRoutes,
   };

@@ -64,6 +64,14 @@ on disk. Once the entity exists, the page switches to the autosave rules above.
 
 `skills/` follows the same split for supporting files: editing an existing file
 writes when the dialog closes, while a new file is only created on confirm.
+`skills/useSupportingFileDialog.ts` owns that dialog's state.
+Every way of closing that dialog writes only if the text differs from what was
+loaded, so looking at a file never rewrites it. The editor holds LF, so the
+comparison ignores line endings. An edited file whose every line break was CRLF
+is written back as CRLF; a file with mixed endings is written with LF. A file
+that fails to load, or whose response carries no string `content`, closes the
+dialog with an error: `readSupportingFile` throws, and an empty editor never
+stands in for the file. An empty file opens normally.
 
 The skill page fills its create form from the draft once per draft and editor
 (`skills/useDraftFill.ts`). Its details effect also runs on every skill list
@@ -105,6 +113,35 @@ location answers `integration.list` with an empty list until its plugins load,
 which showed "Connect provider" with only the custom provider card; the read
 first waits for the location's plugins (`requireLocationPlugins`, up to 5 s)
 and fails rather than returning an empty catalog.
+
+### Why the block notice reads each config document
+
+A `provider.use` deny removes the provider from OpenCode's model and provider
+lists. The grid takes names from configured providers and connected provider
+integrations, since the integration list also includes unconnected entries.
+The selected project's config documents give the deciding rule and its file.
+Policy and integration reads belong to the selected project and runtime.
+The reads are independent so configured providers can still show when the
+integrations read fails.
+
+The names come from connected model sources, plus OpenCode Zen signed out,
+which still activates its free models without a connection. Zen and Claude Agent
+also register a web search provider under their integration ID, and a
+`provider.use` deny leaves that search provider in place, so the search list
+alone does not mark an integration as search-only. OpenCode's built-in search
+integrations (Exa, Tavily and the like) carry no search metadata and leave the
+search list under a `websearch.use` deny or in a cold location, so they are
+named and stay out.
+
+OpenCode translates the app's Disable action to an exact `provider.use` deny.
+An exact deny waits for the Disabled providers list to identify its owner.
+Entries in that list keep their Enable action. Disable is offered only after
+that list was read; a runtime without the route (VS Code, which has no disable
+route, or a server answering 404) offers no Disable and treats every exact deny
+as a config rule, while a pending or failed read hides both. A failed refresh
+keeps the entries already listed, so their Enable action stays reachable.
+After Enable, OpenCode keeps the old exact deny until it reloads the config, so
+that provider's exact deny stays unattributed until the next list read.
 
 After saving a custom provider, OpenCode accepts its key only once that location
 has loaded the new provider, and a location nobody opened yet first waits for
@@ -245,6 +282,37 @@ inherited category keeps the other editable categories, and the list stays out
 of the config until changed. Unknown entries survive in lists the model already
 stores.
 
+Each model row has four optional prices in USD per million tokens (input,
+output, cache read, cache write), written as the model's `cost` in OpenCode's
+shape (`input`, `output`, `cache.read`, `cache.write`); OpenCode bills sessions
+and the model picker shows the price from it. OpenCode requires input and output
+in a `cost`, so once any price is filled those two are required; a comma
+works as the decimal separator, as a phone's decimal keypad types it. The row
+shows only the price the stored config entry holds, never the one OpenCode
+resolved: that may come from the "Model defaults from" provider, and writing it
+back would pin a catalog price into the config. A row sends its prices only when
+the user changed them (or the model ID): an untouched stored price is neither
+checked nor sent, so a value the form would refuse never blocks saving other
+fields, and a form left open in another window cannot restore a price cleared
+since. Clearing all four sends `cost: null`, and only for a row that showed a
+stored price; a row whose entry the form could not read sends nothing, so the
+server keeps what is there. A model added from "Find models" arrives with the
+price its gateway declares, filling the same four fields once, and saves through
+that same path like a typed price. Discovery and saved config are read by
+different parsers: a discovered price (`providers/discovered-model.ts`) is used only when it is a complete
+non-negative base price (input and output, with optional cache amounts), and
+anything else leaves that row's price fields empty while the model stays
+selectable; a gateway's tiered price is not imported. A stored list with context-size tiers shows its base
+entry (the one without `tier`); a new base price keeps the tiers, a lone tier
+included, and clearing removes only the base price: tiers the form does not show
+are never deleted, and with no tiers the whole `cost` goes. A cleared price is
+gone from config only: when the model ID exactly matches a models.dev model,
+OpenCode still resolves that catalog price, and the model picker shows it. Tiers
+left behind replace that catalog price in OpenCode, which bills a request below
+the smallest tier at zero; the picker then shows no price rather than a tier's. There
+is no tier editor (a maintainer decision). The row's number fields, limits and prices,
+are parsed, checked and turned into config in `providers/model-numbers.ts`.
+
 Custom-provider icons are OpenChamber profile preferences, keyed by provider
 ID. They are not written into OpenCode config because OpenCode has no provider
 icon field. "Default" stores nothing, so the provider's own logo (or the
@@ -307,6 +375,15 @@ runtime is ignored.
 ### Why an edit keeps the stored provider adapter
 
 Two adapters can implement the same API protocol and still load through different OpenCode paths. Replacing a bundled adapter with the form's AI SDK default during an unrelated edit changes the provider the user configured.
+
+### Why a discovered price has no stored baseline
+
+A model added from "Find models" fills the row's price fields from the cost its
+gateway declares, but leaves the row's saved baseline empty, so a save writes
+that price. Reusing the stored-price path would mark it unchanged and send
+nothing, because "unchanged" there means the config already holds it. The
+baseline also stays the only source for showing a price: what OpenCode resolved
+from the canonical provider is never copied into a discovered row either.
 
 ### Why runtime-only MCP rows wait for the config read
 
@@ -564,7 +641,7 @@ an `http-password` field names the secret an HTTP password instead of a token
 (`sourceControlProviderSettings.ts`). Gerrit signs in this way. A settings field
 with the id `sshUrl` adds an instance-level SSH address row, saved through
 `authSetSshUrl`; Gitea and Forgejo use it when `SSH_DOMAIN` differs from the
-web address. Its published kind stays `instance-url` so older clients, which
+web address, and GitLab when `gitlab_ssh_host` does. Its published kind stays `instance-url` so older clients, which
 ignore field ids they do not know, still draw the card.
 `normalizeInstanceInput` reads what the user typed the way the descriptor
 says: an origin or a bare host, HTTPS only (HTTP on loopback where allowed), a
@@ -894,6 +971,23 @@ to find the update instead of a toast that comes back. A second update item
 in the sessions footer was rejected: that item belongs to server updates in
 the browser, and a second meaning there confuses both.
 
+## External tunnel
+
+The server treats `managedRemoteTunnelPresets` in a settings write as the complete
+set and deletes every saved tunnel and token it does not name. Only adding,
+removing and selecting a saved tunnel, and starting one, send the list. Until the
+page has read the saved tunnels once, it hides the saved-tunnel list and reads
+again after a tunnel type is picked, with Start off until that read lands so its
+status snapshot cannot overwrite a tunnel started meanwhile. A type saved on the
+page stays selected
+when a later read completes: while a tunnel runs, status reports the running
+tunnel's type, which shows only in the active status.
+
+### Why hide the list and not show it empty after a failed load
+
+An empty list says nothing is saved, and Create on it would save a one-entry list
+that deletes the tunnels the page never read.
+
 ## Invariants
 
 ### Drafts, selection and policies
@@ -927,7 +1021,7 @@ the browser, and a second meaning there confuses both.
 - A provider routes through one integration. Credentials under another integration stay removable but cannot be selected for that provider; environment-backed credentials cannot be removed here.
 - A single usable account has no Use action. Its Active mark still distinguishes it from other unusable stored accounts.
 - Automatic account switching is opt-in per provider because another account can intentionally belong to work. Updates start from the latest stored list to preserve other providers' choices.
-- Provider-policy warnings require known config and Console status. Console workspace policies are absent from config reads, so a connected Console prevents a definite claim that policy is missing.
+- Provider-policy warnings require a successful policy read. That read includes a connected Console workspace's config document, so a read without a `provider.use` deny is a definite claim that policy is missing.
 - Disabled providers remain reachable because OpenCode omits them from its live list. Source-read failure removes only the Project chip, and uncertain credentials never hide a configured custom provider's model editor.
 
 ### MCP and source control

@@ -110,6 +110,11 @@ entries (`../session-knowledge/`), the control service routes the actions
   that ran while the stream was down therefore moves the deadline, and a lead
   asleep past its cache gets a timer of zero. It goes through the same timer
   and the same checks as a lead that just went idle.
+- Restore reads the [session index](../session-index/) and falls back to
+  OpenCode's paged root list if the index cannot answer. An incomplete
+  inventory leaves existing timers alone and retries with backoff while the
+  stream is connected. A disconnect drops the retry and invalidates any
+  restore still in flight; the next connect starts a fresh read.
 - The compaction hook in our OpenCode plugin asks
   `POST /api/openchamber/agent-tool/lead-compaction` on every compaction. Only a
   compaction this runtime started within the last 2 minutes, for a lead that
@@ -178,11 +183,22 @@ brief, so it survives compaction.
 
 ### Why the rules are ordered by what woke the lead
 
-A lead's turns start from four things: a new goal, the user's question or
-request, a child's answer, and a compaction. Rules written as one list of
-equal paragraphs left models to work out which applied; sections per wake
-say what to do in each, and limits and schemas stay in the tool
-descriptions, which enforce them.
+A lead's turns start from five things: a new goal, the user's question or
+request, a child's answer, a wait it started, and a compaction. Rules written
+as one list of equal paragraphs left models to work out which applied;
+sections per wake say what to do in each, and limits and schemas stay in the
+tool descriptions, which enforce them.
+
+### Why the lead rules tell it to start its own waits
+
+A lead that ran overnight said it could only react when someone wrote to it,
+and a child that ended its turn with "continuing unless you say otherwise"
+sat idle until the user noticed. The child's answer had reached the lead; it
+read the promise as work under way. Children get the "what you start must
+wake you" line in their brief (`../openchamber-sessions/create-session.ts`),
+and a lead gets no general wake guidance, so the lead rules name `wait.start`
+and its sources themselves, and say that a child that ended its turn has
+stopped.
 
 ### Why a lead gets no general dispatch, wake and workflow guidance
 

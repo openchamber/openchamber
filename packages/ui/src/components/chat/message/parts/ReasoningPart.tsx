@@ -1,77 +1,23 @@
 import React from 'react';
-import { animate, type AnimationPlaybackControls } from 'motion';
 import type { Part } from '@/lib/opencode/model';
 import { cn } from '@/lib/utils';
 import { isInvisibleText } from '@/lib/invisibleText';
-import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { BusyDots } from '@/components/ui/busy-dots';
-import { BlockBody } from './BlockLine';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
-import { MarkdownRenderer } from '../../MarkdownRenderer';
 import type { MarkdownVariant } from '../../MarkdownRendererImpl';
 import { useStreamingTextThrottle } from '../../hooks/useStreamingTextThrottle';
 import type { StreamPhase } from '../types';
 import { useReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
-
-const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
-const TOOL_ROW_TITLE_CLASS = cn('typography-meta font-normal', TOOL_ROW_TEXT_CLASS);
-const TOOL_ROW_DESCRIPTION_CLASS = cn('typography-meta', TOOL_ROW_TEXT_CLASS);
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { REASONING_BODY_EXIT_MS } from '@/hooks/useReasoningBody';
+import { ReasoningBody } from './ReasoningBody';
+import { getReasoningText, getReasoningSummary, REASONING_TITLE_CLASS, REASONING_DESCRIPTION_CLASS } from './reasoningPresentation';
 
 type PartWithText = Part & { text?: string; content?: string; time?: { start?: number; end?: number } };
-
-const cleanReasoningText = (text: string): string => {
-    if (typeof text !== 'string' || isInvisibleText(text)) {
-        return '';
-    }
-
-    return text
-        .split('\n')
-        .map((line: string) => line.replace(/^>\s?/, '').trimEnd())
-        .filter((line: string) => !isInvisibleText(line))
-        .join('\n')
-        .trim();
-};
-
-const SUMMARY_MAX_CHARS = 400;
-const SUMMARY_SOURCE_CHARS = 4000;
-const EXPANDED_CONTENT_UNMOUNT_DELAY_MS = 200;
-const EXPANDED_CONTENT_TRANSITION = { duration: 0.2, ease: 'easeOut' as const };
-
-const stripMarkdown = (text: string): string =>
-    text
-        .replace(/<!--\s*-->/g, '')
-        .replace(/```[\w]*\n?([\s\S]*?)```/g, (_, inner: string) => inner.trim())
-        .replace(/```[\w]*\n?/g, '')
-        .replace(/`([^`]+)`/g, '$1')
-        .replace(/\*{1,3}([^*]+)\*{1,3}/g, '$1')
-        .replace(/_{1,3}([^_]+)_{1,3}/g, '$1')
-        .replace(/^#{1,6}\s+/gm, '')
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-        .replace(/^>\s?/gm, '')
-        .replace(/^[-*_]{3,}\s*$/gm, '')
-        .trim();
-
-const getReasoningSummary = (text: string): string => {
-    if (!text) {
-        return '';
-    }
-
-    const cutShort = text.length > SUMMARY_SOURCE_CHARS;
-    const source = cutShort ? text.slice(0, SUMMARY_SOURCE_CHARS) : text;
-    const flat = stripMarkdown(source).replace(/\s+/g, ' ').trim();
-
-    if (flat.length <= SUMMARY_MAX_CHARS) {
-        return cutShort && flat ? `${flat}…` : flat;
-    }
-
-    const cut = flat.lastIndexOf(' ', SUMMARY_MAX_CHARS);
-    const end = cut > 0 ? cut : SUMMARY_MAX_CHARS;
-    return `${flat.substring(0, end).trimEnd()}…`;
-};
 
 type ReasoningTimelineBlockProps = {
     text: string;
@@ -131,58 +77,6 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
         setShouldRenderExpandedContent(true);
     }
     const contentId = React.useId();
-    const contentRef = React.useRef<HTMLDivElement>(null);
-    const contentAnimationRef = React.useRef<AnimationPlaybackControls | null>(null);
-    const contentMountedRef = React.useRef(false);
-
-    const scrollBoxRef = React.useRef<HTMLElement | null>(null);
-    const followBoxEndRef = React.useRef(true);
-    const lastBoxScrollTopRef = React.useRef(0);
-    const touchStartYRef = React.useRef<number | null>(null);
-    const releaseBoxFollow = React.useCallback(() => {
-        followBoxEndRef.current = false;
-    }, []);
-    const handleBoxWheel = React.useCallback((event: React.WheelEvent<HTMLElement>) => {
-        if (event.deltaY < 0) releaseBoxFollow();
-    }, [releaseBoxFollow]);
-    const handleBoxTouchStart = React.useCallback((event: React.TouchEvent<HTMLElement>) => {
-        touchStartYRef.current = event.touches[0]?.clientY ?? null;
-    }, []);
-    const handleBoxTouchMove = React.useCallback((event: React.TouchEvent<HTMLElement>) => {
-        const startY = touchStartYRef.current;
-        const touch = event.touches[0];
-        if (startY === null || !touch) return;
-        if (touch.clientY > startY + 4) releaseBoxFollow();
-    }, [releaseBoxFollow]);
-    const handleBoxScroll = React.useCallback((event: React.UIEvent<HTMLElement>) => {
-        const node = event.currentTarget;
-        const distanceToEnd = node.scrollHeight - node.clientHeight - node.scrollTop;
-        if (distanceToEnd <= 2) {
-            followBoxEndRef.current = true;
-        } else if (node.scrollTop < lastBoxScrollTopRef.current - 1) {
-            followBoxEndRef.current = false;
-        }
-        lastBoxScrollTopRef.current = node.scrollTop;
-    }, []);
-
-    React.useEffect(() => {
-        if (!isStreaming) return;
-        followBoxEndRef.current = true;
-        const node = scrollBoxRef.current;
-        if (!node || !globalThis.ResizeObserver) return;
-        const content = node.firstElementChild;
-        if (!content) return;
-        const follow = () => {
-            if (!followBoxEndRef.current) return;
-            const end = node.scrollHeight - node.clientHeight;
-            if (end - node.scrollTop > 1) node.scrollTop = end;
-            lastBoxScrollTopRef.current = node.scrollTop;
-        };
-        const observer = new ResizeObserver(follow);
-        observer.observe(content);
-        follow();
-        return () => observer.disconnect();
-    }, [isStreaming, shouldRenderExpandedContent]);
 
     const summary = React.useMemo(() => (isStreaming ? '' : getReasoningSummary(text)), [isStreaming, text]);
     const toggleAriaLabel = isExpanded
@@ -231,125 +125,12 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
             return;
         }
 
-        const timer = window.setTimeout(() => {
-            setShouldRenderExpandedContent(false);
-        }, EXPANDED_CONTENT_UNMOUNT_DELAY_MS);
-
-        return () => {
-            window.clearTimeout(timer);
-        };
+        return afterDelay(REASONING_BODY_EXIT_MS, () => setShouldRenderExpandedContent(false));
     }, [isExpanded, isStreaming, shouldRenderExpandedContent]);
-
-    React.useLayoutEffect(() => {
-        const element = contentRef.current;
-        if (!element) {
-            return;
-        }
-
-        contentAnimationRef.current?.stop();
-
-        if (!contentMountedRef.current) {
-            contentMountedRef.current = true;
-            if (!isExpanded) {
-                element.style.height = '0px';
-                element.style.overflow = 'hidden';
-                return;
-            }
-
-            element.style.height = '0px';
-            element.style.overflow = 'hidden';
-
-            const animation = animate(
-                element,
-                { height: 'auto' },
-                EXPANDED_CONTENT_TRANSITION,
-            );
-            contentAnimationRef.current = animation;
-
-            void animation.finished.then(() => {
-                if (contentAnimationRef.current !== animation) {
-                    return;
-                }
-                contentAnimationRef.current = null;
-                element.style.overflow = 'visible';
-                element.style.height = 'auto';
-            }).catch(() => undefined);
-
-            return () => {
-                animation.stop();
-                if (contentAnimationRef.current === animation) {
-                    contentAnimationRef.current = null;
-                }
-            };
-        }
-
-        element.style.overflow = 'hidden';
-
-        if (isExpanded) {
-            element.style.height = '0px';
-        } else {
-            element.style.height = `${element.scrollHeight}px`;
-        }
-
-        const animation = animate(
-            element,
-            { height: isExpanded ? 'auto' : '0px' },
-            EXPANDED_CONTENT_TRANSITION,
-        );
-        contentAnimationRef.current = animation;
-
-        void animation.finished.then(() => {
-            if (contentAnimationRef.current !== animation) {
-                return;
-            }
-            contentAnimationRef.current = null;
-            if (isExpanded) {
-                element.style.overflow = 'visible';
-                element.style.height = 'auto';
-            } else {
-                element.style.overflow = 'hidden';
-            }
-        }).catch(() => undefined);
-
-        return () => {
-            animation.stop();
-            if (contentAnimationRef.current === animation) {
-                contentAnimationRef.current = null;
-            }
-        };
-    }, [isExpanded]);
-
-    React.useEffect(() => {
-        return () => {
-            contentAnimationRef.current?.stop();
-            contentAnimationRef.current = null;
-        };
-    }, []);
 
     if (!isStreaming && isInvisibleText(text)) {
         return null;
     }
-
-    const reasoningBody = (
-        <>
-            <div data-message-text-export-source="true">
-                <MarkdownRenderer
-                    content={text}
-                    messageId={blockId}
-                    isAnimated={false}
-                    isStreaming={isStreaming}
-                    variant={presentation?.markdownVariant ?? 'reasoning'}
-                />
-            </div>
-            {actions ? (
-                <div className="mt-2 mb-1 flex items-center justify-start gap-1.5" data-message-actions="true">
-                    <div className="flex items-center gap-1.5" data-message-action-group="true">
-                        {actions}
-                    </div>
-                </div>
-            ) : null}
-        </>
-    );
 
     return (
         <div ref={rowRef} data-reasoning-block-id={blockId} data-reasoning-message-id={reasoningMessageId} data-message-text-export-root="true">
@@ -390,13 +171,13 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                     </div>
 
                     {isStreaming ? (
-                        <span className={cn('flex items-center gap-1', TOOL_ROW_TITLE_CLASS)} style={{ color: 'var(--tools-description)' }}>
+                        <span className={cn('flex items-center gap-1', REASONING_TITLE_CLASS)} style={{ color: 'var(--tools-description)' }}>
                             <span>{title}</span>
                             <BusyDots />
                         </span>
                     ) : (
                         <span
-                            className={TOOL_ROW_TITLE_CLASS}
+                            className={REASONING_TITLE_CLASS}
                             style={{ color: 'var(--tools-description)' }}
                         >
                             {title}
@@ -404,10 +185,10 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                     )}
                 </div>
 
-                <div className={cn('flex items-center gap-1 flex-1 min-w-0', TOOL_ROW_DESCRIPTION_CLASS)} style={{ color: 'var(--tools-description)' }}>
+                <div className={cn('flex items-center gap-1 flex-1 min-w-0', REASONING_DESCRIPTION_CLASS)} style={{ color: 'var(--tools-description)' }}>
                     {!isStreaming && !isExpanded && summary ? (
                         <span
-                            className={cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS)}
+                            className={cn('min-w-0 truncate', REASONING_DESCRIPTION_CLASS)}
                             style={{ color: 'var(--tools-description)' }}
                             title={summary}
                         >
@@ -420,42 +201,9 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
             </div>
 
             {shouldRenderExpandedContent ? (
-                <div
-                    ref={contentRef}
-                    id={contentId}
-                    aria-hidden={!isExpanded}
-                    style={{
-                        height: isExpanded ? 'auto' : '0px',
-                        overflow: isExpanded ? 'visible' : 'hidden',
-                        overflowAnchor: 'none',
-                    }}
-                >
-                    <BlockBody
-                        onToggle={handleToggle}
-                        style={{
-                            opacity: isExpanded ? 1 : 0,
-                            transform: isExpanded ? 'translateY(0)' : 'translateY(-4px)',
-                            transition: 'opacity 180ms ease-out, transform 180ms ease-out',
-                        }}
-                    >
-                        <ScrollableOverlay
-                            ref={scrollBoxRef}
-                            as="div"
-                            outerClassName={presentation?.maxHeightClassName ?? 'max-h-80'}
-                            className="p-0"
-                            useScrollShadow
-                            scrollShadowSize={36}
-                            userIntentOnly
-                            data-scrollable="true"
-                            onWheel={handleBoxWheel}
-                            onTouchStart={handleBoxTouchStart}
-                            onTouchMove={handleBoxTouchMove}
-                            onScroll={handleBoxScroll}
-                        >
-                            <div>{reasoningBody}</div>
-                        </ScrollableOverlay>
-                    </BlockBody>
-                </div>
+                <ReasoningBody contentId={contentId} blockId={blockId} text={text} expanded={isExpanded} streaming={isStreaming}
+                    onToggle={handleToggle} variant={presentation?.markdownVariant} maxHeightClassName={presentation?.maxHeightClassName}
+                    actions={actions} />
             ) : null}
         </div>
     );
@@ -475,8 +223,7 @@ const ReasoningPart = React.memo(({
     const expandWhileStreaming = useUIStore((state) => state.expandReasoningWhileStreaming);
     const revealRequest = useReasoningReveal(messageId);
     const partWithText = part as PartWithText;
-    const rawText = partWithText.text || partWithText.content || '';
-    const textContent = React.useMemo(() => cleanReasoningText(rawText), [rawText]);
+    const textContent = React.useMemo(() => getReasoningText(partWithText), [partWithText]);
     const time = partWithText.time;
     // external: #2020 Cached reasoning without time.end is not evidence of live streaming.
     const isLiveStreamPhase = streamPhase === 'streaming' || streamPhase === 'cooldown';

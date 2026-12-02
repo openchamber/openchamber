@@ -6,67 +6,9 @@ import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 
-import { getRelativeFilePath } from '@/lib/path-utils';
-
-import { getApplyPatchFilePath } from './toolDiffUtils';
+import type { Metadata } from '@/lib/opencode/model';
+import { getApplyPatchFileEntries } from './applyPatchFileEntries';
 import { DiffCount } from '@/components/ui/diff-count';
-
-type ApplyPatchFileEntry = {
-    file: Record<string, unknown>;
-    path: string;
-    name: string;
-    added: number | null;
-    removed: number | null;
-};
-
-const parseCount = (value: unknown): number | null => {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-        return Math.max(0, Math.trunc(value));
-    }
-    if (typeof value === 'string') {
-        const parsed = Number.parseInt(value, 10);
-        return Number.isFinite(parsed) ? Math.max(0, parsed) : null;
-    }
-    return null;
-};
-
-const combineCounts = (base: number | null, incoming: number | null): number | null => {
-    if (base === null) return incoming;
-    if (incoming === null) return base;
-    return base + incoming;
-};
-
-const getApplyPatchFileEntries = (metadata: Record<string, unknown> | undefined, currentDirectory: string): ApplyPatchFileEntry[] => {
-    const files = Array.isArray(metadata?.files) ? metadata.files : [];
-    const entriesByPath = new Map<string, ApplyPatchFileEntry>();
-
-    for (const file of files) {
-        if (!file || typeof file !== 'object') continue;
-        const fileRecord = file as Record<string, unknown>;
-        const rawPath = getApplyPatchFilePath(fileRecord);
-        const displayPath = rawPath ? getRelativeFilePath(rawPath, currentDirectory) : '';
-        if (!displayPath) continue;
-
-        const added = parseCount(fileRecord.additions);
-        const removed = parseCount(fileRecord.deletions);
-        const existing = entriesByPath.get(displayPath);
-        if (existing) {
-            existing.added = combineCounts(existing.added, added);
-            existing.removed = combineCounts(existing.removed, removed);
-            continue;
-        }
-
-        entriesByPath.set(displayPath, {
-            file: fileRecord,
-            path: displayPath,
-            name: displayPath.split('/').pop() || displayPath,
-            added,
-            removed,
-        });
-    }
-
-    return Array.from(entriesByPath.values());
-};
 
 export const ApplyPatchFileButtons = ({
     animate = true,
@@ -79,8 +21,8 @@ export const ApplyPatchFileButtons = ({
 }: {
     animate?: boolean;
     currentDirectory?: string;
-    metadata: Record<string, unknown> | undefined;
-    onFileClick?: (file: Record<string, unknown>, event: React.MouseEvent<HTMLButtonElement>) => void;
+    metadata: Metadata | undefined;
+    onFileClick?: (file: Metadata, event: React.MouseEvent<HTMLButtonElement>) => void;
     openDiffLabel: string;
     showFileIcons?: boolean;
     textClassName?: string;

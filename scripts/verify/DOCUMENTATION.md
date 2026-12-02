@@ -14,6 +14,8 @@ Sections: *Ownership*, *Running it*, *The feature map*, *Steps*, *Invariants*, *
 
 The stand reuses `scripts/perf`: `cdp.mjs` for Chrome, `fixture-provider.mjs` for the model, `fixture-conversations.mjs` for the scratch project and the scripted agent turns.
 
+The API and its children get a stand-local `GH_CONFIG_DIR` so GitHub CLI and OpenChamber resolve the same empty login directory on every platform. The launcher allowlists the child environment and disables Bun's automatic dotenv loading so host token variables do not reach either. Temporary files from processes that use the stand environment live under the stand root, which is removed after the processes stop. Chrome's profile has its own cleanup.
+
 ## Running it
 
 ```bash
@@ -76,6 +78,8 @@ The selection code is `changed.mjs`, tested without a stand in `changed.test.mjs
 
 Pull requests play `--changed` against their base in four parts (`behavior-net` in `.github/workflows/oc-review.yml`), with `--retry-failed`. The check is not required. `.github/workflows/behavior-net.yml` plays the whole net every night on the default branch in six parts, and from those results rewrites `requests.json`; when the file differs it opens a pull request from `ci/net-requests`.
 
+To play only the scenarios selected by a pushed branch without opening a pull request, run `gh workflow run "behavior net" --ref <branch> -f base=origin/bohdan/dev`. The run compares the branch with the supplied Git ref, plays the selection in six parts, and skips the `requests.json` refresh. Omit `base` to play the whole net.
+
 ## The feature map
 
 A zone file:
@@ -121,11 +125,13 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 |---|---|
 | `session.create` `as`, `title` | Creates a session in the project; `as` names the variable holding its id |
 | `session.seedMetadata` `session`, `patch` | Writes synthetic metadata through the stand's session API. `session` must name a session created in this scenario. Use for preconditions such as a lead's already-written digest. |
+| `session.notice` `session`, `text`, `description` | Adds a plugin notice to the session as a plugin would (a synthetic message steered into a running turn, without starting one); the transcript labels it with `description` |
 | `session.send` `session`, `prompt`, `model`, `wait`, `goal` | Sends a prompt as another client would; waits for the answer unless `wait` is false; `goal` sends it as a goal the agent keeps working toward |
 | `session.idle`, `session.busy` `session` | Waits for the session's status |
 | `fixture.request` `session`, `prompt` | Waits until the fixture has an active model request for this session whose latest user message contains `prompt` |
 | `file.write` `path`, `content`, `times`; `file.delete` `path` | Changes the project on disk; `content` may be an array of lines; with `times` it writes that many files, `{n}` in the path numbered 01, 02, ... |
 | `file.expect` `path`, `contains`, `equals` or `exists` | Waits for the file's content, or for the path to exist (`true`) or be gone (`false`) |
+| `repository.create` `path`, `files` | Makes the folder at `path` inside the project a Git repository of its own on `main`, with `files` (path to content, relative to it) as its first commit, so it starts clean. Its changes come from `file.write` and `file.delete` on paths under it afterwards. A path inside another such repository gives a repository inside a repository. The reset removes it with the project's other untracked files |
 | `open` `session`, `phone` | Loads the app, at that session when given; `"phone": true` loads the phone layout (`/mobile.html`) at a phone's size with touch, and every later click is a tap |
 | `reload` `ready` | Reloads the page and waits for the composer; `"ready": false` does not wait, for a reload while the server is stopped |
 | `click`, `hover` `on`, `mods`; `button`, `clicks` on a click | Moves the real mouse to the element's centre, once it stands still and nothing covers it; `"button": "right"` opens a context menu, `"button": "long"` presses a finger for 0.8 s (a phone row's menu), `"clicks": 2` double-clicks; `mods` (as on `press`) are held during the move and the click; fails when something still covers it at the timeout |
@@ -170,7 +176,7 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 - Nothing touches the user's data: the stand runs from a fresh folder under `/private/tmp` on macOS or the OS temp directory elsewhere with its own `HOME`, `XDG_*` and `OPENCHAMBER_DATA_DIR`, and its processes get only `PATH`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG` and `TERM` from the shell. Windows also keeps `SystemRoot`, `ComSpec`, `PATHEXT`, `TEMP` and `TMP`, and redirects `USERPROFILE`, `APPDATA` and `LOCALAPPDATA` into the stand. No provider key, token or app variable reaches it or `stand.json`. It refuses to start, and `--attach` refuses to run, when the server lists sessions of the checkout itself. Ports are free ones picked per run.
 - A `settings` step refuses a key that is not a profile setting (`scope: "profile"` in `settings-registry.json`), since the reset drops only those.
 - The reset deletes only sessions under the stand's folder; a server holding any other session is not this stand, and the reset refuses before deleting anything.
-- Every scenario starts from the same state: all sessions deleted, linked worktrees removed, unfinished rebases and merges cleared, the project's starting branch and commit restored with a clean index and tree, saved drafts removed, scenario branches and stashes removed, the repository configuration restored, the server's settings put back as they were when the stand started and the user's profile settings (Settings > Chat and the like) dropped back to the stand's, the sidebar's folders removed, a fresh browser context. A scenario's result does not depend on which ran before it, so one that changes a setting needs no step to change it back. Worktree cleanup refuses any linked directory outside the stand before removing anything. A failed Git reset rebuilds the fixture and records the reason as a failed scenario; later scenarios still run. Other reset failures also become scenario results.
+- Every scenario starts from the same state: all sessions deleted, linked worktrees removed, unfinished rebases and merges cleared, the project's starting branch and commit restored with a clean index and tree (which removes the repositories a scenario made inside it), saved drafts removed, scenario branches and stashes removed, the repository configuration restored, the server's settings put back as they were when the stand started and the user's profile settings (Settings > Chat and the like) dropped back to the stand's, the sidebar's folders removed, a fresh browser context. A scenario's result does not depend on which ran before it, so one that changes a setting needs no step to change it back. Worktree cleanup refuses any linked directory outside the stand before removing anything. A failed Git reset rebuilds the fixture and records the reason as a failed scenario; later scenarios still run. Other reset failures also become scenario results.
 - The model is the fixture provider, so answers are the same every run. `offline/no-answer` is a provider whose server refuses connections. No scenario calls a real model.
 - Tools run without asking, except a read of a `*.secret` file and a web fetch: those ask, so a scenario can raise a permission request by having the agent read such a file, or hold a session on the user with a scripted fetch.
 - A stopped run leaves nothing: the API, Vite, OpenCode, PTY daemons, fixture, Chrome and its helpers are tracked through OS process identities and the stand's isolated directories. Cleanup continues after a wrapper or group leader exits, escalates remaining processes, and removes the stand folder, Chrome profile and port-specific Vite cache only after the tree is gone. Failure in browser cleanup still runs stand cleanup. Startup errors and both runner signals take the same path.
@@ -316,6 +322,34 @@ A leftover Git lock or damaged metadata can prevent ordinary cleanup. Rebuilding
 Staging can leave Commit disabled while the index refreshes. A branch header can update before branch creation finishes and closes its form. Creating a stash shows its row before Apply is re-enabled, and Apply restores a stashed file before its refresh finishes and re-enables Pop. The scenarios wait for enabled actions and for the creation form to disappear before the next action, so faster steps in a warmed-up run cannot click a disabled button or close a picker that is still completing creation.
 
 Stage and unstage move rows at once, before the index changes. After Unstage all nothing is staged, so no button changes when the request finishes; the changed-files list is `aria-busy` until then, and the scenario waits for `git.listBusy` to go before it reloads. On a stand whose Git commands each took 2 s, a reload during the request showed both files staged again.
+
+### Why a nested repository is a step and not written files
+
+`file.write` can lay out a folder, and a repository with a first commit is
+objects Git has to write. `repository.create` runs `git init` and one commit
+in a folder of the project, with the stand's isolated Git environment, and
+does nothing else: a scenario's changes are still `file.write` under that
+folder, and its author for a commit made in the app is a `file.write` of that
+repository's `.git/config`, as for the project's own. The reset needs nothing
+new, because to the project such a folder is an untracked one and
+`git clean -ff` removes untracked repositories. The step refuses a path
+outside the project and the project itself, which would re-initialize the
+fixture.
+
+### Why repository scenarios look at a staged file again once the list is idle
+
+A file staged in a repository that was not the active one moved to Staged at
+once and dropped back to Changes for 15 seconds, because a status read begun
+by making the repository active answered with the old index. A wait for
+Unstage with the default limit saw the optimistic row or simply waited the 15
+seconds out. Those scenarios wait for Unstage with a 5 second limit, then for
+`git.listBusy` to go, then for Unstage again and for it to stay.
+
+`repositories.stage-commit` proves on disk that the commit landed in one
+repository: Git writes the message of a commit to that repository's
+`.git/COMMIT_EDITMSG`. The reset leaves that file as the last scenario's
+commit wrote it, so the scenario writes the project's own first and expects
+it unchanged at the end.
 
 ### Why an unreachable MCP server's toast is matched by its kind
 

@@ -11,8 +11,8 @@ live transcript costs O(n^2) work for a result the final decode replaces. The
 composer shows no text while recording and inserts the full transcript on
 stop.
 
-Local TTS (Kokoro and Piper/VITS via sherpa-onnx OfflineTts) runs in the same
-worker process and is exposed as `POST /api/dictation/tts/speak` (JSON
+Local TTS (Kokoro and Piper/VITS via sherpa-onnx OfflineTts, with espeak-ng
+phonemes from `piper-phonemize-node`) runs in the same worker process and is exposed as `POST /api/dictation/tts/speak` (JSON
 `{text, speakerId?, speed?, model?, language?, languageSample?}` → WAV bytes; 503 with
 `reasonCode` while the model is downloading). TTS models live in the same
 catalog/downloader as STT models (`local/model-catalog.js`
@@ -61,8 +61,8 @@ response carries `X-Speech-Model` and `X-Speech-Language`.
     committed segment.
 - `local/` — worker process + client (IPC, idle shutdown TTL), sherpa
   recognizer engine and segment session (one decode per committed segment),
-  model catalog and downloader. The native `sherpa-onnx-node` addon is only
-  ever loaded inside the worker process.
+  model catalog and downloader. The native `sherpa-onnx-node` and
+  `piper-phonemize-node` addons are only ever loaded inside the worker process.
 - `audio.js` — PCM16 helpers: format parsing, peak, per-frame RMS, WAV
   wrapping, streaming linear resampler.
 
@@ -175,7 +175,7 @@ the user is still speaking, so only the tail is left to transcribe on stop.
   registers the source resolver before loading `worker-runtime.js`. Forked
   processes have their own resolver state even when the parent loaded the hook.
 
-- Never load `sherpa-onnx-node` in the main server process.
+- Never load `sherpa-onnx-node` or `piper-phonemize-node` in the main server process.
 - Transcription happens on commit only; sessions never emit non-final
   transcripts. The `partial` messages a client receives are the concatenation
   of already-committed segments, and exist so a dictation that fails partway
@@ -315,7 +315,7 @@ To export another model of the Parakeet v3 architecture, run sherpa-onnx's
 `scripts/nemo/parakeet-tdt-0.6b-v3/export_onnx.py` on its `.nemo` in a Python
 3.11 venv with `nemo_toolkit[asr]`, `numpy<2`, `pyarrow<20`, `onnx==1.17.0`
 and `onnxruntime==1.17.1`. The encoder's `url` metadata must contain `tdt`,
-or sherpa-onnx 1.13 refuses the model. Pack it as a `.tar.bz2`, upload it to
+or sherpa-onnx refuses the model. Pack it as a `.tar.bz2`, upload it to
 the `asr-models` pre-release, and point the entry's `archiveUrl` in
 `local/model-catalog.js` at it.
 
@@ -401,11 +401,17 @@ A model removed from the catalog (`RETIRED_LOCAL_MODEL_DIRS`) no longer shows
 in Settings, so its files could not be deleted from there and would stay on
 disk forever.
 
-### Why `sherpa-onnx-node` stays on 1.x
+### Why TTS phonemizes outside sherpa-onnx
 
-The sherpa-onnx 2.0 release removed espeak-ng and piper-phonemize (k2-fsa/sherpa-onnx#4055),
-which the Kokoro and Piper voices of local read-aloud use to turn text into
-phonemes (`files.espeakData`). An upgrade has to bring those voices back first.
+sherpa-onnx 2.0 removed espeak-ng and piper-phonemize (k2-fsa/sherpa-onnx#4055)
+and synthesizes Kokoro and Piper only from phonemes it is handed. 1.x could not
+stay: its recognizer JSON left control characters unescaped, so a NUL in a
+transcript cut the JSON short and lost the whole segment. The worker phonemizes
+with `piper-phonemize-node`, the same maintainers' espeak-ng package, using the
+espeak voice from the model's metadata, and passes `phonemeCodepoints`
+(`local/espeak-phonemizer.ts`, `local/kokoro-frontend.ts`). The espeak-ng data
+is the one bundled with that package, built for its espeak-ng version; the
+`espeak-ng-data` folder in each model archive is no longer read.
 
 ### Why the platform package is resolved from `sherpa-onnx-node`'s own tree
 

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   doesReviewedFingerprintMatch,
   type ReviewedFileFingerprint,
@@ -103,4 +104,27 @@ export function useReviewedFilesSubscription({
     reviewedPaths,
     markManualUnmark,
   };
+}
+
+const NONE_REVIEWED: ReadonlySet<string> = new Set();
+
+export function useReviewedFilesLanes(lanes: ReadonlyArray<ReviewedFilesLane & { scopeKey: string; ready: boolean }>): ReadonlySet<string>[] {
+  const stored = useReviewedFilesStore(useShallow((state) => lanes.map((lane) => selectReviewedFilesForScope(lane.scopeKey)(state))));
+
+  useEffect(() => {
+    const store = useReviewedFilesStore.getState();
+    for (const lane of lanes) {
+      if (lane.ready) store.reconcileScope(lane.scopeKey, lane.fingerprints, { pruneMissing: true });
+    }
+  }, [lanes]);
+
+  return useMemo(() => lanes.map((lane, index) => {
+    if (!lane.ready) return NONE_REVIEWED;
+    const reviewed = new Set<string>();
+    for (const [path, current] of lane.fingerprints) {
+      const kept = stored[index]?.[path];
+      if (kept !== undefined && doesReviewedFingerprintMatch(kept, current)) reviewed.add(path);
+    }
+    return reviewed;
+  }), [lanes, stored]);
 }

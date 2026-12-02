@@ -2,9 +2,12 @@ import { z } from 'zod';
 import { editableCapabilities, resolveDiscoveredCapabilities } from './model-capabilities';
 import type { Model } from '@/lib/opencode/model';
 import type { CustomProviderIcon } from '@/lib/customProviderIcons';
-import { storedCapabilitiesSchema, storedLimitSchema, storedVariantsSchema, type InheritedCanonical, type StoredProviderSource } from './stored-provider-entry';
+import type { DiscoveredModel } from './discovered-model';
+import { storedCapabilitiesSchema, storedCostSchema, storedLimitSchema, storedVariantsSchema, type InheritedCanonical, type StoredCost, type StoredProviderSource } from './stored-provider-entry';
+import { modelNumberConfig, modelNumberErrors, declaredPriceFields, NO_PRICES, readStoredPrices, type ModelNumberErrors, type ModelPrice, type ModelPrices } from './model-numbers';
 
 export { storedProviderEntrySchema, type StoredProviderSource } from './stored-provider-entry';
+export { modelDiscoveryErrorSchema, modelDiscoveryResponseSchema, type DiscoveredModel } from './discovered-model';
 
 
 export const CUSTOM_PROVIDER_PROTOCOLS = {
@@ -42,7 +45,7 @@ export type ModelRow = {
   metadataSource?: 'provider-api' | 'models.dev' | 'manual';
   variants: string;
   savedVariants?: Record<string, ModelVariantOverlay>;
-};
+} & ModelPrices;
 
 export type KnownCapabilities = { tools: boolean; input: boolean; output: boolean };
 
@@ -98,9 +101,7 @@ export type FieldErrors = {
 export type ModelFieldErrors = {
   id?: string;
   name?: string;
-  contextWindow?: string;
-  maxOutputTokens?: string;
-};
+} & ModelNumberErrors;
 
 export type HeaderFieldErrors = {
   key?: string;
@@ -129,6 +130,7 @@ export type CustomProviderModelConfig = {
   variants?: ModelVariantConfig[];
   limit?: { context?: number; output?: number };
   capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
+  cost?: ModelPrice | null;
 };
 
 export type CustomProviderPersistPlan = {
@@ -177,6 +179,7 @@ export type ProviderLikeForCustomForm = {
       variants?: readonly ModelVariantConfig[];
       limit?: { context?: number; output?: number };
       capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
+      cost?: StoredCost;
     }>
     | Record<string, unknown>;
 };
@@ -211,27 +214,8 @@ export const createModelRow = (): ModelRow => ({
   tools: true,
   capabilitiesKnown: NO_KNOWN_CAPABILITIES,
   variants: '',
+  ...NO_PRICES,
 });
-
-const discoveredLimitSchema = z.object({ context: z.number().optional(), output: z.number().optional() });
-const discoveredModelSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  limit: discoveredLimitSchema.optional(),
-  capabilities: storedCapabilitiesSchema.optional(),
-  metadata: z.object({
-    providerID: z.string(),
-    modelID: z.string(),
-    name: z.string().optional(),
-    limit: discoveredLimitSchema.optional(),
-    capabilities: storedCapabilitiesSchema.optional(),
-  }).optional(),
-});
-
-export const modelDiscoveryResponseSchema = z.object({ models: z.array(discoveredModelSchema) });
-export const modelDiscoveryErrorSchema = z.object({ error: z.string() });
-
-export type DiscoveredModel = z.infer<typeof discoveredModelSchema>;
 
 export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
   const metadata = model.metadata;
@@ -248,6 +232,7 @@ export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
     ...editableCapabilities(capabilities),
     tools: capabilities.tools ?? true,
     capabilitiesKnown: knownCapabilitiesOf(capabilities),
+    ...declaredPriceFields(model.cost),
     ...(describedByProvider
       ? { metadataSource: 'provider-api' as const }
       : metadata ? { metadataSource: 'models.dev' as const } : {}),
@@ -479,6 +464,7 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
             variants: storedVariantsSchema.safeParse(entry.variants).data,
             limit: storedLimitSchema.safeParse(entry.limit).data,
             capabilities: storedCapabilitiesSchema.safeParse(entry.capabilities).data,
+            cost: storedCostSchema.safeParse(entry.cost).data,
           };
         })
       : []);
@@ -502,6 +488,7 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
           capabilitiesKnown: knownCapabilitiesOf(model.capabilities),
           variants: Object.keys(savedVariants).join(', '),
           savedVariants,
+          ...readStoredPrices(model.cost, id),
         };
       })
     : [createModelRow()];
@@ -552,6 +539,7 @@ export function providerToEditFormState(
     ...model,
     ...editableCapabilities({ input: model.inputCapabilities, output: model.outputCapabilities }),
     savedVariants: undefined,
+    ...NO_PRICES,
   }));
   if (!stored) {
     return {
@@ -634,24 +622,16 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
     const modelNameError = !model.name.trim()
       ? input.t('settings.providers.page.custom.error.required')
       : undefined;
-    const contextWindowError = model.contextWindow.trim() && !parsePositiveInteger(model.contextWindow)
-      ? input.t('settings.providers.page.custom.error.positiveInteger')
-      : undefined;
-    const maxOutputTokensError = model.maxOutputTokens.trim() && !parsePositiveInteger(model.maxOutputTokens)
-      ? input.t('settings.providers.page.custom.error.positiveInteger')
-      : undefined;
-    return { id: modelIdError, name: modelNameError, contextWindow: contextWindowError, maxOutputTokens: maxOutputTokensError };
+    return { id: modelIdError, name: modelNameError, ...modelNumberErrors(model, input.t) };
   });
 
-  const modelsValid = modelErrors.every((entry) => !entry.id && !entry.name && !entry.contextWindow && !entry.maxOutputTokens);
+  const modelsValid = modelErrors.every((entry) => Object.values(entry).every((message) => !message));
   const modelConfig = Object.fromEntries(
     input.form.models.map((model) => {
       const modelID = model.id.trim();
       const entry: CustomProviderModelConfig = { modelID, name: model.name.trim() };
       if (model.type) entry.type = model.type;
-      const context = parsePositiveInteger(model.contextWindow);
-      const output = parsePositiveInteger(model.maxOutputTokens);
-      if (context || output) entry.limit = { ...(context ? { context } : {}), ...(output ? { output } : {}) };
+      Object.assign(entry, modelNumberConfig(model));
       const capabilities: NonNullable<CustomProviderModelConfig['capabilities']> = {};
       if (model.capabilitiesKnown.tools) capabilities.tools = model.tools;
       if (model.capabilitiesKnown.input) capabilities.input = model.inputCapabilities;
@@ -751,13 +731,6 @@ function logoPlanOf(logo: CustomProviderFormState['logo']): CustomProviderLogoPl
   if (logo === null) return { kind: 'keep' };
   if (logo === 'removed') return { kind: 'remove' };
   return { kind: 'upload', file: logo };
-}
-
-function parsePositiveInteger(value: string): number | undefined {
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return undefined;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 function buildCustomProviderConfig(input: {

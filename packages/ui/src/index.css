@@ -202,6 +202,21 @@
   }
 }
 
+/* `truncate` for a label set on a line shorter than its font. A truncated box
+   clips at its padding edge, and a font taller than a tight line height (Noto
+   Sans SC, Segoe UI, MiSans) loses the tails of g, p and y at 1.2. The padding
+   gives the glyphs room above and below, and the negative margin takes the
+   same room back, so the box keeps its size and place in a flex row or column.
+   Not for an element with its own vertical padding or margin, or in block flow
+   next to a sibling's margin, which the negative margin would collapse into. */
+@utility oc-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: 0.25em;
+  margin-block: -0.25em;
+}
+
 /* A PR or issue mark coloured by its state (--oc-ref-tint). The mark alone
    carries the state, its number stays neutral, so the colour shows at full
    strength: blended into the muted text a 12px glyph read as grey. */
@@ -570,8 +585,8 @@ div[data-chat-input-footer="true"] {
    above it), and the working row sits in the gap the tail spacer leaves. While
    a live reply outruns the follow glide, its newest lines land in that gap;
    fading them out above the composer keeps the composer's top edge from
-   cutting a line in half. Only then (`data-live-tail`: a reply streams and the
-   view follows it): at rest and while reading history the rows slide under
+   cutting a line in half. Only then (`data-live-tail`: a reply streams or the
+   session retries, and the view follows it): at rest and while reading history the rows slide under
    the composer's glass, which is what makes it read as floating; there the
    end fade starts just above the composer and runs to the scroller's edge,
    so rows thin out under the glass and beside a composer narrower than the
@@ -1048,6 +1063,42 @@ html:not(.dark) .chat-scroll {
   content-visibility: auto;
 }
 
+/* A transcript row (components/chat/engine/transcriptList.ts). Paint
+   containment keeps a row's content inside it, as the fold motion's clipping
+   expects. Rows do not skip rendering with `content-visibility`: a built row
+   far from the screen is at most six viewports away and costs nothing while
+   it does not change, whereas switching the skip on and off as rows crossed
+   the build window restyled, relaid and repainted their whole subtree, and
+   Chromium watched every skipped row with an intersection observer. On an M5
+   with accessibility on, scrolling without the skip took 24% less main
+   thread time, and 27-36% less with 4x CPU throttle. A shell (a row not
+   built) carries its height inline. */
+.oc-transcript-row {
+  contain: layout style paint;
+}
+
+/* While a wheel or trackpad scrolls the transcript (useScrollHoverPause),
+   its content takes no pointer events, so :hover stays put. Tailwind's
+   group-hover compiles to `:is(:where(.group):hover *)`, and that trailing
+   `*` makes every hover change restyle the hovered element's whole subtree:
+   a row entering or leaving under a still pointer restyled a whole message,
+   tens of milliseconds a frame. */
+[data-scroll-paused] > .oc-transcript-content {
+  pointer-events: none;
+}
+
+/* The sticky prompt: the row sticks inside its turn's group, so it leaves
+   with the turn's last row. */
+.oc-transcript-row[data-sticky-row] {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+}
+
+.oc-transcript-content {
+  position: relative;
+}
+
 /* Hide native scrollbars for overlay targets (all browsers) */
 .overlay-scrollbar-target {
   scrollbar-width: none !important;
@@ -1206,7 +1257,7 @@ html:not(.dark) .chat-scroll {
 
 /* A UI block's bar grows from its start once, when it first appears. The fill
    is `backwards`: `both` keeps the finished animation attached, and Chromium
-   then keeps a composited layer per bar (see .oc-md-block-enter). */
+   then keeps a composited layer per bar. */
 .oc-bar-grow {
   transform-origin: left center;
   animation: oc-bar-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
@@ -1550,6 +1601,18 @@ diffs-container {
   display: none;
 }
 
+/* A comparison picker whose name does not fit truncates it inside its own box
+   instead of drawing it over the next control. The fit watches that label
+   (walkthroughHeaderFit.ts), so a squeezed picker takes the next step until
+   its name fits again. */
+[data-walkthrough-header-picker] > button {
+  max-width: min(100%, calc(12rem * var(--padding-scale, 1)));
+}
+
+[data-walkthrough-header-picker] > button > .truncate {
+  min-width: 0;
+}
+
 [data-walkthrough-header-compact] .walkthrough-header__label,
 [data-walkthrough-header-compact] .walkthrough-header__model > span,
 [data-walkthrough-header-compact] .walkthrough-header__model > svg:last-child,
@@ -1791,7 +1854,8 @@ diffs-container {
     margin-block: 0;
   }
   [data-user-message-collapsed] > .markdown-content [data-oc-streamdown] > *,
-  [data-user-message-collapsed] > .markdown-content [data-oc-markdown-block] > * {
+  [data-user-message-collapsed] > .markdown-content [data-oc-markdown-block] > *,
+  [data-user-message-collapsed] > .markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-island]) > * {
     margin-block: 0 !important;
   }
   [data-user-message-collapsed] > .markdown-content [data-streamdown='code-block'] {
@@ -1830,7 +1894,8 @@ diffs-container {
 }
 
 .markdown-content [data-oc-streamdown] > :where(:not([data-oc-markdown-block])),
-.markdown-content [data-oc-markdown-block] > * {
+.markdown-content [data-oc-markdown-block] > *,
+.markdown-content :is([data-oc-streamdown], [data-oc-markdown-block]) > :where([data-oc-island]) > * {
   --oc-block-margin-start: var(--markdown-paragraph-spacing);
   --oc-block-margin-end: var(--markdown-paragraph-spacing);
   margin-block-start: var(--markdown-paragraph-spacing);
@@ -1855,11 +1920,13 @@ diffs-container {
   margin-block-end: 0.5rem;
 }
 
-.markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]) {
+.markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]),
+.markdown-content [data-oc-streamdown] > :where([data-oc-island]):first-child > :first-child {
   margin-block-start: 0 !important;
 }
 
-.markdown-content [data-oc-streamdown] > :last-child:not([data-oc-markdown-block]) {
+.markdown-content [data-oc-streamdown] > :last-child:not([data-oc-markdown-block]),
+.markdown-content [data-oc-streamdown] > :where([data-oc-island]):last-child > :last-child {
   margin-block-end: 0 !important;
 }
 
@@ -1882,7 +1949,8 @@ diffs-container {
   --oc-block-edge-end: 0px;
 }
 
-.markdown-content [data-oc-markdown-block] > :first-child {
+.markdown-content [data-oc-markdown-block] > :first-child,
+.markdown-content [data-oc-markdown-block] > :where([data-oc-island]):first-child > :first-child {
   margin-block-start: var(--oc-block-edge-start, var(--oc-block-margin-start)) !important;
 }
 
@@ -1893,11 +1961,13 @@ diffs-container {
   --oc-block-edge-start: initial;
 }
 
-[data-answer-continues] .markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]) {
+[data-answer-continues] .markdown-content [data-oc-streamdown] > :first-child:not([data-oc-markdown-block]),
+[data-answer-continues] .markdown-content [data-oc-streamdown] > :where([data-oc-island]):first-child > :first-child {
   margin-block-start: var(--oc-block-margin-start) !important;
 }
 
-.markdown-content [data-oc-markdown-block] > :last-child {
+.markdown-content [data-oc-markdown-block] > :last-child,
+.markdown-content [data-oc-markdown-block] > :where([data-oc-island]):last-child > :last-child {
   margin-block-end: var(--oc-block-edge-end, var(--oc-block-margin-end)) !important;
 }
 
@@ -2519,32 +2589,6 @@ diffs-container {
    heights settle, then revealed as a whole. */
 [data-timeline-reveal='pending'] {
   opacity: 0;
-}
-
-/* A block committed mid-stream fades in where it stands. Text never moves on
-   arrival: a rise made the reply look like it slid up into place. Blocks
-   committed in the same tick cascade via --oc-md-enter-delay set inline by the
-   renderer. The fill is `backwards`, which holds opacity 0 through the delay:
-   `both` keeps the finished animation attached, and Chromium then keeps a
-   composited layer for every block of the reply for as long as it is mounted. */
-@keyframes oc-md-block-enter {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.oc-md-block-enter {
-  animation: oc-md-block-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: var(--oc-md-enter-delay, 0ms);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .oc-md-block-enter {
-    animation: none;
-  }
 }
 
 /* Tool titles write themselves in: a soft edge sweeps left to right and the

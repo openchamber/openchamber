@@ -131,7 +131,9 @@ Para um servidor headless que inicia no login e é usado por apps desktop ou mob
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` salva um snapshot do ambiente atual no serviço para que a inicialização se pareça mais com executar `openchamber` na mesma shell. Isso preserva tokens de provedores, `PATH`, configurações do agente SSH e outras variáveis CLI de auth/config. Variáveis que um OpenChamber em execução colocou nessa shell, como as configurações do próprio app desktop ou a senha do OpenCode gerenciado, ficam de fora. Use `--no-env-snapshot` se quiser um ambiente de serviço mínimo.
+`startup enable` salva um snapshot do ambiente atual no serviço para que a inicialização se pareça mais com executar `openchamber` na mesma shell. O snapshot preserva tokens de provedores, configurações do agente SSH e outras variáveis de autenticação e configuração da CLI, mas não salva `PATH`. Variáveis que um OpenChamber em execução colocou nessa shell, como as configurações do próprio app desktop ou a senha do OpenCode gerenciado, ficam de fora. Use `--no-env-snapshot` se quiser um ambiente de serviço mínimo.
+
+No Linux o snapshot também deixa de fora valores da sessão de login, como `DISPLAY`, `WAYLAND_DISPLAY` e as configurações do método de entrada, que ficam desatualizados depois de um novo login. Se você ativou o serviço no Linux com uma versão anterior, execute `openchamber startup enable` de novo com as opções originais (e de novo `OPENCHAMBER_UI_PASSWORD`, se você o definiu na linha de comando), a partir da shell cujo ambiente o serviço deve usar. Isso reescreve o snapshot; só reiniciar o serviço mantém o antigo.
 
 O serviço de inicialização lembra `--port`, `--host`, `--ui-password` e `--api-only`. Reinícios pela CLI e reinícios durante atualização reutilizam essas configurações salvas.
 

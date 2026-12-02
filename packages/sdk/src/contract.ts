@@ -2,9 +2,10 @@
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
-import type { OpenCommitRequest, OpenWalkthroughRequest } from './navigation.ts';
+import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
+import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
-import type { SessionSnapshot, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
+import type { SessionSnapshot, GuestProjectIcon, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 export type { SessionSnapshot } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
@@ -158,7 +159,7 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 
 export type HostResultPayload =
   | GuestStorageResult
-  | GuestWorkspaceSnapshot
+  | GuestWorkspaceSnapshot | GuestProjectIcon
   | GuestShellOutputResult
   | GuestShellStopResult
   | GuestRequestResult
@@ -196,13 +197,9 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: {
-    deviceStorage?: true;
-    statusControls?: true;
-    popovers?: true;
-    lateGenerateResults?: true;
-    microphone?: true;
-  };
+  features?: GuestSessionLinkFeatures & Partial<Record<
+    'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor', true
+  >>;
   device?: HostDevice;
 };
 
@@ -599,21 +596,20 @@ export type HostMessage =
   | HostGenerateLateMessage
   | HostResultMessage;
 
-type GuestCall<Type extends string, Payload = never> = Envelope & { type: Type; id: string } & (
+export type GuestCall<Type extends string, Payload = never> = Envelope & { type: Type; id: string } & (
   [Payload] extends [never] ? object : { payload: Payload }
 );
 
 export type GuestHelloMessage = Envelope & { type: 'hello' };
 export type GuestToastMessage = GuestCall<'toast', ToastRequest>;
 export type GuestOpenUrlMessage = GuestCall<'open-url', { url: string }>;
-export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: string }>;
+export type GuestOpenSurfaceMessage = GuestCall<'open-surface', { surfaceId: string; options?: OpenSurfaceOptions | null }>;
 export type GuestBlockAnswerMessage = GuestCall<'block-answer', { text: string }>;
 export type GuestClipboardWriteMessage = GuestCall<'clipboard-write', { text: string }>;
 export type GuestComposeMessage = GuestCall<'compose', ComposeRequest>;
 export type GuestAttachMessage = GuestCall<'attach', AttachIssueRequest>;
 export type GuestStartSessionMessage = GuestCall<'start-session', StartSessionRequest>;
 export type GuestPromptMessage = GuestCall<'prompt', PromptRequest>;
-export type GuestSessionLinkMessage = GuestCall<'session-link', AttachIssueRequest>;
 export type GuestCloseMessage = GuestCall<'close'>;
 export type GuestOauthStartMessage = GuestCall<'oauth-start'>;
 export type GuestOauthDisconnectMessage = GuestCall<'oauth-disconnect'>;
@@ -659,7 +655,7 @@ export type GuestMessage =
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
   | GuestCall<'storage', GuestStorageRequest>
-  | GuestCall<'open-session', { sessionId: string }>
+  | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestHelloMessage
   | GuestToastMessage
   | GuestOpenUrlMessage
@@ -670,13 +666,13 @@ export type GuestMessage =
   | GuestAttachMessage
   | GuestStartSessionMessage
   | GuestPromptMessage
-  | GuestSessionLinkMessage
+  | GuestSessionLinkMessages
   | GuestCloseMessage
   | GuestOauthStartMessage
   | GuestOauthDisconnectMessage
   | GuestRequestMessage
   | GuestServiceRequestMessage
-  | GuestServiceStatusMessage
+  | GuestServiceStatusMessage | GuestCall<'project-icon', { projectId: string }>
   | GuestFileReadMessage
   | GuestFileWriteMessage
   | GuestFileListMessage

@@ -214,19 +214,14 @@ The overlay form stays inside the chat column in `ChatContainer`.
 
 ### Why the header carries context, Open In and the project action
 
-The card yields whenever a rail panel needs its room, so anything that lives
-only in the card disappears while the user reads a diff or a file. The context
-fill, the Open In app and the project action are what people check or press
-throughout a session, so the header carries them in every layout
-(`HeaderContextUsage`, `HeaderProjectControls`). Open In and the project
-action live only there: in the card the app icon had no reading of its own,
-and the action row added only the action's name, which the header button's
-tooltip shows. The context row stays in the card as well, because it carries
-what the header has no room for: the cache-warming switch, the cost at rest
-with its subagent split, and the note after a compaction. Hiding the header's
-context while the card shows the same figure was rejected: the reading then
-jumps between two places as panels open and close, and the user has to look
-for it each time.
+The card yields whenever a rail panel needs its room. The header shows context
+fill and any positive total cost unless the inline card shows its Session
+section; the overlay form leaves the header's readout in place.
+The header tooltip splits the cost between the session and its subagents.
+When the Session section is visible in the card, its context row shows the
+fill and any positive total cost, along with its cache-warming switch
+and the note after compaction. Open In and the project action stay in the
+header, which already shows their names in the buttons' tooltips.
 
 ### Why the card docks beside the panel instead of floating over the chat
 
@@ -822,7 +817,9 @@ under Anchored popovers.
 
 ### Sections the app draws
 
-An extension that declares `statusSection.source` gets no frame. `WorkStatusGuestView` reads its service (`lib/guests/status-view.ts`) and draws the answer with the panel's own row vocabulary: the same 28px rows, muted text, tone colours from the theme, pills for chips and badges, the shared `Button`, `Switch` and dropdown. The body is mounted under the same rule as a frame (shown, expanded), so reading starts and stops with it, and is keyed by guest and directory, so a project change starts from an empty view rather than showing the last project's numbers. Reads pause while the document is hidden. Header controls in the answer go through the same `GuestStatusControlBinding` a frame's `setStatusControls` uses, so `StatusHeaderControls` draws both.
+An extension that declares `statusSection.source` gets no frame. `WorkStatusGuestView` reads its service (`lib/guests/status-view.ts`) and draws the answer with the panel's own row vocabulary: the same 28px rows, muted text, tone colours from the theme, pills for chips and badges, the shared `Button`, `Switch` and dropdown. The body is mounted under the same rule as a frame (shown, expanded), so reading starts and stops with it. Reads pause while the document is hidden. Header controls in the answer go through the same `GuestStatusControlBinding` a frame's `setStatusControls` uses, so `StatusHeaderControls` draws both.
+
+The source receives the directory and session shown by Work Status. Drafts have no session ID, even if the source path names one. The host keys the whole source section by extension, directory, and session, so switching between two sessions in the same directory clears the old rows and header controls at once, even while a read or action for the old session is still pending. Closing the panel keeps the section in the closing content until the fade ends, like every other section, and the panel unmounts it with the rest. The old poller drops late reads. An action that finishes after its body unmounts cannot refresh a replacement section, and a failed action still reports the failure to the user who clicked it.
 
 A failed read keeps the last view on screen, faded, under an error note; before the first answer the body says it is reading. An action holds its control, in a row or in the header, while the request runs, shows a chosen value at once, and keeps it until a read that started after the service's answer is on screen (`StatusViewPoller.refresh` resolves then), so a read already under way cannot flip it back. A refused action drops the choice and shows the service's message, or a generic one, in a toast. A row's tooltip covers the whole row, except on a row with a chart, whose own hover label owns the middle; there the tooltip sits on the label.
 
@@ -944,6 +941,20 @@ fix ran past the panel edge and pushed the provider name out. The status keeps
 its full width while it fits, the name truncates first, and a status longer
 than the row less a stub of the name truncates too, with the full text in the
 row's tooltip.
+
+Providers with limit rows have a disclosure on their name row. They start open
+and fold independently of the Usage section. The active headline and refresh
+still use all the same quota data when providers are folded. A status-only row
+has no disclosure; if limits return, the provider's previous choice applies.
+The account name truncates first in a narrow panel, and its full text is the
+row's tooltip: the label sits under the row's click target, so a `title` on the
+name itself would never show.
+
+### Why folded provider rows stay mounted
+
+The provider body uses `hidden` to leave the layout, tab order and accessibility
+tree. Unmounting it on a provider fold would reset the pending state of a gift
+reset already underway, making a second press possible on reopening.
 
 ## Actions
 
@@ -1240,10 +1251,11 @@ Git context surface being opened first.
 
 ## Persisted panel state
 
-Expanded sections (`workStatusExpandedSections`, keyed by a stable section id)
-and the scroll offset (`workStatusScrollTop`) live in the persisted
-`useUIStore`. Component state would not do: the content unmounts every time the
-context panel opens, which would silently discard the user's arrangement.
+Expanded sections and the scroll offset (`workStatusScrollTop`) live in the
+device-local persisted `useUIStore`. `workStatusExpandedSections` keeps section
+choices by stable id and provider choices as `usage:provider:<providerId>`,
+separate from the top-level `usage` choice. The content can unmount when the
+context panel opens, so component state would lose the user's arrangement.
 
 The scroll offset is restored in the scroller's callback ref, at the moment it
 attaches, and read through `useUIStore.getState()` rather than a subscription —

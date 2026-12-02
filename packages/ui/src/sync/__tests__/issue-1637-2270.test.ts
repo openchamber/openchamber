@@ -79,6 +79,7 @@ mock.module("@/stores/useConfigStore", () => ({
   },
   selectCatalogLoadedForDirectory: () => false,
   selectConfigAgentsForDirectory: () => [],
+  selectProvidersForDirectory: () => [],
 }))
 
 mock.module("../input-store", () => ({

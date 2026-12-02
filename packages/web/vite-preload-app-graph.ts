@@ -24,7 +24,7 @@ export const preloadScript = (hrefs: readonly string[], protocols: readonly stri
   `if(${JSON.stringify(protocols)}.indexOf(location.protocol)!==-1){${JSON.stringify(hrefs)}.forEach(function(h){var l=document.createElement("link");l.rel="modulepreload";l.crossOrigin="";l.href=h;document.head.appendChild(l)})}`;
 
 export const preloadAppGraph = (options: {
-  appModule: string;
+  appModules: readonly string[];
   document: string;
   protocols: readonly string[];
 }): Plugin => {
@@ -40,14 +40,14 @@ export const preloadAppGraph = (options: {
       handler(_html, context) {
         const bundle = context.bundle;
         if (!bundle || !context.chunk || !context.filename.endsWith(`/${options.document}`)) return;
-        const app = Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunkHasModule(chunk.modules, options.appModule));
-        if (!app) {
-          this.error(`preloadAppGraph: no chunk for ${options.appModule}`);
-        }
         const already = new Set(staticImportClosure(bundle, context.chunk.fileName));
-        const hrefs = staticImportClosure(bundle, app.fileName)
-          .filter((fileName) => !already.has(fileName))
-          .map((fileName) => `${base}${fileName}`);
+        const wanted = new Set<string>();
+        for (const appModule of options.appModules) {
+          const app = Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunkHasModule(chunk.modules, appModule));
+          if (!app) this.error(`preloadAppGraph: no chunk for ${appModule}`);
+          for (const fileName of staticImportClosure(bundle, app.fileName)) if (!already.has(fileName)) wanted.add(fileName);
+        }
+        const hrefs = [...wanted].map((fileName) => `${base}${fileName}`);
         return [{ tag: 'script', children: preloadScript(hrefs, options.protocols), injectTo: 'head' }];
       },
     },

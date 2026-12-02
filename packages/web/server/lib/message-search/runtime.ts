@@ -7,24 +7,24 @@ import { createMessageSearchIndexer } from './indexer.js';
 import type { IndexerClient, IndexerOptions } from './indexer.js';
 import { loadSqliteOpener } from './sqlite.js';
 import type { SqliteOpener } from './sqlite.js';
-import { buildSnippet, countMatches, openMessageSearchStore, toMatchExpression, toSearchTerms } from './store.js';
+import { buildSnippet, countMatches, toMatchExpression, toSearchTerms } from './store.js';
+import { openMessageSearchWorkerStore } from './worker-store.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { SearchOptions, SessionSearchOptions } from './contracts.js';
 
 const INDEX_FILE = 'message-search.sqlite';
-const REASONING_META_KEY = 'reasoning';
 const INDEX_FILE_SUFFIXES = ['', '-wal', '-shm'];
 const MAX_LIMIT = 200;
 
 const envelopeSchema = z.object({ directory: z.string().nullish() });
 const payloadDirectorySchema = z.object({ properties: z.object({ directory: z.string() }) });
 
-interface MessageSearchRuntimeOptions extends Pick<IndexerOptions, 'getArchivedSessions' | 'applyOwnedArchiveState' | 'logger'> {
+interface MessageSearchRuntimeOptions extends Pick<IndexerOptions, 'getArchivedSessions' | 'listRootSessions' | 'applyOwnedArchiveState' | 'logger'> {
   dataDir: string;
   buildOpenCodeUrl: (path: string, prefixOverride: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'> & Partial<Pick<GlobalMessageStreamHub, 'isConnected'>>;
-  readSettings: () => Promise<{ enabled: boolean; reasoning: boolean }>;
+  readSettings: () => Promise<{ enabled: boolean }>;
 }
 
 const hasMessage = (error: unknown): error is { message: unknown } =>
@@ -36,6 +36,7 @@ export const createMessageSearchRuntime = ({
   getOpenCodeAuthHeaders,
   globalEventHub,
   getArchivedSessions = async () => null,
+  listRootSessions,
   applyOwnedArchiveState = (session) => session,
   readSettings,
   logger = console,
@@ -43,8 +44,7 @@ export const createMessageSearchRuntime = ({
   const indexPath = path.join(dataDir, INDEX_FILE);
   const open = loadSqliteOpener();
   let enabled = false;
-  let reasoning = false;
-  let engine: ReturnType<typeof startEngine> | null = null;
+  let engine: Awaited<ReturnType<typeof startEngine>> | null = null;
   let failed = false;
   let transition = Promise.resolve();
   const enqueue = (work: () => Promise<void>) => {
@@ -61,24 +61,20 @@ export const createMessageSearchRuntime = ({
     return OpenCode.make({ baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''), headers });
   };
 
-  const reconcileReasoning = (store: ReturnType<typeof openMessageSearchStore>) => {
-    const indexed = store.readMeta(REASONING_META_KEY) === '1';
-    if (reasoning && !indexed) {
-      store.rereadAssistantRecords();
-      store.writeMeta(REASONING_META_KEY, '1');
-      return true;
-    }
-    if (!reasoning) {
-      store.deleteRole('reasoning');
-      store.writeMeta(REASONING_META_KEY, '0');
-    }
-    return false;
-  };
-
-  const startEngine = (open: SqliteOpener) => {
-    const store = openMessageSearchStore(open(indexPath));
-    reconcileReasoning(store);
-    const indexer = createMessageSearchIndexer({ store, createClient, includeReasoning: () => reasoning, getArchivedSessions, applyOwnedArchiveState, logger });
+  const startEngine = async (opener: SqliteOpener) => {
+    let started: { store: Awaited<ReturnType<typeof openMessageSearchWorkerStore>>; indexer: ReturnType<typeof createMessageSearchIndexer>; stop: () => Promise<void> } | null = null;
+    const store = await openMessageSearchWorkerStore(indexPath, opener, {
+      onUnexpectedExit: (error) => {
+        logger.warn?.('[message-search] worker exited unexpectedly:', error.message);
+        void enqueue(async () => {
+          if (!started || engine !== started) return;
+          engine = null;
+          failed = true;
+          await started.stop();
+        });
+      },
+    });
+    const indexer = createMessageSearchIndexer({ store, createClient, getArchivedSessions, listRootSessions, applyOwnedArchiveState, logger });
     const unsubscribeEvents = globalEventHub.subscribeEvent((event) => {
       const envelope = envelopeSchema.safeParse(event);
       const directory = envelope.success && envelope.data.directory !== 'global' ? envelope.data.directory ?? '' : '';
@@ -92,7 +88,7 @@ export const createMessageSearchRuntime = ({
       if (status?.type === 'connect') indexer.onConnected();
     });
     if (globalEventHub.isConnected?.()) indexer.onConnected();
-    return {
+    started = {
       store,
       indexer,
       stop: async () => {
@@ -100,15 +96,16 @@ export const createMessageSearchRuntime = ({
         unsubscribeStatus?.();
         indexer.stop();
         await indexer.idle();
-        store.close();
+        await store.close();
       },
     };
+    return started;
   };
 
   const apply = async () => {
     if (enabled && !engine && open) {
       try {
-        engine = startEngine(open);
+        engine = await startEngine(open);
         failed = false;
       } catch (error) {
         failed = true;
@@ -134,7 +131,6 @@ export const createMessageSearchRuntime = ({
     void enqueue(async () => {
       const settings = await readSettings();
       enabled = settings.enabled === true;
-      reasoning = settings.reasoning === true;
       await apply();
     });
   }
@@ -145,11 +141,6 @@ export const createMessageSearchRuntime = ({
     setEnabled: (next: boolean) => enqueue(async () => {
       enabled = next === true;
       await apply();
-    }),
-
-    setReasoningEnabled: (next: boolean) => enqueue(async () => {
-      reasoning = next === true;
-      if (engine && reconcileReasoning(engine.store) && globalEventHub.isConnected?.()) engine.indexer.onConnected();
     }),
 
     deleteIndex: () => enqueue(async () => {
@@ -164,22 +155,32 @@ export const createMessageSearchRuntime = ({
       await apply();
     }),
 
-    search: ({ query, sessionId, directories, role, includeReasoning, lifecycle = 'all', before, limit, order }: SearchOptions) => {
-      if (!engine) return null;
+    search: async ({ query, sessionId, directories, role, lifecycle = 'all', before, limit, order }: SearchOptions) => {
+      const current = engine;
+      if (!current) return null;
       const match = toMatchExpression(query);
       if (!match) return { status: 'query-too-short' as const, hits: [] };
       const size = Math.min(Math.max(1, limit), MAX_LIMIT);
-      const hits = engine.store.search({
-        match,
-        sessionId,
-        directories,
-        role,
-        includeReasoning: reasoning && includeReasoning !== false,
-        lifecycle,
-        before,
-        limit: size + 1,
-        order,
-      });
+      let hits;
+      let index;
+      try {
+        hits = await current.store.search({
+          match,
+          sessionId,
+          directories,
+          role,
+          lifecycle,
+          before,
+          limit: size + 1,
+          order,
+        });
+        if (engine !== current) return null;
+        index = await current.indexer.status();
+      } catch (error) {
+        if (engine !== current) return null;
+        throw error;
+      }
+      if (engine !== current) return null;
       const terms = toSearchTerms(query);
       const page = hits.slice(0, size);
       const last = page[page.length - 1];
@@ -197,21 +198,32 @@ export const createMessageSearchRuntime = ({
           matchCount: countMatches(hit.text, terms),
         })),
         next: hits.length > size && last ? { createdAt: last.createdAt, id: last.rowId } : null,
-        index: engine.indexer.status(),
+        index,
       };
     },
 
-    searchSessions: ({ query, directories, role, includeReasoning, lifecycle = 'all', before, limit, exclude = [] }: SessionSearchOptions) => {
-      if (!engine) return null;
+    searchSessions: async ({ query, directories, role, lifecycle = 'all', before, limit, exclude = [] }: SessionSearchOptions) => {
+      const current = engine;
+      if (!current) return null;
       const match = toMatchExpression(query);
       if (!match) return { status: 'query-too-short' as const, hits: [] };
       const size = Math.min(Math.max(1, limit), 100);
-      const result = engine.store.searchSessions({ match, directories, role, includeReasoning: reasoning && includeReasoning !== false, lifecycle, before, limit: size + 1, exclude, withTotals: !before });
+      let result;
+      let index;
+      try {
+        result = await current.store.searchSessions({ match, directories, role, lifecycle, before, limit: size + 1, exclude, withTotals: !before });
+        if (engine !== current) return null;
+        index = await current.indexer.status();
+      } catch (error) {
+        if (engine !== current) return null;
+        throw error;
+      }
+      if (engine !== current) return null;
       const terms = toSearchTerms(query);
       const page = result.hits.slice(0, size);
       const last = page.at(-1);
       return {
-        status: 'ok',
+        status: 'ok' as const,
         hits: page.map((hit) => ({
           sessionId: hit.sessionId,
           sessionTitle: hit.sessionTitle,
@@ -225,7 +237,7 @@ export const createMessageSearchRuntime = ({
         })),
         next: result.hits.length > size && last ? { createdAt: last.createdAt, sessionId: last.sessionId } : null,
         totals: result.totals,
-        index: engine.indexer.status(),
+        index,
       };
     },
 
@@ -233,7 +245,7 @@ export const createMessageSearchRuntime = ({
       if (!open) return { state: 'unsupported', sizeBytes: 0, index: null };
       await transition;
       const sizeBytes = await indexSize();
-      if (engine) return { state: 'on', sizeBytes, index: engine.indexer.status() };
+      if (engine) return { state: 'on', sizeBytes, index: await engine.indexer.status() };
       return { state: enabled && failed ? 'failed' : 'off', sizeBytes, index: null };
     },
 

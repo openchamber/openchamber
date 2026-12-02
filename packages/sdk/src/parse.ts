@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
+import { inspectManifestDocument, type HostTooOld } from './manifest-document.ts';
 import {
   DECLARED_GUEST_CAPABILITIES,
   GUEST_ACTIONS_MAX,
@@ -79,7 +80,8 @@ import {
   GUEST_LINK_KEYS_MAX,
 } from './manifest.ts';
 import { isBuildableLinkTemplate, isWildcardLinkOrigin, linkOriginValidator } from './links.ts';
-import { isGuestRequestPath } from './contract.ts';
+import { trackerCapabilitiesSchema } from './tracker-capabilities.ts';
+import { isGuestRequestPath, type JsonValue } from './contract.ts';
 import { sourceControlUrlsSchema } from './source-control-urls.ts';
 import { GUEST_SESSION_EVENT_TYPES } from './session-events.ts';
 import { SERVICE_SCHEDULE_MAX, SERVICE_SCHEDULE_TIMEZONE_MAX, isServiceScheduleCron } from './service-host.ts';
@@ -476,16 +478,7 @@ const trackerSchema = z.object({
       scopes: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
     }).strict().optional(),
   }).strict().refine((auth) => auth.token !== undefined || auth.oauth !== undefined, { message: 'declare token, oauth or both' }),
-  capabilities: z.object({
-    multipleAccounts: z.boolean().default(false),
-    stateUpdate: z.boolean().default(false),
-    children: z.boolean().default(false),
-    labels: z.boolean().default(false),
-    priority: z.boolean().default(false),
-    filters: z.object({ people: z.boolean().default(false), priority: z.boolean().default(false) }).strict().default({ people: false, priority: false }),
-    projectMapping: z.boolean().default(false),
-    sessionComments: z.boolean().default(false),
-  }).strict(),
+  capabilities: trackerCapabilitiesSchema,
   stateFilters: z.array(z.string().trim().regex(TRACKER_STATE_FILTER)).min(TRACKER_BASE_STATE_FILTERS.length).max(TRACKER_STATE_FILTERS_MAX)
     .refine((filters) => new Set(filters).size === filters.length, { message: 'state filters must be unique' })
     .refine((filters) => TRACKER_BASE_STATE_FILTERS.every((filter, index) => filters[index] === filter), {
@@ -762,6 +755,7 @@ const contributesSchema = z.object({
   sessionControl: z.object({ content: z.literal(true).optional(), answers: z.literal(true).optional() }).strict().optional(),
   instructions: z.literal(true).optional(),
   marks: z.literal(true).optional(),
+  providerAccounts: z.literal(true).optional(),
   skills: z.string().trim().refine(isSafeAssetPath).optional(),
   opencodePlugin: z.string().trim().refine(isSafeAssetPath).optional(),
   mentions: z.object({ label: z.string().trim().min(1).max(GUEST_MENTIONS_LABEL_MAX) }).strict().optional(),
@@ -920,7 +914,7 @@ export const openChamberManifestSchema = z.object({
       });
       return;
     }
-    for (const key of ['sessionControl', 'instructions', 'marks', 'mentions', 'waits'] as const) {
+    for (const key of ['sessionControl', 'instructions', 'marks', 'mentions', 'waits', 'providerAccounts'] as const) {
       if (contributes[key] !== undefined && !contributes.service) {
         ctx.addIssue({
           code: 'custom', path: [key],
@@ -972,11 +966,6 @@ export const packageManifestSchema = z.object({
   openchamber: openChamberManifestSchema,
 });
 
-const packageEnvelopeSchema = z.union([
-  z.object({ openchamber: z.null() }),
-  z.object({ openchamber: z.object({}).passthrough() }),
-]);
-
 export type ManifestDocument = z.input<typeof openChamberManifestSchema> | z.input<typeof packageManifestSchema>;
 
 const identityBlockSchema = z.looseObject({
@@ -997,7 +986,7 @@ const liftIdentity = (block: z.input<typeof identityBlockSchema>): z.input<typeo
 
 const envelopeBlockSchema = z.looseObject({ openchamber: identityBlockSchema });
 
-const withLiftedIdentity = (document: ManifestDocument): ManifestDocument | z.input<typeof identityBlockSchema> => {
+const withLiftedIdentity = (document: ManifestDocument | JsonValue) => {
   const envelope = envelopeBlockSchema.safeParse(document);
   if (envelope.success) return { ...envelope.data, openchamber: liftIdentity(envelope.data.openchamber) };
   const bare = identityBlockSchema.safeParse(document);
@@ -1131,11 +1120,10 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
   if (path === 'contributes.sessionControl' || path.startsWith('contributes.sessionControl.')) {
     return fail('invalid-session-control', issue.code === 'custom' ? issue.message : 'contributes.sessionControl is { content?: true, answers?: true }.');
   }
-  if (path === 'contributes.instructions') {
-    return fail('invalid-instructions', issue.code === 'custom' ? issue.message : 'contributes.instructions is true.');
-  }
-  if (path === 'contributes.marks') {
-    return fail('invalid-marks', issue.code === 'custom' ? issue.message : 'contributes.marks is true.');
+  switch (path) {
+    case 'contributes.instructions': return fail('invalid-instructions', issue.code === 'custom' ? issue.message : `${path} is true.`);
+    case 'contributes.marks': return fail('invalid-marks', issue.code === 'custom' ? issue.message : `${path} is true.`);
+    case 'contributes.providerAccounts': return fail('invalid-provider-accounts', issue.code === 'custom' ? issue.message : `${path} is true.`);
   }
   if (path === 'contributes.skills') {
     return fail('invalid-skills', 'contributes.skills is a folder inside the package.');
@@ -1212,51 +1200,39 @@ const decodeManifest = (parsed: ReturnType<typeof openChamberManifestSchema.safe
   return failureFromIssue(issue);
 };
 
-export const parseManifest = (document: ManifestDocument): ParseManifestResult => {
-  if ('openchamber' in document) {
-    const parsed = packageManifestSchema.safeParse(withLiftedIdentity(document));
-    if (parsed.success) {
-      const success: ParseManifestSuccess = {
-        ok: true,
-        manifest: parsed.data.openchamber,
-      };
-      if (parsed.data.version) {
-        success.version = parsed.data.version;
-      }
-      return success;
-    }
-    const issue = parsed.error.issues[0];
-    if (!issue) {
-      return fail('not-object', 'Manifest must be a plain object.');
-    }
-    return failureFromIssue(issue);
+const decodePackage = (document: ReturnType<typeof withLiftedIdentity>): ParseManifestResult => {
+  const parsed = packageManifestSchema.safeParse(document);
+  if (parsed.success) {
+    const success: ParseManifestSuccess = {
+      ok: true,
+      manifest: parsed.data.openchamber,
+    };
+    if (parsed.data.version) success.version = parsed.data.version;
+    return success;
   }
+  const issue = parsed.error.issues[0];
+  return issue ? failureFromIssue(issue) : fail('not-object', 'Manifest must be a plain object.');
+};
+
+export const parseManifest = (document: ManifestDocument): ParseManifestResult => {
+  if ('openchamber' in document) return decodePackage(withLiftedIdentity(document));
   return decodeManifest(openChamberManifestSchema.safeParse(withLiftedIdentity(document)));
 };
 
-export const parseManifestJson = (json: string): ParseManifestResult => {
+type ManifestHostCheck = { hostVersion: string };
+
+export function parseManifestJson(json: string, options: ManifestHostCheck): ParseManifestResult | HostTooOld;
+export function parseManifestJson(json: string): ParseManifestResult;
+export function parseManifestJson(json: string, options?: ManifestHostCheck): ParseManifestResult | HostTooOld {
   try {
-    const raw = withLiftedIdentity(JSON.parse(json));
-    if (packageEnvelopeSchema.safeParse(raw).success) {
-      const parsed = packageManifestSchema.safeParse(raw);
-      if (parsed.success) {
-        const success: ParseManifestSuccess = {
-          ok: true,
-          manifest: parsed.data.openchamber,
-        };
-        if (parsed.data.version) {
-          success.version = parsed.data.version;
-        }
-        return success;
-      }
-      const issue = parsed.error.issues[0];
-      if (!issue) {
-        return fail('not-object', 'Manifest must be a plain object.');
-      }
-      return failureFromIssue(issue);
-    }
-    return decodeManifest(openChamberManifestSchema.safeParse(raw));
+    const raw: JsonValue = JSON.parse(json);
+    const inspection = inspectManifestDocument(raw, options?.hostVersion);
+    if (!inspection.ok) return inspection;
+    const document = withLiftedIdentity(raw);
+    return inspection.isPackage
+      ? decodePackage(document)
+      : decodeManifest(openChamberManifestSchema.safeParse(document));
   } catch {
     return fail('not-object', 'Manifest must be a plain object.');
   }
-};
+}

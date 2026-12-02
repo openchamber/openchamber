@@ -13,10 +13,12 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -64,6 +66,7 @@ import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
 import { diffReviewedI18n } from './diff-reviewed.i18n';
+import { gitRepositoriesI18n } from './git-repositories.i18n';
 import { contextWindowI18n } from './context-window.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
@@ -173,7 +176,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.hydration.identity': 'このサーバーのアイデンティティ',
   'gitView.hydration.authorizationNeeded': '一部のサブモジュールや LFS ファイルは、OpenChamber がまだ届かないサーバーにあります。それぞれにアイデンティティを選んで、もう一度ダウンロードしてください。',
   'gitView.hydration.chooseEndpoint': 'サーバーを選択',
-  'gitView.hydration.lfsMissing': 'Git LFS がインストールされていません。git-lfs をインストールしてから、もう一度ダウンロードしてください。',
+  'gitView.hydration.lfsMissing': '必要に応じてサーバーに Git LFS をインストールしてください。OpenChamber を実行しているユーザーで git lfs install を実行してから、もう一度ダウンロードしてください。',
   'gitView.hydration.kind.submodule': 'サブモジュール',
   'gitView.hydration.kind.lfs': 'Git LFS',
   'gitView.hydration.status.succeeded': '完了',
@@ -181,7 +184,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.hydration.status.cancelled': 'キャンセル済み',
   'gitView.hydration.status.authorization-required': '認証が必要',
   'gitView.hydration.status.invalid': '無効な設定',
-  'gitView.hydration.status.client-missing': 'Git LFS 未インストール',
+  'gitView.hydration.status.client-missing': 'Git LFS のセットアップが必要',
   'gitView.hydration.status.not-needed': '不要',
   'gitView.publish.title': '公開',
   'gitView.publish.pushTo': 'プッシュ先…',
@@ -218,10 +221,12 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n.ja,
   ...fileEditorAidsI18n.ja,
   ...htmlRenderI18n.ja,
+  ...browserAuthI18n.ja,
   ...documentToolbarI18n.ja,
   ...uiBlocksI18n.ja,
   ...updateDialogCanaryI18n.ja, ...updateIdleI18n.ja,
   ...aboutReleaseNotesI18n.ja,
+  ...connectionUnavailableI18n.ja,
   ...updateCheckErrorsI18n.ja,
   ...secretRequestI18n.ja,
   ...questionsInChatI18n.ja,
@@ -268,6 +273,7 @@ export const dict: Record<I18nKey, string> = {
   ...integrationsCatalogI18n['ja'],
   ...diffFindI18n['ja'],
   ...diffReviewedI18n['ja'],
+  ...gitRepositoriesI18n['ja'],
   ...contextWindowI18n['ja'],
   ...markdownOutlineI18n['ja'],
   ...markdownGithubI18n['ja'],
@@ -474,6 +480,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.sessions.showMore': 'さらに{count}件表示',
   'mobile.sessions.search.section.archived': 'アーカイブ済み',
   'mobile.sessions.clearSearchAria': '検索をクリア',
+  'mobile.sessions.showAllAria': 'すべてのセッションを表示',
   'mobile.header.noProject': 'プロジェクトを選択',
   'mobile.header.activeSession': 'アクティブなセッション',
   'mobile.header.noSession': 'アクティブなセッションがありません',
@@ -878,6 +885,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.export.dialog.confirm': 'エクスポート',
   'sessions.sidebar.session.status.active': 'セッションアクティブ',
   'sessions.sidebar.session.status.unread': '未読の更新',
+  'sessions.sidebar.session.status.failed': '前回のターンが失敗しました',
   'sessions.sidebar.session.status.backgroundSubagent': 'サブエージェントがバックグラウンドで実行中',
   'sessions.sidebar.session.status.backgroundCommand': 'コマンドがバックグラウンドで実行中',
   'sessions.sidebar.session.status.backgroundImage': 'バックグラウンドで画像を生成中',
@@ -1025,11 +1033,13 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'ワークツリー',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'ワークツリーパスは利用できません。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未コミットの変更は破棄されます。',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '未コミットの変更を確認できませんでした。変更は失われます。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'リモートブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'リモートブランチ情報は利用できません',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'ローカルブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.deleting': '削除中…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'ワークツリーを削除',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'それでも削除',
   'gitView.branch.branchToMergeInto': '{branch}にマージするブランチ',
   'gitView.branch.branchToRebaseOnto': 'リベース先のブランチ',
   'gitView.branch.create': '新しいブランチを作成...',
@@ -1273,7 +1283,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.actions.pop': '取り出し',
   'gitView.stashes.actions.stashCurrent': '現在の変更をスタッシュ',
   'gitView.stashes.actions.stashCurrentWithCount': '{count}ファイルをスタッシュ',
-  'gitView.stashes.confirm.drop': '{ref}を削除しますか？',
+  'gitView.stashes.confirm.drop': '{name}を削除しますか？',
   'gitView.stashes.description': 'このリポジトリのGitスタッシュを保存、復元、クリーンアップします。',
   'gitView.stashes.empty.list': 'まだスタッシュがありません。',
   'gitView.stashes.empty.search': '一致するスタッシュがありません。',
@@ -1337,7 +1347,7 @@ export const dict: Record<I18nKey, string> = {
   'worktree.bootstrap.toast.failed': 'ワークツリーのセットアップに失敗しました',
   'worktree.bootstrap.toast.failedDescription': 'ワークツリーは作成されましたが、バックグラウンドセットアップが完了しませんでした。',
   'worktree.bootstrap.toast.authorizationRequired': 'OpenChamber がリポジトリかそのサブモジュールに届きません。「リポジトリを設定」でアクセスを設定してから再試行してください。',
-  'worktree.bootstrap.toast.lfsClientMissing': 'サーバーに Git LFS をインストールしてから、ワークツリーのセットアップを再試行してください。',
+  'worktree.bootstrap.toast.lfsClientMissing': '必要に応じてサーバーに Git LFS をインストールしてください。サーバー上で OpenChamber を実行しているユーザーで git lfs install を実行してから、ワークツリーのセットアップを再試行してください。',
   'worktree.bootstrap.toast.invalidConfiguration': 'リポジトリのサブモジュールと Git LFS の設定を確認してから、再試行してください。',
   'worktree.bootstrap.toast.repositoryTooManyFiles': 'リポジトリのファイルが多すぎます。',
   'worktree.bootstrap.toast.branchNameConflict': 'ブランチ名が既存のブランチと衝突しています（同じ名前か、一方がもう一方の中に入れ子になっています）。ブランチ名を変更して、ワークツリーをもう一度作成してください。',
@@ -1676,6 +1686,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.crashed': 'このページは応答しなくなりました',
   'contextPanel.browser.crashedHint': 'ページが繰り返しクラッシュしました。再読み込みして、もう一度お試しください。',
   'contextPanel.browser.devServers.title': '実行中の開発サーバー',
+  'contextPanel.browser.devServers.otherFolders': 'その他',
   'projectActions.toast.multipleServers': '複数のサーバーが起動しました。ブラウザパネルで選んでください',
   'contextPanel.browser.devServers.justStarted': '起動したばかり',
   'contextPanel.browser.devServers.unavailable': '実行中の開発サーバーを確認できませんでした。',
@@ -1694,6 +1705,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': '変更内容を記述...',
   'contextPanel.browser.annotate.submit': '添付',
   'contextPanel.tab.closeTabAria': '{label}タブを閉じる',
+  'contextPanel.tab.menu.openInMainChat': 'メインチャットで開く',
   'contextPanel.tab.menu.close': '閉じる',
   'contextPanel.tab.menu.closeOthers': '他を閉じる',
   'contextPanel.tab.menu.closeToLeft': '左のタブを閉じる',
@@ -1771,6 +1783,7 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.revealFailed': 'パスの表示に失敗しました',
   'sidebarFilesTree.toast.filenameRequired': 'ファイル名が必要です',
   'sidebarFilesTree.toast.writeNotSupported': '書き込みはサポートされていません',
+  'sidebarFilesTree.toast.createNotSupported': 'このサーバーではファイルを安全に作成できません。新しいファイルを使うには、サーバーの OpenChamber を更新してください',
   'sidebarFilesTree.toast.fileCreated': 'ファイルを作成しました',
   'sidebarFilesTree.toast.operationFailed': '操作に失敗しました',
   'sidebarFilesTree.toast.uploaded': 'ファイルをアップロードしました',
@@ -3333,6 +3346,7 @@ export const dict: Record<I18nKey, string> = {
   'relayConnection.limitReached.title': "Relay が接続を拒否しました",
   'relayConnection.limitReached.description': "このインスタンスへのデバイスまたは再接続が多すぎます。別のデバイスで OpenChamber を閉じるか 1 分待ってから、もう一度お試しください。",
   'relayConnection.limitReached.retry': "再試行",
+  'miniChat.window.title': 'ミニチャット',
   'miniChat.header.newSession': '新しいセッション',
   'miniChat.header.session': 'セッション',
   'miniChat.header.defaultAgent': 'デフォルトエージェント',
@@ -3543,6 +3557,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': '更新を開く',
   'updateDialog.status.updating': '更新中...',
   'updateDialog.error.updateFailed': '更新に失敗しました',
+  'updateDialog.error.installFailed': '更新に失敗しました。OpenChamber {version} は引き続き実行中です。',
   'updateDialog.error.takingLonger': '更新に予想以上に時間がかかっています。しばらく待ってから更新するか、次を実行: openchamber update',
   'updateDialog.error.signatureRejected': 'ダウンロードした更新は拒否されました。コード署名がこのインストールと一致しません。通常は、実行中のコピーが公式の署名済みリリースからインストールされていないことを意味します。公式リリースから OpenChamber をインストールし直してから、もう一度更新してください。',
   'updateDialog.error.updaterDisabled': 'インストールに失敗したため、アップデーターが停止しました。OpenChamber を終了して開き直し、更新をやり直してください。',
@@ -3964,6 +3979,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '{name} を残しますか？もう1件の実行はアーカイブされ、ワークツリーは削除されます。作業内容は復元できます。',
   'multirun.overview.keep.done': '{name} を残しました',
   'multirun.overview.keep.failed': '他の実行を整理できませんでした。',
+  'multirun.overview.keep.inUsePlural': '{name} を残しました。{count} 件のワークツリーはまだチャットが開いているため残しています。',
+  'multirun.overview.keep.inUseSingle': '{name} を残しました。{other} のワークツリーはまだチャットが開いているため残しています。',
   'multirun.overview.keep.partialPlural': '{name} を残しました。{count} 件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.partialSingle': '{name} を残しました。1件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.working': '整理中…',

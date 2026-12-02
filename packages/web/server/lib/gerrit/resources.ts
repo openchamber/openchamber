@@ -115,6 +115,10 @@ function requireMapped<Value>(value: Value | null, message: string): Value {
   return value;
 }
 
+const hashtagTerms = (labels: readonly string[] | undefined) => (labels ?? [])
+  .map((name) => `hashtag:"${name.replace(/["\\]/g, '\\$&')}"`)
+  .join(' ');
+
 const searchTerm = (query: string | undefined) => {
   const value = isString(query) ? query?.trim() : '';
   if (!value) return '';
@@ -316,12 +320,12 @@ export function createGerritResourceService({
       return status;
     },
 
-    async listChangeRequests(directory: string, options: { page?: number | undefined; remote?: string | undefined; state?: string | undefined; people?: string | undefined; query?: string | undefined } = {}) {
+    async listChangeRequests(directory: string, options: { page?: number | undefined; remote?: string | undefined; state?: string | undefined; people?: string | undefined; query?: string | undefined; labels?: string[] | undefined } = {}) {
       const page = options.page ?? 1;
       const primary = await primaryProject(directory, options.remote);
       const project = projectOf(primary, { remoteName: primary.remoteName });
       const q = [`project:${primary.project}`, listTerm(LIST_STATES, options.state ?? 'open') ?? LIST_STATES.open,
-        listTerm(LIST_PEOPLE, options.people ?? 'any') ?? '', searchTerm(options.query)].filter(Boolean).join(' ');
+        listTerm(LIST_PEOPLE, options.people ?? 'any') ?? '', hashtagTerms(options.labels), searchTerm(options.query)].filter(Boolean).join(' ');
       const result = await client.page('/changes/', { q, o: LIST_OPTIONS }, { start: (page - 1) * LIST_PAGE, limit: LIST_PAGE });
       return { items: result.items.map((raw) => requireChange(raw, project)), page, hasMore: result.hasMore };
     },

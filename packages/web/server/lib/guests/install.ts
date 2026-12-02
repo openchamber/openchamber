@@ -433,8 +433,10 @@ export const uninstallGuest = async (id: string, persistPath: string, { preserve
   if (!unregistered.ok) return unregistered;
   await stopGuestService(id);
   forgetServiceFailure(id);
-  await removeGuestStorage(persistPath, id);
-  if (!preserveStorageId) await removeGuestData(persistPath, id);
+  if (!preserveStorageId) {
+    await removeGuestStorage(persistPath, id);
+    await removeGuestData(persistPath, id);
+  }
   if (isCopiedGuestRoot(unregistered.root, persistPath)) {
     await fs.rm(unregistered.root, { recursive: true, force: true });
   }

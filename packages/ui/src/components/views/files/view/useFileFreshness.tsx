@@ -6,6 +6,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { subscribeToFileContentInvalidation } from '@/lib/fileContentInvalidation';
 import { isFilePathMoveInFlight } from '@/lib/filePathMoves';
 import { isFileMissingError } from '@/lib/api/files-errors';
+import { type FileTextEncoding } from '@/lib/api/types';
 import { watchFileOnScreen } from '@/lib/watchedFiles';
 import { normalizePath } from './fileViewPaths';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
@@ -21,7 +22,7 @@ const WATCHED_FILE_POLL_MS = 30_000;
 export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible }: {
   diagram: Pick<ReturnType<typeof useFileDiagram>, 'diagramSavedXmlRef' | 'diagramXmlRef'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'setDraftContent'>;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'activeFileLoadIdRef' | 'contentDetectedBinary' | 'failedFilePath' | 'lastLoadedFileContentRef' | 'lastLoadedFileRevisionRef' | 'lastLoadedFileStatRef' | 'loadedFilePath' | 'loadingFilePathRef' | 'missingSeenPathRef' | 'pendingPathMoveRef' | 'setDesktopImageSrc' | 'setFailedFilePath' | 'setFileContent' | 'setFileContentRevision' | 'setFileError' | 'setLoadedFilePath'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'activeFileLoadIdRef' | 'contentDetectedBinary' | 'failedFilePath' | 'lastLoadedFileContentRef' | 'lastLoadedFileRevisionRef' | 'lastLoadedFileStatRef' | 'loadedFilePath' | 'loadingFilePathRef' | 'missingSeenPathRef' | 'pendingPathMoveRef' | 'setDesktopImageSrc' | 'setFailedFilePath' | 'setFileContent' | 'setFileContentRevision' | 'setFileError' | 'setLoadedFileEncoding' | 'setLoadedFilePath'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'applyLoadedTextContent' | 'isDirty' | 'readFile' | 'readFileStat'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'fileScopeRef' | 'root'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'selectedFile'>;
@@ -30,7 +31,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
 }) {
   const { diagramSavedXmlRef, diagramXmlRef } = diagram;
   const { setDraftContent } = draft;
-  const { activeFileLoadIdRef, contentDetectedBinary, failedFilePath, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFilePath, loadingFilePathRef, missingSeenPathRef, pendingPathMoveRef, setDesktopImageSrc, setFailedFilePath, setFileContent, setFileContentRevision, setFileError, setLoadedFilePath } = fileDocument;
+  const { activeFileLoadIdRef, contentDetectedBinary, failedFilePath, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFilePath, loadingFilePathRef, missingSeenPathRef, pendingPathMoveRef, setDesktopImageSrc, setFailedFilePath, setFileContent, setFileContentRevision, setFileError, setLoadedFileEncoding, setLoadedFilePath } = fileDocument;
   const { applyLoadedTextContent, isDirty, readFile, readFileStat } = fileSaving;
   const { fileScopeRef, root } = scope;
   const { selectedFile } = tabs;
@@ -74,9 +75,14 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
     const hasUnsavedChanges = () => isDirtyRef.current || (
       isDrawioFile(selectedPath) && diagramXmlRef.current !== diagramSavedXmlRef.current
     );
+    let readEncoding: FileTextEncoding | undefined;
     const contentPoller = !isBinaryFile(selectedPath) && !isImageFile(selectedPath) && !contentDetectedBinary
       ? createFileContentPoller({
-          readContent: () => readFile(selectedPath, { fresh: true }),
+          readContent: async () => {
+            const text = await readFile(selectedPath, { fresh: true });
+            readEncoding = text.encoding;
+            return text.content;
+          },
           getLoadedContent: () => lastLoadedFileContentRef.current,
           getLoadedRevision: () => lastLoadedFileRevisionRef.current,
           isDirty: hasUnsavedChanges,
@@ -87,6 +93,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
               return;
             }
             applyLoadedTextContent(content);
+            setLoadedFileEncoding(readEncoding);
           },
         })
       : null;

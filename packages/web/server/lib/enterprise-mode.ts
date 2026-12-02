@@ -219,7 +219,7 @@ export const publicEnterprisePolicy = (options?: EnterprisePolicyOptions): Publi
 const MCP_INTEGRATION_ID = /^mcp_[0-9a-f]{16}$/;
 const ATTEMPT_ID = /^[A-Za-z0-9_-]+$/;
 
-const routeSegments = (requestPath: string) => {
+export const routeSegments = (requestPath: string) => {
   const [pathOnly = ''] = String(requestPath).split(/[?#;]/, 1);
   const segments = [];
   for (const raw of pathOnly.split(/[\\/]/)) {

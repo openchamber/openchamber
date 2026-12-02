@@ -9,6 +9,7 @@ export const readSessionRecordModel = (sessionId: string, recordChoice: UserMode
     const switched = key !== null && selection.isSessionModelSwitched(sessionId, key);
     const pick = selection.getSessionModelPick(sessionId);
     return {
+        pick,
         outranksSaved: key !== null && (switched || !pick),
         follow: () => {
             if (!key) return;

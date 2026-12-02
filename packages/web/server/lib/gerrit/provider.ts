@@ -199,8 +199,8 @@ export function createProvider(options: GerritProviderOptions) {
     transport: Object.freeze({ readCredential: accounts.readCredential }),
     resources: Object.freeze({
       changeRequestStatus: ({ session, directory, branch, remote }: ReadInput & { branch: string }) => serviceFor(session).changeRequestStatus(directory, branch, remote),
-      listChangeRequests: ({ session, directory, page, query, state, people, remote }: ReadInput & NonNullable<Parameters<Service['listChangeRequests']>[1]>) => serviceFor(session)
-        .listChangeRequests(directory, { page, query, state, people, remote }),
+      listChangeRequests: ({ session, directory, page, query, state, people, labels, remote }: ReadInput & NonNullable<Parameters<Service['listChangeRequests']>[1]>) => serviceFor(session)
+        .listChangeRequests(directory, { page, query, state, people, labels, remote }),
       reviewState: ({ session, directory, project, number, remote }: NumberedRead) => serviceFor(session).reviewState(directory, number, project, remote),
       changeRequestContext: ({ session, context, directory, number, project, remote, includeDiff, includeTimeline, revision }: NumberedRead & NonNullable<Parameters<Service['changeRequestContext']>[2]> & { context?: Pick<ProviderReadContext, 'linked'> }) => serviceFor(session)
         .changeRequestContext(directory, number, { includeDiff, includeTimeline, project, remote, revision, linked: context?.linked }),

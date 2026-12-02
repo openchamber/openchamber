@@ -1232,7 +1232,7 @@ export function registerGitRoutes(app: Application, {
       res.json(await stashApply(directory, fieldsOf(req.body)));
     } catch (error) {
       console.error('Failed to apply stash:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to apply stash' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to apply stash' });
     }
   });
 
@@ -1244,7 +1244,7 @@ export function registerGitRoutes(app: Application, {
       res.json(await stashPop(directory, fieldsOf(req.body)));
     } catch (error) {
       console.error('Failed to pop stash:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to pop stash' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to pop stash' });
     }
   });
 
@@ -1256,7 +1256,7 @@ export function registerGitRoutes(app: Application, {
       res.json(await stashDrop(directory, fieldsOf(req.body)));
     } catch (error) {
       console.error('Failed to drop stash:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to drop stash' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to drop stash' });
     }
   });
 
@@ -1876,7 +1876,7 @@ export function registerGitRoutes(app: Application, {
   const ARCHIVE_ERROR_STATUS = new Map<unknown, number>([
     ['WORKTREE_ARCHIVE_NOT_FOUND', 404],
     ['WORKTREE_ARCHIVE_IN_PROGRESS', 409],
-    ['WORKTREE_ARCHIVE_NOT_APPLIED', 409],
+    ['WORKTREE_ARCHIVE_NOT_APPLIED', 409], ['WORKTREE_ARCHIVE_SUBMODULE', 409],
   ]);
   const sendArchiveError = <Cause>(res: Response, error: Cause, fallback: string) => {
     const status = ARCHIVE_ERROR_STATUS.get(errorFields(error)?.code) ?? 500;

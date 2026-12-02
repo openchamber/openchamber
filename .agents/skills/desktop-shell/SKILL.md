@@ -1,6 +1,6 @@
 ---
 name: desktop-shell
-description: Use when changing Electron main/preload code, desktop IPC, native windows, menus, dialogs, notifications, updater behavior, deep links, SSH or tunnels, child processes, packaged startup, or Windows process spawning, and when driving or inspecting the desktop window (dev or installed) over CDP.
+description: Use when changing Electron main/preload code, desktop IPC, native windows, menus, dialogs, notifications, updater behavior, deep links, SSH or tunnels, child processes, packaged startup, or Windows process spawning, and when driving or inspecting the desktop window (dev or installed) over CDP, or reading a user's desktop crash dump or log.
 ---
 
 # Desktop Shell
@@ -47,7 +47,13 @@ Non-user-visible child processes open no console window on Windows.
 
 ## Webview Compositing
 
-`webContents.capturePage()` on a `<webview>` guest fails with `UnknownVizError` when Chromium stops compositing it: `visibility: hidden`, clipped to zero by an ancestor (`width: 0` plus overflow clip), or placed outside the window. It captures at `opacity: 0` (an ancestor's counts too) or inside the window behind an opaque layer. The browser panel's screenshot action relies on this (`revealStage` in `BrowserPane.tsx`). Real input sent over the guest's debugger (`Input.dispatchMouseEvent`) has the same need and one more: a hidden guest takes none and the call hangs, and `pointer-events: none` on the view or any ancestor sends a press meant for a cross-origin iframe to the page around it, so for input the stage takes pointer events and sits under the app's content (`z-index: -1`). Inactive panel tabs, browser tabs among them, still hide with `invisible` (`ContextSurfacePanes.tsx`); Electron can leave a macOS webview permanently blank after that, and the remedy, if a tab is ever reported blank after switching, is to park inactive guests offscreen with `visibility: visible` instead.
+`webContents.capturePage()` on a `<webview>` guest fails with `UnknownVizError` when Chromium stops compositing it: `visibility: hidden`, clipped to zero by an ancestor (`width: 0` plus overflow clip), or placed outside the window. It captures at `opacity: 0` (an ancestor's counts too) or inside the window behind an opaque layer. The browser panel's screenshot action relies on this (`revealStage` in `BrowserPane.tsx`). Real input sent over the guest's debugger (`Input.dispatchMouseEvent`) has the same need and one more: a hidden guest takes none and the call hangs, and `pointer-events: none` on the view or any ancestor sends a press meant for a cross-origin iframe to the page around it, so for input the stage takes pointer events and sits under the app's content (`z-index: -1`). Inactive browser tabs still hide with `invisible` (`ContextSurfacePanes.tsx`); Electron can leave a macOS webview permanently blank after that, and the remedy, if a tab is ever reported blank after switching, is to park inactive guests offscreen with `visibility: visible` instead. Extension panes (sandboxed cross-origin iframes) already hit this: `display: none` flashed a blank frame on every switch back and `invisible` left a frame mounted while the window was minimized blank for good, so they hide at `opacity: 0` with `inert` (`components/layout/guestPaneVisibility.ts`).
+
+## Reading A User's Crash Report
+
+`entry.mjs` starts a local `crashReporter` that only writes minidumps to disk. On Windows a user finds them in `%APPDATA%\OpenChamber\Crashpad\reports\*.dmp`, and the log in `%APPDATA%\OpenChamber\logs\main.log` (plus `main.old.log`). Builds before `8dc5956178` write no dumps. A dump holds process memory, so it stays out of the repository, issues and public channels.
+
+Read a dump on the maintainer's Mac with `minidump-stackwalk` (rust-minidump, installed through `cargo install --locked minidump-stackwalk`). Without symbols it already shows the exception code and the module that crashed. For a full stack pass the Electron and Microsoft symbol servers: `minidump-stackwalk --symbols-url https://symbols.electronjs.org --symbols-url https://msdl.microsoft.com/download/symbols <file.dmp>`. The Electron version is in the dump's module list.
 
 ## Validation
 

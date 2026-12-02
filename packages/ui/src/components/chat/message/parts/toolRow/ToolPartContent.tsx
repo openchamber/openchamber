@@ -1,8 +1,7 @@
 import React from 'react';
+import { z } from 'zod';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { cn } from '@/lib/utils';
-import { BlockBody } from '../BlockLine';
-import type { ToolPart as ToolPartType } from '@/lib/opencode/model';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
 import { Button } from '@/components/ui/button';
@@ -17,20 +16,21 @@ import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession'
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { isEditTool, isExecuteTool, isPatchTool, isShellTool, isSubagentTool, subagentAgent, isWriteTool, normalizeToolName, executeNamespace } from '@/lib/opencode/tools';
 import { ApplyPatchFileButtons } from '../ApplyPatchFileButtons';
-import { QuietAction } from '../ToolResultParts';
-import { useToolContentCompletion } from '../useToolContentCompletion';
+import { useToolContentCompletion } from '@/hooks/useToolContentCompletion';
 import { DiffCount } from '@/components/ui/diff-count';
 import type { ToolStateWithMetadata, ToolPartProps, ToolRowHeader } from './types';
 import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
 import { LiveDuration } from './LiveDuration';
-import { useDeferredExpandedContent } from './deferredExpandedContent';
+import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
 import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow } from './toolDescriptions';
 import { OpenSubtaskButton } from './OpenSubtaskButton';
 import { renderAnimatedPathWithIcon } from './toolPathRendering';
-import { ToolExpandedContent } from './ToolExpandedContent';
+import { ToolRowBody } from './ToolRowBody';
 import { useToolRowTiming } from './useToolRowTiming';
 import { useToolRowOpenActions } from './useToolRowOpenActions';
+
+const optionalDescription = z.string().optional();
 
 export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string }> = ({
     part,
@@ -50,7 +50,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         toggleRow(toolId);
     };
     const state = part.state;
-    const stateWithData = state as ToolStateWithMetadata;
+    const stateWithData: ToolStateWithMetadata = state;
     const metadata = stateWithData.metadata;
     const input = stateWithData.input;
     const showToolFileIcons = useUIStore((s) => s.showToolFileIcons);
@@ -60,24 +60,13 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const isTaskTool = isSubagentTool(normalizedPartTool);
     const presentation = useGuestToolPresentation(part.tool);
 
-    const status = state?.status as string | undefined;
+    const status: string = state.status;
     const isFinalized = status === 'completed' || status === 'error' || status === 'aborted' || status === 'failed' || status === 'timeout' || status === 'cancelled';
     const isError = status === 'error' || status === 'failed';
 
     const { isActive, effectiveTimeStart, effectiveTimeEnd } = useToolRowTiming(part.id, stateWithData.time, isFinalized);
 
-    const expandedContentRef = React.useRef<HTMLDivElement>(null);
     const [headerActionsSlot, setHeaderActionsSlot] = React.useState<HTMLSpanElement | null>(null);
-
-    React.useLayoutEffect(() => {
-        const element = expandedContentRef.current;
-        if (!element) {
-            return;
-        }
-
-        element.style.height = isExpanded ? 'auto' : '0px';
-        element.style.overflow = isExpanded ? 'visible' : 'hidden';
-    }, [isExpanded]);
 
     const shouldTreatAsFinalized = isFinalized;
 
@@ -90,9 +79,9 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         return isWriteTool(normalizedPartTool) ? parseWriteLineCount(input) : null;
     }, [input, normalizedPartTool]);
     const isMultiFileApplyPatch = isPatchTool(normalizedPartTool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
-    const normalizedPart = normalizedPartTool !== part.tool ? ({ ...part, tool: normalizedPartTool } as ToolPartType) : part;
+    const normalizedPart = normalizedPartTool !== part.tool ? { ...part, tool: normalizedPartTool } : part;
     const descriptionPath = getToolDescriptionPath(normalizedPart, state, currentDirectory);
-    const stateOutput = typeof stateWithData.output === 'string' ? stateWithData.output : undefined;
+    const stateOutput = stateWithData.output;
     const scriptNamespace = isExecuteTool(part.tool) ? executeNamespace(metadata) : undefined;
     const plainDescription = getToolDescription(normalizedPart, state, currentDirectory, t, scriptNamespace);
     const builtInDescription = describeOpenChamberRow(normalizedPart, input, stateOutput, t)
@@ -125,8 +114,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         ) {
             return null;
         }
-        const inputDesc = input?.description;
-        if (typeof inputDesc === 'string' && inputDesc.trim().length > 0) {
+        const inputDesc = optionalDescription.safeParse(input?.description).data;
+        if (inputDesc?.trim()) {
             return inputDesc;
         }
         return null;
@@ -255,7 +244,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                             type="button"
                                             onClick={handleQuickOpen}
                                             className={cn(
-                                                'flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity',
+                                                'oc-row-icon-button flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity',
                                                 'opacity-60 hover:opacity-100 focus-visible:opacity-100',
                                             )}
                                             style={{ color: 'var(--tools-icon)' }}
@@ -269,12 +258,12 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     <OpenSubtaskButton sessionId={taskSessionId} agent={subagentAgent(input)} isMobile={isMobile} />
                                 ) : null}
                             </div>
-                            {showsDuration && typeof effectiveTimeStart === 'number' && !header?.durationUnknown ? (
+                            {showsDuration && effectiveTimeStart !== undefined && !header?.durationUnknown ? (
                                 <span className={cn('flex-shrink-0 tabular-nums text-muted-foreground', TOOL_ROW_DESCRIPTION_CLASS)}>
                                     <LiveDuration
                                         start={effectiveTimeStart}
-                                        end={typeof effectiveTimeEnd === 'number' ? effectiveTimeEnd : undefined}
-                                        active={Boolean(isActive && typeof effectiveTimeEnd !== 'number')}
+                                        end={effectiveTimeEnd}
+                                        active={isActive && effectiveTimeEnd === undefined}
                                     />
                                 </span>
                             ) : null}
@@ -359,7 +348,6 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             </div>
 
             <div
-                ref={expandedContentRef}
                 aria-hidden={!isExpanded}
                 style={{
                     height: isExpanded ? 'auto' : '0px',
@@ -368,30 +356,17 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                 }}
             >
                 {shouldRenderExpandedContent ? (
-                    <BlockBody onToggle={() => onToggle(part.id)}>
-                        {contentCompletion.status === 'whole' ? (
-                            <ToolExpandedContent
-                                part={part}
-                                state={state}
-                                currentDirectory={currentDirectory}
-                                isExpanded={isExpanded}
-                                onShowPopup={onShowPopup}
-                                presentation={presentation}
-                                headerActionsSlot={headerActionsSlot}
-                            />
-                        ) : contentCompletion.status === 'loading' ? (
-                            contentCompletion.showProgress ? (
-                                <div className="typography-meta text-muted-foreground">
-                                    {t('chat.toolPart.content.loading')}
-                                </div>
-                            ) : null
-                        ) : (
-                            <div className="typography-meta flex items-center gap-2 text-muted-foreground">
-                                <span>{t('chat.toolPart.content.loadFailed')}</span>
-                                <QuietAction label={t('chat.toolPart.content.retry')} onClick={contentCompletion.retry} />
-                            </div>
-                        )}
-                    </BlockBody>
+                    <ToolRowBody
+                        part={part}
+                        state={state}
+                        currentDirectory={currentDirectory}
+                        isExpanded={isExpanded}
+                        onShowPopup={onShowPopup}
+                        presentation={presentation}
+                        headerActionsSlot={headerActionsSlot}
+                        completion={contentCompletion}
+                        onToggle={() => onToggle(part.id)}
+                    />
                 ) : null}
             </div>
         </div>

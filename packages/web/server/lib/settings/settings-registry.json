@@ -34,6 +34,13 @@
     "opencodeBinary": {
       "scope": "instance"
     },
+    "outboundProxyUrl": {
+      "scope": "instance"
+    },
+    "outboundProxySupported": {
+      "scope": "instance",
+      "computed": true
+    },
     "useGlobalOpenCodeService": {
       "scope": "instance"
     },
@@ -150,14 +157,6 @@
       ]
     },
     "messageSearchEnabled": {
-      "scope": "instance",
-      "surfaces": [
-        "web",
-        "desktop",
-        "mobile"
-      ]
-    },
-    "messageSearchReasoningEnabled": {
       "scope": "instance",
       "surfaces": [
         "web",
@@ -826,6 +825,9 @@
       "scope": "profile"
     },
     "sessionWorkEnabled": {
+      "scope": "profile"
+    },
+    "sessionWorkAutoDoneDays": {
       "scope": "profile"
     },
     "sessionReviewOfferEnabled": {

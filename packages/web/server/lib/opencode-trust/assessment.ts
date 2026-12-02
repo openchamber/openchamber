@@ -6,6 +6,7 @@ import { parse as parseJsonc } from 'jsonc-parser';
 import yaml from 'yaml';
 import { z } from 'zod';
 import type { ParseError } from 'jsonc-parser';
+import { isPlainObject, isRecord } from '../shared/object-guards.js';
 import type { ConfigAssessment, FingerprintedTrustItem, TrustFileSystem } from './contracts.js';
 
 interface HashBudget {
@@ -19,6 +20,11 @@ interface PermissionActionAliases {
   [action: string]: string;
 }
 
+interface Checkout {
+  root: string;
+  primaryRoot: string;
+}
+
 const defaultGlobalConfigDirectories = () => {
   const configHome = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
   const system = process.platform === 'darwin'
@@ -30,6 +36,25 @@ const defaultGlobalConfigDirectories = () => {
 };
 
 const CONFIG_FILES = ['opencode.json', 'opencode.jsonc'];
+const DEPTH_INDEPENDENT_CONFIG_KEYS = new Set([
+  '$schema', 'permission', 'permissions', 'tools', 'shell', 'model', 'small_model', 'command', 'commands', 'skills',
+]);
+const isFullyQualifiedPath = (value: string) => (
+  path.isAbsolute(value) && (process.platform !== 'win32' || path.parse(value).root.length > 1)
+);
+const httpUrl = z.url({ protocol: /^https?$/ });
+const fixedSkillRootsSchema = z.array(z.union([
+  httpUrl,
+  z.string().refine((value) => isFullyQualifiedPath(value) || value.startsWith('~/')),
+]));
+const placementSchema = z.strictObject({ directory: z.string().trim().min(1) });
+const remoteMcpSchema = z.strictObject({ servers: z.record(z.string(), z.strictObject({
+  type: z.literal('remote'),
+  url: httpUrl,
+  headers: z.record(z.string(), z.string()).optional(),
+  oauth: z.literal(false).optional(),
+  disabled: z.boolean().optional(),
+})) });
 const PLUGIN_DIRECTORIES = ['plugin', 'plugins'];
 const PLUGIN_SOURCE = /\.(ts|js)$/;
 const SCRIPT_SOURCE = /\.[cm]?[jt]sx?$/;
@@ -49,7 +74,7 @@ const readDirectoryOrEmpty = (fsPromises: TrustFileSystem, directory: string) =>
   fsPromises.readdir(directory, { withFileTypes: true }).catch(() => [])
 );
 
-const levelsToScan = (directory: string, homeDirectory: string) => {
+const levelsToScan = (directory: string, homeDirectory = '') => {
   const home = homeDirectory ? path.resolve(homeDirectory) : null;
   const levels = [];
   let current = directory;
@@ -280,13 +305,34 @@ const substitutionItems = (text: string, source: string) => {
   return items;
 };
 
-const readDocument = async (fsPromises: TrustFileSystem, file: string) => {
-  const text = await fsPromises.readFile(file, 'utf8').catch(() => null);
-  if (text === null) return null;
+const readDocument = async (fsPromises: TrustFileSystem, file: string, alias = false) => {
+  let text: string;
+  try {
+    text = await fsPromises.readFile(file, 'utf8');
+  } catch (error) {
+    if (isRecord(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return null;
+    return 'unreadable' as const;
+  }
   const errors: ParseError[] = [];
   const raw: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
-  return { text, rules: permissionRules(rulesSchema.parse(raw)), parsed: errors.length > 0 ? null : documentSchema.safeParse(raw) };
+  const depthIndependent = isPlainObject(raw) && Object.entries(raw).every(([key, value]) => {
+    if (!alias) {
+      if (key === 'command' || key === 'commands') return false;
+      if (key === 'skills') return fixedSkillRootsSchema.safeParse(value).success;
+      if (key === 'worktree') return placementSchema.safeParse(value).success;
+      if (key === 'mcp') return remoteMcpSchema.safeParse(value).success;
+    }
+    return DEPTH_INDEPENDENT_CONFIG_KEYS.has(key);
+  });
+  return {
+    text,
+    rules: permissionRules(rulesSchema.parse(raw)),
+    parsed: errors.length > 0 ? null : documentSchema.safeParse(raw),
+    depthIndependent,
+  };
 };
+
+type ConfigDocument = Exclude<Awaited<ReturnType<typeof readDocument>>, 'unreadable' | null>;
 
 const AGENT_KEYS: ['agent', 'agents', 'mode'] = ['agent', 'agents', 'mode'];
 const COMMAND_KEYS: ['mcp', 'lsp', 'formatter'] = ['mcp', 'lsp', 'formatter'];
@@ -296,15 +342,8 @@ const documentRules = (rules: PermissionRule[], document: z.output<typeof docume
   ...AGENT_KEYS.flatMap((key) => Object.values(document[key] ?? {}).flatMap((entry) => permissionRules(rulesSchema.parse(entry)))),
 ];
 
-const documentItems = async (fsPromises: TrustFileSystem, file: string, source: string, restrictions: string[]): Promise<FingerprintedTrustItem[]> => {
-  const read = await readDocument(fsPromises, file);
-  if (!read) return [];
-  const { text, rules, parsed } = read;
-  if (!parsed?.success) {
-    return [{ kind: 'config', source, name: '', detail: '', hash: sha256(text) }];
-  }
-  const document = parsed.data;
-
+const documentItems = async (fsPromises: TrustFileSystem, file: string, source: string, restrictions: string[], read: ConfigDocument, document: z.output<typeof documentSchema>): Promise<FingerprintedTrustItem[]> => {
+  const { text, rules } = read;
   const items: FingerprintedTrustItem[] = [];
   for (const spec of [...(document.plugin ?? []), ...(document.plugins ?? [])]) {
     if (!spec || spec.startsWith('-')) continue;
@@ -431,8 +470,8 @@ const userRestrictions = async (fsPromises: TrustFileSystem, homeDirectory: stri
   const home = homeDirectory ? path.resolve(homeDirectory) : null;
   const levels = [...globalDirectories, ...(home ? [home, path.join(home, '.opencode')] : [])];
   const rules: PermissionRule[] = [];
-  const addDocument = (read: { rules: PermissionRule[]; parsed: ReturnType<typeof documentSchema.safeParse> | null } | null) => {
-    if (read?.parsed?.success) rules.push(...documentRules(read.rules, read.parsed.data));
+  const addDocument = (read: Pick<ConfigDocument, 'rules' | 'parsed'> | 'unreadable' | null) => {
+    if (read && read !== 'unreadable' && read.parsed?.success) rules.push(...documentRules(read.rules, read.parsed.data));
   };
   for (const level of levels) {
     for (const name of CONFIG_FILES) addDocument(await readDocument(fsPromises, path.join(level, name)));
@@ -477,76 +516,160 @@ const pluginDirectoryItems = async (fsPromises: TrustFileSystem, opencodeDirecto
 
 const isDirectoryAt = async (fsPromises: TrustFileSystem, target: string) => Boolean((await statOrNull(fsPromises, target))?.isDirectory());
 
-const configItems = async (fsPromises: TrustFileSystem, directory: string, homeDirectory: string, globalDirectories: Set<string>) => {
-  if (globalDirectories.has(directory)) return [];
+const scanConfig = async (fsPromises: TrustFileSystem, directory: string, homeDirectory: string, globalDirectories: Set<string>, alias: boolean): Promise<{
+  items: FingerprintedTrustItem[];
+  depthIndependent: boolean;
+}> => {
   const restrictions = await userRestrictions(fsPromises, homeDirectory, globalDirectories);
   const items: FingerprintedTrustItem[] = [];
+  let depthIndependent = true;
+  const collectDocuments = async (level: string) => {
+    for (const name of CONFIG_FILES) {
+      const file = path.join(level, name);
+      const read = await readDocument(fsPromises, file, alias);
+      if (read === null) continue;
+      const source = toSlashes(path.relative(directory, file));
+      const unreadable = read === 'unreadable';
+      const document = !unreadable && read.parsed?.success ? read.parsed.data : null;
+      const independent = !unreadable && read.depthIndependent;
+      depthIndependent &&= independent;
+      if (!document || (alias && !independent)) {
+        items.push({ kind: 'config', source, name: '', detail: '', hash: unreadable ? null : sha256(read.text) });
+      }
+      if (!unreadable && document) items.push(...await documentItems(fsPromises, file, source, restrictions, read, document));
+    }
+  };
+
   for (const level of levelsToScan(directory, homeDirectory)) {
-    if (globalDirectories.has(level)) continue;
+    const resolvedLevel = alias ? await fsPromises.realpath(level).catch(() => level) : level;
+    if (resolvedLevel === homeDirectory) break;
+    if (globalDirectories.has(resolvedLevel)) continue;
     const opencodeDirectory = path.join(level, '.opencode');
     if (await isDirectoryAt(fsPromises, opencodeDirectory)) {
       items.push(...await pluginDirectoryItems(fsPromises, opencodeDirectory, directory));
-      for (const name of CONFIG_FILES) {
-        const file = path.join(opencodeDirectory, name);
-        items.push(...await documentItems(fsPromises, file, toSlashes(path.relative(directory, file)), restrictions));
-      }
+      await collectDocuments(opencodeDirectory);
       items.push(...await agentFileItems(fsPromises, opencodeDirectory, directory, restrictions));
     }
-    for (const name of CONFIG_FILES) {
-      const file = path.join(level, name);
-      items.push(...await documentItems(fsPromises, file, toSlashes(path.relative(directory, file)), restrictions));
-    }
+    await collectDocuments(level);
   }
-  return items;
+  return { items, depthIndependent };
 };
 
-const repositoryKey = async (fsPromises: TrustFileSystem, directory: string) => {
-  let current = directory;
-  for (;;) {
+const repository = async (fsPromises: TrustFileSystem, directory: string): Promise<{ key: string; checkout: Checkout | null }> => {
+  let unverifiedMarker = false;
+  for (const current of levelsToScan(directory)) {
     const dotGit = path.join(current, '.git');
-    const info = await fsPromises.lstat(dotGit).catch(() => null);
-    if (info?.isDirectory()) {
-      return fsPromises.realpath(dotGit).catch(() => dotGit);
+    const info = await fsPromises.lstat(dotGit).catch((error) => (
+      isRecord(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR') ? null : 'unreadable' as const
+    ));
+    if (!info) continue;
+    if (info === 'unreadable' || (!info.isDirectory() && !info.isFile())) {
+      unverifiedMarker = true;
+      continue;
     }
-    if (info?.isFile()) {
-      const pointer = await fsPromises.readFile(dotGit, 'utf8').catch(() => '');
-      const match = /^gitdir:\s*(.+)$/m.exec(pointer);
-      if (match && match[1] !== undefined) {
-        const gitDir = path.resolve(current, match[1].trim());
-        const common = (await fsPromises.readFile(path.join(gitDir, 'commondir'), 'utf8').catch(() => '')).trim();
-        const commonDir = common ? path.resolve(gitDir, common) : gitDir;
-        return fsPromises.realpath(commonDir).catch(() => commonDir);
-      }
+    if (info.isDirectory()) {
+      const key = await fsPromises.realpath(dotGit).catch(() => null);
+      return { key: key ?? dotGit, checkout: !unverifiedMarker && key === dotGit ? { root: current, primaryRoot: current } : null };
     }
-    const parent = path.dirname(current);
-    if (parent === current) return directory;
-    current = parent;
+    const pointer = await fsPromises.readFile(dotGit, 'utf8').catch(() => '');
+    const target = /^gitdir:\s*(.+)$/m.exec(pointer)?.[1]?.trim();
+    if (!target) {
+      unverifiedMarker = true;
+      continue;
+    }
+    const gitDir = path.resolve(current, target);
+    const common = (await fsPromises.readFile(path.join(gitDir, 'commondir'), 'utf8').catch(() => '')).trim();
+    const commonDir = common ? path.resolve(gitDir, common) : gitDir;
+    const resolvedCommon = await fsPromises.realpath(commonDir).catch(() => null);
+    const key = resolvedCommon ?? commonDir;
+    const gitTarget = /^gitdir: ([^\r\n]+)[\r\n]*$/.exec(pointer)?.[1];
+    if (unverifiedMarker || gitTarget !== target || !common || !resolvedCommon || path.basename(key) !== '.git') return { key, checkout: null };
+    const metadata = await fsPromises.realpath(gitDir).catch(() => null);
+    if (!metadata || path.dirname(metadata) !== path.join(key, 'worktrees')) return { key, checkout: null };
+    const backlink = (await fsPromises.readFile(path.join(metadata, 'gitdir'), 'utf8').catch(() => '')).trim();
+    if (!backlink || path.resolve(metadata, backlink) !== dotGit) return { key, checkout: null };
+    return { key, checkout: { root: current, primaryRoot: path.dirname(key) } };
   }
+  return { key: directory, checkout: null };
 };
 
-const fingerprintOf = (items: FingerprintedTrustItem[]) => (
-  items.length === 0
-    ? null
-    : sha256(JSON.stringify(items.map(({ kind, source, name, detail, hash }) => [kind, source, name, detail, hash])))
+const isCheckoutIndependent = ({ kind, detail }: FingerprintedTrustItem) => (
+  kind === 'permission' || (kind === 'shell' && isFullyQualifiedPath(detail))
 );
+
+const isWithin = (parent: string, target: string) => !path.relative(parent, target).startsWith(`..${path.sep}`);
+
+const primaryLevelSource = (checkout: Checkout | null, directory: string, file: string) => {
+  if (!checkout || isWithin(checkout.root, file)) return null;
+  const { root, primaryRoot } = checkout;
+  const fromPrimary = path.relative(primaryRoot, file);
+  const atPrimaryLevel = path.dirname(fromPrimary) === '.' || fromPrimary.startsWith(`.opencode${path.sep}`);
+  if (!atPrimaryLevel) return null;
+  return toSlashes(path.relative(path.join(primaryRoot, path.relative(root, directory)), file));
+};
+
+const hasKnownContent = ({ kind, hash }: FingerprintedTrustItem) => hash !== null || (kind !== 'plugin' && kind !== 'config');
+
+const fingerprintOf = async (fsPromises: TrustFileSystem, items: FingerprintedTrustItem[], directory: string, resolvedDirectory: string, checkout: Checkout | null, shared: boolean) => {
+  if (items.length === 0) return null;
+  const alias = directory !== resolvedDirectory;
+  const origins = new Map<string, Promise<(string | null)[]>>();
+  const sharedCheckout = shared ? checkout : null;
+  const fingerprintSource = (source: string) => {
+    if (!alias && !sharedCheckout) return source;
+    const existing = origins.get(source);
+    if (existing) return existing;
+    const file = path.resolve(directory, source);
+    if (sharedCheckout) {
+      if (isWithin(sharedCheckout.root, file)) return source;
+      const primarySource = primaryLevelSource(sharedCheckout, directory, file);
+      if (primarySource !== null) return primarySource;
+    }
+
+    const origin = fsPromises.realpath(file).then(
+      (resolved) => [file, resolved],
+      () => [file, null, directory],
+    );
+    origins.set(source, origin);
+    return origin;
+  };
+  const ownEntries = new Set(items
+    .filter((item) => checkout && isWithin(checkout.root, path.resolve(directory, item.source)))
+    .map(({ kind, source, name, detail, hash }) => JSON.stringify([kind, source, name, detail, hash])));
+  const repeatsOwnFinding = (item: FingerprintedTrustItem) => {
+    const primarySource = primaryLevelSource(checkout, directory, path.resolve(directory, item.source));
+    return primarySource !== null && hasKnownContent(item)
+      && ownEntries.has(JSON.stringify([item.kind, primarySource, item.name, item.detail, item.hash]));
+  };
+  const entries = await Promise.all(items.filter((item) => !repeatsOwnFinding(item)).map(async ({ kind, source, name, detail, hash }) => (
+    [kind, await fingerprintSource(source), name, detail, hash]
+  )));
+  return sha256(JSON.stringify(alias ? [directory, resolvedDirectory, entries] : entries));
+};
 
 export const assessOpenCodeConfig = async (directory: string, {
   fsPromises = fs.promises,
   homeDirectory = os.homedir(),
   globalConfigDirectories = defaultGlobalConfigDirectories(),
 }: { fsPromises?: TrustFileSystem; homeDirectory?: string; globalConfigDirectories?: string[] } = {}): Promise<ConfigAssessment> => {
-  const resolved = await fsPromises.realpath(path.resolve(directory)).catch(() => null);
+  const location = path.resolve(directory);
+  const resolved = await fsPromises.realpath(location).catch(() => null);
   if (!resolved) {
-    return { directory, repositoryKey: path.resolve(directory), fingerprint: null, items: [] };
+    return { directory, resolvedDirectory: location, repositoryKey: location, fingerprint: null, items: [] };
   }
-  const globalDirectories = new Set(await Promise.all(globalConfigDirectories.map((candidate) => (
-    fsPromises.realpath(path.resolve(candidate)).catch(() => path.resolve(candidate))
-  ))));
-  const items = await configItems(fsPromises, resolved, homeDirectory, globalDirectories);
+  const realPathOf = (candidate: string) => fsPromises.realpath(path.resolve(candidate)).catch(() => path.resolve(candidate));
+  const globalDirectories = new Set(await Promise.all(globalConfigDirectories.map(realPathOf)));
+  const home = homeDirectory ? await realPathOf(homeDirectory) : homeDirectory;
+  const { key, checkout } = await repository(fsPromises, resolved);
+  const alias = location !== resolved;
+  const scan = globalDirectories.has(resolved) ? null : await scanConfig(fsPromises, location, home, globalDirectories, alias);
+  const items = scan?.items ?? [];
+  const shared = Boolean(scan?.depthIndependent && items.every(isCheckoutIndependent));
   return {
-    directory: resolved,
-    repositoryKey: await repositoryKey(fsPromises, resolved),
-    fingerprint: fingerprintOf(items),
+    directory: location,
+    resolvedDirectory: resolved,
+    repositoryKey: key,
+    fingerprint: await fingerprintOf(fsPromises, items, location, resolved, alias ? null : checkout, shared),
     items,
   };
 };

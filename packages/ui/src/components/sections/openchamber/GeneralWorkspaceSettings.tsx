@@ -34,6 +34,7 @@ import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
 import { isTerminalShell } from '@/lib/terminalShell';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useEnterpriseMode, useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { MobileWorkspaceTabsSettings } from './MobileWorkspaceTabsSettings';
 
@@ -429,6 +430,13 @@ export const GeneralConnectionAndPrivacySettings: React.FC = () => {
   const setMessageStreamTransport = useConfigStore((state) => state.setSettingsMessageStreamTransport);
   const reportUsage = useUIStore((state) => state.reportUsage);
   const setReportUsage = useUIStore((state) => state.setReportUsage);
+  const enterpriseMode = useEnterpriseMode();
+  const doNotTrack = useEnterprisePolicyStore((state) => state.doNotTrack);
+  const usageReportsBlockedKey: I18nKey | null = enterpriseMode
+    ? 'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByEnterprise'
+    : doNotTrack
+      ? 'settings.openchamber.visual.field.sendAnonymousUsageReportsOffByDoNotTrack'
+      : null;
   const selectedTransport = MESSAGE_STREAM_TRANSPORT_OPTIONS.find((option) => option.id === messageStreamTransport);
 
   const handleMessageStreamTransportChange = React.useCallback((mode: 'auto' | 'ws' | 'sse') => {
@@ -463,8 +471,10 @@ export const GeneralConnectionAndPrivacySettings: React.FC = () => {
       </SettingsSection>
       <SettingsSection title={t('settings.openchamber.visual.section.privacy')}>
         <SettingsCheckboxRow
-          checked={reportUsage}
+          checked={reportUsage && usageReportsBlockedKey === null}
           onChange={handleReportUsageChange}
+          disabled={usageReportsBlockedKey !== null}
+          description={usageReportsBlockedKey ? t(usageReportsBlockedKey) : undefined}
           label={t('settings.openchamber.visual.field.sendAnonymousUsageReports')}
           info={t('settings.openchamber.visual.field.sendAnonymousUsageReportsHint')}
           ariaLabel={t('settings.openchamber.visual.field.sendAnonymousUsageReportsAria')}

@@ -79,7 +79,10 @@ export default defineConfig({
     ...localeSlicesPlugins(),
     oneByteChunksPlugin(),
     preloadAppGraph({
-      appModule: path.resolve(__dirname, '../ui/src/main.tsx'),
+      appModules: [
+        path.resolve(__dirname, '../ui/src/main.tsx'),
+        path.resolve(__dirname, '../ui/src/components/chat/MarkdownRendererImpl.tsx'),
+      ],
       document: 'index.html',
       protocols: ['openchamber-ui:'],
     }),

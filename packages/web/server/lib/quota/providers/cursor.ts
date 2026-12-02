@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
@@ -147,10 +148,10 @@ export const importCursorCredential = async () => {
   return writeManagedCredential(providerId, { ...credential, accessToken });
 };
 
-const refreshAccessToken = async (auth: CursorAuthState) => {
+const refreshAccessToken = async (auth: CursorAuthState, fetchImpl: typeof fetch) => {
   if (!auth.refreshToken) return auth.accessToken;
 
-  const response = await fetch(REFRESH_URL, {
+  const response = await fetchImpl(REFRESH_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -176,22 +177,22 @@ const refreshAccessToken = async (auth: CursorAuthState) => {
   return accessToken;
 };
 
-const resolveCredentialAccessToken = async (auth: CursorAuthState) => {
+const resolveCredentialAccessToken = async (auth: CursorAuthState, fetchImpl = fetch) => {
   if (!auth.accessToken && !auth.refreshToken) return null;
   if (!tokenNeedsRefresh(auth.accessToken)) return auth.accessToken;
-  return refreshAccessToken(auth);
+  return refreshAccessToken(auth, fetchImpl);
 };
 
-const resolveAccessToken = async () => resolveCredentialAccessToken(loadAuthState());
+const resolveAccessToken = async () => resolveCredentialAccessToken(loadAuthState(), fetchWithOutboundProxy);
 
 export const validateCursorCredential = async (credential: CursorCredential) => {
   const accessToken = await resolveCredentialAccessToken({ ...credential, source: 'validation' });
   if (!accessToken) throw new Error('Cursor credentials are invalid');
-  await connectPost(USAGE_URL, accessToken);
+  await connectPost(USAGE_URL, accessToken, {}, fetch);
 };
 
-const connectPost = async (url: string, accessToken: string, body: { teamId?: string } = {}) => {
-  const response = await fetch(url, {
+const connectPost = async (url: string, accessToken: string, body: { teamId?: string } = {}, fetchImpl = fetchWithOutboundProxy) => {
+  const response = await fetchImpl(url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -209,7 +210,7 @@ const connectPost = async (url: string, accessToken: string, body: { teamId?: st
 };
 
 const connectGet = async (url: string, accessToken: string) => {
-  const response = await fetch(url, {
+  const response = await fetchWithOutboundProxy(url, {
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json'

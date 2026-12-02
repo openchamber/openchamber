@@ -32,9 +32,6 @@ import {
   updateSkill,
   deleteSkill,
   renameSkill,
-  readSkillSupportingFile,
-  writeSkillSupportingFile,
-  deleteSkillSupportingFile,
   type SkillScope,
   type DiscoveredSkill,
   SKILL_SCOPE,
@@ -65,6 +62,7 @@ import {
   getWebSearchSource,
   type SnippetScope,
 } from './opencodeConfig';
+import { deleteSkillSupportingFile, readSkillSupportingFile, writeSkillSupportingFile } from './skill-supporting-files';
 import { compactionUpdateSchema, parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
 import {
   getSkillsCatalogSourceItems,
@@ -76,6 +74,7 @@ import {
 import { buildAppliedResponse } from './config-mutation-response';
 import { magicPromptRequestSchema, type MagicPromptHttpResponse, type MagicPromptRequest } from './magic-prompts';
 import type { BridgeContext, BridgeResponse } from './bridge';
+import type { readSettingsForBridge } from './bridge-settings-runtime';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { appendInstalledSources, removeInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
 import { buildSkillsListResponse } from './skills-list-response';
@@ -87,7 +86,7 @@ type BridgeMessageInput = {
 };
 
 type ConfigRuntimeDeps = {
-  readSettings: (ctx?: BridgeContext) => Record<string, unknown>;
+  readSettings: typeof readSettingsForBridge;
   persistSettings: (changes: Record<string, unknown>, ctx?: BridgeContext) => Promise<Record<string, unknown>>;
   handleMagicPromptRequest: (request: MagicPromptRequest) => Promise<MagicPromptHttpResponse>;
   fetchOpenCodeSkillsFromApi: (ctx: BridgeContext | undefined, workingDirectory?: string) => Promise<DiscoveredSkill[] | null>;
@@ -190,10 +189,8 @@ export async function handleConfigBridgeMessage(
       };
     }
 
-    case 'api:config/settings:get': {
-      const settings = deps.readSettings(ctx);
-      return { id, type, success: true, data: settings };
-    }
+    case 'api:config/settings:get':
+      return { id, type, success: true, data: await deps.readSettings(ctx) };
 
     case 'api:config/settings:save': {
       const changes = (payload as Record<string, unknown>) || {};
@@ -767,7 +764,7 @@ export async function handleConfigBridgeMessage(
     }
 
     case 'api:config/skills:catalog': {
-      const sources = getSkillsCatalogSources(parseSkillsCatalogSources(deps.readSettings(ctx)));
+      const sources = getSkillsCatalogSources(parseSkillsCatalogSources(await deps.readSettings(ctx)));
       return { id, type, success: true, data: { ok: true, sources, itemsBySource: {} } };
     }
 
@@ -777,7 +774,7 @@ export async function handleConfigBridgeMessage(
       const data = await getSkillsCatalogSourceItems({
         sourceId: String(sourceId || ''),
         refresh: refresh === true,
-        additionalSources: parseSkillsCatalogSources(deps.readSettings(ctx)),
+        additionalSources: parseSkillsCatalogSources(await deps.readSettings(ctx)),
         installedSkills: await resolveDiscoveredSkills(deps, ctx, workingDirectory),
       });
       return { id, type, success: true, data };

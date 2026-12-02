@@ -40,7 +40,7 @@ if [ "$ahead" -gt 1 ]; then
   echo "pr$n has $ahead commits on top of main; squash them into one before finishing" >&2
   exit 1
 fi
-# The node_modules links in the worktree are gitignored, so -A leaves them out.
+# The worktree's node_modules are gitignored, so -A leaves them out.
 # Naming them in an exclude pathspec makes git refuse ignored paths and exit 1.
 git add -A
 if [ "$ahead" -eq 0 ]; then

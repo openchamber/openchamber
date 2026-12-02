@@ -96,10 +96,16 @@ on the source-control side (`lib/source-control/`).
   the rest open), the status menu's order (triage, backlog, todo, in progress,
   done, canceled, unknown last), and settled (done or canceled: not followed).
 - Capabilities gate what a surface offers: `stateUpdate` the status menu,
-  `children` parent and children, `labels`, `priority`, `filters` the list
-  filters, `projectMapping` the container picker and start-in project,
+  `children` parent and children, `labels`, `priority`, `fields` the provider's
+  own label/value rows on the item, `filters` the list filters,
+  `projectMapping` the container picker and start-in project,
   `multipleAccounts` the account switch, `sessionComments` the session status
-  post. A session started before the tracker list is held waits for it
+  post. A container's optional `kind` (`project` when absent, `board`, `sprint`)
+  and `parent` nest the picker's rows (`containerTree.ts`), while project
+  mapping and `resolveTrackerMappedProjectPath` keep project containers only:
+  an item whose container is a board or sprint starts in the default path,
+  even when it shares a mapped project's key.
+  A session started before the tracker list is held waits for it
   (bounded, dropped on a runtime switch) before that gate is read.
 - Where a tracker is offered depends on sign-in (`sources.ts`):
   `useTrackerSources()` is the served trackers with a connected account, and
@@ -123,8 +129,9 @@ on the source-control side (`lib/source-control/`).
   is, and browser sign-in only where `authMethods` has `oauth`.
 - Item `id` is the provider's stable id for get and update calls; `identifier`
   is the case-insensitive human key used for other identities. Related items
-  omit labels because the provider is not asked for them. Progress counts only
-  the first few children; `more` marks additional children. The children list
+  omit labels because the provider is not asked for them, and fields because
+  they are drawn on the item alone. Progress counts only the first few
+  children; `more` marks additional children. The children list
   preserves provider order and contains only the first page, with
   `childrenMore` marking additional pages.
 - Extension connect information belongs to the Settings card. Its `instance`
@@ -200,3 +207,12 @@ generic `{provider}` keys.
 The packaged desktop UI uses `openchamber-ui://`, which a browser opening a
 tracker comment cannot load. Session posts supply the local server's HTTP
 origin, and the server posts only when that origin is reachable publicly.
+
+### Why a container's parent is a bounded ref and not a recursive container
+
+A container says where it sits with `parent: { id, key, name }`: one level, with
+no parent of its own and no project path. A recursive container would let a
+provider describe a tree deeper than the board ever nests, and would make the
+mapping and start-in filters depend on walking it. The flat ref is enough for
+the scope menu, and `containerTree.ts` still handles the missing parents,
+cycles and duplicates a provider may send.

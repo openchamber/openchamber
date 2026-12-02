@@ -578,7 +578,7 @@ describe('Linear auth routes', () => {
   });
 
   it('posts a session status comment and never leaks the token', async () => {
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
     setLinearAuth({
       accessToken: 'access-1',
       refreshToken: 'refresh-1',

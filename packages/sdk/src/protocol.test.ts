@@ -39,6 +39,32 @@ test('background action messages round-trip and reject invalid payloads', () => 
   expect(guestMessageSchema.safeParse({ ...reply, payload: { ok: false, error: 'x'.repeat(501) } }).success).toBe(false);
 });
 
+test('session opens keep a message anchor and ignore unusable optional values', () => {
+  const open = { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'open-session', id: '1', payload: { sessionId: 'ses_1' } };
+  expect(parseGuestMessage(open)).toEqual(open);
+  expect(parseGuestMessage({ ...open, payload: { ...open.payload, messageId: 'msg_1' } }))
+    .toEqual({ ...open, payload: { ...open.payload, messageId: 'msg_1' } });
+  for (const messageId of [42, 'm'.repeat(129)]) {
+    const parsed = parseGuestMessage({ ...open, payload: { ...open.payload, messageId } });
+    if (parsed?.type !== 'open-session') throw new Error('Expected session open');
+    expect(parsed.payload.messageId).toBeUndefined();
+  }
+});
+
+test('round-trips a project icon request and both result kinds', () => {
+  const request = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'project-icon', id: 'icon-1', payload: { projectId: 'proj-1' } };
+  expect(guestMessageSchema.parse(request)).toEqual(request);
+  expect(guestMessageSchema.safeParse({ ...request, payload: { projectId: '' } }).success).toBe(false);
+
+  const symbol = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'icon-1', ok: true, payload: { kind: 'symbol', symbol: 'code', color: null } };
+  expect(hostMessageSchema.parse(symbol)).toEqual(symbol);
+  expect(hostMessageSchema.safeParse({ ...symbol, payload: { kind: 'symbol', symbol: '', color: null } }).success).toBe(false);
+
+  const image = { ...symbol, payload: { kind: 'image', mime: 'image/png', dataUrl: 'data:image/png;base64,AA==', background: '#112233' } };
+  expect(hostMessageSchema.parse(image)).toEqual(image);
+  expect(hostMessageSchema.safeParse({ ...symbol, payload: { kind: 'image', mime: 'image/png', dataUrl: '', background: null } }).success).toBe(false);
+});
+
 const readyPayload = {
   theme: {
     mode: 'dark',
@@ -150,11 +176,11 @@ describe('parseHostMessage', () => {
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
       type: 'ready',
-      payload: { ...readyPayload, features: { statusControls: true, futureCapability: true } },
+      payload: { ...readyPayload, features: { statusControls: true, openSessionAnchor: true, futureCapability: true } },
     });
     expect(message?.type).toBe('ready');
     if (message?.type !== 'ready') throw new Error('Expected ready snapshot');
-    expect(message.payload.features).toEqual({ statusControls: true });
+    expect(message.payload.features).toEqual({ statusControls: true, openSessionAnchor: true });
   });
 
   test('keeps the device a ready describes and strips keys it does not know', () => {
@@ -972,6 +998,25 @@ describe('actions, commands, and badge wire shapes', () => {
       expect(parseGuestMessage({ ...envelope, type: 'open-walkthrough', id: 'w-1', payload: { base } })).toBeNull();
     }
     expect(parseGuestMessage({ ...envelope, type: 'open-walkthrough', id: 'w-1', payload: {} })).toBeNull();
+  });
+
+  test('open-surface accepts a long manifest ID including its plugin prefix', () => {
+    const message = {
+      ...envelope, type: 'open-surface' as const, id: 's-1',
+      payload: {
+        surfaceId: `plugin:${'long-id-'.repeat(10)}panel`,
+        options: { item: { kind: 'link' as const, identifier: 'DEMO-1' } },
+      },
+    };
+    expect(parseGuestMessage(message)).toEqual(message);
+  });
+
+  test('open-surface distinguishes invalid options from an omitted destination', () => {
+    const message = { ...envelope, type: 'open-surface', id: 's-2', payload: { surfaceId: 'notes' } };
+    expect(parseGuestMessage(message)).toEqual(message);
+    expect(parseGuestMessage({
+      ...message, payload: { surfaceId: 'notes', options: { tab: 'plans', item: { kind: 'link', identifier: 'DEMO-1' } } },
+    })).toMatchObject({ payload: { surfaceId: 'notes', options: null } });
   });
 
   test('accepts resize heights in range and drops the rest', () => {

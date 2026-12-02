@@ -117,6 +117,7 @@ const publicAssessment = (assessment: ConfigAssessment, trusted: boolean): OpenC
 export const createOpenCodeTrust = ({
   storePath,
   listKnownDirectories = null,
+  ownFolderRoots = [],
   homeDirectory = os.homedir(),
   fsPromises = fs.promises,
   now = Date.now,
@@ -131,6 +132,16 @@ export const createOpenCodeTrust = ({
     resolved: string | null;
   }
   const cache = new Map<string, CacheEntry>();
+
+  const isOwnFolder = async (assessment: ConfigAssessment) => {
+    if (assessment.repositoryKey !== assessment.directory) return false;
+    for (const root of ownFolderRoots) {
+      const real = await fsPromises.realpath(path.resolve(root)).catch(() => path.resolve(root));
+      const relative = path.relative(real, assessment.directory);
+      if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) return true;
+    }
+    return false;
+  };
 
   let seeding: Promise<void> | null = null;
   const assessWithin = (directory: string) => Promise.race([
@@ -157,7 +168,9 @@ export const createOpenCodeTrust = ({
     await ensureSeeded();
     if (await checkDirectory(directory) === 'unreachable') throw directoryUnreachableError(directory);
     const assessment = await assessOpenCodeConfig(directory, { fsPromises, homeDirectory });
-    const trusted = assessment.fingerprint === null || await store.has(assessment.repositoryKey, assessment.fingerprint);
+    const trusted = assessment.fingerprint === null
+      || await isOwnFolder(assessment)
+      || await store.has(assessment.repositoryKey, assessment.fingerprint);
     return { assessment, trusted };
   };
 
@@ -180,7 +193,7 @@ export const createOpenCodeTrust = ({
     }
     result.then((answer) => {
       entry.trusted = answer.trusted;
-      entry.resolved = answer.assessment.directory;
+      entry.resolved = answer.assessment.resolvedDirectory;
     }, () => cache.delete(directory));
     return result;
   };

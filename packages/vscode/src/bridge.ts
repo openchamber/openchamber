@@ -16,7 +16,7 @@ import {
   fetchOpenCodeSkillsFromApi,
   loadSkillBody,
   persistSettings,
-  readSettings,
+  readSettingsForBridge,
   withSetAsideSettingsFiles,
   magicPrompts,
   projectSetupStore,
@@ -123,7 +123,7 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
       { id, type, payload },
       ctx,
       {
-        readSettings,
+        readSettings: readSettingsForBridge,
         persistSettings,
         handleMagicPromptRequest: magicPrompts.handle,
         fetchOpenCodeSkillsFromApi,

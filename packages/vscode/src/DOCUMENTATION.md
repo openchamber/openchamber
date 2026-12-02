@@ -79,7 +79,7 @@ The animated logo already indicates startup activity, so normal connection state
 - Windows command shims run directly through `cmd.exe` with a separate shim-path argument and `shell: false`; shell command construction breaks paths containing spaces. CLI path normalization removes one wrapping quote pair, and POSIX discovery avoids interactive login shells.
 - Managed servers start in a neutral working directory and receive workspace context explicitly through API parameters. Provider environment reads use the child's captured launch environment, while user `OPENCODE_CONFIG` ownership is captured before the managed layer rewrites the child environment.
 - Managed authentication uses username `opencode` and prefers `OPENCODE_PASSWORD` over its legacy name. Background-service credentials are sent only to the matching service origin, with equivalent loopback hosts accepted. The output channel is shared across restarts; Output-panel logging persists diagnostics that extension-host console output does not retain.
-- Shared process-registry, provider-alias, injected-environment and config-shape modules remain thin re-exports of the server implementation. Cross-runtime orphan cleanup depends on a byte-compatible registry and matching ownership checks. POSIX child groups exclude the extension host's group, and Windows enumerates descendants before losing their parent.
+- Shared process-registry, provider-alias, injected-environment and config-shape modules remain thin re-exports of the server implementation. Orphan cleanup stays within the extension's global storage or explicit `OPENCHAMBER_DATA_DIR`, under a VS Code scope. Development extensions use a separate scope per checkout. POSIX child groups exclude the extension host's group, and Windows enumerates descendants before losing their parent.
 - Session-state file reads distinguish missing data from I/O failure. Unparseable bytes move aside before a future write, and an unreadable unread-baseline file stays untouched because recreating it would mark earlier turns seen. Legacy archive entries use null for explicit restore and absence for preserving upstream state.
 - Session activity derives from live execution events and the authoritative active-session endpoint. Reconciliation clears sessions missing from that endpoint; normal turns can emit no status or idle event. New execution events reset the turn start on the host clock, avoiding remote clock skew, and completion passes through cooldown. The first frame proves stream connection, and a healthy stream clears reconnect backoff.
 - Project setup writers take the personal-file chain before the shared-checkout chain, while single-key writers take only the shared chain. Canonical checkout paths unify symlink aliases, preventing inverted lock order and concurrent writes to one file. Single-key updates refuse invalid setup files; setup repair preserves unrelated keys in a valid version-1 document. Unknown `__proto__` keys remain own properties.
@@ -234,7 +234,7 @@ The webview build emits each worker as one self-contained file. VS Code webviews
   - Shared settings live in two files under `~/.config/openchamber/`, split by `settings-files.ts` (a pure mirror of the server's `settings-files.js`; both write the same bytes): `settings.json` holds instance facts and legacy keys, `preferences.json` (`{ version: 1, fields: { key: { value, updatedAt } } }`) holds every registry `profile` key. `updatedAt` is stamped by the extension host only when a value actually changes. Reads return the merged view (preferences win). A missing `preferences.json` is seeded once from the profile keys still in `settings.json`; every write keeps a copy of the profile's base values in `settings.json` too, so a build from before the split (which reads only that file) still finds the user's preferences; it is ignored by current builds.
   - An existing but unparseable `preferences.json` is a failure, not an empty profile: it is never seeded over or rewritten, one warning is logged per process, reads return `settings.json` only, and writes drop the profile part until a later read succeeds.
   - `settings.json` is read the same strict way: only a missing file is empty. While it exists but cannot be read or parsed (a lock held by another app on Windows, a torn file), reads show the copy saved in `globalState`, the start-up migration and preference seeding wait, and saves reject without writing either file. Reading it as empty let the start-up migration write the `globalState` copy over projects the desktop app had added since.
-  - A save marks the start-up migration done before it reads. The save already writes every `globalState` key; a migration first run inside the save, after the file became readable again, wrote in parallel and could land last without the saved change.
+  - Saves, initial preference creation, `globalState` migration and blank-file recovery hold the server's `settings.json.lock`, re-read the files under that lock and publish through the server's atomic writer. Synchronous reads can show legacy preferences immediately and schedule repair without blocking the extension host. Bridge reads wait for that repair so the response can report files moved aside. Migration fills only keys still absent under the lock. Normal saves use the latest disk instance fields; confirmed blank instance files can be rebuilt from the cached instance fields.
   - Session cost amounts are checked before the write (`settings-session-cost.ts`, the rule the server applies in `settings-session-limits.ts`): a change that would leave the warning amount at or above the critical one, merged with the stored pair or the default for a side never saved, is dropped and the last valid pair stays. A write may carry only one side, so the check runs against what is stored, not against the request alone.
   - Both files are written atomically (tmp file + rename). Write failures throw, so `persistSettings` rejects and the webview sees the save fail instead of a silent success.
   - The extension host is always the `vscode` surface kind: per-surface profile keys it changes land under `surfaces.vscode` in `preferences.json` and reads resolve `vscode` first, base otherwise (mirrors the server's header-driven behaviour).
@@ -665,7 +665,22 @@ The extension serializes metadata writes per session. A conditional write
 compares the expected metadata within that queue and returns the current value
 on conflict. This queue does not serialize writes from another process.
 
-The webview answers `POST /api/openchamber/sessions/archive|unarchive` and
+Archive, restore and the conditional delete of one session take turns in a
+per-session queue in the extension host, as on the web server. The conditional
+delete (`POST /api/openchamber/sessions/:id/delete-if-archived`, used by
+archived-only cleanup) reads the archive state inside its turn and deletes only
+a session still archived before the cutoff, answering `deleted`, `kept` or
+`missing`, so a restore this host accepted first is never undone. A restore
+made by another process (the web server, OpenCode directly) can still land
+between the read and the delete. An archive or restore batch takes a place in
+the queue for every session when it arrives, and a separate limiter bounds how
+many of them reach OpenCode at once: lanes that queued a session only when they
+got to it let a delete asked after the batch run before the batch's restore of
+that session. Each session drops its leftover archive-file entry inside its own
+turn, and those rewrites of the file take turns, so one rewrite cannot bring
+back an entry another just dropped.
+
+The webview answers `POST /api/openchamber/sessions/archive|unarchive|:id/delete-if-archived` and
 `GET|POST /api/openchamber/sessions/:id/metadata` through the
 `api:sessions/*` bridge cases in `bridge-system-runtime.ts`, and
 `bridge-proxy-runtime.ts` folds `time.archived` and not-yet-migrated metadata

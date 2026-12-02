@@ -340,6 +340,44 @@ describe('parseManifest', () => {
     expect(result).toMatchObject({ ok: false, code: 'invalid-engines' });
   });
 
+  test('checks the host floor before validating an unknown block field', () => {
+    const future = {
+      ...validBlock,
+      engines: { openchamber: ' >=9.9.9 ' },
+      contributes: {
+        ...validBlock.contributes,
+        blocks: [{ name: 'FutureBlock', description: 'A block', args: [], entry: 'block.html', future: true }],
+      },
+    };
+    for (const document of [future, { version: '1.0.0', openchamber: future }, { ...future, openchamber: [] }]) {
+      const json = JSON.stringify(document);
+      expect(parseManifestJson(json, { hostVersion: '2.7.3' })).toEqual({ ok: false, code: 'host-too-old', required: '9.9.9' });
+      expect(parseManifestJson(json, { hostVersion: '9.9.9' })).toMatchObject({ ok: false, code: 'invalid-blocks' });
+      expect(parseManifestJson(json)).toMatchObject({ ok: false, code: 'invalid-blocks' });
+    }
+  });
+
+  test('does not read the outer engines field of a package envelope', () => {
+    const root = { ...validBlock, engines: { openchamber: '9.9.9' }, version: '1.0.0' };
+    expect(parseManifestJson(JSON.stringify({ ...root, openchamber: validBlock }), { hostVersion: '2.7.3' })).toMatchObject({ ok: true });
+    expect(parseManifestJson(JSON.stringify({ ...root, openchamber: null }), { hostVersion: '2.7.3' }))
+      .toMatchObject({ ok: false, code: 'missing-openchamber' });
+  });
+
+  test('preserves manifest errors when JSON or the engine floor is malformed', () => {
+    expect(parseManifestJson('{"engines":{"openchamber":"9.9.9"}', { hostVersion: '2.7.3' })).toMatchObject({ ok: false, code: 'not-object' });
+    for (const openchamber of ['^9.9.9', 9]) {
+      const json = JSON.stringify({ ...validBlock, engines: { openchamber } });
+      expect(parseManifestJson(json, { hostVersion: '2.7.3' })).toMatchObject({ ok: false, code: 'invalid-engines' });
+    }
+  });
+
+  test('parses an engine declaration when used as an array callback', () => {
+    const engines = { openchamber: '>=9.9.9' };
+    const documents = [JSON.stringify({ ...validBlock, engines })];
+    expect(documents.map(parseManifestJson)).toMatchObject([{ ok: true, manifest: { engines } }]);
+  });
+
   test('keeps attach when it is true', () => {
     const result = parseManifest({
       ...validBlock,
@@ -1886,7 +1924,7 @@ describe('contributes.tracker', () => {
     const parsed = result.manifest.contributes.tracker!;
     // Capabilities left out are off; filters default together.
     expect(parsed.capabilities).toEqual({
-      multipleAccounts: false, stateUpdate: true, children: false, labels: true, priority: true,
+      multipleAccounts: false, stateUpdate: true, children: false, labels: true, priority: true, fields: false,
       filters: { people: true, priority: false }, projectMapping: true, sessionComments: true,
     });
     expect(toPublicTracker(parsed)).toEqual({
@@ -1896,6 +1934,8 @@ describe('contributes.tracker', () => {
       token: { scheme: 'bearer', username: false, scopes: ['YouTrack'], createPath: '/users/me?tab=account-security' },
       oauth: { scopes: ['YouTrack'] },
     });
+    const withFields = parse({ panel: pageless, service: role, tracker: { ...tracker, capabilities: { ...tracker.capabilities, fields: true } } });
+    expect(withFields).toMatchObject({ ok: true, manifest: { contributes: { tracker: { capabilities: { fields: true } } } } });
     const fixed = parse({ panel: pageless, service: role, tracker: { ...tracker, instances: { kind: 'fixed', origin: 'https://tracker.example.com' }, auth: { token: tracker.auth.token } } });
     expect(fixed).toMatchObject({ ok: true });
     if (!fixed.ok) throw new Error(fixed.message);
@@ -2064,6 +2104,15 @@ describe('services that act on their own', () => {
       expect(parse({ panel: pageless, service: running, marks: hostile }), JSON.stringify(hostile)).toMatchObject({ ok: false, code: 'invalid-marks', message: 'contributes.marks is true.' });
     }
     expect(requestedGuestCapabilities({ service: { entry: 'service/main.js', runtime: 'host' } })).toEqual(['service']);
+  });
+
+  test('provider accounts need a service and ask for one capability without a provider list', () => {
+    const panel = { ...pageless, entry: 'panel/index.html' };
+    const accepted = parse({ panel, service, providerAccounts: true });
+    if (!accepted.ok) throw new Error(accepted.message);
+    expect(requestedGuestCapabilities(accepted.manifest.contributes)).toEqual(['service', 'providerAccounts']);
+    expect(parse({ panel, providerAccounts: true })).toMatchObject({ ok: false, code: 'invalid-provider-accounts' });
+    expect(parse({ panel, service, providerAccounts: { providers: ['openai'] } })).toMatchObject({ ok: false, code: 'invalid-provider-accounts' });
   });
 });
 

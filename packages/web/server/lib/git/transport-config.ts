@@ -1,10 +1,7 @@
 import crypto from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { hasSourceControlErrorCode } from '../source-control/input-guards.js';
-import type { ExecFileOptionsWithBufferEncoding } from 'node:child_process';
+import { execGit, type GitExecOptions } from '../git-process/index.js';
 
-const execFileAsync = promisify(execFile);
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_BUFFER = 256 * 1024;
 const TRANSPORT_CONFIG_PATTERN = [
@@ -63,7 +60,7 @@ const withNormalizedTraceMetadata = (output: Buffer) => {
 
 export interface TransportRevisionOptions {
   gitBinary?: string;
-  execFileImpl?: (file: string, args: string[], options: ExecFileOptionsWithBufferEncoding) => Promise<{ stdout: Buffer }>;
+  execFileImpl?: (file: string, args: string[], options: GitExecOptions & { encoding: 'buffer' }) => Promise<{ stdout: Buffer }>;
   timeoutMs?: number;
   maxBuffer?: number;
 }
@@ -77,17 +74,15 @@ const hasExecutionStderr = (value: unknown): value is { stderr: string | Buffer 
 
 export async function readEffectiveGitTransportRevision(directory: string, {
   gitBinary = 'git',
-  execFileImpl = execFileAsync,
+  execFileImpl = execGit,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxBuffer = DEFAULT_MAX_BUFFER,
 }: TransportRevisionOptions = {}) {
-  const options: ExecFileOptionsWithBufferEncoding & { stdio: string[] } = {
+  const options: GitExecOptions & { encoding: 'buffer' } = {
     cwd: directory,
-    encoding: null,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'buffer',
     timeout: timeoutMs,
     maxBuffer,
-    shell: false,
     windowsHide: true,
   };
   try {

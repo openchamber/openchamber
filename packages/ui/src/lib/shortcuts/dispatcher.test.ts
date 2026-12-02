@@ -36,6 +36,34 @@ describe('ShortcutDispatcher', () => {
     expect(dispatcher.dispatch(key('g'))).toBe(false);
   });
 
+  test('finishes a sequence only on handlers registered at its first chord', () => {
+    const registry = new ShortcutRegistry();
+    const calls: string[] = [];
+    registry.register('open_command_palette', () => { calls.push('shared'); });
+    const dispatcher = new ShortcutDispatcher({
+      registry,
+      getBinding: (id) => id === 'open_command_palette' ? 'g x' : 'g o',
+    });
+
+    // Registered after the shared leader was pressed.
+    expect(dispatcher.dispatch(key('g'))).toBe(true);
+    let unregister = registry.register('open_overview', () => { calls.push('overview'); });
+    expect(dispatcher.dispatch(key('o'))).toBe(false);
+    unregister();
+
+    // Unregistered and registered again mid-sequence, with no query in between.
+    unregister = registry.register('open_overview', () => { calls.push('overview'); });
+    expect(dispatcher.dispatch(key('g'))).toBe(true);
+    unregister();
+    registry.register('open_overview', () => { calls.push('overview'); });
+    expect(dispatcher.dispatch(key('o'))).toBe(false);
+    expect(calls).toEqual([]);
+
+    expect(dispatcher.dispatch(key('g'))).toBe(true);
+    expect(dispatcher.dispatch(key('o'))).toBe(true);
+    expect(calls).toEqual(['overview']);
+  });
+
   test('completes a sequence while the leader modifier stays held', () => {
     const registry = new ShortcutRegistry();
     const calls: string[] = [];

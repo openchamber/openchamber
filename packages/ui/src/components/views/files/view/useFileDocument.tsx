@@ -1,6 +1,7 @@
 import React from 'react';
 import { type FileStatSnapshot } from '../../fileStatChange';
 import { type FileLineEnding } from '../../fileEditorContent';
+import { type FileTextEncoding } from '@/lib/api/types';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { type useFileScope } from './useFileScope';
 
@@ -27,6 +28,7 @@ export function useFileDocument({ scope }: {
   const filePositionKey = JSON.stringify([getRuntimeKey(), root, editorDocumentPath]);
 
   const [loadedFileLineEnding, setLoadedFileLineEnding] = React.useState<FileLineEnding>('\n');
+  const [loadedFileEncoding, setLoadedFileEncoding] = React.useState<FileTextEncoding | undefined>(undefined);
   const lastLoadedFileStatRef = React.useRef<FileStatSnapshot | null>(null);
   const lastLoadedFileContentRef = React.useRef('');
   const lastLoadedFileRevisionRef = React.useRef(0);
@@ -35,5 +37,5 @@ export function useFileDocument({ scope }: {
   const [fileContentRevision, setFileContentRevision] = React.useState(0);
   const [contentDetectedBinary, setContentDetectedBinary] = React.useState(false);
 
-  return { artifactSize, setArtifactSize, fileContent, setFileContent, fileLoading, setFileLoading, fileError, setFileError, desktopImageSrc, setDesktopImageSrc, loadedFilePath, setLoadedFilePath, loadedFilePathRef, pendingPathMoveRef, setDocumentPathAlias, editorDocumentPath, failedFilePath, setFailedFilePath, missingSeenPathRef, filePositionKey, loadedFileLineEnding, setLoadedFileLineEnding, lastLoadedFileStatRef, lastLoadedFileContentRef, lastLoadedFileRevisionRef, activeFileLoadIdRef, loadingFilePathRef, fileContentRevision, setFileContentRevision, contentDetectedBinary, setContentDetectedBinary };
+  return { artifactSize, setArtifactSize, fileContent, setFileContent, fileLoading, setFileLoading, fileError, setFileError, desktopImageSrc, setDesktopImageSrc, loadedFilePath, setLoadedFilePath, loadedFilePathRef, pendingPathMoveRef, setDocumentPathAlias, editorDocumentPath, failedFilePath, setFailedFilePath, missingSeenPathRef, filePositionKey, loadedFileLineEnding, setLoadedFileLineEnding, loadedFileEncoding, setLoadedFileEncoding, lastLoadedFileStatRef, lastLoadedFileContentRef, lastLoadedFileRevisionRef, activeFileLoadIdRef, loadingFilePathRef, fileContentRevision, setFileContentRevision, contentDetectedBinary, setContentDetectedBinary };
 }

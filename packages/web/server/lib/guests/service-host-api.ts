@@ -1,17 +1,22 @@
+import { ClientError } from '@opencode/client';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import { SERVICE_EVENT_DATA_MAX, SERVICE_EVENT_RATE_MAX, SERVICE_HOST_PATH, SERVICE_MARKS_MAX, SERVICE_MARK_RATE_MAX, isGuestApproved, requestedGuestCapabilities } from '@openchamber/sdk';
 import { serviceHostCallSchema } from '@openchamber/sdk/schemas';
 
 import { setHostCallbackRoute } from './host-callback.js';
+import { getGuestAuth, guestAuthPersistPath } from './auth-store.js';
+import { listInstalledGuests, setGuestConfigurationNote } from './catalog.js';
+import { extensionsPersistPath } from './persist.js';
 import { guestIdOfServiceToken } from './service.js';
 import type { GuestCapability } from '@openchamber/sdk';
-import type { z } from 'zod';
+import { z } from 'zod';
 import type { GuestRecord } from './contracts.js';
 import type { HostCallbackRoute } from './host-callback.js';
 import type { createOpenChamberControlService } from '../openchamber-control/service.js';
 import type { SessionControlExecute, SessionReadAction } from '../openchamber-control/contracts.js';
 import type { createGuestInstructions } from './instructions.js';
 import type { createGuestMarks } from './marks.js';
+import { ProviderAccountsError, type createProviderAccounts } from './provider-accounts.js';
 import { hasErrorMessage } from './input-guards.js';
 
 export type ServiceHostControl = Pick<ReturnType<typeof createOpenChamberControlService>,
@@ -25,6 +30,7 @@ export interface ServiceHostApiOptions {
   emitToFrames: (guestId: string, topic: string, data: Extract<ServiceHostCall, { method: 'panels.emit' }>['input']['data']) => void;
   setConfigurationNote: (guestId: string, message: string | null) => void;
   marks: Pick<ReturnType<typeof createGuestMarks>, 'set'>;
+  providerAccounts: Pick<ReturnType<typeof createProviderAccounts>, 'list' | 'activate'>;
   guestIdOfToken?: (token: string) => string | null;
   now?: () => number;
 }
@@ -64,7 +70,20 @@ const SERVICE_EVENT_CHARS_PER_SECOND = 256_000;
 const SERVICE_PROMPTS_PER_HOUR = 60;
 const SERVICE_STATUS_CHANGES_PER_MINUTE = 30;
 
-export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, emitToFrames, setConfigurationNote, marks, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
+const typeName = z.string().regex(/^[A-Za-z]{1,64}$/);
+const upstreamFailureSchema = z.object({
+  name: typeName.catch('Error'),
+  _tag: typeName.optional().catch(undefined),
+  status: z.number().int().optional().catch(undefined),
+});
+const providerAccountsFailureReason = (error: Error) => {
+  if (error instanceof ProviderAccountsError) return error.message;
+  if (error instanceof ClientError) return `OpenCode client ${error.reason}`;
+  const { name, _tag, status } = upstreamFailureSchema.parse(error);
+  return `OpenCode ${_tag ?? name}${status === undefined ? '' : ` (status ${status})`}`;
+};
+
+export const createServiceHostApi = ({ listGuests, control, instructions, readSettings, emitToFrames, setConfigurationNote, marks, providerAccounts, guestIdOfToken = guestIdOfServiceToken, now = Date.now }: ServiceHostApiOptions) => {
   const emitWindows = new Map<string, { startedAt: number; count: number; chars: number }>();
 
   const underRateLimit = (guestId: string, chars: number) => {
@@ -105,7 +124,13 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
   const mayChangeStatus = budget(SERVICE_STATUS_CHANGES_PER_MINUTE, 60 * 1000);
   const mayChangeMarks = budget(SERVICE_MARK_RATE_MAX, 60 * 1000);
   const serviceEnded = () => fail(401, 'HANDLE_UNKNOWN', 'This service is no longer running.');
+  const disabled = () => fail(403, 'DISABLED', 'The extension is paused or not approved.');
   const tooManyPrompts = () => fail(429, 'TOO_MANY_PROMPTS', `A service sends at most ${SERVICE_PROMPTS_PER_HOUR} prompts an hour.`);
+
+  const approvedGuest = async (id: string) => {
+    const guest = (await listGuests()).find((row) => row.id === id);
+    return guest && guest.enabled !== false && isGuestApproved({ requested: requestedGuestCapabilities(guest), granted: guest.capabilityGrants ?? [] }) ? guest : null;
+  };
 
   const run = async (guest: GuestRecord, { method, input }: ServiceHostCall, bearer: string) => {
     switch (method) {
@@ -199,6 +224,32 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
         if (outcome === 'full') return fail(409, 'TOO_MANY_MARKS', `A service holds at most ${SERVICE_MARKS_MAX} marks; remove one first.`);
         return ok({ saved: true });
       }
+      case 'providerAccounts.list':
+      case 'providerAccounts.activate': {
+        const refused = needs(guest, 'providerAccounts');
+        if (refused) return refused;
+        if (!guest.providerAccounts) return fail(403, 'NOT_GRANTED', 'This call needs contributes.providerAccounts in the manifest.');
+        const authorization = async () => {
+          const current = await approvedGuest(guest.id);
+          if (guestIdOfToken(bearer) !== guest.id) return serviceEnded();
+          return current?.providerAccounts ? needs(current, 'providerAccounts') : disabled();
+        };
+        try {
+          if (method === 'providerAccounts.list') {
+            const providers = await providerAccounts.list();
+            return await authorization() ?? ok({ providers });
+          }
+          const result = await providerAccounts.activate(input, async () => await authorization() === null);
+          const noLongerAuthorized = await authorization();
+          if (noLongerAuthorized) return noLongerAuthorized;
+          if (result === 'refused') return disabled();
+          if (result === 'missing') return fail(404, 'ACCOUNT_NOT_FOUND', 'That provider does not have the requested stored account.');
+          return ok(result);
+        } catch (error) {
+          console.warn(`[service-host] ${method} failed: ${providerAccountsFailureReason(error instanceof Error ? error : new Error())}`);
+          return fail(502, 'PROVIDER_ACCOUNTS_UNAVAILABLE', 'OpenChamber could not read or confirm the provider accounts.');
+        }
+      }
     }
     return fail(400, 'BAD_REQUEST', 'Unknown call.');
   };
@@ -208,11 +259,8 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
     if (!parsed.success) return fail(400, 'BAD_REQUEST', parsed.error.issues[0]?.message ?? 'The call does not parse.');
     const guestId = guestIdOfToken(bearer);
     if (!guestId) return serviceEnded();
-    const guests = await listGuests();
-    const guest = guests.find((row) => row.id === guestId);
-    if (!guest || guest.enabled === false || !isGuestApproved({ requested: requestedGuestCapabilities(guest), granted: guest.capabilityGrants ?? [] })) {
-      return fail(403, 'DISABLED', 'The extension is paused or not approved.');
-    }
+    const guest = await approvedGuest(guestId);
+    if (!guest) return disabled();
     try {
       return await run(guest, parsed.data, bearer);
     } catch (error) {
@@ -225,4 +273,25 @@ export const createServiceHostApi = ({ listGuests, control, instructions, readSe
   const register = () => setHostCallbackRoute(SERVICE_HOST_PATH, { refusal, serve });
 
   return { register, serve, refusal };
+};
+
+type ServiceHostUiEvent =
+  | { type: 'openchamber:guest-service-event'; properties: { guestId: string; topic: string; data: Extract<ServiceHostCall, { method: 'panels.emit' }>['input']['data'] } }
+  | { type: 'openchamber:guests-changed'; properties: Record<string, never> };
+
+export const registerServiceHostApi = ({
+  dataDir, broadcast, ...options
+}: Pick<ServiceHostApiOptions, 'control' | 'instructions' | 'marks' | 'providerAccounts'> & {
+  dataDir: string;
+  broadcast: (event: ServiceHostUiEvent) => void;
+}) => {
+  createServiceHostApi({
+    ...options,
+    listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(dataDir) }),
+    readSettings: async (guest) => (await getGuestAuth(guest.id, guestAuthPersistPath(dataDir)))?.settings ?? {},
+    emitToFrames: (guestId, topic, data) => broadcast({ type: 'openchamber:guest-service-event', properties: { guestId, topic, data } }),
+    setConfigurationNote: (guestId, message) => {
+      if (setGuestConfigurationNote(guestId, message)) broadcast({ type: 'openchamber:guests-changed', properties: {} });
+    },
+  }).register();
 };

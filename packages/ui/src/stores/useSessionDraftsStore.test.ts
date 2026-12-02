@@ -3,7 +3,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
-import { hasUnsyncedSessionDraft, useSessionDraftsStore, type SessionDraft } from './useSessionDraftsStore';
+import {
+  forgetSessionDraftComposerAttachments,
+  hasUnloadedSessionDraftAttachments,
+  hasUnsyncedSessionDraft,
+  useSessionDraftsStore,
+  type SessionDraft,
+} from './useSessionDraftsStore';
 
 const originalFetch = globalThis.fetch;
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
@@ -86,5 +92,41 @@ describe('a new session draft the server did not get', () => {
 
     expect(hasUnsyncedSessionDraft('d2')).toBe(false);
     expect(useSessionDraftsStore.getState().drafts).toEqual([]);
+  });
+});
+
+describe('a saved draft opened while its attachments load', () => {
+  test('keeps a stored attachment the composer has not loaded and drops one the user removed', async () => {
+    const requests: Request[] = [];
+    serve(() => true, requests);
+    const store = useSessionDraftsStore.getState();
+    // Another device saved the draft with its image; this window opens it while the image downloads.
+    await store.load();
+    useSessionDraftsStore.setState({ drafts: [{
+      id: 'd1', directory: '/repo', projectId: 'p1', text: 'See [shot.png]', mentions: [],
+      attachments: [
+        { id: 'aimg', filename: 'shot.png', mimeType: 'image/png', size: 8, kind: 'data' },
+        { id: 'adoc', filename: 'spec.md', mimeType: 'text/markdown', size: 3, kind: 'path', path: '/repo/spec.md' },
+      ], createdAt: 1, updatedAt: 1,
+    }] });
+    forgetSessionDraftComposerAttachments('d1');
+    const puts = () => requests.filter((request) => request.method === 'PUT').map((request) => request.body?.attachments);
+    expect(hasUnloadedSessionDraftAttachments('d1')).toBe(true);
+
+    // Leaving before the download ends saves the composer without the files: they are kept by id only, so the
+    // server keeps what it has and recreates nothing another device removed. The composer's next save, with the
+    // downloaded image under its stored id, is taken while the first waits in the queue and changes nothing in it.
+    const leaving = store.save('d1', { ...content('See [shot.png]'), attachments: [] });
+    const loaded = store.save('d1', { ...content('See [shot.png]'), attachments: [{ ...image, id: 'restored-1', draftAttachmentId: 'aimg' }] });
+    await Promise.all([leaving, loaded]);
+    expect(puts()).toEqual([
+      [{ id: 'aimg', filename: 'shot.png', mimeType: 'image/png', size: 8 }, { id: 'adoc', filename: 'spec.md', mimeType: 'text/markdown', size: 3 }],
+      [{ id: 'aimg', filename: 'shot.png', mimeType: 'image/png', size: 8 }, { id: 'adoc', filename: 'spec.md', mimeType: 'text/markdown', size: 3 }],
+    ]);
+    expect(hasUnloadedSessionDraftAttachments('d1')).toBe(false);
+
+    // The user removes the image the composer held: the save leaves it out.
+    await store.save('d1', { ...content('See'), attachments: [] });
+    expect(puts().at(-1)).toEqual([]);
   });
 });

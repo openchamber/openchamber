@@ -131,7 +131,9 @@ For a headless server that starts at login and is meant for desktop or mobile cl
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` snapshots your current environment into the service so it behaves more like starting `openchamber` from the same shell. This keeps provider tokens, `PATH`, SSH agent settings, and other CLI auth/config variables available. Variables a running OpenChamber put into that shell, such as the desktop app's own settings or the managed OpenCode's password, are left out. Use `--no-env-snapshot` if you want a minimal service environment.
+`startup enable` snapshots your current environment into the service so it behaves more like starting `openchamber` from the same shell. The snapshot keeps provider tokens, SSH agent settings, and other CLI auth and configuration variables; it leaves out `PATH`. Variables a running OpenChamber put into that shell, such as the desktop app's own settings or the managed OpenCode's password, are left out. Use `--no-env-snapshot` if you want a minimal service environment.
+
+On Linux the snapshot also leaves out login-session values such as `DISPLAY`, `WAYLAND_DISPLAY` and input-method settings, which go stale after you log in again. If you enabled the service on Linux with an earlier version, run `openchamber startup enable` again with your original flags, and `OPENCHAMBER_UI_PASSWORD` again if you set it inline, from the shell whose environment the service should use. That rewrites the snapshot; restarting the service alone keeps the old one.
 
 The startup service remembers `--port`, `--host`, `--ui-password`, and `--api-only`. CLI restart and update restart reuse those saved settings.
 

@@ -1,14 +1,16 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import { projectConfigFileStemOf } from '../projects/project-id.js';
 import { createPlanSummaryCache } from './plan-progress.js';
+import { readPlanFile, writePlanFile } from './plan-file.js';
+import { constants as fsConstants } from 'node:fs';
 import { z } from 'zod';
-import type { NoteOrigin, NotesTodos, PlanInput, PlanLinks, PlanSessions, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
+import type { NoteOrigin, NotesTodos, PlanInput, PlanLinks, PlanSessions, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, SharedPlansListing, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
 import {
   isContextInput, isNoteInput, isTodoInput, isPlanInput, isOriginInput, isSessionInput, isSessionMapInput,
   isText, isBoolean, isTimestamp, hasErrorCode, isNoteSource, hasRandomUuid, PROJECT_CONTEXT_VERSION,
   PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_TITLE_MAX_LENGTH,
   PROJECT_PLAN_BODY_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS, NOTES_TODOS_STORE_LOCAL,
-  NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN,
+  NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN, sharedPlansUnavailable,
 } from './contracts.js';
 import type { PlanProgress } from './plan-progress.js';
 
@@ -536,7 +538,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
   const readContext = async (projectId: string): Promise<ProjectContext> => {
     const { planSessions, ...stored } = await readStoredContext(projectId);
     const claimed = new Set(stored.plans.filter((plan) => plan.shared).map((plan) => plan.file));
-    const shared = await listSharedPlans(projectId, claimed);
+    const shared: SharedPlansListing = await listSharedPlans(projectId, claimed).catch(sharedPlansUnavailable);
     const own = await Promise.all(stored.plans
       .filter((plan) => !plan.shared || shared.dir)
       .map(async ({ shared: isShared, ...plan }) => {
@@ -550,7 +552,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     return {
       ...stored,
       plans: [...own, ...shared.plans].map(withSession),
-      sharedPlansDir: shared.dir,
+      sharedPlansDir: shared.dir, sharedPlansError: shared.error,
     };
   };
 
@@ -592,7 +594,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     const sharedFile = sharedPlanFileOf(planId);
     if (!sharedFile) return current.plans.some((entry) => entry.id === planId);
     const dir = await sharedPlansDirFor(projectId);
-    return dir ? fsPromises.access(path.join(dir, sharedFile)).then(() => true, () => false) : false;
+    return dir ? fsPromises.lstat(path.join(dir, sharedFile)).then((stat) => stat.isFile(), () => false) : false;
   };
 
   const assertNewPlanLinksExist = async (projectId: string, current: StoredContext, previous: (PlanLinks & { id: string })[], next: (PlanLinks & { id: string })[]) => {
@@ -812,13 +814,8 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       const dir = await sharedPlansDirFor(projectId);
       if (!dir) return null;
       const planPath = path.join(dir, sharedFile);
-      let raw;
-      try {
-        raw = await fsPromises.readFile(planPath, 'utf8');
-      } catch (error) {
-        if (hasErrorCode(error) && error.code === 'ENOENT') return null;
-        throw error;
-      }
+      const raw = await readPlanFile(fsPromises, planPath);
+      if (raw === null) return null;
       const parsed = parsePlanMarkdown(raw);
       return { id, file: sharedFile, path: planPath, createdAt: 0, title: parsed.title, body: parsed.body, raw, source: 'shared' };
     }
@@ -831,13 +828,8 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     const folder = await folderOfLink(projectId, link);
     if (!folder) return null;
     const planPath = path.join(folder, link.file);
-    let raw;
-    try {
-      raw = await fsPromises.readFile(planPath, 'utf8');
-    } catch (error) {
-      if (hasErrorCode(error) && error.code === 'ENOENT') return null;
-      throw error;
-    }
+    const raw = await readPlanFile(fsPromises, planPath);
+    if (raw === null) return null;
 
     const parsed = parsePlanMarkdown(raw);
     return { id: link.id, file: link.file, path: planPath, createdAt: link.createdAt, title: parsed.title, body: parsed.body, raw, source: link.shared ? 'shared' : 'personal' };
@@ -856,11 +848,10 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       throw mutationError('expectedRaw must be a string', 400);
     }
     const raw = clampLength(value.raw, PROJECT_PLAN_BODY_MAX_LENGTH);
-    const checkExpectedRaw = async (filePath: string) => {
-      if (expectedRaw.data !== undefined
-        && await fsPromises.readFile(filePath, 'utf8') !== expectedRaw.data) {
-        throw mutationError('Plan changed; reload before saving', 409);
-      }
+    const writePlan = async (filePath: string) => {
+      const written = await writePlanFile(fsPromises, filePath, raw, expectedRaw.data);
+      if (written === 'changed') throw mutationError('Plan changed; reload before saving', 409);
+      return written !== null;
     };
 
     const sharedFile = sharedPlanFileOf(id);
@@ -868,15 +859,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       return withWriteLock(projectId, async () => {
         const dir = await sharedPlansDirFor(projectId);
         if (!dir) return null;
-        const filePath = path.join(dir, sharedFile);
-        try {
-          await fsPromises.access(filePath);
-        } catch (error) {
-          if (hasErrorCode(error) && error.code === 'ENOENT') return null;
-          throw error;
-        }
-        await checkExpectedRaw(filePath);
-        await fsPromises.writeFile(filePath, raw, 'utf8');
+        if (!await writePlan(path.join(dir, sharedFile))) return null;
         onChanged?.(sanitizeProjectId(projectId));
         const parsed = parsePlanMarkdown(raw);
         const context = await readContext(projectId);
@@ -894,16 +877,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
 
       const folder = await folderOfLink(projectId, link);
       if (!folder) return null;
-      const filePath = path.join(folder, link.file);
-      try {
-        await fsPromises.access(filePath);
-      } catch (error) {
-        if (hasErrorCode(error) && error.code === 'ENOENT') return null;
-        throw error;
-      }
-
-      await checkExpectedRaw(filePath);
-      await fsPromises.writeFile(filePath, raw, 'utf8');
+      if (!await writePlan(path.join(folder, link.file))) return null;
 
       const parsed = parsePlanMarkdown(raw);
       const nextLink = { ...link, title: parsed.title };
@@ -982,7 +956,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       return withWriteLock(projectId, async () => {
         const dir = await sharedPlansDirFor(projectId);
         const filePath = dir ? path.join(dir, sharedFile) : null;
-        const exists = filePath ? await fsPromises.access(filePath).then(() => true, () => false) : false;
+        const exists = filePath ? await fsPromises.lstat(filePath).then(() => true, () => false) : false;
         if (!exists || filePath === null) return { deleted: false, context: await readContext(projectId) };
         const current = await readStoredContext(projectId);
         await fsPromises.rm(filePath, { force: true });
@@ -1002,6 +976,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       if (!link) {
         return { deleted: false, context: await readContext(projectId) };
       }
+      const folder = await folderOfLink(projectId, link);
       const unlinked = withPlanUnlinked(current, id);
       if (unlinked !== current && await notesTodosFileFor(projectId)) {
         await writeContext(projectId, unlinked);
@@ -1012,7 +987,6 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
         planSessions: withoutKey(current.planSessions, id),
       };
       await writeContext(projectId, next);
-      const folder = await folderOfLink(projectId, link);
       if (folder) await fsPromises.rm(path.join(folder, link.file), { force: true });
       return { deleted: true, context: await readContext(projectId) };
     });
@@ -1022,7 +996,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     const base = wanted.replace(/\.md$/, '');
     let file = wanted;
     let attempt = 1;
-    while (taken.has(file) || await fsPromises.access(path.join(dir, file)).then(() => true, () => false)) {
+    while (taken.has(file) || await fsPromises.lstat(path.join(dir, file)).then(() => true, () => false)) {
       file = `${base}-${attempt}.md`;
       attempt += 1;
     }
@@ -1034,7 +1008,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       await fsPromises.rename(from, to);
     } catch (error) {
       if (!hasErrorCode(error) || error.code !== 'EXDEV') throw error;
-      await fsPromises.copyFile(from, to);
+      await fsPromises.copyFile(from, to, fsConstants.COPYFILE_EXCL);
       await fsPromises.rm(from, { force: true });
     }
   };
@@ -1072,13 +1046,8 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       const sharedFile = ownLink ? ownLink.file : sharedPlanFileOf(id);
       if (!sharedFile) return null;
       const from = path.join(dir, sharedFile);
-      let raw;
-      try {
-        raw = await fsPromises.readFile(from, 'utf8');
-      } catch (error) {
-        if (hasErrorCode(error) && error.code === 'ENOENT') return null;
-        throw error;
-      }
+      const raw = await readPlanFile(fsPromises, from);
+      if (raw === null) return null;
       const plansDir = plansDirFor(projectId);
       await fsPromises.mkdir(plansDir, { recursive: true });
       const taken = new Set(current.plans.filter((entry) => !entry.shared).map((entry) => entry.file));

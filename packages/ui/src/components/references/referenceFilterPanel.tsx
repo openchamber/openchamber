@@ -22,6 +22,7 @@ import type { Label } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
+import { MAX_FILTER_LABELS } from '@/lib/source-control/repositoryFilterMemory';
 import { cn } from '@/lib/utils';
 
 import { labelColor } from './referencePickerItems';
@@ -75,6 +76,20 @@ const withApplied = (listed: readonly Label[], applied: readonly string[]) => {
         ...applied.filter((name) => !names.has(name)).map((name) => ({ name, color: null })),
         ...listed.map((label) => ({ name: label.name, color: labelColor(label.color) })),
     ];
+};
+
+const labelUnavailable = (applied: readonly string[], name: string): boolean => (
+    applied.length >= MAX_FILTER_LABELS && !applied.includes(name)
+);
+
+const LabelLimitNote: React.FC<{ applied: readonly string[] }> = ({ applied }) => {
+    const { t } = useI18n();
+    if (applied.length < MAX_FILTER_LABELS) return null;
+    return (
+        <div role="status" className="px-3 py-2 typography-meta text-muted-foreground">
+            {t('references.picker.filter.labels.limit', { count: MAX_FILTER_LABELS })}
+        </div>
+    );
 };
 
 const appliedLabelChips = (listed: readonly Label[], applied: readonly string[]) =>
@@ -173,12 +188,14 @@ const DesktopLabelChoices: React.FC<LabelChoicesProps & { tall: boolean }> = ({ 
             />
             <CommandList aria-label={t('references.picker.filter.group.labels')} className={tall ? 'max-h-[14rem] pointer-coarse:max-h-[19.25rem]' : 'max-h-48'}>
                 <LabelChoicesState choices={choices} empty={shown.length === 0} />
+                <LabelLimitNote applied={applied} />
                 {shown.map((label) => {
                     const checked = applied.includes(label.name);
                     return (
                         <CommandItem
                             key={label.name}
                             value={label.name}
+                            disabled={labelUnavailable(applied, label.name)}
                             onSelect={() => onChange(toggledLabel(applied, label.name))}
                             className={cn('max-w-full', tall && 'h-8 pointer-coarse:h-11')}
                         >
@@ -211,8 +228,9 @@ const MobileLabelChoices: React.FC<LabelChoicesProps> = ({ choices, applied, sho
         <>
             <MobileSheetSearch value={query} onChange={onQueryChange} placeholder={t('references.picker.filter.labels.search')} />
             <LabelChoicesState choices={choices} empty={shown.length === 0} />
+            <LabelLimitNote applied={applied} />
             {shown.map((label) => (
-                <MobileSheetRow key={label.name} selected={applied.includes(label.name)} onClick={() => onChange(toggledLabel(applied, label.name))}>
+                <MobileSheetRow key={label.name} selected={applied.includes(label.name)} disabled={labelUnavailable(applied, label.name)} onClick={() => onChange(toggledLabel(applied, label.name))}>
                     <ReferenceLabelChips labels={[label]} />
                 </MobileSheetRow>
             ))}

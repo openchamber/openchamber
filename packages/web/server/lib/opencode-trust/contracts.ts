@@ -17,6 +17,7 @@ export interface FingerprintedTrustItem extends OpenCodeTrustItem {
 
 export interface ConfigAssessment {
   directory: string;
+  resolvedDirectory: string;
   repositoryKey: string;
   fingerprint: string | null;
   items: FingerprintedTrustItem[];
@@ -64,6 +65,7 @@ export type TrustFileSystem = Pick<typeof fs.promises, 'stat' | 'lstat' | 'readd
 export interface TrustOptions {
   storePath: string;
   listKnownDirectories?: (() => Promise<string[]>) | null;
+  ownFolderRoots?: string[];
   homeDirectory?: string;
   fsPromises?: TrustFileSystem;
   now?: () => number;

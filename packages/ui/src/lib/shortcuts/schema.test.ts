@@ -93,8 +93,8 @@ describe('shortcut schema', () => {
     const conflict = getShortcutBindingConflicts('new_chat', 'mod+shift+g')
       .find((candidate) => candidate.action.id === 'open_git_panel');
     expect(conflict).toBeUndefined();
-    expect(isShortcutAvailable(getShortcutAction('open_git_panel')!)).toBe(false);
-    expect(isShortcutAvailable(getShortcutAction('new_chat')!)).toBe(true);
+    expect(isShortcutAvailable(getShortcutAction('open_git_panel')!, false)).toBe(false);
+    expect(isShortcutAvailable(getShortcutAction('new_chat')!, false)).toBe(true);
   });
 
   test('accepts only combos the native menu can show', () => {

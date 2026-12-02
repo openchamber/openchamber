@@ -1,4 +1,7 @@
 import React from 'react';
+import { ensureLineageLoaded } from '@/sync/session-children-window';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
+import { collectSessionSubtreeIds } from '../sessions/sessionSubtreeActions';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { useKeybinds } from '@/hooks/useKeybind';
@@ -242,13 +245,26 @@ export const useSidebarBulkActions = (args: Args) => {
 
   const requestBulkDestructive = React.useCallback((hardDelete: boolean) => {
     if (!hasSelection) return;
-    const sessionIds = Array.from(selectedIds);
-    if (!showDeletionDialog) {
-      void executeBulkDelete(sessionIds, hardDelete);
+    const proceed = (sessionIds: string[]) => {
+      if (!showDeletionDialog) {
+        void executeBulkDelete(sessionIds, hardDelete);
+        return;
+      }
+      setBulkDeleteConfirm({ sessionIds, sessionCount: sessionIds.length, archivedBucket: hardDelete });
+    };
+    const selected = Array.from(selectedIds);
+    if (!areChildSessionsWindowed()) {
+      proceed(selected);
       return;
     }
-    setBulkDeleteConfirm({ sessionIds, sessionCount: sessionIds.length, archivedBucket: hardDelete });
-  }, [executeBulkDelete, selectedIds, showDeletionDialog, setBulkDeleteConfirm, hasSelection]);
+    void ensureLineageLoaded(selected).then((loaded) => {
+      if (!loaded) {
+        toast.error(hardDelete ? t('sessions.sidebar.session.delete.error') : t('sessions.sidebar.session.archive.error'));
+        return;
+      }
+      proceed([...new Set(selected.flatMap((id) => [id, ...collectSessionSubtreeIds(id, [], hardDelete)]))]);
+    });
+  }, [executeBulkDelete, selectedIds, showDeletionDialog, setBulkDeleteConfirm, hasSelection, t]);
   const handleBulkDelete = React.useCallback(() => requestBulkDestructive(bulkScopeIsArchived), [bulkScopeIsArchived, requestBulkDestructive]);
   const handleBulkArchive = React.useCallback(() => requestBulkDestructive(false), [requestBulkDestructive]);
   const handleBulkHardDelete = React.useCallback(() => requestBulkDestructive(true), [requestBulkDestructive]);

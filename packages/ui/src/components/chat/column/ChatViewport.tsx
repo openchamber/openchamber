@@ -236,7 +236,6 @@ export const ChatViewport = React.memo(({
                                     endPinningReleased={endPinningReleased}
                                     directory={directory}
                                     registerList={registerSessionList}
-                                    composerOverlayHeight={0}
                                     onIsAtEndChange={onIsAtEndChange}
                                     onListMetricsChange={onListMetricsChange}
                                     onTimelineDataChange={onTimelineDataChange}

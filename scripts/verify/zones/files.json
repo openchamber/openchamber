@@ -453,9 +453,9 @@
       "id": "edit",
       "name": "Editing a file",
       "sources": ["packages/ui/src/components/views/FilesView.tsx", "packages/ui/src/components/views/files/view/", "packages/ui/src/components/layout/SidebarFilesTree.tsx", "packages/ui/src/components/layout/sidebarFilesTree/useFileTreeListing.ts", "packages/web/server/lib/fs/routes.ts"],
-      "what": "The editor saves what the user types to disk and shows a change made to the open file outside the app; the tree shows files added or removed outside the app the next time it is shown.",
+      "what": "The editor saves what the user types to disk and shows a change made to the open file outside the app; reopening the tree after 30 seconds catches disk changes it was not notified about.",
       "reach": "Open a file in Files, type, press Cmd/Ctrl+S; or change the file outside the app while it is open.",
-      "proof": "The file on disk holds the typed text after saving; the editor shows text written outside the app; after closing and opening the panel the tree matches the disk.",
+      "proof": "The file on disk holds the typed text after saving; the editor shows text written outside the app; after the panel has been closed for 30 seconds, reopening it makes the tree match the disk.",
       "scenarios": [
         {
           "id": "save",
@@ -497,16 +497,17 @@
         {
           "id": "deleted",
           "kind": "break",
-          "title": "Files deleted and added on disk show after the panel is opened again",
+          "title": "Unreported disk changes show when Files reopens after 30 seconds",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Files deleted"},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "see", "on": "files.row", "path": "tsconfig.json"},
-            {"do": "file.delete", "path": "tsconfig.json"},
-            {"do": "file.write", "path": "notes.md", "content": "new file\n"},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "gone", "on": "panel.surfaceOn", "surface": "editor"},
+            {"do": "file.delete", "path": "tsconfig.json"},
+            {"do": "file.write", "path": "notes.md", "content": "new file\n"},
+            {"do": "pause", "ms": 31000},
             {"do": "click", "on": "panel.surface", "surface": "editor"},
             {"do": "see", "on": "files.row", "path": "notes.md"},
             {"do": "gone", "on": "files.row", "path": "tsconfig.json"}

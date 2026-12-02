@@ -1,6 +1,6 @@
 import type { createMessageSearchRuntime } from './runtime.js';
 
-type MessageRole = 'user' | 'assistant' | 'reasoning';
+export type MessageRole = 'user' | 'assistant';
 export type SearchLifecycle = 'active' | 'archived' | 'all';
 export type SearchOrder = 'asc' | 'desc';
 
@@ -19,7 +19,6 @@ export interface SearchOptions {
   sessionId?: string | null;
   directories?: string[];
   role?: MessageRole | null;
-  includeReasoning?: boolean;
   lifecycle?: SearchLifecycle;
   before?: MessageCursor | null;
   limit: number;

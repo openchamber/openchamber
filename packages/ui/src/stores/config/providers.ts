@@ -345,9 +345,7 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                     models: processedProviders.reduce((count, provider) => count + provider.models.length, 0),
                 });
                 markCatalogLoaded(_providersLoadedAt, _providersStaleAt, directoryKey, loadRevision);
-                if (nextProviders !== previousProviders || nextDefaults !== previousDefaults) {
-                    persistLoadedCatalog(runtimeContext, directoryKey, { providers: nextProviders, defaultProviders: nextDefaults }, _providersStaleAt, loadRevision);
-                }
+                persistLoadedCatalog(runtimeContext, directoryKey, { providers: nextProviders, defaultProviders: nextDefaults }, _providersStaleAt, loadRevision);
                 return;
             } catch (error) {
                 lastError = error;

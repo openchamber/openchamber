@@ -4,7 +4,7 @@ Decisions the maintainer has made about what OpenChamber takes and what it leave
 
 Add a line when the maintainer decides something that will come up again: the stance, the reason in one clause, and the issue or pull request where it was decided.
 
-Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Agent tools, Extensions, Providers and quotas, Classification features, Releases.
+Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases.
 
 ## Runtimes and backends
 
@@ -14,6 +14,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - Git is the only version control system. No jj, Lore or other backend (#5605).
 - No live sync with other agent apps.
 - External tools act on OpenChamber through files it watches, such as `settings.json`.
+- The desktop window on its own local server never asks for the UI password: the password guards the server against browsers and other devices on the network, and the main process that starts the server already holds it. Remote hosts, the web and mobile keep the password and wait for it before showing cached data.
 - An optional server capability never hardcodes a nonstandard endpoint, unless the maintainer names the path; the speech-server voice list is the one exception (#6482).
 - A custom speech server's voices are read from `<base URL>/audio/voices` only, the path Kokoro-FastAPI, Speaches and LocalAI share; other servers keep the text field, and Custom… takes any voice. No speaker choice for now (#6482).
 
@@ -38,9 +39,15 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - No usage timers that resend a prompt. Quota exhaustion is handled by a fallback provider or model and by switching accounts.
 - Switching primary agents keeps each agent's own model and level by default. Keeping the model and level on screen instead is an opt-in setting (`keepModelOnAgentSwitch`); an agent that pins a model still brings it, and subagents keep their own ([#6058](https://github.com/openchamber/openchamber/issues/6058)).
 - A model that can't read images always gets images as saved files and their paths, with no setting. `savePastedImagesAsFiles` only adds the saved copy for models that read images (Discord report on browser annotation screenshots, 2026-11).
+- Send goes to the model the composer shows. When the session's recorded model is gone from the live catalog (a disabled provider), Send uses the shown model and the session leaves Auto mode ([#7867](https://github.com/openchamber/openchamber/pull/7867)).
+
+## Chat
+
+- Chat width has two values, Default and Wider. A full-width transcript was retired (2026-11) and stored Full settings read as Wider; a request to bring it back is declined.
 
 ## Sessions and sidebar
 
+- The chat follows a streaming reply with its spring glide. Landing each block at once was tried for CPU and looked broken in use; it and a setting to choose between the two are declined (`lib/scroll/DOCUMENTATION.md`).
 - No cross-session message bus (#3757). Agents already send to and read other sessions through the `openchamber` tool.
 - Chats are isolated sessions.
 - Chats have their own defaults (Settings → Sessions → Chats: model, thinking level, agent) for every new chat, including chats an agent tool starts and chats from a scheduled task set to use session defaults. An empty field uses New sessions. VS Code reads the shared Chats values and has no Chats section of its own yet (a separate todo, #7226).
@@ -59,6 +66,12 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A lead decides what its `ownWork` sessions ask; it is never a proxy for their questions. Its digest's Needs you holds only the lead's own questions, never a count of its children's pending permissions or questions. A lead stays one session with a brief and a digest: no per-lead task tracker, groups of leads or lead workspaces.
 - Between sessions, an idle session has answered: nothing an agent asked another session for waits on that session's subagents, workflow agents or `ownWork` sessions. Signals for the user and for review keep waiting on them, because the parent wakes again on each result: the "ready" notification, the extensions' `turn-finished` event and automatic review.
 
+## Source control and board
+
+- Host text editors (an item's description, an edited comment) write at the body's type size and share one 12-line height cap; a 4-line comment box is too cramped ([#7726](https://github.com/openchamber/openchamber/pull/7726)).
+- A board control that depends on the host's permission waits for the item's detail read instead of appearing and vanishing. A failed read keeps the controls, and only an explicit denial hides one; an issue's author without write access gets the single Close, without close reasons ([#7721](https://github.com/openchamber/openchamber/pull/7721)).
+- The pull request picker filters on the host: status, people and up to 20 labels go to the host, with a hint at the cap. All stays the first status option ([#7722](https://github.com/openchamber/openchamber/pull/7722)).
+
 ## Agent tools
 
 - Code Mode stays on for every model, with no setting to turn it off and no per-category toggles (#6608). Per-tool on and off settings stay. A model that struggles gets clearer session guidance.
@@ -72,6 +85,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A tool for one user's niche, such as a worktree scratchpad, is an extension.
 - Extension contributions are declared independently of each other (#6313).
 - Quota cards for third-party services are extensions.
+- A theme editor is not built into core: it is an extension, Theme Studio, built in-house ([#3712](https://github.com/openchamber/openchamber/issues/3712)). A PR that adds a theme editor to core closes with a pointer to it ([#7816](https://github.com/openchamber/openchamber/pull/7816)).
 - An extension's part of OpenChamber's own screens, such as its options on its Settings page, is declared by the extension (fields, switches, tabs) and drawn by the host with its own controls. No extra iframes there ([#7125](https://github.com/openchamber/openchamber/issues/7125)).
 - A host capability over providers covers all of them; the extension filters to the ones it wants. No per-provider lists in the manifest for reading or switching accounts ([#7303](https://github.com/openchamber/openchamber/issues/7303)).
 - Extensions do not write the user's model preferences, such as the order of favorites ([#6745](https://github.com/openchamber/openchamber/issues/6745)).

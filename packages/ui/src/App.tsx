@@ -39,6 +39,7 @@ import { usePwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { useServerAvailabilityStore } from '@/lib/serverAvailability';
 import { isDesktopLocalOriginActive, isDesktopShell, restartDesktopApp, invokeDesktop, getMiniChatRuntimeArgs, openSessionInOwningHostWindow, takePendingDesktopSessionLinks } from '@/lib/desktop';
 import { isDesktopSafeStart } from '@/lib/desktopSafeStart';
 import { runPendingDesktopHostActions } from '@/lib/desktopHostActions';
@@ -224,6 +225,7 @@ function App({ apis }: AppProps) {
 
   const initializeApp = useConfigStore((s) => s.initializeApp);
   const isInitialized = useConfigStore((s) => s.isInitialized);
+  const serverUnavailable = useServerAvailabilityStore((s) => s.unavailable !== null);
   const isConnected = useConfigStore((s) => s.isConnected);
   // Loaded flags, not list lengths: a catalog shown from the persisted cache is
   // not a live load, and recovery must keep trying until one succeeds.
@@ -850,7 +852,7 @@ function App({ apis }: AppProps) {
     );
   }
 
-  if (initRetryExhausted && !isInitialized && !isVSCodeRuntime) {
+  if (initRetryExhausted && !isInitialized && !isVSCodeRuntime && !serverUnavailable) {
     return (
       <ErrorBoundary>
         <StartupInitializationRecovery
@@ -862,10 +864,8 @@ function App({ apis }: AppProps) {
     );
   }
 
-  // The full provider tree mounts before OpenCode is ready and stays mounted
-  // when initialization completes: the sidebar, composer and model picker are
-  // usable from the start (catalogs come from the persisted cache, then
-  // revalidate), and a message sent meanwhile waits for OpenCode.
+  // The provider tree mounts before OpenCode is ready and stays: sidebar, composer and model picker
+  // work from the start on cached catalogs that revalidate; a message sent meanwhile waits for OpenCode.
 
   return (
     <ErrorBoundary>

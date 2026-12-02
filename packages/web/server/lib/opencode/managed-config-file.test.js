@@ -8,20 +8,22 @@ import { createManagedConfigRuntime, MANAGED_CONFIG_FILE_NAME } from './managed-
 const temporaryDirectories = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
 const DENIAL = { action: 'integration.use', resource: 'plugin:leakshield', effect: 'deny' };
 
-const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, openchamberVersion, readPluginDenials } = {}) => {
+const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, openchamberVersion, readPluginDenials, fsPromises = fs, getOpenCodePluginDelivery } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-config-'));
   temporaryDirectories.push(dataDir);
   const agentToolRuntime = {
     pluginDirectory: path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'),
-    materializePlugin: vi.fn(async (flags) => {
-      await fs.mkdir(agentToolRuntime.pluginDirectory, { recursive: true });
-      await fs.writeFile(path.join(agentToolRuntime.pluginDirectory, 'flags.json'), JSON.stringify(flags));
-      return agentToolRuntime.pluginDirectory;
+    materializePlugin: vi.fn(async (flags, target = dataDir) => {
+      const directory = path.join(target, 'agent-tool', 'openchamber-agent-tool');
+      await fs.mkdir(directory, { recursive: true });
+      await fs.writeFile(path.join(directory, 'flags.json'), JSON.stringify(flags));
+      return directory;
     }),
     createChildEnv: vi.fn(() => ({
       OPENCHAMBER_AGENT_TOOL_URL: 'http://127.0.0.1:3901/api/openchamber/agent-tool',
@@ -31,7 +33,7 @@ const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirect
   const titleDirectory = path.join(dataDir, 'session-title', 'openchamber-session-title');
   const current = { settings };
   const runtime = createManagedConfigRuntime({
-    fsPromises: fs,
+    fsPromises,
     path,
     instanceDir: dataDir,
     env,
@@ -41,6 +43,7 @@ const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirect
     listExtensionPluginDirectories,
     openchamberVersion,
     readPluginDenials,
+    getOpenCodePluginDelivery,
   });
   const readConfigFile = async () => JSON.parse(await fs.readFile(path.join(dataDir, MANAGED_CONFIG_FILE_NAME), 'utf8'));
   return { dataDir, runtime, agentToolRuntime, current, readConfigFile, titleDirectory };
@@ -58,10 +61,26 @@ describe('managed OpenCode config file', () => {
     expect(childEnv.OPENCODE_CONFIG_CONTENT).toBeUndefined();
     expect(childEnv.OPENCHAMBER_AGENT_TOOL_TOKEN).toBe('token');
     expect(await readConfigFile()).toEqual({
-      plugins: ['-opencode.browser', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory],
+      plugins: ['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory],
       skills: [path.join(dataDir, 'skills')],
       commands: { 'new-extension': { description: expect.any(String), template: expect.stringContaining(path.join(dataDir, 'skills', 'openchamber-extensions', 'SKILL.md')) } },
     });
+  });
+
+  it('compares the generated config and refreshes the surviving worker files', async () => {
+    const previous = await createHarness();
+    const current = await createHarness();
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(true);
+
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+    current.current.settings = { agentImageToolEnabled: true };
+    await current.runtime.refreshManagedConfigFile();
+    expect((await previous.readConfigFile()).plugins).toContain('-opencode.tool.image-generate');
+    expect((await current.readConfigFile()).plugins).not.toContain('-opencode.tool.image-generate');
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(false);
+    expect((await current.runtime.buildManagedChildEnv()).OPENCODE_CONFIG).toBe(path.join(current.dataDir, MANAGED_CONFIG_FILE_NAME));
   });
 
   it('writes the extension-writing skill where OpenCode can scan it, out of the agent\'s own reach', async () => {
@@ -112,10 +131,128 @@ describe('managed OpenCode config file', () => {
     const plugins = { current: ['/pkg/plugin'] };
     const { dataDir, runtime, readConfigFile, titleDirectory } = await createHarness({ settings: {}, listExtensionPluginDirectories: async () => plugins.current });
     await runtime.buildManagedChildEnv();
-    expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory, '/pkg/plugin']);
+    expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory, '/pkg/plugin']);
     plugins.current = [];
     await runtime.refreshManagedConfigFile();
-    expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory]);
+    expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory]);
+  });
+
+  it('re-notifies OpenCode once for the final extension plugin list', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = ['/pkg/versions/a/plugin'];
+    const { runtime, readConfigFile } = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await runtime.buildManagedChildEnv();
+    pluginPaths = [];
+    await runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(2_000);
+    pluginPaths = ['/pkg/versions/b/plugin'];
+    await runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await runtime.refreshManagedConfigFile();
+    const before = await fs.stat(runtime.filePath, { bigint: true });
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(touch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(touch).toHaveBeenCalledTimes(1);
+    await vi.waitFor(async () => expect((await fs.stat(runtime.filePath, { bigint: true })).mtimeNs).not.toBe(before.mtimeNs));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).toHaveBeenCalledTimes(1);
+    expect((await fs.stat(runtime.filePath, { bigint: true })).ino).toBe(before.ino);
+    expect((await readConfigFile()).plugins).toContain('/pkg/versions/b/plugin');
+  });
+
+  it('re-notifies the adopted OpenCode config, never the unused new instance config', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = ['/pkg/plugin'];
+    const previous = await createHarness({ listExtensionPluginDirectories: async () => pluginPaths });
+    const current = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(true);
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+
+    pluginPaths = [];
+    await current.runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(1_000);
+    pluginPaths = ['/pkg/plugin'];
+    await current.runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(touch).toHaveBeenCalledTimes(1);
+    expect(touch.mock.calls[0][0]).toBe(path.join(previous.dataDir, MANAGED_CONFIG_FILE_NAME));
+    expect(touch.mock.calls.map(([file]) => file)).not.toContain(path.join(current.dataDir, MANAGED_CONFIG_FILE_NAME));
+  });
+
+  it('brings the adopted config up to a plugin change written after the comparison, and re-notifies it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = ['/pkg/plugin'];
+    const previous = await createHarness({ listExtensionPluginDirectories: async () => pluginPaths });
+    const current = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(true);
+    pluginPaths = [];
+    await current.runtime.refreshManagedConfigFile();
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+
+    await vi.waitFor(async () => expect((await previous.readConfigFile()).plugins).not.toContain('/pkg/plugin'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch.mock.calls.map(([file]) => file)).toEqual([path.join(previous.dataDir, MANAGED_CONFIG_FILE_NAME)]);
+  });
+
+  it('drops a notification scheduled for the previous target when the config moves', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = [];
+    const previous = await createHarness({ listExtensionPluginDirectories: async () => pluginPaths });
+    const current = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    pluginPaths = ['/pkg/plugin'];
+    await current.runtime.refreshManagedConfigFile();
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).not.toHaveBeenCalled();
+  });
+
+  it.each(['shutdown start', 'close', 'child start'])('cancels a scheduled plugin notification on %s', async (operation) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = [];
+    const { runtime } = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await runtime.buildManagedChildEnv();
+    pluginPaths = ['/pkg/plugin'];
+    await runtime.refreshManagedConfigFile();
+    if (operation === 'shutdown start') runtime.stopPluginReloads();
+    else if (operation === 'close') await runtime.close();
+    else await runtime.buildManagedChildEnv();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).not.toHaveBeenCalled();
   });
 
   it('merges extension plugin folders into OPENCODE_CONFIG_CONTENT when the user owns OPENCODE_CONFIG', async () => {
@@ -127,7 +264,7 @@ describe('managed OpenCode config file', () => {
     const childEnv = await runtime.buildManagedChildEnv();
     // The user's own copy of the same folder is not listed twice; ours come after OpenChamber's.
     expect(JSON.parse(childEnv.OPENCODE_CONFIG_CONTENT).plugins).toEqual([
-      '-opencode.browser', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory, '/pkg/plugin',
+      '-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory, '/pkg/plugin',
     ]);
   });
 
@@ -185,19 +322,19 @@ describe('managed OpenCode config file', () => {
     const readConfig = async () => JSON.parse(await fs.readFile(path.join(dataDir, MANAGED_CONFIG_FILE_NAME), 'utf8'));
 
     await runtime.buildManagedChildEnv();
-    expect((await readConfig()).plugins).toEqual(['-opencode.browser', titleDirectory]);
+    expect((await readConfig()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', titleDirectory]);
 
     current.settings = { ...toolsOff, accountSwitchProviders: ['anthropic'] };
     await runtime.refreshManagedConfigFile();
-    expect((await readConfig()).plugins).toEqual(['-opencode.browser', failoverDirectory, titleDirectory]);
+    expect((await readConfig()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', failoverDirectory, titleDirectory]);
 
     current.settings = { ...toolsOff, fallbackModel: 'openai/gpt-5.6' };
     await runtime.refreshManagedConfigFile();
-    expect((await readConfig()).plugins).toEqual(['-opencode.browser', failoverDirectory, titleDirectory]);
+    expect((await readConfig()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', failoverDirectory, titleDirectory]);
 
     current.settings = { ...toolsOff, accountSwitchProviders: [] };
     await runtime.refreshManagedConfigFile();
-    expect((await readConfig()).plugins).toEqual(['-opencode.browser', titleDirectory]);
+    expect((await readConfig()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', titleDirectory]);
   });
 
   it('keeps the callback token in the child env while every tool is off', async () => {
@@ -208,7 +345,7 @@ describe('managed OpenCode config file', () => {
     const childEnv = await runtime.buildManagedChildEnv();
 
     expect(agentToolRuntime.materializePlugin).not.toHaveBeenCalled();
-    expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', titleDirectory]);
+    expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', titleDirectory]);
     // A tool switched on later reaches a process that can already call back.
     expect(childEnv.OPENCHAMBER_AGENT_TOOL_TOKEN).toBe('token');
   });
@@ -223,7 +360,7 @@ describe('managed OpenCode config file', () => {
     expect(await runtime.refreshManagedConfigFile()).toEqual({ updated: true });
 
     const { plugins } = await readConfigFile();
-    expect(plugins).toEqual(['-opencode.browser', titleDirectory]);
+    expect(plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', titleDirectory]);
     expect(agentToolRuntime.createChildEnv).toHaveBeenCalledTimes(1);
   });
 
@@ -236,8 +373,8 @@ describe('managed OpenCode config file', () => {
     current.settings = { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: true, agentKnowledgeToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false };
     await runtime.refreshManagedConfigFile();
 
-    expect((await readConfigFile()).plugins).toHaveLength(3);
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
+    expect((await readConfigFile()).plugins).toHaveLength(4);
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toEqual({
       includeControl: false,
       includeSchedule: false,
       includeWeb: true,
@@ -261,16 +398,16 @@ describe('managed OpenCode config file', () => {
       process.env.OPENCHAMBER_ENTERPRISE_MODE = '';
       const { runtime, agentToolRuntime } = await createHarness({ settings: {} });
       await runtime.buildManagedChildEnv();
-      expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: true, includeShare: true }));
+      expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: true, includeShare: true });
 
       process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
       process.env.OPENCHAMBER_RELAY_URL = '';
       await runtime.refreshManagedConfigFile();
-      expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: true, includeShare: false }));
+      expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: true, includeShare: false });
 
       process.env.OPENCHAMBER_RELAY_URL = 'wss://relay.acme.test/ws';
       await runtime.refreshManagedConfigFile();
-      expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeShare: true }));
+      expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeShare: true });
     } finally {
       process.env.OPENCHAMBER_ENTERPRISE_MODE = saved.mode ?? '';
       process.env.OPENCHAMBER_RELAY_URL = saved.relay ?? '';
@@ -281,22 +418,30 @@ describe('managed OpenCode config file', () => {
     const { runtime, current, agentToolRuntime, readConfigFile } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeImage: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeImage: false });
     expect((await readConfigFile()).plugins).not.toContain('-opencode.tool.image-generate');
 
     current.settings = { agentImageToolEnabled: true };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeImage: true }));
-    expect((await readConfigFile()).plugins.slice(0, 2)).toEqual(['-opencode.browser', '-opencode.tool.image-generate']);
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeImage: true });
+    expect((await readConfigFile()).plugins.slice(0, 3)).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.image-generate']);
   });
 
-  it("disables OpenCode's own automations while the schedule tool is on", async () => {
+  it("disables OpenCode's own automations while the schedule or the openchamber tool is on", async () => {
     const { runtime, current, readConfigFile } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
     expect((await readConfigFile()).plugins).toContain('-opencode.tool.automation');
 
     current.settings = { agentScheduleToolEnabled: false };
+    await runtime.refreshManagedConfigFile();
+    expect((await readConfigFile()).plugins).toContain('-opencode.tool.automation');
+
+    current.settings = { agentControlToolEnabled: false };
+    await runtime.refreshManagedConfigFile();
+    expect((await readConfigFile()).plugins).toContain('-opencode.tool.automation');
+
+    current.settings = { agentScheduleToolEnabled: false, agentControlToolEnabled: false };
     await runtime.refreshManagedConfigFile();
     expect((await readConfigFile()).plugins).not.toContain('-opencode.tool.automation');
   });
@@ -305,33 +450,33 @@ describe('managed OpenCode config file', () => {
     const { runtime, current, agentToolRuntime } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeKnowledge: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeKnowledge: true });
 
     current.settings = { agentKnowledgeToolEnabled: false };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeKnowledge: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeKnowledge: false });
   });
 
   it('injects the schedule tool by default and leaves it out once switched off', async () => {
     const { runtime, current, agentToolRuntime } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeSchedule: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeSchedule: true });
 
     current.settings = { agentScheduleToolEnabled: false };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeControl: true, includeSchedule: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeControl: true, includeSchedule: false });
   });
 
   it('injects the render tool by default and leaves it out once switched off', async () => {
     const { runtime, current, agentToolRuntime } = await createHarness({ settings: {} });
 
     await runtime.buildManagedChildEnv();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: true });
 
     current.settings = { agentRenderToolEnabled: false };
     await runtime.refreshManagedConfigFile();
-    expect(agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeRender: false }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeRender: false });
   });
 
   it('injects the notify tool only when it is switched on', async () => {
@@ -341,7 +486,7 @@ describe('managed OpenCode config file', () => {
 
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toEqual({
       includeControl: false,
       includeSchedule: false,
       includeWeb: false,
@@ -362,14 +507,14 @@ describe('managed OpenCode config file', () => {
   it('injects the usage tool only when it is switched on, also as the only tool', async () => {
     const off = await createHarness({ settings: {} });
     await off.runtime.buildManagedChildEnv();
-    expect(off.agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeUsage: false }));
+    expect(off.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeUsage: false });
 
     const { runtime, agentToolRuntime } = await createHarness({
       settings: { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false, agentUsageToolEnabled: true },
     });
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toEqual({
       includeControl: false,
       includeSchedule: false,
       includeWeb: false,
@@ -390,27 +535,27 @@ describe('managed OpenCode config file', () => {
   it('injects the terminal tool only when it is switched on, also as the only tool', async () => {
     const off = await createHarness({ settings: {} });
     await off.runtime.buildManagedChildEnv();
-    expect(off.agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeTerminal: false }));
+    expect(off.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeTerminal: false });
 
     const { runtime, agentToolRuntime } = await createHarness({
       settings: { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false, agentTerminalToolEnabled: true },
     });
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeTerminal: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeTerminal: true });
   });
 
   it('injects the project actions tool only when it is switched on, also as the only tool', async () => {
     const off = await createHarness({ settings: {} });
     await off.runtime.buildManagedChildEnv();
-    expect(off.agentToolRuntime.materializePlugin).toHaveBeenLastCalledWith(expect.objectContaining({ includeActions: false }));
+    expect(off.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeActions: false });
 
     const { runtime, agentToolRuntime } = await createHarness({
       settings: { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false, agentActionsToolEnabled: true },
     });
     await runtime.buildManagedChildEnv();
 
-    expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeActions: true }));
+    expect(agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeActions: true });
   });
 
   it('leaves a config file the user owns alone and keeps the restart requirement', async () => {
@@ -424,7 +569,7 @@ describe('managed OpenCode config file', () => {
     expect(childEnv.OPENCODE_CONFIG).toBeUndefined();
     expect(JSON.parse(childEnv.OPENCODE_CONFIG_CONTENT)).toEqual({
       model: 'test/model',
-      plugins: ['-opencode.browser', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory],
+      plugins: ['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory],
       skills: [path.join(dataDir, 'skills')],
       commands: { 'new-extension': expect.any(Object) },
     });
@@ -451,7 +596,7 @@ describe('managed OpenCode config file', () => {
 
     const on = await createHarness({ settings: { ...toolsOff, agentMemoryToolEnabled: true } });
     await on.runtime.buildManagedChildEnv();
-    expect(on.agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeMemory: true }));
+    expect(on.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeMemory: true });
   });
 
   it('injects the workflow tool only once the user turns it on', async () => {
@@ -462,13 +607,13 @@ describe('managed OpenCode config file', () => {
 
     const present = await createHarness({ settings: { ...toolsOff, agentWorkflowToolEnabled: true } });
     await present.runtime.buildManagedChildEnv();
-    expect(present.agentToolRuntime.materializePlugin).toHaveBeenCalledWith(expect.objectContaining({ includeWorkflow: true }));
+    expect(present.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeWorkflow: true });
     // The answer tool is denied everywhere; a workflow agent's session allows it.
     expect((await present.readConfigFile()).permissions).toEqual([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' }]);
 
     present.current.settings = { ...toolsOff, agentWorkflowToolEnabled: false };
     await present.runtime.refreshManagedConfigFile();
-    expect((await present.readConfigFile()).plugins).toEqual(['-opencode.browser', present.titleDirectory]);
+    expect((await present.readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', present.titleDirectory]);
   });
 
   it('denies the plugins switched off in OpenChamber, without touching the plugin list', async () => {
@@ -480,7 +625,7 @@ describe('managed OpenCode config file', () => {
     await runtime.buildManagedChildEnv();
 
     expect(await readConfigFile()).toMatchObject({
-      plugins: ['-opencode.browser', '-opencode.tool.automation', agentToolRuntime.pluginDirectory, titleDirectory],
+      plugins: ['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', agentToolRuntime.pluginDirectory, titleDirectory],
       policies: [DENIAL],
     });
   });
@@ -496,7 +641,7 @@ describe('managed OpenCode config file', () => {
 
     expect(JSON.parse(childEnv.OPENCODE_CONFIG_CONTENT)).toMatchObject({
       model: 'test/model',
-      plugins: ['-opencode.browser', '-opencode.tool.automation', agentToolRuntime.pluginDirectory, titleDirectory],
+      plugins: ['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', agentToolRuntime.pluginDirectory, titleDirectory],
       policies: [DENIAL],
     });
   });

@@ -30,7 +30,7 @@ type SessionWorktreeMenuState = {
   showNewWorktreeAction: boolean;
 };
 
-type WorktreeTopologyRefreshDependencies = {
+export type WorktreeTopologyRefreshDependencies = {
   projects: ReadonlyArray<ProjectRef>;
   getCurrentProjects: () => ReadonlyArray<ProjectRef>;
   rawWorktreesByProjectRef: { current: RawWorktreesByProjectScope };
@@ -400,7 +400,10 @@ export const commitDiscoveredRawWorktreesByProject = (args: {
     args.requestRediscovery();
     return false;
   }
-  const partitionedWorktreesByProject = args.partitionWorktreesByRegisteredProject(args.projects, args.nextRawWorktreesByProject);
+  const partitionedWorktreesByProject = preserveClientTrackedWorktreeStatus(
+    args.partitionWorktreesByRegisteredProject(args.projects, args.nextRawWorktreesByProject),
+    args.publishedWorktreesByProject,
+  );
   const allWorktrees = [...partitionedWorktreesByProject.values()].flat();
   args.recordWorktreesSeen(allWorktrees.map((worktree) => worktree.path), args.now());
   args.rawWorktreesByProjectRef.current = {

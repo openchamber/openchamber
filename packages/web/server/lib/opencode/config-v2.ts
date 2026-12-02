@@ -365,6 +365,7 @@ export function toMcpEntity<Raw>(raw: Raw): McpEntity {
   const shared = pickDefined({
     disabled,
     codemode: isBoolean(source.codemode) ? source.codemode : undefined,
+    pool: isBoolean(source.pool) ? source.pool : undefined,
     timeout: toMcpTimeout(source.timeout),
     protocol: toMcpProtocol(source.protocol),
   });

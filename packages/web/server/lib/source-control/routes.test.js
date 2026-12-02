@@ -112,7 +112,7 @@ describe('source-control provider registry', () => {
     const current = { revision: 2, binding: null };
     const mutateProvider = vi.fn().mockResolvedValueOnce(current).mockRejectedValueOnce(Object.assign(new Error('Reload and repair'), { code, current, status: httpStatus }));
     registerSourceControlRoutes(app, { bindingService: { mutateProvider }, gitlab: { store: {
-      listInstances: async () => [],
+      listInstances: async () => [], listSshUrls: async () => ({}),
       readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
     } } });
     const input = { directory: '/repo', expectedRepositoryId: 'repo_one', expectedRevision: 1, operation: 'remove', target: {
@@ -160,7 +160,7 @@ describe('source-control provider registry', () => {
     const resetRepositoryBinding = vi.fn(async () => ({ revision: 4, binding: null }));
     const app = { get: vi.fn(), put: vi.fn(), delete: vi.fn(), use: vi.fn(), post: vi.fn((route, handler) => handlers.set(route, handler)) };
     registerSourceControlRoutes(app, { bindingService: { removeTransportBinding, resetRepositoryBinding }, gitlab: { store: {
-      listInstances: async () => [], readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
+      listInstances: async () => [], listSshUrls: async () => ({}), readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
     } } });
     const removal = { directory: '/repo', expectedRepositoryId: 'repo_one', expectedRevision: 2,
       expectedConfigRevision: 'config_one', expectedFetchFingerprint: 'fetch', expectedPushFingerprint: 'push', remote: 'origin',
@@ -189,7 +189,7 @@ describe('source-control provider registry', () => {
       bindingService: { configureTransportBinding: committed, removeTransportBinding: committed, resetRepositoryBinding: committed },
       onRepositoryTransportChanged: async () => { throw new Error('config locked'); },
       gitlab: { store: {
-        listInstances: async () => [], readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
+        listInstances: async () => [], listSshUrls: async () => ({}), readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
       } },
     });
     const json = vi.fn();
@@ -221,7 +221,7 @@ describe('source-control provider registry', () => {
       use: vi.fn(),
     };
     registerSourceControlRoutes(app, { gitea: { execFile: missingGt }, gitlab: { store: {
-      listInstances: async () => ['https://gitlab.com', 'https://gitlab.example.com'],
+      listInstances: async () => ['https://gitlab.com', 'https://gitlab.example.com'], listSshUrls: async () => ({}),
       readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
     } } });
     const json = vi.fn();
@@ -253,7 +253,7 @@ describe('source-control provider registry', () => {
         post: vi.fn(), put: vi.fn(), delete: vi.fn(), use: vi.fn(),
       };
       registerSourceControlRoutes(app, { gitea: { execFile: missingGt }, gitlab: { store: {
-        listInstances: async () => { throw new Error('store unreadable'); },
+        listInstances: async () => { throw new Error('store unreadable'); }, listSshUrls: async () => ({}),
         readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
       } } });
       const json = vi.fn();
@@ -282,7 +282,7 @@ describe('source-control provider registry', () => {
     registerSourceControlRoutes(app, {
       bindingService: {},
       gitlab: { store: {
-        listInstances: async () => [],
+        listInstances: async () => [], listSshUrls: async () => ({}),
         readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
       } },
     });
@@ -307,7 +307,7 @@ describe('source-control provider registry', () => {
     registerSourceControlRoutes(app, {
       bindingService: { accountUnavailable },
       gitlab: { store: {
-        listInstances: async () => [],
+        listInstances: async () => [], listSshUrls: async () => ({}),
         readInstance: async () => ({ activeAccountId: account.id, accounts: [account], cliDisabled: false, cliActive: false }),
         removeAccount,
       } },
@@ -328,7 +328,7 @@ describe('source-control provider registry', () => {
     const registered = registerSourceControlRoutes(app, {
       bindingService,
       gitlab: { store: {
-        listInstances: async () => [],
+        listInstances: async () => [], listSshUrls: async () => ({}),
         readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
       } },
     });
@@ -347,7 +347,7 @@ describe('source-control provider registry', () => {
       mutationExecutor,
       get mutationStore() { throw new Error('mutation store must not be read'); },
       gitlab: { store: {
-        listInstances: async () => [],
+        listInstances: async () => [], listSshUrls: async () => ({}),
         readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
       } },
     };
@@ -364,7 +364,7 @@ describe('source-control provider registry', () => {
     expect(() => registerSourceControlRoutes(app, {
       configRoot: '/unused', bindingService, mutationStore,
       gitlab: { store: {
-        listInstances: async () => [],
+        listInstances: async () => [], listSshUrls: async () => ({}),
         readInstance: async () => ({ activeAccountId: null, accounts: [], cliDisabled: false, cliActive: false }),
       } },
     })).not.toThrow();

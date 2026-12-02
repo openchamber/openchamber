@@ -9,7 +9,12 @@ import { receivedStatusLook } from './status';
 import { useReceivedPage } from './useReceivedPage';
 import { useReceivedPageText } from './useReceivedPageText';
 
-export function ReceivedPageCard({ payload }: { payload: Extract<ContextPartPayload, { kind: 'shared-page' }> }) {
+export const RECEIVED_PAGE_CARD_CLASS = 'my-1.5 min-w-0 max-w-full border-s-2 border-[var(--interactive-border)] ps-3';
+
+export function ReceivedPageCard({ payload, contentsOnly = false }: {
+  payload: Extract<ContextPartPayload, { kind: 'shared-page' }>;
+  contentsOnly?: boolean;
+}) {
   const { t } = useI18n();
   const state = useReceivedPage(payload.receivedId);
   const page = state.page;
@@ -21,8 +26,8 @@ export function ReceivedPageCard({ payload }: { payload: Extract<ContextPartPayl
   const receivedId = payload.receivedId;
   const canOpen = !state.missing && !state.turnedOff && !isVSCodeRuntime();
 
-  return (
-    <div data-component="received-page-card" className="my-1.5 min-w-0 max-w-full border-s-2 border-[var(--interactive-border)] ps-3">
+  const contents = (
+    <>
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <Icon name="pages" className="size-3.5 shrink-0" />
         <span dir="auto" className="min-w-0 truncate text-sm text-[var(--surface-foreground)]" title={title}>{title}</span>
@@ -53,6 +58,7 @@ export function ReceivedPageCard({ payload }: { payload: Extract<ContextPartPayl
               </>
             ) : null}
       </p>
-    </div>
+    </>
   );
+  return contentsOnly ? contents : <div data-component="received-page-card" className={RECEIVED_PAGE_CARD_CLASS}>{contents}</div>;
 }

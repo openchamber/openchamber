@@ -234,6 +234,14 @@ They describe one run of one command. A stored copy is the kind of stale address
 
 Discovery lists everything listening on the machine, and most of it belongs to the OS or other apps. The folder a process runs in separates the user's dev servers from that noise, and the panel's own folder comes first. A server whose folder is unknown stays in, and so does one that announced itself.
 
+### Why the list is grouped by folder and not labelled per row
+
+The list shows each work folder as a caption with its servers under it (`groupDevServersByFolder`), in the order placement gives, and servers without a work folder last, captioned "Other" only when other groups exist. A caption names the folder the way the sidebar does, the project's label or the worktree's title, with the sidebar's folder or worktree icon: a bare folder name over the rows did not read as a project. A folder label on every row repeated the same name down the list and pushed the address into a different position on each row; grouped rows put the address in one column at the end.
+
+### Why a browser's port is listed only on request
+
+A browser started with a remote debugging port (the perf scripts' Chrome, a debugger session) listens on loopback from whatever folder launched it, often a worktree, and its port answers with a page ("Content shell remote debugging"). It is never a dev server, so a port whose process is a known browser is set aside behind "show hidden ports" unless it announced itself. The test is the command name, which `lsof` cuts at 15 characters, so it matches by prefix.
+
 ### Why a port that serves no web page is listed only on request
 
 Windows discovery (`netstat`) reports no folder, so the folder test above cannot separate anything there, and the list used to be every listening port. The server asks each port for its root page (`packages/web/server/lib/dev-servers`): one that answered with something else is set aside behind "show hidden ports", next to the ones started outside every project. A port that has not answered yet, or a server too old to ask, stays in the list, as does an announced server, so a slow first compile never hides the app being started. A page's title and favicon name the row, and the port stays beside them.

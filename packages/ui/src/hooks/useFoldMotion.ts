@@ -1,5 +1,5 @@
 import React from 'react';
-import type { LegendListRef } from '@legendapp/list/react';
+import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 
 import { onEachFrame } from '@/lib/timing/onEachFrame';
 import { captureFoldMotion, playFoldMotion, stopFoldMotion, type FoldMotionStart } from '@/components/chat/timeline/foldMotion';
@@ -48,7 +48,7 @@ const shiftedGroup = (previous: readonly RenderRow[], next: readonly RenderRow[]
 };
 
 export const useFoldMotion = (
-    listRef: React.RefObject<LegendListRef | null>,
+    listRef: React.RefObject<TimelineListHandle | null>,
     sessionKey: string,
     rows: readonly RenderRow[],
     expansion: ReadonlyMap<string, boolean>,

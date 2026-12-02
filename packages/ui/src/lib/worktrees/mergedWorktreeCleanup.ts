@@ -36,6 +36,7 @@ export type MergedWorktreeCleanupDeps = {
   markHandled: (candidate: MergedWorktreeCandidate) => void;
   markFailed: (candidate: MergedWorktreeCandidate) => void;
   getWorktreeSessions: (path: string) => readonly Session[];
+  holdWorktreeSessions: (path: string) => Promise<(() => void) | null>;
   readWorktreeUse: (path: string) => Promise<'free' | 'busy' | 'inUse' | 'unknown'>;
   isWorktreeRemoving: (path: string) => boolean;
   isCurrentRuntime: () => boolean;
@@ -54,6 +55,17 @@ export async function runMergedWorktreeCleanup(deps: MergedWorktreeCleanupDeps):
     const use = await deps.readWorktreeUse(candidate.worktree.path);
     if (!deps.isCurrentRuntime()) return;
     if (use !== 'free' || deps.isWorktreeRemoving(candidate.worktree.path)) continue;
+    const release = await deps.holdWorktreeSessions(candidate.worktree.path);
+    if (!deps.isCurrentRuntime()) {
+      release?.();
+      return;
+    }
+    if (!release) continue;
+    if (await deps.readWorktreeUse(candidate.worktree.path) !== 'free' || !deps.isCurrentRuntime()) {
+      release();
+      if (!deps.isCurrentRuntime()) return;
+      continue;
+    }
     const sessions = deps.getWorktreeSessions(candidate.worktree.path);
 
     try {
@@ -63,6 +75,8 @@ export async function runMergedWorktreeCleanup(deps: MergedWorktreeCleanupDeps):
     } catch (error) {
       deps.markFailed(candidate);
       deps.report({ kind: 'failed', candidate, error: error instanceof Error ? error : new Error(String(error)) });
+    } finally {
+      release();
     }
   }
 }

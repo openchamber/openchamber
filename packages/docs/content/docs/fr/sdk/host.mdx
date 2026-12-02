@@ -48,7 +48,7 @@ Les tokens d'accès n'apparaissent jamais ici ni dans un résultat de `request`.
 | --- | --- |
 | `toast({ kind, message })` | affiche un toast dans l'application. `kind` est `info`, `success` ou `error`. |
 | `openUrl(url)` | ouvre une URL dans le navigateur de l'utilisateur |
-| `openSurface(surfaceId)` | bascule l'application sur cet écran. Sur le téléphone, votre panneau s'ouvre comme son onglet de l'espace de travail quand le manifeste définit `panel.mobile`, et l'appel est rejeté avec `UNSUPPORTED` sinon. |
+| `openSurface(surfaceId, options?)` | ouvre un panneau. `openSurface("notes", { tab: "todos" })` sélectionne `notes`, `todos` ou `plans` dans les connaissances du projet. `openSurface("plugin:<id>", { item })` utilise l’identifiant de l’extension dans le manifeste et transmet un `GuestItem` à votre panneau via `onItem`. Les deux options fonctionnent même si le panneau est déjà ouvert ou détaché. Sur téléphone, le manifeste doit définir `panel.mobile` pour votre panneau. Les anciennes versions de l'hôte ignorent `options`. Si votre extension dépend de `{ tab }` ou de `{ item }`, fixez le minimum de `engines.openchamber` dans le manifeste à `2.8.3`, la première version après 2.8.2 qui prend en charge les destinations ; 2.8.2 refuse alors l’extension. Compilez le panneau destinataire avec le SDK de la première version compatible ou d’une version ultérieure pour qu’il puisse confirmer la réception. Sur téléphone, l’appel passe à l’onglet de la destination. Si ce changement retire le cadre appelant, comme une section de l’état du travail, la destination s’ouvre quand même, mais l’appelant ne peut plus recevoir le résultat. |
 | `writeClipboard(text)` | copie du texte. 1 à 32000 caractères. |
 | `compose({ text, mode? })` | insère du texte dans la zone de chat sans l'envoyer. `mode` est `append` (par défaut) ou `replace`. 1 à 16000 caractères après trim. |
 | `attach({ ... })` | pose une puce sur la zone de chat, au même endroit que les éléments GitHub et Linear. Une seule puce à la fois. |
@@ -157,7 +157,7 @@ Sans `send`, `prompt` remplace le texte de la zone de chat. Avec `send: true`, i
 
 `tool` est ce avec quoi la session travaille tant que `activity` vaut `running` : l'appel d'outil en cours, ou le dernier terminé pendant que l'agent réfléchit à son résultat. Champs : `name` tel qu'OpenCode le nomme (`read`, `edit`, `bash`) et `target`, le fichier ou le dossier nommé par l'appel, relatif au `directory` de la session (seulement le nom s'il est en dehors), ou `null` si l'appel n'en nomme aucun. Le texte d'une commande shell n'y apparaît jamais. `context` indique le remplissage de la fenêtre de contexte après la dernière étape de la session : `tokens` qu'elle contenait et `limit`, la fenêtre du modèle, ou `null` si l'hôte ne la connaît pas. `tool` vaut `null` tant que la session ne tourne pas ; `context` vaut `null` avant que l'hôte ait vu une étape et après une compaction jusqu'à l'étape suivante. Les hôtes plus anciens omettent les deux.
 
-`host.storage.get(key)`, `set(key, value)`, `delete(key)` et `keys()` conservent votre JSON sans permission supplémentaire. Une clé absente donne `undefined`, null enregistré reste null. Clés de 1 à 128 caractères, valeur de 64 KiB UTF-8 maximum, ensemble de 2 MiB et 2 000 clés maximum. Incluez l'ID du projet dans la clé pour des données propres à un projet. Les écritures sont sérialisées et atomiques ; les erreurs préservent les données. La désinstallation supprime ce stockage sur le serveur connecté.
+`host.storage.get(key)`, `set(key, value)`, `delete(key)` et `keys()` conservent votre JSON sans permission supplémentaire. Une clé absente donne `undefined`, null enregistré reste null. Clés de 1 à 128 caractères, valeur de 64 KiB UTF-8 maximum, ensemble de 2 MiB et 2 000 clés maximum. Incluez l'ID du projet dans la clé pour des données propres à un projet. Les écritures sont sérialisées et atomiques ; les erreurs préservent les données. Les mises à jour et réinstallations le conservent ; la désinstallation supprime ce stockage sur le serveur connecté.
 
 ## request
 
@@ -281,6 +281,14 @@ await host.setMark({ sessionId }, null);
 Définir à nouveau une cible remplace sa marque, et `null` la retire. Une ligne dessine deux marques au plus, une par extension, et les liste toutes dans son infobulle. Sur une ligne à une seule ligne de texte, les boutons de la ligne recouvrent les marques tant que le pointeur est dessus. Un clic atteint donc une marque sur les lignes à deux lignes de texte et sur les écrans tactiles.
 
 Une marque vit aussi longtemps que le processus de votre service. Déclarez donc `service.keepRunning` et posez à nouveau les marques au démarrage du service. Un service détient jusqu'à 200 marques et les modifie jusqu'à 60 fois par minute. Les marques nécessitent une version d'OpenChamber plus récente que la 2.7.0 : une version plus ancienne ignore la clé et refuse l'appel.
+
+## Comptes de fournisseurs
+
+Déclarez `contributes.providerAccounts: true` à côté de `contributes.service`. L’utilisateur l’approuve séparément. En mode entreprise, la politique d’extensions de l’administrateur s’applique aussi.
+
+`host.providerAccounts.list()` renvoie `{ id, name, accounts }` pour chaque fournisseur de modèles connecté qui possède des comptes enregistrés. Chaque compte contient `{ id, label, plan, active }`. `plan` ne provient que d’un champ qu’OpenCode documente pour le compte, et `null` signifie qu’aucun forfait fiable n’est connu. OpenCode n’en documente aucun aujourd’hui, attendez-vous donc à `null`. Le service ne reçoit ni clé ni jeton et n’a pas besoin du rôle `opencode`.
+
+`host.providerAccounts.activate({ providerId, accountId, expectedActiveAccountId })` change le compte actif pour toute l’instance OpenCode et renvoie `{ status, provider }`. `activated` confirme que le compte demandé est actif. Si la valeur facultative `expectedActiveAccountId` ne correspond plus, `stale` renvoie l’état actuel du fournisseur sans changer de compte. Actualisez les choix avant d’inviter l’utilisateur à réessayer. Si l’appel échoue avec `PROVIDER_ACCOUNTS_UNAVAILABLE`, listez de nouveau les comptes avant de réessayer : OpenCode a peut-être déjà appliqué le changement.
 
 ## Lignes dans le menu @
 

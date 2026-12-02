@@ -86,8 +86,13 @@ operation contracts belong to the runtime APIs and source-control modules.
 - Nested resolution keeps loading while a discovered repository awaits
   selection or probing. An unsupported discovery runtime shows the plain
   not-a-repository state because retry cannot provide the missing capability.
-- The repository picker includes a repository root even before its first
-  commit, so selecting a nested repository does not remove the route back.
+- The repository list, and the repository picker of the surfaces that still
+  have one, include a repository root even before its first commit, so
+  working in a nested repository does not remove the route back.
+- A sync, fetch or pull reports its result and refreshes the repository it
+  started in whichever repository is active when it returns; only a runtime
+  switch drops the report. Its conflict dialog opens only while that
+  repository is still the active one.
 - Conflict resolution uses prompts from the repository's project even for a
   temporary worktree. Failure to read those prompts leaves the dialog open
   without opening a session or filling its input.
@@ -108,7 +113,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   dialog remains available to show progress. Net-deletion celebration waits
   for the push when a commit includes one.
 - A diff tab takes the zone the Git panel sits in, so opening one unmounts the
-  changes list. Its offset is kept per runtime and repository in a module-level
+  changes list. Its offset is kept per runtime and listed folder (the project
+  root when repositories are listed, else the repository) in a module-level
   map and restored before the remounted list paints (`ChangesPanel`'s `memoryKey`).
   A list of 1,000 rows or more is virtualized: the virtualizer reads its first
   offset while rendering, before the scroller mounts, and writes it to the
@@ -119,7 +125,11 @@ operation contracts belong to the runtime APIs and source-control modules.
 - A refresh hint gives each hinted path, or every entry for a pathless hint, a
   new content revision (`useWorkingDiffFreshness`). Clearing the shared cache
   alone leaves an open entry on its own patch when status line counts match.
-  Hints received while the panel is hidden apply when it shows again.
+  Hints received while the panel is hidden apply when it shows again. The hook
+  keeps revisions per listed repository: a hinted path belongs to the deepest
+  listed repository that holds it and is counted under its path inside that
+  repository, and a pathless hint counts for every repository the owner
+  re-reads for it. It reads no status; `useProjectRepositories` does.
 - Scope writes are idempotent: the panel switches to `turn` only while it is not
   already there, and the tab is rewritten only when its scope changes, so a
   pending changed-file chip cannot loop through tab updates.
@@ -156,8 +166,12 @@ operation contracts belong to the runtime APIs and source-control modules.
   active view without overwriting the saved default.
 - The sidebar's change tree uses the file tree's rows (`ChangesTreeRows`): whole
   names, sideways scroll, the status letter in the end lane and the stage and
-  revert buttons in a lane over it on hover. It shows no line counts; the open
-  diff's header has them.
+  revert buttons in a lane after it that fades in on hover. It shows no line
+  counts; the open diff's header has them.
+- A changed file's stage button is the last control in its row, in both
+  layouts: after the "Reviewed" mark in a diff header, after the status letter
+  in the sidebar tree. The expand chevron and the click area that opens a diff
+  never hold it.
 - Commits and pull requests drill down the same way (`GitDrillHeader`). Wide:
   the sidebar lists commits or pull requests, picking one turns the sidebar
   into that item's file tree under a header with an icon-only back button, and
@@ -190,6 +204,34 @@ operation contracts belong to the runtime APIs and source-control modules.
   while open, since a repository's remote branches made every header render
   slow. A changed-file row mounts its hover actions on first hover or focus,
   and its stage button uses the list's delegated tooltip.
+- A narrow-layout changed-file row (`WorkingChangeRow`) re-renders only when its
+  own data changes. It takes values and one stable `actions` object that reads
+  the body's latest handlers, and keeps its `FileEntry` object while a status
+  refresh rebuilds an equal one. Each cached entry remembers the status record
+  it came from: one path can briefly sit in a group twice (an optimistic stage
+  of a recreated deletion), and each row shows its own record.
+- A narrow row renders its full entry only while it is within 400px of the
+  list's viewport, focused, held by the entry (an open comment, an editor
+  opening, a context expansion, a hunk action), or has been expanded at least
+  once; the first 40 rows start full. An expanded-once row keeps the state that
+  lives in the entry (unchanged context, Render anyway, the loaded staged patch,
+  Find's full-context registration) across collapse and scrolling, as it did
+  before windowing. Other rows show a placeholder of the same height with the
+  file path; a click, Enter or Space on it expands the file and focus lands on
+  the real header once it mounts. The row's wrapper, not the entry, is the
+  scroll section, so scroll-to and reveal hold a node that survives the swap.
+  `useIntersectionRows` ignores observer entries while its scroller is not
+  rendered, so a pane hidden behind another surface keeps each row as it was.
+- `GitHeader` is memoized and `GitViewBody` hands it only stable props: handlers
+  through `useGitHeaderActions` (stable identities that call the latest
+  handler), the scope selector and diff options menu as memoized nodes from
+  `useWorkingHeaderControls`, and a memoized `remotes` list. An optional action
+  is still `undefined` exactly when the action is unavailable. A new inline
+  handler or JSX prop on `GitHeader` brings back the header's re-render (about
+  100 components) on every body render.
+- Re-opening the panel for the same directory keeps the last worktree bootstrap
+  status until the probe answers, and equal answers keep the same snapshot, so
+  an open does not re-render the body twice for nothing.
 - AI Review and Walkthrough stay in the header at any width: the toolbar fit
   drops their words first and moves them into the menu only when the row
   still does not fit, so a resize never makes them appear or vanish at once.
@@ -209,18 +251,169 @@ operation contracts belong to the runtime APIs and source-control modules.
   scopes through `revealTurnFile`. A find match takes the same path without the
   scroll to the header (`revealEntry`, `expandTurnFile`). Review scopes search and step
   only while files are on screen, so not over a commit or pull request list.
+- The Unreviewed files only filter is local to the Git panel and follows scope
+  switches. In working changes, a path in both groups is filtered per group.
+  A chat reveal can clear the filter to open a reviewed target. Revert all is
+  available with the full list because a revert of a partly staged file can
+  affect both sides.
 - Every scroller that holds `MultiFileDiffEntry` diffs (both layouts, both
   bodies) is a `data-diff-virtual-root` around a `data-diff-virtual-content`,
   as in the standalone diff view. Without it Pierre's shared virtualizer binds
   to `document`, which never scrolls here: a long diff rendered its first rows
   only, and find could not bring a match further down into view.
+- A changed file entry in working changes is a repository directory, a
+  section (`staged` or `unstaged`) and a path (`workingEntry.ts`). Its key is
+  built and read only there, and is the one name for the entry in selection,
+  expansion, section refs, stepping and find. The key is the section's id
+  followed by the path, and the id carries the repository's length before its
+  text, so a `:` or a line break in a path or a folder name cannot be read as
+  a separator. Two repositories that both change `src/index.ts` are four
+  different entries at most, never one.
+- **Repositories of a project.** The desktop panel shows every repository
+  `useProjectRepositories` lists, each as one row (name, branch, ahead and
+  behind, changed-file count) over its own Staged and Changes sections
+  (`RepositoryRows.tsx`, `useGitPanelRepositories`). Nested repositories
+  without changes are one collapsed row at the end, a repository whose read
+  failed is a row with Retry, one still loading is not shown, and one line
+  says when discovery stopped before it had looked everywhere. A project
+  with one listed repository gets no repository row and looks as it did
+  before the list existed, unless discovery failed: then the root repository
+  is listed with its row, and a quiet row under the list says the search for
+  other repositories failed, with Retry (`retryDiscovery`). A failure is no
+  empty answer, so it never looks like a project that has only its root. A
+  discovered folder whose read says it is no repository does not count
+  towards "more than one". Linked worktrees of the root repository are never
+  discovered (`packages/web/server/lib/fs/DOCUMENTATION.md`).
+- One repository is active: the header's branch, identity, sync and pull
+  request, the commit box, Walkthrough and the Branch, Commit and PR scopes
+  all work in it. Selecting or opening a file, staging or unstaging a file,
+  a folder, a section or a hunk, and a click on a repository's row or on a
+  clean repository make that repository active. A discard does not: a
+  file, a folder or a hunk thrown away in another repository goes to that
+  repository and leaves the commit box, the header, Walkthrough and the
+  scopes where they were. `activatesRepository` (`lib/projectRepositories.ts`)
+  is the one rule, and mobile Changes asks it too. Collapsing a repository
+  and Retry do not make it active either, and neither does find: a match
+  revealed in another repository selects and expands its file while the
+  commit box and header stay where the person works. With no file selected the wide layout shows the active
+  repository's first file.
+- The commit box belongs to a repository (`useCommitBox`). The draft and the
+  generated highlights live per directory in `gitViewSnapshots`, and the
+  committing and generating states are kept per repository. A commit or a
+  generation writes its result, its clearing and its error into the
+  repository it was started in; commit and sync also takes its recovery
+  scope at the press, so the push and the refresh after it go to that
+  repository whichever one is open when the commit returns. The header's
+  sync state is per repository for the same reason.
+- A sync, publish or push prepared in one repository stays valid when another
+  repository is opened (`useGitPublishChooser`): only a change of that
+  repository's branch, a runtime change or the panel closing makes it stale.
+  A remembered publish selection is reused only for the directory it was
+  made for. The operation's repository is refreshed on every way out,
+  including a refusal before anything was sent.
+- With repositories listed, a result toast for a repository other than the
+  active one names it (`describeResult`, "Pushed to origin (in api)"); a
+  result in the active repository, and any result in a one-repository
+  project, reads as before.
+- Commit and sync is disabled while the active repository's recovery scope
+  is blocked (an operation running or unresolved there); Commit stays
+  available.
+- A file the panel is asked to open (a chat tool row, a pending diff file, a
+  comment's opener) is resolved against the project root to an absolute
+  path, then to the deepest listed repository that holds it, and matched
+  only among that repository's rows. A row for an unlisted folder that
+  holds the file is the match when the file itself is no row. A listed
+  repository that does not show the file yet becomes active and the request
+  stays open until that repository's status is next read: a read that brings
+  the file opens it, a read without it ends the request. Selecting a file,
+  activating a repository, changing scope or hiding the panel ends it too, so
+  a file that appears later never takes the selection or the active
+  repository away.
+- A working-tree comment on a file of a nested repository is labelled with
+  the file's path from the project root (`web/src/index.ts`), so drafts on
+  the same path in two repositories stay apart and the agent is given a
+  path that names the file from the session folder. A root file keeps its
+  repository-relative label.
+- A folder that is no repository with exactly one repository listed looks
+  as a project with one repository does: no repository row.
+- A folder that is no repository can list repositories and have none active:
+  every repository sits in a dot-folder, which the automatic pick skips on
+  purpose (#5357), or the picked one was dropped as stale. The panel then
+  shows the repositories alone (`RepositoryPickList`): no header, no commit
+  box, nothing bound to the folder. A click on a row makes that repository
+  active and the panel is the usual one from there. This also lists a single
+  such repository, which otherwise looks like a project of one.
+  `awaitsAutoNestedRepo` tells this state from the moment before an automatic
+  pick, which keeps the checking state, so a folder with one visible
+  repository never flashes a list. Discovery pending, failed with Retry,
+  unsupported, and an empty result with Initialize Git are unchanged.
+- A conflict and a stash-and-retry offer keep the repository they were raised
+  for with their files, operation and branch. The conflict dialog shows that
+  repository's conflict, and its abort, the stash, the retried merge or rebase
+  and the refresh afterwards go to it, whichever repository is active by then.
+- The header names the active repository as text when more than one is listed,
+  and whenever the active repository is not the project root itself (a folder
+  with one repository inside). A project that is one repository at its root
+  shows no name. The commit box and Revert all name a repository only when
+  several are listed.
+- The question before a file is discarded names its repository when several
+  are listed (`revertFileQuestion`); two repositories can hold the same path.
+- With repositories listed, Revert all reverts the active repository only.
+  Its button and its confirmation name that repository, the count is that
+  repository's files, and the button is absent while the active repository
+  has nothing to revert, however many files the others hold. A project with
+  one repository keeps the unnamed button.
+- Both layouts keep one scroller. The wide sidebar is still one
+  `ChangesPanel`: repository rows enter its row list as extra rows before a
+  repository's first section (`rowsBefore`) or after the last one
+  (`rowsAfter`), and a collapsed repository's sections are hidden
+  (`hiddenGroups`). `revertIn` names the repository Revert all acts in; a
+  collapsed active repository still has its files counted.
+- Reviewed marks are per repository and per section: `useWorkingReviewedFiles`
+  keeps one reviewed scope for each (repository, Staged or Changes) pair of
+  the groups it is given, so two repositories holding the same path are
+  marked apart. The body asks it once for every repository, which is what the
+  Unreviewed files only filter, the step to the next unreviewed file and the
+  focused file's review shortcut need: each of them walks the whole list and
+  moves on into the next repository. Mobile Changes uses the same hook
+  (`apps/useMobileChangesReview.ts`). A narrow row is a `WorkingChangeRow`
+  addressed by its section's id, which names the repository too.
+- A repository's marks are shown, pruned and changed only once its status
+  came from a full read (`useLinesOwed`, the store's `linesOwed`). A
+  repository that is not active is read light first, a light status lists its
+  files with no counts, and a mark's fingerprint holds the counts:
+  reconciling then would delete every mark of that repository on its first
+  read after a reload. The signal is the kind of read, never whether counts
+  are present: the VS Code runtime's status carries no line counts at all,
+  and waiting for counts there left every file unmarkable.
+- A row of such a repository holds its diff until the full read lands
+  (`awaitsLineCounts`). `MultiFileDiffEntry` keys a diff read on the file's
+  line counts, so a diff opened on a light status was read again when the
+  counts arrived.
+- With the Unreviewed files only filter on, a repository's row counts the
+  files its sections show. When the filter leaves no file and repositories
+  are listed, the rows, the clean row and the Retry row stay, with the
+  all-reviewed note under the rows; a project that is one repository shows
+  the note alone. A file asked for from outside unfolds its repository even
+  when the filter had emptied that repository's section.
+- Moving, reverting and reverting-everything markers are kept per repository
+  (`useWorkingChangeActions`), and a section carries its repository's markers
+  to its rows. Stage, unstage, discard and the status reconcile after an index
+  change take the repository they act on; each repository has its own
+  reconcile, so a second repository's change does not cancel the first one's.
+- A stage or unstage that finishes after a status read of its repository
+  landed during it reads the status again at once instead of after the
+  reconcile delay. A read begun after the optimistic move and answered before
+  the index changed (the read that making a repository active starts) puts
+  the old rows back, and the store cannot tell it from a fresh one.
 - Working-changes find searches every entry on its own: a file in both Staged
-  and Changes is two sources, `staged:<path>` and `unstaged:<path>`, each
-  reading its own side's diff, so a match reveals the entry that holds it.
-  `useDiffViewFind`'s `findKeyOf` gives a file its find key; viewers, word
-  requests, full-context changes and reveals cross between that key and the
-  entry's path with the group prefix. Stepping walks every entry, Staged
-  first, in list order.
+  and Changes is two sources, each reading its own side's diff from its own
+  repository, so a match reveals the entry that holds it. `useDiffViewFind`'s
+  `findKeyOf` gives a file its find key and `directoryOf` the repository to
+  read it from; viewers, word requests, full-context changes and reveals cross
+  between that key and the entry's path with the section id. Stepping walks
+  every entry, Staged first, in list order, and each step carries its
+  repository.
 - Find results are cached per source revision. A working source's revision
   holds the content revision the displayed patch also follows (index revision,
   refresh hints, per-file nonces), the file's status letters and line counts,
@@ -287,11 +480,92 @@ listed with their reason so an instance or transport mismatch has an explanation
 Identity and comparison menus scroll within their available popup height because
 a low trigger and a growing list cannot assume space below the form.
 
-### Why find keys per group entry and not per path in working changes
+### Why narrow rows take values and stable actions and not inline handlers
+
+The body renders about five times per panel open or close (visibility, store
+notifications, the status refresh), and with inline handlers, a fresh
+`FileEntry` and fresh action nodes per row, every one of 60 rows rendered each
+time: about 300 `MultiFileDiffEntry` renders per toggle with no DOM change.
+Measured on the production build with 60 changed files beside a 120-turn chat
+(2026-11-28, three alternating runs a side), the rows' memo took JavaScript per
+open from 62 to 72 ms down to 50 to 56 ms and the click's task from about 31 to
+26 ms.
+
+### Why windowed narrow rows and not content-visibility
+
+After an open or close animation, the zone card's `inert` and pointer flip
+restyles the whole retained panel, and the accessibility tree serializes it.
+With 60 changed files that was about 4,800 elements, over half of them the
+shadow trees of the rows' icon `<use>` elements. `content-visibility: auto` on
+the rows did not lower the restyled count (measured 2026-11-28), and dropping
+`inert` would lose the accessibility hiding the layout module relies on.
+Rendering offscreen rows as placeholders took the card from 1,835 to about
+1,040 elements. The placeholder keeps the row's exact height, so nothing moves
+when it swaps; `StackedDiffWindow`'s placeholder has its own height, which is
+why the working list does not reuse it.
+
+### Why the stage button ends the row and not starts it
+
+Staging asks nothing, and the row start is where people reach for the expand
+chevron. With the stage button first and the chevron 8px after it, a click
+meant to open a diff staged the file instead (#7869). The sidebar tree had the
+same trap at the other end: its stage lane faded in over the status letter,
+inside the row's open-diff area, as the Files tree's hover menu does. There the
+lane now takes its own width after the row button, and the row's end lane
+sticks that far from the pane's end, so a long name scrolled sideways still
+shows its status letter. The lane paints the row's fill at rest and only its
+buttons fade, so a selected row keeps one unbroken highlight.
+
+### Why find keys per entry and not per path in working changes
 
 Find keys its sources, viewers and reveals by a string, which the standalone
-diff view sets to the file path. Working changes key by group entry instead:
-keyed by path, a partly staged file had one source, and text only its staged
-half holds could not be found or revealed. The key is the entry key with its
-group prefix, so translating to and from the entry's path stays a prefix
-operation, nested repository rows included.
+diff view sets to the file path. Working changes key by entry instead: keyed
+by path, a partly staged file had one source, and text only its staged half
+holds could not be found or revealed, and the same path in two repositories
+would be one source. The key is the entry key, which ends in the path, so
+translating to and from the entry's path stays a prefix operation, nested
+repository rows included: a file inside such a row is the row's key followed
+by the file's own path.
+
+### Why an entry key carries the repository's length and not an escaped folder
+
+A key has to end in the raw path, because find extends a row's key with the
+path of a file inside it. That rules out encoding the whole entry as JSON.
+Writing the folder's length before it lets the reader take exactly that many
+characters, whatever they are. Escaping the folder instead would need its own
+rule for every character a path can hold, and `encodeURIComponent` throws on
+an unpaired surrogate, which a Windows folder name can contain.
+
+### Why one reviewed-files hook for every repository and not a subscription per repository
+
+`useDiffReviewedFiles` holds one directory, and a hook cannot be called once per
+repository of a list that grows and shrinks. A component per repository can
+hold the hook, but then the reviewed state lives below the body, and the
+filter, the step to the next unreviewed file and the selection all need it for
+the whole list at once. `useReviewedFilesLanes` (`hooks/useReviewedFiles.ts`)
+therefore reads and reconciles any number of scopes in one subscription, with
+the same fingerprint match and the same pruning as the single-directory hook,
+and `useWorkingReviewedFiles` builds its lanes from the groups.
+
+### Why a discard does not make its repository active
+
+Every other action on a file says where the person is working: a file opened
+is being read, a file staged or unstaged is being prepared for a commit there.
+Throwing a file away is not a sign of wanting to commit there, and it used to
+move the commit box, the pull request and Walkthrough to that repository. So a
+discard of a file, a folder or a hunk acts in its repository and changes
+nothing else; the question before it and the toast after it still name that
+repository when several are listed. Stage and unstage keep making their
+repository active.
+
+### Why repository rows are rows of one list and not a list per repository
+
+`ChangesPanel` owns its scroller, its row virtualizer above 1,000 rows and its
+saved scroll offset. A panel per repository would either nest scrollers inside
+the sidebar or lose all three, so a repository's row is an extra row of the
+same list instead, placed before that repository's first section. The body
+decides which rows exist and where; the panel only renders them. Mobile Changes
+uses the same panel with its own 44px rows (`apps/MobileRepositoryRows.tsx`),
+so the phone keeps one scroller too. A section carries its repository's
+`diffStats` for the same reason it carries `reverting`: a row's line counts
+belong to its repository, and two repositories can change the same path.

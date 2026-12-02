@@ -183,7 +183,8 @@ account or anonymous identity on a non-HTTPS remote, or an SSH-key identity on a
 non-SSH remote is disabled with a localized reason (`describeIdentityApplicability`)
 and never proposed. The instance's separate SSH address (`instanceSshUrl`) counts as
 its host for an SSH remote, so a Gitea or Forgejo instance whose `SSH_DOMAIN`
-differs from its web address still serves its own repositories.
+differs from its web address, or a GitLab whose `gitlab_ssh_host` does, still
+serves its own repositories.
 An SCP remote on an SSH alias (`git@gh-work:owner/repo`) counts as the host the
 server resolved it to: binding reads and the repository context carry it as the
 remote's `sshHostName`, and `identityApplicability`, `resolveSourceControlTarget`
