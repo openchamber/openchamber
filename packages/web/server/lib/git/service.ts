@@ -25,6 +25,10 @@ import { spawnGit, type GitExecOptions, type GitProcess } from '../git-process/i
 import { readWorktreeTopologyFingerprint } from './worktree-fingerprint.js';
 import { readIsLinkedWorktree } from './worktree-type.js';
 import { createWorktreeRegistry } from './worktree-registry.js';
+import { createSubmoduleArchive } from './worktree-archive-submodules.js';
+import {
+  WORKTREE_ARCHIVE_REF_PREFIX, assertWorktreeArchiveId, formatWorktreeArchiveMessage, parseArchivedSubmodules, parseWorktreeArchiveMessage, sessionIdListSchema,
+} from './worktree-archive-record.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
@@ -6098,42 +6102,6 @@ export async function snapshotWorktree(directory: string, input: { ref?: unknown
   return writeWorktreeSnapshot(worktreeDirectory, { ref, message: 'OpenChamber run snapshot' });
 }
 
-const WORKTREE_ARCHIVE_REF_PREFIX = 'refs/openchamber/archive/';
-const WORKTREE_ARCHIVE_SUBJECT = 'OpenChamber worktree archive';
-const WORKTREE_ARCHIVE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
-
-const worktreeArchiveIdSchema = z.string().trim().regex(WORKTREE_ARCHIVE_ID_PATTERN);
-
-const assertWorktreeArchiveId = <Id>(id: Id) => {
-  const parsed = worktreeArchiveIdSchema.safeParse(id);
-  if (!parsed.success) throw new Error('Invalid worktree archive id');
-  return parsed.data;
-};
-
-const sessionIdListSchema = z.array(z.unknown()).catch([])
-  .transform((entries) => entries.flatMap((entry) => {
-    const parsed = z.string().min(1).safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
-  }));
-
-const worktreeArchiveRecordSchema = z.object({
-  path: z.string().min(1),
-  branch: z.string().catch(''),
-  title: z.string().catch(''),
-  archivedAt: z.number().finite().catch(0),
-  sessionIds: sessionIdListSchema,
-});
-
-const parseWorktreeArchiveMessage = (message: string) => {
-  const text = String(message || '');
-  if (!text.startsWith(WORKTREE_ARCHIVE_SUBJECT)) return null;
-  try {
-    return worktreeArchiveRecordSchema.safeParse(JSON.parse(text.slice(WORKTREE_ARCHIVE_SUBJECT.length).trim())).data ?? null;
-  } catch {
-    return null;
-  }
-};
-
 const readWorktreeArchives = async (primaryWorktree: string) => {
   const listing = await runGitCommandOrThrow(primaryWorktree, [
     'for-each-ref',
@@ -6163,6 +6131,13 @@ export async function listWorktreeArchives(directory: string) {
   const context = await resolveWorktreeProjectContext(directory, { tolerateWorktreeRootConfigError: true });
   return readWorktreeArchives(context.primaryWorktree);
 }
+
+const submoduleArchive = createSubmoduleArchive({
+  runGit: runGitCommand,
+  readStateTree: readWorktreeStateTree,
+  commitEnv: async (directory) => ({ ...(await buildGitEnv(directory)), ...SNAPSHOT_IDENTITY_ENV }),
+  canonicalPath,
+});
 
 const worktreeArchivesInFlight = new Set<string>();
 
@@ -6213,17 +6188,18 @@ const archiveRegisteredWorktree = async ({ directory, id, worktreeDirectory, tar
     sessionIds: sessionIdListSchema.parse(input?.sessionIds),
   };
   const ref = `${WORKTREE_ARCHIVE_REF_PREFIX}${id}`;
-  const message = `${WORKTREE_ARCHIVE_SUBJECT}\n\n${JSON.stringify(record)}`;
   const folderGone = entry.prunable === true && !(await checkPathExists(worktreeDirectory));
   const snapshot = folderGone
     ? await commitSnapshot(context.primaryWorktree, {
       ref,
-      message,
+      message: formatWorktreeArchiveMessage(record),
       oldValue: '',
       head: entry.head ?? '',
       tree: (await runGitCommandOrThrow(context.primaryWorktree, ['rev-parse', `${entry.head}^{tree}`], 'Failed to read the worktree head')).stdout.trim(),
     })
-    : await writeWorktreeSnapshot(worktreeDirectory, { ref, message, oldValue: '' });
+    : await submoduleArchive.archive(context.primaryWorktree, id, worktreeDirectory, (state, submodules) => (
+      commitSnapshot(worktreeDirectory, { ref, message: formatWorktreeArchiveMessage(record, submodules), oldValue: '', ...state })
+    ));
   try {
     await removeWorktree(directory, {
       directory: worktreeDirectory,
@@ -6237,6 +6213,7 @@ const archiveRegisteredWorktree = async ({ directory, id, worktreeDirectory, tar
       && (await readWorktreeStateTree(worktreeDirectory).catch(() => null))?.tree === snapshotTree;
     if (intact) {
       await runGitCommand(context.primaryWorktree, ['update-ref', '-d', ref, snapshot.commit]);
+      await submoduleArchive.discard(context.primaryWorktree, id);
       throw error;
     }
     const reason = error instanceof Error ? error.message : String(error);
@@ -6280,7 +6257,11 @@ export async function restoreWorktreeArchive(directory: string, input: { id?: un
       conflicts = true;
     }
   }
+  await submoduleArchive.restore(worktreeDirectory, context.primaryWorktree, archive.id, async () => parseArchivedSubmodules(
+    (await runGitCommandOrThrow(context.primaryWorktree, ['show', '-s', '--format=%B', archive.commit], 'Failed to read the worktree archive')).stdout,
+  ));
   await runGitCommand(context.primaryWorktree, ['update-ref', '-d', archive.ref, archive.commit]);
+  await submoduleArchive.discard(context.primaryWorktree, archive.id);
   await publishWorktreeTopologyChange(context.primaryWorktree);
   return { id: archive.id, conflicts };
 }
@@ -6289,6 +6270,7 @@ export async function deleteWorktreeArchive(directory: string, input: { id?: unk
   const context = await resolveWorktreeProjectContext(directory, { tolerateWorktreeRootConfigError: true });
   const archive = await readWorktreeArchive(context.primaryWorktree, input?.id);
   await runGitCommandOrThrow(context.primaryWorktree, ['update-ref', '-d', archive.ref, archive.commit], 'Failed to delete the worktree archive');
+  await submoduleArchive.discard(context.primaryWorktree, archive.id);
   let branchDeleted = false;
   if (input?.deleteBranch === true && archive.branchExists) {
     const checkedOut = (await listWorktreeEntries(context.primaryWorktree))
