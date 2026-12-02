@@ -10,10 +10,10 @@ import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from './credentia
 import { helperShellCommand } from './helper-launch.js';
 import { gitLfsCredentialEndpointAliases, normalizeGitRemoteEndpoint, parseGitCredentialReference } from './credential-resolver.js';
 import { createNetworkOperationPlanner, isChangeReviewRemote } from './network-operation-plan.js';
-import { createNetworkOperationRegistry, expectedHydrationStatus } from './network-operation-registry.js';
+import { createNetworkOperationRegistry, expectedHydrationStatus, isSafeDisplayEndpoint } from './network-operation-registry.js';
 import { createGitRedactor, redactGitText } from './redaction.js';
 import { createGitlinksStream, SUBMODULE_DISCOVERY_LIMITS } from './submodule-discovery.js';
-import { createLfsFileScanner, discoverLfs, scanLfsPushObjects, resolveLfsPushConfig, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
+import { createLfsFileScanner, discoverLfs, scanLfsPushObjects, resolveLfsPushConfig, LFS_CLIENT_MISSING_ERROR, LFS_DISCOVERY_LIMITS, SAFE_FILTERS } from './lfs-discovery.js';
 import { checkoutAuxiliaryOf, hydrationError, hydrationFailure, parseHydrationSubmodules, resolveHydrationSubmodule, withDerivedFromRemote } from './hydration-results.js';
 import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-redaction.js';
 import { birthtimeHoldsStill } from './directory-birthtime.js';
@@ -1598,13 +1598,13 @@ export function createNetworkOperations({
         lfsBinaryAvailable: Boolean(binaryResult.trim()),
       });
       if (!discovery.needed) lfs.push({ path: lfsPath, status: 'not-needed' });
-      else if (discovery.client.status === 'missing') lfs.push({
-        path: lfsPath, status: 'client-missing',
-        error: publicError('GIT_LFS_CLIENT_MISSING', 'Git LFS is required for this checkout; install git-lfs and retry'),
-      });
       else {
         const { candidate: { endpoint: rawEndpoint }, source } = resolvedLfsEndpoint(discovery.endpoint);
         const endpoint = { displayUrl: redactRemoteUrl(rawEndpoint), fingerprint: fingerprintRemoteUrl(rawEndpoint) };
+        if (discovery.client.status === 'missing') {
+          lfs.push({ path: lfsPath, status: 'client-missing', endpoint: isSafeDisplayEndpoint(endpoint.displayUrl) ? endpoint : undefined, error: LFS_CLIENT_MISSING_ERROR });
+          return;
+        }
         try {
           const transfer = await auxiliaryTransport(childPlan(directory), 'lfs', rawEndpoint, controls, deadline, foundAfterPlanning, source === 'git-remote' ? parentEndpoint : undefined);
           if (transfer.authority.transportMode === 'managed') await controls.markStepCompleted('authenticated');
@@ -2311,7 +2311,7 @@ export function createNetworkOperations({
                 const specific = [...hydration.submodules, ...hydration.lfs]
                   .find((entry) => ['RUNTIME_UNSUPPORTED', 'CHECKOUT_TOO_LARGE'].some((code) => code === entry.error?.code));
                 const failure = specific?.error ?? (hydration.status === 'client-missing'
-                  ? publicError('GIT_LFS_CLIENT_MISSING', 'Git LFS is required for this checkout; install git-lfs and retry')
+                  ? LFS_CLIENT_MISSING_ERROR
                   : hydration.status === 'authorization-required'
                     ? publicError('AUTHENTICATION_REQUIRED', 'Checkout hydration requires an explicit endpoint grant')
                     : hydration.status === 'invalid'
@@ -2418,7 +2418,7 @@ export function createNetworkOperations({
       };
     }
     if (hydration.status === 'client-missing') {
-      return { state: 'failed', error: publicError('GIT_LFS_CLIENT_MISSING', 'Git LFS is required for this checkout; install git-lfs and retry'), hydration };
+      return { state: 'failed', error: LFS_CLIENT_MISSING_ERROR, hydration };
     }
     if (hydration.status === 'authorization-required') {
       return { state: 'failed', error: publicError('AUTHENTICATION_REQUIRED', 'Checkout hydration requires an explicit endpoint grant'), hydration };

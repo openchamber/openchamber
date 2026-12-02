@@ -52,6 +52,11 @@ export type LfsClient =
   | Readonly<{ status: 'not-required' | 'available' }>
   | Readonly<{ status: 'missing'; code: 'GIT_LFS_CLIENT_MISSING'; action: 'install-git-lfs' }>;
 
+export const LFS_CLIENT_MISSING_ERROR = Object.freeze({
+  code: 'GIT_LFS_CLIENT_MISSING',
+  message: 'Install Git LFS on the server if needed, then run git lfs install and retry.',
+});
+
 export const LFS_DISCOVERY_LIMITS = Object.freeze({
   maxFilesBytes: 16 * 1024 * 1024,
   maxBatchBytes: 256 * 1024,
@@ -474,7 +479,7 @@ export function discoverLfs({
   let client: LfsClient;
   if (!needed) {
     client = Object.freeze({ status: 'not-required' });
-  } else if (lfsBinaryAvailable) {
+  } else if (lfsBinaryAvailable && (effectiveConfig.has('filter.lfs.clean') || (!pointers.length && pointerScanComplete))) {
     client = Object.freeze({ status: 'available' });
   } else {
     client = Object.freeze({
