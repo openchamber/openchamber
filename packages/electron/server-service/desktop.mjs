@@ -7,7 +7,8 @@ import { PROCESS_TITLES, titleArg } from '@openchamber/web/server/lib/process-ti
 import { createServiceConnection } from './client.mjs';
 import { buildServiceLaunchEnv, launchKeyFor } from './launch.mjs';
 import { INHERITED_DESCRIPTORS_ENV, listInheritableDescriptors } from './inherited-descriptors.mjs';
-import { ensureRunDirectory } from './protocol.mjs';
+import { controlEndpoint, ensureRunDirectory } from './protocol.mjs';
+import { endpointAnswers } from './control-server.mjs';
 
 const SERVER_LOG_MAX_BYTES = 5 * 1024 * 1024;
 const SERVICE_NODE_ARGS = [titleArg(PROCESS_TITLES.server), '--max-semi-space-size=4', '--heap-growing-percent=50'];
@@ -17,6 +18,8 @@ const RESTARTS_PER_WINDOW = 5;
 const BOOT_STATUS_TIMEOUT_MS = 1_500;
 
 export const isServerServiceEnabled = (env = process.env) => env.OPENCHAMBER_DESKTOP_SERVICE === '1';
+
+export const serviceAnswers = (userDataDir) => endpointAnswers(controlEndpoint(userDataDir));
 
 export const resolveServiceEntry = (mainDirectory) => {
   const bundled = path.join(mainDirectory, 'service.mjs');

@@ -41,7 +41,7 @@ const listen = (server, endpoint) => new Promise((resolve, reject) => {
   server.listen(endpoint);
 });
 
-const endpointAnswers = (endpoint) => new Promise((resolve) => {
+export const endpointAnswers = (endpoint) => new Promise((resolve) => {
   const socket = net.connect(endpoint);
   const done = (answers) => {
     socket.destroy();

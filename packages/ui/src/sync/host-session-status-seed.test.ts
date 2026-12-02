@@ -14,8 +14,9 @@ import {
   buildHostStatusSeedEvents,
   buildHostTurnStarts,
   reseedGlobalSessionStatusFromHost,
+  BOOT_STATUS_ASK_MS,
   BOOT_STATUS_MAX_AGE_MS,
-  createGlobalSessionStatusSeeder,
+  createBootStatusSeed,
   seedGlobalSessionStatusFromHost,
 } from './host-session-status-seed';
 import { resetSessionOrdering } from './session-ordering';
@@ -197,76 +198,83 @@ describe('seedGlobalSessionStatusFromHost', () => {
     expect(useGlobalSessionStatusStore.getState().statusById.has('settled-here')).toBe(true);
   });
 
-  const handOutOnce = (snapshot: HostSessionStatusSnapshot) => {
-    let left: HostSessionStatusSnapshot | null = snapshot;
-    window.__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__ = () => {
-      const taken = left;
-      left = null;
-      return taken;
-    };
-  };
-
-  test('the desktop app\'s boot snapshot marks running sessions once the list loads, then a fresh read follows', async () => {
+  const withBootBridge = async (handOut: () => HostSessionStatusSnapshot | null, run: () => Promise<void>) => {
     const createdWindow = typeof window === 'undefined';
     if (createdWindow) Object.defineProperty(globalThis, 'window', { value: {}, configurable: true, writable: true });
-    const boot = (complete: boolean) => handOutOnce({
-      serverTime: NOW,
-      sessions: { 'busy-elsewhere': { status: 'busy', lastUpdateAt: NOW } },
-      pending: { 'busy-elsewhere': { permissions: [], forms: [], pages: [waitingPage('answered-meanwhile', 'busy-elsewhere')] } },
-      complete,
-    });
-    const loadList = () => useGlobalSessionsStore.getState().applySnapshot([session('busy-elsewhere', '/unopened')], [], 'ready');
-    const isBusy = () => useGlobalSessionStatusStore.getState().statusById.has('busy-elsewhere');
-    snapshot = null;
+    window.__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__ = handOut;
     try {
-      useGlobalSessionsStore.getState().resetForRuntimeSwitch();
-      boot(false);
-      await createGlobalSessionStatusSeeder(() => NOW)();
-      expect(isBusy()).toBe(false);
-
-      useGlobalSessionsStore.getState().resetForRuntimeSwitch();
-      boot(true);
-      const stale = createGlobalSessionStatusSeeder(() => NOW + BOOT_STATUS_MAX_AGE_MS + 1);
-      loadList();
-      await stale();
-      expect(isBusy()).toBe(false);
-
-      requests = 0;
-      useGlobalSessionsStore.getState().resetForRuntimeSwitch();
-      boot(true);
-      const seedStatus = createGlobalSessionStatusSeeder(() => NOW);
-      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-      loadList();
-      await seedStatus();
-      expect(useGlobalSessionStatusStore.getState().statusById.get('busy-elsewhere')).toEqual({ status: { type: 'busy' }, directory: '/unopened' });
-      expect(useGlobalBlockingRequestsStore.getState().bySession.has('busy-elsewhere')).toBe(false);
-      expect(requests).toBe(1);
+      await run();
     } finally {
       if (createdWindow) Reflect.deleteProperty(globalThis, 'window');
       else Reflect.deleteProperty(window, '__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__');
     }
+  };
+  const bootSnapshot = (complete = true): HostSessionStatusSnapshot => ({
+    serverTime: NOW,
+    sessions: { 'busy-elsewhere': { status: 'busy', lastUpdateAt: NOW }, 'settled-here': { status: 'idle', lastUpdateAt: NOW } },
+    complete,
+  });
+  const isBusy = (sessionId = 'busy-elsewhere') => useGlobalSessionStatusStore.getState().statusById.has(sessionId);
+  const loadList = () => useGlobalSessionsStore.getState().applySnapshot([session('busy-elsewhere', '/unopened')], [], 'ready');
+
+  test('the desktop app\'s boot snapshot marks a running session as soon as the window knows it, without a request', async () => {
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+    let inMain: HostSessionStatusSnapshot | null = null;
+    await withBootBridge(() => {
+      const taken = inMain;
+      inMain = null;
+      return taken;
+    }, async () => {
+      const boot = createBootStatusSeed(() => NOW);
+      boot.apply();
+      inMain = bootSnapshot();
+      boot.apply();
+      expect(isBusy()).toBe(false);
+      loadList();
+      boot.apply();
+      expect(useGlobalSessionStatusStore.getState().statusById.get('busy-elsewhere')).toEqual({ status: { type: 'busy' }, directory: '/unopened' });
+      expect(isBusy('settled-here')).toBe(false);
+      expect(requests).toBe(0);
+    });
   });
 
-  test('a boot snapshot waits out a read already in flight instead of being spent on it', async () => {
-    const createdWindow = typeof window === 'undefined';
-    if (createdWindow) Object.defineProperty(globalThis, 'window', { value: {}, configurable: true, writable: true });
-    try {
-      useGlobalSessionsStore.getState().resetForRuntimeSwitch();
-      handOutOnce({ serverTime: NOW, sessions: { 'busy-elsewhere': { status: 'busy', lastUpdateAt: NOW } }, complete: true });
-      const seedStatus = createGlobalSessionStatusSeeder(() => NOW);
-      const pending = deferredSnapshot();
-      const overlapping = seedGlobalSessionStatusFromHost(() => pending.promise);
-      const joined = seedStatus();
-      pending.resolve(null);
-      await Promise.all([joined, overlapping]);
-      useGlobalSessionsStore.getState().applySnapshot([session('busy-elsewhere', '/unopened')], [], 'ready');
-      snapshot = null;
-      await seedStatus();
-      expect(useGlobalSessionStatusStore.getState().statusById.has('busy-elsewhere')).toBe(true);
-    } finally {
-      if (createdWindow) Reflect.deleteProperty(globalThis, 'window');
-      else Reflect.deleteProperty(window, '__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__');
-    }
+  test('a boot snapshot is used only when complete, fresh, and for sessions the window has not seen', async () => {
+    loadList();
+    await withBootBridge(() => bootSnapshot(false), async () => {
+      createBootStatusSeed(() => NOW).apply();
+      expect(isBusy()).toBe(false);
+    });
+    await withBootBridge(() => bootSnapshot(), async () => {
+      createBootStatusSeed(() => NOW + BOOT_STATUS_MAX_AGE_MS + 1).apply();
+      expect(isBusy()).toBe(false);
+    });
+    applyGlobalSessionStatusEvent('/unopened', { type: 'session.status', properties: { sessionID: 'busy-elsewhere', status: { type: 'idle' } } });
+    await withBootBridge(() => bootSnapshot(), async () => {
+      createBootStatusSeed(() => NOW).apply();
+      expect(useGlobalSessionStatusStore.getState().statusById.get('busy-elsewhere')?.status.type).not.toBe('busy');
+    });
+  });
+
+  test('a boot snapshot stops being asked for or applied once the list has loaded or the wait ran out', async () => {
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+    let asks = 0;
+    await withBootBridge(() => {
+      asks += 1;
+      return bootSnapshot();
+    }, async () => {
+      const finished = createBootStatusSeed(() => NOW);
+      finished.finish();
+      loadList();
+      finished.apply();
+      expect(isBusy()).toBe(false);
+
+      let clock = NOW;
+      const late = createBootStatusSeed(() => clock);
+      clock += BOOT_STATUS_ASK_MS + 1;
+      const before = asks;
+      late.apply();
+      expect(asks).toBe(before);
+    });
   });
 
   test('coalesces overlapping calls into one request', async () => {

@@ -2,6 +2,7 @@ import { hostTurnStart, type SessionTurnStart, type SyncEvent } from '@/lib/open
 import { opencodeClient } from '@/lib/opencode/client';
 import { hostSessionStatusSnapshotSchema, type HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { getAllSyncSessionMap } from './sync-refs';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { applyGlobalSessionStatusEvents, hasBackgroundWork, useGlobalSessionStatusStore } from './global-session-status';
 import { readHostBlockingRequestsSnapshot } from './global-blocking-requests';
@@ -72,16 +73,61 @@ const takeBootSnapshot = (): HostSessionStatusSnapshot | null => {
 };
 
 export const BOOT_STATUS_MAX_AGE_MS = 10_000;
+export const BOOT_STATUS_ASK_MS = 15_000;
 
-export const createGlobalSessionStatusSeeder = (now = Date.now): (() => Promise<void>) => {
-  let taken = false;
-  return () => {
-    if (taken || inFlight) return seedGlobalSessionStatusFromHost();
-    taken = true;
-    const snapshot = takeBootSnapshot();
-    if (!snapshot || now() - snapshot.serverTime > BOOT_STATUS_MAX_AGE_MS) return seedGlobalSessionStatusFromHost();
-    const statusesOnly = { ...snapshot, pending: undefined, context: undefined };
-    return seedGlobalSessionStatusFromHost(() => Promise.resolve(statusesOnly)).then(() => seedGlobalSessionStatusFromHost());
+const resolveSeedDirectory = (sessionId: string): string | null => {
+  const session = useGlobalSessionsStore.getState().entityById.get(sessionId);
+  if (session) return resolveGlobalSessionDirectory(session);
+  return getAllSyncSessionMap().get(sessionId)?.directory ?? null;
+};
+
+export type BootStatusSeed = { apply: () => void; finish: () => void };
+
+export const createBootStatusSeed = (now = Date.now): BootStatusSeed => {
+  const startedAt = now();
+  let boot: { serverTime: number; left: Set<string> } | null = null;
+  let done = false;
+  const apply = (): void => {
+    if (done) return;
+    if (!boot) {
+      if (now() - startedAt > BOOT_STATUS_ASK_MS) {
+        done = true;
+        return;
+      }
+      const snapshot = takeBootSnapshot();
+      if (!snapshot) return;
+      const running = Object.entries(snapshot.sessions)
+        .filter(([, entry]) => entry.status === 'busy' || entry.status === 'retry')
+        .map(([sessionId]) => sessionId);
+      boot = { serverTime: snapshot.serverTime, left: new Set(running) };
+    }
+    if (now() - boot.serverTime > BOOT_STATUS_MAX_AGE_MS) {
+      done = true;
+      return;
+    }
+    const status = useGlobalSessionStatusStore.getState();
+    const eventsByDirectory = new Map<string, SyncEvent[]>();
+    for (const sessionId of [...boot.left]) {
+      if (status.statusById.has(sessionId) || status.observedById.has(sessionId)) {
+        boot.left.delete(sessionId);
+        continue;
+      }
+      const directory = resolveSeedDirectory(sessionId);
+      if (!directory) continue;
+      boot.left.delete(sessionId);
+      const events = eventsByDirectory.get(directory) ?? [];
+      events.push({ type: 'session.status', properties: { sessionID: sessionId, status: { type: 'busy' } } });
+      eventsByDirectory.set(directory, events);
+    }
+    for (const [directory, payloads] of eventsByDirectory) applyGlobalSessionStatusEvents(directory, payloads);
+    if (boot.left.size === 0) done = true;
+  };
+  return {
+    apply,
+    finish: () => {
+      apply();
+      done = true;
+    },
   };
 };
 

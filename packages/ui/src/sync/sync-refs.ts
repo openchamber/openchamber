@@ -40,6 +40,10 @@ export function registerSessionDirectory(sessionID: string, directory: string) {
   _registerSessionDirectory?.(sessionID, directory)
 }
 
+export function subscribeSyncBootstrap(listener: () => void): () => void {
+  return _childStores ? _childStores.subscribeBootstrap(listener) : () => {}
+}
+
 export function getSyncChildStores(): ChildStoreManager {
   if (!_childStores) throw new Error("ChildStoreManager not initialized — is SyncProvider mounted?")
   return _childStores
