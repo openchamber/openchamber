@@ -123,11 +123,12 @@ worktrees of the project `repo/ai`, and removing it would remove the project.
 OpenCode lists sessions by exact directory. Asking only the worktree root and
 the member's folder missed a chat moved into another folder of the worktree
 (`<worktree>/src`), so Keep deleted the checkout under a live chat, and the chat
-vanished from the sidebar with it. Step 4 lists every session once per Keep and
-keeps a worktree when a session lies inside it (`worktreeUse.sessionsInWorktree`,
-the prefix test the rest of the app uses) whose parent chain reaches neither the
-member nor an archived chat. Archiving leaves subagent sessions unarchived, so
-counting them would keep every worktree whose lane ran a subagent. A listing
+vanished from the sidebar with it. Step 4 lists every session right before each
+removal, so a chat that moved in meanwhile still counts, and keeps a worktree
+when a session lies inside it (`worktreeUse.sessionsInWorktree`, the prefix test
+the rest of the app uses) whose parent chain reaches neither the member nor an
+archived chat. Archiving leaves subagent sessions unarchived, so counting them
+would keep every worktree whose lane ran a subagent. A listing
 failure stops the removal.
 
 A failed step stops cleanup for that member only and leaves its worktree in

@@ -76,11 +76,6 @@ export async function keepRunMember(
   };
   const result: KeepRunResult = { keptSessionId, archivedIds: [], inUseIds: [], failures: [] };
   const others = run.memberIds.filter((id) => id !== keptSessionId);
-  let everySession: Promise<Session[]> | null = null;
-  const listEverySession = () => {
-    everySession ??= listGlobalSessionPages(listSessionPage, { pageSize: 500 });
-    return everySession;
-  };
 
   for (const sessionId of others) {
     assertCurrent();
@@ -128,7 +123,7 @@ export async function keepRunMember(
     if (!worktree || !location) continue;
 
     try {
-      const sessions = await listEverySession();
+      const sessions = await listGlobalSessionPages(listSessionPage, { pageSize: 500 });
       assertCurrent();
       if (worktreeHasOtherActiveChat(sessions, worktree.path, sessionId)) {
         result.inUseIds.push(sessionId);

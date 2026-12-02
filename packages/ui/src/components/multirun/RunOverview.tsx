@@ -244,16 +244,19 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
     try {
       const keptLabel = nameOf(sessionId);
       const result = await keepRunMember(run, sessionId, sessionById);
-      const leftCount = result.failures.length + result.inUseIds.length;
-      if (result.failures.length > 0) {
-        toast.error(leftCount === 1
-          ? t('multirun.overview.keep.partialSingle', { name: keptLabel, count: leftCount })
-          : t('multirun.overview.keep.partialPlural', { name: keptLabel, count: leftCount }));
-      } else if (result.inUseIds.length === 1) {
-        toast.info(t('multirun.overview.keep.inUseSingle', { name: keptLabel, other: nameOf(result.inUseIds[0]) }));
-      } else if (result.inUseIds.length > 1) {
+      const failed = result.failures.length;
+      if (failed > 0) {
+        toast.error(failed === 1
+          ? t('multirun.overview.keep.partialSingle', { name: keptLabel, count: failed })
+          : t('multirun.overview.keep.partialPlural', { name: keptLabel, count: failed }));
+      }
+      const [onlyInUse, ...moreInUse] = result.inUseIds;
+      if (onlyInUse && moreInUse.length === 0) {
+        toast.info(t('multirun.overview.keep.inUseSingle', { name: keptLabel, other: nameOf(onlyInUse) }));
+      } else if (onlyInUse) {
         toast.info(t('multirun.overview.keep.inUsePlural', { name: keptLabel, count: result.inUseIds.length }));
-      } else {
+      }
+      if (failed === 0 && !onlyInUse) {
         toast.success(t('multirun.overview.keep.done', { name: keptLabel }));
       }
       openChat(sessionId);
