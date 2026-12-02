@@ -21,7 +21,9 @@ const executeShell = (shell, args, { timeout, ...options }) => new Promise((reso
     if (settled) return;
     settled = true;
     clearTimeout(deadline);
-    child.stdout.destroy();
+    child.stdout.removeAllListeners('data');
+    child.stdout.resume();
+    child.stdout.unref();
     if (succeeded) resolve({ stdout: output() });
     else reject(processError || new Error('Shell environment probe failed'));
   };
@@ -32,6 +34,7 @@ const executeShell = (shell, args, { timeout, ...options }) => new Promise((reso
     if (child.exitCode === null && child.signalCode === null) child.kill(KILL_SIGNAL);
     else settle(false);
   }, timeout);
+  child.stdout.on('error', () => {});
   child.stdout.on('data', (chunk) => {
     if (outputTooLarge) return;
     bytes += chunk.length;

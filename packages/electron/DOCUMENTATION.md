@@ -161,7 +161,7 @@ Installed-app discovery shares in-flight scans and awaits bounded subprocess loo
 
 ### Why the shell probe ends on the shell's exit and not on its output closing
 
-A job that a startup file leaves running (`sleep 600 &`, a port forward, a file watcher) inherits the probe's stdout and keeps it open after the shell exits, so an end-of-output wait never ends and startup and quit hang on the shared probe (#8019). The probe prints an end marker after `env -0` and finishes once the shell has exited cleanly and the marker is in the buffer; its own deadline ends an attempt whose shell exited without the marker, and a quit ends it at once. Deadline and quit send SIGKILL, because an interactive shell ignores SIGTERM and would run a hanging startup file to its end.
+A job that a startup file leaves running (`sleep 600 &`, a port forward, a file watcher) inherits the probe's stdout and keeps it open after the shell exits, so an end-of-output wait never ends and startup and quit hang on the shared probe (#8019). The probe prints an end marker after `env -0` and finishes once the shell has exited cleanly and the marker is in the buffer; its own deadline ends an attempt whose shell exited without the marker, and a quit ends it at once. After that the probe keeps reading and discarding the job's output without holding the process open: a closed read end would kill a job that writes to stdout (a chatty watcher) on its next line, while the app runs. Deadline and quit send SIGKILL, because an interactive shell ignores SIGTERM and would run a hanging startup file to its end.
 
 ### Why a small renderer young generation
 

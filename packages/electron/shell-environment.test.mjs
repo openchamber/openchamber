@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { watch } from 'node:fs';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -173,17 +174,26 @@ test('real probe timeout kills the attempt and falls back', { skip: process.plat
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
 
-// Stands in for `sleep 600 &` in a login profile: the job inherits stdout and
-// keeps it open after the shell exits. The script runs the probe's real
-// command, so the end marker comes from the code under test.
-const withBackgroundJob = (t, beforeCommand) => withShell(t, `/bin/sleep 30 &\necho "$!" >> "$0.jobs"\n${beforeCommand}\nexport PROBE_READY=yes\nexec /bin/sh -c "$3"\n`);
+// Stands in for a watcher started from a login profile: the job inherits stdout
+// and keeps it open after the shell exits. Once `$0.go` exists it prints five
+// lines, the way a chatty watcher does, and then creates `$0.done`; a job
+// killed by a closed pipe never gets there. The wait for `go` ends on its own
+// after about 30 s. The script runs the probe's real command, so the end
+// marker comes from the code under test.
+const withBackgroundJob = (t, beforeCommand) => withShell(t, `(n=0; while [ ! -e "$0.go" ] && [ $n -lt 600 ]; do n=$((n+1)); /bin/sleep 0.05; done; [ -e "$0.go" ] || exit; i=0; while [ $i -lt 5 ]; do i=$((i+1)); echo tick; /bin/sleep 0.05; done; : > "$0.done") &\necho "$!" >> "$0.jobs"\n${beforeCommand}\nexport PROBE_READY=yes\nexec /bin/sh -c "$3"\n`);
 
-test('a background job from the profile does not hold the probe open', { skip: process.platform === 'win32', timeout: 4_000 }, async t => {
+test('a background job from the profile does not hold the probe open and keeps writing', { skip: process.platform === 'win32', timeout: 4_000 }, async t => {
   const shell = await withBackgroundJob(t, '');
   const load = createShellEnvironmentLoader({ env: { SHELL: shell } });
   assert.equal((await load())?.PROBE_READY, 'yes');
-  const [job] = await readJobs(shell);
-  assert.doesNotThrow(() => process.kill(job, 0), 'the profile job keeps running');
+  const finished = new Promise(resolve => {
+    const watcher = watch(path.dirname(shell), (_event, name) => {
+      if (name === path.basename(shell) + '.done') resolve();
+    });
+    t.after(() => watcher.close());
+  });
+  await writeFile(shell + '.go', '');
+  await finished;
 });
 
 test('a slow profile with a background job still ends at the deadline', { skip: process.platform === 'win32', timeout: 4_000 }, async t => {
