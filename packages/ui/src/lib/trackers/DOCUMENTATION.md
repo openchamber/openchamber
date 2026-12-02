@@ -136,6 +136,12 @@ on the source-control side (`lib/source-control/`).
   is null until a user-selected server is connected, and token and OAuth-client
   inputs supply an instance only before the tracker has a server. Token inputs
   carry a username for Basic auth. Built-in trackers omit connect information.
+  A tracker with several saved sites still shows that one-site form: the
+  server closes over the active account's site, or the one saved client, or
+  the typed origin. `providers()` names each site's accounts separately, and a
+  URL match carries its `instance` so a link opens on the server it belongs to.
+  A session comment keeps the instance its session started on, even after the
+  active account switches sites.
 - Every API call names its tracker, and unsupported capability actions reject.
   `providers()` rejects on failure so an unavailable server cannot erase the
   registry as an authoritative empty list. Session comments remain off until
