@@ -21,9 +21,15 @@ describe('launch settings an instance keeps across restart and update', () => {
   });
 
   it('keeps skip-start with the external OpenCode address, without the credentials an address carries', () => {
-    expect(captureLaunchEnv({ OPENCODE_HOST: ' https://user:secret@opencode.internal:4096', OPENCODE_SKIP_START: 'true' }, 'linux')).toEqual({ OPENCODE_HOST: ' https://opencode.internal:4096', OPENCODE_SKIP_START: 'true' });
+    expect(captureLaunchEnv({ OPENCODE_HOST: ' https://user:secret@opencode.internal:4096', OPENCODE_SKIP_START: 'true' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_SKIP_START: 'true' });
     expect(captureLaunchEnv({ OPENCODE_HOST: 'https://user:secret@opencode.internal:443' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:443' });
-    expect(captureLaunchEnv({ OPENCODE_HOST: 'https:///user:secret@opencode.internal:4096' }, 'linux')).toEqual({ OPENCODE_HOST: 'https:///opencode.internal:4096' });
+    expect(captureLaunchEnv({ OPENCODE_HOST: 'https:///user:secret@opencode.internal:4096' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:4096' });
+    expect(captureLaunchEnv({ OPENCODE_HOST: 'https://u:s@\topencode.internal:4096' }, 'linux').OPENCODE_HOST ?? '').not.toContain('s@');
+    expect(captureLaunchEnv({ OPENCODE_HOST: 'not a url' }, 'linux')).toEqual({});
+  });
+
+  it('leaves folder paths exactly as they were', () => {
+    expect(captureLaunchEnv({ OPENCHAMBER_DATA_DIR: 'C:\\@acme\\openchamber' }, 'win32')).toEqual({ OPENCHAMBER_DATA_DIR: 'C:\\@acme\\openchamber' });
     expect(captureLaunchEnv({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' });
   });
 

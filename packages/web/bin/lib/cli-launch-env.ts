@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { resolveOpenCodeEnvConfig } from '../../server/lib/opencode/env-config.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
 
 const LAUNCH_SETTINGS = new Set([
@@ -20,9 +21,14 @@ const LAUNCH_SETTINGS = new Set([
   'OPENCHAMBER_SKIP_OPENCODE_START',
 ]);
 
-const URL_USERINFO = /^(\s*[a-z][a-z0-9+.-]*:[/\\]*)[^/\\?#]*@/i;
+const SILENT = { warn: () => {}, error: () => {} };
 
-const withoutUrlCredentials = (value: string) => value.replace(URL_USERINFO, '$1');
+const savedOpenCodeHost = (value: string) => {
+  const host = resolveOpenCodeEnvConfig({ env: { OPENCODE_HOST: value }, logger: SILENT }).configuredOpenCodeHost;
+  if (!host) return null;
+  const { protocol, hostname } = new URL(host.origin);
+  return `${protocol}//${hostname}:${host.port}`;
+};
 
 const launchEnvSchema = z.record(z.string(), z.string());
 
@@ -37,7 +43,9 @@ const launchSettingsOf = (entries: [string, string | undefined][], platform: Nod
   const settings = new Map<string, string>();
   for (const [name, value] of entries) {
     const setting = launchSettingName(name, platform);
-    if (setting !== null && value !== undefined) settings.set(setting, withoutUrlCredentials(value));
+    if (setting === null || value === undefined) continue;
+    const saved = setting === 'OPENCODE_HOST' ? savedOpenCodeHost(value) : value;
+    if (saved !== null) settings.set(setting, saved);
   }
   return launchEnvSchema.parse(Object.fromEntries(settings));
 };
