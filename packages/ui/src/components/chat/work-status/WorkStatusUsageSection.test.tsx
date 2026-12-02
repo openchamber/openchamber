@@ -10,10 +10,16 @@ import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import type { ProviderResult } from '@/types';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 
 // Base UI reads the DOM environment when its module loads, so the section is
 // imported after a test installs its DOM, never at file load.
 const loadUsageSection = async () => (await import('./WorkStatusUsageSection')).WorkStatusUsageSection;
+
+const withWebRuntime = async (node: React.ReactNode) => {
+  const { createWebAPIs } = await import('../../../../../web/src/api/index');
+  return <RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider>{node}</I18nProvider></RuntimeAPIContext.Provider>;
+};
 
 const mountUsage = () => {
   const dom = new Window({ url: 'http://usage.test' });
@@ -82,7 +88,7 @@ test('the collapsed headline shows the compacted count the row shows', async () 
         } } },
       }],
     });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection />)));
     const heading = container.querySelector('[data-work-status-heading]')?.textContent ?? '';
     expect(heading).toContain('AI Credits4.1K / 20K');
     expect(heading).not.toContain('used');
@@ -150,7 +156,7 @@ test('provider folds are independent, remembered, and leave the active headline 
     useUIStore.setState({ workStatusExpandedSections: {} });
     useConfigStore.setState({ currentProviderId: 'openai' });
     useQuotaStore.setState({ dropdownProviderIds, results, displayMode: 'usage' });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection visible={false} /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection visible={false} />)));
     await click(usage());
 
     const codexButton = provider('Codex');
@@ -243,7 +249,7 @@ test('initial visible usage waits for readiness, then runs ahead of queued backg
   });
   try {
     useConfigStore.setState({ isInitialized: false });
-    await act(async () => root.render(<I18nProvider><WorkStatusUsageSection /></I18nProvider>));
+    await act(async () => root.render(await withWebRuntime(<WorkStatusUsageSection />)));
     expect(load.mock.calls.length).toBe(0);
     await act(async () => useConfigStore.setState({ isInitialized: true }));
     expect(load.mock.calls.length).toBe(0);

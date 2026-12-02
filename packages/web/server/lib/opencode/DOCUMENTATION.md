@@ -84,6 +84,9 @@ returns the inserted row by ID, so creating an OAuth row returns OAuth
 tokens. The SDK's general create return type does not express that
 relationship with the input.
 
+Expanded Work Status reads the global inventory before that projection so inactive
+credential IDs and labels are available. The quota module owns the public DTO.
+
 ### Why process records are per child and not one shared file
 
 Hosts share the registry implementation. Web and desktop keep records under their OpenChamber data directory; desktop adds an installation and profile key. VS Code supplies its own scope. One file per spawned PID avoids a shared read-modify-write race. Each record carries its scope so a copied data directory cannot claim the original server.
