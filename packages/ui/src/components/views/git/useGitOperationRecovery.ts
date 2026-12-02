@@ -154,22 +154,26 @@ export function useGitOperationRecovery(
     const read = previous?.reads.at(-1);
     if (!directory || !previous || !read) return;
     write(key, { ...previous, checking: true });
-    let next: GitOperationRead = { ...read, availability: 'unavailable' };
+    const targets = action === 'cancel' ? [read] : previous.reads.filter((entry) => entry === read || isGitOperationUnresolved(entry));
+    const nexts = new Map<string, GitOperationRead>();
     const capturedRevision = revision.current;
     const isCurrent = () => currentScope.current === key && getRuntimeKey() === runtime && revision.current === capturedRevision;
     try {
       const repositoryId = kind === 'clone' ? null : (await sourceControl.repositoryBinding(directory)).repository.repositoryId;
-      if (isCurrent() && repositoryId === ('repositoryId' in read.operation.target ? read.operation.target.repositoryId : null)) {
-        next = await refreshGitOperation(git, read, action, getRuntimeKey, isCurrent);
+      for (const target of targets) {
+        if (!isCurrent() || repositoryId !== ('repositoryId' in target.operation.target ? target.operation.target.repositoryId : null)) continue;
+        const next = await refreshGitOperation(git, target, action, getRuntimeKey, isCurrent);
+        nexts.set(target.operation.operationId, next);
         await owner.complete(next, isCurrent);
       }
     } catch { /* Failed reads and writes retain the durable blocker. */ }
     const latest = currentEntries.current.get(key);
     if (!latest) return;
-    const reads = latest.reads.map((previous) => {
-      if (previous.operation.operationId !== read.operation.operationId) return previous;
-      if (previous !== read && previous.availability === 'available' && previous.operation.state !== 'planned' && previous.operation.state !== 'running') return previous;
-      return next;
+    const reads = latest.reads.map((previous): GitOperationRead => {
+      const target = targets.find((entry) => entry.operation.operationId === previous.operation.operationId);
+      if (!target) return previous;
+      if (previous !== target && previous.availability === 'available' && previous.operation.state !== 'planned' && previous.operation.state !== 'running') return previous;
+      return nexts.get(target.operation.operationId) ?? { ...target, availability: 'unavailable' };
     });
     write(key, { ...latest, reads, checking: false });
   };
