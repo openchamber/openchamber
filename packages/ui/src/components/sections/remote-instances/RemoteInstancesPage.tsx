@@ -43,7 +43,7 @@ import { openExternalUrl } from '@/lib/url';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
-import { buildPairingConnectionPayload, encodePairingConnectionPayload, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
+import { buildPairingConnectionPayload, encodeCompactPairingConnectionPayload, encodePairingConnectionPayload, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
 import { RelayConflictNotice } from './RelayConflictNotice';
 import { AddDeviceFallbackOption } from './AddDeviceFallbackOption';
@@ -995,7 +995,7 @@ export const RemoteInstancesPage: React.FC = () => {
       });
       const encoded = encodePairingConnectionPayload(payload);
       setPairingUrl(encoded);
-      setPairingQrDataUrl(await QRCode.toDataURL(encoded, { width: 1024, margin: 2, errorCorrectionLevel: 'L' }));
+      setPairingQrDataUrl(await QRCode.toDataURL(encodeCompactPairingConnectionPayload({ ...payload, fingerprint: undefined }), { width: 1024, margin: 4, errorCorrectionLevel: 'L' }));
       setPairingCopied(false);
       pairingSeenPendingRef.current = false;
       setCreatedPairingId(pairing.id);
