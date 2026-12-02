@@ -1139,6 +1139,18 @@ const sessionsWithHelperNotifications = new Set();
 let resolveServerHandle = () => {};
 const serverHandleReady = new Promise((resolve) => { resolveServerHandle = resolve; });
 
+// The helper owns the macOS permission under its own bundle id, and macOS
+// asks once. Asking at startup, with the window open, puts the request in
+// front of the person instead of on the first notification the background
+// server posts after the app quit, where nobody answers it.
+const askForNotificationPermission = () => {
+  if (!macNotifier?.available || readSettingsRoot().nativeNotificationsEnabled !== true) return;
+  void macNotifier.authorize().then((status) => {
+    if (status === 'authorized') return;
+    log.warn(`[notifier] notification permission: ${status ?? 'unknown'}; macOS will not show OpenChamber notifications until it is allowed in System Settings > Notifications`);
+  });
+};
+
 const clearSessionNotifications = (sessionId) => {
   if (sessionsWithHelperNotifications.delete(sessionId)) macNotifier.removeSessions([sessionId]);
   const ids = deliveredNotificationIdsBySession.get(sessionId);
@@ -5485,6 +5497,7 @@ app.whenReady().then(async () => {
   initialStartup.resolve();
   replayDeferredAppEvents();
   scheduleCompileCacheSettle();
+  askForNotificationPermission();
 
 }).catch((error) => {
   if (state.quitInProgress || state.updateInstallPending || state.installingUpdate) return;

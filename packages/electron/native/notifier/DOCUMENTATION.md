@@ -16,8 +16,14 @@ macOS launch it again without arguments, and it opens the notification's `url`
 in the app it is bundled in, never in another copy that registered the same
 scheme (a canary next to the stable app, a test build). Started with
 `--remove`, it reads session ids, one per line, and removes the delivered
-notifications grouped under them (`thread`). It asks for permission on its
-first post, under its own bundle id.
+notifications grouped under them (`thread`). Permission belongs to its own
+bundle id, and macOS asks for it once. Main starts it with `--authorize` after
+the window opens while notifications are on, so the request appears in front
+of the person; it prints `authorized`, `denied` or `unavailable` (macOS refused
+to ask) and main logs anything but `authorized`. A post asks too when nothing
+was decided yet, and waits for the answer: a request the helper gave up on
+counts as a refusal. It runs as an accessory app, as `LSUIElement` declares,
+not a background-only one, which macOS may refuse the request.
 
 On macOS main starts the helper for one notification or removal at a time, so
 clearing a session never races a notification posted just before or after it.

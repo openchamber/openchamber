@@ -72,3 +72,25 @@ test('a pull request notification shown without the app links by an id the serve
 test('a reply notification shown without the app opens its session at that message', () => {
   assert.equal(JSON.parse(notifierLine({ title: 'Reply', sessionId: 'ses_1', messageId: 'msg 9' })).url, 'openchamber://session/ses_1?message=msg%209');
 });
+
+test('asking for notification permission reports what macOS answered, and an unreadable answer as unknown', { skip: process.platform === 'win32' }, async (t) => {
+  const { default: fs } = await import('node:fs');
+  const { default: os } = await import('node:os');
+  const { default: path } = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-notifier-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const helper = (output) => {
+    const binary = path.join(dir, `helper-${output.replace(/\W/g, '') || 'empty'}`);
+    fs.writeFileSync(binary, `#!/bin/sh\n[ "$1" = --authorize ] || exit 9\necho 'permission request failed' >&2\nprintf '%s\\n' '${output}'\n`, { mode: 0o755 });
+    return binary;
+  };
+  const warnings = [];
+  const ask = (binary, platform = 'darwin') => createNativeNotifier({ binary, appId: '', platform, log: { warn: (...args) => warnings.push(args.join(' ')) } }).authorize();
+  assert.equal(await ask(helper('authorized')), 'authorized');
+  assert.equal(await ask(helper('denied')), 'denied');
+  assert.equal(await ask(helper('unavailable')), 'unavailable');
+  assert.equal(await ask(helper('something else')), null);
+  assert.equal(await ask(helper('authorized'), 'linux'), null);
+  assert.equal(await ask(path.join(dir, 'missing')), null);
+  assert.ok(warnings.some((line) => line.includes('[notifier] permission request failed')));
+});

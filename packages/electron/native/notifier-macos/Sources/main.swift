@@ -20,12 +20,15 @@ final class NotifierDelegate: NSObject, NSApplicationDelegate, UNUserNotificatio
     private let center = UNUserNotificationCenter.current()
     private let posting = CommandLine.arguments.contains("--post")
     private let removing = CommandLine.arguments.contains("--remove")
+    private let authorizing = CommandLine.arguments.contains("--authorize")
     private var pending = 0
     private var inputEnded = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         center.delegate = self
-        if removing {
+        if authorizing {
+            authorize()
+        } else if removing {
             DispatchQueue.global(qos: .userInitiated).async { self.removeThreads() }
         } else if posting {
             center.requestAuthorization(options: [.alert, .sound]) { granted, error in
@@ -39,6 +42,30 @@ final class NotifierDelegate: NSObject, NSApplicationDelegate, UNUserNotificatio
             }
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { NSApp.terminate(nil) }
+        }
+    }
+
+    /// Asks for permission while someone is at the app, and prints the outcome
+    /// on stdout: authorized, denied, or unavailable when macOS refuses to ask.
+    /// An already decided permission is only read; macOS asks once per bundle.
+    private func authorize() {
+        let finish = { (status: String) in
+            print(status)
+            fflush(stdout)
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                self.center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+                    if let error { report("notification permission failed: \(error.localizedDescription)") }
+                    finish(granted ? "authorized" : error == nil ? "denied" : "unavailable")
+                }
+            case .denied:
+                finish("denied")
+            default:
+                finish("authorized")
+            }
         }
     }
 
@@ -130,5 +157,8 @@ final class NotifierDelegate: NSObject, NSApplicationDelegate, UNUserNotificatio
 let app = NSApplication.shared
 let delegate = NotifierDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.prohibited)
+// Accessory, as LSUIElement declares: no Dock icon or menu bar, but still an
+// app macOS may show the permission request for. A background-only
+// (.prohibited) process can be refused the request without it ever appearing.
+app.setActivationPolicy(.accessory)
 app.run()

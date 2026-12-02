@@ -76,6 +76,26 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
       runInTurn(['--remove'], `${sessionIds.join('\n')}\n`);
       return true;
     },
+    // macOS only: resolves to 'authorized', 'denied' or 'unavailable', or null
+    // when the helper could not say. It waits as long as the request is on
+    // screen: an unanswered request the helper gave up on counts as a refusal.
+    authorize: () => {
+      if (!available || platform !== 'darwin') return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const child = spawnProcess(binary, ['--authorize'], { stdio: ['ignore', 'pipe', 'pipe'] });
+        let output = '';
+        child.stdout.on('data', (chunk) => { output += String(chunk); });
+        child.stderr.on('data', (chunk) => log.warn(`[notifier] ${String(chunk).trim()}`));
+        child.once('error', (error) => {
+          log.warn('[notifier] could not ask for notification permission:', error?.message || error);
+          resolve(null);
+        });
+        child.once('close', () => {
+          const status = output.trim();
+          resolve(['authorized', 'denied', 'unavailable'].includes(status) ? status : null);
+        });
+      });
+    },
     settled: () => turns,
     close: () => kept?.stdin.end(),
   };
