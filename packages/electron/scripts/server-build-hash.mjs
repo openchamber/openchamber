@@ -1,0 +1,29 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const filesUnder = async (root) => {
+  const entries = await fs.readdir(root, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath ?? entry.path, entry.name))
+    .sort();
+};
+
+export const serverBuildHash = async ({ roots, files }) => {
+  const hash = crypto.createHash('sha256');
+  for (const root of roots) {
+    for (const file of await filesUnder(root)) {
+      hash.update(path.relative(root, file).split(path.sep).join('/'));
+      hash.update('\0');
+      hash.update(await fs.readFile(file));
+      hash.update('\0');
+    }
+  }
+  for (const file of files) {
+    hash.update(path.basename(file));
+    hash.update('\0');
+    hash.update(await fs.readFile(file));
+  }
+  return hash.digest('hex').slice(0, 16);
+};

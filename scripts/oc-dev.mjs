@@ -23,7 +23,7 @@
  * Direct unsupported commands fail with a clear error instead of relying on
  * prompts for safety.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,6 +59,7 @@ Actions:
   start-electron-app               Start Electron app in dev mode
   prepare-opencode-server          Bundle the OpenCode server for Electron
   build-electron-app               Build Electron app artifacts
+  install-electron-app             macOS: build the app and replace /Applications/OpenChamber.app
   start-vscode-extension           Build + launch VS Code extension host
   install-vscode-extension-local   Build, package, and install local VSIX
   create-release                   Validate and bump release version
@@ -215,6 +216,8 @@ function normalizeAction(action = '') {
     'opencode-server': 'prepare-opencode-server',
     'electron-opencode-server': 'prepare-opencode-server',
     'electron-build': 'build-electron-app',
+    'electron-install': 'install-electron-app',
+    'rebuild-desktop': 'install-electron-app',
     'vscode-dev': 'start-vscode-extension',
     'vscode-install-local': 'install-vscode-extension-local',
     release: 'create-release',
@@ -580,6 +583,43 @@ function buildElectronApp() {
   if (artifact) run('open', [artifact]);
 }
 
+const INSTALLED_APP = '/Applications/OpenChamber.app';
+
+/**
+ * Builds the app folder only (no installer), then a detached helper waits for
+ * the running app to quit, swaps /Applications/OpenChamber.app and opens it.
+ * The helper is detached because a project action runs inside OpenChamber's
+ * own server: with "Keep working after you quit" off, quitting the app stops
+ * that server and everything it started. The background server needs no
+ * step here: the new app keeps it when the server code is unchanged (a UI-only
+ * change) and replaces it when the code differs (`server-build.json`).
+ */
+function installElectronApp() {
+  if (!isMac) throw new Error('install-electron-app replaces /Applications/OpenChamber.app and runs on macOS only.');
+  prepareOpenCodeServer();
+  run('bun', ['run', 'electron:build', '--', '--dir'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  const distDir = path.join(repoRoot, 'packages/electron/dist');
+  const built = readdirSync(distDir)
+    .filter((name) => name.startsWith('mac'))
+    .map((name) => path.join(distDir, name, 'OpenChamber.app'))
+    .filter((candidate) => existsSync(candidate))
+    .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
+  if (!built) throw new Error(`No OpenChamber.app under ${distDir}`);
+  const appId = JSON.parse(readFileSync(path.join(repoRoot, 'packages/electron/package.json'), 'utf8')).build.appId;
+  const script = [
+    `osascript -e ${quote(`if application id "${appId}" is running then tell application id "${appId}" to quit`)} >/dev/null 2>&1 || true`,
+    `for i in $(seq 1 120); do pgrep -f ${quote(`${INSTALLED_APP}/Contents/MacOS/OpenChamber`)} >/dev/null || break; sleep 1; done`,
+    `if pgrep -f ${quote(`${INSTALLED_APP}/Contents/MacOS/OpenChamber`)} >/dev/null; then osascript -e ${quote('display notification "OpenChamber did not quit, so the new build was not installed." with title "oc-dev"')}; exit 1; fi`,
+    `rm -rf ${quote(`${INSTALLED_APP}.new`)} && ditto ${quote(built)} ${quote(`${INSTALLED_APP}.new`)}`,
+    `rm -rf ${quote(INSTALLED_APP)} && mv ${quote(`${INSTALLED_APP}.new`)} ${quote(INSTALLED_APP)}`,
+    `open ${quote(INSTALLED_APP)}`,
+  ].join(' && ');
+  const helper = spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' });
+  helper.unref();
+  log.success(`Built ${built}`);
+  log.info('OpenChamber quits now, the new build replaces /Applications/OpenChamber.app and opens. The background server restarts only if its code changed.');
+}
+
 function startVsCodeExtension() {
   const vscodeDir = path.join(repoRoot, 'packages/vscode');
   removeFilesByPrefixSuffix(vscodeDir, 'openchamber-', '.vsix');
@@ -644,6 +684,7 @@ async function chooseAction(config) {
     { value: 'mobile-tools', label: 'Mobile tools' },
     { value: 'start-electron-app', label: 'Start Electron app' },
     { value: 'prepare-opencode-server', label: 'Prepare bundled OpenCode server' },
+    ...(isMac ? [{ value: 'install-electron-app', label: 'Rebuild desktop app', hint: 'replaces /Applications/OpenChamber.app and reopens it' }] : []),
     { value: 'build-electron-app', label: 'Build Electron app' },
     { value: 'start-vscode-extension', label: 'Start VS Code extension' },
     { value: 'install-vscode-extension-local', label: 'Install VS Code extension locally' },
@@ -692,6 +733,9 @@ async function main() {
       break;
     case 'build-electron-app':
       buildElectronApp();
+      break;
+    case 'install-electron-app':
+      installElectronApp();
       break;
     case 'start-vscode-extension':
       startVsCodeExtension();

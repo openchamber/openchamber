@@ -18,3 +18,29 @@ describe('which server the desktop app runs', () => {
     expect(serverServiceSwitch({ OPENCHAMBER_DESKTOP_SERVICE: 'yes' })).toBe('default');
   });
 });
+
+describe('when a rebuilt app replaces the running server', () => {
+  test('the build id changes with the server code next to the service entry, so a rebuild never attaches to an older server', async () => {
+    const { default: fs } = await import('node:fs');
+    const { default: os } = await import('node:os');
+    const { default: path } = await import('node:path');
+    const { serviceBuildId } = await import('./desktop.mjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-build-id-'));
+    try {
+      const entry = path.join(dir, 'service.mjs');
+      fs.writeFileSync(entry, 'export {};');
+      const withoutServerBuild = serviceBuildId('2.9.0', entry);
+      fs.writeFileSync(path.join(dir, 'server-build.json'), JSON.stringify({ server: 'aaaa' }));
+      const first = serviceBuildId('2.9.0', entry);
+      fs.writeFileSync(path.join(dir, 'server-build.json'), JSON.stringify({ server: 'bbbb' }));
+      const second = serviceBuildId('2.9.0', entry);
+      expect(first).not.toBe(withoutServerBuild);
+      expect(second).not.toBe(first);
+      expect(second.startsWith(withoutServerBuild)).toBe(true);
+      fs.writeFileSync(path.join(dir, 'server-build.json'), '{"server":7}');
+      expect(serviceBuildId('2.9.0', entry)).toBe(withoutServerBuild);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

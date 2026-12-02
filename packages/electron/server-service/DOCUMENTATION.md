@@ -63,6 +63,13 @@ is open, the updater and SSH stay in main.
 - Main reuses a running service only when it is the same build and reads the
   same settings file (`buildId`, `launchKey`); otherwise it stops it and starts
   its own. A service that is stopping is waited out, never reused.
+- The build is the server code, not the app: `buildId` is the app version, the
+  hash of `service.mjs` and the hash `bundle-main.mjs` writes to
+  `dist-bundle/server-build.json` over the web server build, the bundled
+  OpenCode and `bun.lock`. The packaged window's UI comes from the app's own
+  resources, so a rebuild that changed only the UI keeps the running server and
+  its sessions, and one that changed the server replaces it even at the same
+  version. Without that file (a development checkout) only `service.mjs` counts.
 - Secrets never go on the command line. The login shell snapshot goes in a 0600
   file the service reads and deletes. The service removes every launch variable
   and `ELECTRON_RUN_AS_NODE` from its own environment before it starts children.
