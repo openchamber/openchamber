@@ -32,6 +32,8 @@ import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
+import { askOnFirstBackgroundQuit, createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
+import { backgroundQuitLabels, serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
@@ -369,6 +371,13 @@ const shouldHideMainWindowToTray = (browserWindow) => {
 };
 
 const quitRisk = createQuitRisk({ getServerHandle: () => state.serverHandle, getServerUrl: () => state.sidecarUrl });
+const backgroundServer = createBackgroundServer({ isServiceEnabled: isServerServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
+const quitAndStopServer = () => {
+  state.stopServerOnQuit = true;
+  state.quitConfirmed = true;
+  void requestQuitWithConfirmation();
+};
+const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer });
 
 const shutdownBackgroundServices = () => {
   if (!state.backgroundShutdownPromise) {
@@ -489,6 +498,8 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   if (state.quitInProgress) return;
   state.quitInProgress = true;
   log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit });
+  if (!relaunch && installOnQuit && keepsServerAfterQuit() && await backgroundServer.takeFirstQuitHint()
+    && await askOnFirstBackgroundQuit({ dialog, labels: backgroundQuitLabels(readPreferredLocale()) }) === 'quit-and-stop') state.stopServerOnQuit = true;
 
   try {
     await prepareForQuit();
@@ -513,6 +524,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 
 const requestQuitWithConfirmation = async () => {
+  if (keepsServerAfterQuit()) return performConfirmedQuit();
   await quitRisk.refresh();
 
   if (!quitRisk.requiresConfirmation()) {
@@ -1348,11 +1360,15 @@ const spawnLocalServer = async () => {
   return url;
 };
 
+const keepsServerAfterQuit = () => backgroundServer.keepsRunning() && !state.stopServerOnQuit && !state.updateInstallPending
+  && !(state.pendingUpdate?.downloaded && isDesktopAutoUpdateEnabled());
+
 const killSidecar = async () => {
   const handle = state.serverHandle;
   state.serverHandle = null;
   state.sidecarUrl = null;
   if (!handle) return;
+  if (handle.detach && keepsServerAfterQuit()) return handle.detach();
 
   await stopEmbeddedServer(handle, {
     launchFallback: launchDetachedOpenCodeKiller,
@@ -3436,6 +3452,7 @@ const trayLocaleRouter = createTrayLocaleRouter((locale) => state.trayController
 const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), log });
 
 const handleInvoke = async (browserWindow, command, args = {}) => {
+  if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
   if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
   switch (command) {
@@ -4638,6 +4655,7 @@ const buildMacMenu = (locale = 'en') => {
         roleItem('hideOthers', 'hideOthers'),
         { type: 'separator' },
         roleItem('quit', 'quit'),
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4739,6 +4757,7 @@ const buildAutoHiddenMenu = (locale = 'en') => {
         { label: t('commandPalette'), accelerator: 'Ctrl+P', click: () => dispatchAction('command-palette') },
         { type: 'separator' },
         roleItem('quit', 'quit'),
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4752,6 +4771,7 @@ const buildAutoHiddenMenu = (locale = 'en') => {
         { label: t('addWorkspace'), click: () => dispatchAction('change-workspace') },
         { type: 'separator' },
         roleItem('quit', 'quit'),
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4928,6 +4948,7 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
     requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
     hostStatusSnapshot: senderWindow === state.mainWindow ? takeBootStatusSnapshot() : null,
+    serverService: isServerServiceEnabled(),
   } : null;
 });
 
@@ -5112,6 +5133,7 @@ const dispatchTrayAction = async (action) => {
     app.quit();
     return;
   }
+  if (action.type === 'quit-and-stop-server') return quitAndStopServer();
 
   if (action.type === 'hide-main-window') {
     const target = (state.mainWindow && !state.mainWindow.isDestroyed())

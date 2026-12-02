@@ -229,6 +229,8 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
     getUpdateIdleStatus: () => request('getUpdateIdleStatus', null, { timeoutMs: 15_000 }).catch(() => ({ state: 'unknown' })),
     getManagedOpenCodePreflight: () => request('getManagedOpenCodePreflight').catch(() => false),
     mintOutsideFileGrant: (filePath, scopes) => request('mintOutsideFileGrant', { filePath, scopes }),
+    getServiceStatus: () => request('getServiceStatus'),
+    requestShutdown: () => request('shutdown', null, { timeoutMs: SHUTDOWN_REQUEST_TIMEOUT_MS }),
     stop,
     detach: () => {
       session?.socket.destroy();

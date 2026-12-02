@@ -9,6 +9,7 @@ import { mutateDesktopSettings } from '../settings-writer.mjs';
 import { ServiceAlreadyRunning, startControlServer } from './control-server.mjs';
 import { PROTOCOL_VERSION } from './protocol.mjs';
 import { launchKeyFor, readServiceLaunch } from './launch.mjs';
+import { backgroundServerBlockedReason } from './background.mjs';
 
 v8.setFlagsFromString('--no-sparkplug');
 startIdleHeapTrim();
@@ -91,17 +92,36 @@ const handlers = {
   getUpdateIdleStatus: () => (handle ? handle.getUpdateIdleStatus() : { state: 'unknown' }),
   getManagedOpenCodePreflight: () => (handle ? handle.getManagedOpenCodePreflight() : false),
   getOpenCodeProcessInfo: () => handle?.getOpenCodeProcessInfo() ?? null,
+  getServiceStatus: () => ({ pid: process.pid, startedAt, memoryBytes: process.memoryUsage().rss }),
   shutdown: () => {
     setImmediate(() => void stop('requested by the desktop app'));
     return true;
   },
 };
 
+const readSettings = () => {
+  try {
+    const parsed = settingsRootSchema.safeParse(JSON.parse(fs.readFileSync(launch.settingsPath, 'utf8')));
+    return parsed.success ? parsed.data : {};
+  } catch {
+    return {};
+  }
+};
+
+const keepsRunningWithoutWindow = async () => {
+  if (launch.keepRunning) return true;
+  const { readEnterprisePolicy } = await import('@openchamber/web/server/lib/enterprise-mode.js');
+  return backgroundServerBlockedReason({ serviceEnabled: true, policy: readEnterprisePolicy }) === null
+    && readSettings().desktopKeepServerRunning !== false;
+};
+
 const stopWithoutMainLater = () => {
-  if (launch.keepRunning) return;
   clearTimeout(leaseTimer);
   leaseTimer = setTimeout(() => {
-    if (!control?.hasMain()) void stop('no desktop app is attached');
+    if (control?.hasMain()) return;
+    void keepsRunningWithoutWindow().then((keep) => {
+      if (!keep && !control?.hasMain()) void stop('no desktop app is attached');
+    });
   }, launch.leaseGraceMs);
 };
 
@@ -129,15 +149,6 @@ try {
 
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => void stop(signal));
 stopWithoutMainLater();
-
-const readSettings = () => {
-  try {
-    const parsed = settingsRootSchema.safeParse(JSON.parse(fs.readFileSync(launch.settingsPath, 'utf8')));
-    return parsed.success ? parsed.data : {};
-  } catch {
-    return {};
-  }
-};
 
 const desktopUpdaterUnavailable = { available: false, installBlocked: 'desktop-host' };
 const askMain = (method) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : Promise.resolve(desktopUpdaterUnavailable));

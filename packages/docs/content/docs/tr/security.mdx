@@ -117,6 +117,18 @@ OpenChamber birkaç herkese açık skill kataloğuyla gelir (Anthropic, OpenAI, 
 
 Ayarlar bundan sonra yalnızca kişilerin kendi eklediği katalogları sunar ve OpenChamber doğrudan istense bile yerleşik bir kataloğu yüklemez. Kullanıcı bunları kendisi ayarlayabildiği için bunun bir ortam değişkeni yoktur.
 
+### Masaüstü sunucusunun arka planda çalışmasını engelleme
+
+Masaüstü uygulaması kapatıldıktan sonra sunucusunu çalışır durumda bırakır; böylece ajanlar, zamanlanmış görevler ve uzaktan erişim devam eder. Sunucunun uygulamayla birlikte durması için bunu ilke dosyasında kapatın. Kurumsal mod açık olsun ya da olmasın çalışır.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Ayarlar bu seçeneği yönetici tarafından kapatılmış olarak gösterir ve uygulamadan çıkmak sunucuyu da durdurur. Kullanıcı bunu kendisi ayarlayabileceği için bir ortam değişkeni yoktur.
+
 ### Örnekler
 
 Politika dosyasını bir Mac'e koymak için Terminal'de yönetici olarak şunu çalıştırın:

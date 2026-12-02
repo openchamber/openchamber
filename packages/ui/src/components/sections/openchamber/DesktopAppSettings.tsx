@@ -15,6 +15,7 @@ import {
   setDesktopMinimizeToTray,
 } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { isDesktopServerServiceActive } from '@/lib/desktopServerService';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { formatShortcutForDisplay, getCustomizableShortcutActions, UNASSIGNED_SHORTCUT } from '@/lib/shortcuts';
 import {
@@ -26,6 +27,7 @@ import {
 import { useUIStore } from '@/stores/useUIStore';
 
 import { DesktopQuakeModeSettings } from './DesktopQuakeModeSettings';
+import { DesktopServerSettings } from './DesktopServerSettings';
 import { saveDesktopRestartDrafts, useDesktopRestartDrafts } from './desktopRestartDrafts';
 import { ShortcutRecordingDialog } from './ShortcutRecordingDialog';
 import { useDesktopQuakeMode } from './useDesktopQuakeMode';
@@ -277,7 +279,7 @@ export const DesktopAppSettings: React.FC = () => {
     }
   }, [draftLinuxNativeFrame, draftMacMenuBarEnabled, t]);
 
-  const hasAppSettings = launchAtLoginSupported || isMacDesktop || isLinuxDesktop || minimizeToTraySupported || keepAwakeSupported || dockBadgeSupported;
+  const hasAppSettings = isDesktopServerServiceActive() || launchAtLoginSupported || isMacDesktop || isLinuxDesktop || minimizeToTraySupported || keepAwakeSupported || dockBadgeSupported;
 
   if (!hasAppSettings) {
     return null;
@@ -286,6 +288,7 @@ export const DesktopAppSettings: React.FC = () => {
   return (
     <SettingsSection title={t('settings.layout.general.desktopApp.title')} contentClassName="space-y-3">
       <div className={SETTINGS_OPTION_STACK_CLASS}>
+        <DesktopServerSettings onError={setAppError} />
         {launchAtLoginSupported ? (
           <SettingsCheckboxRow
             settingsItem="sessions.desktop-launch-at-login"

@@ -117,6 +117,18 @@ O OpenChamber vem com alguns catálogos públicos de skills (Anthropic, OpenAI, 
 
 As configurações passam a oferecer só os catálogos que as pessoas adicionam, e o OpenChamber não carrega um embutido nem se for pedido diretamente. Não há variável de ambiente para isso, porque o usuário pode defini-las.
 
+### Impedir que o servidor do desktop rode em segundo plano
+
+O app de desktop mantém o servidor rodando depois que as pessoas saem dele, para que agentes, agendamentos e acesso remoto continuem. Para parar o servidor sempre que o app fechar, desative isso no arquivo de política. Funciona com ou sem o modo empresarial.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+As configurações passam a mostrar a opção como desativada pelo administrador, e sair do app também para o servidor. Não há variável de ambiente para isso, já que um usuário pode defini-la por conta própria.
+
 ### Exemplos
 
 Para colocar o arquivo de política num Mac, rode no Terminal como administrador:

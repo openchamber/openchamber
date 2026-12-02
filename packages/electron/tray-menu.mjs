@@ -1,6 +1,8 @@
 
 import { menuLabel, normalizeMenuLocale } from './menu-locales.mjs';
 import { trayLabel } from './tray-locales.mjs';
+import { isServerServiceEnabled } from './server-service/desktop.mjs';
+import { serverServiceLabel } from './server-service/locales.mjs';
 
 const isLinux = process.platform === 'linux';
 
@@ -149,12 +151,14 @@ export const buildTrayMenuTemplate = (snapshot, { onAction, statusIcons, locale 
       { label: t('hideWindow'), click: () => onAction({ type: 'hide-main-window' }) },
       { type: 'separator' },
       { label: menuLabel(locale, 'close'), click: () => onAction({ type: 'quit' }) },
+      { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: () => onAction({ type: 'quit-and-stop-server' }) },
     );
   } else {
     template.push(
       { label: t('showApp'), click: () => onAction({ type: 'show-main-window' }) },
       { type: 'separator' },
       { label: t('quitApp'), click: () => onAction({ type: 'quit' }) },
+      { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: () => onAction({ type: 'quit-and-stop-server' }) },
     );
   }
 

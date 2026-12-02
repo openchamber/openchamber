@@ -64,6 +64,7 @@ describe('enterprise policy', () => {
       allowLocalExtensions: false,
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: false,
+      desktopBackgroundServer: true,
     });
   });
 
@@ -94,6 +95,20 @@ describe('enterprise policy', () => {
       allowLocalExtensions: false,
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: false,
+      desktopBackgroundServer: true,
+    });
+  });
+
+  describe('the desktop background server', () => {
+    it('is allowed unless the policy file turns it off, with or without enterprise mode', () => {
+      expect(readEnterprisePolicy(machine({})).desktopBackgroundServer).toBe(true);
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"desktopBackgroundServer": false}' })).desktopBackgroundServer).toBe(false);
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' })).desktopBackgroundServer).toBe(true);
+    });
+
+    it('is never taken from the environment, and a broken file turns it off', () => {
+      expect(readEnterprisePolicy(machine({}, { env: { OPENCHAMBER_DESKTOP_BACKGROUND_SERVER: '0' } })).desktopBackgroundServer).toBe(true);
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{not json' })).desktopBackgroundServer).toBe(false);
     });
   });
 

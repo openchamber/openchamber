@@ -188,6 +188,15 @@ export const createDesktopServerService = ({
     getManagedOpenCodePreflight: () => (current ? current.getManagedOpenCodePreflight() : Promise.resolve(false)),
     mintOutsideFileGrant: (filePath, scopes) => require().mintOutsideFileGrant(filePath, scopes),
     getOpenCodeProcessInfo: () => current?.getOpenCodeProcessInfo() ?? null,
+    getServiceStatus: () => require().getServiceStatus(),
+    restart: () => require().requestShutdown(),
+    detach: () => {
+      stopping = true;
+      releaseHold?.(false);
+      releaseHold = null;
+      current?.detach();
+      current = null;
+    },
     stop: async () => {
       stopping = true;
       releaseHold?.(false);
