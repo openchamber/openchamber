@@ -42,6 +42,7 @@ test('lowercase no_proxy wins over NO_PROXY, as in Node', () => {
 test('loopback always connects directly, and NO_PROXY=* stays bypass-all', () => {
   assert.equal(noProxyWithLoopback(undefined), 'localhost,127.0.0.1,::1,[::1]');
   assert.equal(noProxyWithLoopback(' * '), '*');
+  assert.equal(noProxyWithLoopback('internal.example, *'), 'internal.example,localhost,127.0.0.1,::1,[::1]');
 });
 
 const hasOpenSsl = (() => {
@@ -53,9 +54,19 @@ const hasOpenSsl = (() => {
   }
 })();
 
+const nodeInstallsEnvProxy = () => {
+  const env = { ...process.env, NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:1', NODE_NO_WARNINGS: '1' };
+  delete env.NODE_OPTIONS;
+  const probe = "const name = (v) => globalThis[Symbol.for('undici.globalDispatcher.' + v)]?.constructor?.name; process.stdout.write(String(name(1) === 'EnvHttpProxyAgent' || name(2) === 'EnvHttpProxyAgent'))";
+  return execFileSync(process.execPath, ['-e', probe], { env, encoding: 'utf8' }) === 'true';
+};
+
 const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
   const env = { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' };
-  for (const name of ['NODE_USE_ENV_PROXY', 'NODE_OPTIONS', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']) delete env[name];
+  const cleared = new Set(['NODE_USE_ENV_PROXY', 'NODE_OPTIONS', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']);
+  for (const name of Object.keys(env)) {
+    if (cleared.has(name.toUpperCase())) delete env[name];
+  }
   if (envProxy) Object.assign(env, { NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1' });
   const child = spawn(process.execPath, [fixture, certDir, mode, client], {
     env,
@@ -73,6 +84,8 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
   t.after(() => fs.rmSync(certDir, { recursive: true, force: true }));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(certDir, 'key.pem'), '-out', path.join(certDir, 'cert.pem'), '-days', '1', '-subj', '/CN=localhost'], { stdio: 'ignore' });
 
+  const nodeProxyAvailable = nodeInstallsEnvProxy();
+  if (Number(process.versions.node.split('.')[0]) >= 24) assert.equal(nodeProxyAvailable, true);
   const [before, direct, withUndici, withGlobalFetch] = await Promise.all([
     runFixture(certDir, 'default', 'undici', { envProxy: false }),
     runFixture(certDir, 'http1', 'undici', { envProxy: false }),
@@ -92,8 +105,8 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
   for (const run of [withUndici, withGlobalFetch]) {
     assert.equal(run.code, 0, run.stderr);
     const { nodeProxy, ...requests } = JSON.parse(run.stdout.split('\n')[0]);
-    if (Number(process.versions.node.split('.')[0]) >= 24) assert.equal(nodeProxy, true);
-    assert.deepEqual(requests, nodeProxy ? { loopback: '1.1', proxied: '1.1', plainProxied: 'plain', tunnels: 2 } : directRequests);
+    assert.equal(nodeProxy, nodeProxyAvailable);
+    assert.deepEqual(requests, nodeProxyAvailable ? { loopback: '1.1', proxied: '1.1', plainProxied: 'plain', tunnels: 2 } : directRequests);
     assert.match(run.stdout, /survived/);
   }
 });

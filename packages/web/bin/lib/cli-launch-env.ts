@@ -20,7 +20,15 @@ const LAUNCH_SETTINGS = new Set([
   'OPENCHAMBER_SKIP_OPENCODE_START',
 ]);
 
-const URL_CREDENTIALS = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i;
+const withoutUrlCredentials = (value: string) => {
+  const trimmed = value.trim();
+  if (!URL.canParse(trimmed)) return value;
+  const url = new URL(trimmed);
+  if (url.username === '' && url.password === '') return value;
+  url.username = '';
+  url.password = '';
+  return url.href;
+};
 
 const launchEnvSchema = z.record(z.string(), z.string());
 
@@ -35,7 +43,7 @@ const launchSettingsOf = (entries: [string, string | undefined][], platform: Nod
   const settings = new Map<string, string>();
   for (const [name, value] of entries) {
     const setting = launchSettingName(name, platform);
-    if (setting !== null && value !== undefined && !URL_CREDENTIALS.test(value)) settings.set(setting, value);
+    if (setting !== null && value !== undefined) settings.set(setting, withoutUrlCredentials(value));
   }
   return launchEnvSchema.parse(Object.fromEntries(settings));
 };

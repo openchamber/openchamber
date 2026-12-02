@@ -9,7 +9,8 @@ export const nodeUsesEnvProxy = (scope = globalThis) => NODE_DISPATCHER_SYMBOLS.
 export const noProxyWithLoopback = (value) => {
   const listed = (value ?? '').trim();
   if (listed === '*') return listed;
-  return [listed, ...LOOPBACK_HOSTS].filter(Boolean).join(',');
+  const entries = listed.split(/[\s,]+/).filter((entry) => entry && entry !== '*');
+  return [...entries, ...LOOPBACK_HOSTS].join(',');
 };
 
 export const createHttp1Dispatcher = (undici, { env = process.env, envProxy = nodeUsesEnvProxy() } = {}) => (
