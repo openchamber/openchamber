@@ -1406,7 +1406,8 @@ const killSidecar = async () => {
   state.serverHandle = null;
   state.sidecarUrl = null;
   const starting = state.startingServer;
-  if (!handle && !keepsServerAfterQuit() && serverServiceEnabled() && process.env.OPENCHAMBER_SKIP_LOCAL_SERVER !== '1') {
+  const stopAsked = state.stopServerOnQuit || state.updateInstallPending;
+  if (!handle && serverServiceEnabled() && (stopAsked || (!keepsServerAfterQuit() && process.env.OPENCHAMBER_SKIP_LOCAL_SERVER !== '1'))) {
     const stopping = starting ? starting.stop() : stopRunningService({ userDataDir: app.getPath('userData'), log });
     await Promise.race([stopping, new Promise((resolve) => setTimeout(resolve, STARTING_SERVER_STOP_LIMIT_MS))])
       .catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
