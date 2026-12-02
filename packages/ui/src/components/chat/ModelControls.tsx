@@ -913,7 +913,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             return;
         } else if (!recordModel.outranksSaved && shouldPreserveManualModelOverride({
             selectionSource: useConfigStore.getState().selectionSource,
-            savedSessionModel,
+            savedSessionModel, sessionModelPick: recordModel.pick,
             candidate: latestLoadedUserChoice,
         })) {
             if (savedSessionModel) {

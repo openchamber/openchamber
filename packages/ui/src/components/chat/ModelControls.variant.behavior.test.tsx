@@ -1402,6 +1402,29 @@ describe('ModelControls effort restore', () => {
       }
     });
 
+    test('an unsent model pick survives a visit to a new session draft', async () => {
+      withModels();
+      useConfigStore.setState({ selectionSource: 'manual' });
+      useSelectionStore.getState().pickSessionModel(SESSION_ID, PROVIDER_ID, MODEL_ID);
+      setSessionRecord(recordWith(OTHER_MODEL_ID));
+      const { cleanup } = await renderModelControls();
+      try {
+        expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+
+        // Opening a draft applies the defaults, which the config store marks as automatic.
+        await act(async () => {
+          useSessionUIStore.setState({ currentSessionId: null });
+          useConfigStore.setState({ currentModelId: THIRD_MODEL_ID, selectionSource: 'auto' });
+        });
+        await switchSession(SESSION_ID);
+
+        expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+        expect(useSelectionStore.getState().getSessionModelPick(SESSION_ID)).toEqual({ providerId: PROVIDER_ID, modelId: MODEL_ID });
+      } finally {
+        await cleanup();
+      }
+    });
+
     test('[issue-7456] a kept selection that is no pick shows the model the session runs on', async () => {
       withModels();
       // A selection saved here earlier, with no record of which session model this tab followed.
