@@ -33,6 +33,11 @@
       "description": "Effect follows the version the pinned @opencode packages depend on; a second Effect runtime in the bundle breaks the embedded OpenCode. Lift it with the OpenCode bump",
       "matchPackageNames": ["effect", "@effect/**"],
       "enabled": false
+    },
+    {
+      "description": "@lydell/node-pty must equal the version @opencode/core pins (prepare-opencode-server.mjs refuses any other); lift it with the OpenCode bump",
+      "matchPackageNames": ["@lydell/node-pty"],
+      "enabled": false
     }
   ]
 }
