@@ -28,7 +28,18 @@ window options live in `early-startup.mjs` so the early window and any later
 main window are built from one definition; both bundles import that module at
 runtime rather than inlining it, or the handoff would see two copies.
 Window state is saved only while the main window is not minimized, so transient
-minimized bounds cannot replace the last normal size or maximized state.
+minimized bounds cannot replace the last normal size or maximized state. A
+maximized or fullscreen window saves the windowed size it had before, so
+un-maximizing after a restart returns to that size instead of the work area.
+State written by an older build while maximized or fullscreen holds only the
+maximized work-area or fullscreen display size and no `boundsSource`, so startup
+ignores that size once and opens the window at its default windowed size on the
+same display, picked by the saved rectangle; the next save records the windowed
+size again. On macOS Electron's `getNormalBounds()` keeps the frame from the
+app's last own resize, so a user resize followed by the green button or a
+title-bar zoom would report the older size; the windowed rectangle last read
+from the window wins there. Quit waits for a geometry write already started,
+including one from a window that has closed, before the process exits.
 
 Linux startup enables Chromium's speech-dispatcher backend before `ready` for
 Browser read-aloud. It uses the host's `libspeechd` and speech-dispatcher service

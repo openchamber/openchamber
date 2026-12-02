@@ -6,6 +6,12 @@ export const createWindowGeometryState = ({
 }) => {
   const revisions = new Map();
   const timers = new Map();
+  const writes = new Set();
+
+  const track = (write) => {
+    writes.add(write);
+    void write.catch(() => {}).finally(() => writes.delete(write));
+  };
 
   const cancel = (browserWindow) => {
     if (!browserWindow) return;
@@ -40,16 +46,18 @@ export const createWindowGeometryState = ({
     };
 
     if (immediate) {
-      void run();
+      track(run());
       return;
     }
 
     let timer;
     timer = setTimeoutFn(() => {
-      void run(timer);
+      track(run(timer));
     }, delayMs);
     timers.set(key, timer);
   };
 
-  return { schedule, cancel };
+  const settled = () => Promise.allSettled([...writes]).then(() => undefined);
+
+  return { schedule, cancel, settled };
 };

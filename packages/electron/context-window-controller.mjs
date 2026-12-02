@@ -1,4 +1,4 @@
-import { clampWindowBoundsToVisibleWorkArea, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readSettingsRoot } from './early-startup.mjs';
+import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readSettingsRoot, resolveRestoredWindowBounds } from './early-startup.mjs';
 import { getWindowStateSnapshot } from './window-state.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
 import { showWindow } from './window-hide.mjs';
@@ -88,7 +88,8 @@ export const createContextWindowController = ({
     });
     panel.__ocContextWindowOwnerId = ownerId;
     if (saved.bounds) {
-      panel.setBounds(clampWindowBoundsToVisibleWorkArea(saved.bounds));
+      const restoredBounds = resolveRestoredWindowBounds(saved.bounds);
+      if (restoredBounds) panel.setBounds(restoredBounds);
       if (saved.bounds.maximized) panel.maximize();
     }
     for (const event of ['resize', 'move']) panel.on(event, () => geometry.schedule(panel));
