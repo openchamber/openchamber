@@ -88,7 +88,7 @@ export const createProjectDirectoryRuntime = (dependencies: ProjectDirectoryDepe
     } catch (error) {
       const err = error;
       if (isDirectoryError(err) && err.code === 'ENOENT') {
-        return { ok: false, error: 'Directory not found' };
+        return { ok: false, error: 'Directory not found', reason: 'not-found', requestedDirectory: resolved };
       }
       if (isDirectoryError(err) && err.code === 'EACCES') {
         return { ok: false, error: 'Access to directory denied' };

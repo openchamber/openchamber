@@ -5,10 +5,23 @@
 Project directory activation and server-owned project config storage.
 `POST /api/openchamber/directory` validates a path, adds it to OpenChamber's
 project list if needed, and saves `activeProjectId` and `lastDirectory`.
-`{ create: true }` creates the directory before validation, including outside
-the previously active workspace. It does not restart OpenCode. If creation
-succeeds but validation or settings persistence fails, the directory remains;
-the route reports failure rather than removing files it may not own.
+`{ create: true }` creates the directory only when validation reports that it
+does not exist, including outside the previously active workspace, and then
+validates the created path. A path that validation refuses is never created.
+It does not restart OpenCode. If settings persistence fails after creation, the
+directory remains; the route reports failure rather than removing files it may
+not own.
+
+### Why validation runs before creation
+
+`{ create: true }` means "make this directory if it is missing", not "make it
+before checking it". The route validates first; only a `not-found` result
+creates the directory, and it creates the resolved path the validator reports
+as `requestedDirectory`, so creation and validation use the same resolution.
+The earlier order created first and validated second, so a refused path such as
+an isolated-space folder left a new directory behind, and `~/project` created a
+literal `~` folder in the server's working directory while validation expanded
+the same input under the home directory.
 
 Server-owned storage for a project's per-user config file,
 `~/.config/openchamber/projects/<projectId>.json`. The file holds two

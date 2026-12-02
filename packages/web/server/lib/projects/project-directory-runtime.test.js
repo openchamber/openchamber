@@ -92,7 +92,7 @@ describe('project directory runtime', () => {
 
       const result = await runtime.validateDirectoryPath('/nonexistent');
 
-      expect(result).toEqual({ ok: false, error: 'Directory not found' });
+      expect(result).toEqual({ ok: false, error: 'Directory not found', reason: 'not-found', requestedDirectory: '/nonexistent' });
     });
 
     it('returns error when access is denied', async () => {
@@ -118,7 +118,7 @@ describe('project directory runtime', () => {
 
       const result = await runtime.validateDirectoryPath('/deleted-after-stat');
 
-      expect(result).toEqual({ ok: false, error: 'Directory not found' });
+      expect(result).toEqual({ ok: false, error: 'Directory not found', reason: 'not-found', requestedDirectory: '/deleted-after-stat' });
     });
   });
 
