@@ -663,6 +663,18 @@ describe('fs write', () => {
       expect(await nativeFs.readFile(file)).toEqual(bytes);
     });
 
+    // Polish in Windows-1250 decodes as Windows-1252 symbols inside words (za¿ó³æ):
+    // shown that way it cannot be edited correctly, so it opens read-only.
+    it.each([
+      ['Polish in Windows-1250', 'Lista zakup\xf3w\nza\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1\nmas\xb3o 5 z\xb3\n', 'unknown'],
+      ['Spanish and units in Windows-1252', '\xbfQu\xe9 tal? \xa3 5, 2 m\xb2\n', 'windows-1252'],
+    ])('reads %s as %s', async (_name, latin1, encoding) => {
+      const file = path.join(repo, 'legacy.txt');
+      await nativeFs.writeFile(file, Buffer.from(latin1, 'latin1'));
+
+      expect((await read(file)).getHeader('x-file-encoding')).toBe(encoding);
+    });
+
     it('opens a file of unrecognized encoding but refuses to save over it', async () => {
       const file = path.join(repo, 'cyrillic.txt');
       const bytes = Buffer.from('\xcf\xf0\xe8\xe2\xb3\xf2 \xf1\xe2\xb3\xf2\n', 'latin1');

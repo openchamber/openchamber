@@ -46,6 +46,8 @@ const isTextControlByte = (byte: number) => byte === 0x09 || byte === 0x0a || by
 
 const THREE_NON_ASCII_LETTERS = /(?:(?=\P{ASCII})\p{L}){3}/u;
 
+const CENTRAL_EUROPEAN_LETTER_AS_SYMBOL = /\p{L}[£¥¯³¹¿]/u;
+
 const decodeWindows1252 = (bytes: Uint8Array): string | null => {
   const codeUnits = new Uint16Array(bytes.length);
   let index = 0;
@@ -62,7 +64,7 @@ const decodeWindows1252 = (bytes: Uint8Array): string | null => {
 export const detectTextEncoding = (bytes: Uint8Array): TextEncoding => {
   if (isUtf8(bytes)) return 'utf-8';
   const text = decodeWindows1252(bytes);
-  if (text === null || THREE_NON_ASCII_LETTERS.test(text)) return 'unknown';
+  if (text === null || THREE_NON_ASCII_LETTERS.test(text) || CENTRAL_EUROPEAN_LETTER_AS_SYMBOL.test(text)) return 'unknown';
   return 'windows-1252';
 };
 
