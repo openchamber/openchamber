@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import {
@@ -18,6 +19,7 @@ import {
   BOOT_STATUS_MAX_AGE_MS,
   createBootStatusSeed,
   seedGlobalSessionStatusFromHost,
+  seedHostStatusWhenSessionListLoads,
 } from './host-session-status-seed';
 import { resetSessionOrdering } from './session-ordering';
 import { resetSessionActivityTiming, useSessionActivityTimingStore } from './session-activity-timing';
@@ -348,6 +350,68 @@ describe('seedGlobalSessionStatusFromHost', () => {
       late.apply();
       expect(asks).toBe(before);
     });
+  });
+
+  test('a form the stream-ready seed could not place is picked up once the session list loads', async () => {
+    snapshot = {
+      serverTime: NOW,
+      sessions: {},
+      pending: { 'late-session': { permissions: [], forms: [{ id: 'form', sessionID: 'late-session', title: 'Answer' }], pages: [] } },
+    };
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+    const stop = seedHostStatusWhenSessionListLoads();
+    try {
+      await seedGlobalSessionStatusFromHost();
+      expect(useGlobalBlockingRequestsStore.getState().bySession.has('late-session')).toBe(false);
+
+      const indexed = new Promise<void>((resolve) => {
+        const unsubscribe = useGlobalBlockingRequestsStore.subscribe((state) => {
+          if (!state.bySession.has('late-session')) return;
+          unsubscribe();
+          resolve();
+        });
+      });
+      useGlobalSessionsStore.getState().applySnapshot([session('late-session', '/repo')], [], 'ready');
+      expect(requests).toBe(2);
+      await indexed;
+      expect(useGlobalBlockingRequestsStore.getState().bySession.get('late-session')?.forms.map(form => form.id)).toEqual(['form']);
+    } finally {
+      stop();
+    }
+  });
+
+  test('a new server does not join the previous server\'s request', async () => {
+    const previousKey = getRuntimeKey();
+    const slow = deferredSnapshot();
+    opencodeClient.getHostSessionStatusSnapshot = () => slow.promise;
+    const old = seedGlobalSessionStatusFromHost();
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://next-server.test', runtimeKey: 'next-server' });
+    try {
+      useGlobalSessionsStore.getState().applySnapshot([session('late-session', '/repo')], [], 'ready');
+      snapshot = {
+        serverTime: NOW,
+        sessions: {},
+        pending: { 'late-session': { permissions: [], forms: [{ id: 'form', sessionID: 'late-session', title: 'Answer' }], pages: [] } },
+      };
+      opencodeClient.getHostSessionStatusSnapshot = async () => {
+        requests += 1;
+        return snapshot;
+      };
+      const current = seedGlobalSessionStatusFromHost();
+      slow.resolve({ serverTime: NOW, sessions: {} });
+      await Promise.all([old, current]);
+      expect(requests).toBe(1);
+      expect(useGlobalBlockingRequestsStore.getState().bySession.get('late-session')?.forms.map(form => form.id)).toEqual(['form']);
+
+      const slower = deferredSnapshot();
+      opencodeClient.getHostSessionStatusSnapshot = () => slower.promise;
+      const pending = seedGlobalSessionStatusFromHost();
+      expect(seedGlobalSessionStatusFromHost()).toBe(pending);
+      slower.resolve(null);
+      await pending;
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: previousKey || 'local' });
+    }
   });
 
   test('coalesces overlapping calls into one request', async () => {
