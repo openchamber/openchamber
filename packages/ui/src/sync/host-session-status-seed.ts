@@ -54,6 +54,13 @@ const isHeldHere = (sessionId: string, activeSessionIds: ReadonlySet<string>): b
 );
 
 let inFlight: { runtimeKey: string; promise: Promise<void> } | null = null;
+let readAgain = false;
+
+export const reseedGlobalSessionStatusFromHost = (): Promise<void> => {
+  if (!inFlight || inFlight.runtimeKey !== getRuntimeKey()) return seedGlobalSessionStatusFromHost();
+  readAgain = true;
+  return inFlight.promise;
+};
 
 export const seedGlobalSessionStatusFromHost = (): Promise<void> => {
   const runtimeKey = getRuntimeKey();
@@ -87,7 +94,11 @@ export const seedGlobalSessionStatusFromHost = (): Promise<void> => {
     applyHostTurnStarts(buildHostTurnStarts(snapshot, (sessionId) => held.has(sessionId)), held, { requestedAt, answeredAt });
     if (snapshot.context) seedSessionContextFromHost(new Map(Object.entries(snapshot.context)), contextSince);
   })().finally(() => {
-    if (inFlight?.promise === promise) inFlight = null;
+    if (inFlight?.promise !== promise) return;
+    inFlight = null;
+    if (!readAgain) return;
+    readAgain = false;
+    void seedGlobalSessionStatusFromHost().catch(() => undefined);
   });
   inFlight = { runtimeKey, promise };
   return promise;

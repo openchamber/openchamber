@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { collectDesktopUpdateIdle, createDesktopUpdateActiveSessionReadiness, type DesktopUpdateIdleParts } from './desktop-update-idle-status.js';
 
@@ -46,6 +46,28 @@ describe('desktop update active-session reconciliation', () => {
     connected = false;
     await readiness.connect();
     expect(readiness.isReady()).toBe(false);
+  });
+
+  it('reads again by itself after a failed read while the connection stays up', async () => {
+    vi.useFakeTimers();
+    try {
+      let statuses: Record<string, { type: string }> | null = null;
+      let announced = 0;
+      const readiness = createDesktopUpdateActiveSessionReadiness({
+        readStatuses: async () => statuses,
+        isConnected: () => true,
+        adoptRunning: () => {},
+        onReconciled: () => { announced += 1; },
+      });
+      await readiness.connect();
+      expect(readiness.isReady()).toBe(false);
+      statuses = { running: { type: 'busy' } };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(readiness.isReady()).toBe(true);
+      expect(announced).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects a stale reconnect read even when it finishes after the newer connection', async () => {

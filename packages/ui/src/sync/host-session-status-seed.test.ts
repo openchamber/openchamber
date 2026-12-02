@@ -13,6 +13,7 @@ import {
   HOST_STATUS_SEED_MAX_AGE_MS,
   buildHostStatusSeedEvents,
   buildHostTurnStarts,
+  reseedGlobalSessionStatusFromHost,
   seedGlobalSessionStatusFromHost,
   seedHostStatusWhenSessionListLoads,
 } from './host-session-status-seed';
@@ -345,6 +346,25 @@ describe('seedGlobalSessionStatusFromHost', () => {
       await seedGlobalSessionStatusFromHost();
       expect(useGlobalBlockingRequestsStore.getState().bySession).toBe(before);
     }
+  });
+
+  test('an incomplete snapshot adds the pages it knows and keeps the ones it does not list', async () => {
+    askPage('waiting');
+    snapshot = { serverTime: NOW, sessions: {}, pending: { 'settled-here': pending(['new']) }, complete: false };
+    await seedGlobalSessionStatusFromHost();
+    expect(pages().map(page => page.id)).toEqual(['waiting', 'new']);
+  });
+
+  test('a reseed asked while a read is in flight reads once more after it', async () => {
+    const deferred = deferredSnapshot();
+    let reads = 0;
+    opencodeClient.getHostSessionStatusSnapshot = () => (++reads === 1 ? deferred.promise : Promise.resolve({ serverTime: NOW, sessions: {} }));
+    const first = seedGlobalSessionStatusFromHost();
+    void reseedGlobalSessionStatusFromHost();
+    deferred.resolve({ serverTime: NOW, sessions: {}, complete: false });
+    await first;
+    await seedGlobalSessionStatusFromHost();
+    expect(reads).toBe(2);
   });
 
   test('an unchanged snapshot preserves references and a reset rejects an old in-flight seed', async () => {

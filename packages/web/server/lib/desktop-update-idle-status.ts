@@ -3,6 +3,8 @@ import { readSessionActivity, type SessionStateReader, type DesktopUpdateIdle } 
 
 type DesktopUpdateTerminal = { status: string; mode?: string | null };
 
+const RECONCILE_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
+
 type LiveWork = {
   load: () => Promise<void>;
   hasLiveWork: () => boolean;
@@ -22,13 +24,36 @@ export const createDesktopUpdateActiveSessionReadiness = ({
   let generation = 0;
   let reconciled = false;
   let inFlight: Promise<void> | null = null;
+  let failedReads = 0;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+
+  const cancelRetry = () => {
+    if (retry) clearTimeout(retry);
+    retry = null;
+  };
+
+  const retryLater = (current: number) => {
+    const delay = RECONCILE_RETRY_MS[Math.min(failedReads, RECONCILE_RETRY_MS.length - 1)];
+    failedReads += 1;
+    cancelRetry();
+    retry = setTimeout(() => {
+      retry = null;
+      if (current === generation && isConnected() && !reconciled && !inFlight) void connect();
+    }, delay);
+    retry.unref?.();
+  };
 
   const reconcile = async () => {
     const current = ++generation;
     reconciled = false;
     const readAt = Date.now();
     const statuses = await readStatuses();
-    if (current !== generation || !isConnected() || !statuses) return;
+    if (current !== generation || !isConnected()) return;
+    if (!statuses) {
+      retryLater(current);
+      return;
+    }
+    failedReads = 0;
     adoptRunning(Object.keys(statuses), readAt);
     reconciled = true;
     onReconciled();
@@ -47,6 +72,8 @@ export const createDesktopUpdateActiveSessionReadiness = ({
       generation += 1;
       reconciled = false;
       inFlight = null;
+      failedReads = 0;
+      cancelRetry();
     },
     connect,
     ensureReady: async () => {

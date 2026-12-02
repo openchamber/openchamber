@@ -1,7 +1,7 @@
 import { subscribeOpenchamberEvents, type ControlStreamSyncEvent } from '@/lib/openchamberEvents';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useWorkflowRunsStore } from '@/lib/workflows/store';
-import { seedGlobalSessionStatusFromHost } from './host-session-status-seed';
+import { reseedGlobalSessionStatusFromHost, seedGlobalSessionStatusFromHost } from './host-session-status-seed';
 import { shareAnswerToastFor, showShareAnswerToast } from './share-answer-toast';
 
 export const subscribeControlStreamSync = (
@@ -17,7 +17,7 @@ export const subscribeControlStreamSync = (
     useWorkflowRunsStore.getState().reloadLoaded();
     void seedGlobalSessionStatusFromHost().catch(() => undefined);
   } else if (event.type === 'session-statuses-ready') {
-    void seedGlobalSessionStatusFromHost().catch(() => undefined);
+    void reseedGlobalSessionStatusFromHost().catch(() => undefined);
   } else if (event.type === 'control-sync') {
     apply(event.event);
   }
