@@ -1456,7 +1456,7 @@ export const dict = {
   'gitView.toast.renameBranchFailed': 'Failed to rename {oldName} to {newName}',
   'gitView.toast.renamedBranch': 'Renamed {oldName} to {newName}',
   'gitView.toast.restoreStashFailed': 'Failed to restore stash',
-  'gitView.toast.restoreStashManually': 'Stash restored manually required',
+  'gitView.toast.restoreStashManually': 'Restore the stash manually',
   'gitView.toast.revertFailed': 'Failed to revert changes',
   'gitView.toast.revertedFile': 'Reverted {path}',
   'gitView.toast.revertedFilesPlural': 'Reverted {count} files',

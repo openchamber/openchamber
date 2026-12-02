@@ -120,6 +120,7 @@ import { dirtySwitchPushTarget } from './git/dirtySwitchPushTarget';
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
 type BranchOperation = 'merge' | 'rebase' | null;
+type RetryStash = { pending: boolean; hash: string | undefined };
 type HistoryBranchDivider = {
   firstBaseHash: string;
   branchName: string;
@@ -1579,30 +1580,28 @@ const GitViewBody: React.FC<GitViewProps> = ({
       const currentBranch = held?.current;
       const branchLabel = stashRetry.label || branch;
       const hadStagedChanges = (held?.files ?? []).some(isStagedStatusFile);
-
+      const message = `Auto-stash before ${operation} with ${branchLabel}`;
+      let listed: Set<string> | undefined;
+      const madeStashes = async () => (await git.listGitStashes(directory).catch(() => null))?.stashes.filter((entry) => !listed?.has(entry.hash) && entry.message.endsWith(`: ${message}`));
+      let stash: RetryStash;
       try {
-        await git.stash(directory, {
-          message: `Auto-stash before ${operation} with ${branchLabel}`,
-          includeUntracked: true,
-        });
-        if (hadStagedChanges) {
-          bumpIndexRevision(directory);
-        }
+        listed = new Set((await git.listGitStashes(directory)).stashes.map((entry) => entry.hash));
+        const pushed = await git.stashGitChanges(directory, { message });
+        if (hadStagedChanges) bumpIndexRevision(directory);
+        stash = { pending: pushed.created, hash: restoreAfter ? (await madeStashes())?.[0]?.hash : undefined };
       } catch (stashErr) {
-        const msg = stashErr instanceof Error ? stashErr.message : 'Failed to stash changes';
-        toast.error(msg);
+        toast.error(stashErr instanceof Error ? stashErr.message : 'Failed to stash changes');
+        if (listed && (await madeStashes())?.length !== 0) toast.info(t('gitView.toast.restoreStashManually'));
         return;
       }
 
       let operationSucceeded = false;
-      let hasConflict = false;
 
       try {
         if (operation === 'merge') {
           if (!git.merge) throw new Error('Git merge is unavailable on this runtime');
           const result = await git.merge(directory, { branch });
           if (result.conflict) {
-            hasConflict = true;
             setConflict({ directory, files: result.conflictFiles ?? [], operation: 'merge' });
             setConflictDialogOpen(true);
           } else {
@@ -1613,7 +1612,6 @@ const GitViewBody: React.FC<GitViewProps> = ({
           if (!git.rebase) throw new Error('Git rebase is unavailable on this runtime');
           const result = await git.rebase(directory, { onto: branch });
           if (result.conflict) {
-            hasConflict = true;
             setConflict({ directory, files: result.conflictFiles ?? [], operation: 'rebase' });
             setConflictDialogOpen(true);
           } else {
@@ -1622,31 +1620,33 @@ const GitViewBody: React.FC<GitViewProps> = ({
           }
         }
 
-        if (restoreAfter && operationSucceeded) {
+        if (restoreAfter && operationSucceeded && stash.hash) {
           try {
-            await git.stashPop(directory);
+            await git.popGitStash(directory, { ref: stash.hash });
             bumpIndexRevision(directory);
+            stash.pending = false;
             toast.success(t('gitView.toast.stashedRestored'));
           } catch (popErr) {
             const popMessage = popErr instanceof Error ? popErr.message : t('gitView.toast.restoreStashFailed');
             toast.error(popMessage);
           }
-        } else if (restoreAfter && hasConflict) {
-          toast.info(t('gitView.toast.restoreStashManually'));
         }
 
         await Promise.all([fetchStatus(directory, git), fetchBranches(directory, git)]);
         await fetchLog(directory, git, logMaxCountLocal);
       } catch (err) {
-        if (restoreAfter) {
+        if (restoreAfter && stash.pending && stash.hash) {
           try {
-            await git.stashPop(directory);
+            await git.popGitStash(directory, { ref: stash.hash });
             bumpIndexRevision(directory);
+            stash.pending = false;
           } catch {
             // Ignore stash pop errors in this case
           }
         }
         throw err;
+      } finally {
+        if (restoreAfter && stash.pending) toast.info(t('gitView.toast.restoreStashManually'));
       }
     },
     [bumpIndexRevision, git, stashRetry, fetchStatus, fetchBranches, fetchLog, logMaxCountLocal, t]
