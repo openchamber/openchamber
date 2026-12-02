@@ -52,6 +52,7 @@ if (!opener || !indexPath) {
         case 'markLifecycleComplete': return { id: call.id, ok: true, method: call.method, value: activeStore.markLifecycleComplete() };
         case 'search': return { id: call.id, ok: true, method: call.method, value: activeStore.search(...call.args) };
         case 'searchSessions': return { id: call.id, ok: true, method: call.method, value: activeStore.searchSessions(...call.args) };
+        case 'optimizeFts': return { id: call.id, ok: true, method: call.method, value: activeStore.optimizeFts() };
         case 'close': return { id: call.id, ok: true, method: call.method, value: activeStore.close() };
       }
     };

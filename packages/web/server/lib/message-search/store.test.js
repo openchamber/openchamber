@@ -203,4 +203,39 @@ describe.skipIf(!open)('message search store', () => {
     expect(migrated.search({ match: toMatchExpression('searchable'), limit: 20 })).toHaveLength(1);
     migrated.close();
   });
+
+  it('checkpoints WAL, optimizes FTS, and vacuums freed pages on close when above threshold', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'message-search-close-'));
+    temporaryDirectories.push(directory);
+    const file = path.join(directory, 'message-search.sqlite');
+    const store = openMessageSearchStore(open(file), { shutdownVacuumBytes: 0 });
+    seedSession(store, 's1');
+    const payload = 'searchable '.repeat(400);
+    store.putMessages(
+      Array.from({ length: 40 }, (_, index) => ({
+        id: `m_${index}`,
+        sessionId: 's1',
+        role: 'user',
+        createdAt: index + 1,
+        text: `${payload} token_${index}`,
+      })),
+    );
+    store.deleteSession('s1');
+    store.optimizeFts();
+
+    const preCloseCheck = open(file);
+    const freelistBefore = Number(preCloseCheck.get('PRAGMA freelist_count').freelist_count);
+    preCloseCheck.close();
+    expect(freelistBefore).toBeGreaterThan(0);
+
+    store.close();
+
+    const walSize = fs.existsSync(`${file}-wal`) ? fs.statSync(`${file}-wal`).size : 0;
+    expect(walSize).toBe(0);
+
+    const postCloseCheck = open(file);
+    const freelistAfter = Number(postCloseCheck.get('PRAGMA freelist_count').freelist_count);
+    postCloseCheck.close();
+    expect(freelistAfter).toBe(0);
+  });
 });

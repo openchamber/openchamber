@@ -661,6 +661,23 @@ describe.skipIf(!open)('message search index', () => {
     expect(new Set(ids).size).toBe(6);
     expect(search('shared', { sessionId: 'a', order: 'asc', limit: 1 })[0].id).toBe('a0');
   });
+
+  it('optimizes FTS once after dropping deleted sessions during backfill', async () => {
+    fake.session('keep');
+    fake.session('drop');
+    fake.user('keep', 'uk', 'kept term');
+    fake.user('drop', 'ud', 'dropped term');
+    await backfill();
+
+    const optimizeSpy = vi.spyOn(store, 'optimizeFts');
+    fake.removeSession('drop');
+    await backfill();
+    expect(optimizeSpy).toHaveBeenCalledTimes(1);
+
+    await backfill();
+    expect(optimizeSpy).toHaveBeenCalledTimes(1);
+    optimizeSpy.mockRestore();
+  });
 });
 
 describe('snippets', () => {

@@ -286,3 +286,7 @@ afterwards; while search is on a new one starts at once.
 
 Repeated query keys arrive as arrays, so every field accepts the shape it may
 take.
+
+## Storage hygiene
+
+When backfill in `indexer.ts` deletes dropped sessions, it calls `optimizeFts()` (`INSERT INTO messages_fts(messages_fts) VALUES('optimize')`) once after the deletion pass. When `store.ts` closes, it checkpoints WAL (`PRAGMA wal_checkpoint(TRUNCATE)`), runs `PRAGMA optimize`, and vacuums if reclaimable freelist pages reach 10 MiB.

@@ -41,6 +41,7 @@ const wrapSyncStore = (store: MessageSearchStore): AsyncMessageSearchStore => ({
   markLifecycleComplete: async () => store.markLifecycleComplete(),
   search: async (...args) => store.search(...args),
   searchSessions: async (...args) => store.searchSessions(...args),
+  optimizeFts: async () => store.optimizeFts(),
   close: async () => store.close(),
 });
 
@@ -206,6 +207,10 @@ export const openMessageSearchWorkerStore = async (
     searchSessions: async (...args) => {
       const reply = await send((id) => ({ id, method: 'searchSessions', args }));
       return reply.method === 'searchSessions' ? reply.value : unexpectedReply('searchSessions', reply.method);
+    },
+    optimizeFts: async () => {
+      const reply = await send((id) => ({ id, method: 'optimizeFts', args: [] }));
+      return reply.method === 'optimizeFts' ? reply.value : unexpectedReply('optimizeFts', reply.method);
     },
     close: async () => {
       if (closed) return;

@@ -34,6 +34,7 @@ export const MATCH_END = '';
 
 const MIN_TERM_LENGTH = 3;
 const GROUPED_TOTALS_ROW_CAP = 20_000;
+const DEFAULT_SHUTDOWN_VACUUM_BYTES = 10 * 1024 * 1024;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -179,7 +180,11 @@ function sessionIdAtOrAfter(value: SQLOutputValue | undefined, cursor: string) {
   return Number(value) >= Number(cursor);
 }
 
-export const openMessageSearchStore = (connection: SqliteConnection) => {
+export const openMessageSearchStore = (
+  connection: SqliteConnection,
+  options?: { shutdownVacuumBytes?: number },
+) => {
+  const shutdownVacuumBytes = options?.shutdownVacuumBytes ?? DEFAULT_SHUTDOWN_VACUUM_BYTES;
   const version = (() => {
     try {
       return connection.get('SELECT value FROM meta WHERE key = ?', ['schema'])?.value ?? null;
@@ -441,7 +446,29 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       return { hits, totals };
     },
 
-    close: () => connection.close(),
+    optimizeFts: () => {
+      connection.run("INSERT INTO messages_fts(messages_fts) VALUES('optimize')");
+    },
+
+    close: () => {
+      try {
+        connection.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        connection.exec('PRAGMA optimize');
+        const pageSize = Number(connection.get('PRAGMA page_size')?.page_size ?? 4096);
+        const freelistCount = Number(connection.get('PRAGMA freelist_count')?.freelist_count ?? 0);
+        if (freelistCount > 0 && freelistCount * pageSize >= shutdownVacuumBytes) {
+          try {
+            connection.exec('VACUUM');
+          } catch (error) {
+            console.warn('[message-search] VACUUM skipped on close:', error instanceof Error ? error.message : error);
+          }
+          connection.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        }
+      } catch (error) {
+        console.warn('[message-search] maintenance skipped on close:', error instanceof Error ? error.message : error);
+      }
+      connection.close();
+    },
   };
 };
 
