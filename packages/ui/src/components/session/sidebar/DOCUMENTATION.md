@@ -376,13 +376,22 @@ no Shift.
 - Because the drawer's list is always mounted, it owns worktree discovery on
   the phone and the iPad (its `SessionSidebar` lists every project's
   worktrees and refreshes them on `worktree-changed` and `session-created`);
-  `MobileApp` no longer runs a discovery of its own.
+  `MobileApp` no longer runs a discovery of its own. It also re-lists every
+  project after the event stream reconnects or the app returns to the
+  foreground, because a worktree created while the stream was down sends its
+  only event into the gap.
 - Opening a new worktree from a project header leaves the active project as it
   is: the dialog takes the project as a prop, and a changed active project
   would make the list open that project's last session behind the dialog.
 - The phone reads no session ahead (`useSessionPrefetch`): every speculative
   history read costs mobile data, and its list never did.
 
+
+### Why reconnect re-listing belongs to the sidebar
+
+A worktree created while the phone was away sends its only `worktree-changed` event into the gap, and the event stream does not replay it. The list therefore forces the same full discovery it runs on mount after `event-stream-ready` and after a foreground return, rather than starting a second topology owner in the sync layer. The forced read bypasses the 30 second list cache; keeping one owner also keeps the loading and error status, the raw topology scope, and the unresolved-project retry in one place.
+
+A ready event that arrives while the page is hidden waits for the first visible return and is coalesced with it, so a quick return after a hidden reconnect still gets one fresh read (`hooks/worktreeTopologyRevalidation.ts`). A window focus that follows neither a hide nor a reconnect reads nothing; each new hide and return reads again, however soon after the last read. The full re-list keeps a checkout's client-tracked `pending` or `invalid` status, as the targeted refresh does, because Git's listing calls every registered checkout ready. Each project's read takes its own slot in the background network lane (`readProjectWorktrees`), so many projects never read at once. A project whose read fails keeps its previous worktrees, and its next read, whatever triggered it, bypasses the cache again (`createWorktreeDiscoveryForce`).
 
 ### Why project trees resolve lineage globally
 
