@@ -1,7 +1,7 @@
 import { type CatalogKind } from "@/lib/opencode/events"
 import { useGlobalSyncStore } from "./global-sync-store"
 import { ChildStoreManager } from "./child-store"
-import { emitSyncConfigChanged } from "./sync-refs"
+import { emitConfigCatalogInvalidated, emitSyncConfigChanged } from "./sync-refs"
 import { opencodeClient } from "@/lib/opencode/client"
 import { spaceFoldersOfProject } from "./space-catalog-sync"
 import { markConfigCatalogStale } from "@/stores/useConfigStore"
@@ -85,9 +85,14 @@ export function scheduleCatalogReload(
     if (!scheduledRuntime || !isCatalogRuntimeCurrent(scheduledRuntime)) return
     const currentDirectory = opencodeClient.getDirectory()
     for (const [pendingKind, pendingDirectories] of reloads) {
-      if (currentKinds.has(pendingKind) && currentDirectory) pendingDirectories.add(currentDirectory)
+      const isGlobal = currentKinds.has(pendingKind)
+      if (isGlobal && currentDirectory) pendingDirectories.add(currentDirectory)
       void reloadCatalog(pendingKind, childStores, [...pendingDirectories], scheduledRuntime)
+      if (pendingKind === "config") emitConfigCatalogInvalidated(isGlobal ? null : pendingDirectories)
     }
-    void refreshStoresForCatalogKinds(new Map([...reloads].map(([kind, directories]) => [kind, [...directories]])))
+    void refreshStoresForCatalogKinds(
+      new Map(reloads.map(([kind, directories]) => [kind, [...directories]])),
+      { globalConfig: currentKinds.has("config") },
+    )
   }, CATALOG_RELOAD_DEBOUNCE_MS)
 }

@@ -4,7 +4,6 @@ import type { ConfigEntry, SessionInfo, SessionMessageAssistant, SessionMessageI
 import { partIds, type ConfigDocument } from "./model"
 import {
   configModelIdentifier,
-  deniesAnyProvider,
   findIntegrationPolicy,
   isIntegrationDenied,
   mergeConfigDocuments,
@@ -16,6 +15,7 @@ import {
   projectToolPart,
   projectUserParts,
   readIntegrationPolicies,
+  readProviderPolicyConfig,
 } from "./projection"
 
 const sessionInfo: SessionInfo = {
@@ -365,32 +365,39 @@ describe("configModelIdentifier", () => {
   })
 })
 
-describe("deniesAnyProvider", () => {
-  const doc = (path: string, experimental?: ConfigDocument["info"]["experimental"]): ConfigEntry =>
-    ({ type: "document", path, info: experimental ? { experimental } : {} })
+describe("provider policy config", () => {
+  test("keeps the deciding file for each provider across config layers and policy lists", () => {
+    const user = "/home/u/.config/opencode/opencode.jsonc"
+    const project = "/repo/opencode.jsonc"
+    const config = readProviderPolicyConfig([
+      { type: "directory", path: "/repo/.opencode" },
+      { type: "document", path: user, info: {
+        providers: { gateway: { name: "Team Gateway" }, hosted: {}, local: {} },
+        experimental: { policies: [{ action: "provider.use", resource: "*", effect: "deny" }] },
+        policies: [
+          { action: "provider.use", resource: "host?d", effect: "allow" },
+          { action: "integration.use", resource: "hosted", effect: "deny" },
+          { action: "tool.use", resource: "shell:*", effect: "deny" },
+        ],
+      } },
+      { type: "document", path: project, info: {
+        providers: { local: { name: "Local Gateway" }, gateway: {} },
+        policies: [{ action: "provider.use", resource: "gateway", effect: "allow" }],
+      } },
+    ])
 
-  test("sees a provider.use deny in any layer, even when a later document has its own experimental block", () => {
-    const entries = [
-      doc("/home/u/.config/opencode/opencode.json", { policies: [{ action: "provider.use", resource: "*", effect: "deny" }] }),
-      doc("/repo/opencode.json", { policies: [{ action: "tool.use", resource: "shell:*", effect: "deny" }] }),
-    ]
-    expect(deniesAnyProvider(entries)).toBe(true)
+    expect(config.configuredProviders.get("gateway")).toBe("Team Gateway")
+    expect(config.configuredProviders.get("local")).toBe("Local Gateway")
+    expect(findIntegrationPolicy(config.policies, "gateway")).toEqual({ resource: "*", effect: "deny", path: user })
+    expect(findIntegrationPolicy(config.policies, "hosted")).toEqual({ resource: "host?d", effect: "allow", path: user })
   })
 
-  test("an allow or a tool policy alone is no restriction", () => {
-    expect(deniesAnyProvider([
-      doc("/repo/opencode.json", { policies: [
-        { action: "provider.use", resource: "anthropic", effect: "allow" },
-        { action: "tool.use", resource: "shell:*", effect: "deny" },
-      ] }),
-    ])).toBe(false)
-    expect(deniesAnyProvider([doc("/repo/opencode.json")])).toBe(false)
-  })
-
-  test("reads top-level policies, where OpenCode 2.0.29 serves them", () => {
-    expect(deniesAnyProvider([
-      { type: "document", path: "/repo/opencode.json", info: { policies: [{ action: "provider.use", resource: "*", effect: "deny" }] } },
-    ])).toBe(true)
+  test("uses the OpenCode host's Windows matching for mixed-case provider IDs", () => {
+    const policies: ConfigDocument["info"]["policies"] = [{ action: "provider.use", resource: "Studio-*", effect: "deny" }]
+    const windows = readProviderPolicyConfig([{ type: "document", path: "C:\\repo\\opencode.jsonc", info: { policies } }])
+    const linux = readProviderPolicyConfig([{ type: "document", path: "/repo/opencode.jsonc", info: { policies } }])
+    expect(findIntegrationPolicy(windows.policies, "studio-gateway", windows.ignoreResourceCase)?.effect).toBe("deny")
+    expect(findIntegrationPolicy(linux.policies, "studio-gateway", linux.ignoreResourceCase)).toBeNull()
   })
 })
 
