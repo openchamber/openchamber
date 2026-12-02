@@ -195,6 +195,8 @@ export const SETTINGS_REGISTRY = {
   lastDirectory: field({ scope: 'instance', adopt: 'bootstrap-only', parse: parseNonEmptyString }),
   homeDirectory: field({ scope: 'instance', parse: parseNonEmptyString }),
   opencodeBinary: field({ scope: 'instance', parse: parseTrimmedString }),
+  outboundProxyUrl: field({ scope: 'instance', parse: parseTrimmedString }),
+  outboundProxySupported: field({ scope: 'instance', computed: true, parse: parseBoolean }),
   useGlobalOpenCodeService: field({ scope: 'instance', parse: parseBoolean }),
   serverUpdateChannel: field({ scope: 'instance', surfaces: ['web'], parse: parseOneOf(['stable', 'canary']) }),
   projects: field<ProjectEntry[]>({ scope: 'instance', parse: parseProjects }),

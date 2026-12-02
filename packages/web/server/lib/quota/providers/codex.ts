@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -66,7 +67,7 @@ const requestUsage = ({ accessToken, accountId }: UsageCredential) => {
     'Content-Type': 'application/json'
   };
   if (accountId) headers['ChatGPT-Account-Id'] = `${accountId}`;
-  return fetch(USAGE_URL, {
+  return fetchWithOutboundProxy(USAGE_URL, {
     method: 'GET',
     redirect: 'error',
     headers,

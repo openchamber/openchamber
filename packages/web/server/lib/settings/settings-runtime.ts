@@ -7,7 +7,7 @@ import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
 import { createSettingsFileReplace } from './settings-file-replace.js';
 import { publishSettingsFile } from './settings-publication.js';
 import { withSettingsRecoveryLock } from './settings-lock.js';
-import { createRuntimeSettingsApplier } from './settings-reconciliation.js';
+import { createRuntimeSettingsApplier, type SettingsChangeHandlers } from './settings-reconciliation.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { SettingsProject, createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 import type { createManagedTunnelConfigRuntime } from '../tunnels/managed-config.js';
@@ -41,7 +41,7 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   'sanitizeProjects' | 'normalizeSettingsPaths' | 'normalizeStringArray'
   | 'normalizeManagedRemoteTunnelHostname' | 'normalizeManagedRemoteTunnelPresets'
   | 'normalizeManagedRemoteTunnelPresetTokens'> & Pick<Helpers,
-  'sanitizeSettingsUpdate' | 'mergePersistedSettings' | 'formatSettingsResponse'> & {
+  'sanitizeSettingsUpdate' | 'mergePersistedSettings' | 'formatSettingsResponse'> & SettingsChangeHandlers & {
   refreshCanonicalPaths?: (...documents: SettingsDocument[]) => Promise<void>;
   fsPromises: Pick<typeof fsModule, 'readFile' | 'writeFile' | 'open' | 'mkdir' | 'readdir' | 'access' | 'rename' | 'rm' | 'stat' | 'realpath' | 'copyFile' | 'chmod'>;
   path: Pick<typeof pathModule, 'join' | 'dirname' | 'relative' | 'isAbsolute' | 'resolve' | 'basename'>;
@@ -51,10 +51,6 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   syncManagedRemoteTunnelConfigWithPresets: TunnelConfig['syncManagedRemoteTunnelConfigWithPresets'];
   upsertManagedRemoteTunnelToken: TunnelConfig['upsertManagedRemoteTunnelToken'];
   chatRoots?: string[];
-  onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;
-  onMessageSearchEnabledChanged?: (enabled: boolean) => void;
-  onPermissionDefaultModeChanged?: (mode: SettingsDocument[string]) => void;
-  onLastDirectoryChanged?: (directory: SettingsDocument[string]) => void;
 };
 
 export interface SettingsReadOptions {
@@ -145,6 +141,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     onMessageSearchEnabledChanged = () => {},
     onPermissionDefaultModeChanged = () => {},
     onLastDirectoryChanged = () => {},
+    onOutboundProxyChanged = () => {},
   } = deps;
 
   const PREFERENCES_FILE_PATH = preferencesFilePathFor(SETTINGS_FILE_PATH, path);
@@ -998,7 +995,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const applyRuntimeSettings = createRuntimeSettingsApplier({
     onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-    onPermissionDefaultModeChanged, onLastDirectoryChanged,
+    onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged,
   });
 
   const exclusive = createExclusiveSettingsSave({

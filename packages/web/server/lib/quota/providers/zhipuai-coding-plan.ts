@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
 import { readConfigLayers } from '../../opencode/config-files.js';
@@ -134,7 +135,7 @@ export const fetchQuota = async () => {
   }
 
   try {
-    const response = await fetch('https://open.bigmodel.cn/api/monitor/usage/quota/limit', {
+    const response = await fetchWithOutboundProxy('https://open.bigmodel.cn/api/monitor/usage/quota/limit', {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,

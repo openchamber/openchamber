@@ -8,6 +8,7 @@ import {
   buildAppliedResponse,
 } from './config-mutation-response.js';
 import { getClaudeCliAuthStatus } from './claude-cli-auth.js';
+import { outboundProxyUrlSchema, supportsOutboundProxySetting } from '../outbound-proxy.js';
 import { OPENCODE_CONFIG_DIR, readConfigLayers } from './config-files.js';
 import { settingsSurfaceOf } from '../settings/settings-files.js';
 import { compactionUpdateSchema, parseWebSearchSelection, readSectionEntry, toProviderEntity } from './config-v2.js';
@@ -156,9 +157,14 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
 
   app.get('/api/config/settings', async (req, res) => {
     try {
-      const settings = await readSettingsFromDiskMigrated({ surface: settingsSurfaceOf(req) });
+      const surface = settingsSurfaceOf(req);
+      const settings = await readSettingsFromDiskMigrated({ surface });
       const setAside = takeSetAsideSettingsFiles();
-      res.json(setAside.length > 0 ? { ...formatSettingsResponse(settings), settingsFilesSetAside: setAside } : formatSettingsResponse(settings));
+      const response = {
+        ...formatSettingsResponse(settings),
+        outboundProxySupported: supportsOutboundProxySetting() && surface !== 'mobile' && surface !== 'vscode',
+      };
+      res.json(setAside.length > 0 ? { ...response, settingsFilesSetAside: setAside } : response);
     } catch (error) {
       console.error('Failed to read settings:', error);
       res.status(500).json({ error: 'Failed to read settings' });
@@ -335,8 +341,27 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
   });
 
   app.put<JsonObject | null | undefined>('/api/config/settings', async (req, res) => {
+    const surface = settingsSurfaceOf(req);
+    if (req.body && Object.hasOwn(req.body, 'outboundProxyUrl')) {
+      if (isEnterpriseMode()) {
+        res.status(403).json({ error: ENTERPRISE_MODE_ERROR, code: 'enterprise_mode' });
+        return;
+      }
+      if (!outboundProxyUrlSchema.safeParse(req.body.outboundProxyUrl).success) {
+        res.status(400).json({ error: 'Enter an HTTP or HTTPS proxy URL without credentials or a path.' });
+        return;
+      }
+      if (surface === 'mobile' || surface === 'vscode') {
+        res.status(403).json({ error: 'The outbound proxy cannot be changed from this client.' });
+        return;
+      }
+      if (!supportsOutboundProxySetting()) {
+        res.status(501).json({ error: 'This server runtime cannot apply a saved outbound proxy. Configure the launch environment instead.' });
+        return;
+      }
+    }
     try {
-      const updated = await persistSettings(req.body ?? {}, { surface: settingsSurfaceOf(req) });
+      const updated = await persistSettings(req.body ?? {}, { surface });
       res.json(updated);
     } catch (error) {
       console.error('[API:PUT /api/config/settings] Failed to save settings:', error);
