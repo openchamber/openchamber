@@ -15,7 +15,7 @@ import {
 } from '../utils/index.js';
 import { codexUnauthorizedMessage } from './codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from './codex-cli.js';
-import { codexCredentialEntry } from './codex-credential.js';
+import { codexAccessToken, codexCredentialEntry } from './codex-credential.js';
 
 interface CodexFields {
   access?: unknown;
@@ -164,7 +164,7 @@ const usageFromCodexCli = async () => {
 export const fetchQuota = async () => {
   const auth = await readOpenCodeCredentials();
   const entry = codexCredentialEntry(auth);
-  const accessToken = entry?.access ?? entry?.token;
+  const accessToken = codexAccessToken(entry);
   const accountId = entry?.accountId;
 
   if (!accessToken) return failure('Not configured', false);
