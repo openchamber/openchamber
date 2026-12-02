@@ -76,9 +76,6 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
       runInTurn(['--remove'], `${sessionIds.join('\n')}\n`);
       return true;
     },
-    // macOS only: resolves to 'authorized', 'denied' or 'unavailable', or null
-    // when the helper could not say. It waits as long as the request is on
-    // screen: an unanswered request the helper gave up on counts as a refusal.
     authorize: () => {
       if (!available || platform !== 'darwin') return Promise.resolve(null);
       return new Promise((resolve) => {
@@ -99,4 +96,13 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
     settled: () => turns,
     close: () => kept?.stdin.end(),
   };
+};
+
+export const askForNotificationPermission = async ({ notifier, enabled, log }) => {
+  if (!enabled || !notifier?.available) return null;
+  const status = await notifier.authorize();
+  if (status !== 'authorized') {
+    log.warn(`[notifier] notification permission: ${status ?? 'unknown'}; macOS shows no OpenChamber notifications until they are allowed in System Settings > Notifications`);
+  }
+  return status;
 };

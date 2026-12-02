@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createNativeNotifier, notifierLine } from './notifier.mjs';
+import { askForNotificationPermission, createNativeNotifier, notifierLine } from './notifier.mjs';
 
 test('a notification for a session opens that session when clicked', () => {
   const line = notifierLine({ title: ' Agent finished ', body: 'Release notes are ready', sessionId: 'ses_a/b' });
@@ -93,4 +93,19 @@ test('asking for notification permission reports what macOS answered, and an unr
   assert.equal(await ask(helper('authorized'), 'linux'), null);
   assert.equal(await ask(path.join(dir, 'missing')), null);
   assert.ok(warnings.some((line) => line.includes('[notifier] permission request failed')));
+});
+
+test('permission is asked only while notifications are on, and anything but allowed is logged', async () => {
+  const asked = [];
+  const warnings = [];
+  const notifier = (status) => ({ available: true, authorize: async () => { asked.push(status); return status; } });
+  const log = { warn: (line) => warnings.push(line) };
+  assert.equal(await askForNotificationPermission({ notifier: notifier('authorized'), enabled: false, log }), null);
+  assert.deepEqual(asked, []);
+  assert.equal(await askForNotificationPermission({ notifier: notifier('authorized'), enabled: true, log }), 'authorized');
+  assert.deepEqual(warnings, []);
+  assert.equal(await askForNotificationPermission({ notifier: notifier('denied'), enabled: true, log }), 'denied');
+  assert.equal(await askForNotificationPermission({ notifier: notifier(null), enabled: true, log }), null);
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings[0].includes('denied') && warnings[1].includes('unknown'));
 });

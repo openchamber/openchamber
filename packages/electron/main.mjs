@@ -34,7 +34,7 @@ import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
-import { createNativeNotifier } from './server-service/notifier.mjs';
+import { askForNotificationPermission, createNativeNotifier } from './server-service/notifier.mjs';
 import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
@@ -1132,24 +1132,11 @@ const nativeNotificationClaims = new Map();
 const NATIVE_NOTIFICATION_DEDUPE_TTL_MS = 5000;
 const deliveredNotificationIdsBySession = new Map();
 const macNotifier = process.platform === 'darwin' && app.isPackaged
-  ? createNativeNotifier({ binary: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }), appId: '', log })
-  : null;
+  ? createNativeNotifier({ binary: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }), appId: '', log }) : null;
 const notificationClicks = createNotificationClicks({ protocol: DEEP_LINK_PROTOCOL });
 const sessionsWithHelperNotifications = new Set();
 let resolveServerHandle = () => {};
 const serverHandleReady = new Promise((resolve) => { resolveServerHandle = resolve; });
-
-// The helper owns the macOS permission under its own bundle id, and macOS
-// asks once. Asking at startup, with the window open, puts the request in
-// front of the person instead of on the first notification the background
-// server posts after the app quit, where nobody answers it.
-const askForNotificationPermission = () => {
-  if (!macNotifier?.available || readSettingsRoot().nativeNotificationsEnabled !== true) return;
-  void macNotifier.authorize().then((status) => {
-    if (status === 'authorized') return;
-    log.warn(`[notifier] notification permission: ${status ?? 'unknown'}; macOS will not show OpenChamber notifications until it is allowed in System Settings > Notifications`);
-  });
-};
 
 const clearSessionNotifications = (sessionId) => {
   if (sessionsWithHelperNotifications.delete(sessionId)) macNotifier.removeSessions([sessionId]);
@@ -5497,7 +5484,7 @@ app.whenReady().then(async () => {
   initialStartup.resolve();
   replayDeferredAppEvents();
   scheduleCompileCacheSettle();
-  askForNotificationPermission();
+  void askForNotificationPermission({ notifier: macNotifier, enabled: readSettingsRoot().nativeNotificationsEnabled === true, log });
 
 }).catch((error) => {
   if (state.quitInProgress || state.updateInstallPending || state.installingUpdate) return;
