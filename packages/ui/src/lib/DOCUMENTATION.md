@@ -58,6 +58,50 @@ Imports retry once by default. Browser failures can reload; VS Code never naviga
 
 Image capture still needs the page after its source fallback succeeds, so detached loading preserves the page. Screen recovery stays unchanged.
 
+# Markdown plain-text projection
+
+## Ownership
+
+`markdownText.ts` owns the one-line plain-text form of markdown shown where the source is not rendered: the folded reasoning and notice row header, through `getReasoningSummary` in `components/chat/message/parts/reasoningPresentation.ts`, which the React disclosure and the native assistant and notice rows share. The caller owns the length limit and passes at most `PLAIN_TEXT_SOURCE_CHARS` characters, the bound the module exports. Notification previews keep their own formatter.
+
+## Invariants
+
+- The result is a single whitespace-collapsed line. Code spans and fenced blocks are kept verbatim, without a fence's info string.
+- A delimiter pair is removed only where the renderer would apply it: an emphasis run opens only where it is left-flanking, closes only where it is right-flanking, and a closer takes delimiters from the nearest open run of the same character under the renderer's rule of three, so one run can close several (`**Resolve *the path*** first.`) and `Match **/*.ts, **then** run.` keeps the glob's stars; an underscore run is never intraword. A heading, quote, bullet or thematic-break marker counts only at a line start with at most three leading spaces, so an indented code line keeps its text. A number followed by a period stays: after a paragraph line it is text, not a list.
+- Fences are read line by line in source order, also after a list or quote marker. A fence opens with a run that carries no delimiter after it (a backtick fence's info string may not contain a backtick) and closes at a line holding only a run of the same character at least as long. Its body, inner fences included, is kept verbatim, and prose after the closer is formatted again.
+- A fence the source bound cuts open owns everything after it, and that body is kept verbatim.
+- Every caller passes at most `PLAIN_TEXT_SOURCE_CHARS` (4,000) characters. That bound also guarantees the sentinel search finds a free private-use code point (6,400 exist). The projection is linear in the text and never throws.
+
+## Decisions
+
+### Why a projection and not rendered markdown
+
+A folded row header is one line and is itself a button, so block structure and link targets have no place in it. Rendering a markdown body per folded row would also mount the whole markdown pipeline for text that CSS truncates anyway.
+
+### Why fences are scanned line by line
+
+The first version opened a fence wherever a run appeared. On a 4,000-character backtick or tilde run that costs seconds (measured 3.3 s for one replace) because every start position retries every opener length. A line-anchored regex fixed the cost but missed a fence opened after a list marker (`- ```sh`), read its indented closer as an unclosed opener and kept the prose after it as code. Scanning lines in order gives each line one look, recognizes the fence behind its list or quote marker, and keeps a nested fence as the outer fence's text, as the renderer does.
+
+### Why inline code is matched by run length and not by a regex
+
+The regex form, `(`+)((?:(?!\1)[\s\S])*?)\1`, backtracks over combinations of opener length and content on a line with several long runs: 3,800 characters measured 244 ms. A span opens and closes only at equal-length runs, so the matcher walks the runs in order, pairs each opener with the next run of its length and copies the content verbatim; the same input now takes under 0.1 ms, and the whole projection is linear in the text.
+
+### Why an unclosed fence owns the rest of the text
+
+The folded header projects a 4,000-character slice, so a code block can be cut before its closer. The renderer reads that opening fence as a block running to the end of its input, so the body is code: keeping it verbatim matches what the reader sees, where treating it as prose deleted the comments and underscores that code displays.
+
+### Why emphasis is paired with a delimiter stack and not a regex
+
+A regex pairs the first opener it meets with the first closer after it, so `Match **/*.ts, **then** run.` lost the glob's stars and kept the bold markers. The projection walks the runs as the renderer does: each closer takes one or two delimiters from the nearest compatible open run, discards the openers in between, and keeps closing while it has delimiters left, so `***` after `**a *b` closes both. A per-kind floor below which no opener can match keeps the pass linear. The flanking rules decide which runs may open or close, so `**a**_b_` and `_a_**b**` both come out as `ab` with no pass order to get right. Unpaired runs stay, which is why `src/*.ts` alone keeps its star, while two such globs in one paragraph lose them exactly as the rendered text does.
+
+### Why code spans are lifted out with a chosen sentinel and not scanned in place
+
+The comment, emphasis and block rules must not touch code content, and the renderer keeps `snake_case` or `<!-- -->` inside a span verbatim. Code is replaced by a placeholder before those rules run and restored afterwards. The placeholder character is the first private-use code point (from U+E000) the text does not contain, so a trace that itself holds U+E000 cannot forge or lose a placeholder.
+
+### Why not parse with `mdast-util-from-markdown`
+
+It is already a dependency, but importing it into the chat's eager graph adds 87 KB minified (24 KB gzip) and costs about 1.3 ms per 4,000 characters, paid by every mounted folded row. The projection instead encodes the renderer's pairing rules directly, and its tests pin those rules; the parser is used as an offline oracle, never at render time.
+
 # Native session notifications
 
 ## Ownership
