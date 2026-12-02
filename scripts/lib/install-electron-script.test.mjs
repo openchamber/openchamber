@@ -22,7 +22,6 @@ const stand = (t) => {
 const install = (paths, extra = {}) => spawnSync('/bin/sh', ['-c', installElectronScript({
   built: paths.built,
   installed: paths.installed,
-  appId: 'dev.openchamber.not-installed-test',
   waitForPid: 999999,
   lock: paths.lock,
   openCommand: `touch ${JSON.stringify(paths.opened)} #`,
@@ -57,4 +56,38 @@ test('a build that cannot be copied leaves the installed app unchanged', { skip:
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
   assert.equal(fs.existsSync(paths.lock), false);
+});
+
+test('a first install needs no app already in place', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.rmSync(paths.installed, { recursive: true });
+  const result = install(paths);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
+});
+
+test('a build that does not open puts the previous app back', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  const result = install(paths, { openCommand: 'false' });
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
+  assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
+});
+
+const hasCompiler = process.platform === 'darwin' && spawnSync('cc', ['--version']).status === 0;
+
+test('a running app from the installed path is asked to quit without installing an update, then replaced', { skip: !hasCompiler }, (t) => {
+  const paths = stand(t);
+  const executable = path.join(paths.installed, 'Contents', 'MacOS', 'OpenChamber');
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  const source = path.join(paths.dir, 'app.c');
+  fs.writeFileSync(source, '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n');
+  assert.equal(spawnSync('cc', ['-o', executable, source]).status, 0);
+  spawnSync('/bin/sh', ['-c', `( ${JSON.stringify(executable)} >/dev/null 2>&1 & )`]);
+  const running = () => spawnSync('/bin/sh', ['-c', `ps -axo ppid=,comm= | awk -v exe=${JSON.stringify(executable)} '$1 == 1 && $2 == exe'`], { encoding: 'utf8' }).stdout.trim();
+  assert.notEqual(running(), '');
+  const result = install(paths);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(running(), '');
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
 });

@@ -606,11 +606,9 @@ function installElectronApp() {
     .filter((candidate) => existsSync(candidate))
     .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
   if (!built) throw new Error(`No OpenChamber.app under ${distDir}`);
-  const appId = JSON.parse(readFileSync(path.join(repoRoot, 'packages/electron/package.json'), 'utf8')).build.appId;
   const script = installElectronScript({
     built,
     installed: INSTALLED_APP,
-    appId,
     waitForPid: process.pid,
     lock: path.join(os.tmpdir(), 'oc-dev-install-electron.lock'),
   });
