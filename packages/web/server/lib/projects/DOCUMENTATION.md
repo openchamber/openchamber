@@ -57,7 +57,11 @@ brings in can change how worktrees are made.
 
 A shared file that exists but cannot be parsed (or names a `plansDir` outside the
 repo) is `shared.status: "invalid"` with a `reason`; the personal setup is still
-served. It is never treated as "no shared setup".
+served. It is never treated as "no shared setup". `resolveSharedPlansDir`
+throws `shared_config_invalid` when that file leaves the plans folder unknown
+(unreadable, not JSON, an unsupported version, or an invalid `plansDir`): the
+default folder there would show and change the wrong plans. A mistake in another
+key leaves the folder known.
 
 ### Writing the shared file
 

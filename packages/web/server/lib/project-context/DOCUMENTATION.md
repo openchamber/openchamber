@@ -209,7 +209,14 @@ by default, or the `plansDir` the team config (`<repo>/.openchamber/project.json
 see `packages/web/server/lib/projects`) names instead of it (the custom folder
 replaces the default outright; moving files between the two is the user's job). `readContext` appends them after the personal ones,
 each marked `source: "shared"` (personal ones get `source: "personal"`), and
-reports the folder as `sharedPlansDir`. A shared plan is addressed as
+reports the folder as `sharedPlansDir`. When the folder cannot be resolved or
+listed (an unreadable or broken team config, an unreadable folder), the context
+still carries notes, todos and personal plans, leaves out every shared plan,
+and names the reason in `sharedPlansError`; the client keeps the shared plans it
+last had and shows the reason. Failing the whole read instead made a merge
+conflict in the team config take the notes and todos down with it, and made a
+personal plan saved meanwhile report failure after it was written. An
+operation on a shared plan still fails with that reason. A shared plan is addressed as
 `shared:<file>` when no manifest entry claims it; its title is parsed from the
 file on every list, and `readPlan` / `updatePlan` / `deletePlan` work on the
 file directly (an update writes the raw document verbatim, so a plan another

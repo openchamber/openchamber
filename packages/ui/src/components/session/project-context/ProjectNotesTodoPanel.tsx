@@ -224,7 +224,13 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }, [projectRef, visible]);
 
   const reportedErrorRef = React.useRef<string | null>(null);
+  const reportedSharedPlansErrorRef = React.useRef<string | null>(null);
   React.useEffect(() => {
+    const sharedPlansError = contextEntry.sharedPlansError;
+    if (sharedPlansError && reportedSharedPlansErrorRef.current !== sharedPlansError) {
+      toast.error(t('rightSidebar.contextNotesTodo.toast.loadSharedPlansFailed'), { description: sharedPlansError });
+    }
+    reportedSharedPlansErrorRef.current = sharedPlansError;
     if (!contextEntry.error) {
       reportedErrorRef.current = null;
       return;
@@ -236,7 +242,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     if (!contextEntry.loaded) {
       toast.error(t('rightSidebar.contextNotesTodo.toast.loadNotesFailed'));
     }
-  }, [contextEntry.error, contextEntry.loaded, t]);
+  }, [contextEntry.error, contextEntry.loaded, contextEntry.sharedPlansError, t]);
 
   const listShown = openEntry === null || openEntry.section !== activeTab;
   React.useLayoutEffect(() => {

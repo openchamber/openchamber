@@ -2,13 +2,13 @@ import { asNonEmptyString } from '../shared/guards.js';
 import { projectConfigFileStemOf } from '../projects/project-id.js';
 import { createPlanSummaryCache } from './plan-progress.js';
 import { z } from 'zod';
-import type { NoteOrigin, NotesTodos, PlanInput, PlanLinks, PlanSessions, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
+import type { NoteOrigin, NotesTodos, PlanInput, PlanLinks, PlanSessions, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, SharedPlansListing, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
 import {
   isContextInput, isNoteInput, isTodoInput, isPlanInput, isOriginInput, isSessionInput, isSessionMapInput,
   isText, isBoolean, isTimestamp, hasErrorCode, isNoteSource, hasRandomUuid, PROJECT_CONTEXT_VERSION,
   PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_TITLE_MAX_LENGTH,
   PROJECT_PLAN_BODY_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS, NOTES_TODOS_STORE_LOCAL,
-  NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN,
+  NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN, sharedPlansUnavailable,
 } from './contracts.js';
 import type { PlanProgress } from './plan-progress.js';
 
@@ -536,7 +536,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
   const readContext = async (projectId: string): Promise<ProjectContext> => {
     const { planSessions, ...stored } = await readStoredContext(projectId);
     const claimed = new Set(stored.plans.filter((plan) => plan.shared).map((plan) => plan.file));
-    const shared = await listSharedPlans(projectId, claimed);
+    const shared: SharedPlansListing = await listSharedPlans(projectId, claimed).catch(sharedPlansUnavailable);
     const own = await Promise.all(stored.plans
       .filter((plan) => !plan.shared || shared.dir)
       .map(async ({ shared: isShared, ...plan }) => {
@@ -550,7 +550,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     return {
       ...stored,
       plans: [...own, ...shared.plans].map(withSession),
-      sharedPlansDir: shared.dir,
+      sharedPlansDir: shared.dir, sharedPlansError: shared.error,
     };
   };
 
@@ -1002,6 +1002,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
       if (!link) {
         return { deleted: false, context: await readContext(projectId) };
       }
+      const folder = await folderOfLink(projectId, link);
       const unlinked = withPlanUnlinked(current, id);
       if (unlinked !== current && await notesTodosFileFor(projectId)) {
         await writeContext(projectId, unlinked);
@@ -1012,7 +1013,6 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
         planSessions: withoutKey(current.planSessions, id),
       };
       await writeContext(projectId, next);
-      const folder = await folderOfLink(projectId, link);
       if (folder) await fsPromises.rm(path.join(folder, link.file), { force: true });
       return { deleted: true, context: await readContext(projectId) };
     });

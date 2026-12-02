@@ -231,6 +231,38 @@ describe('readContext', () => {
     });
   });
 
+  test('an unknown shared plans folder is reported apart from the notes, todos and personal plans', async () => {
+    const sharedDir = path.join(projectsDirPath, 'shared');
+    let broken = false;
+    const shared = createProjectContextRuntime({
+      fsPromises, path, projectsDirPath, createId: () => `plan-${++idCounter}`,
+      resolveSharedPlansDir: async () => {
+        if (broken) throw new Error('.openchamber/project.json is invalid: invalid JSON');
+        return sharedDir;
+      },
+    });
+    await shared.createNote(PROJECT_ID, { body: 'Keep me' });
+    const { plan: moved } = await shared.createPlan(PROJECT_ID, { title: 'Moved', body: '- step' });
+    await shared.sharePlan(PROJECT_ID, moved.id);
+    await shared.saveTodos(PROJECT_ID, [{ id: 't1', text: 'Linked', completed: false, createdAt: 1, planId: moved.id }]);
+    broken = true;
+
+    const context = await shared.readContext(PROJECT_ID);
+    expect(context.notes.map((note) => note.body)).toEqual(['Keep me']);
+    expect(context.plans).toEqual([]);
+    expect(context.sharedPlansDir).toBeNull();
+    expect(context.sharedPlansError).toBe('.openchamber/project.json is invalid: invalid JSON');
+
+    const { plan: personal } = await shared.createPlan(PROJECT_ID, { title: 'Personal', body: '' });
+    expect(personal.title).toBe('Personal');
+
+    // Deleting the moved plan cannot reach its file, so its links stay.
+    await expect(shared.deletePlan(PROJECT_ID, moved.id)).rejects.toThrow('invalid JSON');
+    broken = false;
+    expect((await shared.readContext(PROJECT_ID)).todos).toMatchObject([{ id: 't1', planId: moved.id }]);
+    expect((await shared.readContext(PROJECT_ID)).plans.map((plan) => plan.id)).toContain(moved.id);
+  });
+
   test('malformed stored context fails instead of reading as empty', async () => {
     await fsPromises.mkdir(path.dirname(contextPath()), { recursive: true });
     await fsPromises.writeFile(contextPath(), '{ not json', 'utf8');

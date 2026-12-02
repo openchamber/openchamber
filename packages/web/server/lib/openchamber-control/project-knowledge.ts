@@ -132,6 +132,7 @@ export const createProjectKnowledgeActions = ({ projectContextRuntime: runtime, 
           return dir ? planEntry(plan, path.join(dir, plan.file)) : null;
         })
         .filter(Boolean),
+      sharedPlansError: wanted('plan') ? context.sharedPlansError : undefined,
     };
   };
 

@@ -16,7 +16,6 @@ import type { ScheduledTask, ScheduledTaskExecution, ScheduledTaskInput, Schedul
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import { MAX_TASK_NAME_LENGTH, MAX_TASK_PROMPT_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
 import {
-  DEFAULT_PLANS_DIR,
   EMPTY_SHARED_PROJECT_CONFIG,
   NOTES_TODOS_RELATIVE_PATH,
   SHARED_CONFIG_RELATIVE_PATH,
@@ -29,6 +28,7 @@ import {
   projectSetupPatchToStored,
   projectSetupViewOf,
   serializeSharedProjectConfig,
+  sharedPlansDirOf,
   sharedTrustHashOf,
 } from './project-setup.js';
 
@@ -1173,8 +1173,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     const personalRaw = await readRawProjectConfigFromDisk(projectID);
     const projectPath = projectPathOf(projectID, personalRaw);
     if (!projectPath) return null;
-    const shared = await readSharedProjectConfig(projectID, personalRaw);
-    const relative = shared.status === 'ok' && shared.config.plansDir ? shared.config.plansDir : DEFAULT_PLANS_DIR;
+    const relative = sharedPlansDirOf(await readSharedProjectConfig(projectID, personalRaw));
     return path.join(projectPath, ...relative.split('/'));
   };
 
