@@ -1707,6 +1707,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': '描述所需更改...',
   'contextPanel.browser.annotate.submit': '附加',
   'contextPanel.tab.closeTabAria': '关闭 {label} 标签',
+  'contextPanel.tab.menu.openInMainChat': '在主对话中打开',
   'contextPanel.tab.menu.close': '关闭',
   'contextPanel.tab.menu.closeOthers': '关闭其他',
   'contextPanel.tab.menu.closeToLeft': '关闭左侧标签',

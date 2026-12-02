@@ -1466,6 +1466,7 @@ export const dict = {
   'contextPanel.browser.empty': 'Navigateur Internet',
   'contextPanel.browser.emptyHint': 'Entrez une adresse ci-dessus pour commencer à naviguer sur le Web',
   'contextPanel.tab.closeTabAria': 'Fermer l\'onglet {label}',
+  'contextPanel.tab.menu.openInMainChat': 'Ouvrir dans le chat principal',
   'contextPanel.tab.menu.close': 'Fermer',
   'contextPanel.tab.menu.closeOthers': 'Fermer les autres',
   'contextPanel.tab.menu.closeToLeft': 'Fermer les onglets à gauche',

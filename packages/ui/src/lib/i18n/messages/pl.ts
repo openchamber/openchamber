@@ -2120,6 +2120,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.preview.upstreamUnreachable': 'Serwer deweloperski nie odpowiada.',
   'contextPanel.preview.upstreamUnreachableHint': 'Upewnij się, że serwer deweloperski nadal działa, a następnie ponów próbę.',
   'contextPanel.tab.closeTabAria': 'Zamknij kartę {label}',
+  'contextPanel.tab.menu.openInMainChat': 'Otwórz w głównym czacie',
   'contextPanel.tab.menu.close': 'Zamknij',
   'contextPanel.tab.menu.closeOthers': 'Zamknij pozostałe',
   'contextPanel.tab.menu.closeToLeft': 'Zamknij karty po lewej',

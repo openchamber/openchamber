@@ -1614,6 +1614,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'תאר את השינוי…',
   'contextPanel.browser.annotate.submit': 'צרף',
   'contextPanel.tab.closeTabAria': 'סגור את הכרטיסייה {label}',
+  'contextPanel.tab.menu.openInMainChat': 'פתח בצ\'אט הראשי',
   'contextPanel.tab.menu.close': 'סגור',
   'contextPanel.tab.menu.closeOthers': 'סגור את האחרות',
   'contextPanel.tab.menu.closeToLeft': 'סגור כרטיסיות משמאל',

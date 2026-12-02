@@ -1580,6 +1580,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'Değişikliği açıkla...',
   'contextPanel.browser.annotate.submit': 'Ekle',
   'contextPanel.tab.closeTabAria': '{label} sekmesini kapat',
+  'contextPanel.tab.menu.openInMainChat': 'Ana sohbette aç',
   'contextPanel.tab.menu.close': 'Kapat',
   'contextPanel.tab.menu.closeOthers': 'Diğerlerini kapat',
   'contextPanel.tab.menu.closeToLeft': 'Soldaki sekmeleri kapat',

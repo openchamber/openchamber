@@ -1697,6 +1697,7 @@ export const dict: Record<I18nKey, string> = {
   "contextPanel.browser.annotate.commentPlaceholder": "Describe el cambio...",
   "contextPanel.browser.annotate.submit": "Adjuntar",
   "contextPanel.tab.closeTabAria": "Cerrar pestaña {label}",
+  "contextPanel.tab.menu.openInMainChat": "Abrir en el chat principal",
   "contextPanel.tab.menu.close": "Cerrar",
   "contextPanel.tab.menu.closeOthers": "Cerrar otras",
   "contextPanel.tab.menu.closeToLeft": "Cerrar pestañas a la izquierda",

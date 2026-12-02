@@ -1706,6 +1706,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'Describe the change...',
   'contextPanel.browser.annotate.submit': 'Attach',
   'contextPanel.tab.closeTabAria': 'Close {label} tab',
+  'contextPanel.tab.menu.openInMainChat': 'Open in main chat',
   'contextPanel.tab.menu.close': 'Close',
   'contextPanel.tab.menu.closeOthers': 'Close others',
   'contextPanel.tab.menu.closeToLeft': 'Close tabs to the left',

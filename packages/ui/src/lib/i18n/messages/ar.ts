@@ -1615,6 +1615,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': 'صف التغيير…',
   'contextPanel.browser.annotate.submit': 'إرفاق',
   'contextPanel.tab.closeTabAria': 'إغلاق علامة التبويب {label}',
+  'contextPanel.tab.menu.openInMainChat': 'فتح في المحادثة الرئيسية',
   'contextPanel.tab.menu.close': 'إغلاق',
   'contextPanel.tab.menu.closeOthers': 'إغلاق الأخرى',
   'contextPanel.tab.menu.closeToLeft': 'إغلاق علامات التبويب إلى اليسار',

@@ -1703,6 +1703,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': '変更内容を記述...',
   'contextPanel.browser.annotate.submit': '添付',
   'contextPanel.tab.closeTabAria': '{label}タブを閉じる',
+  'contextPanel.tab.menu.openInMainChat': 'メインチャットで開く',
   'contextPanel.tab.menu.close': '閉じる',
   'contextPanel.tab.menu.closeOthers': '他を閉じる',
   'contextPanel.tab.menu.closeToLeft': '左のタブを閉じる',

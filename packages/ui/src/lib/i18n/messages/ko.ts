@@ -1754,6 +1754,7 @@ export const dict: Record<I18nKey, string> = {
   'terminalView.preview.open': '미리보기',
   'terminalView.preview.openTitle': '미리보기 패널 열기',
   'contextPanel.tab.closeTabAria': '{label} 탭 닫기',
+  'contextPanel.tab.menu.openInMainChat': '메인 채팅에서 열기',
   'contextPanel.tab.menu.close': '닫기',
   'contextPanel.tab.menu.closeOthers': '다른 탭 닫기',
   'contextPanel.tab.menu.closeToLeft': '왼쪽 탭 닫기',
