@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { PROCESS_TITLES, titleArg } from '@openchamber/web/server/lib/process-title.js';
 import { createServiceConnection } from './client.mjs';
 import { buildServiceLaunchEnv, launchKeyFor } from './launch.mjs';
+import { INHERITED_DESCRIPTORS_ENV, listInheritableDescriptors } from './inherited-descriptors.mjs';
 import { ensureRunDirectory } from './protocol.mjs';
 
 const SERVER_LOG_MAX_BYTES = 5 * 1024 * 1024;
@@ -51,7 +52,7 @@ const spawnServiceProcess = ({ execPath, entryPath, env, logsDir }) => {
   const logFd = openServerLog(logsDir);
   try {
     const child = spawn(execPath, [...SERVICE_NODE_ARGS, entryPath], {
-      env,
+      env: { ...env, [INHERITED_DESCRIPTORS_ENV]: listInheritableDescriptors().join(',') },
       detached: true,
       stdio: ['ignore', logFd, logFd],
       windowsHide: true,

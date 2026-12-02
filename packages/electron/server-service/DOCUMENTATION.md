@@ -46,14 +46,17 @@ is open, the updater and SSH stay in main.
 - Secrets never go on the command line. The login shell snapshot goes in a 0600
   file the service reads and deletes. The service removes every launch variable
   and `ELECTRON_RUN_AS_NODE` from its own environment before it starts children.
-- On Linux the service closes, first thing, every descriptor it shares with
-  the main process that started it (`inherited-descriptors.mjs`). libuv starts
-  children with fork and exec there and closes nothing, so the service would
-  otherwise keep about 45 of Electron's descriptors (Local Storage and GPU cache
-  files, sockets, the debugging port) open after main exits and hand them on to
-  OpenCode. An object counts as inherited when the parent has it open too;
-  anonymous ones (eventpoll, eventfd) are left alone because they all look
-  alike. macOS and Windows children inherit nothing by default.
+- On Linux the service closes, first thing, the descriptors main handed down
+  (`inherited-descriptors.mjs`). libuv starts children with fork and exec there
+  and closes nothing, so the service would otherwise keep about 45 of
+  Electron's descriptors (Local Storage and GPU cache files, sockets, the
+  debugging port) open after main exits and hand them on to OpenCode. Right
+  before the spawn main lists its descriptors without `O_CLOEXEC` in
+  `OPENCHAMBER_SERVICE_INHERITED_FDS`; the service closes exactly those numbers
+  and drops the variable. Matching by object instead is wrong: Electron opens
+  `app.asar` without `O_CLOEXEC` in both processes, and closing the service's
+  own copy kills its module loading. macOS and Windows children inherit
+  nothing by default.
 - A service without an attached main stops after the grace period
   (`OPENCHAMBER_SERVICE_LEASE_GRACE_MS`, 10 s), unless the background setting,
   the policy and the platform allow it to keep running; it checks them when the
