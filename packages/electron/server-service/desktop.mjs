@@ -22,6 +22,14 @@ export const resolveServiceEntry = (mainDirectory) => {
   return fs.existsSync(bundled) ? bundled : path.join(mainDirectory, 'server-service', 'service.mjs');
 };
 
+export const resolveNotifierPath = ({ packaged, resourcesPath, mainDirectory, platform = process.platform }) => {
+  if (platform === 'darwin') return '';
+  const binary = platform === 'win32' ? 'openchamber-notifier.exe' : 'openchamber-notifier';
+  return packaged
+    ? path.join(resourcesPath, 'notifier', binary)
+    : path.join(mainDirectory, 'native', 'notifier', 'target', 'release', binary);
+};
+
 export const serviceBuildId = (appVersion, entryPath) => {
   try {
     return `${appVersion}+${crypto.createHash('sha256').update(fs.readFileSync(entryPath)).digest('hex').slice(0, 12)}`;

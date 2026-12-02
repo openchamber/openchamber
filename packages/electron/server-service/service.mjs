@@ -10,6 +10,7 @@ import { ServiceAlreadyRunning, startControlServer } from './control-server.mjs'
 import { PROTOCOL_VERSION } from './protocol.mjs';
 import { launchKeyFor, readServiceLaunch } from './launch.mjs';
 import { backgroundServerBlockedReason } from './background.mjs';
+import { createNativeNotifier } from './notifier.mjs';
 
 v8.setFlagsFromString('--no-sparkplug');
 startIdleHeapTrim();
@@ -51,6 +52,7 @@ let control = null;
 let stopping = null;
 let leaseTimer = null;
 const hostState = { focused: false, runtimeConfig: { apiBaseUrl: '', requestHeaders: {} } };
+const notifier = createNativeNotifier({ binary: launch.notifierPath, appId: launch.appId, log });
 
 const info = () => ({
   protocol: PROTOCOL_VERSION,
@@ -83,6 +85,7 @@ const stop = (reason) => {
     } catch (error) {
       log.warn('[service] server shutdown failed:', error?.message || error);
     }
+    notifier.close();
     await control?.close().catch(() => {});
   })().finally(() => process.exit(0));
   return stopping;
@@ -174,7 +177,7 @@ try {
     exitOnShutdown: false,
     apiOnly: false,
     builtInExtensionsDir: launch.builtInExtensionsDir || undefined,
-    onDesktopNotification: (payload) => control.broadcast('notification', payload),
+    onDesktopNotification: (payload) => (control.hasMain() ? control.broadcast('notification', payload) : notifier.show(payload)),
     getIsWindowFocused: () => hostState.focused,
     getDesktopRuntimeConfig: () => hostState.runtimeConfig,
     desktopUpdater: {

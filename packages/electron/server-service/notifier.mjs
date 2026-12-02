@@ -1,0 +1,44 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+
+export const notificationLink = (payload) => (
+  payload.sessionId ? `openchamber://session/${encodeURIComponent(payload.sessionId)}` : null
+);
+
+export const notifierLine = (payload) => `${JSON.stringify({
+  title: payload.title?.trim() || 'OpenChamber',
+  body: payload.body ?? '',
+  url: notificationLink(payload),
+  tag: payload.tag ?? payload.sessionId ?? null,
+})}\n`;
+
+export const createNativeNotifier = ({ binary, appId, platform = process.platform, log }) => {
+  const available = Boolean(binary) && fs.existsSync(binary);
+  let kept = null;
+
+  const start = () => {
+    const child = spawn(binary, [appId], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+    child.on('error', (error) => log.warn('[service] the notifier could not start:', error?.message || error));
+    child.stdin.on('error', () => {});
+    child.stderr.on('data', (chunk) => log.warn(`[notifier] ${String(chunk).trim()}`));
+    child.once('exit', () => {
+      if (kept === child) kept = null;
+    });
+    return child;
+  };
+
+  return {
+    show: (payload) => {
+      if (!available || payload.toastOnly) return false;
+      const line = notifierLine(payload);
+      if (platform === 'win32') {
+        start().stdin.end(line);
+        return true;
+      }
+      kept ??= start();
+      kept.stdin.write(line);
+      return true;
+    },
+    close: () => kept?.stdin.end(),
+  };
+};

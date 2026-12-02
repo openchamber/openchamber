@@ -31,7 +31,7 @@ import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
-import { createDesktopServerService, isServerServiceEnabled, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
+import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { askOnFirstBackgroundQuit, createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { backgroundQuitLabels, serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
@@ -41,6 +41,7 @@ import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
 import { parseExternalUrl } from './external-url-policy.mjs';
 import { createBrowserPanelDriver } from './browser-panel-driver.mjs';
 import {
+  APP_USER_MODEL_ID,
   BACKGROUND_START_ARG,
   DEEP_LINK_PROTOCOL,
   MIN_WINDOW_HEIGHT,
@@ -1322,6 +1323,8 @@ const startServerService = async (serverConfig) => {
       loginShellEnv: await startShellEnvironmentProbe().catch(() => null),
       keepRunning: false,
       serverConfig,
+      notifierPath: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }),
+      appId: process.platform === 'win32' ? APP_USER_MODEL_ID : 'OpenChamber',
     },
     logsDir: app.getPath('logs'),
     clientToken: localPreflight.ownToken(),

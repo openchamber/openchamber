@@ -45,6 +45,8 @@ export const buildServiceLaunchEnv = (baseEnv, launch, runDir) => ({
   [`${PREFIX}BUILTIN_EXTENSIONS_DIR`]: launch.builtInExtensionsDir || '',
   [`${PREFIX}LOGIN_SHELL_ENV`]: runDir ? writeEnvSnapshot(runDir, launch.loginShellEnv) : '',
   [`${PREFIX}KEEP_RUNNING`]: launch.keepRunning ? '1' : '0',
+  [`${PREFIX}NOTIFIER`]: launch.notifierPath || '',
+  [`${PREFIX}APP_ID`]: launch.appId || '',
 });
 
 export const readServiceLaunch = (env) => {
@@ -67,6 +69,8 @@ export const readServiceLaunch = (env) => {
     builtInExtensionsDir: read('BUILTIN_EXTENSIONS_DIR'),
     loginShellEnv: takeEnvSnapshot(read('LOGIN_SHELL_ENV')),
     keepRunning: read('KEEP_RUNNING') === '1',
+    notifierPath: read('NOTIFIER'),
+    appId: read('APP_ID') || 'OpenChamber',
     leaseGraceMs: Number(read('LEASE_GRACE_MS')) || DEFAULT_LEASE_GRACE_MS,
   };
   if (!launch.userDataDir || !launch.settingsPath) throw new Error('The OpenChamber server was started without its launch settings');
