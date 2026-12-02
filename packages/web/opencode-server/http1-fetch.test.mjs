@@ -21,7 +21,7 @@ test('outbound requests use HTTP/1.1, through the environment proxy only when No
 
   const proxied = createHttp1Dispatcher(fakeUndici(), { env: { NO_PROXY: 'internal.example' }, envProxy: true });
   assert.equal(proxied.kind, 'env-proxy');
-  assert.deepEqual(proxied.options, { allowH2: false, proxyTls: { allowH2: false }, proxyTunnel: true, noProxy: 'internal.example,localhost,127.0.0.1,::1,[::1]' });
+  assert.deepEqual(proxied.options, { allowH2: false, proxyTls: { allowH2: false }, proxyTunnel: Number(process.versions.undici.split('.')[0]) < 8, noProxy: 'internal.example,localhost,127.0.0.1,::1,[::1]' });
 });
 
 test('the environment proxy is on exactly when Node installed its own proxy dispatcher at startup', () => {
@@ -103,7 +103,9 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
   assert.notEqual(before.code, 0);
 
   assert.equal(direct.code, 0, direct.stderr);
-  const directRequests = { loopback: '1.1', proxied: 'failed: ENOTFOUND', plainProxied: 'failed: ENOTFOUND', tunnels: 0 };
+  const directRequests = { loopback: '1.1', proxied: 'failed: ENOTFOUND', plainProxied: 'failed: ENOTFOUND', tunnels: 0, forwards: 0 };
+  const tunnelsPlainHttp = Number(process.versions.undici.split('.')[0]) < 8;
+  const proxiedRequests = { loopback: '1.1', proxied: '1.1', plainProxied: 'plain', tunnels: tunnelsPlainHttp ? 2 : 1, forwards: tunnelsPlainHttp ? 0 : 1 };
   assert.deepEqual(JSON.parse(direct.stdout.split('\n')[0]), { nodeProxy: false, ...directRequests });
   assert.match(direct.stdout, /survived/);
 
@@ -111,7 +113,7 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
     assert.equal(run.code, 0, run.stderr);
     const { nodeProxy, ...requests } = JSON.parse(run.stdout.split('\n')[0]);
     assert.equal(nodeProxy, nodeProxyAvailable);
-    assert.deepEqual(requests, nodeProxyAvailable ? { loopback: '1.1', proxied: '1.1', plainProxied: 'plain', tunnels: 2 } : directRequests);
+    assert.deepEqual(requests, nodeProxyAvailable ? proxiedRequests : directRequests);
     assert.match(run.stdout, /survived/);
   }
 });

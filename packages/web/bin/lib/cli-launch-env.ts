@@ -20,7 +20,7 @@ const LAUNCH_SETTINGS = new Set([
   'OPENCHAMBER_SKIP_OPENCODE_START',
 ]);
 
-const URL_USERINFO = /^(\s*[a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i;
+const URL_USERINFO = /^(\s*[a-z][a-z0-9+.-]*:[/\\]*)[^/\\?#]*@/i;
 
 const withoutUrlCredentials = (value: string) => value.replace(URL_USERINFO, '$1');
 

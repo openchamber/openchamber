@@ -20,7 +20,7 @@ export const createHttp1Dispatcher = (undici, { env = process.env, envProxy = no
     ? new undici.EnvHttpProxyAgent({
       allowH2: false,
       proxyTls: { allowH2: false },
-      proxyTunnel: true,
+      proxyTunnel: bundledUndiciMajor() < 8,
       noProxy: noProxyWithLoopback(env.no_proxy ?? env.NO_PROXY),
     })
     : new undici.Agent({ allowH2: false })

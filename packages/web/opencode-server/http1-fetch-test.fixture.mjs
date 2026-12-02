@@ -27,10 +27,17 @@ plain.listen(0, '127.0.0.1');
 await once(plain, 'listening');
 
 let tunnels = 0;
+let forwards = 0;
 const proxy = net.createServer((socket) => {
   socket.once('data', (head) => {
-    const target = /^CONNECT \S+:(\d+) /.exec(head.toString('latin1'));
+    const line = head.toString('latin1');
+    const target = /^CONNECT \S+:(\d+) /.exec(line);
     if (!target) {
+      if (/^GET http:\/\/proxied\.invalid\/ /.test(line)) {
+        forwards += 1;
+        socket.end('HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\nplain');
+        return;
+      }
       socket.end('HTTP/1.1 405 Method Not Allowed\r\ncontent-length: 0\r\nconnection: close\r\n\r\n');
       return;
     }
@@ -56,7 +63,7 @@ const send = client === 'undici' ? undici.fetch : fetch;
 const loopback = await (await send(`https://localhost:${port}/`)).text();
 const proxied = await send('https://proxied.invalid/').then((response) => response.text(), (error) => `failed: ${error.cause?.code ?? error.message}`);
 const plainProxied = await send('http://proxied.invalid/').then((response) => (response.ok ? response.text() : `status ${response.status}`), (error) => `failed: ${error.cause?.code ?? error.message}`);
-process.stdout.write(`${JSON.stringify({ nodeProxy, loopback, proxied, plainProxied, tunnels })}\n`);
+process.stdout.write(`${JSON.stringify({ nodeProxy, loopback, proxied, plainProxied, tunnels, forwards })}\n`);
 
 const aborted = new AbortController();
 const request = send(`https://localhost:${port}/`, { signal: aborted.signal });
