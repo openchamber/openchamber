@@ -23,6 +23,8 @@ import { type useFileDiagram } from './useFilePreviewModes';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
+import { type FileDraft, discardFileDrafts, fileDraftKey, keepFileDraft, listFileDrafts, readFileDraft } from '@/lib/fileDrafts';
+import { useFileDraftAutoSaver } from '@/hooks/useFileDraftAutoSaver';
 
 export function useFileDraft() {
   const [draftContent, setDraftContent] = React.useState('');
@@ -136,6 +138,78 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     return editorContent;
   }, []);
 
+  const editDraft = React.useCallback((next: string) => {
+    setDraftContent(next);
+    if (!loadedFilePath || loadedFilePath !== selectedFile?.path) return;
+    if (next === fileContent) discardFileDrafts([loadedFilePath]);
+    else keepFileDraft(loadedFilePath, { draft: next, baseline: fileContent, lineEnding: loadedFileLineEnding, encoding: loadedFileEncoding });
+  }, [fileContent, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, selectedFile?.path]);
+
+  const afterFileWritten = React.useCallback(async (path: string) => {
+    if (root && isPathWithinRoot(path, root)) {
+      const relativePath = getDisplayPath(root, path);
+      if (relativePath) {
+        sessionEvents.requestGitRefresh({ directory: root, paths: [relativePath] });
+      }
+    }
+    if (root && /(?:^|\/)\.agents\/loops\/[^/]+\.md$/i.test(normalizePath(path))) {
+      const project = useProjectsStore.getState().projects.find((entry) => normalizePath(entry.path) === normalizePath(root));
+      if (project) {
+        try {
+          await syncScheduledTaskLoops(project.id);
+        } catch {
+          toast.error(t('sessions.scheduledTasks.dialog.toast.updateFailed'));
+        }
+      }
+    }
+  }, [root, t]);
+
+  const keptDraftWritesRef = React.useRef(new Map<string, Promise<boolean>>());
+  const saveKeptDraft = React.useCallback((path: string): Promise<boolean> => {
+    const kept = readFileDraft(path);
+    if (!kept) return Promise.resolve(true);
+    if (!files.writeFile) {
+      toast.error(t('filesView.toast.savingNotSupported'));
+      return Promise.resolve(false);
+    }
+    if (isFilePathMoveInFlight(path)) return Promise.resolve(false);
+    const writes = keptDraftWritesRef.current;
+    const running = writes.get(path);
+    if (running) return running;
+    const write = files.writeFile(path, serializeEditorContent(kept.draft, kept.lineEnding), { encoding: kept.encoding })
+      .then(async (result) => {
+        if (!result?.success) {
+          toast.error(t('filesView.toast.writeFileFailed'));
+          return false;
+        }
+        discardFileDrafts([path], kept);
+        await afterFileWritten(path);
+        return true;
+      })
+      .catch((error) => {
+        const encodingMessage = fileEncodingSaveErrorMessage(error, t);
+        if (encodingMessage) toast.error(encodingMessage, { id: fileEncodingToastId(path) });
+        else toast.error(error instanceof Error ? error.message : t('filesView.toast.saveFailed'));
+        return false;
+      })
+      .finally(() => writes.delete(path));
+    writes.set(path, write);
+    return write;
+  }, [afterFileWritten, files, t]);
+
+  useFileDraftAutoSaver(autoSaveEnabled ? saveKeptDraft : null);
+
+  const autoSavedDraftsRef = React.useRef(new WeakSet<FileDraft>());
+  const saveDraftsLeftBehind = React.useCallback((shownPath: string) => {
+    if (!autoSaveEnabled) return;
+    const shownKey = fileDraftKey(shownPath);
+    for (const kept of listFileDrafts()) {
+      if (fileDraftKey(kept.path) === shownKey || autoSavedDraftsRef.current.has(kept)) continue;
+      autoSavedDraftsRef.current.add(kept);
+      void saveKeptDraft(kept.path);
+    }
+  }, [autoSaveEnabled, saveKeptDraft]);
+
   const saveDraft = React.useCallback(async () => {
     if (!selectedFile || !files.writeFile) {
       toast.error(t('filesView.toast.savingNotSupported'));
@@ -211,22 +285,9 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           lastLoadedFileRevisionRef.current += 1;
         }
       }
-      if (root && isPathWithinRoot(selectedFile.path, root)) {
-        const relativePath = getDisplayPath(root, selectedFile.path);
-        if (relativePath) {
-          sessionEvents.requestGitRefresh({ directory: root, paths: [relativePath] });
-        }
-      }
-      if (root && /(?:^|\/)\.agents\/loops\/[^/]+\.md$/i.test(normalizePath(selectedFile.path))) {
-        const project = useProjectsStore.getState().projects.find((entry) => normalizePath(entry.path) === normalizePath(root));
-        if (project) {
-          try {
-            await syncScheduledTaskLoops(project.id);
-          } catch {
-            toast.error(t('sessions.scheduledTasks.dialog.toast.updateFailed'));
-          }
-        }
-      }
+      const savedDraft = readFileDraft(selectedFile.path);
+      if (savedDraft?.draft === draftContent) discardFileDrafts([selectedFile.path], savedDraft);
+      await afterFileWritten(selectedFile.path);
       if (selectedFile?.path && isDrawioFile(selectedFile.path)) {
         diagramXmlRef.current = draftContent;
         diagramSavedXmlRef.current = draftContent;
@@ -250,7 +311,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     } finally {
       setIsSaving(false);
     }
-  }, [applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, readFileStat, root, selectedFile, t]);
+  }, [afterFileWritten, applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, readFileStat, root, selectedFile, t]);
 
   React.useEffect(() => {
     if (autoSaveEnabled) {
@@ -325,6 +386,6 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   }, [isSaving, saveDraft]);
 
   return {
-  readFile, readFileStat, isDirty, applyLoadedTextContent, saveDraft, AUTO_SAVE_DELAY, saveNow,
+  readFile, readFileStat, isDirty, applyLoadedTextContent, editDraft, saveDraft, saveKeptDraft, saveDraftsLeftBehind, AUTO_SAVE_DELAY, saveNow,
   };
 }
