@@ -42,6 +42,7 @@ import {
   type ToastRequest,
   type GuestTrackerRequest,
 } from '@openchamber/sdk';
+import { guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 
 import type { GuestFileProxyResult, GuestFileRequest } from '@/lib/guests/files';
 import type { GuestGenerateProxyResult } from '@/lib/guests/generate';
@@ -409,7 +410,10 @@ export const answerGuestMessage = async (
     }
     case 'tracker': {
       const result = await effects.trackerRead(message.payload);
-      return result.ok ? okResult(message.id, result.result) : errorResult(message.id, result.message, result.code);
+      if (!result.ok) return errorResult(message.id, result.message, result.code);
+      const parsed = guestTrackerResultSchema.safeParse(result.result);
+      if (!parsed.success || parsed.data.op !== message.payload.op) return errorResult(message.id, 'Host returned invalid tracker data.');
+      return okResult(message.id, parsed.data);
     }
     case 'file-read':
       return fileResult(message.id, await effects.file({ op: 'read', path: message.payload.path }));

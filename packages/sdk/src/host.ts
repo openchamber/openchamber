@@ -30,6 +30,7 @@ import {
   GUEST_GENERATE_TIMEOUT_MS,
   GUEST_REQUEST_TIMEOUT_MS,
   GUEST_RESOLVE_ERROR_MAX,
+  GUEST_TRACKER_TIMEOUT_MS,
   isGuestFilePath,
   isGuestRequestPath,
   clampAttachRequest,
@@ -98,6 +99,7 @@ export type HostClientOptions = {
   target?: HostFrame;
   acceptSource?: (source: MessageEvent['source']) => boolean;
   requestTimeoutMs?: number;
+  trackerTimeoutMs?: number;
 };
 
 export type HostClient = {
@@ -208,6 +210,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   }
   const acceptSource = options.acceptSource ?? ((source: MessageEvent['source']) => source === target.parent);
   const requestTimeoutMs = options.requestTimeoutMs ?? GUEST_REQUEST_TIMEOUT_MS;
+  const trackerTimeoutMs = options.trackerTimeoutMs ?? GUEST_TRACKER_TIMEOUT_MS;
 
   const readyListeners = new Set<(context: HostReadyContext) => void>();
   const directoryListeners = new Set<(directory: string | null) => void>();
@@ -940,7 +943,11 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }
       return result;
     }),
-    tracker: createGuestTrackerReadClient({ envelope, nextId: () => nextId(ids), send }),
+    tracker: createGuestTrackerReadClient({
+      envelope,
+      nextId: () => nextId(ids),
+      send: (message) => send(message, trackerTimeoutMs),
+    }),
     readFile: (path) => (isGuestFilePath(path) ? send({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,

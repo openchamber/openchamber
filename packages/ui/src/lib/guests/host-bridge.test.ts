@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { HostRequestError, OPENCHAMBER_SDK_CHANNEL, type GuestMessage, type GuestStatusControl, type GuestTrackerRequest, type ResolveResultPayload, type StartSessionRequest, type ToastRequest } from '@openchamber/sdk';
 import type { GuestFileProxyResult, GuestFileRequest } from './files.ts';
 import type { GuestGenerateProxyResult } from './generate.ts';
+import type { GuestTrackerProxyResult } from './tracker-reads.ts';
 
 import {
   answerGuestMessage,
@@ -99,6 +100,32 @@ describe('answerGuestMessage', () => {
     }));
     expect(refused).toMatchObject({ type: 'result', id: 'tracker-1', ok: false, code: 'NOT_GRANTED', error: 'This extension has no tracker.' });
   });
+
+  test('keeps valid tracker replies and rejects an incomplete one', async () => {
+    const message: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'tracker', id: 'tracker-2', payload: { op: 'get', id: '10001' } };
+    const item = {
+      provider: 'ext-jira-tracker', id: '10001', identifier: 'PROJ-1', title: 'Login fails', url: 'https://jira.example/browse/PROJ-1',
+      state: { id: '3', name: 'In Progress', category: 'in-progress' as const },
+    };
+    const valid = await answerGuestMessage(message, effects({
+      trackerRead: async () => ({ ok: true, result: { op: 'get', result: { connected: true, item } } }),
+    }));
+    expect(valid).toMatchObject({ type: 'result', id: 'tracker-2', ok: true, payload: { op: 'get', result: { connected: true, item } } });
+    const disconnected = await answerGuestMessage(message, effects({
+      trackerRead: async () => ({ ok: true, result: { op: 'get', result: { connected: false } } }),
+    }));
+    expect(disconnected).toMatchObject({ type: 'result', id: 'tracker-2', ok: true, payload: { op: 'get', result: { connected: false } } });
+    const incomplete = await answerGuestMessage(message, effects({
+      // SAFETY: a host may break the contract; this is the invalid reply the bridge must refuse.
+      trackerRead: async () => ({ ok: true, result: { op: 'get', result: { connected: true } } } as GuestTrackerProxyResult),
+    }));
+    expect(incomplete).toMatchObject({ type: 'result', id: 'tracker-2', ok: false, code: 'HOST_REJECTED' });
+    const mismatched = await answerGuestMessage(message, effects({
+      trackerRead: async () => ({ ok: true, result: { op: 'list', result: { connected: false } } }),
+    }));
+    expect(mismatched).toMatchObject({ type: 'result', id: 'tracker-2', ok: false, code: 'HOST_REJECTED' });
+  });
+
   test('publishes status controls through the frame owner and reports unsupported owners', async () => {
     const controls: GuestStatusControl[] = [{ kind: 'button', id: 'refresh', label: 'Refresh' }];
     const seen: GuestStatusControl[][] = [];

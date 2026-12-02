@@ -103,13 +103,24 @@ describe('useGuestTracker', () => {
     expect(calls).toEqual([{ method: 'list', provider: 'ext-jira-tracker' }]);
   });
 
-  test('has no provider for a plain guest or for an integration guest', async () => {
+  test('has no provider for a plain guest or an integration-only guest', async () => {
     await render({ id: 'jira-tracker', name: 'Jira', icon: '', capabilities });
     expect(bridge?.provider).toBeNull();
     expect(await bridge!.read({ op: 'list' })).toMatchObject({ ok: false, code: 'NOT_GRANTED' });
-    await render({ ...jira, integration: { name: 'Jira', description: 'Host sign-in', auth: 'host' } });
+    await render({ ...jira, tracker: undefined, integration: { name: 'Jira', description: 'Host sign-in', auth: 'host' } });
     expect(bridge?.provider).toBeNull();
+    expect(await bridge!.read({ op: 'list' })).toMatchObject({ ok: false, code: 'NOT_GRANTED' });
     expect(calls).toEqual([]);
+  });
+
+  test('reads its own tracker when it also declares an integration', async () => {
+    const integration = { name: 'Jira', description: 'Host sign-in', auth: 'host' as const };
+    const connection: GuestConnection = { connected: true, account: 'Mona' };
+    await render({ ...jira, integration }, connection);
+    expect(bridge?.provider).toBe('ext-jira-tracker');
+    expect(bridge?.connection).toEqual(connection);
+    expect(await bridge!.read({ op: 'list' })).toMatchObject({ ok: true, result: { op: 'list' } });
+    expect(calls).toEqual([{ method: 'list', provider: 'ext-jira-tracker' }]);
   });
 
   test('keeps the OAuth connection when the guest has no tracker', async () => {

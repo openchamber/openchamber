@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 import { TRACKER_PROVIDER_LIST_MAX } from './service-providers.ts';
 import {
-  GUEST_TRACKER_CONTAINER_ID_MAX,
   GUEST_TRACKER_CURSOR_MAX,
   GUEST_TRACKER_ID_MAX,
   GUEST_TRACKER_QUERY_MAX,
@@ -71,7 +70,7 @@ const listOptionsSchema = z.object({
   state: z.string().trim().min(1).max(GUEST_TRACKER_STATE_MAX).optional(),
   people: z.enum(['any', 'me', 'created']).optional(),
   priority: z.enum(['all', 'none', 'urgent', 'high', 'medium', 'low']).optional(),
-  containerId: z.string().trim().min(1).max(GUEST_TRACKER_CONTAINER_ID_MAX).nullable().optional(),
+  containerId: z.string().trim().min(1).max(GUEST_TRACKER_ID_MAX).nullable().optional(),
 }).strict();
 
 export const guestTrackerRequestSchema: z.ZodType<GuestTrackerRequest> = z.discriminatedUnion('op', [

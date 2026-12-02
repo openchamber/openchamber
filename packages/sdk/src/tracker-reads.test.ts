@@ -91,10 +91,34 @@ describe('guest tracker reads', () => {
     await expect(client.list()).rejects.toMatchObject({ code: 'HOST_REJECTED' });
   });
 
+  test('keeps a long item or container id that a list may return', async () => {
+    const longId = 'x'.repeat(1_024);
+    const longItem = { ...item, id: longId, container: { ...item.container, id: longId } };
+    expect(guestTrackerRequestSchema.safeParse({ op: 'get', id: longId }).success).toBe(true);
+    expect(guestTrackerRequestSchema.safeParse({ op: 'list', options: { containerId: longId } }).success).toBe(true);
+    expect(guestTrackerResultSchema.safeParse({ op: 'list', result: { connected: true, items: [longItem], cursor: null, hasMore: false } }).success).toBe(true);
+
+    const sent: GuestTrackerMessage[] = [];
+    const client = createGuestTrackerReadClient({
+      envelope: { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION },
+      nextId: () => `t${sent.length + 1}`,
+      send: async (message) => {
+        sent.push(message);
+        if (message.payload.op === 'list') return { op: 'list', result: { connected: true, items: [longItem], cursor: null, hasMore: false } };
+        return { op: 'get', result: { connected: true, item: longItem } };
+      },
+    });
+    expect(await client.get(longId)).toEqual({ connected: true, item: longItem });
+    expect(sent[0].payload).toEqual({ op: 'get', id: longId });
+    expect(await client.list({ containerId: longId })).toMatchObject({ connected: true, items: [{ id: longId }] });
+    expect(sent[1].payload).toEqual({ op: 'list', options: { containerId: longId } });
+  });
+
   test('guard answers on the operation and the result shape', () => {
     expect(isGuestTrackerResult(listResult)).toBe(true);
     expect(isGuestTrackerResult({ op: 'list', result: { connected: false } })).toBe(true);
     expect(isGuestTrackerResult({ op: 'list', result: { connected: true } })).toBe(false);
+    expect(isGuestTrackerResult({ op: 'list', result: { connected: true, items: [] } })).toBe(false);
     expect(isGuestTrackerResult({ op: 'get', result: { connected: true, item } }, 'list')).toBe(false);
   });
 

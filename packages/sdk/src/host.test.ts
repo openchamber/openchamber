@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import { connectHost, HostRequestError, type HostFrame } from './host.ts';
@@ -1081,6 +1081,55 @@ describe('connectHost', () => {
       }
     }
     host.dispose();
+  });
+
+  test('gives tracker reads a budget past the generic timeout', async () => {
+    jest.useFakeTimers();
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5, trackerTimeoutMs: 50 });
+    try {
+      const pending = host.tracker.list();
+      jest.advanceTimersByTime(15);
+      const posted = parent.posted.find((message) => message.type === 'tracker');
+      if (posted?.type !== 'tracker') throw new Error('expected a tracker request');
+      guest.dispatch(new MessageEvent('message', {
+        data: {
+          channel: OPENCHAMBER_SDK_CHANNEL,
+          v: 1,
+          type: 'result',
+          id: posted.id,
+          ok: true,
+          payload: { op: 'list', result: { connected: true, items: [], cursor: null, hasMore: false } },
+        },
+      }));
+      expect(await pending).toEqual({ connected: true, items: [], cursor: null, hasMore: false });
+    } finally {
+      host.dispose();
+      jest.useRealTimers();
+    }
+  });
+
+  test('times out a tracker read when the host never answers', async () => {
+    jest.useFakeTimers();
+    const parent = createFrame();
+    const guest = createFrame();
+    guest.parent = parent.parent;
+    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5, trackerTimeoutMs: 10 });
+    try {
+      const pending = host.tracker.list().then(
+        () => null,
+        (error: HostRequestError) => error,
+      );
+      jest.advanceTimersByTime(10);
+      const error = await pending;
+      expect(error).toBeInstanceOf(HostRequestError);
+      if (error instanceof HostRequestError) expect(error.code).toBe('HOST_TIMEOUT');
+    } finally {
+      host.dispose();
+      jest.useRealTimers();
+    }
   });
 });
 
