@@ -41,9 +41,11 @@ const listen = (server, endpoint) => new Promise((resolve, reject) => {
   server.listen(endpoint);
 });
 
-export const endpointAnswers = (endpoint) => new Promise((resolve) => {
+export const endpointAnswers = (endpoint, { timeoutMs = 0 } = {}) => new Promise((resolve) => {
   const socket = net.connect(endpoint);
+  const timer = timeoutMs > 0 ? setTimeout(() => done(false), timeoutMs) : null;
   const done = (answers) => {
+    if (timer) clearTimeout(timer);
     socket.destroy();
     resolve(answers);
   };

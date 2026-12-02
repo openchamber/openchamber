@@ -1,12 +1,12 @@
 import React from 'react';
-import { getAllSyncSessions, subscribeSyncBootstrap } from '@/sync/sync-refs';
+import { getAllSyncSessions, subscribeSyncSessionLists } from '@/sync/sync-refs';
 import {
   ensureGlobalSessionsLoaded,
   refreshGlobalSessions,
   useGlobalSessionsStore,
 } from '@/stores/useGlobalSessionsStore';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { createBootStatusSeed, seedGlobalSessionStatusFromHost } from '@/sync/host-session-status-seed';
+import { BOOT_SESSION_STATUS_READY_EVENT, createBootStatusSeed, seedGlobalSessionStatusFromHost } from '@/sync/host-session-status-seed';
 import { subscribeFirstServerConnect } from '@/sync/first-server-connect';
 import { subscribeStreamGap } from '@/sync/stream-gap';
 import { isDesktopShell } from '@/lib/desktop';
@@ -199,14 +199,22 @@ export const useGlobalSessionsPolling = (enabled: boolean): void => {
       const runtimeKey = getRuntimeKey();
       let active = true;
       const bootStatus = createBootStatusSeed();
-      const stopBootStatus = subscribeSyncBootstrap(bootStatus.apply);
+      const stopSessionLists = subscribeSyncSessionLists(bootStatus.apply);
+      window.addEventListener(BOOT_SESSION_STATUS_READY_EVENT, bootStatus.apply);
+      const stopBootStatus = () => {
+        stopSessionLists();
+        window.removeEventListener(BOOT_SESSION_STATUS_READY_EVENT, bootStatus.apply);
+      };
       bootStatus.apply();
       const load = async (initial: boolean): Promise<boolean> => {
         if (initial) await ensureGlobalSessionsLoaded(getAllSyncSessions());
         else await refreshGlobalSessions();
         if (!active || getRuntimeKey() !== runtimeKey) return false;
         const ready = useGlobalSessionsStore.getState().status === 'ready';
-        if (ready) bootStatus.finish();
+        if (ready) {
+          stopBootStatus();
+          void bootStatus.finish().catch(() => undefined);
+        }
         void seedGlobalSessionStatusFromHost().catch(() => undefined);
         return ready;
       };

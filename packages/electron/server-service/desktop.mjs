@@ -19,7 +19,7 @@ const BOOT_STATUS_TIMEOUT_MS = 1_500;
 
 export const isServerServiceEnabled = (env = process.env) => env.OPENCHAMBER_DESKTOP_SERVICE === '1';
 
-export const serviceAnswers = (userDataDir) => endpointAnswers(controlEndpoint(userDataDir));
+export const serviceAnswers = (userDataDir) => endpointAnswers(controlEndpoint(userDataDir), { timeoutMs: 300 });
 
 export const resolveServiceEntry = (mainDirectory) => {
   const bundled = path.join(mainDirectory, 'service.mjs');
