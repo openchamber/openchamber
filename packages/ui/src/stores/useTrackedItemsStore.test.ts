@@ -33,7 +33,7 @@ describe('tracked items store', () => {
       fetchedAt,
     });
     const read = () => readTrackedIssueState(useTrackedItemsStore.getState().records, discussion)?.state;
-    for (const [state, issueState, at] of [['open', 'open', 1], ['resolved', 'completed', 2], ['outdated', 'not_planned', 3], ['duplicate', 'not_planned', 4]] as const) {
+    for (const [state, issueState, at] of [['open', 'open', 1], ['resolved', 'completed', 2], ['outdated', 'not_planned', 3], ['duplicate', 'duplicate', 4]] as const) {
       const parsed = record(state, at);
       if (!parsed) throw new Error('fixtures must parse');
       useTrackedItemsStore.getState().apply(getRuntimeKey(), [parsed]);
