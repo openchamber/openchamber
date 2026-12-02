@@ -119,6 +119,13 @@ export const mergeIncompleteSourceControlPage = <T extends { number: number; pro
   );
 };
 
+const soleInstanceOnSshHost = (traits: RemoteTraits, identities: readonly SourceControlIdentity[]): SourceControlIdentity | null => {
+  const host = traits.ssh ? traits.host?.replace(/\.$/, '') : null;
+  if (!host) return null;
+  const matches = identities.filter((candidate) => !candidate.instanceSshUrl && instanceHost(candidate.instance) === host);
+  return matches.length === 1 ? matches[0] : null;
+};
+
 export const resolveSourceControlTarget = (
   remotes: AliasedGitRemote[],
   identities: readonly SourceControlIdentity[],
@@ -133,7 +140,7 @@ export const resolveSourceControlTarget = (
       if (remote.sshHostName && instanceHost(candidate.instance) === remote.sshHostName) return true;
       const ssh = candidate.instanceSshUrl && traits.ssh ? sshInstanceTraits(candidate.instanceSshUrl) : null;
       return ssh !== null && ssh.host === traits.host?.replace(/\.$/, '') && ssh.port === traits.sshPort;
-    });
+    }) ?? soleInstanceOnSshHost(traits, identities);
     if (identity) targets.push({ identity, remote });
   }
   return targets.length === 1 ? targets[0] : null;

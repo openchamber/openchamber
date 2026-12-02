@@ -31,6 +31,11 @@ test('known self-hosted GitLab instances use their configured browser base', () 
   expect(link('git@code.example.com:group/sub/project.git')).toBeNull();
 });
 
+test('self-hosted GitLab with custom SSH port produces web links', () => {
+  const identities: SourceControlIdentity[] = [{ provider: 'gitlab', instance: 'https://code.example.com' }];
+  expect(link('ssh://git@code.example.com:2222/group/sub/project.git', identities)).toEqual({ provider: 'gitlab', url: 'https://code.example.com/group/sub/project' });
+});
+
 test('configured instance ports and path prefixes are retained', () => {
   const identities: SourceControlIdentity[] = [{ provider: 'gitlab', instance: 'https://code.example.com:8443/gitlab' }];
   expect(link('https://code.example.com:8443/gitlab/group/project.git', identities)).toEqual({ provider: 'gitlab', url: 'https://code.example.com:8443/gitlab/group/project' });
