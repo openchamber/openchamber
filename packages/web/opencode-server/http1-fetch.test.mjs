@@ -85,12 +85,15 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
   assert.notEqual(before.code, 0);
 
   assert.equal(direct.code, 0, direct.stderr);
-  assert.deepEqual(JSON.parse(direct.stdout.split('\n')[0]), { loopback: '1.1', proxied: 'failed: ENOTFOUND', plainProxied: 'failed: ENOTFOUND', tunnels: 0 });
+  const directRequests = { loopback: '1.1', proxied: 'failed: ENOTFOUND', plainProxied: 'failed: ENOTFOUND', tunnels: 0 };
+  assert.deepEqual(JSON.parse(direct.stdout.split('\n')[0]), { nodeProxy: false, ...directRequests });
   assert.match(direct.stdout, /survived/);
 
   for (const run of [withUndici, withGlobalFetch]) {
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(JSON.parse(run.stdout.split('\n')[0]), { loopback: '1.1', proxied: '1.1', plainProxied: 'plain', tunnels: 2 });
+    const { nodeProxy, ...requests } = JSON.parse(run.stdout.split('\n')[0]);
+    if (Number(process.versions.node.split('.')[0]) >= 24) assert.equal(nodeProxy, true);
+    assert.deepEqual(requests, nodeProxy ? { loopback: '1.1', proxied: '1.1', plainProxied: 'plain', tunnels: 2 } : directRequests);
     assert.match(run.stdout, /survived/);
   }
 });

@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import http2 from 'node:http2';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { useHttp1ForFetch } from './http1-fetch.mjs';
+import { nodeUsesEnvProxy, useHttp1ForFetch } from './http1-fetch.mjs';
+
+const nodeProxy = nodeUsesEnvProxy();
 
 const [certDir, mode, client] = process.argv.slice(2);
 const IDLE_TIMEOUT_MS = 4_000;
@@ -54,7 +56,7 @@ const send = client === 'undici' ? undici.fetch : fetch;
 const loopback = await (await send(`https://localhost:${port}/`)).text();
 const proxied = await send('https://proxied.invalid/').then((response) => response.text(), (error) => `failed: ${error.cause?.code ?? error.message}`);
 const plainProxied = await send('http://proxied.invalid/').then((response) => (response.ok ? response.text() : `status ${response.status}`), (error) => `failed: ${error.cause?.code ?? error.message}`);
-process.stdout.write(`${JSON.stringify({ loopback, proxied, plainProxied, tunnels })}\n`);
+process.stdout.write(`${JSON.stringify({ nodeProxy, loopback, proxied, plainProxied, tunnels })}\n`);
 
 const aborted = new AbortController();
 const request = send(`https://localhost:${port}/`, { signal: aborted.signal });
