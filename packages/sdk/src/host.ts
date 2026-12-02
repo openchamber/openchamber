@@ -78,6 +78,7 @@ import {
   isPromptResult,
   isStartSessionResult,
 } from './contract.ts';
+import { guestWorkspaceCalls, type GuestWorkspaceClient } from './workspace-client.ts';
 import {
   GUEST_MICROPHONE_OPEN_TIMEOUT_MS,
   GUEST_MICROPHONE_SAMPLE_RATE_MAX,
@@ -103,9 +104,6 @@ export type HostClientOptions = {
 };
 
 export type HostClient = {
-  listProjects: () => Promise<GuestProjectsSnapshot>;
-  listWorktrees: (projectId: string) => Promise<GuestWorktreesSnapshot>;
-  listSessions: (projectId: string) => Promise<GuestSessionsSnapshot>;
   onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>;
   onWorktrees: (projectId: string, listener: (snapshot: GuestWorktreesSnapshot) => void) => Promise<() => void>;
   onSessions: (projectId: string, listener: (snapshot: GuestSessionsSnapshot) => void) => Promise<() => void>;
@@ -166,7 +164,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -651,14 +649,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   const requireIdentity = (value: string, maximum = 1024): void => {
     if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
   };
-  const readWorkspace = async (query: GuestWorkspaceQuery): Promise<GuestWorkspaceSnapshot> => {
-    if (query.kind !== 'projects') requireIdentity(query.projectId);
-    const result = await send({ ...envelope, type: 'workspace-read', id: nextId(ids), payload: query });
-    if (!result || !('kind' in result) || !('state' in result) || result.kind !== query.kind) {
-      throw new HostRequestError('HOST_REJECTED', 'Host did not return workspace data.');
-    }
-    return result;
-  };
   const subscribeWorkspace = async (query: GuestWorkspaceQuery, listener: (snapshot: GuestWorkspaceSnapshot) => void): Promise<() => void> => {
     if (query.kind !== 'projects') requireIdentity(query.projectId);
     const subscriptionId = nextId(ids);
@@ -731,21 +721,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       actionHandler = handler;
       return () => { if (actionHandler === handler) actionHandler = null; };
     },
-    listProjects: async () => {
-      const result = await readWorkspace({ kind: 'projects' });
-      if (result.kind !== 'projects') throw new HostRequestError('HOST_REJECTED', 'Expected projects.');
-      return result;
-    },
-    listWorktrees: async (projectId) => {
-      const result = await readWorkspace({ kind: 'worktrees', projectId });
-      if (result.kind !== 'worktrees') throw new HostRequestError('HOST_REJECTED', 'Expected worktrees.');
-      return result;
-    },
-    listSessions: async (projectId) => {
-      const result = await readWorkspace({ kind: 'sessions', projectId });
-      if (result.kind !== 'sessions') throw new HostRequestError('HOST_REJECTED', 'Expected sessions.');
-      return result;
-    },
+    ...guestWorkspaceCalls(send, () => nextId(ids), requireIdentity, (message) => Promise.reject(new HostRequestError('HOST_REJECTED', message))),
     onProjects: (listener) => subscribeWorkspace({ kind: 'projects' }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }),
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),

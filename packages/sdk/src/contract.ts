@@ -5,7 +5,7 @@ import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenRes
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestRunningShellsSnapshot, GuestShellOutputRequest, GuestShellOutputResult, GuestShellStopResult, GuestShellsSubscription } from './shells.ts';
-import type { SessionSnapshot, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
+import type { SessionSnapshot, GuestProjectIcon, GuestSessionWorktree, GuestStorageRequest, GuestStorageResult, GuestWorkspaceQuery, GuestWorkspaceSnapshot, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestWorktree } from './workspace.ts';
 export type { SessionSnapshot } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest } from './popover.ts';
@@ -159,7 +159,7 @@ export type LateGenerateResult = { request: GenerateRequest } & (
 
 export type HostResultPayload =
   | GuestStorageResult
-  | GuestWorkspaceSnapshot
+  | GuestWorkspaceSnapshot | GuestProjectIcon
   | GuestShellOutputResult
   | GuestShellStopResult
   | GuestRequestResult
@@ -672,7 +672,7 @@ export type GuestMessage =
   | GuestOauthDisconnectMessage
   | GuestRequestMessage
   | GuestServiceRequestMessage
-  | GuestServiceStatusMessage
+  | GuestServiceStatusMessage | GuestCall<'project-icon', { projectId: string }>
   | GuestFileReadMessage
   | GuestFileWriteMessage
   | GuestFileListMessage
