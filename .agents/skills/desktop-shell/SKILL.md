@@ -15,7 +15,7 @@ Before editing behavior a user can reach, write the surface list from `ui-api-de
 
 ## Runtime Boundary
 
-- Electron boots `@openchamber/web` in the same Node process and loads the UI over loopback. Do not introduce a sidecar server process.
+- Electron runs `@openchamber/web` either in the main process or, with `OPENCHAMBER_DESKTOP_SERVICE=1`, as its own long-lived process started through `packages/electron/server-service/` (the coming default; its contract is in that folder's `DOCUMENTATION.md`). Do not add another server process or a third way to start one. Main talks to the separate server only over its control channel and HTTP, never through shared module state.
 - Keep renderer contracts and domain logic in `packages/ui`, server behavior in `packages/web`, and Electron focused on inherently native behavior: windows, menus, dialogs, notifications, updater, deep links, runtime host switching, privileged IPC, SSH, and tunnel lifecycle.
 - Electron is the desktop release target.
 

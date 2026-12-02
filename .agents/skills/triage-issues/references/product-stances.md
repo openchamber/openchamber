@@ -17,6 +17,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - The desktop window on its own local server never asks for the UI password: the password guards the server against browsers and other devices on the network, and the main process that starts the server already holds it. Remote hosts, the web and mobile keep the password and wait for it before showing cached data.
 - An optional server capability never hardcodes a nonstandard endpoint, unless the maintainer names the path; the speech-server voice list is the one exception (#6482).
 - A custom speech server's voices are read from `<base URL>/audio/voices` only, the path Kokoro-FastAPI, Speaches and LocalAI share; other servers keep the text field, and Custom… takes any voice. No speaker choice for now (#6482).
+- The desktop server runs as its own process and keeps working after the app quits, by default and with no idle shutdown: defining idle while background jobs wake each other is a trap. Users stop it with Quit and Stop Server or Settings; administrators turn background off with `desktopBackgroundServer: false` in the policy file. Start at login starts only the server. Native notifications come from a separate notifier, on macOS for every notification. A user-started update restarts the server even while an agent works (decided in the server-process plan).
 
 ## Platform scope
 
