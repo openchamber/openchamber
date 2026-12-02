@@ -1567,9 +1567,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
         </div>
       ) : null}
       {host.kind === 'reply' && frameName && trimmedNote && !sent && !replyForm ? (
-        <div className="mt-2">
-          <UiButton type="button" className="w-fit" disabled={disabled} onClick={() => sendReply(chosen)}>{t('chat.uiBlock.send')}</UiButton>
-        </div>
+        <div className="mt-2"><UiButton type="button" className="w-fit" disabled={disabled} onClick={() => sendReply(chosen)}>{t('chat.uiBlock.send')}</UiButton></div>
       ) : null}
       {replyForm || ((decisions.length > 0 || frameName) && host.kind === 'reply' && (host.submit || sent)) ? (
         <div className="mt-1 flex min-h-6 items-center gap-2 typography-meta text-muted-foreground" aria-live="polite" data-export-ignore>
@@ -1586,6 +1584,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
         </div>
       ) : null}
       {parsed.dropped.length > 0 ? <div className="mt-2"><NotDrawn source={source} errors={parsed.dropped} partial /></div> : null}
+      {parsed.unused.length > 0 ? <p className="mt-2 typography-meta text-muted-foreground">{t('chat.uiBlock.unusedNames', { names: parsed.unused.join(', ') })}</p> : null}
     </div>
   );
 }

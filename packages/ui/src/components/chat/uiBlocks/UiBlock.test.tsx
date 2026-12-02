@@ -124,8 +124,8 @@ describe('a form in a reply without buttons', () => {
 });
 
 test('a block that cannot be drawn says why and folds its source', async () => {
-  await draw('root = Stack([question])\nquestion = Choice("approach", ["A"])\nConfirm = Button("Go")', async () => {});
-  expect(host.textContent).toContain('Defined but never used: Confirm');
+  await draw('root = Stack([question, missing])\nquestion = Choice("approach", ["A"])', async () => {});
+  expect(host.textContent).toContain('Undefined names: missing');
   const source = host.querySelector('pre');
   expect(source?.hidden).toBe(true);
   const toggle = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Source');
@@ -160,6 +160,13 @@ test('a quote hint is drawn in the interface language with a literal escape, and
   expect(host.textContent).toContain('draft');
   expect(host.textContent).toContain(hint);
   expect(host.textContent).not.toContain(STRAY_QUOTE_ERROR);
+});
+
+test('an unused definition does not stop the block from drawing and is named under it', async () => {
+  await draw('root = Stack([question])\nquestion = Choice("approach", ["A"])\nConfirm = Button("Go")', async () => {});
+  expect(host.textContent).not.toContain('could not be drawn');
+  expect(option('A')).toBeTruthy();
+  expect(host.textContent).toContain('Defined but never used: Confirm');
 });
 
 const tabbedForm = 'root = Stack([tabs])\ntabs = Tabs([Tab("Editor", [Choice("editor", ["Zed"])]), Tab("Why", [Input("why", "Why?")])])';
