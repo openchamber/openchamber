@@ -38,7 +38,6 @@ import { setExternallyViewedSession } from '@/sync/sync-context';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
-import { MovablePane } from './MovablePane';
 import { EditorTreeColumn } from './EditorTreeColumn';
 import { SidebarFilesTree } from './SidebarFilesTree';
 import { startZoneDragGesture } from './zoneDrag';
@@ -48,9 +47,10 @@ import { useRightSlotStore } from './rightSlot';
 import { useOpenUntilSettled, useOpenWhenSettled } from './useOpenUntilSettled';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { isZoneDisplaced } from './zoneFitWatch';
-import { isZoneExposed, ZoneInteractiveContext } from './zoneInteractiveContext';
+import { isZoneExposed } from './zoneInteractiveContext';
+import { ZonePane } from './ZonePane';
+import { guestPaneVisibility } from './guestPaneVisibility';
 import { PauseClock } from '@/components/ui/pause-clock';
-import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
 const GitView = lazyWithChunkRecovery(() => import('@/components/views/GitView').then((m) => ({ default: m.GitView })));
 const WalkthroughView = lazyWithChunkRecovery(() => import('@/components/views/walkthrough/WalkthroughView').then((m) => ({ default: m.WalkthroughView })));
@@ -68,27 +68,6 @@ type PanelBrowserTab = {
 
 const browserTabRenderKey = (directory: string, tabId: string): string => `${directory}\u0000${tabId}`;
 const AGENT_TAB_IDLE_SWEEP_MS = 60_000;
-
-const ZonePane: React.FC<{
-  zone: ContextZone;
-  isOpen: boolean;
-  interactive: boolean;
-  hidden: boolean;
-  className?: string;
-  children: React.ReactNode;
-}> = ({ zone, isOpen, interactive, hidden, className, children }) => {
-  return (
-    <MovablePane zone={zone}>
-      <div className={className}>
-        <DockedPanelSurfaceContext.Provider value>
-          <ZoneInteractiveContext.Provider value={interactive}>
-            <PauseClock paused={!isOpen || hidden}>{children}</PauseClock>
-          </ZoneInteractiveContext.Provider>
-        </DockedPanelSurfaceContext.Provider>
-      </div>
-    </MovablePane>
-  );
-};
 
 export const ContextSurfacePanes: React.FC = () => {
   const { t } = useI18n();
@@ -603,6 +582,7 @@ export const ContextSurfacePanes: React.FC = () => {
         const shown = pluginZone.activeTab?.id === tab.id;
         const surfaceMounted = shown && pluginZone.isOpen;
         if (sharedSurface && !docking && !surfaceMounted) return null;
+        const paneVisibility = guestPaneVisibility(shown);
         return (
           <ZonePane
             key={tab.id}
@@ -610,7 +590,8 @@ export const ContextSurfacePanes: React.FC = () => {
             interactive={interactive[pluginZone.zone]}
             isOpen={pluginZone.isOpen}
             hidden={contentHidden(pluginZone.zone)}
-            className={cn('absolute inset-0', shown ? 'block' : 'hidden')}
+            className={cn('absolute inset-0', paneVisibility.className)}
+            inert={paneVisibility.inert}
           >
             <React.Suspense fallback={null}>
               <GuestPanelContent mode={tab.mode} sharedSurface={sharedSurface} docking={docking ?? null} surfaceMounted={surfaceMounted} panelOpen={Boolean(panelState && getZoneView(panelState, pluginZone.zone).isOpen) || isZoneDisplaced(directoryKey, pluginZone.zone)} />
