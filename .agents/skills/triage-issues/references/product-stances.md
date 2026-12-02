@@ -90,6 +90,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A host capability over providers covers all of them; the extension filters to the ones it wants. No per-provider lists in the manifest for reading or switching accounts ([#7303](https://github.com/openchamber/openchamber/issues/7303)).
 - Extensions do not write the user's model preferences, such as the order of favorites ([#6745](https://github.com/openchamber/openchamber/issues/6745)).
 - `contributes.links.urls.origin` takes a subdomain wildcard (`https://*.example.com`) that matches subdomains at any depth but not the apex, with no public-suffix check; an exact origin wins over a wildcard. One extension can then serve a service whose tenants each get their own subdomain ([#7621](https://github.com/openchamber/openchamber/pull/7621)).
+- A control that opens an extension's panel, such as a tool card's `card.open` button, shows only where that panel can open: on the phone only with `panel.mobile`, and not in the mini chat, outside the extension's folders or beside another folder than the view. A button that only explains why nothing opens is noise on every card ([#7994](https://github.com/openchamber/openchamber/pull/7994)).
 
 ## Providers and quotas
 
