@@ -60,7 +60,7 @@ export function useComposerSending(dependencies: Dependencies) {
     ).current;
     const queueActions = useComposerQueueActions({ ...dependencies, sendHandlers });
     handleQueueMessageRef.current = queueActions.handleQueueMessage;
-    const submission = useComposerSubmission({ ...dependencies, sendHandlers, sending: { sendMessage } });
+    const submission = useComposerSubmission({ ...dependencies, sendHandlers, sending: { sendMessage }, queueActions });
     handleSubmitRef.current = submission.handleSubmit;
     return { ...queueActions, ...submission, ...sendHandlers, sendMessage };
 }

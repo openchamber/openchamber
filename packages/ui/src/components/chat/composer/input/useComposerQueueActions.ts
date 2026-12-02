@@ -267,7 +267,10 @@ export function useComposerQueueActions({
         if (currentSessionId) actionsNote?.commit(currentSessionId);
     }, [getCurrentInputSnapshot, currentSessionId, messageQueueTarget, inputMode, hasDrafts, guestCommands, attachmentsToSend, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, mentionableAgents, availableSkills, consumePendingSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, scrollToLatest, clearAttachedFiles, chatDraftIdentity, setLinkedReferencesFor, updateLinkedReferencesFor, isMobile, isMobileCommentOpen, addToQueue, currentProviderId, currentModelId, currentAgentName, currentVariant, t, readSessionMentionsBeforeSend, sessionMentionsIn, referenceLinksIn, composerText, setMessage, waitForPendingAttachments, largeTextPasteOffer, projectActionsRef, handleSubmitRef, handleQueueMessageRef, confirmedMentionsRef, sendHeldByMissingFolderRef, composerRef]);
 
-    const restoreQueuedContext = React.useCallback((context: readonly QueuedContextPart[]) => {
+    const restoreQueuedContext = React.useCallback((
+        context: readonly QueuedContextPart[],
+        updateReferences: typeof updateLinkedReferences = updateLinkedReferences,
+    ) => {
         const synthetic: SyntheticContextPart[] = [];
         const restored: Exclude<ComposerReference, { kind: 'shared-page' }>[] = [];
         const sharedPages: ComposerReference[] = [];
@@ -354,7 +357,7 @@ export function useComposerQueueActions({
         }
         const chips: ComposerReference[] = [...restored, ...sharedPages];
         if (chips.length > 0) {
-            updateLinkedReferences((current) => withComposerReferences(current, chips));
+            updateReferences((current) => withComposerReferences(current, chips));
         }
         rememberSessionMentions(mentions);
         if (synthetic.length > 0) {
@@ -394,6 +397,6 @@ export function useComposerQueueActions({
     }, [handleSubmitRef, messageQueueTarget, queueActionScope]);
 
     return {
-        handleQueueMessage, handleQueuedMessageEdit, handleQueuedMessageSend,
+        handleQueueMessage, handleQueuedMessageEdit, handleQueuedMessageSend, restoreQueuedContext,
     };
 }

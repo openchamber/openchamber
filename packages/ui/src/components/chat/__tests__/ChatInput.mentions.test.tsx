@@ -79,6 +79,8 @@ const responseFor = (input: RequestInfo | URL) => {
     data: { ...session(composerSession, 'Composer session'), model: { providerID: 'provider', id: 'model' }, location: { directory: DIRECTORY } },
   });
   if (path === '/api/config') return Response.json([]);
+  // A queued goal is written to the session's metadata before its prompt.
+  if (/^\/api\/openchamber\/sessions\/[^/]+\/metadata$/.test(path)) return Response.json({ metadata: {} });
   if (path === '/api/project') return Response.json([]);
   if (path === '/api/plugin') return Response.json({ location, data: [{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }] });
   if (path.endsWith('/vcs')) return Response.json({ data: { branch: { current: 'main', default: 'main' } } });
@@ -115,7 +117,7 @@ const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore
 const { useFileSearchStore } = await import('@/stores/useFileSearchStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
-const { writeChatDraft } = await import('@/lib/chatDraftPersistence');
+const { readChatDraft, writeChatDraft } = await import('@/lib/chatDraftPersistence');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { OpenCode } = await import('@opencode/client');
 const { opencodeClient } = await import('@/lib/opencode/client');
@@ -127,6 +129,9 @@ const { rememberEffort } = await import('@/lib/modelEfforts');
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useMessageQueueStore, getMessageQueueKey } = await import('@/stores/messageQueueStore');
+const { useSessionGoalArmStore } = await import('@/stores/useSessionGoalArmStore');
+const { createContextPart } = await import('@/lib/messages/contextParts');
+const { readLinkedReferences } = await import('../composer/linkedReferenceDrafts');
 const attachmentInput = await import('@/sync/input-store');
 const { setOptimisticRefs } = await import('@/sync/session-actions');
 
@@ -310,6 +315,14 @@ test('a picker choice during attachment preparation survives the composer send',
   }
 });
 
+const clickQueuedSend = async (container: HTMLElement) => {
+  const group = container.querySelector('[role="group"][aria-label="Queued messages"]');
+  const button = Array.from(group?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'send');
+  if (!button) throw new Error('The queued row has no send button');
+  await act(async () => button.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  await settle();
+};
+
 test('the queued row Send preserves the newer remembered effort', async () => {
   const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   const queued = { id: 'queued-effort', content: 'queued low', text: 'queued low', createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model', variant: 'low' } };
@@ -321,11 +334,7 @@ test('the queued row Send preserves the newer remembered effort', async () => {
         const key = getMessageQueueKey({ runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId });
         useMessageQueueStore.setState({ queuedMessages: { [key]: [queued] } });
       });
-      const group = container.querySelector('[role="group"][aria-label="Queued messages"]');
-      const button = Array.from(group?.querySelectorAll('button') ?? []).find((button) => button.textContent?.trim() === 'send');
-      expect(button).toBeDefined();
-      await act(async () => button!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-      await settle();
+      await clickQueuedSend(container);
       expect(take.mock.calls.length).toBe(1);
       expect(send.mock.calls.length).toBe(1);
       expect(send.mock.calls[0]?.[0].model?.variant).toBe('low');
@@ -333,6 +342,68 @@ test('the queued row Send preserves the newer remembered effort', async () => {
     });
   } finally {
     useMessageQueueStore.setState({ queuedMessages: {} });
+    take.mockRestore();
+    send.mockRestore();
+  }
+});
+
+test('the queued row Send that fails puts the message back in the composer with its file, issue and goal', async () => {
+  const send = spyOn(opencodeClient, 'sendMessage').mockRejectedValue(new Error('session.prompt failed: unexpected status'));
+  const notes = {
+    id: 'queued-notes', file: new File(['attached note'], 'notes.txt', { type: 'text/plain' }), filename: 'notes.txt',
+    mimeType: 'text/plain', size: 13, source: 'local' as const, dataUrl: 'data:text/plain;base64,YXR0YWNoZWQgbm90ZQ==',
+  };
+  const issue = createContextPart({ kind: 'repository-issue', number: 12, title: 'Login fails on Safari', url: 'https://example.test/issues/12' }, 'Issue #12');
+  const queued = {
+    id: 'queued-fails', content: 'queued follow up', text: 'queued follow up', createdAt: 1, attachments: [notes],
+    context: [{ kind: 'context' as const, ...issue }], goal: { tokenBudget: null }, sendConfig: { providerID: 'provider', modelID: 'model' },
+  };
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
+  try {
+    await withComposer(async ({ sessionId, container, view }) => {
+      const identity = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
+      await clickQueuedSend(container);
+      expect(send.mock.calls.length).toBe(1);
+      expect(view.state.doc.toString()).toBe('queued follow up [notes.txt] https://example.test/issues/12');
+      expect(attachmentInput.useInputStore.getState().attachedFiles.map(({ filename }) => filename)).toEqual(['notes.txt']);
+      expect(readLinkedReferences(identity).map((reference) => reference.kind === 'repository-issue' && reference.number)).toEqual([12]);
+      expect(useSessionGoalArmStore.getState().armed).toBe(true);
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    useSessionGoalArmStore.getState().setArmed(false);
+    take.mockRestore();
+    send.mockRestore();
+  }
+});
+
+test('a queued row Send that fails after a session switch restores the text to its own draft and keeps its goal and note out of the shown one', async () => {
+  let fail!: (error: Error) => void;
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+  const queued = {
+    id: 'queued-switch', content: 'queued follow up', text: 'queued follow up', createdAt: 1,
+    context: [{ kind: 'synthetic' as const, text: 'conflict note' }], goal: { tokenBudget: null }, sendConfig: { providerID: 'provider', modelID: 'model' },
+  };
+  const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
+  try {
+    await withComposer(async ({ sessionId, container, view }) => {
+      const identity = { runtimeKey: getRuntimeKey(), directory: DIRECTORY, sessionId };
+      await act(async () => useMessageQueueStore.setState({ queuedMessages: { [getMessageQueueKey(identity)]: [queued] } }));
+      await clickQueuedSend(container);
+      expect(send.mock.calls.length).toBe(1);
+      await act(async () => useSessionUIStore.setState({ currentSessionId: `${sessionId}_other` }));
+      await settle();
+      await act(async () => fail(new Error('session.prompt failed: unexpected status')));
+      await settle();
+      expect(readChatDraft(identity).text).toBe('queued follow up');
+      expect(view.state.doc.toString()).toBe('');
+      expect(useSessionGoalArmStore.getState().armed).toBe(false);
+      expect(attachmentInput.useInputStore.getState().getPendingSyntheticParts(null)).toBeNull();
+    });
+  } finally {
+    useMessageQueueStore.setState({ queuedMessages: {} });
+    useSessionGoalArmStore.getState().setArmed(false);
     take.mockRestore();
     send.mockRestore();
   }
