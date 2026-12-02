@@ -1543,6 +1543,7 @@ export const dict = {
   'sidebarFilesTree.toast.revealFailed': 'Impossible de révéler le chemin',
   'sidebarFilesTree.toast.filenameRequired': 'Le nom du fichier est obligatoire',
   'sidebarFilesTree.toast.writeNotSupported': 'Écriture non prise en charge',
+  'sidebarFilesTree.toast.createNotSupported': 'Ce serveur ne peut pas créer de fichiers en toute sécurité. Mettez OpenChamber à jour sur ce serveur pour utiliser Nouveau fichier',
   'sidebarFilesTree.toast.fileCreated': 'Fichier créé',
   'sidebarFilesTree.toast.operationFailed': 'L\'opération a échoué',
   'sidebarFilesTree.toast.uploaded': 'Fichiers téléversés',

@@ -1739,6 +1739,7 @@ export const dict: Record<I18nKey, string> = {
   "sidebarFilesTree.toast.revealFailed": "No se pudo revelar la ruta",
   "sidebarFilesTree.toast.filenameRequired": "El nombre de archivo es obligatorio",
   "sidebarFilesTree.toast.writeNotSupported": "La escritura no es compatible",
+  "sidebarFilesTree.toast.createNotSupported": "Este servidor no puede crear archivos de forma segura. Actualiza OpenChamber en él para usar Nuevo archivo",
   "sidebarFilesTree.toast.fileCreated": "Archivo creado",
   "sidebarFilesTree.toast.operationFailed": "No se pudo completar la operación",
   "sidebarFilesTree.toast.uploaded": "Archivos subidos",

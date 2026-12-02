@@ -333,6 +333,30 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
     };
   },
 
+  async createFile(path: string): Promise<{ success: boolean; path: string }> {
+    const target = normalizePath(path);
+    const response = await runtimeFetch('/api/fs/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...directoryHeaders(getDirectory, undefined, target) },
+      body: JSON.stringify({ path: target }),
+    });
+
+    if (response.status === 404 || response.status === 405) {
+      throw new FilesystemError('This server cannot create files safely', { reason: 'unsupported', status: response.status });
+    }
+    const result: WebFileMutationResponse | null = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new FilesystemError(result?.error || 'Failed to create file', {
+        reason: parseFilesystemErrorReason(result?.reason),
+        status: response.status,
+      });
+    }
+    if (result?.success !== true) {
+      throw new FilesystemError('This server cannot create files safely', { reason: 'unsupported', status: response.status });
+    }
+    return { success: true, path: result.path ? normalizePath(result.path) : target };
+  },
+
   async uploadFile(path: string, file: Blob, options): Promise<{ success: boolean; path: string }> {
     const target = normalizePath(path);
     const response = await runtimeFetch('/api/fs/upload', {

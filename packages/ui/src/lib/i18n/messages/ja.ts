@@ -1779,6 +1779,7 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.revealFailed': 'パスの表示に失敗しました',
   'sidebarFilesTree.toast.filenameRequired': 'ファイル名が必要です',
   'sidebarFilesTree.toast.writeNotSupported': '書き込みはサポートされていません',
+  'sidebarFilesTree.toast.createNotSupported': 'このサーバーではファイルを安全に作成できません。新しいファイルを使うには、サーバーの OpenChamber を更新してください',
   'sidebarFilesTree.toast.fileCreated': 'ファイルを作成しました',
   'sidebarFilesTree.toast.operationFailed': '操作に失敗しました',
   'sidebarFilesTree.toast.uploaded': 'ファイルをアップロードしました',

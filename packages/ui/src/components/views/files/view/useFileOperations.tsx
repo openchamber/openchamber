@@ -2,7 +2,8 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
-import { normalizePath, getDisplayPath } from './fileViewPaths';
+import { normalizePath, getDisplayPath, getParentDirectoryPath } from './fileViewPaths';
+import { createWorkspaceFile } from '../createWorkspaceFile';
 import { moveWorkspacePath } from '../moveWorkspacePath';
 import { type useFileDirectory } from './useFileDirectory';
 import { type useFileDocument } from './useFileDocument';
@@ -30,6 +31,7 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
   const [dialogData, setDialogData] = React.useState<{ path: string; name?: string; type?: 'file' | 'directory' } | null>(null);
   const [dialogInputValue, setDialogInputValue] = React.useState('');
   const [isDialogSubmitting, setIsDialogSubmitting] = React.useState(false);
+  const submittingRef = React.useRef(false);
   const canCreateFile = Boolean(files.writeFile);
   const canCreateFolder = Boolean(files.createDirectory);
   const canRename = Boolean(files.rename);
@@ -43,8 +45,9 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
   const handleCloseDialog = React.useCallback(() => setActiveDialog(null), []);
   const handleDialogSubmit = React.useCallback(async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!dialogData || !activeDialog) return;
+    if (!dialogData || !activeDialog || submittingRef.current) return;
 
+    submittingRef.current = true;
     setIsDialogSubmitting(true);
     const finishDialogOperation = () => {
       setActiveDialog(null);
@@ -55,6 +58,7 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
     };
 
     const done = () => {
+      submittingRef.current = false;
       setIsDialogSubmitting(false);
     };
 
@@ -73,16 +77,29 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
       const parentPath = dialogData.path;
       const prefix = parentPath ? `${parentPath}/` : '';
       const newPath = normalizePath(`${prefix}${dialogInputValue.trim()}`);
-      await files.writeFile(newPath, '')
-        .then(async (result) => {
-          if (result.success) {
-            toast.success(t('sidebarFilesTree.toast.fileCreated'));
-            await refreshDirectory(parentPath);
-          }
+      const newName = newPath.slice(newPath.lastIndexOf('/') + 1);
+
+      try {
+        const result = await createWorkspaceFile(files, newPath);
+        if (result === 'created') {
+          toast.success(t('sidebarFilesTree.toast.fileCreated'));
+          await refreshDirectory(parentPath);
           finishDialogOperation();
-        })
-        .catch(() => failDialogOperation(t('sidebarFilesTree.toast.operationFailed')))
-        .finally(done);
+        } else if (result === 'conflict') {
+          failDialogOperation(t('sidebarFilesTree.toast.nameTaken', {
+            name: newName,
+            folder: getDisplayPath(root, getParentDirectoryPath(newPath)) || t('sidebarFilesTree.dialog.rootFallback'),
+          }));
+        } else if (result === 'unsupported') {
+          failDialogOperation(t('sidebarFilesTree.toast.createNotSupported'));
+        } else {
+          failDialogOperation(t('sidebarFilesTree.toast.operationFailed'));
+        }
+      } catch {
+        failDialogOperation(t('sidebarFilesTree.toast.operationFailed'));
+      } finally {
+        done();
+      }
       return;
     }
 

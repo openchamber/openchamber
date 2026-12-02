@@ -1684,6 +1684,7 @@ export const dict = {
   'sidebarFilesTree.toast.revealFailed': 'הצגת הנתיב נכשלה',
   'sidebarFilesTree.toast.filenameRequired': 'יש להזין שם קובץ',
   'sidebarFilesTree.toast.writeNotSupported': 'כתיבה לא נתמכת',
+  'sidebarFilesTree.toast.createNotSupported': 'השרת הזה לא יכול ליצור קבצים בבטחה. עדכנו את OpenChamber בשרת כדי להשתמש בקובץ חדש',
   'sidebarFilesTree.toast.fileCreated': 'הקובץ נוצר',
   'sidebarFilesTree.toast.operationFailed': 'הפעולה נכשלה',
   'sidebarFilesTree.toast.uploaded': 'הקבצים הועלו',

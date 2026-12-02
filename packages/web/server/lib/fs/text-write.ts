@@ -4,6 +4,8 @@ type FsPromises = typeof nodeFsPromises;
 
 export class DanglingLinkError extends Error {}
 
+export class FileExistsError extends Error {}
+
 const hasErrorCode = (value: unknown): value is { code?: unknown } => (
   value !== null && value !== undefined && 'code' in Object(value)
 );
@@ -42,6 +44,15 @@ const writeInPlace = async (fsPromises: FsPromises, filePath: string, content: s
   await overwriteOpenFile(handle, data);
 };
 
+const createNewFile = async (fsPromises: FsPromises, filePath: string) => {
+  try {
+    await fsPromises.writeFile(filePath, '', { flag: 'wx' });
+  } catch (error) {
+    if (hasErrorCode(error) && error.code === 'EEXIST') throw new FileExistsError(filePath);
+    throw error;
+  }
+};
+
 export const createKeyedSerializer = () => {
   const pending = new Map<string, Promise<void>>();
 
@@ -59,5 +70,8 @@ export const createKeyedSerializer = () => {
 
 export const createTextFileWriter = (fsPromises: FsPromises) => {
   const serialize = createKeyedSerializer();
-  return (filePath: string, content: string) => serialize(filePath, () => writeInPlace(fsPromises, filePath, content));
+  return {
+    write: (filePath: string, content: string) => serialize(filePath, () => writeInPlace(fsPromises, filePath, content)),
+    create: (filePath: string) => serialize(filePath, () => createNewFile(fsPromises, filePath)),
+  };
 };

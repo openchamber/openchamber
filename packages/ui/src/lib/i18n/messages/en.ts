@@ -1783,6 +1783,7 @@ export const dict = {
   'sidebarFilesTree.toast.revealFailed': 'Failed to reveal path',
   'sidebarFilesTree.toast.filenameRequired': 'Filename is required',
   'sidebarFilesTree.toast.writeNotSupported': 'Write not supported',
+  'sidebarFilesTree.toast.createNotSupported': 'This server can\'t create files safely. Update OpenChamber on it to use New File',
   'sidebarFilesTree.toast.fileCreated': 'File created',
   'sidebarFilesTree.toast.operationFailed': 'Operation failed',
   'sidebarFilesTree.toast.uploaded': 'Files uploaded',

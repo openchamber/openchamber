@@ -560,9 +560,15 @@ describe('fs write', () => {
   describe('on a real disk', () => {
     let repo;
     let route;
+    let createRoute;
     const write = async (filePath, content) => {
       const res = createMockResponse();
       await route({ body: { path: filePath, content } }, res);
+      return res;
+    };
+    const create = async (filePath) => {
+      const res = createMockResponse();
+      await createRoute({ body: { path: filePath } }, res);
       return res;
     };
     beforeEach(async () => {
@@ -581,6 +587,7 @@ describe('fs write', () => {
         openchamberUserConfigRoot: path.join(repo, '.config'),
       });
       route = getRoute('POST', '/api/fs/write');
+      createRoute = getRoute('POST', '/api/fs/create');
     });
     afterEach(async () => {
       await rm(repo, { recursive: true, force: true });
@@ -625,6 +632,53 @@ describe('fs write', () => {
 
       expect(res.body).toEqual({ success: true, path: file });
       expect(await nativeFs.readFile(file, 'utf8')).toBe('hello');
+    });
+
+    // New File must never empty a file whose name is taken; only the editor's save writes over one.
+    it('creates a new file only under a free name, and a save still updates it', async () => {
+      const existing = path.join(repo, '.env');
+      await nativeFs.writeFile(existing, 'TOKEN=keep\n');
+      await nativeFs.mkdir(path.join(repo, 'lib'));
+      const fresh = path.join(repo, 'src', 'deep', 'new.ts');
+
+      for (const taken of [existing, path.join(repo, 'lib')]) {
+        const refused = await create(taken);
+        expect(refused.statusCode).toBe(409);
+        expect(refused.body).toEqual({ error: 'File already exists', reason: 'already-exists' });
+      }
+      expect(await nativeFs.readFile(existing, 'utf8')).toBe('TOKEN=keep\n');
+
+      expect((await create(fresh)).body).toEqual({ success: true, path: fresh });
+      expect(await nativeFs.readFile(fresh, 'utf8')).toBe('');
+
+      expect((await write(existing, 'TOKEN=new\n')).body).toEqual({ success: true, path: existing });
+      expect(await nativeFs.readFile(existing, 'utf8')).toBe('TOKEN=new\n');
+    });
+
+    it.skipIf(process.platform === 'win32')('treats a link at the new name as taken, whatever it points to', async () => {
+      const outside = await nativeFs.realpath(await mkdtemp(path.join(tmpdir(), 'oc-fs-outside-')));
+      try {
+        const outsideFile = path.join(outside, 'secret.txt');
+        await nativeFs.writeFile(outsideFile, 'keep');
+        const links = {
+          'out.txt': outsideFile,
+          'gone.txt': path.join(outside, 'missing.txt'),
+          'self.txt': path.join(repo, 'self.txt'),
+        };
+        for (const [name, target] of Object.entries(links)) {
+          await nativeFs.symlink(target, path.join(repo, name));
+        }
+
+        for (const [name, target] of Object.entries(links)) {
+          const refused = await create(path.join(repo, name));
+          expect(refused.statusCode).toBe(409);
+          expect(await nativeFs.readlink(path.join(repo, name))).toBe(target);
+        }
+        expect(await nativeFs.readdir(outside)).toEqual(['secret.txt']);
+        expect(await nativeFs.readFile(outsideFile, 'utf8')).toBe('keep');
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
     });
 
     it.skipIf(process.platform === 'win32')('writes through an existing symlink and keeps the link', async () => {
@@ -2933,7 +2987,7 @@ describe('fs stat directory error handling', () => {
       await mkdir(path.join(directory, 'fs'));
       await mkdir(path.join(directory, 'git'));
       await mkdir(path.join(directory, 'shared'));
-      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-write', 'git-directories'];
+      const helpers = ['routes', 'canonical-path', 'workspace-target', 'byte-range', 'preview-bridge', 'workspace-file-names', 'content-search', 'search', 'windows-shell-open', 'exec-jobs', 'exec-output', 'exec-command', 'text-write', 'text-file-routes', 'git-directories'];
       const require = createRequire(import.meta.url);
       const compiler = path.join(path.dirname(require.resolve('typescript/package.json')), 'bin/tsc');
       execFileSync(process.execPath, [

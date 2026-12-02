@@ -8,6 +8,7 @@ export type FilesystemErrorReason =
   | 'too-large'
   | 'outside-workspace'
   | 'invalid-response'
+  | 'unsupported'
   | 'unknown';
 
 export class FilesystemError extends Error {

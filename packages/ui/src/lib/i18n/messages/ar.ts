@@ -1685,6 +1685,7 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.revealFailed': 'تعذّر إظهار المسار',
   'sidebarFilesTree.toast.filenameRequired': 'اسم الملف مطلوب',
   'sidebarFilesTree.toast.writeNotSupported': 'الكتابة غير مدعومة',
+  'sidebarFilesTree.toast.createNotSupported': 'لا يستطيع هذا الخادم إنشاء الملفات بأمان. حدّث OpenChamber عليه لاستخدام ملف جديد',
   'sidebarFilesTree.toast.fileCreated': 'تم إنشاء الملف',
   'sidebarFilesTree.toast.operationFailed': 'تعذّرت العملية',
   'sidebarFilesTree.toast.uploaded': 'تم رفع الملفات',

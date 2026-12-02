@@ -1778,6 +1778,7 @@ export const dict = {
   'sidebarFilesTree.toast.revealFailed': 'Kan het pad niet tonen',
   'sidebarFilesTree.toast.filenameRequired': 'Bestandsnaam is verplicht',
   'sidebarFilesTree.toast.writeNotSupported': 'Schrijven niet ondersteund',
+  'sidebarFilesTree.toast.createNotSupported': 'Deze server kan bestanden niet veilig aanmaken. Werk OpenChamber daar bij om Nieuw bestand te gebruiken',
   'sidebarFilesTree.toast.fileCreated': 'Bestand aangemaakt',
   'sidebarFilesTree.toast.operationFailed': 'Kan de bewerking niet uitvoeren',
   'sidebarFilesTree.toast.uploaded': 'Bestanden geépload',
