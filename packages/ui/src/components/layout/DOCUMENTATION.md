@@ -233,9 +233,14 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   the rail tooltip mounts its all-session cost reader only while open.
 - Raw previews show message-id suffixes because the prefixes are shared. Text
   remains React-escaped, and zero token counts remain visible before streaming.
-- The header leaves context usage to the visible card's Session section when
-  that section shows it, and leaves project/branch metadata to visible Work
-  Status. Each reading appears once; hiding the card restores the header's copy.
+- The header leaves context usage to the inline Work Status card's Session
+  section (the overlay form leaves the chip in place), and leaves project/branch metadata to visible Work Status. Hiding the
+  card or its Session section restores the header's context readout. That
+  readout adds the total cost, subagents included, only when it is above zero:
+  a session without pricing keeps the compact chip (#5975). Its tooltip
+  separates session cost from recursive subagent cost. The live cost
+  subscription stays in a leaf so cost updates do not re-render the header's
+  context controls.
 - Session-tab seeding waits for a complete session list. Multi-run lanes share
   one preview tab. Active-tab reveal leaves room for edge fades so hover
   controls remain readable; physical scroll geometry accounts for negative RTL
@@ -326,6 +331,11 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   cannot mark a cold start complete.
 
 ## Decisions
+
+### Why the header keeps the cost split in the tooltip
+
+The total fits beside the context percentage. Keeping the session and
+subagent breakdown in the tooltip keeps the header compact.
 
 ### Why lazy surfaces and not eager imports
 
