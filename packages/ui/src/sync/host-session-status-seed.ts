@@ -53,14 +53,14 @@ const isHeldHere = (sessionId: string, activeSessionIds: ReadonlySet<string>): b
   !activeSessionIds.has(sessionId) && hasBackgroundWork(sessionId, activeSessionIds)
 );
 
-let inFlight: Promise<void> | null = null;
+let inFlight: { runtimeKey: string; promise: Promise<void> } | null = null;
 
 export const seedGlobalSessionStatusFromHost = (): Promise<void> => {
-  if (inFlight) return inFlight;
   const runtimeKey = getRuntimeKey();
+  if (inFlight?.runtimeKey === runtimeKey) return inFlight.promise;
   const requestedAt = Date.now();
   const contextSince = sessionContextRevision();
-  inFlight = (async () => {
+  const promise: Promise<void> = (async () => {
     const snapshot = await readHostBlockingRequestsSnapshot(async () => {
       const response = await opencodeClient.getHostSessionStatusSnapshot();
       return getRuntimeKey() === runtimeKey ? response : null;
@@ -87,10 +87,16 @@ export const seedGlobalSessionStatusFromHost = (): Promise<void> => {
     applyHostTurnStarts(buildHostTurnStarts(snapshot, (sessionId) => held.has(sessionId)), held, { requestedAt, answeredAt });
     if (snapshot.context) seedSessionContextFromHost(new Map(Object.entries(snapshot.context)), contextSince);
   })().finally(() => {
-    inFlight = null;
+    if (inFlight?.promise === promise) inFlight = null;
   });
-  return inFlight;
+  inFlight = { runtimeKey, promise };
+  return promise;
 };
+
+export const seedHostStatusWhenSessionListLoads = (): (() => void) => useGlobalSessionsStore.subscribe((state, previous) => {
+  if (!state.authoritativeSessions || previous.authoritativeSessions) return;
+  void seedGlobalSessionStatusFromHost().catch(() => undefined);
+});
 
 const TURN_START_REQUEST_DELAY_MS = 300;
 let turnStartRequest: ReturnType<typeof setTimeout> | null = null;

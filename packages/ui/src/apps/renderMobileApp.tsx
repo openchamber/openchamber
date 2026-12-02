@@ -13,6 +13,7 @@ import { getDeviceInfo } from '@/lib/device';
 import { markAppBootReady } from './appBootReady';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
 import { installMobileWidgetSnapshotBridge } from './mobileWidgetSnapshot';
+import { seedHostStatusWhenSessionListLoads } from '@/sync/host-session-status-seed';
 import { I18nProvider } from '@/lib/i18n';
 import { preloadMarkdownRenderer } from '@/components/chat/markdownRendererLoader';
 import { SessionAuthGate } from '@/components/auth/SessionAuthGate';
@@ -29,6 +30,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
   });
 
   installMobileWidgetSnapshotBridge();
+  seedHostStatusWhenSessionListLoads();
 
   getDeviceInfo();
 

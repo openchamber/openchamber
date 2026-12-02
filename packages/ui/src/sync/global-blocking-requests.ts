@@ -24,7 +24,7 @@ type GlobalBlockingRequestsState = {
 
 const EMPTY: readonly never[] = [];
 type WaitingPageEvent = Extract<SyncEvent, { type: 'openchamber.page-waiting' | 'openchamber.page-settled' | 'session.deleted' }>;
-const settledByRead = new Set<string>();
+const settledRequests = new Set<string>();
 const settledKey = (kind: 'permissions' | 'forms', sessionId: string, requestId: string): string => `${kind}:${sessionId}:${requestId}`;
 const pageSnapshotObservers = new Set<(event: WaitingPageEvent) => void>();
 let hostPendingSnapshotObserved = false;
@@ -64,7 +64,7 @@ export const settledPageKeys = (
 
 export const resetGlobalBlockingRequests = (): void => {
   pageSnapshotObservers.clear();
-  settledByRead.clear();
+  settledRequests.clear();
   hostPendingSnapshotObserved = false;
   useGlobalBlockingRequestsStore.setState({ bySession: new Map() });
 };
@@ -183,11 +183,13 @@ export const applyGlobalBlockingRequestEvents = (rawDirectory: string, payloads:
       }
       case 'permission.replied': {
         const { sessionID, requestID } = payload.properties;
+        if (sessionID && requestID) settledRequests.add(settledKey('permissions', sessionID, requestID));
         if (sessionID) reducer.settle('permissions', sessionID, requestID);
         continue;
       }
       case 'form.settled': {
         const { sessionID, formID } = payload.properties;
+        if (sessionID && formID) settledRequests.add(settledKey('forms', sessionID, formID));
         if (sessionID) reducer.settle('forms', sessionID, formID);
         continue;
       }
@@ -233,7 +235,7 @@ export const settleAbsentBlockingRequests = (
     if (indexed?.directory !== directory) continue;
     for (const request of indexed[kind]) {
       if (live[sessionId]?.some((entry) => entry.id === request.id)) continue;
-      settledByRead.add(settledKey(kind, sessionId, request.id));
+      settledRequests.add(settledKey(kind, sessionId, request.id));
       reducer.settle(kind, sessionId, request.id);
     }
   }
@@ -259,6 +261,19 @@ export const applyWaitingPageEvent = (
   }
   reducer.publish();
   if (promotedIds.length > 0) promoteSessionAttentionOrdering(promotedIds);
+};
+
+const withHostRequests = <T extends { id: string }>(
+  kind: 'permissions' | 'forms',
+  sessionId: string,
+  current: readonly T[] | undefined,
+  host: readonly T[] | undefined,
+): readonly T[] => {
+  const indexed = current ?? EMPTY;
+  const missing = (host ?? EMPTY).filter(({ id }) => (
+    !settledRequests.has(settledKey(kind, sessionId, id)) && !indexed.some((request) => request.id === id)
+  ));
+  return missing.length === 0 ? indexed : [...indexed, ...missing];
 };
 
 export const readHostBlockingRequestsSnapshot = async (
@@ -297,10 +312,11 @@ export const readHostBlockingRequestsSnapshot = async (
         if (page) pagesById.set(id, page);
         else pagesById.delete(id);
       }
-      const pages = [...pagesById.values()];
-      if (current && JSON.stringify(current.pages) === JSON.stringify(pages)) continue;
-      const permissions = current?.permissions ?? entry?.permissions.filter(({ id }) => !settledByRead.has(settledKey('permissions', sessionId, id))) ?? EMPTY;
-      const forms = current?.forms ?? entry?.forms.filter(({ id }) => !settledByRead.has(settledKey('forms', sessionId, id))) ?? EMPTY;
+      const nextPages = [...pagesById.values()];
+      const pages = current && JSON.stringify(current.pages) === JSON.stringify(nextPages) ? current.pages : nextPages;
+      const permissions = withHostRequests('permissions', sessionId, current?.permissions, entry?.permissions);
+      const forms = withHostRequests('forms', sessionId, current?.forms, entry?.forms);
+      if (current && pages === current.pages && permissions === current.permissions && forms === current.forms) continue;
       if (!current && permissions.length === 0 && forms.length === 0 && pages.length === 0) continue;
       reducer.write(sessionId, { directory: normalizeDirectory(directory), permissions, forms, pages });
     }
