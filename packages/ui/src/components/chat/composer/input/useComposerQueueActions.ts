@@ -26,6 +26,7 @@ import { useInputStore, type SyntheticContextPart } from '@/sync/input-store';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { CONTEXT_METADATA_KEY, draftFromContextPayload } from '@/lib/messages/contextParts';
 import { toast } from '@/components/ui';
@@ -96,18 +97,20 @@ export function useComposerQueueActions({
     const { setLinkedReferencesFor, updateLinkedReferencesFor, updateLinkedReferences } = referenceDrafts;
     const { isMobile } = preferences;
 
-    const handleQueueMessage = React.useCallback(async () => {
+    const handleQueueMessage = React.useCallback(async (startedInDraft?: string | null) => {
         if (isMobileCommentOpen()) return;
+        const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
+        if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
         if (largeTextPasteOffer) return;
         if (await waitForPendingAttachments()) {
-            void handleQueueMessageRef.current();
+            void handleQueueMessageRef.current(draftKey);
             return;
         }
         const sent = attachmentsToSend(getCurrentInputSnapshot().message);
         const held = await saveAttachmentsHeldForSend(chatDraftIdentity, messageQueueTarget?.directory ?? undefined, sent, t);
         if (held === 'stopped') return;
         if (held === 'saved') {
-            void handleQueueMessageRef.current();
+            void handleQueueMessageRef.current(draftKey);
             return;
         }
         const inputSnapshot = getCurrentInputSnapshot();
@@ -115,7 +118,7 @@ export function useComposerQueueActions({
 
         if (planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, true)
             || routeGuestSlashCommand(inputSnapshot.message, inputMode, guestCommands)) {
-            void handleSubmitRef.current();
+            void handleSubmitRef.current({ startedInDraft: draftKey });
             return;
         }
         if (sendHeldByMissingFolderRef.current()) return;
