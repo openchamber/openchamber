@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createProjectIdFromPath } from './project-id.js';
 import { OPENCODE_TRUST_REQUIRED } from '../opencode-trust/index.js';
 import { isSpaceDirectory } from '../spaces/dispatcher.js';
+import { withSessionLocation } from '../openchamber-sessions/session-location-gate.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { ConfigAssessment } from '../opencode-trust/contracts.js';
 import type { SessionProject, SessionProjectDependencies } from './contracts.js';
@@ -77,7 +78,7 @@ export const registerSessionProjectRoutes = (app: Application, {
         if (await resolveSessionDirectory(parsed.data.sessionId) !== recorded) {
           return res.status(409).json({ error: 'The session directory changed' });
         }
-        await moveSession(parsed.data.sessionId, directory);
+        await withSessionLocation(parsed.data.sessionId, () => moveSession(parsed.data.sessionId, directory));
       }
       if (worktreeMatch.project) emitWorktreeChanged?.({ directories: [worktreeMatch.project.path, directory], at: Date.now() });
       return res.json({ project, directory });
