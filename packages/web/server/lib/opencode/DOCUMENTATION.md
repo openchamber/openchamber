@@ -783,6 +783,22 @@ A failed directory refresh falls back to the no-project directory or OpenCode's
 working directory for that read and can succeed later. A failed warmup leaves
 the directory lazy, so the UI's next request initializes it.
 
+### Why a saved directory is inspected before it is warmed, and kept unless proven stale
+
+Warming the saved `lastDirectory` boots that location's MCP servers with it as
+their working directory, so the empty folder a failed `git worktree remove`
+leaves behind would be held open on every launch (Windows then refuses to
+delete it). `readWarmupDirectories` therefore asks
+`../projects/restorable-workspace.ts` first. Only a confirmed answer drops the
+saved choice: a missing folder or a file, a linked worktree whose Git directory
+is gone, or an empty folder outside every checkout, registered project and chat
+root. The replacement is the first warmable project (or nothing), written
+through the settings queue and only while settings still name the inspected
+folder, so a directory the user picked meanwhile wins. A probe that fails
+(unreachable share, unreadable folder, a `.git` file that is no pointer) skips
+that folder for this pass and keeps the saved choice; rejecting on doubt would
+throw away ordinary folders without Git that the user opened.
+
 Managed OpenCode launch also merges the environment returned by the agent-tool
 runtime and the opt-in system prompt optimizer, each appending its `file://`
 entry to the previous one's config. OpenChamber adds no automatic MCP reconnect

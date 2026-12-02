@@ -155,6 +155,18 @@ through its workspace-folder bridge instead.
 `project-directory-runtime.js` resolves and validates the project directory of
 a request, from the request itself or from settings.
 
+`restorable-workspace.ts` judges whether a saved directory is still a place to
+restore after a restart (`restorable`, `stale` or `unknown`); the warmup in
+`../opencode/default-directory.ts` acts on it. It resolves and refuses the path
+the way the server does before it reads anything, and the nearest `.git` at or
+above the folder decides first: a directory or a pointer whose Git directory
+exists keeps it, a pointer whose Git directory is gone makes it `stale`. The
+pointer is read as Git reads it (`../git/gitfile.ts`): spaces in the path are
+part of it. Without a checkout, a folder at or inside a registered project or a
+chat root is kept under any spelling (symlinks, and case on macOS and Windows),
+any other non-empty folder is kept, and only an empty one is `stale`. Every
+failed probe answers `unknown`, never `stale`.
+
 ### Why registration uses the settings write queue
 
 A background session and another window can update settings together. Resolving
