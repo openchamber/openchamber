@@ -502,6 +502,37 @@ describe('notes', () => {
     expect(entry().error).toBe('read only');
   });
 
+  test('overlapping failed saves of one note restore the text the server holds', async () => {
+    await store().createNote(PROJECT, { body: 'before' });
+    handlers.updateNote = failWith('offline');
+
+    const saves = [store().saveNoteBody(PROJECT, 'n1', 'first'), store().saveNoteBody(PROJECT, 'n1', 'second')];
+    expect(await Promise.all(saves)).toEqual([false, false]);
+
+    expect(entry().notes[0].body).toBe('body');
+  });
+
+  test('a save finishing after a runtime reset leaves the new runtime\'s rollback intact', async () => {
+    await store().createNote(PROJECT, { body: 'before' });
+    const oldSave = deferred<NotePayload | null>();
+    handlers.updateNote = () => oldSave.promise;
+    const stale = store().saveNoteBody(PROJECT, 'n1', 'old typing');
+
+    store().reset();
+    await store().createNote(PROJECT, { body: 'before' });
+    const newSave = deferred<NotePayload | null>();
+    handlers.updateNote = () => newSave.promise;
+    const first = store().saveNoteBody(PROJECT, 'n1', 'first');
+    oldSave.resolve(note({ body: 'old runtime' }));
+    await stale;
+    handlers.updateNote = failWith('offline');
+    const second = store().saveNoteBody(PROJECT, 'n1', 'second');
+    newSave.reject(new Error('offline'));
+
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(entry().notes[0].body).toBe('body');
+  });
+
   test('saveNoteBody drops a note the server reports as gone', async () => {
     await store().createNote(PROJECT, { body: 'before' });
     handlers.updateNote = async () => null;
