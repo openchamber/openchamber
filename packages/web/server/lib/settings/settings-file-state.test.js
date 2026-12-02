@@ -308,4 +308,46 @@ describe('settings file state with the real sanitizer', () => {
     });
     expect((await state.read('settings')).status).toBe('failed');
   });
+
+  it('still refuses a nonempty usage map that holds only malformed entries', async () => {
+    const original = { version: 1, fields: { usageExpandedFamilies: { value: { claude: 42 }, updatedAt: 1 } } };
+    const state = await legacyFixture({ settings: {}, preferences: original });
+    expect((await state.read('preferences')).status).toBe('failed');
+  });
+
+  it('reads and prepares writes for settings.json and preferences.json holding empty usage and effort maps', async () => {
+    const state = await legacyFixture({
+      settings: {
+        lightThemeId: 'first',
+        usageSelectedModels: {},
+        usageCollapsedFamilies: {},
+        usageExpandedFamilies: {},
+        usageModelGroups: {},
+        recentEfforts: {},
+        lastUsedEfforts: {},
+      },
+      preferences: {
+        version: 1,
+        fields: {
+          usageSelectedModels: { value: {}, updatedAt: 1 },
+          usageCollapsedFamilies: { value: { anthropic: [] }, updatedAt: 1 },
+          usageExpandedFamilies: { value: { claude: [] }, updatedAt: 1 },
+          usageModelGroups: { value: {}, updatedAt: 1 },
+          recentEfforts: { value: {}, updatedAt: 1 },
+          lastUsedEfforts: { value: {}, updatedAt: 1 },
+        },
+      },
+    });
+
+    const settingsRead = await state.read('settings');
+    expect(settingsRead.status).toBe('ok');
+    expect(settingsRead.document.lightThemeId).toBe('first');
+    expect(state.isUnreadable('settings')).toBe(false);
+    expect((await state.readForWrite('settings')).status).toBe('ok');
+
+    const preferencesRead = await state.read('preferences');
+    expect(preferencesRead.status).toBe('ok');
+    expect(state.isUnreadable('preferences')).toBe(false);
+    expect((await state.readForWrite('preferences')).status).toBe('ok');
+  });
 });
