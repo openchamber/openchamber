@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { findReusableHostWindowIndex, notificationOpenSessionPayload, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, notificationOpenSessionPayload, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 
 test('local runtime key resolves to a local host entry', () => {
   assert.deepEqual(resolveHostEntryForRuntimeKey('local', {
@@ -238,6 +238,8 @@ test('a deep link host id resolves like a notification runtime key', () => {
   assert.equal(runtimeKeyForDeepLinkHost('url:https://a.example.com'), 'host:url:https://a.example.com');
   assert.equal(runtimeKeyForDeepLinkHost(''), '');
   assert.equal(runtimeKeyForDeepLinkHost(null), '');
+  for (const hostId of ['host-a', 'local']) assert.equal(runtimeKeyForDeepLinkHost(deepLinkHostForRuntimeKey(runtimeKeyForDeepLinkHost(hostId))), runtimeKeyForDeepLinkHost(hostId));
+  assert.equal(deepLinkHostForRuntimeKey('url:https://a.example.com'), '');
 });
 
 test('a flat forwarded payload is stamped the same way', () => {

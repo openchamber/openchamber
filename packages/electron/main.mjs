@@ -96,7 +96,7 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
 import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
@@ -1215,7 +1215,8 @@ const maybeShowNativeNotification = (rawInput) => {
 
   if (macNotifier?.available) {
     const tag = readTrimmedString(payload.tag) || null;
-    macNotifier.show({ title, body, sessionId, tag, id: notificationId, url: notificationClicks.link(notificationId, onClick) });
+    const url = notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey) });
+    macNotifier.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
     if (sessionId) sessionsWithHelperNotifications.add(sessionId);
     return;
   }
@@ -1700,8 +1701,16 @@ const readDeepLinkQueryParam = (raw, name) => {
   }
 };
 
-const openNotificationLink = async (id) => {
+const openNotificationLink = async ({ value: id, raw }) => {
   if (notificationClicks.click(id)) return;
+  const sessionId = readDeepLinkQueryParam(raw, 'session');
+  if (sessionId) {
+    const sessionLink = new URL(`${DEEP_LINK_PROTOCOL}://session/${encodeURIComponent(sessionId)}`);
+    const hostId = readDeepLinkQueryParam(raw, 'host');
+    if (hostId) sessionLink.searchParams.set('host', hostId);
+    handleDeepLinks([sessionLink.href]);
+    return;
+  }
   const handle = await Promise.race([serverHandleReady, new Promise((resolve) => setTimeout(resolve, 30_000, null))]);
   const target = await handle?.takeNotificationClick?.(id);
   if (target && trackerItemClicks.openFromNotification({ itemUrl: target.itemUrl, directory: target.directory, runtimeKey: LOCAL_HOST_ID }, () => {})) return;
@@ -1823,7 +1832,7 @@ const dispatchDeepLink = (link) => {
     return;
   }
   if (link.type === NOTIFICATION_LINK_TYPE) {
-    void openNotificationLink(link.value);
+    void openNotificationLink(link);
     return;
   }
   if (link.type === 'extensions') {
@@ -1870,6 +1879,10 @@ const handleDeepLinks = (urls) => {
   for (const raw of urls) {
     const parsed = parseDeepLink(raw);
     if (!parsed) continue;
+    if (parsed.type === NOTIFICATION_LINK_TYPE) {
+      dispatchDeepLink(parsed);
+      continue;
+    }
     if (isMainWindowReadyForDeepLink() && ((parsed.type !== 'session' && parsed.type !== 'extensions') || mainWindowSessionLinkGate.isListening())) {
       dispatchDeepLink(parsed);
     } else {

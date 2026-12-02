@@ -63,6 +63,12 @@ export const runtimeKeyForDeepLinkHost = (rawHostId) => {
   return hostId === LOCAL_HOST_ENTRY_ID ? LOCAL_HOST_ENTRY_ID : `${HOST_RUNTIME_KEY_PREFIX}${hostId}`;
 };
 
+export const deepLinkHostForRuntimeKey = (rawKey) => {
+  const key = readTrimmedString(rawKey);
+  if (key === LOCAL_HOST_ENTRY_ID) return LOCAL_HOST_ENTRY_ID;
+  return key.startsWith(HOST_RUNTIME_KEY_PREFIX) ? key.slice(HOST_RUNTIME_KEY_PREFIX.length) : '';
+};
+
 export const resolveSenderHostId = ({ runtimeKey, hostWindowId }, { hosts, localUrl, localClientToken }) => {
   const reported = readTrimmedString(runtimeKey);
   if (!reported) return readTrimmedString(hostWindowId) || null;

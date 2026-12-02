@@ -19,8 +19,11 @@ scheme (a canary next to the stable app, a test build). Started with
 notifications grouped under them (`thread`). It asks for permission on its
 first post, under its own bundle id.
 
+On macOS main starts the helper for one notification or removal at a time, so
+clearing a session never races a notification posted just before or after it.
+
 It reads one JSON object per line on stdin (`title`, `body`, `url`, `tag`,
-`id`, `thread`) and takes the app's id as its only argument on Windows and
+`id`, `thread`, `sound`) and takes the app's id as its only argument on Windows and
 Linux. A click opens `url`:
 
 - `openchamber://session/<id>` from the service without a window, so the app
@@ -28,7 +31,10 @@ Linux. A click opens `url`:
 - `openchamber://notification/<id>` for everything else. Main keeps the click
   of each notification it showed under that id and runs it, the same click an
   Electron notification runs (a session, a pull request, another host's
-  window). For a pull request the service showed without a window, the service
+  window). A click runs at once, also with only Mini Chat open. A session
+  notification also names its session and host in the link, so a click after
+  the app restarted still opens the session. For a pull request the service
+  showed without a window, the service
   keeps the target under the id and hands it to main over the control channel
   when the click starts the app. A link carries no address, so a web page
   cannot make the app open one.

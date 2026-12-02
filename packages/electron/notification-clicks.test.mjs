@@ -22,3 +22,11 @@ test('only the latest notifications keep their click', () => {
   assert.equal(clicks.click('n0'), false);
   assert.equal(clicks.click('n200'), true);
 });
+
+test('a session notification still names its session, so a click after a restart opens it', () => {
+  const clicks = createNotificationClicks({ protocol: 'openchamber' });
+  const link = new URL(clicks.link('n1', () => {}, { sessionId: 'ses_1', hostId: 'remote-a' }));
+  assert.equal(link.searchParams.get('session'), 'ses_1');
+  assert.equal(link.searchParams.get('host'), 'remote-a');
+  assert.equal(new URL(clicks.link('n2', () => {}, { hostId: 'remote-a' })).search, '');
+});

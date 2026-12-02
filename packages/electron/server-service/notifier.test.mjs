@@ -5,11 +5,11 @@ import { createNativeNotifier, notifierLine } from './notifier.mjs';
 test('a notification for a session opens that session when clicked', () => {
   const line = notifierLine({ title: ' Agent finished ', body: 'Release notes are ready', sessionId: 'ses_a/b' });
   assert.ok(line.endsWith('\n'));
-  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb', tag: 'ses_a/b', id: null, thread: 'ses_a/b' });
+  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb', tag: 'ses_a/b', id: null, thread: 'ses_a/b', sound: null });
 });
 
 test('a notification without a session or title still has a title and opens nothing', () => {
-  assert.deepEqual(JSON.parse(notifierLine({ body: 'Update ready', tag: 'update' })), { title: 'OpenChamber', body: 'Update ready', url: null, tag: 'update', id: null, thread: 'update' });
+  assert.deepEqual(JSON.parse(notifierLine({ body: 'Update ready', tag: 'update' })), { title: 'OpenChamber', body: 'Update ready', url: null, tag: 'update', id: null, thread: 'update', sound: null });
 });
 
 test('a helper that cannot start is tried again for the next notification', { skip: process.platform === 'win32' }, async () => {
@@ -38,22 +38,29 @@ test('a helper that cannot start is tried again for the next notification', { sk
 
 test('the app\'s own notification keeps its id and click link, and groups under its session', () => {
   assert.deepEqual(JSON.parse(notifierLine({ title: 'Done', sessionId: 'ses_1', tag: 'ses_1:done', id: 'n-1', url: 'openchamber://notification/n-1' })), {
-    title: 'Done', body: '', url: 'openchamber://notification/n-1', tag: 'ses_1:done', id: 'n-1', thread: 'ses_1',
+    title: 'Done', body: '', url: 'openchamber://notification/n-1', tag: 'ses_1:done', id: 'n-1', thread: 'ses_1', sound: null,
   });
 });
 
-test('removing a session\'s notifications sends one session per line to the macOS helper', () => {
+test('the macOS helper runs one at a time, so clearing a session never races a notification posted before or after it', async () => {
   const runs = [];
   const fakeChild = (args) => {
-    const run = { args, input: '' };
+    const run = { args, input: '', previousClosed: runs.every((earlier) => earlier.closed) };
     runs.push(run);
     const quiet = { on: () => quiet, once: () => quiet };
-    return { ...quiet, stderr: quiet, stdin: { ...quiet, end: (text) => { run.input += text; } } };
+    const closers = [];
+    const child = { on: () => child, once: (event, listener) => { if (event === 'close') closers.push(listener); return child; } };
+    return { ...child, stderr: quiet, stdin: { ...quiet, end: (text) => { run.input += text; queueMicrotask(() => { run.closed = true; for (const close of closers) close(); }); } } };
   };
   const notifier = createNativeNotifier({ binary: '/helper', appId: '', platform: 'darwin', log: { warn: () => {} }, exists: () => true, spawnProcess: (_binary, args) => fakeChild(args) });
   assert.equal(notifier.removeSessions([]), false);
+  notifier.show({ title: 'Before', sessionId: 'ses_1' });
   assert.equal(notifier.removeSessions(['ses_1', 'ses_2']), true);
-  assert.deepEqual(runs, [{ args: ['--remove'], input: 'ses_1\nses_2\n' }]);
+  notifier.show({ title: 'After', sessionId: 'ses_1' });
+  await notifier.settled();
+  assert.deepEqual(runs.map((run) => run.args[0]), ['--post', '--remove', '--post']);
+  assert.ok(runs.every((run) => run.previousClosed));
+  assert.equal(runs[1].input, 'ses_1\nses_2\n');
 });
 
 test('a pull request notification shown without the app links by an id the server keeps, not by its address', () => {

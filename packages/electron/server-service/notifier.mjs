@@ -13,11 +13,29 @@ export const notifierLine = (payload) => `${JSON.stringify({
   tag: payload.tag ?? payload.sessionId ?? null,
   id: payload.id ?? null,
   thread: payload.sessionId ?? payload.tag ?? null,
+  sound: payload.sound ?? null,
 })}\n`;
+
+const HELPER_TURN_LIMIT_MS = 10_000;
 
 export const createNativeNotifier = ({ binary, appId, platform = process.platform, log, spawnProcess = spawn, exists = fs.existsSync }) => {
   const available = Boolean(binary) && exists(binary);
   let kept = null;
+  let turns = Promise.resolve();
+  const runInTurn = (args, input) => {
+    turns = turns.then(() => new Promise((resolve) => {
+      const child = start(args);
+      const giveUp = setTimeout(resolve, HELPER_TURN_LIMIT_MS);
+      giveUp.unref?.();
+      const done = () => {
+        clearTimeout(giveUp);
+        resolve();
+      };
+      child.once('close', done);
+      child.once('error', done);
+      child.stdin.end(input);
+    }));
+  };
 
   const start = (args = platform === 'darwin' ? ['--post'] : [appId]) => {
     const child = spawnProcess(binary, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
@@ -39,7 +57,11 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
     show: (payload) => {
       if (!available || payload.toastOnly) return false;
       const line = notifierLine(payload);
-      if (platform === 'win32' || platform === 'darwin') {
+      if (platform === 'darwin') {
+        runInTurn(['--post'], line);
+        return true;
+      }
+      if (platform === 'win32') {
         start().stdin.end(line);
         return true;
       }
@@ -48,9 +70,10 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
     },
     removeSessions: (sessionIds) => {
       if (!available || platform !== 'darwin' || sessionIds.length === 0) return false;
-      start(['--remove']).stdin.end(`${sessionIds.join('\n')}\n`);
+      runInTurn(['--remove'], `${sessionIds.join('\n')}\n`);
       return true;
     },
+    settled: () => turns,
     close: () => kept?.stdin.end(),
   };
 };
