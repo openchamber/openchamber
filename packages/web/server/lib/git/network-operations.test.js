@@ -2870,6 +2870,7 @@ process.exit(safe ? 0 : 1);
       await fs.writeFile(path.join(directory, 'asset.bin'), pointer);
       await git('add', '.');
       await git('commit', '-m', 'LFS asset');
+      let fetched = false;
       const storage = path.join(directory, '.git', 'lfs', 'objects', oid.slice(0, 2), oid.slice(2, 4));
       await fs.mkdir(storage, { recursive: true });
       await fs.writeFile(path.join(storage, oid), content);
@@ -2883,14 +2884,17 @@ process.exit(safe ? 0 : 1);
         inheritedEnv: env,
         runtimeIdentity: { id: 'fixture', platform: 'web' },
         // The object is already in local storage, so only the download is left out.
-        spawnImpl: (binary, args, options) => (args.includes('lfs') && args.includes('fetch')
-          ? createSpawn().spawnImpl(binary, args, options) : spawn(binary, args, options)),
+        spawnImpl: (binary, args, options) => {
+          if (!(args.includes('lfs') && args.includes('fetch'))) return spawn(binary, args, options);
+          fetched = true;
+          return createSpawn().spawnImpl(binary, args, options);
+        },
       });
       const result = await operations.hydrateCheckout({
         directory, parentRemoteName: 'origin', parentEndpoint: ENDPOINT,
         repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 1, configRevision: 'config_one' },
       });
-      return { result, asset: await fs.readFile(path.join(directory, 'asset.bin'), 'utf8') };
+      return { result, fetched, asset: await fs.readFile(path.join(directory, 'asset.bin'), 'utf8') };
     };
 
     it('checks the files out with the LFS filter the person\'s Git runs', async ({ skip }) => {
@@ -2900,10 +2904,15 @@ process.exit(safe ? 0 : 1);
       expect(asset).toBe(content);
     });
 
-    it('leaves the pointers when the person\'s Git has no LFS filter, as their own Git does', async ({ skip }) => {
-      const { result, asset } = await hydrateAnonymously(skip, { lfsInstalled: false });
+    // #7854: without the filter, git-lfs leaves pointers and exits 0, so setup
+    // reports the missing client before any download instead of a ready checkout.
+    it('stops before downloading when the person\'s Git has no LFS filter', async ({ skip }) => {
+      const { result, fetched, asset } = await hydrateAnonymously(skip, { lfsInstalled: false });
 
-      expect(result, JSON.stringify(result)).toMatchObject({ status: 'succeeded', lfs: [{ path: '.', status: 'succeeded' }] });
+      expect(result, JSON.stringify(result)).toMatchObject({
+        status: 'client-missing', lfs: [{ path: '.', status: 'client-missing', error: { code: 'GIT_LFS_CLIENT_MISSING' } }],
+      });
+      expect(fetched).toBe(false);
       expect(asset).toBe(pointer);
     });
   });
