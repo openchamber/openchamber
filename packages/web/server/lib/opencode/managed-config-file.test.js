@@ -8,12 +8,13 @@ import { createManagedConfigRuntime, MANAGED_CONFIG_FILE_NAME } from './managed-
 const temporaryDirectories = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
 const DENIAL = { action: 'integration.use', resource: 'plugin:leakshield', effect: 'deny' };
 
-const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, openchamberVersion, readPluginDenials } = {}) => {
+const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, openchamberVersion, readPluginDenials, fsPromises = fs, getOpenCodePluginDelivery } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-config-'));
   temporaryDirectories.push(dataDir);
   const agentToolRuntime = {
@@ -32,7 +33,7 @@ const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirect
   const titleDirectory = path.join(dataDir, 'session-title', 'openchamber-session-title');
   const current = { settings };
   const runtime = createManagedConfigRuntime({
-    fsPromises: fs,
+    fsPromises,
     path,
     instanceDir: dataDir,
     env,
@@ -42,6 +43,7 @@ const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirect
     listExtensionPluginDirectories,
     openchamberVersion,
     readPluginDenials,
+    getOpenCodePluginDelivery,
   });
   const readConfigFile = async () => JSON.parse(await fs.readFile(path.join(dataDir, MANAGED_CONFIG_FILE_NAME), 'utf8'));
   return { dataDir, runtime, agentToolRuntime, current, readConfigFile, titleDirectory };
@@ -133,6 +135,124 @@ describe('managed OpenCode config file', () => {
     plugins.current = [];
     await runtime.refreshManagedConfigFile();
     expect((await readConfigFile()).plugins).toEqual(['-opencode.browser', '-opencode.tool.codemode-agents', '-opencode.tool.automation', path.join(dataDir, 'agent-tool', 'openchamber-agent-tool'), titleDirectory]);
+  });
+
+  it('re-notifies OpenCode once for the final extension plugin list', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = ['/pkg/versions/a/plugin'];
+    const { runtime, readConfigFile } = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await runtime.buildManagedChildEnv();
+    pluginPaths = [];
+    await runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(2_000);
+    pluginPaths = ['/pkg/versions/b/plugin'];
+    await runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await runtime.refreshManagedConfigFile();
+    const before = await fs.stat(runtime.filePath, { bigint: true });
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(touch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(touch).toHaveBeenCalledTimes(1);
+    await vi.waitFor(async () => expect((await fs.stat(runtime.filePath, { bigint: true })).mtimeNs).not.toBe(before.mtimeNs));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).toHaveBeenCalledTimes(1);
+    expect((await fs.stat(runtime.filePath, { bigint: true })).ino).toBe(before.ino);
+    expect((await readConfigFile()).plugins).toContain('/pkg/versions/b/plugin');
+  });
+
+  it('re-notifies the adopted OpenCode config, never the unused new instance config', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = ['/pkg/plugin'];
+    const previous = await createHarness({ listExtensionPluginDirectories: async () => pluginPaths });
+    const current = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(true);
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+
+    pluginPaths = [];
+    await current.runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(1_000);
+    pluginPaths = ['/pkg/plugin'];
+    await current.runtime.refreshManagedConfigFile();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(touch).toHaveBeenCalledTimes(1);
+    expect(touch.mock.calls[0][0]).toBe(path.join(previous.dataDir, MANAGED_CONFIG_FILE_NAME));
+    expect(touch.mock.calls.map(([file]) => file)).not.toContain(path.join(current.dataDir, MANAGED_CONFIG_FILE_NAME));
+  });
+
+  it('brings the adopted config up to a plugin change written after the comparison, and re-notifies it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = ['/pkg/plugin'];
+    const previous = await createHarness({ listExtensionPluginDirectories: async () => pluginPaths });
+    const current = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.dataDir)).toBe(true);
+    pluginPaths = [];
+    await current.runtime.refreshManagedConfigFile();
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+
+    await vi.waitFor(async () => expect((await previous.readConfigFile()).plugins).not.toContain('/pkg/plugin'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch.mock.calls.map(([file]) => file)).toEqual([path.join(previous.dataDir, MANAGED_CONFIG_FILE_NAME)]);
+  });
+
+  it('drops a notification scheduled for the previous target when the config moves', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = [];
+    const previous = await createHarness({ listExtensionPluginDirectories: async () => pluginPaths });
+    const current = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    pluginPaths = ['/pkg/plugin'];
+    await current.runtime.refreshManagedConfigFile();
+    current.runtime.useManagedChildDirectory(previous.dataDir);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).not.toHaveBeenCalled();
+  });
+
+  it.each(['shutdown start', 'close', 'child start'])('cancels a scheduled plugin notification on %s', async (operation) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const touch = vi.fn(fs.utimes);
+    let pluginPaths = [];
+    const { runtime } = await createHarness({
+      getOpenCodePluginDelivery: () => 'file',
+      listExtensionPluginDirectories: async () => pluginPaths,
+      fsPromises: { ...fs, utimes: touch },
+    });
+    await runtime.buildManagedChildEnv();
+    pluginPaths = ['/pkg/plugin'];
+    await runtime.refreshManagedConfigFile();
+    if (operation === 'shutdown start') runtime.stopPluginReloads();
+    else if (operation === 'close') await runtime.close();
+    else await runtime.buildManagedChildEnv();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(touch).not.toHaveBeenCalled();
   });
 
   it('merges extension plugin folders into OPENCODE_CONFIG_CONTENT when the user owns OPENCODE_CONFIG', async () => {
