@@ -53,6 +53,23 @@ const sessionArchiveOnOpenCode = (manager: OpenCodeManager | undefined): Session
   const client = openCodeClientFor(manager);
   return {
     setArchived: (sessionID, archived) => client.session.update({ sessionID, archived }),
+    readArchivedAt: async (sessionID) => {
+      try {
+        return (await client.session.get({ sessionID })).time?.archived ?? null;
+      } catch (error) {
+        if (error instanceof Error && isSessionNotFound(error)) return undefined;
+        throw error;
+      }
+    },
+    remove: async (sessionID, directory) => {
+      try {
+        await openCodeClientFor(manager, directory).session.remove({ sessionID });
+        return 'removed';
+      } catch (error) {
+        if (error instanceof Error && isSessionNotFound(error)) return 'missing';
+        throw error;
+      }
+    },
   };
 };
 
@@ -422,6 +439,21 @@ export async function handleSystemBridgeMessage(
       if (targets.length === 0) return { id, type, success: false, error: 'ids must be a non-empty array of session ids' };
       try {
         return { id, type, success: true, data: await deps.sessionState.unarchive(targets, sessionArchiveOnOpenCode(ctx?.manager)) };
+      } catch (error) {
+        return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
+    case 'api:sessions/delete-if-archived': {
+      const body = (payload || {}) as { sessionId?: JsonValue; archivedBefore?: JsonValue; directory?: JsonValue };
+      const sessionId = asSessionId(body.sessionId);
+      if (!sessionId) return { id, type, success: false, error: 'a session id is required' };
+      const archivedBefore = asTimestamp(body.archivedBefore);
+      if (archivedBefore === null) return { id, type, success: false, error: 'archivedBefore must be a positive integer timestamp' };
+      if (body.directory !== undefined && typeof body.directory !== 'string') return { id, type, success: false, error: 'directory must be a string' };
+      const directory = body.directory?.trim() || undefined;
+      try {
+        return { id, type, success: true, data: { outcome: await deps.sessionState.deleteIfArchivedBefore(sessionId, archivedBefore, directory, sessionArchiveOnOpenCode(ctx?.manager)) } };
       } catch (error) {
         return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
       }

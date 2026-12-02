@@ -665,7 +665,22 @@ The extension serializes metadata writes per session. A conditional write
 compares the expected metadata within that queue and returns the current value
 on conflict. This queue does not serialize writes from another process.
 
-The webview answers `POST /api/openchamber/sessions/archive|unarchive` and
+Archive, restore and the conditional delete of one session take turns in a
+per-session queue in the extension host, as on the web server. The conditional
+delete (`POST /api/openchamber/sessions/:id/delete-if-archived`, used by
+archived-only cleanup) reads the archive state inside its turn and deletes only
+a session still archived before the cutoff, answering `deleted`, `kept` or
+`missing`, so a restore this host accepted first is never undone. A restore
+made by another process (the web server, OpenCode directly) can still land
+between the read and the delete. An archive or restore batch takes a place in
+the queue for every session when it arrives, and a separate limiter bounds how
+many of them reach OpenCode at once: lanes that queued a session only when they
+got to it let a delete asked after the batch run before the batch's restore of
+that session. Each session drops its leftover archive-file entry inside its own
+turn, and those rewrites of the file take turns, so one rewrite cannot bring
+back an entry another just dropped.
+
+The webview answers `POST /api/openchamber/sessions/archive|unarchive|:id/delete-if-archived` and
 `GET|POST /api/openchamber/sessions/:id/metadata` through the
 `api:sessions/*` bridge cases in `bridge-system-runtime.ts`, and
 `bridge-proxy-runtime.ts` folds `time.archived` and not-yet-migrated metadata

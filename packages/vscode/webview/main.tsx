@@ -6,7 +6,7 @@ import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging'
 import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
 import { quotaGiftResetBridgePayload } from './quotaGiftResetRequest';
-import { sessionMetadataRequest } from './sessionMetadataRequest';
+import { sessionBridgeRoute } from './sessionBridgeRoute';
 import { extractBodyBase64, extractBodyText, extractJsonBody, hasInitBody } from './requestBodyTransport';
 import { emitVSCodeTheme, startVSCodeThemeBootstrap } from './vscodeThemeBootstrap';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
@@ -392,19 +392,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     return unsupportedWebRouteResponse('Remote tunnel settings');
   }
 
-  if (normalizedPathname === '/api/openchamber/sessions/archive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/archive', await extractJsonBody(input, init, method));
-  }
-  if (normalizedPathname === '/api/openchamber/sessions/unarchive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/unarchive', await extractJsonBody(input, init, method));
-  }
-  const sessionMetadataMatch = normalizedPathname.match(/^\/api\/openchamber\/sessions\/([^/]+)\/metadata(\/compare-and-set)?$/);
-  if (sessionMetadataMatch && (method === 'GET' || method === 'POST')) {
-    const sessionId = decodeURIComponent(sessionMetadataMatch[1]);
-    if (method === 'GET') return bridgeJsonRoute('api:sessions/metadata:get', { sessionId });
-    const request = sessionMetadataRequest(sessionId, await extractJsonBody(input, init, method), !!sessionMetadataMatch[2]);
-    return request ? bridgeJsonRoute(request.type, request.payload) : Response.json({ error: 'expected must be an object' }, { status: 400 });
-  }
+  const sessionRoute = await sessionBridgeRoute(normalizedPathname, method, () => extractJsonBody(input, init, method));
+  if (sessionRoute) return 'error' in sessionRoute ? Response.json({ error: sessionRoute.error }, { status: 400 }) : bridgeJsonRoute(sessionRoute.type, sessionRoute.payload);
 
   if (/^\/api\/projects\/[^/]+\/scheduled-tasks(?:\/[^/]+)?$/.test(normalizedPathname)) {
     return unsupportedWebRouteResponse('Scheduled tasks');
