@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { readAsarFiles, findPackagedAppContentProblems } = require('./packaged-app-contents.cjs');
+const { readAsarFiles, findPackagedAppContentProblems, notifierPath } = require('./packaged-app-contents.cjs');
 
 const web = 'node_modules/@openchamber/web';
 const helpers = [
@@ -134,4 +134,10 @@ test('reads nested files and the unpacked flag from an asar header', () => {
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('the notifier is required where each platform packages it', () => {
+  assert.equal(notifierPath('/A.app/Contents/Resources', { platform: 'darwin' }), path.join('/A.app/Contents/Helpers/OpenChamber Notifications.app/Contents/MacOS/OpenChamber Notifications'));
+  assert.equal(notifierPath('/app/resources', { platform: 'win32' }), path.join('/app/resources/notifier/openchamber-notifier.exe'));
+  assert.equal(notifierPath('/app/resources', { platform: 'linux' }), path.join('/app/resources/notifier/openchamber-notifier'));
 });

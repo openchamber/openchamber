@@ -90,8 +90,24 @@ export const createMacLoginAgent = ({ app, mainExecutable }) => {
     set: (enabled) => {
       if (!serviceName) return false;
       app.setLoginItemSettings({ ...options, openAtLogin: enabled });
-      if (enabled) app.setLoginItemSettings({ openAtLogin: false });
-      return app.getLoginItemSettings(options).status === 'enabled';
+      const registered = app.getLoginItemSettings(options).status === 'enabled';
+      if (enabled && registered) app.setLoginItemSettings({ openAtLogin: false });
+      return registered;
     },
   };
+};
+
+export const reconcileMacLoginItems = ({ app, agent, wantsAgent, backgroundArg, log }) => {
+  if (!agent.available) return;
+  const agentOn = agent.enabled();
+  const appOn = app.getLoginItemSettings().openAtLogin === true;
+  if (wantsAgent && appOn && !agentOn) {
+    if (agent.set(true)) log?.info('[service] login item moved to the server login agent');
+  } else if (wantsAgent && appOn) {
+    app.setLoginItemSettings({ openAtLogin: false });
+  } else if (!wantsAgent && agentOn) {
+    app.setLoginItemSettings({ openAtLogin: true, args: [backgroundArg] });
+    agent.set(false);
+    log?.info('[service] login agent replaced by the app login item');
+  }
 };

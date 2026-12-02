@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createShellEnvironmentLoader } from './shell-environment.mjs';
+import { applyLoginShellEnvironment, createShellEnvironmentLoader } from './shell-environment.mjs';
 
 test('concurrent callers await one complete environment and later calls reuse it', async () => {
   let complete;
@@ -247,4 +247,15 @@ test('quit cancels a real in-flight shell, waits for exit and skips fallback', {
   await assert.rejects(pending, { name: 'AbortError' });
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   await assert.rejects(load(), { name: 'AbortError' });
+});
+
+test('the login shell fills variables the process lacks and never overrides its own', () => {
+  const env = { OPENCHAMBER_DATA_DIR: '/profile/data', PATH: '/usr/bin:/bin' };
+  applyLoginShellEnvironment(env, { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_DATA_DIR: '/shell/data', PATH: '/opt/tools/bin:/usr/bin', ARGV0: 'zsh' }, { platform: 'darwin', homeDir: '/Users/me' });
+  assert.equal(env.OPENCHAMBER_ENTERPRISE_MODE, '1');
+  assert.equal(env.OPENCHAMBER_DATA_DIR, '/profile/data');
+  assert.equal(env.ARGV0, undefined);
+  assert.ok(env.PATH.split(':').includes('/opt/tools/bin'));
+  applyLoginShellEnvironment(env, null);
+  assert.equal(env.OPENCHAMBER_DATA_DIR, '/profile/data');
 });

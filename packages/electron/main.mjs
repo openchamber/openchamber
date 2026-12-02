@@ -33,7 +33,7 @@ import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
-import { createMacLoginAgent } from './server-service/login-agent.mjs';
+import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
@@ -374,11 +374,14 @@ const shouldHideMainWindowToTray = (browserWindow) => {
 };
 
 const quitRisk = createQuitRisk({ getServerHandle: () => state.serverHandle, getServerUrl: () => state.sidecarUrl });
-const backgroundServer = createBackgroundServer({ isServiceEnabled: isServerServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
-const quitAndStopServer = () => void requestQuitWithConfirmation({ stopServer: true });
-const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer });
 const macLoginAgent = process.platform === 'darwin' && app.isPackaged ? createMacLoginAgent({ app, mainExecutable: process.execPath }) : { available: false };
-const usesMacLoginAgent = () => macLoginAgent.available && isServerServiceEnabled() && backgroundServer.keepsRunning();
+let serverServiceMode = null;
+const serverServiceEnabled = () => (serverServiceMode ??= isServerServiceEnabled() || (macLoginAgent.available && macLoginAgent.enabled()));
+const backgroundServer = createBackgroundServer({ isServiceEnabled: serverServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
+const quitAndStopServer = () => void requestQuitWithConfirmation({ stopServer: true });
+const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer, onKeepRunningChanged: () => reconcileMacLoginItem() });
+const usesMacLoginAgent = () => macLoginAgent.available && serverServiceEnabled() && backgroundServer.keepsRunning();
+const reconcileMacLoginItem = () => reconcileMacLoginItems({ app, agent: macLoginAgent, wantsAgent: usesMacLoginAgent(), backgroundArg: BACKGROUND_START_ARG, log });
 
 const shutdownBackgroundServices = () => {
   if (!state.backgroundShutdownPromise) {
@@ -1223,30 +1226,13 @@ const mapUpdaterProgressEvent = (payload) => ({
   data: payload.data,
 });
 
-import { pathLooksUserConfigured, mergePathValues } from '@openchamber/web/server/lib/opencode/path-utils.js';
+import { applyLoginShellEnvironment } from './shell-environment.mjs';
 import { provideLoginShellEnvSnapshot } from '@openchamber/web/server/lib/opencode/login-shell-env.js';
 
 const inheritUserShellEnv = async () => {
   const shellEnv = await startShellEnvironmentProbe();
   provideLoginShellEnvSnapshot(shellEnv);
-  if (!shellEnv) return;
-
-  const homeDir = os.homedir();
-  const currentPath = process.env.PATH || '';
-  const delimiter = process.platform === 'win32' ? ';' : ':';
-  const currentPathLooksUserConfigured = pathLooksUserConfigured(currentPath, homeDir, delimiter);
-
-  for (const [key, value] of Object.entries(shellEnv)) {
-    if (key === 'PATH' || key === 'ARGV0') continue;
-    if (typeof process.env[key] === 'undefined') {
-      process.env[key] = value;
-    }
-  }
-
-  const shellPath = typeof shellEnv.PATH === 'string' ? shellEnv.PATH : '';
-  if ((process.platform === 'win32' || !currentPathLooksUserConfigured) && shellPath) {
-    process.env.PATH = mergePathValues(shellPath, currentPath, delimiter);
-  }
+  applyLoginShellEnvironment(process.env, shellEnv);
 };
 
 const shouldSkipLocalServer = async () => {
@@ -1359,7 +1345,7 @@ const spawnLocalServer = async () => {
   if (warning) log.warn(warning);
 
   localPreflight.markServerOwned();
-  const handle = isServerServiceEnabled() ? await startServerService(config) : await startEmbeddedServer(config);
+  const handle = serverServiceEnabled() ? await startServerService(config) : await startEmbeddedServer(config);
   const url = buildLocalUrl(handle.getPort());
   state.serverHandle = handle;
   state.sidecarUrl = url;
@@ -2393,7 +2379,7 @@ const startEarlyMainNavigation = (url) => {
   loaded.catch(() => {});
   const early = { window: mainWindow, url, loaded, initScript: null };
   state.earlyNavigation = early;
-  const serviceRuns = isServerServiceEnabled() ? serviceAnswers(app.getPath('userData')) : Promise.resolve(false);
+  const serviceRuns = serverServiceEnabled() ? serviceAnswers(app.getPath('userData')) : Promise.resolve(false);
   state.warmServiceProbe = serviceRuns;
   void serviceRuns.then((storedPortServedByUs) => localPreflight.predictOrigin(readSettingsRoot().desktopLocalPort, LOOPBACK_BIND_HOST, buildLocalUrl, { storedPortServedByUs })).then((origin) => {
     if (state.earlyNavigation !== early || mainWindow.isDestroyed()) return;
@@ -4670,7 +4656,7 @@ const buildMacMenu = (locale = 'en') => {
         roleItem('hideOthers', 'hideOthers'),
         { type: 'separator' },
         roleItem('quit', 'quit'),
-        { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: quitAndStopServer },
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4772,7 +4758,7 @@ const buildAutoHiddenMenu = (locale = 'en') => {
         { label: t('commandPalette'), accelerator: 'Ctrl+P', click: () => dispatchAction('command-palette') },
         { type: 'separator' },
         roleItem('quit', 'quit'),
-        { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: quitAndStopServer },
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4786,7 +4772,7 @@ const buildAutoHiddenMenu = (locale = 'en') => {
         { label: t('addWorkspace'), click: () => dispatchAction('change-workspace') },
         { type: 'separator' },
         roleItem('quit', 'quit'),
-        { label: serverServiceLabel(locale, 'quitAndStop'), visible: isServerServiceEnabled(), click: quitAndStopServer },
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4968,7 +4954,7 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
     clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
-    serverService: isServerServiceEnabled(),
+    serverService: serverServiceEnabled(),
   } : null;
 });
 
@@ -5361,6 +5347,7 @@ app.whenReady().then(async () => {
       ...(process.platform === 'darwin' ? { args: openAtLogin ? [BACKGROUND_START_ARG] : [] } : {}),
       ...(process.platform === 'win32' ? { ...getLoginItemOptions(), enabled: openAtLogin } : {}),
     });
+    reconcileMacLoginItem();
   }
 
   if (process.platform === 'linux' && app.isPackaged) {

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { createMacLoginAgent, findAgentServiceName, readAgentLaunch, writeAgentLaunch } from './login-agent.mjs';
+import { createMacLoginAgent, findAgentServiceName, readAgentLaunch, reconcileMacLoginItems, writeAgentLaunch } from './login-agent.mjs';
 
 const roots = [];
 afterEach(() => {
@@ -87,5 +87,41 @@ describe('the macOS login agent', () => {
     ]);
     expect(agent.enabled()).toBe(true);
     expect(agent.set(false)).toBe(false);
+  });
+
+  const loginItems = ({ agentOn = false, appOn = false, agentRegisters = true } = {}) => {
+    const items = { agent: agentOn, app: appOn, appArgs: [] };
+    const app = {
+      setLoginItemSettings: (options) => {
+        if (options.type === 'agentService') items.agent = options.openAtLogin && agentRegisters;
+        else {
+          items.app = options.openAtLogin;
+          items.appArgs = options.args ?? [];
+        }
+      },
+      getLoginItemSettings: (options) => (options?.type === 'agentService' ? { status: items.agent ? 'enabled' : 'not-registered' } : { openAtLogin: items.app }),
+    };
+    return { items, app };
+  };
+
+  const reconcile = (state, wantsAgent) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-agent-'));
+    roots.push(root);
+    const bundle = makeBundle(root, 'OpenChamber', 'dev.openchamber.desktop');
+    const { items, app } = loginItems(state);
+    reconcileMacLoginItems({ app, agent: createMacLoginAgent({ app, mainExecutable: bundle.main }), wantsAgent, backgroundArg: '--background' });
+    return items;
+  };
+
+  test('start at login follows keep running: one registration, never both, never lost', () => {
+    expect(reconcile({ appOn: true }, true)).toMatchObject({ agent: true, app: false });
+    expect(reconcile({ agentOn: true, appOn: true }, true)).toMatchObject({ agent: true, app: false });
+    expect(reconcile({ agentOn: true }, false)).toEqual({ agent: false, app: true, appArgs: ['--background'] });
+    expect(reconcile({}, true)).toMatchObject({ agent: false, app: false });
+    expect(reconcile({}, false)).toMatchObject({ agent: false, app: false });
+  });
+
+  test('keeps the app login item when the agent cannot be registered', () => {
+    expect(reconcile({ appOn: true, agentRegisters: false }, true)).toMatchObject({ agent: false, app: true });
   });
 });

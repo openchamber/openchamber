@@ -21,7 +21,7 @@ export const createBackgroundServer = ({ isServiceEnabled, readSettingsRoot, mut
   };
 };
 
-export const createServerServiceCommands = ({ background, getHandle, quitAndStopServer }) => async (command, args) => {
+export const createServerServiceCommands = ({ background, getHandle, quitAndStopServer, onKeepRunningChanged = () => {} }) => async (command, args) => {
   switch (command) {
     case 'desktop_server_service_status': {
       const handle = getHandle();
@@ -37,6 +37,7 @@ export const createServerServiceCommands = ({ background, getHandle, quitAndStop
     }
     case 'desktop_server_set_keep_running':
       await background.setKeepsRunning(args?.enabled === true);
+      onKeepRunningChanged();
       return { keepRunning: background.keepsRunning() };
     case 'desktop_server_restart': {
       const handle = getHandle();

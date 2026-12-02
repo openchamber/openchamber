@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { format } from 'node:util';
-import { createShellEnvironmentLoader } from '../shell-environment.mjs';
+import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
+import { applyLoginShellEnvironment, createShellEnvironmentLoader } from '../shell-environment.mjs';
+import { backgroundServerBlockedReason } from './background.mjs';
 import { serviceBuildId } from './desktop.mjs';
 import { buildServiceLaunchEnv } from './launch.mjs';
 import { readAgentLaunch } from './login-agent.mjs';
@@ -24,13 +26,27 @@ console.log('[service] started by the login agent');
 const appVersion = JSON.parse(fs.readFileSync(launch.packageJsonPath, 'utf8')).version ?? '';
 const shell = process.env.SHELL || os.userInfo().shell || '/bin/zsh';
 const loginShellEnv = await createShellEnvironmentLoader({ env: { ...process.env, SHELL: shell } })().catch(() => null);
+applyLoginShellEnvironment(process.env, loginShellEnv);
+
+const readKeepRunning = () => {
+  try {
+    return parseJsonFileText(fs.readFileSync(launch.settingsPath, 'utf8'))?.desktopKeepServerRunning !== false;
+  } catch {
+    return true;
+  }
+};
+const blocked = backgroundServerBlockedReason({ serviceEnabled: true });
+if (blocked || !readKeepRunning()) {
+  console.log(`[service] login agent: the server does not run without the app (${blocked || 'turned off in settings'}); exiting`);
+  process.exit(0);
+}
 
 Object.assign(process.env, buildServiceLaunchEnv({}, {
   ...launch,
   appVersion,
   buildId: serviceBuildId(appVersion, launch.entryPath),
   packaged: true,
-  keepRunning: true,
+  keepRunning: false,
   loginShellEnv,
 }, ensureRunDirectory(launch.userDataDir)));
 

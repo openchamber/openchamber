@@ -20,6 +20,7 @@ const HANDSHAKE_TIMEOUT_MS = 5_000;
 const CONNECT_POLL_MS = 100;
 const SHUTDOWN_REQUEST_TIMEOUT_MS = 5_000;
 const STOP_DEADLINE_MS = 25_000;
+const MAX_REPLACEMENTS = 2;
 
 const isAlive = (pid) => {
   try {
@@ -205,20 +206,22 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
 
   const connectOrStart = async ({ startTimeoutMs = 60_000 } = {}) => {
     const deadline = Date.now() + startTimeoutMs;
-    if (await tryAttach()) {
+    let replacements = 0;
+    for (;;) {
+      const started = !(await tryAttach());
+      if (started) await startAndAttach(deadline);
       if (info.state === 'stopping') {
         await waitUntilGone(deadline);
       } else if (isReplaceable()) {
+        if (++replacements > MAX_REPLACEMENTS) throw new Error(`the OpenChamber server keeps coming back as another build (${info.buildId})`);
         log.warn(`[service] the running server (${info.buildId}) is not this app's (${buildId}); replacing it`);
         await stop().catch((error) => log.warn('[service] could not stop the old server:', error?.message || error));
         await waitUntilGone(deadline);
       } else {
-        log.info(`[service] attached to the running server (pid ${info.pid}, ${info.state})`);
+        log.info(`[service] ${started ? 'started' : 'attached to'} the server (pid ${info.pid}, ${info.state})`);
+        break;
       }
-    }
-    if (!session) {
-      await startAndAttach(deadline);
-      log.info(`[service] started the server (pid ${info.pid})`);
+      if (Date.now() > deadline) throw new Error('the OpenChamber server did not start in time');
     }
     while (session && info.state === 'starting' && Date.now() < deadline) await waitForChange(deadline);
     if (!session || info.state !== 'ready' || !info.port) {
