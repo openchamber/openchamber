@@ -178,6 +178,81 @@ describe('custom provider config persistence', () => {
     }
   });
 
+  test('a form save of a hand-written Gemini entry changes only the edited field', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const entry = {
+      name: 'Gemini Proxy',
+      package: '@opencode/ai/providers/google',
+      env: ['GEMINI_KEY'],
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      compatibility: { maxTokensField: 'max_tokens' },
+      models: {
+        pro: {
+          modelID: 'pro',
+          name: 'Pro',
+          releaseDate: '2026-01',
+          limit: { context: 1_000_000, output: 65_536 },
+          capabilities: { reasoning: { supported: true, effort: ['low', 'high'] }, tools: true, input: ['text'], output: ['text'] },
+          variants: [{ id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } }],
+          ownNote: 'kept',
+        },
+      },
+      ownNote: 'kept',
+    };
+    writeJson(configPath, { providers: { gemini: entry } });
+
+    const { config } = getProviderSources('gemini', projectDir);
+    const formSave = {
+      ...config,
+      models: { pro: { ...config.models.pro, limit: { context: 900_000, output: 65_536 } } },
+    };
+    upsertProviderConfig('gemini', formSave, projectDir, 'project');
+
+    const expected = structuredClone(entry);
+    expected.models.pro.limit.context = 900_000;
+    expect(readJson(configPath).providers.gemini).toEqual(expected);
+  });
+
+  test('a package outside the supported list is accepted only as the one the entry already stores', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const save = (providerId, packageName, scope = 'project') => upsertProviderConfig(providerId, {
+      name: 'Gemini Proxy',
+      package: packageName,
+      env: ['GEMINI_KEY'],
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      models: { pro: { name: 'Pro' } },
+    }, projectDir, scope);
+    writeJson(configPath, { providers: { gemini: {
+      name: 'Gemini Proxy',
+      package: '@opencode/ai/providers/google',
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      models: { pro: { name: 'Pro' } },
+    } } });
+
+    expect(() => save('fresh', '@opencode/ai/providers/google')).toThrow('@ai-sdk/openai');
+    expect(() => save('gemini', '@opencode/ai/providers/amazon-bedrock')).toThrow('@ai-sdk/openai');
+    expect(() => save('gemini', 'aisdk:@example/evil')).toThrow('@ai-sdk/openai');
+    expect(readJson(configPath).providers.fresh).toBeUndefined();
+    expect(readJson(configPath).providers.gemini.package).toBe('@opencode/ai/providers/google');
+
+    // Another file holding the entry does not vouch for the package in the file being written.
+    const customPath = path.join(projectDir, 'custom-opencode.json');
+    const previousEnv = process.env.OPENCODE_CONFIG;
+    process.env.OPENCODE_CONFIG = customPath;
+    try {
+      expect(() => save('gemini', '@opencode/ai/providers/google', 'custom')).toThrow('@ai-sdk/openai');
+      expect(fs.existsSync(customPath)).toBe(false);
+    } finally {
+      if (previousEnv === undefined) delete process.env.OPENCODE_CONFIG;
+      else process.env.OPENCODE_CONFIG = previousEnv;
+    }
+
+    save('gemini', '@opencode/ai/providers/google');
+    expect(readJson(configPath).providers.gemini.package).toBe('@opencode/ai/providers/google');
+    save('gemini', 'aisdk:@ai-sdk/openai');
+    expect(readJson(configPath).providers.gemini.package).toBe('aisdk:@ai-sdk/openai');
+  });
+
   test('upsertProviderConfig writes and round-trips project config', () => {
     const result = upsertProviderConfig('campus-llm', {
       name: 'Campus LLM',
