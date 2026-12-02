@@ -30,10 +30,12 @@ const { useFileCanvasState } = await import('./useFileCanvas');
 const { useFileDiagram, useFileViewModes } = await import('./useFilePreviewModes');
 const { useFileCloseState, useFileClosing } = await import('./useFileClosing');
 const { useFileOpening } = await import('./useFileOpening');
+const { useFilePreviewModes } = await import('./useFilePreviewModes');
 
 const ROOT = '/repo';
 const A = '/repo/notes/a.txt';
 const B = '/repo/notes/b.txt';
+const D = '/repo/notes/d.drawio';
 
 const disk = new Map<string, string>();
 const writes: Array<[string, string]> = [];
@@ -59,6 +61,7 @@ type Editor = {
   document: ReturnType<typeof useFileDocument>;
   closing: ReturnType<typeof useFileClosing>;
   saving: ReturnType<typeof useFileSaving>;
+  previewModes: ReturnType<typeof useFilePreviewModes>;
 };
 let editor: Editor | null = null;
 
@@ -86,7 +89,12 @@ const Harness = () => {
     canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs,
     isMobile: false, onCloseFile: undefined, visible: true,
   });
-  editor = { draft, document: fileDocument, closing, saving: fileSaving };
+  const previewModes = useFilePreviewModes({
+    canvasState, diagram, draft, fileDocument,
+    fileKinds: { canEdit: true, canMountCanvas: false, guestFileEditor: null, isDrawio: tabs.selectedFile?.path === D, isMarkdown: false },
+    fileSaving, markdownPreview: { focusMdPreviewContainer: noop }, scope, tabs, viewModes, files, isMobile: false, t,
+  });
+  editor = { draft, document: fileDocument, closing, saving: fileSaving, previewModes };
   return null;
 };
 
@@ -116,6 +124,7 @@ beforeEach(async () => {
   disk.clear();
   disk.set(A, 'alpha\n');
   disk.set(B, 'bravo\n');
+  disk.set(D, '<mxfile>old</mxfile>\n');
   writes.length = 0;
   failWrites = false;
   holdWrites = false;
@@ -249,6 +258,31 @@ test('text typed after the close-save started keeps the tab open and asks', asyn
   expect(readFileDraft(A)?.draft).toBe('alpha\nnewer\n');
   expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toContain(A);
   expect(current().closing.askedDraftClose?.paths).toEqual([A]);
+});
+
+test('a saved diagram drops the older source text waiting for it, so Auto-save cannot write it back', async () => {
+  await show(D);
+  await type('<mxfile>source edit</mxfile>\n');
+  expect(readFileDraft(D)?.draft).toBe('<mxfile>source edit</mxfile>\n');
+
+  await act(async () => { await current().previewModes.saveDiagramXml(D, '<mxfile>diagram edit</mxfile>\n'); });
+  await settle();
+
+  expect(disk.get(D)).toBe('<mxfile>diagram edit</mxfile>\n');
+  expect(readFileDraft(D)).toBeNull();
+});
+
+test('Discard in the canvas prompt also drops the text waiting for that file', async () => {
+  await type('alpha\nfrom source mode\n');
+  expect(readFileDraft(A)).not.toBeNull();
+
+  await act(async () => current().closing.discardAndContinue());
+  await settle();
+
+  expect(readFileDraft(A)).toBeNull();
+  await show(B);
+  await show(A);
+  expect(current().draft.draftContent).toBe('alpha\n');
 });
 
 test('a tab without unsaved text closes without asking', async () => {

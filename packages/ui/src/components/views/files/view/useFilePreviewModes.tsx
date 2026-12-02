@@ -18,7 +18,7 @@ import { type useFileMarkdownPreview } from './useFileMarkdownPreview';
 import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
 import { fileEncodingSaveErrorMessage, fileEncodingToastId } from './fileEncodingSaveError';
-import { queueFileWrite } from '@/lib/fileDrafts';
+import { discardFileDrafts, queueFileWrite, readFileDraft } from '@/lib/fileDrafts';
 
 type DiagramEditorRef = React.RefObject<React.ComponentRef<typeof DiagramEditor> | null>;
 
@@ -316,6 +316,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
       return false;
     }
 
+    const keptBeforeWrite = readFileDraft(path);
     let result: Awaited<ReturnType<NonNullable<typeof files.writeFile>>>;
     try {
       const writeFile = files.writeFile;
@@ -332,6 +333,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
     }
 
     applyLoadedTextContent(xml);
+    if (keptBeforeWrite) discardFileDrafts([path], keptBeforeWrite);
     const stat = await readFileStat(path).catch(() => null);
     if (stat) {
       lastLoadedFileStatRef.current = stat;
