@@ -41,6 +41,10 @@ describe("resolveSessionPlaceholder", () => {
     expect(html).toContain("chat.container.sessionLoadError.retry")
   })
 
+  test("a failed history read never covers a busy session's live rows", () => {
+    expect(resolveSessionPlaceholder({ ...base, sessionIsWorking: true, messageCount: 2, loadStatus: "error" })).toBeUndefined()
+  })
+
   test("a busy session that already shows messages keeps rendering its transcript", () => {
     expect(resolveSessionPlaceholder({ ...base, sessionIsWorking: true, messageCount: 4 })).toBeUndefined()
   })
