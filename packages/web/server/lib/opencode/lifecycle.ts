@@ -1,6 +1,7 @@
 import { readOpenCodeInfo, readExternalOpenCodeVersion, isSupportedOpenCodeVersion, requireOpenCodeV2, UnsupportedOpenCodeVersionError } from './compatibility.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { createDefaultDirectory } from './default-directory.js';
+import { createStartRetrySchedule } from './start-retry.js';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { assignInjectedEnv } from '../injected-env.js';
 import type { ManagedProcessRegistry } from './managed-process-registry.js';
@@ -184,7 +185,6 @@ const HEALTH_CHECK_MAX_CONSECUTIVE_FAILURES = parsePositiveInt(
 );
 const HEALTH_CHECK_INTERVAL_OVERRIDE_MS = parsePositiveInt(process.env.OPENCHAMBER_OPENCODE_HEALTH_INTERVAL_MS, 0);
 const HEALTH_CHECK_RESULT_CACHE_MS = parsePositiveInt(process.env.OPENCHAMBER_OPENCODE_HEALTH_CACHE_MS, 750);
-const BOOTSTRAP_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
 const EXTERNAL_READINESS_RECHECK_MS = 5_000;
 const OPENCODE_HEALTH_PATH = '/api/info';
 const OPENCODE_REQUIRED_MAJOR_VERSION = 2;
@@ -729,7 +729,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const START_OPEN_CODE_MAX_ATTEMPTS = 2;
 
   const lastBootstrapError: LifecycleFailure = { cause: null };
-  let bootstrapRetryCount = 0;
+  const startRetry = createStartRetrySchedule({ canRestart: (cause) => !isBinaryRejected(cause) && !bootstrapRetryRun && !state.openCodeProcess && !state.isExternalOpenCode && !state.isShuttingDown, restart: () => void restartOpenCode('start-retry').catch(() => {}) });
   let bootstrapRetryRun: Promise<void> | null = null;
   let bootstrapRun: Promise<void> | null = null;
   let externalReadinessTimer: ReturnType<typeof setInterval> | null = null;
@@ -1050,11 +1050,13 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       syncToHmrState();
       state.openCodeApiPrefixDetected = true;
       state.openCodeApiPrefix = '';
+      startRetry.restartFailed(error);
       throw error;
     } finally {
       state.currentRestartPromise = null;
       state.isRestartingOpenCode = false;
     }
+    startRetry.reset();
     if (whileStoppedError.cause) throw whileStoppedError.cause;
     return result;
   };
@@ -1325,7 +1327,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       },
     );
     if (!bootstrapError.cause) {
-      bootstrapRetryCount = 0;
+      startRetry.reset();
       void warmOpenCodeDirectories();
     }
   };
@@ -1337,6 +1339,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const runBootstrapRetry = async (bootstrap: () => Promise<void>, onAlreadyRunning: () => void) => {
     while (state.currentRestartPromise) await state.currentRestartPromise.catch(() => {});
+    startRetry.bootstrapRetryStarted();
     if (state.isShuttingDown) return;
     if (state.openCodeProcess) {
       lastBootstrapError.cause = null;
@@ -1361,11 +1364,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     ) {
       return false;
     }
-    const delayMs = BOOTSTRAP_RETRY_DELAYS_MS[Math.min(bootstrapRetryCount, BOOTSTRAP_RETRY_DELAYS_MS.length - 1)];
-    bootstrapRetryCount += 1;
-    console.log(`Retrying OpenCode startup in ${Number(delayMs) / 1000}s...`);
-    setTimeout(() => void runBootstrapRetry(bootstrap, onAlreadyRunning), delayMs).unref?.();
-    return true;
+    return startRetry.bootstrapFailed(() => void runBootstrapRetry(bootstrap, onAlreadyRunning));
   };
 
   const defaultDirectory = createDefaultDirectory({ getWarmupDirectories: () => getWarmupDirectories(), noProjectDirectory, now });
