@@ -114,3 +114,8 @@ export const createPermissionRequest = ({ notifier, isEnabled, log }) => {
     return pending;
   };
 };
+
+export const requestPermissionWhilePresent = ({ app, focusedWindow, request }) => {
+  for (const event of ['browser-window-focus', 'browser-window-blur', 'before-quit']) app.on(event, () => void request());
+  if (focusedWindow()) void request();
+};

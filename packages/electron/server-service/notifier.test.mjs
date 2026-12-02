@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createNativeNotifier, createPermissionRequest, notifierLine } from './notifier.mjs';
+import { createNativeNotifier, createPermissionRequest, notifierLine, requestPermissionWhilePresent } from './notifier.mjs';
 
 test('a notification for a session opens that session when clicked', () => {
   const line = notifierLine({ title: ' Agent finished ', body: 'Release notes are ready', sessionId: 'ses_a/b' });
@@ -112,4 +112,17 @@ test('permission is asked on window focus while notifications are on, until macO
   assert.equal(await request(), null);
   assert.equal(asked, 2);
   assert.ok(warnings[0].includes('unknown') && warnings[1].includes('denied'));
+});
+
+test('permission is asked for a window already focused when main loads, on focus and blur, and on quit', () => {
+  const listeners = new Map();
+  const app = { on: (event, listener) => listeners.set(event, listener) };
+  let asked = 0;
+  requestPermissionWhilePresent({ app, focusedWindow: () => ({}), request: () => { asked += 1; } });
+  assert.equal(asked, 1);
+  assert.deepEqual([...listeners.keys()], ['browser-window-focus', 'browser-window-blur', 'before-quit']);
+  for (const listener of listeners.values()) listener();
+  assert.equal(asked, 4);
+  requestPermissionWhilePresent({ app, focusedWindow: () => null, request: () => { asked += 1; } });
+  assert.equal(asked, 4);
 });

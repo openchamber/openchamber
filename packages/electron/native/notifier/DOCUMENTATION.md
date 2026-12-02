@@ -17,10 +17,13 @@ in the app it is bundled in, never in another copy that registered the same
 scheme (a canary next to the stable app, a test build). Started with
 `--remove`, it reads session ids, one per line, and removes the delivered
 notifications grouped under them (`thread`). Permission belongs to its own
-bundle id, and macOS asks for it once. Main starts it with `--authorize` when
-one of its windows gains focus while notifications are on, so the request
-appears in front of the person (also after a start at login, or when
-notifications were turned on after launch), and stops once macOS answered.
+bundle id, and macOS asks for it once. Main starts it with `--authorize` while
+notifications are on and someone is at the app: for a window already focused
+when main loads (the splash comes first), when a window gains or loses focus,
+and on quit (the helper outlives the app and keeps the request on screen). So
+the request appears in front of the person, also after a start at login or
+when notifications were turned on after launch, and it stops once macOS
+answered.
 It prints `authorized`, `denied` or `unavailable` (macOS refused to ask) and
 main logs anything but `authorized`. A post asks too when nothing was decided
 yet. Both wait for the answer and nothing stops them on quit: a request the
