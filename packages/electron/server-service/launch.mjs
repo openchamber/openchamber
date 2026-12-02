@@ -7,7 +7,9 @@ const PREFIX = 'OPENCHAMBER_SERVICE_';
 const envSnapshotSchema = z.record(z.string(), z.string());
 const DEFAULT_LEASE_GRACE_MS = 10_000;
 
-export const launchKeyFor = (settingsPath) => crypto.createHash('sha256').update(path.resolve(settingsPath)).digest('hex').slice(0, 16);
+export const launchKeyFor = (settingsPath, config) => crypto.createHash('sha256')
+  .update(JSON.stringify([path.resolve(settingsPath), config.bindHost, config.uiPassword ?? '', config.lanActive]))
+  .digest('hex').slice(0, 16);
 
 const writeEnvSnapshot = (runDir, snapshot) => {
   if (!snapshot) return '';

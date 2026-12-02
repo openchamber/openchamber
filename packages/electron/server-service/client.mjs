@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
+import { z } from 'zod';
 import {
   PROTOCOL_VERSION,
   attachLineReader,
@@ -35,6 +36,15 @@ const killServiceTree = (pid) => {
       process.kill(target, 'SIGKILL');
     } catch {}
   }
+};
+
+const olderServiceInfoSchema = z.looseObject({ pid: z.number().int().positive(), state: z.string() });
+
+const readServiceInfo = (raw) => {
+  const parsed = serviceInfoSchema.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  const older = olderServiceInfoSchema.parse(raw);
+  return { protocol: 0, appVersion: '', buildId: '', launchKey: '', generation: String(older.pid), pid: older.pid, startedAt: 0, state: older.state === 'stopping' ? 'stopping' : 'ready', port: null, error: null };
 };
 
 const handshake = (userDataDir, { handlers, onAttached, onEvent, onClose }) => new Promise((resolve, reject) => {
@@ -79,7 +89,7 @@ const handshake = (userDataDir, { handlers, onAttached, onEvent, onClose }) => n
       }
       clearTimeout(timer);
       attached = { socket, request: requester.request };
-      onAttached(attached, serviceInfoSchema.parse(message.info));
+      onAttached(attached, readServiceInfo(message.info));
       resolve(attached);
     } else if (message.t === 'refused') {
       fail(new Error(`the server refused the connection: ${message.reason}`));

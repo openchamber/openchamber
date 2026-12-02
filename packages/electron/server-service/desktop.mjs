@@ -69,18 +69,31 @@ const readBootStatusSnapshot = async (port, clientToken) => {
   }
 };
 
-const holdRequestsTo = (webRequest, port) => {
+const RECOVERY_WAIT_MS = 60_000;
+
+const createRequestGate = (webRequest, port) => {
   const origin = `http://127.0.0.1:${port}`;
+  let state = 'holding';
   let settle = () => {};
   const verdict = new Promise((resolve) => {
     settle = resolve;
   });
   webRequest.onBeforeRequest({ urls: [`${origin}/*`, `${origin.replace(/^http/, 'ws')}/*`] }, (_details, callback) => {
+    if (state === 'closed') return callback({ cancel: true });
     void verdict.then((allow) => callback(allow ? {} : { cancel: true }));
+    return undefined;
   });
-  return (allow) => {
-    settle(allow);
-    webRequest.onBeforeRequest(null);
+  return {
+    open: () => {
+      if (state !== 'holding') return;
+      state = 'open';
+      settle(true);
+      webRequest.onBeforeRequest(null);
+    },
+    close: () => {
+      state = 'closed';
+      settle(false);
+    },
   };
 };
 
@@ -100,8 +113,11 @@ export const createDesktopServerService = ({
 }) => {
   let current = null;
   let port = null;
-  let stopping = false;
-  let releaseHold = null;
+  let ending = null;
+  let connecting = null;
+  let recovery = null;
+  let gate = null;
+  let ended = null;
   const restarts = [];
 
   const pushHostState = () => current?.setHostState({
@@ -109,11 +125,13 @@ export const createDesktopServerService = ({
     runtimeConfig: getRuntimeConfig(),
   });
 
-  const connect = async () => {
+  const finishEnding = (connection) => (ending === 'stop' ? connection.stop() : Promise.resolve(connection.detach()));
+
+  const connect = () => {
     const connection = createServiceConnection({
       userDataDir: launch.userDataDir,
       buildId: launch.buildId,
-      launchKey: launchKeyFor(launch.settingsPath),
+      launchKey: launchKeyFor(launch.settingsPath, launch.serverConfig),
       spawnService: () => spawnServiceProcess({
         execPath: process.execPath,
         entryPath: launch.entryPath,
@@ -129,81 +147,101 @@ export const createDesktopServerService = ({
       onClosed: () => onLost(connection),
       log,
     });
-    const info = await connection.connectOrStart();
-    await connection.trustClientToken(clientToken);
-    current = connection;
-    await pushHostState();
-    return { info, warm: !connection.startedHere() };
+    connecting = (async () => {
+      const info = await connection.connectOrStart();
+      if (ending) {
+        await finishEnding(connection);
+        throw new Error('the app is quitting');
+      }
+      await connection.trustClientToken(clientToken);
+      current = connection;
+      await pushHostState();
+      return { info, warm: !connection.startedHere() };
+    })().finally(() => {
+      connecting = null;
+    });
+    return connecting;
   };
 
-  const reconnect = async () => {
-    for (let attempt = 0; !stopping; attempt += 1) {
+  const recover = async () => {
+    for (let attempt = 0; !ending; attempt += 1) {
       const now = Date.now();
       while (restarts.length && now - restarts[0] > RESTART_WINDOW_MS) restarts.shift();
       if (restarts.length >= RESTARTS_PER_WINDOW) {
         log.warn('[service] the OpenChamber server keeps stopping; giving up');
-        releaseHold?.(false);
-        releaseHold = null;
+        gate?.close();
         onGaveUp();
-        return;
+        return false;
       }
       restarts.push(now);
       await delay(RESTART_DELAYS_MS[Math.min(attempt, RESTART_DELAYS_MS.length - 1)]);
-      if (stopping) return;
+      if (ending) return false;
       try {
         const { info } = await connect();
         log.info(`[service] reattached to the OpenChamber server (pid ${info.pid})`);
         if (info.port !== port) {
-          releaseHold?.(false);
-          releaseHold = null;
-          port = info.port;
+          gate?.close();
           onPortChanged(info.port);
-          return;
+          return false;
         }
-        releaseHold?.(true);
-        releaseHold = null;
-        return;
+        gate?.open();
+        gate = null;
+        return true;
       } catch (error) {
         log.warn('[service] could not restart the OpenChamber server:', error?.message || error);
       }
     }
+    return false;
   };
 
   const onLost = (connection) => {
-    if (connection !== current || stopping) return;
+    if (connection !== current || ending) return;
     current = null;
+    if (recovery) return;
     log.warn('[service] lost the OpenChamber server; restarting it');
-    releaseHold ??= holdRequestsTo(webRequest, port);
-    void reconnect();
+    gate ??= createRequestGate(webRequest, port);
+    recovery = recover().finally(() => {
+      recovery = null;
+    });
   };
 
-  const require = () => {
-    if (!current) throw new Error('the OpenChamber server is restarting');
-    return current;
+  const waitForRecovery = async () => {
+    const started = Date.now();
+    while (!recovery && current && Date.now() - started < RECOVERY_WAIT_MS) await delay(50);
+    return recovery ? recovery : Boolean(current);
+  };
+
+  const end = async (mode) => {
+    ending = mode;
+    gate?.close();
+    await Promise.allSettled([connecting, recovery]);
+    const connection = current;
+    current = null;
+    ended = connection;
+    if (connection) await finishEnding(connection);
   };
 
   const handle = {
     getPort: () => port,
-    getQuitRiskStatus: () => require().getQuitRiskStatus(),
+    getQuitRiskStatus: async () => {
+      if (!current) throw new Error('the OpenChamber server is restarting');
+      return current.getQuitRiskStatus();
+    },
     getUpdateIdleStatus: () => (current ? current.getUpdateIdleStatus() : Promise.resolve({ state: 'unknown' })),
     getManagedOpenCodePreflight: () => (current ? current.getManagedOpenCodePreflight() : Promise.resolve(false)),
-    mintOutsideFileGrant: (filePath, scopes) => require().mintOutsideFileGrant(filePath, scopes),
-    getOpenCodeProcessInfo: () => current?.getOpenCodeProcessInfo() ?? null,
-    getServiceStatus: () => require().getServiceStatus(),
-    restart: () => require().requestShutdown(),
-    detach: () => {
-      stopping = true;
-      releaseHold?.(false);
-      releaseHold = null;
-      current?.detach();
-      current = null;
+    mintOutsideFileGrant: async (filePath, scopes) => {
+      if (!current) throw new Error('the OpenChamber server is restarting');
+      return current.mintOutsideFileGrant(filePath, scopes);
     },
-    stop: async () => {
-      stopping = true;
-      releaseHold?.(false);
-      releaseHold = null;
-      await current?.stop();
+    getOpenCodeProcessInfo: () => (current ?? ended)?.getOpenCodeProcessInfo() ?? null,
+    getServiceStatus: async () => (current ? current.getServiceStatus() : null),
+    restart: async () => {
+      if (!current) return Boolean(await recovery);
+      await current.requestShutdown();
+      return waitForRecovery();
     },
+    detach: () => end('detach'),
+    stop: () => end('stop'),
   };
 
   app.on('browser-window-focus', () => void pushHostState());

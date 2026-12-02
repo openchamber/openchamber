@@ -372,11 +372,7 @@ const shouldHideMainWindowToTray = (browserWindow) => {
 
 const quitRisk = createQuitRisk({ getServerHandle: () => state.serverHandle, getServerUrl: () => state.sidecarUrl });
 const backgroundServer = createBackgroundServer({ isServiceEnabled: isServerServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
-const quitAndStopServer = () => {
-  state.stopServerOnQuit = true;
-  state.quitConfirmed = true;
-  void requestQuitWithConfirmation();
-};
+const quitAndStopServer = () => void requestQuitWithConfirmation({ stopServer: true });
 const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer });
 
 const shutdownBackgroundServices = () => {
@@ -498,15 +494,20 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   if (state.quitInProgress) return;
   state.quitInProgress = true;
   log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit });
-  if (!relaunch && installOnQuit && keepsServerAfterQuit() && await backgroundServer.takeFirstQuitHint()
-    && await askOnFirstBackgroundQuit({ dialog, labels: backgroundQuitLabels(readPreferredLocale()) }) === 'quit-and-stop') state.stopServerOnQuit = true;
+  const installAfterQuit = !relaunch && installOnQuit && state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
+  if (installAfterQuit) state.stopServerOnQuit = true;
+  if (!relaunch && installOnQuit && keepsServerAfterQuit()) {
+    const answer = await askOnFirstBackgroundQuit({ background: backgroundServer, dialog, labels: backgroundQuitLabels(readPreferredLocale()) })
+      .catch((error) => log.warn('[electron] could not ask about the background server:', error));
+    if (answer === 'quit-and-stop') state.stopServerOnQuit = true;
+  }
 
   try {
     await prepareForQuit();
   } catch (error) {
     log.warn('[electron] background shutdown failed:', error);
   } finally {
-    if (!relaunch && installOnQuit && tryInstallUpdateOnQuit({
+    if (installAfterQuit && tryInstallUpdateOnQuit({
       app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall,
       onFallbackExit: () => app.exit(0),
     })) {
@@ -523,12 +524,16 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 
-const requestQuitWithConfirmation = async () => {
-  if (keepsServerAfterQuit()) return performConfirmedQuit();
+const requestQuitWithConfirmation = async ({ stopServer = false } = {}) => {
+  const proceed = () => {
+    if (stopServer) state.stopServerOnQuit = true;
+    return performConfirmedQuit();
+  };
+  if (!stopServer && keepsServerAfterQuit()) return proceed();
   await quitRisk.refresh();
 
   if (!quitRisk.requiresConfirmation()) {
-    performConfirmedQuit();
+    proceed();
     return;
   }
 
@@ -559,7 +564,7 @@ const requestQuitWithConfirmation = async () => {
     });
     state.quitConfirmationPending = false;
     if (result.response === 0) {
-      performConfirmedQuit();
+      proceed();
     }
   } catch (error) {
     state.quitConfirmationPending = false;
@@ -1299,7 +1304,7 @@ const startEmbeddedServer = async (config) => {
   return handle;
 };
 
-const startServerService = async () => {
+const startServerService = async (serverConfig) => {
   const entryPath = resolveServiceEntry(__dirname);
   const service = createDesktopServerService({
     app,
@@ -1316,6 +1321,7 @@ const startServerService = async () => {
       resourcesPath: process.resourcesPath,
       loginShellEnv: await startShellEnvironmentProbe().catch(() => null),
       keepRunning: false,
+      serverConfig,
     },
     logsDir: app.getPath('logs'),
     clientToken: localPreflight.ownToken(),
@@ -1350,7 +1356,7 @@ const spawnLocalServer = async () => {
   if (warning) log.warn(warning);
 
   localPreflight.markServerOwned();
-  const handle = isServerServiceEnabled() ? await startServerService() : await startEmbeddedServer(config);
+  const handle = isServerServiceEnabled() ? await startServerService(config) : await startEmbeddedServer(config);
   const url = buildLocalUrl(handle.getPort());
   state.serverHandle = handle;
   state.sidecarUrl = url;
@@ -1360,8 +1366,7 @@ const spawnLocalServer = async () => {
   return url;
 };
 
-const keepsServerAfterQuit = () => backgroundServer.keepsRunning() && !state.stopServerOnQuit && !state.updateInstallPending
-  && !(state.pendingUpdate?.downloaded && isDesktopAutoUpdateEnabled());
+const keepsServerAfterQuit = () => backgroundServer.keepsRunning() && !state.stopServerOnQuit && !state.updateInstallPending;
 
 const killSidecar = async () => {
   const handle = state.serverHandle;
@@ -4947,7 +4952,7 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
     clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
-    hostStatusSnapshot: senderWindow === state.mainWindow ? takeBootStatusSnapshot() : null,
+    hostStatusSnapshot: senderWindow === state.mainWindow && sameOrigin(windowConfig?.apiBaseUrl || state.apiBaseUrl, state.sidecarUrl) ? takeBootStatusSnapshot() : null,
     serverService: isServerServiceEnabled(),
   } : null;
 });

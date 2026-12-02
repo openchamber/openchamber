@@ -29,6 +29,18 @@ widenThreadPool();
 const { provideLoginShellEnvSnapshot } = await import('@openchamber/web/server/lib/opencode/login-shell-env.js');
 provideLoginShellEnvSnapshot(launch.loginShellEnv);
 
+const readSettings = () => {
+  try {
+    const parsed = settingsRootSchema.safeParse(JSON.parse(fs.readFileSync(launch.settingsPath, 'utf8')));
+    return parsed.success ? parsed.data : {};
+  } catch {
+    return {};
+  }
+};
+
+const { isNetworkAccessBlocked } = await import('@openchamber/web/server/lib/enterprise-mode.js');
+const config = resolveLocalServerConfig(readSettings(), { isNetworkAccessBlocked });
+
 const generation = `${process.pid}-${Date.now().toString(36)}`;
 const startedAt = Date.now();
 let state = 'starting';
@@ -44,7 +56,7 @@ const info = () => ({
   protocol: PROTOCOL_VERSION,
   appVersion: launch.appVersion,
   buildId: launch.buildId,
-  launchKey: launchKeyFor(launch.settingsPath),
+  launchKey: launchKeyFor(launch.settingsPath, config),
   generation,
   pid: process.pid,
   startedAt,
@@ -99,15 +111,6 @@ const handlers = {
   },
 };
 
-const readSettings = () => {
-  try {
-    const parsed = settingsRootSchema.safeParse(JSON.parse(fs.readFileSync(launch.settingsPath, 'utf8')));
-    return parsed.success ? parsed.data : {};
-  } catch {
-    return {};
-  }
-};
-
 const keepsRunningWithoutWindow = async () => {
   if (launch.keepRunning) return true;
   const { readEnterprisePolicy } = await import('@openchamber/web/server/lib/enterprise-mode.js');
@@ -154,8 +157,6 @@ const desktopUpdaterUnavailable = { available: false, installBlocked: 'desktop-h
 const askMain = (method) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : Promise.resolve(desktopUpdaterUnavailable));
 
 try {
-  const { isNetworkAccessBlocked } = await import('@openchamber/web/server/lib/enterprise-mode.js');
-  const config = resolveLocalServerConfig(readSettings(), { isNetworkAccessBlocked });
   const warning = lanBlockedWarning(config.lanBlockedReason);
   if (warning) log.warn(warning);
   applyLocalServerEnv(process.env, config, {

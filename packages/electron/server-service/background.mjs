@@ -19,17 +19,15 @@ export const createBackgroundServer = ({ isServiceEnabled, readSettingsRoot, mut
     setKeepsRunning: (enabled) => mutateSettingsRoot((root) => {
       root[KEEP_RUNNING_SETTING] = enabled === true;
     }),
-    takeFirstQuitHint: async () => {
-      if (readSettingsRoot()[HINT_SHOWN_SETTING] === true) return false;
-      await mutateSettingsRoot((root) => {
-        root[HINT_SHOWN_SETTING] = true;
-      });
-      return true;
-    },
+    firstQuitHintShown: () => readSettingsRoot()[HINT_SHOWN_SETTING] === true,
+    markFirstQuitHintShown: () => mutateSettingsRoot((root) => {
+      root[HINT_SHOWN_SETTING] = true;
+    }),
   };
 };
 
-export const askOnFirstBackgroundQuit = async ({ dialog, labels }) => {
+export const askOnFirstBackgroundQuit = async ({ background, dialog, labels }) => {
+  if (background.firstQuitHintShown()) return 'quit';
   const result = await dialog.showMessageBox({
     type: 'info',
     title: labels.title,
@@ -39,6 +37,7 @@ export const askOnFirstBackgroundQuit = async ({ dialog, labels }) => {
     defaultId: 0,
     cancelId: 0,
   });
+  await background.markFirstQuitHintShown().catch(() => {});
   return result.response === 1 ? 'quit-and-stop' : 'quit';
 };
 
@@ -61,9 +60,7 @@ export const createServerServiceCommands = ({ background, getHandle, quitAndStop
       return { keepRunning: background.keepsRunning() };
     case 'desktop_server_restart': {
       const handle = getHandle();
-      if (!handle?.restart) return false;
-      await handle.restart();
-      return true;
+      return handle?.restart ? handle.restart() : false;
     }
     case 'desktop_server_quit_and_stop':
       quitAndStopServer();
