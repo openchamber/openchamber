@@ -18,6 +18,17 @@ Descarga la última versión desde la [página de descarga](https://openchamber.
 
 La app de escritorio trae su propia copia de [OpenCode](https://opencode.ai) (el agente de IA para código sobre el que funciona OpenChamber), así que no hay que instalar nada más.
 
+### Al salir
+
+En macOS, Windows y las versiones `.deb` y `.rpm` de Linux, el servidor se ejecuta como un proceso propio. Cuando sales de la app, sigue trabajando: los agentes, las tareas programadas, las terminales y el acceso remoto continúan, y la app se abre al instante la próxima vez.
+
+- Para que el servidor se detenga siempre que salgas de la app, desactiva **Configuración → General → Seguir trabajando al salir**. Al lado está **Reiniciar el servidor**.
+- Para detenerlo una sola vez, elige **Salir y detener el servidor** en el menú de la app o en el de la bandeja.
+- Si además está activado **Iniciar OpenChamber al iniciar sesión**, macOS inicia solo el servidor al iniciar sesión, sin ventana, y lo muestra como elemento en segundo plano en los ítems de inicio de la configuración del sistema. Windows y Linux inician la app en segundo plano.
+- En el Monitor de Actividad o el Administrador de tareas aparece como **OpenChamber Server**, junto a **OpenCode** y **OpenChamber Git**.
+
+La AppImage detiene el servidor al salir de la app. Un administrador puede desactivar el servidor en segundo plano para todos, consulta [Seguridad](/es/security/).
+
 ## Web + PWA
 
 La app web necesita Node.js 24.14 o posterior en la máquina donde se ejecuta. Incluye el servidor de [OpenCode](https://opencode.ai) correspondiente, así que no hace falta instalar nada más.

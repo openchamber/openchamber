@@ -18,6 +18,17 @@ En son sürümü [indirme sayfasından](https://openchamber.dev/download/) ya da
 
 Masaüstü uygulaması kendi [OpenCode](https://opencode.ai) kopyasıyla gelir (OpenChamber'ın üzerinde çalıştığı yapay zekâ kodlama agent'ı), bu yüzden başka bir şey kurmanız gerekmez.
 
+### Çıktığınızda
+
+macOS, Windows ve Linux'un `.deb` ile `.rpm` sürümlerinde sunucu kendi sürecinde çalışır. Uygulamadan çıktığınızda çalışmaya devam eder: ajanlar, zamanlanmış görevler, terminaller ve uzaktan erişim sürer, uygulama da bir dahaki sefere hemen açılır.
+
+- Sunucunun uygulamadan her çıkışta durması için **Ayarlar → Genel → Çıktıktan sonra çalışmaya devam et** seçeneğini kapatın. Hemen yanında **Sunucuyu yeniden başlat** var.
+- Yalnızca bu seferlik durdurmak için uygulama menüsünden veya tepsi menüsünden **Çık ve sunucuyu durdur**'u seçin.
+- **Oturum açtığınızda OpenChamber'ı başlat** da açıksa macOS oturum açılırken pencere açmadan yalnızca sunucuyu başlatır ve onu Sistem Ayarları'ndaki giriş öğelerinde arka plan öğesi olarak gösterir. Windows ve Linux uygulamayı arka planda başlatır.
+- Etkinlik Monitörü'nde veya Görev Yöneticisi'nde **OpenChamber Server** olarak, **OpenCode** ve **OpenChamber Git** ile birlikte görünür.
+
+AppImage, uygulama kapandığında sunucuyu durdurur. Bir yönetici arka plan sunucusunu herkes için kapatabilir, bkz. [Güvenlik](/tr/security/).
+
 ## Web + PWA
 
 Web uygulaması, çalıştığı makinede Node.js 24.14 ya da daha yenisini gerektirir. Uyumlu [OpenCode](https://opencode.ai) sunucusunu içinde getirir, bu yüzden başka bir şey kurmanız gerekmez.

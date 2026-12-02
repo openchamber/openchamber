@@ -18,6 +18,17 @@ Pobierz najnowszą wersję ze [strony pobierania](https://openchamber.dev/downlo
 
 Aplikacja na komputer ma własną kopię [OpenCode](https://opencode.ai) (agenta AI do kodu, na którym działa OpenChamber), więc nie trzeba niczego więcej instalować.
 
+### Po zamknięciu
+
+Na macOS, Windows i w linuksowych wersjach `.deb` i `.rpm` serwer działa jako osobny proces. Gdy zamkniesz aplikację, pracuje dalej: agenci, harmonogramy, terminale i dostęp zdalny działają, a aplikacja następnym razem otwiera się od razu.
+
+- Aby serwer zatrzymywał się razem z aplikacją, wyłącz **Ustawienia → Ogólne → Pracuj dalej po zamknięciu**. Obok jest **Uruchom serwer ponownie**.
+- Aby zatrzymać go jednorazowo, wybierz **Zakończ i zatrzymaj serwer** w menu aplikacji lub w menu zasobnika.
+- Jeśli włączone jest też **Uruchamiaj OpenChamber przy logowaniu**, macOS przy logowaniu uruchamia tylko serwer, bez okna, i pokazuje go jako element w tle w rzeczach otwieranych przy logowaniu w Ustawieniach systemowych. Windows i Linux uruchamiają aplikację w tle.
+- W Monitorze aktywności lub Menedżerze zadań widać go jako **OpenChamber Server**, obok **OpenCode** i **OpenChamber Git**.
+
+AppImage zatrzymuje serwer przy zamknięciu aplikacji. Administrator może wyłączyć serwer w tle dla wszystkich, zobacz [Bezpieczeństwo](/pl/security/).
+
 ## Przeglądarka + PWA
 
 Aplikacja webowa potrzebuje Node.js w wersji 24.14 lub nowszej na maszynie, na której działa. Zawiera pasujący serwer [OpenCode](https://opencode.ai), więc nie trzeba niczego więcej instalować.

@@ -249,6 +249,13 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
     takeSessionsNotifiedWithoutMain: () => request('takeSessionsNotifiedWithoutMain').then((ids) => (Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []), () => []),
     requestShutdown: () => request('shutdown', null, { timeoutMs: SHUTDOWN_REQUEST_TIMEOUT_MS }),
     stop,
+    stopIfRunning: async () => {
+      if (!(await tryAttach())) return false;
+      log.info(`[service] stopping the running server (pid ${info.pid}) before the app runs its own`);
+      if (info.state !== 'stopping') await stop().catch((error) => log.warn('[service] could not stop the running server:', error?.message || error));
+      await waitUntilGone(Date.now() + STOP_DEADLINE_MS);
+      return true;
+    },
     detach: () => {
       session?.socket.destroy();
       session = null;

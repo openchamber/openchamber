@@ -2,10 +2,15 @@
 
 ## Ownership
 
-The desktop app's OpenChamber server as its own long-lived process. With
-`OPENCHAMBER_DESKTOP_SERVICE=1` the app starts it instead of running the server
-in the Electron main process; that flag goes away once the service is the
-default.
+The desktop app's OpenChamber server as its own long-lived process. Packaged
+builds start it instead of running the server in the Electron main process,
+except the AppImage, whose mount point goes away when the app quits.
+Development builds keep the server in main. `OPENCHAMBER_DESKTOP_SERVICE=1`
+turns the service on anywhere and `=0` off, for diagnostics; with `0` main
+first stops a service still running for the profile, so the two never open the
+same data. A registered macOS login agent, or a service already answering for
+the profile, also puts main in service mode (`isServerServiceEnabled`,
+`serverServiceSwitch` in `desktop.mjs`).
 
 - `service.mjs` is the process. It runs under the app's own executable with
   `ELECTRON_RUN_AS_NODE=1`, applies the desktop's V8 flags and idle heap trim,

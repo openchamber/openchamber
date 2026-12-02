@@ -6,11 +6,9 @@ This package owns the native shell: windows, menus, deep links, native notificat
 
 ## How It Runs
 
-Desktop starts the OpenChamber web server in the same Electron main process. There is no separate sidecar subprocess for the OpenChamber server.
+Packaged builds run the OpenChamber web server as its own long-lived process, started by main from the app's own executable and reached over a per-profile control channel; it keeps working after the app quits unless the user turns that off. The AppImage and development builds run the server in the Electron main process instead. Its contract is in [server-service/DOCUMENTATION.md](server-service/DOCUMENTATION.md).
 
-With `OPENCHAMBER_DESKTOP_SERVICE=1` the server runs as its own long-lived process instead, started by main from the app's own executable and reached over a per-profile control channel; it can keep working after the app quits. That mode becomes the default once it ships; its contract is in [server-service/DOCUMENTATION.md](server-service/DOCUMENTATION.md).
-
-`main.mjs` imports `@openchamber/web/server/index.js` and calls `startWebUiServer()`. The Electron window then loads the UI from the local server in development, or from packaged `resources/web-dist` assets in packaged builds.
+Either way the server is `startWebUiServer()` from `@openchamber/web/server/index.js`: the service process calls it, or `main.mjs` does when the server stays in main. The Electron window then loads the UI from the local server in development, or from packaged `resources/web-dist` assets in packaged builds.
 
 Electron loads `entry.mjs`, not `main.mjs`. Electron holds `ready` until the
 entry module's import graph has evaluated, and importing the server module
@@ -549,7 +547,7 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
 |----------|-----|
 | `OPENCHAMBER_ELECTRON_DEV=1` | Marks the runtime as desktop development mode |
 | `OPENCHAMBER_ELECTRON_USE_BUNDLED_UI=1` | Uses staged web assets instead of the HMR dev server |
-| `OPENCHAMBER_DESKTOP_SERVICE=1` | Runs the local OpenChamber server as its own process (`server-service/`) instead of in the main process |
+| `OPENCHAMBER_DESKTOP_SERVICE` | `1` runs the local OpenChamber server as its own process (`server-service/`) in any build, `0` keeps it in the main process and stops a running one first; unset, packaged builds except the AppImage use the separate process |
 | `OPENCHAMBER_SKIP_LOCAL_SERVER=1` | Skips the in-process local OpenChamber server and uses the configured default remote instance; Desktop imports this from the user's login-shell environment, and packaged/bundled UI remains available for connection recovery. The host switcher then lists no Local entry and names the window's address as the current instance. Every start that skips the server, or opens `OPENCHAMBER_SERVER_URL`, says so in `main.log`, because a launcher that inherits these variables leaves no other trace |
 | `OPENCHAMBER_HMR_UI_PORT` | Preferred Vite UI port for desktop dev, default `5173` |
 | `OPENCHAMBER_HMR_API_PORT` | Preferred API port for desktop dev, default `3901` |

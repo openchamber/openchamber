@@ -31,7 +31,7 @@ import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
-import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
+import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
 import { createNativeNotifier } from './server-service/notifier.mjs';
@@ -379,7 +379,10 @@ const quitRisk = createQuitRisk({ getServerHandle: () => state.serverHandle, get
 const macLoginAgent = process.platform === 'darwin' && app.isPackaged ? createMacLoginAgent({ app, mainExecutable: process.execPath }) : { available: false };
 let macAgentAtStart = null;
 let attachedToRunningService = false;
-const serverServiceEnabled = () => attachedToRunningService || isServerServiceEnabled() || (macAgentAtStart ??= macLoginAgent.available && macLoginAgent.enabled());
+const serverServiceEnabled = () => {
+  if (serverServiceSwitch() === 'off') return false;
+  return attachedToRunningService || isServerServiceEnabled({ packaged: app.isPackaged }) || (macAgentAtStart ??= macLoginAgent.available && macLoginAgent.enabled());
+};
 const backgroundServer = createBackgroundServer({ isServiceEnabled: serverServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
 const quitAndStopServer = () => void requestQuitWithConfirmation({ stopServer: true });
 const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer, onKeepRunningChanged: () => reconcileMacLoginItem() });
@@ -1369,7 +1372,9 @@ const spawnLocalServer = async () => {
   if (warning) log.warn(warning);
 
   localPreflight.markServerOwned();
-  if (!serverServiceEnabled() && await serviceAnswers(app.getPath('userData'))) {
+  if (serverServiceSwitch() === 'off') {
+    await stopRunningService({ userDataDir: app.getPath('userData'), log });
+  } else if (!serverServiceEnabled() && await serviceAnswers(app.getPath('userData'))) {
     attachedToRunningService = true;
     applyApplicationMenu();
   }

@@ -18,7 +18,28 @@ const RESTART_WINDOW_MS = 5 * 60_000;
 const RESTARTS_PER_WINDOW = 5;
 const BOOT_STATUS_TIMEOUT_MS = 1_500;
 
-export const isServerServiceEnabled = (env = process.env) => env.OPENCHAMBER_DESKTOP_SERVICE === '1';
+export const serverServiceSwitch = (env = process.env) => {
+  if (env.OPENCHAMBER_DESKTOP_SERVICE === '0') return 'off';
+  return env.OPENCHAMBER_DESKTOP_SERVICE === '1' ? 'on' : 'default';
+};
+
+export const isServerServiceEnabled = ({ env = process.env, packaged, platform = process.platform }) => {
+  const choice = serverServiceSwitch(env);
+  if (choice !== 'default') return choice === 'on';
+  return Boolean(packaged) && !(platform === 'linux' && env.APPIMAGE);
+};
+
+export const stopRunningService = ({ userDataDir, log }) => createServiceConnection({
+  userDataDir,
+  buildId: '',
+  launchKey: '',
+  spawnService: () => {
+    throw new Error('only stops a running server');
+  },
+  handlers: {},
+  onNotification: () => {},
+  log,
+}).stopIfRunning();
 
 export const serviceAnswers = (userDataDir) => endpointAnswers(controlEndpoint(userDataDir), { timeoutMs: 300 });
 
