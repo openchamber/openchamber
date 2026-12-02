@@ -85,7 +85,7 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
 import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
@@ -1272,9 +1272,6 @@ const maybeShowNativeNotification = (rawInput) => {
   const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim()
     ? payload.sessionId.trim()
     : null;
-  const directory = typeof payload.directory === 'string' && payload.directory.trim()
-    ? payload.directory.trim()
-    : null;
   const runtimeKey = readTrimmedString(payload.runtimeKey) || null;
 
   const notificationId = globalThis.crypto.randomUUID();
@@ -1295,18 +1292,15 @@ const maybeShowNativeNotification = (rawInput) => {
   const release = () => { activeNotifications.delete(notification); };
 
   notification.on('click', () => {
-    if (!sessionId && trackerItemClicks.openFromNotification({ itemUrl: payload.itemUrl, directory, runtimeKey }, release)) return;
+    if (!sessionId && trackerItemClicks.openFromNotification(trackerItemClickArguments(payload, runtimeKey), release)) return;
     const receivingKey = readTrimmedString(primaryEventWindow()?.__ocRuntimeKey);
     if (!runtimeKey || !receivingKey || runtimeKey === receivingKey) {
       focusForegroundWindow();
     } else if (process.platform === 'darwin') {
       app.focus({ steal: true });
     }
-    if (sessionId) {
-      const openSessionPayload = { sessionId, directory };
-      if (runtimeKey) openSessionPayload.runtimeKey = runtimeKey;
-      emitToPrimaryWindow('openchamber:open-session', openSessionPayload);
-    }
+    const sessionTarget = notificationOpenSessionPayload(payload);
+    if (sessionTarget) emitToPrimaryWindow('openchamber:open-session', sessionTarget);
     release();
   });
   notification.on('close', release);

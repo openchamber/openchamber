@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
+import { trackerItemClickArguments } from './notification-host-routing.mjs';
 
 const fakeWindow = (id) => ({ id, __ocRuntimeKey: 'local', isDestroyed: () => false, isMinimized: () => false, restore() {}, focus() {} });
 
@@ -19,6 +20,17 @@ const setup = ({ main = null, ready = true } = {}) => {
 };
 
 const pull = { itemUrl: 'https://github.com/acme/app/pull/7', directory: '/work/app', runtimeKey: 'local' };
+
+test('a click carries the folder the notification named, and none for a folder that is not text', async () => {
+  const { clicks, state } = setup({ main: fakeWindow(1) });
+  assert.equal(clicks.openFromNotification(trackerItemClickArguments({ itemUrl: '/pull/7', directory: ' /work/app ' }, 'local'), () => {}), false);
+  assert.equal(clicks.openFromNotification(trackerItemClickArguments({ ...pull, directory: ' /work/app ' }, 'local'), () => {}), true);
+  await new Promise(setImmediate);
+  assert.deepEqual(clicks.take(state.main), { url: pull.itemUrl, directory: '/work/app', runtimeKey: 'local' });
+  assert.equal(clicks.openFromNotification(trackerItemClickArguments({ ...pull, directory: 42 }, 'local'), () => {}), true);
+  await new Promise(setImmediate);
+  assert.deepEqual(clicks.take(state.main), { url: pull.itemUrl, runtimeKey: 'local' });
+});
 
 test('a click tells the main window that a pull request waits, and the window takes it once', async () => {
   const { clicks, emitted, state } = setup({ main: fakeWindow(1) });

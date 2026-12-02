@@ -85,6 +85,17 @@ export const normalizeNotificationInput = (raw) => {
   return payload.success ? { ...input, ...payload.data } : input;
 };
 
+export const notificationOpenSessionPayload = (payload) => {
+  const sessionId = readTrimmedString(payload?.sessionId);
+  if (!sessionId) return null;
+  const target = { sessionId, directory: readTrimmedString(payload?.directory) || null };
+  const runtimeKey = readTrimmedString(payload?.runtimeKey);
+  const messageId = readTrimmedString(payload?.messageId);
+  if (runtimeKey) target.runtimeKey = runtimeKey;
+  if (messageId) target.messageId = messageId;
+  return target;
+};
+
 export const stampForwardedNotification = (rawInput, hostWindowId) => {
   const { payload: _nested, ...flat } = normalizeNotificationInput(rawInput);
   return {
@@ -113,6 +124,12 @@ export const readTrackerItemTarget = ({ itemUrl, directory, runtimeKey } = {}) =
   if (key) target.runtimeKey = key;
   return target;
 };
+
+export const trackerItemClickArguments = (payload, runtimeKey) => ({
+  itemUrl: payload?.itemUrl,
+  directory: readTrimmedString(payload?.directory) || null,
+  runtimeKey,
+});
 
 export const withWindowRoute = (windowUrl, route) => {
   if (!route) return windowUrl;
