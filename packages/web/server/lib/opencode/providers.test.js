@@ -448,6 +448,70 @@ describe('custom provider config persistence', () => {
     expect(readJson(configPath).providers.cc).not.toHaveProperty('canonical');
   });
 
+  test('model prices are written, kept when the payload has none, removed by null, and refused when malformed', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const save = (model) => upsertProviderConfig('gw', {
+      name: 'Gateway',
+      env: ['GW_KEY'],
+      settings: { baseURL: 'https://gw.example.com/v1' },
+      models: { m: { name: 'M', ...model } },
+    }, projectDir, 'project');
+    const storedCost = () => readJson(configPath).providers.gw.models.m.cost;
+
+    save({ cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } } });
+    expect(storedCost()).toEqual({ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } });
+
+    save({});
+    expect(storedCost()).toEqual({ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } });
+
+    save({ cost: { input: 0, output: 0.6, cache: {} } });
+    expect(storedCost()).toEqual({ input: 0, output: 0.6 });
+
+    save({ cost: null });
+    expect(readJson(configPath).providers.gw.models.m).not.toHaveProperty('cost');
+
+    for (const cost of [{ input: 1 }, { input: -1, output: 2 }, { input: '1', output: 2 }, { input: 1, output: 2, tier: { type: 'context', size: 200000 } }, [{ input: 1, output: 2 }]]) {
+      expect(() => save({ cost })).toThrow('Model "m" prices need input and output, each a number of 0 or more');
+    }
+    expect(readJson(configPath).providers.gw.models.m).not.toHaveProperty('cost');
+  });
+
+  test('a new or cleared base price keeps the context tiers of a stored price list or a lone tier', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const tier = { tier: { type: 'context', size: 200000 }, input: 6, output: 22.5, cache: { read: 0.6, write: 7.5 } };
+    writeJson(configPath, {
+      providers: {
+        gw: {
+          name: 'Gateway',
+          package: 'aisdk:@ai-sdk/openai-compatible',
+          env: ['GW_KEY'],
+          settings: { baseURL: 'https://gw.example.com/v1' },
+          models: { m: { modelID: 'm', name: 'M', cost: [{ input: 3, output: 15 }, tier] } },
+        },
+      },
+    });
+    const save = (cost) => upsertProviderConfig('gw', {
+      name: 'Gateway', env: ['GW_KEY'], settings: { baseURL: 'https://gw.example.com/v1' }, models: { m: { name: 'M', cost } },
+    }, projectDir, 'project');
+
+    save({ input: 2.5, output: 12 });
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual([{ input: 2.5, output: 12 }, tier]);
+
+    save(null);
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual([tier]);
+
+    const config = readJson(configPath);
+    config.providers.gw.models.m.cost = tier;
+    writeJson(configPath, config);
+    save({ input: 2.5, output: 12 });
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual([{ input: 2.5, output: 12 }, tier]);
+
+    config.providers.gw.models.m.cost = tier;
+    writeJson(configPath, config);
+    save(null);
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual(tier);
+  });
+
   test('a provider with its own connection settings is refused as a canonical source', () => {
     const configPath = path.join(projectDir, '.opencode', 'opencode.json');
     const gateway = {
