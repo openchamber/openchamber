@@ -136,6 +136,7 @@ mock.module("@/stores/permissionStore", () => ({
 mock.module("@/stores/useConfigStore", () => ({
   selectCatalogLoadedForDirectory: () => false,
   selectConfigAgentsForDirectory: () => [],
+  selectProvidersForDirectory: () => [],
   useConfigStore: {
     getState: () => ({
       currentAgentName: "agent-default",

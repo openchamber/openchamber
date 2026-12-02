@@ -392,6 +392,7 @@ export function useComposerSubmission({
             recordEffort: !isBtwActive && !queuedOnly,
             effortRevision,
             keepSessionModel,
+            ...(keepSessionModel && !queuedOnly && inputSnapshot.hasContent && { shownModelFallback: true }),
             keepSessionAgent: capturedSendConfig?.keepSessionAgent === true,
         };
         let sent: SentMessage | undefined;
