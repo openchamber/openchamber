@@ -1,4 +1,4 @@
-import type { StoredCost } from './stored-provider-entry';
+import type { StoredCost, StoredPrice } from './stored-provider-entry';
 
 export type ModelPriceField = 'inputPrice' | 'outputPrice' | 'cacheReadPrice' | 'cacheWritePrice';
 type ModelLimitField = 'contextWindow' | 'maxOutputTokens';
@@ -18,15 +18,25 @@ export const NO_PRICES: ModelPrices = { inputPrice: '', outputPrice: '', cacheRe
 
 const priceText = (value: number | undefined): string => (value === undefined ? '' : String(value));
 
+const basePrice = (cost: StoredCost | undefined) => (
+  Array.isArray(cost) ? cost.find((entry) => !entry.tier) : (cost?.tier ? undefined : cost)
+);
+
+const priceFields = (price: StoredPrice | undefined) => ({
+  inputPrice: priceText(price?.input),
+  outputPrice: priceText(price?.output),
+  cacheReadPrice: priceText(price?.cache?.read),
+  cacheWritePrice: priceText(price?.cache?.write),
+});
+
+export function declaredPriceFields(price: ModelPrice | undefined): ModelPrices {
+  return { ...priceFields(price), savedPrices: null };
+}
+
 export function readStoredPrices(cost: StoredCost | undefined, modelID: string): ModelPrices {
-  const base = Array.isArray(cost) ? cost.find((entry) => !entry.tier) : (cost?.tier ? undefined : cost);
+  const base = basePrice(cost);
   if (!base) return NO_PRICES;
-  const fields = {
-    inputPrice: priceText(base.input),
-    outputPrice: priceText(base.output),
-    cacheReadPrice: priceText(base.cache?.read),
-    cacheWritePrice: priceText(base.cache?.write),
-  };
+  const fields = priceFields(base);
   return { ...fields, savedPrices: { ...fields, modelID } };
 }
 

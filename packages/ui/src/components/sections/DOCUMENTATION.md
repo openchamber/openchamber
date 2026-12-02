@@ -296,7 +296,13 @@ checked nor sent, so a value the form would refuse never blocks saving other
 fields, and a form left open in another window cannot restore a price cleared
 since. Clearing all four sends `cost: null`, and only for a row that showed a
 stored price; a row whose entry the form could not read sends nothing, so the
-server keeps what is there. A stored list with context-size tiers shows its base
+server keeps what is there. A model added from "Find models" arrives with the
+price its gateway declares, filling the same four fields once, and saves through
+that same path like a typed price. Discovery and saved config are read by
+different parsers: a discovered price (`providers/discovered-model.ts`) is used only when it is a complete
+non-negative base price (input and output, with optional cache amounts), and
+anything else leaves that row's price fields empty while the model stays
+selectable; a gateway's tiered price is not imported. A stored list with context-size tiers shows its base
 entry (the one without `tier`); a new base price keeps the tiers, a lone tier
 included, and clearing removes only the base price: tiers the form does not show
 are never deleted, and with no tiers the whole `cost` goes. A cleared price is
@@ -369,6 +375,15 @@ runtime is ignored.
 ### Why an edit keeps the stored provider adapter
 
 Two adapters can implement the same API protocol and still load through different OpenCode paths. Replacing a bundled adapter with the form's AI SDK default during an unrelated edit changes the provider the user configured.
+
+### Why a discovered price has no stored baseline
+
+A model added from "Find models" fills the row's price fields from the cost its
+gateway declares, but leaves the row's saved baseline empty, so a save writes
+that price. Reusing the stored-price path would mark it unchanged and send
+nothing, because "unchanged" there means the config already holds it. The
+baseline also stays the only source for showing a price: what OpenCode resolved
+from the canonical provider is never copied into a discovered row either.
 
 ### Why runtime-only MCP rows wait for the config read
 
