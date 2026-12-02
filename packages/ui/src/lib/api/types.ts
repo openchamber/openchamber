@@ -15,7 +15,7 @@ import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mu
 import type { SourceControlBranchWrites } from './source-control-branch-writes';
 export { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from './source-control-errors';
 export type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
-export type { FilesAPI } from './files-api';
+export type { FilesAPI, FileTextEncoding, TextFileReadResult } from './files-api';
 import type {
   ChangeRequest,
   ChangeRequestContext,

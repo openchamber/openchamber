@@ -30,7 +30,7 @@ export function useFileOpening({ canvasState, closeState, diagram, draft, fileDi
   diagram: Pick<ReturnType<typeof useFileDiagram>, 'diagramSavedXmlRef' | 'diagramXmlRef'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'setDraftContent'>;
   fileDirectory: Pick<ReturnType<typeof useFileDirectory>, 'loadDirectory' | 'loadedDirsRef'>;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'activeFileLoadIdRef' | 'editorDocumentPath' | 'fileContentRevision' | 'lastLoadedFileStatRef' | 'loadedFilePath' | 'loadedFilePathRef' | 'loadingFilePathRef' | 'missingSeenPathRef' | 'pendingPathMoveRef' | 'setContentDetectedBinary' | 'setDesktopImageSrc' | 'setDocumentPathAlias' | 'setFailedFilePath' | 'setFileContent' | 'setFileError' | 'setFileLoading' | 'setLoadedFilePath'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'activeFileLoadIdRef' | 'editorDocumentPath' | 'fileContentRevision' | 'lastLoadedFileStatRef' | 'loadedFilePath' | 'loadedFilePathRef' | 'loadingFilePathRef' | 'missingSeenPathRef' | 'pendingPathMoveRef' | 'setContentDetectedBinary' | 'setDesktopImageSrc' | 'setDocumentPathAlias' | 'setFailedFilePath' | 'setFileContent' | 'setFileError' | 'setFileLoading' | 'setLoadedFileEncoding' | 'setLoadedFilePath'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'applyLoadedTextContent' | 'isDirty' | 'readFile' | 'readFileStat'>;
   layout: Pick<ReturnType<typeof useFileLayout>, 'setShowMobilePageContent'>;
   scope: Pick<ReturnType<typeof useFileScope>, 'fileScopeRef' | 'root' | 'treeActive'>;
@@ -47,7 +47,7 @@ export function useFileOpening({ canvasState, closeState, diagram, draft, fileDi
   const { diagramSavedXmlRef, diagramXmlRef } = diagram;
   const { setDraftContent } = draft;
   const { loadDirectory, loadedDirsRef } = fileDirectory;
-  const { activeFileLoadIdRef, editorDocumentPath, fileContentRevision, lastLoadedFileStatRef, loadedFilePath, loadedFilePathRef, loadingFilePathRef, missingSeenPathRef, pendingPathMoveRef, setContentDetectedBinary, setDesktopImageSrc, setDocumentPathAlias, setFailedFilePath, setFileContent, setFileError, setFileLoading, setLoadedFilePath } = fileDocument;
+  const { activeFileLoadIdRef, editorDocumentPath, fileContentRevision, lastLoadedFileStatRef, loadedFilePath, loadedFilePathRef, loadingFilePathRef, missingSeenPathRef, pendingPathMoveRef, setContentDetectedBinary, setDesktopImageSrc, setDocumentPathAlias, setFailedFilePath, setFileContent, setFileError, setFileLoading, setLoadedFileEncoding, setLoadedFilePath } = fileDocument;
   const { applyLoadedTextContent, isDirty, readFile, readFileStat } = fileSaving;
   const { setShowMobilePageContent } = layout;
   const { fileScopeRef, root, treeActive } = scope;
@@ -75,6 +75,7 @@ export function useFileOpening({ canvasState, closeState, diagram, draft, fileDi
     setDesktopImageSrc('');
     setLoadedFilePath(null);
     setContentDetectedBinary(false);
+    setLoadedFileEncoding(undefined);
     setFileLoading(true);
 
     const selectedIsImage = isImageFile(node.path);
@@ -139,7 +140,7 @@ export function useFileOpening({ canvasState, closeState, diagram, draft, fileDi
     }
 
     await readFile(node.path)
-      .then(async (content) => {
+      .then(async ({ content, encoding }) => {
         await whenLayoutSettled();
         if (!isCurrentLoad()) {
           return;
@@ -152,6 +153,7 @@ export function useFileOpening({ canvasState, closeState, diagram, draft, fileDi
           return;
         }
         const editorContent = applyLoadedTextContent(content);
+        setLoadedFileEncoding(encoding);
         const hasOwnPreviewMode = isMarkdownFile(node.path) || isHtmlFile(node.path)
           || isJsonFile(node.path) || isDrawioFile(node.path) || isSvgFile(node.path)
           || isMermaidFile(node.path) || isDelimitedTableFile(node.path)

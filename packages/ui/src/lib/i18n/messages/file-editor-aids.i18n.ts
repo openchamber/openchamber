@@ -1,4 +1,4 @@
-/** Files editor aids (git change view, JSON errors, import links) — merged into each locale's main dictionary. */
+/** Files editor aids (git change view, JSON errors, import links, text encoding) — merged into each locale's main dictionary. */
 export const fileEditorAidsI18n = {
   en: {
     'filesView.editor.gitHunk.revert': 'Revert',
@@ -6,6 +6,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'The JSON stops parsing here',
     'filesView.editor.importNotFound': 'No file found for {path}',
     'filesView.editor.importLookupFailed': 'Could not look up {path}',
+    'filesView.editor.unknownEncoding': "Unknown text encoding, so this file is read-only.",
+    'filesView.toast.unencodableCharacter': "The file's {encoding} encoding has no \"{character}\".",
+    'filesView.toast.unknownEncodingSave': "Unknown text encoding. The file was not saved.",
+    'filesView.toast.encodingChanged': "The file's encoding changed on disk. Reopen it.",
   },
   de: {
     'filesView.editor.gitHunk.revert': 'Zurücksetzen',
@@ -13,6 +17,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'Ab hier ist das JSON ungültig',
     'filesView.editor.importNotFound': 'Keine Datei für {path} gefunden',
     'filesView.editor.importLookupFailed': '{path} konnte nicht nachgeschlagen werden',
+    'filesView.editor.unknownEncoding': "Unbekannte Textkodierung, daher ist diese Datei schreibgeschützt.",
+    'filesView.toast.unencodableCharacter': "Die Kodierung {encoding} dieser Datei enthält kein „{character}“.",
+    'filesView.toast.unknownEncodingSave': "Unbekannte Textkodierung. Die Datei wurde nicht gespeichert.",
+    'filesView.toast.encodingChanged': "Die Kodierung der Datei hat sich auf der Festplatte geändert. Öffne sie erneut.",
   },
   fr: {
     'filesView.editor.gitHunk.revert': 'Annuler la modification',
@@ -20,6 +28,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': "Le JSON n'est plus valide à partir d'ici",
     'filesView.editor.importNotFound': 'Aucun fichier trouvé pour {path}',
     'filesView.editor.importLookupFailed': 'Impossible de rechercher {path}',
+    'filesView.editor.unknownEncoding': "Encodage du texte inconnu : ce fichier est en lecture seule.",
+    'filesView.toast.unencodableCharacter': "L'encodage {encoding} de ce fichier ne contient pas « {character} ».",
+    'filesView.toast.unknownEncodingSave': "Encodage du texte inconnu. Le fichier n'a pas été enregistré.",
+    'filesView.toast.encodingChanged': "L'encodage du fichier a changé sur le disque. Rouvrez-le.",
   },
   nl: {
     'filesView.editor.gitHunk.revert': 'Terugdraaien',
@@ -27,6 +39,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'Vanaf hier is de JSON ongeldig',
     'filesView.editor.importNotFound': 'Geen bestand gevonden voor {path}',
     'filesView.editor.importLookupFailed': 'Kon {path} niet opzoeken',
+    'filesView.editor.unknownEncoding': "Onbekende tekstcodering, dus dit bestand is alleen-lezen.",
+    'filesView.toast.unencodableCharacter': "De codering {encoding} van dit bestand bevat geen \"{character}\".",
+    'filesView.toast.unknownEncodingSave': "Onbekende tekstcodering. Het bestand is niet opgeslagen.",
+    'filesView.toast.encodingChanged': "De codering van het bestand is op schijf gewijzigd. Open het opnieuw.",
   },
   es: {
     'filesView.editor.gitHunk.revert': 'Revertir',
@@ -34,6 +50,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'El JSON deja de ser válido aquí',
     'filesView.editor.importNotFound': 'No se encontró ningún archivo para {path}',
     'filesView.editor.importLookupFailed': 'No se pudo buscar {path}',
+    'filesView.editor.unknownEncoding': "Codificación de texto desconocida: este archivo es de solo lectura.",
+    'filesView.toast.unencodableCharacter': "La codificación {encoding} de este archivo no incluye «{character}».",
+    'filesView.toast.unknownEncodingSave': "Codificación de texto desconocida. No se guardó el archivo.",
+    'filesView.toast.encodingChanged': "La codificación del archivo cambió en el disco. Vuelve a abrirlo.",
   },
   ja: {
     'filesView.editor.gitHunk.revert': '元に戻す',
@@ -41,6 +61,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'ここから JSON を解析できません',
     'filesView.editor.importNotFound': '{path} に対応するファイルが見つかりません',
     'filesView.editor.importLookupFailed': '{path} を検索できませんでした',
+    'filesView.editor.unknownEncoding': "テキストのエンコーディングを認識できないため、このファイルは読み取り専用です。",
+    'filesView.toast.unencodableCharacter': "このファイルのエンコーディング {encoding} では「{character}」を保存できません。",
+    'filesView.toast.unknownEncodingSave': "テキストのエンコーディングを認識できません。ファイルは保存されていません。",
+    'filesView.toast.encodingChanged': "ディスク上でファイルのエンコーディングが変わりました。開き直してください。",
   },
   ko: {
     'filesView.editor.gitHunk.revert': '되돌리기',
@@ -48,6 +72,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': '여기서부터 JSON을 파싱할 수 없습니다',
     'filesView.editor.importNotFound': '{path}에 해당하는 파일이 없습니다',
     'filesView.editor.importLookupFailed': '{path}을(를) 찾아볼 수 없습니다',
+    'filesView.editor.unknownEncoding': "텍스트 인코딩을 알 수 없어 이 파일은 읽기 전용입니다.",
+    'filesView.toast.unencodableCharacter': "이 파일의 {encoding} 인코딩에는 \"{character}\" 문자가 없습니다.",
+    'filesView.toast.unknownEncodingSave': "텍스트 인코딩을 알 수 없습니다. 파일을 저장하지 않았습니다.",
+    'filesView.toast.encodingChanged': "디스크에서 파일 인코딩이 바뀌었습니다. 다시 여세요.",
   },
   pl: {
     'filesView.editor.gitHunk.revert': 'Przywróć',
@@ -55,6 +83,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'Od tego miejsca JSON jest nieprawidłowy',
     'filesView.editor.importNotFound': 'Nie znaleziono pliku dla {path}',
     'filesView.editor.importLookupFailed': 'Nie udało się sprawdzić {path}',
+    'filesView.editor.unknownEncoding': "Nieznane kodowanie tekstu, więc ten plik jest tylko do odczytu.",
+    'filesView.toast.unencodableCharacter': "Kodowanie {encoding} tego pliku nie zawiera „{character}”.",
+    'filesView.toast.unknownEncodingSave': "Nieznane kodowanie tekstu. Plik nie został zapisany.",
+    'filesView.toast.encodingChanged': "Kodowanie pliku zmieniło się na dysku. Otwórz go ponownie.",
   },
   'pt-BR': {
     'filesView.editor.gitHunk.revert': 'Reverter',
@@ -62,6 +94,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'O JSON deixa de ser válido aqui',
     'filesView.editor.importNotFound': 'Nenhum arquivo encontrado para {path}',
     'filesView.editor.importLookupFailed': 'Não foi possível procurar {path}',
+    'filesView.editor.unknownEncoding': "Codificação de texto desconhecida, então este arquivo é somente leitura.",
+    'filesView.toast.unencodableCharacter': "A codificação {encoding} deste arquivo não tem \"{character}\".",
+    'filesView.toast.unknownEncodingSave': "Codificação de texto desconhecida. O arquivo não foi salvo.",
+    'filesView.toast.encodingChanged': "A codificação do arquivo mudou no disco. Abra-o de novo.",
   },
   uk: {
     'filesView.editor.gitHunk.revert': 'Відкотити',
@@ -69,6 +105,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'Звідси JSON перестає розбиратися',
     'filesView.editor.importNotFound': 'Не знайдено файлу для {path}',
     'filesView.editor.importLookupFailed': 'Не вдалося перевірити {path}',
+    'filesView.editor.unknownEncoding': "Кодування файлу не розпізнано, тому він лише для перегляду.",
+    'filesView.toast.unencodableCharacter': "У кодуванні файлу {encoding} немає «{character}».",
+    'filesView.toast.unknownEncodingSave': "Кодування файлу не розпізнано. Файл не збережено.",
+    'filesView.toast.encodingChanged': "Кодування файлу на диску змінилося. Відкрийте його знову.",
   },
   'zh-CN': {
     'filesView.editor.gitHunk.revert': '还原',
@@ -76,6 +116,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'JSON 从这里开始无法解析',
     'filesView.editor.importNotFound': '找不到 {path} 对应的文件',
     'filesView.editor.importLookupFailed': '无法查找 {path}',
+    'filesView.editor.unknownEncoding': "无法识别文本编码，此文件为只读。",
+    'filesView.toast.unencodableCharacter': "此文件的 {encoding} 编码不包含“{character}”。",
+    'filesView.toast.unknownEncodingSave': "无法识别文本编码。文件未保存。",
+    'filesView.toast.encodingChanged': "磁盘上的文件编码已更改。请重新打开。",
   },
   'zh-TW': {
     'filesView.editor.gitHunk.revert': '還原',
@@ -83,6 +127,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'JSON 從這裡開始無法解析',
     'filesView.editor.importNotFound': '找不到 {path} 對應的檔案',
     'filesView.editor.importLookupFailed': '無法查詢 {path}',
+    'filesView.editor.unknownEncoding': "無法辨識文字編碼，此檔案為唯讀。",
+    'filesView.toast.unencodableCharacter': "此檔案的 {encoding} 編碼不包含「{character}」。",
+    'filesView.toast.unknownEncodingSave': "無法辨識文字編碼。檔案未儲存。",
+    'filesView.toast.encodingChanged': "磁碟上的檔案編碼已變更。請重新開啟。",
   },
   tr: {
     'filesView.editor.gitHunk.revert': 'Geri al',
@@ -90,6 +138,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'JSON buradan itibaren ayrıştırılamıyor',
     'filesView.editor.importNotFound': '{path} için dosya bulunamadı',
     'filesView.editor.importLookupFailed': '{path} aranamadı',
+    'filesView.editor.unknownEncoding': "Metin kodlaması tanınmadı, bu nedenle dosya salt okunur.",
+    'filesView.toast.unencodableCharacter': "Bu dosyanın {encoding} kodlamasında \"{character}\" yok.",
+    'filesView.toast.unknownEncodingSave': "Metin kodlaması tanınmadı. Dosya kaydedilmedi.",
+    'filesView.toast.encodingChanged': "Dosyanın diskteki kodlaması değişti. Yeniden açın.",
   },
   ar: {
     'filesView.editor.gitHunk.revert': 'تراجع',
@@ -97,6 +149,10 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'يتعذر تحليل JSON بدءًا من هنا',
     'filesView.editor.importNotFound': 'لم يُعثر على ملف لـ {path}',
     'filesView.editor.importLookupFailed': 'تعذر البحث عن {path}',
+    'filesView.editor.unknownEncoding': "ترميز النص غير معروف، لذا هذا الملف للقراءة فقط.",
+    'filesView.toast.unencodableCharacter': "ترميز {encoding} في هذا الملف لا يتضمن «{character}».",
+    'filesView.toast.unknownEncodingSave': "ترميز النص غير معروف. لم يُحفظ الملف.",
+    'filesView.toast.encodingChanged': "تغيّر ترميز الملف على القرص. أعد فتحه.",
   },
   he: {
     'filesView.editor.gitHunk.revert': 'שחזור',
@@ -104,5 +160,9 @@ export const fileEditorAidsI18n = {
     'filesView.editor.jsonSyntaxError': 'ה-JSON מפסיק להיות תקין כאן',
     'filesView.editor.importNotFound': 'לא נמצא קובץ עבור {path}',
     'filesView.editor.importLookupFailed': 'לא ניתן לחפש את {path}',
+    'filesView.editor.unknownEncoding': "קידוד הטקסט לא מזוהה, ולכן הקובץ לקריאה בלבד.",
+    'filesView.toast.unencodableCharacter': "הקידוד {encoding} של הקובץ לא כולל את \"{character}\".",
+    'filesView.toast.unknownEncodingSave': "קידוד הטקסט לא מזוהה. הקובץ לא נשמר.",
+    'filesView.toast.encodingChanged': "קידוד הקובץ בדיסק השתנה. פתחו אותו מחדש.",
   },
 } as const;

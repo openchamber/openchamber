@@ -17,6 +17,7 @@ import { type useFileDocument } from './useFileDocument';
 import { type useFileMarkdownPreview } from './useFileMarkdownPreview';
 import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
+import { fileEncodingSaveErrorMessage, fileEncodingToastId } from './fileEncodingSaveError';
 
 type DiagramEditorRef = React.RefObject<React.ComponentRef<typeof DiagramEditor> | null>;
 
@@ -60,7 +61,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
   canvasState: Pick<ReturnType<typeof useFileCanvasState>, 'canvasDirtyRef' | 'canvasEditorRef' | 'setCanvasDirty' | 'setCanvasRemountNonce'>;
   diagram: Pick<ReturnType<typeof useFileDiagram>, 'diagramAutoSaveTimerRef' | 'diagramSavedXmlRef' | 'diagramXmlRef' | 'pendingCanvasPreviewFrameRef' | 'pendingDrawioPreviewFrameRef' | 'setDiagramSaved' | 'setDrawioRemountNonce'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'autoSaveEnabled' | 'draftContent' | 'setDraftContent'>;
-  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileContent' | 'fileContentRevision' | 'fileLoading' | 'lastLoadedFileStatRef' | 'loadedFilePath' | 'pendingPathMoveRef' | 'setArtifactSize'>;
+  fileDocument: Pick<ReturnType<typeof useFileDocument>, 'fileContent' | 'fileContentRevision' | 'fileLoading' | 'lastLoadedFileStatRef' | 'loadedFileEncoding' | 'loadedFilePath' | 'pendingPathMoveRef' | 'setArtifactSize'>;
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'canEdit' | 'canMountCanvas' | 'guestFileEditor' | 'isDrawio' | 'isMarkdown'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'AUTO_SAVE_DELAY' | 'applyLoadedTextContent' | 'readFileStat'>;
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, 'focusMdPreviewContainer'>;
@@ -74,7 +75,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
   const { canvasDirtyRef, canvasEditorRef, setCanvasDirty, setCanvasRemountNonce } = canvasState;
   const { diagramAutoSaveTimerRef, diagramSavedXmlRef, diagramXmlRef, pendingCanvasPreviewFrameRef, pendingDrawioPreviewFrameRef, setDiagramSaved, setDrawioRemountNonce } = diagram;
   const { autoSaveEnabled, draftContent, setDraftContent } = draft;
-  const { fileContent, fileContentRevision, fileLoading, lastLoadedFileStatRef, loadedFilePath, pendingPathMoveRef, setArtifactSize } = fileDocument;
+  const { fileContent, fileContentRevision, fileLoading, lastLoadedFileStatRef, loadedFileEncoding, loadedFilePath, pendingPathMoveRef, setArtifactSize } = fileDocument;
   const { canEdit, canMountCanvas, guestFileEditor, isDrawio, isMarkdown } = fileKinds;
   const { AUTO_SAVE_DELAY, applyLoadedTextContent, readFileStat } = fileSaving;
   const { focusMdPreviewContainer } = markdownPreview;
@@ -314,7 +315,15 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
       return false;
     }
 
-    const result = await files.writeFile(path, xml);
+    let result: Awaited<ReturnType<NonNullable<typeof files.writeFile>>>;
+    try {
+      result = await files.writeFile(path, xml, { encoding: loadedFileEncoding });
+    } catch (error) {
+      const encodingMessage = fileEncodingSaveErrorMessage(error, t);
+      if (!encodingMessage) throw error;
+      toast.error(encodingMessage, { id: fileEncodingToastId(path) });
+      return false;
+    }
     if (!result?.success) {
       toast.error(t('filesView.toast.writeFileFailed'));
       return false;
@@ -326,7 +335,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
       lastLoadedFileStatRef.current = stat;
     }
     return true;
-  }, [applyLoadedTextContent, files, readFileStat, t]);
+  }, [applyLoadedTextContent, files, loadedFileEncoding, readFileStat, t]);
 
   React.useEffect(() => {
     return () => {
