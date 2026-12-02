@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
 import type { UsageWindow } from '../utils/contracts.js';
+import { activeCooldown, startCooldown } from '../utils/cooldown.js';
 import {
   buildResult,
   toUsageWindow,
@@ -11,7 +12,8 @@ import {
   resolveWindowLabel,
   asNonEmptyString,
   formatCredits,
-  formatMoney
+  formatMoney,
+  reportedNumber
 } from '../utils/index.js';
 import { codexUnauthorizedMessage } from './codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from './codex-cli.js';
@@ -59,10 +61,12 @@ export const providerName = 'Codex';
 
 const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 const REQUEST_TIMEOUT_MS = 15_000;
+const COOLDOWN = { fallbackMs: 15_000, maxMs: 60 * 60 * 1000 };
+const RATE_LIMITED_ERROR = 'API error: 429';
 
 export const isConfigured = (auth: LegacyAuthFile) => Boolean(codexCredentialEntry(auth));
 
-const requestUsage = ({ accessToken, accountId }: UsageCredential) => {
+const requestUsage = ({ accessToken, accountId }: UsageCredential, signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)) => {
   const headers: UsageHeaders = {
     Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json'
@@ -72,7 +76,7 @@ const requestUsage = ({ accessToken, accountId }: UsageCredential) => {
     method: 'GET',
     redirect: 'error',
     headers,
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    signal
   });
 };
 
@@ -143,6 +147,45 @@ const usageResult = (payload: CodexFields | null, accountLabel: string | null = 
   accountLabel
 });
 
+const accountQuotaWindow = z.looseObject({ used_percent: reportedNumber });
+const accountSpendLimit = z.looseObject({
+  used_percent: reportedNumber.nullish(),
+  used: reportedNumber.nullish(),
+  limit: reportedNumber.nullish(),
+}).refine(({ used_percent, used, limit }) =>
+  toNumber(used_percent) !== null || (toNumber(used) !== null && toNumber(limit) !== null));
+const accountQuotaPayload = z.looseObject({
+  account_id: z.string().nullish(),
+  plan_type: z.string().nullish(),
+  rate_limit: z.object({ primary_window: accountQuotaWindow.nullish(), secondary_window: accountQuotaWindow.nullish() }).nullish(),
+  credits: z.looseObject({ balance: reportedNumber.nullish(), unlimited: z.boolean().optional() }).nullish(),
+  spend_control: z.object({ individual_limit: accountSpendLimit.nullish() }).nullish(),
+}).refine((payload) => 'rate_limit' in payload || 'credits' in payload || 'spend_control' in payload || 'plan_type' in payload);
+
+export const readCodexAccountUsage = async (credential: { accessToken: string; accountId: string | null }, deadline: AbortSignal) => {
+  const cooldown = activeCooldown(providerId, credential.accessToken);
+  if (cooldown) return { status: 'cooldown', ...cooldown } as const;
+  const response = await requestUsage(credential, AbortSignal.any([deadline, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]));
+  if (response.status === 401) {
+    const body = asFields(await response.json().catch(unlessTimedOut));
+    return { status: asFields(body?.error)?.type === 'rejected_by_access_enforcement' ? 'unsupported' : 'expired' } as const;
+  }
+  if (response.status === 403) return { status: 'unsupported' } as const;
+  if (response.status === 429) return { status: 'cooldown', ...startCooldown(providerId, credential.accessToken, response, COOLDOWN) } as const;
+  if (!response.ok) return { status: 'transient' } as const;
+
+  const parsed = accountQuotaPayload.safeParse(await response.json());
+  if (!parsed.success) return { status: 'transient' } as const;
+  const payload = parsed.data;
+  const returnedId = asNonEmptyString(payload.account_id);
+  if (credential.accountId && returnedId && returnedId !== credential.accountId) return { status: 'unsupported' } as const;
+  return {
+    status: 'fresh',
+    usage: { windows: usageWindowsOf(payload) },
+    planLabel: asNonEmptyString(payload.plan_type),
+  } as const;
+};
+
 const failure = (error: string, configured = true) => buildResult({ providerId, providerName, ok: false, configured, error });
 
 const isTimeout = (error: unknown): error is DOMException => error instanceof DOMException && error.name === 'TimeoutError';
@@ -168,10 +211,15 @@ export const fetchQuota = async () => {
   const accountId = entry?.accountId;
 
   if (!accessToken) return failure('Not configured', false);
+  if (activeCooldown(providerId, String(accessToken))) return failure(RATE_LIMITED_ERROR);
 
   try {
     const response = await requestUsage({ accessToken, accountId });
     if (response.ok) return usageResult(asFields(await response.json()));
+    if (response.status === 429) {
+      startCooldown(providerId, String(accessToken), response, COOLDOWN);
+      return failure(RATE_LIMITED_ERROR);
+    }
     if (response.status !== 401) return failure(`API error: ${response.status}`);
 
     const body = asFields(await response.json().catch(unlessTimedOut));

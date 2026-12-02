@@ -363,9 +363,9 @@ readout (`prRowTarget.ts`).
 
 ## Data sources
 
-Everything is read from already-warm caches. The panel adds no aggregated
-endpoint; quota data refreshes through the shared fixed three-minute quota timer,
-which requests only providers enabled for this panel.
+Compact quota data refreshes through the shared three-minute quota timer, which
+requests only providers enabled for this panel. Expanded account usage starts
+its own read when requested.
 
 | Block | Source | Notes |
 |---|---|---|
@@ -955,6 +955,28 @@ name itself would never show.
 The provider body uses `hidden` to leave the layout, tab order and accessibility
 tree. Unmounting it on a provider fold would reset the pending state of a gift
 reset already underway, making a second press possible on reopening.
+
+## Expanded Usage accounts
+
+Web and Electron can open all accounts from the Usage header. Compact stays the
+default. With no compact rows, a separate action opens the account view so
+parked-only accounts remain reachable. The provider pick, model rows, and used
+versus remaining display stay shared with compact Usage, and so does each
+provider's remembered fold.
+
+The account read starts when the expanded view and panel are visible, and runs
+again on reopen, Refresh, or a credential catalog change. Folding or hiding the
+panel stops client reads. An inventory failure keeps the last rows for that
+runtime and provider selection. A failed account read keeps that account's last sample marked stale with its
+original read time and the known reason in a keyboard-focusable tooltip. The
+tooltip names the server's rate-limit deadline when reported. Refresh in the
+header is the only retry action. An expired login opens the Accounts section
+of its own provider without starting sign-in, changing selection, or refreshing
+tokens. If the provider is disabled, Settings jumps to its existing entry in
+Disabled providers. Providers owns any available sign-in or replacement flow.
+
+VS Code retains its separate compact quota bridge. Hosted and native mobile
+still omit Work Status Usage and keep their existing Usage page and popover.
 
 ## Actions
 
