@@ -544,17 +544,21 @@ describe('fs clone', () => {
 
 describe('fs write', () => {
   it('does not rewrite a file when content is unchanged', async () => {
-    const fsPromises = {
-      readFile: vi.fn(async () => Buffer.from('same')),
-      mkdir: vi.fn(async () => undefined),
-      writeFile: vi.fn(async () => undefined),
-    };
-    const handler = registerWrite(fsPromises);
+    for (const onDisk of ['same', '\uFEFFsame']) {
+      const fsPromises = {
+        readFile: vi.fn(async () => Buffer.from(onDisk)),
+        mkdir: vi.fn(async () => undefined),
+        open: vi.fn(),
+        writeFile: vi.fn(async () => undefined),
+      };
+      const handler = registerWrite(fsPromises);
 
-    const res = await callWrite(handler, { path: '/repo/file.txt', content: 'same' });
+      const res = await callWrite(handler, { path: '/repo/file.txt', content: 'same' });
 
-    expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
-    expect(fsPromises.writeFile).not.toHaveBeenCalled();
+      expect(fsPromises.open).not.toHaveBeenCalled();
+      expect(fsPromises.writeFile).not.toHaveBeenCalled();
+      expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
+    }
   });
 
   describe('on a real disk', () => {
@@ -708,16 +712,20 @@ describe('fs write', () => {
       expect(await nativeFs.readFile(file)).toEqual(Buffer.from('Caf\xe9 3,50 \x80\n', 'latin1'));
     });
 
-    it('keeps reading and saving UTF-8 files as UTF-8', async () => {
+    it('keeps reading and saving UTF-8 files as UTF-8, with their byte order mark', async () => {
       const file = path.join(repo, 'notes.md');
-      await nativeFs.writeFile(file, '﻿Café 5€\n');
+      await nativeFs.writeFile(file, '\uFEFFCafé 5€\n');
 
       const opened = await read(file);
-      expect(opened.body).toBe('﻿Café 5€\n');
+      expect(opened.body).toBe('\uFEFFCafé 5€\n');
       expect(opened.getHeader('x-file-encoding')).toBe('utf-8');
 
-      await write(file, '﻿Café 5€ 😀\n');
-      expect(await nativeFs.readFile(file, 'utf8')).toBe('﻿Café 5€ 😀\n');
+      await write(file, '\uFEFFCafé 5€ 😀\n');
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('\uFEFFCafé 5€ 😀\n');
+
+      // The browser drops the mark when it decodes the read, so the Files editor saves the text without it.
+      await write(file, 'Café 5€ 😀 edited\n');
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('\uFEFFCafé 5€ 😀 edited\n');
     });
 
     it('creates a missing file and its folders', async () => {
