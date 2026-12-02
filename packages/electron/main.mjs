@@ -29,6 +29,7 @@ import { applyDevDockIdentity, applyDockBadge } from './dev-dock-identity.mjs';
 import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
+import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
@@ -155,14 +156,13 @@ import { createRelayDevTunnelBridge } from './relay-dev-tunnel.mjs';
 import { parsePairingDeepLink } from './pairing-deep-link.mjs';
 import { attachRendererRecovery, takeSafeStart } from './renderer-recovery.mjs';
 import { initializeMainProcessLog } from './main-process-log.mjs';
-import { mintOutsideFileGrant } from '@openchamber/web/server/lib/fs/routes.js';
 import { openWindowsFolder } from '@openchamber/web/server/lib/fs/windows-shell-open.js';
 import { fetchUpdateNotes } from '@openchamber/web/server/lib/changelog/update-notes.js';
 import { compareVersions } from '@openchamber/web/server/lib/version-order.js';
 import { applyConnectAttemptTimeout } from '@openchamber/web/server/lib/network-defaults.js';
 import { isNetworkAccessBlocked } from '@openchamber/web/server/lib/enterprise-mode.js';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
-import { issueDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
+import { createDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
 import { createLocalRuntimePreflight, desktopManagedProcessRegistryId } from './local-runtime-preflight.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -282,7 +282,6 @@ const INSTALLED_APPS_CACHE_TTL_SECS = 60 * 60 * 24;
 const INSTALLED_APPS_CACHE_FILE = 'discovered-apps.json';
 const INSTALLED_APPS_CACHE_VERSION = 3;
 const LINUX_DESKTOP_ENTRIES_CACHE_TTL_MS = 30_000;
-const OPENCODE_SHUTDOWN_GRACE_MS = 100;
 const { autoUpdater } = updaterPkg;
 
 const state = {
@@ -911,7 +910,7 @@ const detectLanIPv4Address = async () => {
 };
 
 const buildLocalUrl = (port) => `http://127.0.0.1:${port}`;
-const localPreflight = createLocalRuntimePreflight({ getWebRequest: () => session.defaultSession.webRequest, issueToken: issueDesktopLocalClientToken, isPortFree, pickUnusedPort, defaultPort: DEFAULT_DESKTOP_PORT, ipcMain, isMainWindowSender: (sender) => state.mainWindow?.webContents === sender });
+const localPreflight = createLocalRuntimePreflight({ getWebRequest: () => session.defaultSession.webRequest, issueToken: createDesktopLocalClientToken, isPortFree, pickUnusedPort, defaultPort: DEFAULT_DESKTOP_PORT, ipcMain, isMainWindowSender: (sender) => state.mainWindow?.webContents === sender });
 
 const resourceRoot = () => isDev ? path.join(__dirname, 'resources') : process.resourcesPath;
 const resolveWebDistDir = () => path.join(resourceRoot(), 'web-dist');
@@ -1400,6 +1399,7 @@ const spawnLocalServer = async () => {
     port: chosenPort,
     host: bindHost,
     uiPassword: desktopUiPassword || null,
+    desktopClientToken: localPreflight.ownToken(),
     attachSignals: false,
     exitOnShutdown: false,
     apiOnly: false,
@@ -1444,87 +1444,6 @@ const spawnLocalServer = async () => {
   return url;
 };
 
-const launchDetachedOpenCodeKiller = (processInfo) => {
-  if (!processInfo?.managed) return;
-  const pid = Number(processInfo.pid);
-  const port = Number(processInfo.port);
-  const hasPid = Number.isFinite(pid) && pid > 0;
-  const hasPort = Number.isFinite(port) && port > 0;
-  if (!hasPid && !hasPort) return;
-  const normalizedPid = hasPid ? String(Math.trunc(pid)) : '0';
-  const normalizedPort = Number.isFinite(port) && port > 0 ? String(Math.trunc(port)) : '0';
-
-  if (process.platform === 'win32') {
-    if (!hasPid) return;
-    const script = `
-$ErrorActionPreference = 'SilentlyContinue'
-$targetPid = ${normalizedPid}
-$graceMs = ${Math.max(0, Math.trunc(OPENCODE_SHUTDOWN_GRACE_MS))}
-function Stop-ProcessTree([int]$processId, [bool]$force) {
-  if ($processId -le 0) { return }
-  $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$processId"
-  foreach ($child in $children) {
-    Stop-ProcessTree ([int]$child.ProcessId) $force
-  }
-  if ($force) {
-    Stop-Process -Id $processId -Force
-  } else {
-    Stop-Process -Id $processId
-  }
-}
-Stop-ProcessTree $targetPid $false
-Start-Sleep -Milliseconds $graceMs
-Stop-ProcessTree $targetPid $true
-`;
-    const encodedScript = Buffer.from(script, 'utf16le').toString('base64');
-    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const child = spawn(powershell, [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-WindowStyle',
-      'Hidden',
-      '-EncodedCommand',
-      encodedScript,
-    ], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    child.unref();
-    return;
-  }
-
-  if (hasPid) {
-    try {
-      process.kill(-pid, 'SIGTERM');
-    } catch {
-    }
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-    }
-  }
-
-  const script = [
-    'pid="$1"',
-    'port="$2"',
-    'grace="$3"',
-    'if [ "$pid" -gt 0 ] 2>/dev/null; then kill -TERM "$pid" 2>/dev/null; kill -TERM "-$pid" 2>/dev/null; fi',
-    'sleep "$grace"',
-    'if [ "$pid" -gt 0 ] 2>/dev/null; then kill -KILL "-$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null; fi',
-    'if [ "$port" -gt 0 ] 2>/dev/null && command -v lsof >/dev/null 2>&1; then for target in $(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null; lsof -ti ":$port" 2>/dev/null); do [ "$target" = "$$" ] || kill -KILL "$target" 2>/dev/null; done; fi',
-  ].join('; ');
-  const child = spawn('/bin/sh', ['-c', script, 'openchamber-opencode-killer', normalizedPid, normalizedPort, String(OPENCODE_SHUTDOWN_GRACE_MS / 1000)], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  child.unref();
-};
-
 const killSidecar = async () => {
   const handle = state.serverHandle;
   state.serverHandle = null;
@@ -1535,6 +1454,11 @@ const killSidecar = async () => {
     launchFallback: launchDetachedOpenCodeKiller,
     warn: (error) => log.warn('[electron] embedded server shutdown failed:', error),
   });
+};
+
+const mintLocalOutsideFileGrant = async (filePath) => {
+  if (!state.serverHandle) throw new Error('The local server is not running');
+  return state.serverHandle.mintOutsideFileGrant(filePath, ['stat', 'read', 'raw']);
 };
 
 const buildInitScript = (localOrigin, bootOutcome, apiBaseUrl = '', clientToken = '', requestHeaders = {}) => {
@@ -5132,7 +5056,7 @@ ipcMain.handle('openchamber:dialog:open', async (event, options) => {
   const grantFilePath = async (filePath) => {
     if (options?.directory) return { path: filePath };
     try {
-      const grant = await mintOutsideFileGrant(filePath, { scopes: ['stat', 'read', 'raw'], fsPromises: fsp, path });
+      const grant = await mintLocalOutsideFileGrant(filePath);
       return { path: grant.path, outsideFileGrant: grant.outsideFileGrant, expiresAt: grant.expiresAt };
     } catch (error) {
       log.warn(`[ipc] failed to mint outside file grant: ${error?.message || error}`);
@@ -5160,7 +5084,7 @@ ipcMain.handle('openchamber:file:grant-existing', async (event, filePath) => {
     throw new Error('Path is required');
   }
 
-  const grant = await mintOutsideFileGrant(targetPath, { scopes: ['stat', 'read', 'raw'], fsPromises: fsp, path });
+  const grant = await mintLocalOutsideFileGrant(targetPath);
   return {
     path: grant.path,
     outsideFileGrant: grant.outsideFileGrant,

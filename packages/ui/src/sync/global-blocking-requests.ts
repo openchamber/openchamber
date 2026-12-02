@@ -296,7 +296,7 @@ export const readHostBlockingRequestsSnapshot = async (
   try {
     const snapshot = await read();
     if (!snapshot || !pageSnapshotObservers.has(observe)) return null;
-    if (!snapshot.pending) return snapshot;
+    if (!snapshot.pending || snapshot.complete === false) return snapshot;
     const pending = snapshot.pending;
     const state = useGlobalBlockingRequestsStore.getState();
     const reducer = new Reducer(state);

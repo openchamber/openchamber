@@ -338,7 +338,9 @@ describe('seedGlobalSessionStatusFromHost', () => {
   test('failed or unsupported snapshots preserve waiting pages', async () => {
     askPage('waiting');
     const before = useGlobalBlockingRequestsStore.getState().bySession;
-    for (const response of [null, { serverTime: NOW, sessions: {} }]) {
+    // A server that just started answers before it has read what runs: its empty
+    // pending map is not news that the page was answered.
+    for (const response of [null, { serverTime: NOW, sessions: {} }, { serverTime: NOW, sessions: {}, pending: {}, complete: false }]) {
       snapshot = response;
       await seedGlobalSessionStatusFromHost();
       expect(useGlobalBlockingRequestsStore.getState().bySession).toBe(before);

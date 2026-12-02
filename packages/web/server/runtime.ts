@@ -205,6 +205,7 @@ import { readOpenCodeServiceEnv } from './lib/environment/opencode-service-env.j
 import { OPENCODE_CONFIG_DIR } from './lib/opencode/config-files.js';
 import { createWorktreeBootstrapStore } from './lib/git/worktree-bootstrap-storage.js';
 import { createRemoteClientAuthRuntime } from './lib/client-auth/remote-clients.js';
+import { applyDesktopHostOptions, createDesktopHostControls, type DesktopHostOptions } from './lib/desktop-host/options.js';
 import { createClientPushAccess } from './lib/notifications/client-push-access.js';
 import { createClientPairingRuntime } from './lib/client-auth/pairing.js';
 import { attachRealtimeProxy } from './lib/realtime-proxy.js';
@@ -257,7 +258,7 @@ import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/
 type BootstrapResult = ReturnType<ReturnType<typeof createBootstrapRuntime>['setupBaseRoutes']>;
 type StartupPipelineInput = Parameters<ReturnType<typeof createStartupPipelineRuntime>['run']>[0];
 type StartupPipelineResult = Awaited<ReturnType<ReturnType<typeof createStartupPipelineRuntime>['run']>>;
-type BootstrapInput = Parameters<ReturnType<typeof createBootstrapRuntime>['setupBaseRoutes']>[1];
+
 interface ScheduledTaskRanProperties {
   projectId: string;
   taskId: string;
@@ -276,7 +277,7 @@ interface SessionCreatedProperties {
   title?: string;
 }
 
-interface WebUiServerOptions {
+interface WebUiServerOptions extends DesktopHostOptions {
   port?: number | undefined;
   host?: string | undefined;
   uiPassword?: string | null | undefined;
@@ -290,10 +291,6 @@ interface WebUiServerOptions {
   attachSignals?: boolean | undefined;
   exitOnShutdown?: boolean | undefined;
   onTunnelReady?: StartupPipelineInput['onTunnelReady'] | undefined;
-  onDesktopNotification?: Parameters<ReturnType<typeof createNotificationEmitterRuntime>['setOnDesktopNotification']>[0] | undefined;
-  getIsWindowFocused?: Parameters<ReturnType<typeof createNotificationTriggerRuntime>['setGetIsWindowFocused']>[0] | undefined;
-  getDesktopRuntimeConfig?: Parameters<typeof attachRealtimeProxy>[0]['getDesktopRuntimeConfig'] | undefined;
-  desktopUpdater?: BootstrapInput['desktopUpdater'] | undefined;
   builtInExtensionsDir?: string | undefined;
 }
 
@@ -1474,6 +1471,7 @@ const desktopUpdateSessions = createDesktopUpdateActiveSessionReadiness({
   readStatuses: () => createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchActiveSessionStatuses(),
   isConnected: () => globalMessageStreamHub.isConnected(),
   adoptRunning: (ids, readAt) => sessionRuntime.adoptRunningSessions(ids.filter((id) => !quietCompaction.isQuiet(id)), readAt),
+  onReconciled: () => broadcastOpenChamberUiEvent({ type: 'openchamber:session-statuses-ready', properties: {} }),
 });
 const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   waitForOpenCodePort: (...args) => waitForOpenCodePort(...args),
@@ -2543,21 +2541,7 @@ async function main(options: WebUiServerOptions = {}) {
   if (isBoolean(options.exitOnShutdown)) {
     exitOnShutdown = options.exitOnShutdown;
   }
-  if (isCallback(options.onDesktopNotification)) {
-    notificationEmitterRuntime.setOnDesktopNotification(options.onDesktopNotification);
-  }
-  if (isCallback(options.getIsWindowFocused)) {
-    notificationTriggerRuntime.setGetIsWindowFocused(options.getIsWindowFocused);
-  }
-  const getDesktopRuntimeConfig = isCallback(options.getDesktopRuntimeConfig)
-    ? options.getDesktopRuntimeConfig
-    : null;
-  const desktopUpdater = options.desktopUpdater
-    && isCallback(options.desktopUpdater.check)
-    && isCallback(options.desktopUpdater.install)
-    && isCallback(options.desktopUpdater.restart)
-    ? options.desktopUpdater
-    : null;
+  const { getDesktopRuntimeConfig, desktopUpdater } = applyDesktopHostOptions(options, { notificationEmitter: notificationEmitterRuntime, notificationTrigger: notificationTriggerRuntime });
 
   console.log(`Starting OpenChamber on port ${port === 0 ? 'auto' : port}`);
 
@@ -2746,6 +2730,7 @@ async function main(options: WebUiServerOptions = {}) {
     writeSseEvent,
     pluginNotificationEmitter,
     sessionRuntime,
+    isSessionStatusComplete: () => isOpenCodeReady && globalMessageStreamHub.isConnected() && desktopUpdateSessions.isReady(),
     setPushInitialized,
     fs,
     os,
@@ -3095,11 +3080,11 @@ async function main(options: WebUiServerOptions = {}) {
     getPort: () => tunnelRuntimeContext.getActivePort(),
     getOpenCodePort: () => openCodePort,
     getTunnelUrl: () => tunnelService.getPublicUrl(),
-    getQuitRiskStatus: () => ({
-      tunnel: { active: Boolean(tunnelService.getPublicUrl()) },
-      scheduledTasks: scheduledTasksRuntime.getStatus(),
+    ...createDesktopHostControls({
+      isTunnelActive: () => Boolean(tunnelService.getPublicUrl()),
+      getScheduledTasksStatus: () => scheduledTasksRuntime.getStatus(),
+      collectUpdateIdle: () => collectDesktopUpdateIdle({ canReadSessions: () => isOpenCodeReady && !isRestartingOpenCode && globalMessageStreamHub.isConnected() ? desktopUpdateSessions.ensureReady() : false, sessionRuntime, readBackgroundJobs: () => createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchAllRunningBackgroundJobs(), terminalRuntime, messageQueueRuntime, scheduledTasksRuntime, workflowRuntime, sessionGoalRuntime, sessionAssistRuntime, autoReviewRuntime }),
     }),
-    getUpdateIdleStatus: () => collectDesktopUpdateIdle({ canReadSessions: () => isOpenCodeReady && !isRestartingOpenCode && globalMessageStreamHub.isConnected() ? desktopUpdateSessions.ensureReady() : false, sessionRuntime, readBackgroundJobs: () => createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchAllRunningBackgroundJobs(), terminalRuntime, messageQueueRuntime, scheduledTasksRuntime, workflowRuntime, sessionGoalRuntime, sessionAssistRuntime, autoReviewRuntime }),
     isReady: () => isOpenCodeReady,
     getManagedOpenCodePreflight: () => openCodeLifecycleRuntime.getManagedOpenCodePreflight(),
     restartOpenCode: () => restartOpenCode(),

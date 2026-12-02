@@ -26,17 +26,21 @@ describe('desktop update active-session reconciliation', () => {
     let connected = true;
     let statuses: Record<string, { type: string }> | null = null;
     const adopted: string[][] = [];
+    let announced = 0;
     const readiness = createDesktopUpdateActiveSessionReadiness({
       readStatuses: async () => statuses,
       isConnected: () => connected,
       adoptRunning: (ids) => { adopted.push(ids); },
+      onReconciled: () => { announced += 1; },
     });
     await readiness.connect();
     expect(readiness.isReady()).toBe(false);
+    expect(announced).toBe(0);
     statuses = { running: { type: 'busy' } };
     expect(await readiness.ensureReady()).toBe(true);
     expect(readiness.isReady()).toBe(true);
     expect(adopted).toEqual([['running']]);
+    expect(announced).toBe(1);
     readiness.disconnect();
     expect(readiness.isReady()).toBe(false);
     connected = false;
@@ -49,10 +53,12 @@ describe('desktop update active-session reconciliation', () => {
     const oldRead = new Promise<Record<string, { type: string }>>((resolve) => { finishOld = resolve; });
     let reads = 0;
     const adopted: string[][] = [];
+    let announced = 0;
     const readiness = createDesktopUpdateActiveSessionReadiness({
       readStatuses: () => ++reads === 1 ? oldRead : Promise.resolve({ recent: { type: 'busy' } }),
       isConnected: () => true,
       adoptRunning: (ids) => { adopted.push(ids); },
+      onReconciled: () => { announced += 1; },
     });
     const stale = readiness.connect();
     readiness.disconnect();
@@ -62,6 +68,7 @@ describe('desktop update active-session reconciliation', () => {
     await stale;
     expect(readiness.isReady()).toBe(true);
     expect(adopted).toEqual([['recent']]);
+    expect(announced).toBe(1);
   });
 });
 

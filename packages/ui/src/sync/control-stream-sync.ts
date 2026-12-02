@@ -16,6 +16,8 @@ export const subscribeControlStreamSync = (
   } else if (event.type === 'event-stream-ready') {
     useWorkflowRunsStore.getState().reloadLoaded();
     void seedGlobalSessionStatusFromHost().catch(() => undefined);
+  } else if (event.type === 'session-statuses-ready') {
+    void seedGlobalSessionStatusFromHost().catch(() => undefined);
   } else if (event.type === 'control-sync') {
     apply(event.event);
   }

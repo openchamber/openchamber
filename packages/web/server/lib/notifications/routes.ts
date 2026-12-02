@@ -43,6 +43,7 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   writeSseEvent: (res: SseWriter, payload: { type: string; properties: { uiToken: string } }) => void;
   getPendingBlockingRequestsSnapshot?: SessionRuntime['getPendingBlockingRequestsSnapshot'];
   getSessionContextSnapshot?: SessionRuntime['getSessionContextSnapshot'];
+  isSessionStatusComplete: () => boolean;
   isLocalOnlyPushRequest: (req: NotificationRequest, uiToken: string) => Promise<boolean>;
 }
 
@@ -98,6 +99,7 @@ export const registerNotificationRoutes = (app: {
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot,
+    isSessionStatusComplete,
     setPushInitialized,
     isLocalOnlyPushRequest,
   } = dependencies;
@@ -370,6 +372,7 @@ export const registerNotificationRoutes = (app: {
       sessions: snapshot,
       pending: getPendingBlockingRequestsSnapshot ? getPendingBlockingRequestsSnapshot() : {},
       context: getSessionContextSnapshot ? getSessionContextSnapshot() : {},
+      complete: isSessionStatusComplete(),
       serverTime: Date.now(),
     });
   });

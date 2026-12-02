@@ -12,10 +12,12 @@ export const createDesktopUpdateActiveSessionReadiness = ({
   readStatuses,
   isConnected,
   adoptRunning,
+  onReconciled,
 }: {
   readStatuses: SessionActivityProbe['fetchActiveSessionStatuses'];
   isConnected: () => boolean;
   adoptRunning: (ids: string[], readAt: number) => void;
+  onReconciled: () => void;
 }) => {
   let generation = 0;
   let reconciled = false;
@@ -29,6 +31,7 @@ export const createDesktopUpdateActiveSessionReadiness = ({
     if (current !== generation || !isConnected() || !statuses) return;
     adoptRunning(Object.keys(statuses), readAt);
     reconciled = true;
+    onReconciled();
   };
 
   const connect = () => {
