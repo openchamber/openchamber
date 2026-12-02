@@ -70,6 +70,7 @@ import {
   listWorktreeArchives,
   restoreWorktreeArchive,
   deleteWorktreeArchive,
+  deleteBranch,
   resolvePrimaryWorktreeRoot,
   resolveWorktreeTopLevel,
   resetToCommit,
@@ -9070,5 +9071,34 @@ describe.runIf(canRunGit())('getRangeFileVersions', () => {
     const commit = await getCommitFileDiff(directory, hash, 'new.xlsx', true, 'old.xlsx');
     expect(commit.original).toBe(dataUrl);
     fs.rmSync(repository, { recursive: true, force: true });
+  });
+});
+// ---------------------------------------------------------------------------
+// deleteBranch branch-name validation
+// ---------------------------------------------------------------------------
+
+describe('deleteBranch branch names', () => {
+  const initRepo = () => {
+    const repo = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    runGit(repo, ['config', 'user.email', 'test@example.com']);
+    runGit(repo, ['config', 'user.name', 'Test User']);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Test\n');
+    runGit(repo, ['add', 'README.md']);
+    runGit(repo, ['commit', '-m', 'Initial commit']);
+    return repo;
+  };
+
+  it('refuses an option-shaped branch name before git sees it', async () => {
+    if (!canRunGit()) return;
+    const repo = initRepo();
+    await expect(deleteBranch(repo, '-D')).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('still deletes a valid branch', async () => {
+    if (!canRunGit()) return;
+    const repo = initRepo();
+    runGit(repo, ['branch', 'topic']);
+    await expect(deleteBranch(repo, 'topic')).resolves.toEqual({ success: true });
   });
 });

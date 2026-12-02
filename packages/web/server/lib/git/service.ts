@@ -36,7 +36,7 @@ import { createIntegratePublisher } from './integrate-publish.js';
 import { BRANCH_CREATION_SOURCE_RE, findRestackedParent, isOwnRemoteCopy } from './branch-restack.js';
 import { createRemoteProvisioning } from './remote-provisioning.js';
 import { contributorProvenanceResult, createWorktreeResume } from './worktree-resume.js';
-import { cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
+import { cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef, requireValidBranchName } from './existing-branch-refs.js';
 import { createStashOperations } from './stash.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
 import type { ChildProcess } from 'node:child_process';
@@ -6307,10 +6307,10 @@ export async function deleteWorktreeArchive(directory: string, input: { id?: unk
 export async function deleteBranch(directory: string, branch: string, options: { ifExists?: boolean; force?: unknown } = {}) {
   const { git } = await createRepositoryGitContext(directory);
 
+  const branchName = branch.startsWith('refs/heads/') ? branch.substring('refs/heads/'.length) : branch;
+  await requireValidBranchName(git.raw.bind(git), branchName);
+
   try {
-    const branchName = branch.startsWith('refs/heads/')
-      ? branch.substring('refs/heads/'.length)
-      : branch;
     if (options.ifExists) {
       const found = await runGitCommand(directory, ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
       if (!found.success) {
