@@ -9,7 +9,7 @@ import { useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
 
-export type ContextPanelChatTabRef = {
+type ContextPanelChatTabRef = {
   id: string;
   mode: ContextPanelMode;
   dedupeKey?: string;
