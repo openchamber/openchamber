@@ -436,6 +436,11 @@ constructor retains its existing `Object.assign` behavior.
 - `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.
+  On send or fork the 400 from a calling session tells the agent to pass
+  `returnResult: true` with the prompt instead; a send to the calling
+  session itself is told to omit both flags, since `returnResult` cannot
+  deliver a session's result to itself. A direct call without a calling
+  session gets the plain refusal, because `returnResult` would fail there too.
   The session service creates it with `metadata.openchamber` `{ kind:
   'operator-child', parentID: <caller> }`, session permission rules that
   deny the `question` and `openchamber_secret` tools (OpenCode drops a wholly
