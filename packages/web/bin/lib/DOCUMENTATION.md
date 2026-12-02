@@ -41,6 +41,7 @@ Command modules implement user-facing commands and preserve output contracts acr
 - `commands-lifecycle.ts`
   - Implements `openchamber stop` and `openchamber restart`.
   - Owns lifecycle stop/restart semantics, desktop-managed port rejection, unmanaged instance shutdown attempts, PID/instance cleanup, and restart reuse of stored instance options.
+  - A daemon's instance file keeps the launch settings it started with (`launchEnv`, `cli-launch-env.ts`): every `OPENCHAMBER_*` and `OPENCODE_*` variable and `NODE_BINARY` / `NODE_OPTIONS`, except names that look like a secret (password, token, secret, key, credential). `restart` and `update` put exactly that set back before they start it again, so `OPENCHAMBER_NODE_BINARY` and the like survive a restart run from a shell that lacks them, and one the shell adds does not slip in. Injected variables stay as they are. An instance file from an older release has no `launchEnv` and restarts with the shell's environment, as before.
   - `restart` of a foreground instance stops it and records success. A process manager (systemd, Docker) starts it again; calling `serve()` here would race the manager with a second copy.
 
 - `commands-status.ts`

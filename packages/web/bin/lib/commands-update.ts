@@ -22,6 +22,7 @@ import {
 } from '../cli-output.js';
 import type { CliOptions } from './cli-args.js';
 import type { ServeOptions } from './commands-serve.js';
+import { readLaunchEnv } from './cli-launch-env.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
 
 export type RunningInstance = Awaited<ReturnType<typeof discoverRunningInstances>>[number];
@@ -177,6 +178,8 @@ function createUpdateCommand({
         host: storedOptions.host,
         explicitPort: true,
         uiPassword: storedOptions.uiPassword,
+        apiOnly: storedOptions.apiOnly === true,
+        launchEnv: readLaunchEnv(storedOptions.launchEnv),
         suppressStartupSummary: true,
         suppressUiPasswordWarning: true,
         quiet: true,

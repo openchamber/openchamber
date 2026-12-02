@@ -192,6 +192,23 @@ describe('update command', () => {
       expect(serveCommand.mock.calls[0][0]).toMatchObject({ port: 1, explicitPort: true });
     });
 
+    it('starts a daemon instance again with the launch settings it was started with', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-update-instance-'));
+      const instanceFilePath = path.join(dir, 'openchamber-1.json');
+      fs.writeFileSync(instanceFilePath, JSON.stringify({ port: 1, launchMode: 'daemon', apiOnly: true, launchEnv: { OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' } }));
+      try {
+        const { serveCommand, error } = await runUpdate({
+          serviceVersionReached: true,
+          instances: [{ pid: 999999, port: 1, pidFilePath: '/fake/pid', instanceFilePath, launchMode: 'daemon' }],
+          serviceInstance: null,
+        });
+        expect(error).toBeNull();
+        expect(serveCommand.mock.calls[0][0]).toMatchObject({ port: 1, apiOnly: true, launchEnv: { OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' } });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it('starts a foreground instance itself when no service owns it', async () => {
       // A manual `serve --foreground` has no manager behind it; treating it as
       // the service would stop it and never bring it back.

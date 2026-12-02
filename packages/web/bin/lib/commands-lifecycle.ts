@@ -16,6 +16,7 @@ import {
   stopInstanceProcess,
   SERVER_SHUTDOWN_GRACE_MS,
 } from './cli-process.js';
+import { readLaunchEnv } from './cli-launch-env.js';
 import {
   intro as clackIntro,
   outro as clackOutro,
@@ -392,6 +393,7 @@ async function restartCommand(this: RestartContext, options: RestartOptions, ser
           explicitPort: true,
           uiPassword: options.explicitUiPassword ? options.uiPassword : (storedOptions.uiPassword || options.uiPassword),
           apiOnly: storedOptions.apiOnly === true || options.apiOnly === true,
+          launchEnv: readLaunchEnv(storedOptions.launchEnv),
           suppressStartupSummary: true,
           quiet: true,
           suppressUiPasswordWarning: true,
