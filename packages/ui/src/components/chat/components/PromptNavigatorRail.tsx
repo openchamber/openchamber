@@ -80,11 +80,18 @@ export function PromptNavigatorRail({
     const listRef = React.useRef<HTMLDivElement | null>(null);
     const searchInputRef = React.useRef<HTMLInputElement | null>(null);
     const panelRef = React.useRef<HTMLDivElement | null>(null);
+    const listboxId = React.useId();
     useHeightMorph(panelRef);
     const [isHoverOpen, setIsHoverOpen] = React.useState(false);
     const [highlightedIndex, setHighlightedIndex] = React.useState<number | null>(null);
     const [searchQuery, setSearchQuery] = React.useState('');
     const isOpen = isHoverOpen || isKeyboardNavOpen;
+
+    const prevIsOpenRef = React.useRef(isOpen);
+    if (!isOpen && prevIsOpenRef.current) {
+        setSearchQuery('');
+    }
+    prevIsOpenRef.current = isOpen;
 
     const messageLoader = useSessionMessageLoader();
     React.useEffect(() => {
@@ -142,7 +149,6 @@ export function PromptNavigatorRail({
         clearTimers();
         setIsHoverOpen(false);
         setHighlightedIndex(null);
-        setSearchQuery('');
         closeKeyboardNav();
     }, [clearTimers, closeKeyboardNav]);
 
@@ -174,7 +180,6 @@ export function PromptNavigatorRail({
             hideTimerRef.current = null;
             setIsHoverOpen(false);
             setHighlightedIndex(null);
-            setSearchQuery('');
         }, PANEL_HIDE_DELAY_MS);
     }, [clearTimers, isHoverOpen, isKeyboardNavOpen]);
 
@@ -241,8 +246,8 @@ export function PromptNavigatorRail({
             return;
         }
         (isSearchShown ? searchInputRef : listRef).current?.focus();
-        setHighlightedIndex((index) => index ?? currentIndex);
-    }, [currentIndex, isKeyboardNavOpen, isSearchShown]);
+        setHighlightedIndex((index) => index ?? currentIndexRef.current);
+    }, [isKeyboardNavOpen, isSearchShown]);
 
     const moveHighlight = React.useCallback((index: number) => {
         const next = Math.max(0, Math.min(filteredPrompts.length - 1, index));
@@ -354,6 +359,12 @@ export function PromptNavigatorRail({
                             />
                             <Input
                                 ref={searchInputRef}
+                                role="combobox"
+                                aria-expanded
+                                aria-controls={listboxId}
+                                aria-autocomplete="list"
+                                aria-activedescendant={highlightedPrompt ? rowId(highlightedPrompt.turnId) : undefined}
+                                aria-label={t('chat.promptNavigator.searchPlaceholder')}
                                 inputSize="compact"
                                 value={searchQuery}
                                 placeholder={t('chat.promptNavigator.searchPlaceholder')}
@@ -390,6 +401,7 @@ export function PromptNavigatorRail({
                     ) : null}
                     <ScrollableOverlay
                         ref={listRef}
+                        id={listboxId}
                         role="listbox"
                         tabIndex={-1}
                         aria-label={t('chat.promptNavigator.aria')}
@@ -400,7 +412,11 @@ export function PromptNavigatorRail({
                         disableHorizontal
                     >
                         {filteredPrompts.length === 0 ? (
-                            <div className="cursor-default truncate rounded-lg px-2 py-1.5 typography-meta text-muted-foreground">
+                            <div
+                                role="presentation"
+                                className="cursor-default truncate rounded-lg px-2 py-1.5 typography-meta text-muted-foreground"
+                                onMouseDown={(event) => event.preventDefault()}
+                            >
                                 {t('chat.promptNavigator.emptySearch')}
                             </div>
                         ) : filteredPrompts.map((prompt, index) => {

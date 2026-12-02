@@ -157,25 +157,55 @@ describe('PromptNavigatorRail search', () => {
     await renderRail(turns, (turnId) => selected.push(turnId));
     await openFromKeyboard();
 
+    const field = input();
+    if (!field) throw new Error('Expected the search input');
+    expect(field.getAttribute('role')).toBe('combobox');
+    expect(field.getAttribute('aria-expanded')).toBe('true');
+    expect(field.getAttribute('aria-autocomplete')).toBe('list');
+    expect(field.getAttribute('aria-controls')).toBe(listbox()?.id);
+
     await type('prompt');
     expect(options()).toHaveLength(21);
     expect(activeDescendant()).toBe('prompt-navigator-row-t0');
+    expect(field.getAttribute('aria-activedescendant')).toBe('prompt-navigator-row-t0');
 
-    const field = input();
-    if (!field) throw new Error('Expected the search input');
     await press(field, 'ArrowDown');
     expect(activeDescendant()).toBe('prompt-navigator-row-t1');
+    expect(field.getAttribute('aria-activedescendant')).toBe('prompt-navigator-row-t1');
     expect(field.value).toBe('prompt');
 
     await press(field, 'ArrowUp');
     await press(field, 'ArrowUp');
     expect(activeDescendant()).toBe('prompt-navigator-row-t0');
 
+    await type('');
+    expect(options()).toHaveLength(21);
+    expect(activeDescendant()).toBeNull();
+
+    await press(field, 'ArrowUp');
+    expect(activeDescendant()).toBe('prompt-navigator-row-t19');
+    expect(document.getElementById('prompt-navigator-row-t19')?.getAttribute('role')).toBe('option');
+
+    await type('needle');
     await press(field, 'Enter');
-    expect(selected).toEqual(['t0']);
+    expect(selected).toEqual(['t5']);
     expect(useUIStore.getState().isPromptNavigatorPanelOpen).toBe(false);
     expect(input()).toBeNull();
 
+    await openFromKeyboard();
+    expect(options()).toHaveLength(21);
+    expect(input()?.value).toBe('');
+  });
+
+  test('closing through the store resets the query for the next open', async () => {
+    const turns = makeTurns(21);
+    await renderRail(turns, () => undefined);
+    await openFromKeyboard();
+
+    await type('needle');
+    expect(options()).toHaveLength(1);
+
+    await act(async () => useUIStore.getState().setPromptNavigatorPanelOpen(false));
     await openFromKeyboard();
     expect(options()).toHaveLength(21);
     expect(input()?.value).toBe('');
