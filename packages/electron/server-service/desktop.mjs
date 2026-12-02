@@ -58,7 +58,7 @@ const openServerLog = (logsDir) => {
   return fs.openSync(logPath, 'a');
 };
 
-const spawnServiceProcess = ({ execPath, entryPath, env, logsDir }) => {
+export const spawnServiceProcess = ({ execPath, entryPath, env, logsDir }) => {
   const logFd = openServerLog(logsDir);
   try {
     const child = spawn(titledExecutable(PROCESS_TITLES.server, execPath), [...SERVICE_NODE_ARGS, entryPath], {

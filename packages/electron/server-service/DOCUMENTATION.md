@@ -150,21 +150,26 @@ traps at start.
 `ELECTRON_RUN_AS_NODE`, `--title=OpenChamber Server` and a one-line bootstrap
 that imports `dist-bundle/agent.mjs` from the bundle it runs in. The agent only
 starts the server at login, the way the app login item starts the app on the
-other systems: there is no `KeepAlive`, so launchd never owns the server. With
-it, a server main started or restarted ran unsupervised while one the agent
-started came back after Quit and Stop Server or an update killed it. An agent
-that finds a server already running exits cleanly, and so does one whose
-settings or enterprise policy no longer keep the server running without the
-app. It applies the login shell environment before reading the policy and
-choosing the bind address, as main does.
+other systems: it spawns the server detached, as main does, and exits. There is
+no `KeepAlive` and `AbandonProcessGroup` is set, so launchd never owns the
+server. Owned by launchd, a server main started or restarted ran unsupervised,
+one the agent started came back after Quit and Stop Server or an update killed
+it, and unregistering the agent (turning "keep running" or "start at login"
+off) terminated the server under an open window. The agent exits without a
+server when its settings or enterprise policy no longer keep the server running
+without the app; a server it starts beside a running one exits on its own. It
+applies the login shell environment before reading the policy, as main does.
 
 "Start at login" stays one choice with two registrations: the agent while the
 server keeps running after quit, the app login item otherwise. Main moves
 whichever is on to the one that applies at startup and whenever "keep running"
 changes (`reconcileMacLoginItems`), so Settings reads what actually starts and
-never both. A registered agent also puts main into service mode, so an app
-opened without the flag attaches to the agent's server instead of starting a
-second one. Main checks every server it attaches to, also the one it finds
+never both; the switch reads on while either is registered and turning it off
+clears both. Main reconciles after it imports the login shell environment, so
+it reads the settings the shell's data directory points at. A registered agent,
+or a server already answering for the profile, also puts main into service
+mode, so an app opened without the flag attaches instead of starting a second
+server. Main checks every server it attaches to, also the one it finds
 after starting its own, and replaces one from another build or launch.
 
 The agent cannot take its profile from the app name: every packaged build is

@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { format } from 'node:util';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
-import { applyLoginShellEnvironment, createShellEnvironmentLoader } from '../shell-environment.mjs';
+import { applyLoginShellEnvironment } from '../login-shell-environment.mjs';
+import { createShellEnvironmentLoader } from '../shell-environment.mjs';
 import { backgroundServerBlockedReason } from './background.mjs';
-import { serviceBuildId } from './desktop.mjs';
+import { serviceBuildId, spawnServiceProcess } from './desktop.mjs';
 import { buildServiceLaunchEnv } from './launch.mjs';
 import { readAgentLaunch } from './login-agent.mjs';
 import { ensureRunDirectory } from './protocol.mjs';
@@ -41,13 +42,18 @@ if (blocked || !readKeepRunning()) {
   process.exit(0);
 }
 
-Object.assign(process.env, buildServiceLaunchEnv({}, {
-  ...launch,
-  appVersion,
-  buildId: serviceBuildId(appVersion, launch.entryPath),
-  packaged: true,
-  keepRunning: false,
-  loginShellEnv,
-}, ensureRunDirectory(launch.userDataDir)));
-
-await import('./service.mjs');
+const server = spawnServiceProcess({
+  execPath: process.execPath,
+  entryPath: launch.entryPath,
+  env: buildServiceLaunchEnv(process.env, {
+    ...launch,
+    appVersion,
+    buildId: serviceBuildId(appVersion, launch.entryPath),
+    packaged: true,
+    keepRunning: false,
+    loginShellEnv,
+  }, ensureRunDirectory(launch.userDataDir)),
+  logsDir: launch.logsDir,
+});
+console.log(`[service] login agent started the server (pid ${server.pid}); exiting`);
+process.exit(0);

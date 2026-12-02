@@ -65,6 +65,8 @@ const serverAgentPlist = (appInfo) => {
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>AbandonProcessGroup</key>
+  <true/>
 </dict>
 </plist>
 `;

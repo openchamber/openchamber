@@ -375,8 +375,9 @@ const shouldHideMainWindowToTray = (browserWindow) => {
 
 const quitRisk = createQuitRisk({ getServerHandle: () => state.serverHandle, getServerUrl: () => state.sidecarUrl });
 const macLoginAgent = process.platform === 'darwin' && app.isPackaged ? createMacLoginAgent({ app, mainExecutable: process.execPath }) : { available: false };
-let serverServiceMode = null;
-const serverServiceEnabled = () => (serverServiceMode ??= isServerServiceEnabled() || (macLoginAgent.available && macLoginAgent.enabled()));
+let macAgentAtStart = null;
+let attachedToRunningService = false;
+const serverServiceEnabled = () => attachedToRunningService || isServerServiceEnabled() || (macAgentAtStart ??= macLoginAgent.available && macLoginAgent.enabled());
 const backgroundServer = createBackgroundServer({ isServiceEnabled: serverServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
 const quitAndStopServer = () => void requestQuitWithConfirmation({ stopServer: true });
 const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer, onKeepRunningChanged: () => reconcileMacLoginItem() });
@@ -1226,7 +1227,7 @@ const mapUpdaterProgressEvent = (payload) => ({
   data: payload.data,
 });
 
-import { applyLoginShellEnvironment } from './shell-environment.mjs';
+import { applyLoginShellEnvironment } from './login-shell-environment.mjs';
 import { provideLoginShellEnvSnapshot } from '@openchamber/web/server/lib/opencode/login-shell-env.js';
 
 const inheritUserShellEnv = async () => {
@@ -1345,7 +1346,12 @@ const spawnLocalServer = async () => {
   if (warning) log.warn(warning);
 
   localPreflight.markServerOwned();
+  if (!serverServiceEnabled() && await serviceAnswers(app.getPath('userData'))) {
+    attachedToRunningService = true;
+    applyApplicationMenu();
+  }
   const handle = serverServiceEnabled() ? await startServerService(config) : await startEmbeddedServer(config);
+  reconcileMacLoginItem();
   const url = buildLocalUrl(handle.getPort());
   state.serverHandle = handle;
   state.sidecarUrl = url;
@@ -3524,7 +3530,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         return { supported: true, enabled: await readLinuxAutostartEnabled() };
       }
       if (process.platform !== 'darwin' && process.platform !== 'win32') return { supported: false, enabled: false };
-      if (usesMacLoginAgent()) return { supported: true, enabled: macLoginAgent.enabled() };
+      if (macLoginAgent.available && macLoginAgent.enabled()) return { supported: true, enabled: true };
       const settings = app.getLoginItemSettings(getLoginItemOptions());
       return { supported: true, enabled: settings.openAtLogin === true };
     }
@@ -3540,7 +3546,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       }
       if (process.platform !== 'darwin' && process.platform !== 'win32') return { supported: false, enabled: false };
       const enabled = args.enabled === true;
-      if (usesMacLoginAgent()) return { supported: true, enabled: macLoginAgent.set(enabled) };
+      if (enabled && usesMacLoginAgent() && macLoginAgent.set(true)) return { supported: true, enabled: true };
       if (macLoginAgent.available && macLoginAgent.enabled()) macLoginAgent.set(false);
       const settingsArgs = {
         openAtLogin: enabled,
@@ -5082,7 +5088,7 @@ const setupTray = () => {
   }
   try {
     state.trayController = createTrayController({
-      ...assets, locale: readPreferredLocale(),
+      ...assets, locale: readPreferredLocale(), serverService: serverServiceEnabled,
       onAction: (action) => { void dispatchTrayAction(action); },
     });
     if (!state.trayFocusListener) {
@@ -5347,7 +5353,6 @@ app.whenReady().then(async () => {
       ...(process.platform === 'darwin' ? { args: openAtLogin ? [BACKGROUND_START_ARG] : [] } : {}),
       ...(process.platform === 'win32' ? { ...getLoginItemOptions(), enabled: openAtLogin } : {}),
     });
-    reconcileMacLoginItem();
   }
 
   if (process.platform === 'linux' && app.isPackaged) {

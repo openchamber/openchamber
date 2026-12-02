@@ -210,6 +210,9 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
     for (;;) {
       const started = !(await tryAttach());
       if (started) await startAndAttach(deadline);
+      if (info.state !== 'ready' && info.state !== 'starting' || isReplaceable()) {
+        if (Date.now() > deadline) throw new Error('the OpenChamber server did not start in time');
+      }
       if (info.state === 'stopping') {
         await waitUntilGone(deadline);
       } else if (isReplaceable()) {
@@ -221,7 +224,6 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
         log.info(`[service] ${started ? 'started' : 'attached to'} the server (pid ${info.pid}, ${info.state})`);
         break;
       }
-      if (Date.now() > deadline) throw new Error('the OpenChamber server did not start in time');
     }
     while (session && info.state === 'starting' && Date.now() < deadline) await waitForChange(deadline);
     if (!session || info.state !== 'ready' || !info.port) {
