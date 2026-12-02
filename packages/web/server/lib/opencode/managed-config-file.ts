@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { appendManagedCommand, appendManagedPermissions, appendManagedPolicies, appendManagedPlugin, appendManagedSkills } from './managed-plugin-config.js';
 import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
@@ -58,6 +59,8 @@ const DISABLED_BUILTIN_PLUGINS = ['-opencode.browser', '-opencode.tool.codemode-
 const BUILTIN_IMAGE_PLUGIN = '-opencode.tool.image-generate';
 
 const BUILTIN_AUTOMATION_PLUGIN = '-opencode.tool.automation';
+
+const PLUGIN_RELOAD_GRACE_MS = 5_000;
 
 export const createManagedConfigRuntime = ({
   fsPromises,
@@ -152,18 +155,58 @@ export const createManagedConfigRuntime = ({
 
   let writing: Promise<void> | null = null;
   let writeAgain = false;
+  let fileMutations: Promise<unknown> = Promise.resolve();
+  const writtenExtensionPlugins = new Map<string, string[]>();
+  let matchedExtensionPlugins: string[] | undefined;
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+
+  const mutateConfigFile = <T>(operation: () => Promise<T>) => {
+    const next = fileMutations.then(operation);
+    fileMutations = next.catch(() => {});
+    return next;
+  };
+
+  const cancelPluginReload = () => {
+    clearTimeout(reloadTimer);
+    reloadTimer = undefined;
+  };
+
+  const schedulePluginReload = (targetDir: string) => {
+    cancelPluginReload();
+    if (closed || getOpenCodePluginDelivery?.() !== 'file') return;
+    const timer = setTimeout(() => {
+      void mutateConfigFile(async () => {
+        if (reloadTimer !== timer) return;
+        reloadTimer = undefined;
+        if (closed || managedDir !== targetDir || getOpenCodePluginDelivery?.() !== 'file') return;
+        const now = new Date();
+        await fsPromises.utimes(path.join(targetDir, MANAGED_CONFIG_FILE_NAME), now, now);
+      }).catch(() => {
+        console.warn('[OpenCode] Could not notify OpenCode of the managed extension plugin change.');
+      });
+    }, PLUGIN_RELOAD_GRACE_MS).unref();
+    reloadTimer = timer;
+  };
+
   const writeLatestConfigFile = () => {
     if (writing) {
       writeAgain = true;
       return writing;
     }
-    writing = (async () => {
+    writing = mutateConfigFile(async () => {
       do {
         writeAgain = false;
         const targetDir = managedDir;
-        await writeConfigFile(targetDir, await materializeEnabledPlugins(targetDir));
+        const enabled = await materializeEnabledPlugins(targetDir);
+        await writeConfigFile(targetDir, enabled);
+        const previous = writtenExtensionPlugins.get(targetDir);
+        writtenExtensionPlugins.set(targetDir, enabled.extensionPlugins);
+        if (previous && managedDir === targetDir && !isDeepStrictEqual(previous, enabled.extensionPlugins)) {
+          schedulePluginReload(targetDir);
+        }
       } while (writeAgain);
-    })().finally(() => {
+    }).finally(() => {
       writing = null;
     });
     return writing;
@@ -171,9 +214,11 @@ export const createManagedConfigRuntime = ({
 
   const buildManagedChildEnv = async () => {
     managedDir = instanceDir;
+    cancelPluginReload();
     const childEnv = agentToolRuntime ? agentToolRuntime.createChildEnv() : {};
     if (ownsConfigFile()) {
       await writeLatestConfigFile();
+      cancelPluginReload();
       return { ...childEnv, OPENCODE_CONFIG: path.join(instanceDir, MANAGED_CONFIG_FILE_NAME) };
     }
     const enabled = await materializeEnabledPlugins(instanceDir);
@@ -188,7 +233,8 @@ export const createManagedConfigRuntime = ({
     return { ...childEnv, OPENCODE_CONFIG_CONTENT: content };
   };
 
-  const managedChildMatches = async (previousDir: string) => {
+  const managedChildMatches = (previousDir: string) => mutateConfigFile(async () => {
+    matchedExtensionPlugins = undefined;
     const files = await fsPromises.readdir(instanceDir, { recursive: true, withFileTypes: true });
     for (const file of files) {
       if (!file.isFile()) continue;
@@ -202,11 +248,34 @@ export const createManagedConfigRuntime = ({
       ]);
       if (current !== previous?.replaceAll(`${previousDir}${path.sep}`, `${instanceDir}${path.sep}`)) return false;
     }
+    matchedExtensionPlugins = writtenExtensionPlugins.get(instanceDir);
     return true;
+  });
+
+  const useManagedChildDirectory = (directory: string) => {
+    cancelPluginReload();
+    const latest = writtenExtensionPlugins.get(instanceDir);
+    const adopted = matchedExtensionPlugins ?? latest;
+    matchedExtensionPlugins = undefined;
+    if (adopted) writtenExtensionPlugins.set(directory, adopted);
+    managedDir = directory;
+    if (writing || (adopted && latest && !isDeepStrictEqual(adopted, latest))) {
+      writeLatestConfigFile().catch(() => {
+        console.warn('[OpenCode] Could not update the adopted OpenCode config.');
+      });
+    }
+  };
+
+  const stopPluginReloads = () => {
+    closed = true;
+    cancelPluginReload();
   };
 
   const syncExternalBridge = async () => (externalBridge ? externalBridge.syncBridge() : { active: false });
-  const cleanupExternalBridge = async () => { await externalBridge?.cleanupBridge(); };
+  const close = async () => {
+    stopPluginReloads();
+    await externalBridge?.cleanupBridge();
+  };
   const readExternalBridgeToken = () => externalBridge?.readActiveToken() ?? null;
   const registerExternalBridgeRoutes = (app: Application, isLoadedIn: (directory: string) => Promise<boolean | null>) => {
     if (!getOpenCodePluginDelivery) return;
@@ -229,10 +298,11 @@ export const createManagedConfigRuntime = ({
     ownsConfigFile,
     buildManagedChildEnv,
     managedChildMatches,
-    useManagedChildDirectory: (directory: string) => { managedDir = directory; },
+    useManagedChildDirectory,
     refreshManagedConfigFile,
     syncExternalBridge,
-    cleanupExternalBridge,
+    stopPluginReloads,
+    close,
     readExternalBridgeToken,
     registerExternalBridgeRoutes,
   };

@@ -1692,6 +1692,19 @@ under a running child.
   without that, a folder the policy now refuses would stay loaded until the
   next catalog event. A folder listed here and in the user's global config at
   once is loaded once by OpenCode 2.2.5 (checked live), so nothing is filtered.
+- A changed extension plugin list schedules one file touch after 5 seconds to
+  recover a missed watcher notification (file delivery only). A newer list
+  replaces the pending touch. When the list is already loaded, OpenCode
+  rereads the unchanged file without reloading plugins or restarting any
+  location. The touch and the list it compares against belong to the
+  directory the write went to: after adoption that is the adopted OpenCode's
+  original config, which its watcher still follows, and the unused new
+  instance's file is never touched. Adoption carries over the baseline the
+  config comparison saw (the comparison runs between config writes). When a
+  refresh wrote the unused instance directory after that comparison, adoption
+  rewrites the adopted config, and that write schedules the touch. A pending
+  touch is dropped when the target moves (adoption, a new child start) and
+  as soon as shutdown begins, before any cleanup step.
 - Fallback: when the user's own environment already sets `OPENCODE_CONFIG`,
   OpenChamber does not take it over. It merges its plugin directories, the
   extensions' plugin folders among them, into `OPENCODE_CONFIG_CONTENT`
