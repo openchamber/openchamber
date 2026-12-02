@@ -3,6 +3,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { hostSessionStatusSnapshotSchema, type HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getAllSyncSessionMap } from './sync-refs';
+import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { applyGlobalSessionStatusEvents, hasBackgroundWork, useGlobalSessionStatusStore, watchGlobalSessionStatusWrites } from './global-session-status';
 import { readHostBlockingRequestsSnapshot } from './global-blocking-requests';
@@ -82,7 +83,7 @@ const resolveSeedDirectory = (sessionId: string): string | null => {
   return getAllSyncSessionMap().get(sessionId)?.directory ?? null;
 };
 
-export type BootStatusSeed = { apply: () => void; finish: () => Promise<void> };
+export type BootStatusSeed = { apply: () => void; finish: () => Promise<void>; dispose: () => void };
 
 const pushStatus = (eventsByDirectory: Map<string, SyncEvent[]>, directory: string, sessionID: string, type: 'busy' | 'idle') => {
   const events = eventsByDirectory.get(directory) ?? [];
@@ -150,7 +151,7 @@ export const createBootStatusSeed = (now = Date.now, elapsed = () => performance
       const { statusById } = useGlobalSessionStatusStore.getState();
       const eventsByDirectory = new Map<string, SyncEvent[]>();
       for (const [sessionId, directory] of applied) {
-        if (sessionId in active || watched.touched.has(sessionId)) continue;
+        if (sessionId in active || watched.touched.has(sessionId) || isSpaceDirectory(directory)) continue;
         if (statusById.get(sessionId)?.status.type !== 'busy') continue;
         pushStatus(eventsByDirectory, directory, sessionId, 'idle');
       }
@@ -168,6 +169,10 @@ export const createBootStatusSeed = (now = Date.now, elapsed = () => performance
       done = true;
       settled = settle();
       return settled;
+    },
+    dispose: () => {
+      done = true;
+      if (!settled) writes?.stop();
     },
   };
 };

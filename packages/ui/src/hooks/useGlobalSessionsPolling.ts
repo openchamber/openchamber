@@ -233,7 +233,7 @@ export const useGlobalSessionsPolling = (enabled: boolean): void => {
           if (gapRuntimeKey === runtimeKey) listener();
         }),
       );
-      return () => { active = false; stopBootStatus(); stop(); };
+      return () => { active = false; stopBootStatus(); bootStatus.dispose(); stop(); };
     };
     let stop = start();
     const unsubscribe = subscribeRuntimeEndpointChanged(() => {

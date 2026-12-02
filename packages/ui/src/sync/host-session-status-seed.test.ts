@@ -265,6 +265,30 @@ describe('seedGlobalSessionStatusFromHost', () => {
     });
   });
 
+  test('a session in an isolated space keeps its boot status, since the host\'s active list does not cover spaces', async () => {
+    useGlobalSessionsStore.getState().applySnapshot([session('busy-elsewhere', '/spaces/0123456789ab/repo')], [], 'ready');
+    await withBootBridge(() => bootSnapshot(), async () => {
+      const boot = createBootStatusSeed(() => NOW, () => 0);
+      boot.apply();
+      await withActiveList({}, () => boot.finish());
+      expect(isBusy()).toBe(true);
+    });
+  });
+
+  test('a seed dropped by a runtime switch stops watching status writes', async () => {
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+    await withBootBridge(() => bootSnapshot(), async () => {
+      const boot = createBootStatusSeed(() => NOW, () => 0);
+      loadList();
+      boot.apply();
+      boot.dispose();
+      applyGlobalSessionStatusEvent('/unopened', { type: 'session.status', properties: { sessionID: 'busy-elsewhere', status: { type: 'busy' } } });
+      boot.apply();
+      expect(isBusy()).toBe(true);
+      expect(requests).toBe(0);
+    });
+  });
+
   test('a session still running, or one a live event touched, keeps its live status after the list loads', async () => {
     await withBootBridge(() => bootSnapshot(), async () => {
       const boot = createBootStatusSeed(() => NOW, () => 0);

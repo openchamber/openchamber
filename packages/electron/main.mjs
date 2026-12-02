@@ -34,7 +34,7 @@ import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { WARM_START_PAGE_WAIT_MS, bootStatusHasRunningSessions, waitAtMost, waitForBootStatusHandoff } from './server-service/boot-status-handoff.mjs';
-import { ensureToastActivatorShortcut, startMenuShortcutPath } from './windows-toast-shortcut.mjs';
+import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
@@ -2454,7 +2454,8 @@ const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig =
   const mainWindow = applyMainRuntimeConfig(url, localOrigin, bootOutcome, runtimeConfig);
   const earlyLoaded = earlyNavigation?.window === mainWindow && earlyNavigation?.url === url
     && (earlyNavigation.initScript === null || earlyNavigation.initScript === state.initScript);
-  await waitForBootStatusHandoff(state.bootStatusTaken?.promise);
+  if (earlyLoaded && sameOrigin(runtimeConfig.apiBaseUrl, state.sidecarUrl)) await waitForBootStatusHandoff(state.bootStatusTaken?.promise);
+  state.bootStatusTaken = null;
   localPreflight.releaseRequests(state.sidecarUrl ? new URL(state.sidecarUrl).origin : null);
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (earlyLoaded) {
@@ -5351,7 +5352,7 @@ app.whenReady().then(async () => {
     void applyDevDockIdentity({ app, electronDir: __dirname, log });
   }
   setupTray();
-  if (process.platform === 'win32' && app.isPackaged) ensureToastActivatorShortcut({ shell, shortcutPath: startMenuShortcutPath(app.getPath('appData'), app.getName()), appUserModelId: APP_USER_MODEL_ID, log });
+  if (process.platform === 'win32' && app.isPackaged) void resolveStartMenuShortcutPath({ appDataDir: app.getPath('appData'), productName: app.getName() }).then((shortcutPath) => ensureToastActivatorShortcut({ shell, shortcutPath, appUserModelId: APP_USER_MODEL_ID, log }));
   applyDesktopMiniChatGlobalShortcut();
   applyDesktopQuakeModeShortcut();
 
