@@ -63,6 +63,13 @@ constructor retains its existing `Object.assign` behavior.
   empty or null on update to clear the stored branch. Anything else is a 400
   before upsert, because the CLI HTTP route forwards raw JSON and a wrong type
   would turn isolation off or erase the branch.
+  Both actions also take `permissionAutoAccept`, the editor's "auto-accept
+  permissions" switch: `true` stores it on the task's execution, `false` on
+  update removes it, and a non-boolean is a 400 (#7594). Create keeps it only
+  for an explicit `true`. `true` with an existing-session target is a 400: a
+  reused session keeps its own permission mode, so the flag would be stored and
+  never applied. The tool description tells the agent to set it only when the
+  user asks, the same as `goal`.
   A `name` over 80 characters or a `prompt` over 20,000 characters after
   trimming is a 400 from either action that names the limit. The CLI exits
   non-zero with that message. The refused request applies none of its fields.
