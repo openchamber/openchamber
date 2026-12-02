@@ -137,6 +137,10 @@ Matching token shapes was the alternative; it hid unrelated errors, since a stri
 
 Known gap: a stray quote in an object value, as in `Steps([{title: "Run "build" first"}])`, gets no error from lang-core, so the cut title draws without a hint.
 
+### Why a call left open at the end of a line gets its own error
+
+While a `(` stays open, lang-core reads the lines that follow as further arguments of the call, so one missing `)` on the `root` line swallows every statement below it: the errors report excess arguments, undefined names and a cut block, and none names the line, so two sent pages drew the same broken `root` twice. When a finished block is cut short, `closeDanglingCalls` records a candidate for the sole call open at a line end that a completed value just ended — before the line's trailing comment, so the insert stays in code — and cancels it when that call closes, so a call a model wrapped over lines keeps no candidate; a surviving call then takes its `)` at its recorded spot, the call still open at the end of the source included. Only a `(` right after a name counts as a call: a `(` that groups, as in `root = (Stack([...])`, never takes the inserted `)`, and the parser's errors stay. A repair that leaves a call open, or whose insert would leave the next code line as anything but a new statement (`a = Text("first"` followed by `+ "second"`), is dropped too: that line was more of the call, and lang-core would skip it. The hint replaces the errors only when the repaired program parses clean, and the repaired program is never drawn: lang-core skips lines that are not statements, so a bad insert can look clean, and a repair that discards text is worse than the parser's report. A cut string, an argument cut at a line end and an open `[` keep `INCOMPLETE_ERROR`, which says what happened.
+
 ### Why OpenUI's state, bindings and actions are left out
 
 The language can declare `$state`, bind fields and run action plans. Each needs a reactive store and its own security review, while a question needs only fields whose values a Button sends. A finished block that declares state, a query or a mutation is invalid.

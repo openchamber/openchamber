@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { createLibrary, createParser, defineComponent, evaluateRoot, tokenize, type ElementNode, type OpenUIError, type ParseResult } from '@openuidev/lang-core';
 import { STRAY_QUOTE_ERROR, escapeStrayQuotes } from './strayQuote';
+import { DANGLING_CALL_ERROR, closeDanglingCalls } from './danglingCall';
 
 
 export const tones = ['neutral', 'info', 'success', 'warning', 'error'] as const;
@@ -250,6 +251,10 @@ export type UiBlockParse =
 export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
   const parsed = parseProgram(source, complete, salvage, extensions);
   const errors = parseProblems(parsed);
+  const closed = complete && errors.includes(INCOMPLETE_ERROR) ? closeDanglingCalls(source) : null;
+  if (closed !== null && !parseProblems(parseProgram(closed, complete, salvage, extensions)).length) {
+    return { kind: 'invalid', errors: [DANGLING_CALL_ERROR] };
+  }
   const escaped = complete && errors.length ? escapeStrayQuotes(source) : null;
   if (escaped === null) return parsed;
   const remaining = parseProblems(parseProgram(escaped, complete, salvage, extensions));
