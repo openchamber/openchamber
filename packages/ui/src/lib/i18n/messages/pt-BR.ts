@@ -3977,6 +3977,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'Manter {name}? A outra execução é arquivada e seu worktree removido. O trabalho dela continua recuperável.',
   'multirun.overview.keep.done': '{name} mantido',
   'multirun.overview.keep.failed': 'Não foi possível limpar as outras execuções.',
+  'multirun.overview.keep.inUsePlural': '{name} mantido. {count} worktrees continuam: ainda há chats abertos neles.',
+  'multirun.overview.keep.inUseSingle': '{name} mantido. O worktree de {other} continua: ainda há um chat aberto nele.',
   'multirun.overview.keep.partialPlural': '{name} mantido. {count} execuções não puderam ser limpas e ficaram como estavam.',
   'multirun.overview.keep.partialSingle': '{name} mantido. Uma execução não pôde ser limpa e ficou como estava.',
   'multirun.overview.keep.working': 'Limpando…',

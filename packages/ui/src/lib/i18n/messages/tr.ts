@@ -3974,6 +3974,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '{name} tutulsun mu? Diğer çalıştırma arşivlenir ve worktree\'si kaldırılır. Çalışması geri alınabilir kalır.',
   'multirun.overview.keep.done': '{name} tutuldu',
   'multirun.overview.keep.failed': 'Diğer çalıştırmalar temizlenemedi.',
+  'multirun.overview.keep.inUsePlural': '{name} tutuldu. {count} worktree kalıyor: içlerinde hâlâ açık sohbetler var.',
+  'multirun.overview.keep.inUseSingle': '{name} tutuldu. {other} worktree\'si kalıyor: içinde hâlâ açık bir sohbet var.',
   'multirun.overview.keep.partialPlural': '{name} tutuldu. {count} çalıştırma temizlenemedi ve olduğu gibi bırakıldı.',
   'multirun.overview.keep.partialSingle': '{name} tutuldu. Bir çalıştırma temizlenemedi ve olduğu gibi bırakıldı.',
   'multirun.overview.keep.working': 'Temizleniyor…',

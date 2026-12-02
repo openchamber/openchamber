@@ -3974,6 +3974,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '{name} behalten? Der andere Lauf wird archiviert und sein Worktree entfernt. Seine Arbeit bleibt wiederherstellbar.',
   'multirun.overview.keep.done': '{name} behalten',
   'multirun.overview.keep.failed': 'Die anderen Läufe konnten nicht aufgeräumt werden.',
+  'multirun.overview.keep.inUsePlural': '{name} behalten. {count} Worktrees bleiben: Darin sind noch Chats offen.',
+  'multirun.overview.keep.inUseSingle': '{name} behalten. Der Worktree von {other} bleibt: Darin ist noch ein Chat offen.',
   'multirun.overview.keep.partialPlural': '{name} behalten. {count} Läufe konnten nicht aufgeräumt werden und bleiben unverändert.',
   'multirun.overview.keep.partialSingle': '{name} behalten. Ein Lauf konnte nicht aufgeräumt werden und bleibt unverändert.',
   'multirun.overview.keep.working': 'Wird aufgeräumt…',

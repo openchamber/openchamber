@@ -3860,6 +3860,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': 'לשמור את {name}? ההרצה האחרת תועבר לארכיון ועץ העבודה שלה יוסר. עדיין יהיה אפשר לשחזר את העבודה שלה.',
   'multirun.overview.keep.done': '{name} נשמר',
   'multirun.overview.keep.failed': 'לא ניתן היה לנקות את ההרצות האחרות.',
+  'multirun.overview.keep.inUsePlural': '{name} נשמר. {count} עצי עבודה נשארים: עדיין פתוחים בהם צ׳אטים.',
+  'multirun.overview.keep.inUseSingle': '{name} נשמר. עץ העבודה של {other} נשאר: עדיין פתוח בו צ׳אט.',
   'multirun.overview.keep.partialPlural': '{name} נשמר. לא ניתן היה לנקות {count} הרצות, והן נשארו כפי שהיו.',
   'multirun.overview.keep.partialSingle': '{name} נשמר. לא ניתן היה לנקות הרצה אחת, והיא נשארה כפי שהייתה.',
   'multirun.overview.keep.working': 'מנקה…',

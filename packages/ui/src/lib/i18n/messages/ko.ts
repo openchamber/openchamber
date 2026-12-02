@@ -3976,6 +3976,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '{name}을(를) 남길까요? 다른 실행은 보관되고 워크트리는 제거됩니다. 작업 내용은 복구할 수 있습니다.',
   'multirun.overview.keep.done': '{name}을(를) 남겼습니다',
   'multirun.overview.keep.failed': '다른 실행을 정리하지 못했습니다.',
+  'multirun.overview.keep.inUsePlural': '{name}을(를) 남겼습니다. 워크트리 {count}개에는 아직 열린 채팅이 있어 그대로 둡니다.',
+  'multirun.overview.keep.inUseSingle': '{name}을(를) 남겼습니다. {other}의 워크트리에는 아직 열린 채팅이 있어 그대로 둡니다.',
   'multirun.overview.keep.partialPlural': '{name}을(를) 남겼습니다. 실행 {count}개는 정리하지 못해 그대로 두었습니다.',
   'multirun.overview.keep.partialSingle': '{name}을(를) 남겼습니다. 실행 하나는 정리하지 못해 그대로 두었습니다.',
   'multirun.overview.keep.working': '정리하는 중…',

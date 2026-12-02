@@ -3975,6 +3975,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': 'Garder {name} ? L\'autre exécution est archivée et son worktree supprimé. Son travail reste récupérable.',
   'multirun.overview.keep.done': '{name} conservé',
   'multirun.overview.keep.failed': 'Impossible de nettoyer les autres exécutions.',
+  'multirun.overview.keep.inUsePlural': '{name} conservé. {count} worktrees restent : des chats y sont encore ouverts.',
+  'multirun.overview.keep.inUseSingle': '{name} conservé. Le worktree de {other} reste : un chat y est encore ouvert.',
   'multirun.overview.keep.partialPlural': '{name} conservé. {count} exécutions n\'ont pas pu être nettoyées et sont restées telles quelles.',
   'multirun.overview.keep.partialSingle': '{name} conservé. Une exécution n\'a pas pu être nettoyée et est restée telle quelle.',
   'multirun.overview.keep.working': 'Nettoyage…',

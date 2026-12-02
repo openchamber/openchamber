@@ -3976,6 +3976,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '{name} を残しますか？もう1件の実行はアーカイブされ、ワークツリーは削除されます。作業内容は復元できます。',
   'multirun.overview.keep.done': '{name} を残しました',
   'multirun.overview.keep.failed': '他の実行を整理できませんでした。',
+  'multirun.overview.keep.inUsePlural': '{name} を残しました。{count} 件のワークツリーはまだチャットが開いているため残しています。',
+  'multirun.overview.keep.inUseSingle': '{name} を残しました。{other} のワークツリーはまだチャットが開いているため残しています。',
   'multirun.overview.keep.partialPlural': '{name} を残しました。{count} 件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.partialSingle': '{name} を残しました。1件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.working': '整理中…',

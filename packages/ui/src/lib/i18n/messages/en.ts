@@ -3976,6 +3976,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': 'Keep {name}? The other run is archived and its worktree removed. Its work stays recoverable.',
   'multirun.overview.keep.done': 'Kept {name}',
   'multirun.overview.keep.failed': 'Could not clean up the other runs.',
+  'multirun.overview.keep.inUsePlural': 'Kept {name}. {count} worktrees stay: chats are still open in them.',
+  'multirun.overview.keep.inUseSingle': 'Kept {name}. The worktree of {other} stays: a chat is still open in it.',
   'multirun.overview.keep.partialPlural': 'Kept {name}. {count} runs could not be cleaned up and were left as they were.',
   'multirun.overview.keep.partialSingle': 'Kept {name}. One run could not be cleaned up and was left as it was.',
   'multirun.overview.keep.working': 'Cleaning up…',

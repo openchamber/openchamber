@@ -3861,6 +3861,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'هل تريد الاحتفاظ بـ {name}؟ ستتم أرشفة التشغيل الآخر وإزالة شجرة العمل الخاصة به. يبقى عمله قابلاً للاسترداد.',
   'multirun.overview.keep.done': 'تم الاحتفاظ بـ {name}',
   'multirun.overview.keep.failed': 'تعذّر تنظيف عمليات التشغيل الأخرى.',
+  'multirun.overview.keep.inUsePlural': 'تم الاحتفاظ بـ {name}. ستبقى {count} من أشجار العمل لأن محادثات ما زالت مفتوحة فيها.',
+  'multirun.overview.keep.inUseSingle': 'تم الاحتفاظ بـ {name}. ستبقى شجرة العمل الخاصة بـ {other} لأن محادثة ما زالت مفتوحة فيها.',
   'multirun.overview.keep.partialPlural': 'تم الاحتفاظ بـ {name}. تعذّر تنظيف {count} من عمليات التشغيل وتُركت كما هي.',
   'multirun.overview.keep.partialSingle': 'تم الاحتفاظ بـ {name}. تعذّر تنظيف تشغيل واحد وتُرك كما هو.',
   'multirun.overview.keep.working': 'جارٍ التنظيف…',
