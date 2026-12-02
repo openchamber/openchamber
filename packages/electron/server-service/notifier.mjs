@@ -1,23 +1,26 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
-export const notificationLink = (payload) => (
-  payload.sessionId ? `openchamber://session/${encodeURIComponent(payload.sessionId)}` : null
-);
+export const notificationLink = (payload) => {
+  if (payload.sessionId) return `openchamber://session/${encodeURIComponent(payload.sessionId)}`;
+  return payload.clickId ? `openchamber://notification/${encodeURIComponent(payload.clickId)}` : null;
+};
 
 export const notifierLine = (payload) => `${JSON.stringify({
   title: payload.title?.trim() || 'OpenChamber',
   body: payload.body ?? '',
-  url: notificationLink(payload),
+  url: payload.url ?? notificationLink(payload),
   tag: payload.tag ?? payload.sessionId ?? null,
+  id: payload.id ?? null,
+  thread: payload.sessionId ?? payload.tag ?? null,
 })}\n`;
 
-export const createNativeNotifier = ({ binary, appId, platform = process.platform, log }) => {
-  const available = Boolean(binary) && fs.existsSync(binary);
+export const createNativeNotifier = ({ binary, appId, platform = process.platform, log, spawnProcess = spawn, exists = fs.existsSync }) => {
+  const available = Boolean(binary) && exists(binary);
   let kept = null;
 
-  const start = () => {
-    const child = spawn(binary, platform === 'darwin' ? ['--post'] : [appId], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+  const start = (args = platform === 'darwin' ? ['--post'] : [appId]) => {
+    const child = spawnProcess(binary, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
     const forget = () => {
       if (kept === child) kept = null;
     };
@@ -32,6 +35,7 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
   };
 
   return {
+    available,
     show: (payload) => {
       if (!available || payload.toastOnly) return false;
       const line = notifierLine(payload);
@@ -41,6 +45,11 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
       }
       kept ??= start();
       return kept.stdin.write(line);
+    },
+    removeSessions: (sessionIds) => {
+      if (!available || platform !== 'darwin' || sessionIds.length === 0) return false;
+      start(['--remove']).stdin.end(`${sessionIds.join('\n')}\n`);
+      return true;
     },
     close: () => kept?.stdin.end(),
   };

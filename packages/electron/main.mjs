@@ -34,6 +34,8 @@ import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
+import { createNativeNotifier } from './server-service/notifier.mjs';
+import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
@@ -1125,8 +1127,16 @@ const activeNotifications = new Set();
 const nativeNotificationClaims = new Map();
 const NATIVE_NOTIFICATION_DEDUPE_TTL_MS = 5000;
 const deliveredNotificationIdsBySession = new Map();
+const macNotifier = process.platform === 'darwin' && app.isPackaged
+  ? createNativeNotifier({ binary: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }), appId: '', log })
+  : null;
+const notificationClicks = createNotificationClicks({ protocol: DEEP_LINK_PROTOCOL });
+const sessionsWithHelperNotifications = new Set();
+let resolveServerHandle = () => {};
+const serverHandleReady = new Promise((resolve) => { resolveServerHandle = resolve; });
 
 const clearSessionNotifications = (sessionId) => {
+  if (sessionsWithHelperNotifications.delete(sessionId)) macNotifier.removeSessions([sessionId]);
   const ids = deliveredNotificationIdsBySession.get(sessionId);
   if (!ids) return;
   deliveredNotificationIdsBySession.delete(sessionId);
@@ -1188,7 +1198,29 @@ const maybeShowNativeNotification = (rawInput) => {
   const runtimeKey = readTrimmedString(payload.runtimeKey) || null;
 
   const notificationId = globalThis.crypto.randomUUID();
-  const notification = new Notification({
+  let notification = null;
+  const release = () => { activeNotifications.delete(notification); };
+  const onClick = () => {
+    if (!sessionId && trackerItemClicks.openFromNotification(trackerItemClickArguments(payload, runtimeKey), release)) return;
+    const receivingKey = readTrimmedString(primaryEventWindow()?.__ocRuntimeKey);
+    if (!runtimeKey || !receivingKey || runtimeKey === receivingKey) {
+      focusForegroundWindow();
+    } else if (process.platform === 'darwin') {
+      app.focus({ steal: true });
+    }
+    const sessionTarget = notificationOpenSessionPayload(payload);
+    if (sessionTarget) emitToPrimaryWindow('openchamber:open-session', sessionTarget);
+    release();
+  };
+
+  if (macNotifier?.available) {
+    const tag = readTrimmedString(payload.tag) || null;
+    macNotifier.show({ title, body, sessionId, tag, id: notificationId, url: notificationClicks.link(notificationId, onClick) });
+    if (sessionId) sessionsWithHelperNotifications.add(sessionId);
+    return;
+  }
+
+  notification = new Notification({
     id: notificationId,
     title,
     body,
@@ -1202,20 +1234,7 @@ const maybeShowNativeNotification = (rawInput) => {
   }
 
   activeNotifications.add(notification);
-  const release = () => { activeNotifications.delete(notification); };
-
-  notification.on('click', () => {
-    if (!sessionId && trackerItemClicks.openFromNotification(trackerItemClickArguments(payload, runtimeKey), release)) return;
-    const receivingKey = readTrimmedString(primaryEventWindow()?.__ocRuntimeKey);
-    if (!runtimeKey || !receivingKey || runtimeKey === receivingKey) {
-      focusForegroundWindow();
-    } else if (process.platform === 'darwin') {
-      app.focus({ steal: true });
-    }
-    const sessionTarget = notificationOpenSessionPayload(payload);
-    if (sessionTarget) emitToPrimaryWindow('openchamber:open-session', sessionTarget);
-    release();
-  });
+  notification.on('click', onClick);
   notification.on('close', release);
   notification.on('failed', release);
 
@@ -1316,6 +1335,9 @@ const startServerService = async (serverConfig) => {
     clientToken: localPreflight.ownToken(),
     getRuntimeConfig: localRuntimeConfig,
     onNotification: showLocalNotification,
+    onSessionsNotifiedWithoutMain: (sessionIds) => {
+      if (macNotifier?.available) for (const sessionId of sessionIds) sessionsWithHelperNotifications.add(sessionId);
+    },
     updater: localDesktopUpdater,
     onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
     onGaveUp: () => log.warn('[service] the OpenChamber server could not be restarted'),
@@ -1354,6 +1376,7 @@ const spawnLocalServer = async () => {
   reconcileMacLoginItem();
   const url = buildLocalUrl(handle.getPort());
   state.serverHandle = handle;
+  resolveServerHandle(handle);
   state.sidecarUrl = url;
   if (state.bootStatusSnapshot) emitToWindow(state.mainWindow, 'openchamber:boot-session-status-ready');
   recordElectronStartupPerformance('electron.server.ready', {
@@ -1677,6 +1700,14 @@ const readDeepLinkQueryParam = (raw, name) => {
   }
 };
 
+const openNotificationLink = async (id) => {
+  if (notificationClicks.click(id)) return;
+  const handle = await Promise.race([serverHandleReady, new Promise((resolve) => setTimeout(resolve, 30_000, null))]);
+  const target = await handle?.takeNotificationClick?.(id);
+  if (target && trackerItemClicks.openFromNotification({ itemUrl: target.itemUrl, directory: target.directory, runtimeKey: LOCAL_HOST_ID }, () => {})) return;
+  focusForegroundWindow();
+};
+
 const pendingHostActions = [];
 
 const queueHostAction = (action) => {
@@ -1789,6 +1820,10 @@ const dispatchDeepLink = (link) => {
   if (link.type === 'session' && link.value) {
     focusForegroundWindow();
     emitToPrimaryWindow('openchamber:open-session', sessionDeepLinkTarget(link));
+    return;
+  }
+  if (link.type === NOTIFICATION_LINK_TYPE) {
+    void openNotificationLink(link.value);
     return;
   }
   if (link.type === 'extensions') {

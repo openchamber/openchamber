@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { notifierLine } from './notifier.mjs';
+import { createNativeNotifier, notifierLine } from './notifier.mjs';
 
 test('a notification for a session opens that session when clicked', () => {
   const line = notifierLine({ title: ' Agent finished ', body: 'Release notes are ready', sessionId: 'ses_a/b' });
   assert.ok(line.endsWith('\n'));
-  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb', tag: 'ses_a/b' });
+  assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb', tag: 'ses_a/b', id: null, thread: 'ses_a/b' });
 });
 
 test('a notification without a session or title still has a title and opens nothing', () => {
-  assert.deepEqual(JSON.parse(notifierLine({ body: 'Update ready', tag: 'update' })), { title: 'OpenChamber', body: 'Update ready', url: null, tag: 'update' });
+  assert.deepEqual(JSON.parse(notifierLine({ body: 'Update ready', tag: 'update' })), { title: 'OpenChamber', body: 'Update ready', url: null, tag: 'update', id: null, thread: 'update' });
 });
 
 test('a helper that cannot start is tried again for the next notification', { skip: process.platform === 'win32' }, async () => {
@@ -34,4 +34,30 @@ test('a helper that cannot start is tried again for the next notification', { sk
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the app\'s own notification keeps its id and click link, and groups under its session', () => {
+  assert.deepEqual(JSON.parse(notifierLine({ title: 'Done', sessionId: 'ses_1', tag: 'ses_1:done', id: 'n-1', url: 'openchamber://notification/n-1' })), {
+    title: 'Done', body: '', url: 'openchamber://notification/n-1', tag: 'ses_1:done', id: 'n-1', thread: 'ses_1',
+  });
+});
+
+test('removing a session\'s notifications sends one session per line to the macOS helper', () => {
+  const runs = [];
+  const fakeChild = (args) => {
+    const run = { args, input: '' };
+    runs.push(run);
+    const quiet = { on: () => quiet, once: () => quiet };
+    return { ...quiet, stderr: quiet, stdin: { ...quiet, end: (text) => { run.input += text; } } };
+  };
+  const notifier = createNativeNotifier({ binary: '/helper', appId: '', platform: 'darwin', log: { warn: () => {} }, exists: () => true, spawnProcess: (_binary, args) => fakeChild(args) });
+  assert.equal(notifier.removeSessions([]), false);
+  assert.equal(notifier.removeSessions(['ses_1', 'ses_2']), true);
+  assert.deepEqual(runs, [{ args: ['--remove'], input: 'ses_1\nses_2\n' }]);
+});
+
+test('a pull request notification shown without the app links by an id the server keeps, not by its address', () => {
+  const line = JSON.parse(notifierLine({ title: 'PR merged', itemUrl: 'https://github.com/o/r/pull/1', clickId: 'c-1' }));
+  assert.equal(line.url, 'openchamber://notification/c-1');
+  assert.ok(!JSON.stringify(line).includes('github.com'));
 });

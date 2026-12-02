@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import v8 from 'node:v8';
@@ -56,6 +57,20 @@ let stopping = null;
 let leaseTimer = null;
 const hostState = { focused: false, runtimeConfig: { apiBaseUrl: '', requestHeaders: {} } };
 const notifier = createNativeNotifier({ binary: launch.notifierPath, appId: launch.appId, log });
+const sessionsNotifiedWithoutMain = new Set();
+const clicksWithoutMain = new Map();
+const REMEMBERED_CLICKS = 50;
+const showWithoutMain = (payload) => {
+  let clickId = null;
+  if (!payload?.sessionId && typeof payload?.itemUrl === 'string') {
+    clickId = crypto.randomUUID();
+    clicksWithoutMain.set(clickId, { itemUrl: payload.itemUrl, directory: typeof payload.directory === 'string' ? payload.directory : null });
+    while (clicksWithoutMain.size > REMEMBERED_CLICKS) clicksWithoutMain.delete(clicksWithoutMain.keys().next().value);
+  }
+  const shown = notifier.show(clickId ? { ...payload, clickId } : payload);
+  if (shown && typeof payload?.sessionId === 'string') sessionsNotifiedWithoutMain.add(payload.sessionId);
+  return shown;
+};
 
 const info = () => ({
   protocol: PROTOCOL_VERSION,
@@ -110,6 +125,16 @@ const handlers = {
   getUpdateIdleStatus: () => (handle ? handle.getUpdateIdleStatus() : { state: 'unknown' }),
   getManagedOpenCodePreflight: () => (handle ? handle.getManagedOpenCodePreflight() : false),
   getOpenCodeProcessInfo: () => handle?.getOpenCodeProcessInfo() ?? null,
+  takeNotificationClick: ({ id }) => {
+    const target = clicksWithoutMain.get(id) ?? null;
+    clicksWithoutMain.delete(id);
+    return target;
+  },
+  takeSessionsNotifiedWithoutMain: () => {
+    const sessionIds = [...sessionsNotifiedWithoutMain];
+    sessionsNotifiedWithoutMain.clear();
+    return sessionIds;
+  },
   getServiceStatus: () => ({ pid: process.pid, startedAt, memoryBytes: process.memoryUsage().rss }),
   shutdown: () => {
     setImmediate(() => void stop('requested by the desktop app'));
@@ -180,7 +205,7 @@ try {
     exitOnShutdown: false,
     apiOnly: false,
     builtInExtensionsDir: launch.builtInExtensionsDir || undefined,
-    onDesktopNotification: (payload) => (control.hasMain() ? control.broadcast('notification', payload) : notifier.show(payload)),
+    onDesktopNotification: (payload) => (control.hasMain() ? control.broadcast('notification', payload) : showWithoutMain(payload)),
     getIsWindowFocused: () => hostState.focused,
     getDesktopRuntimeConfig: () => hostState.runtimeConfig,
     desktopUpdater: {

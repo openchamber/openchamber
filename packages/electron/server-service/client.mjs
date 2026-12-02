@@ -245,6 +245,8 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
     getManagedOpenCodePreflight: () => request('getManagedOpenCodePreflight').catch(() => false),
     mintOutsideFileGrant: (filePath, scopes) => request('mintOutsideFileGrant', { filePath, scopes }),
     getServiceStatus: () => request('getServiceStatus'),
+    takeNotificationClick: (id) => request('takeNotificationClick', { id }).catch(() => null),
+    takeSessionsNotifiedWithoutMain: () => request('takeSessionsNotifiedWithoutMain').then((ids) => (Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []), () => []),
     requestShutdown: () => request('shutdown', null, { timeoutMs: SHUTDOWN_REQUEST_TIMEOUT_MS }),
     stop,
     detach: () => {

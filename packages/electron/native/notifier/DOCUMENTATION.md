@@ -8,16 +8,34 @@ While a window runs, main shows notifications itself. macOS gets its own signed
 helper instead, because a notification there belongs to the app bundle that
 posts it: `../notifier-macos`, `OpenChamber Notifications.app` in
 `Contents/Helpers` (Swift, `LSUIElement`, bundle id `<appId>.notifications`,
-shown as OpenChamber). Started with `--post`, it reads the same lines, posts
-them through `UNUserNotificationCenter` and exits; a click makes macOS launch it
-again without arguments, and it opens the notification's `url`. It asks for
-permission on its first post, under its own bundle id. Main's own
-notifications on macOS still go through Electron, so System Settings lists two
-entries until they move to the helper as well.
+shown as OpenChamber). On macOS the packaged app's own notifications go through
+it as well, with a window open, so System Settings lists one OpenChamber entry;
+a development build keeps Electron's. Started with `--post`, it reads the same
+lines, posts them through `UNUserNotificationCenter` and exits; a click makes
+macOS launch it again without arguments, and it opens the notification's `url`
+in the app it is bundled in, never in another copy that registered the same
+scheme (a canary next to the stable app, a test build). Started with
+`--remove`, it reads session ids, one per line, and removes the delivered
+notifications grouped under them (`thread`). It asks for permission on its
+first post, under its own bundle id.
 
-It reads one JSON object per line on stdin (`title`, `body`, `url`, `tag`) and
-takes the app's id as its only argument. A click opens `url`, an
-`openchamber://session/<id>` link, so the app starts on that session.
+It reads one JSON object per line on stdin (`title`, `body`, `url`, `tag`,
+`id`, `thread`) and takes the app's id as its only argument on Windows and
+Linux. A click opens `url`:
+
+- `openchamber://session/<id>` from the service without a window, so the app
+  starts on that session;
+- `openchamber://notification/<id>` for everything else. Main keeps the click
+  of each notification it showed under that id and runs it, the same click an
+  Electron notification runs (a session, a pull request, another host's
+  window). For a pull request the service showed without a window, the service
+  keeps the target under the id and hands it to main over the control channel
+  when the click starts the app. A link carries no address, so a web page
+  cannot make the app open one.
+
+Main removes a session's delivered notifications when the session is viewed,
+only for sessions it or the service notified, so viewing a session does not
+start the helper.
 
 ## Invariants
 

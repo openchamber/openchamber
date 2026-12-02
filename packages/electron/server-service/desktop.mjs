@@ -125,6 +125,7 @@ export const createDesktopServerService = ({
   clientToken,
   getRuntimeConfig,
   onNotification,
+  onSessionsNotifiedWithoutMain = () => {},
   updater,
   onPortChanged,
   onGaveUp,
@@ -174,6 +175,7 @@ export const createDesktopServerService = ({
       }
       await connection.trustClientToken(clientToken);
       current = connection;
+      onSessionsNotifiedWithoutMain(await connection.takeSessionsNotifiedWithoutMain());
       await pushHostState();
       return { info, warm: !connection.startedHere() };
     })().finally(() => {
@@ -254,6 +256,7 @@ export const createDesktopServerService = ({
     },
     getOpenCodeProcessInfo: () => (current ?? ended)?.getOpenCodeProcessInfo() ?? null,
     getServiceStatus: async () => (current ? current.getServiceStatus() : null),
+    takeNotificationClick: async (id) => (current ? current.takeNotificationClick(id) : null),
     restart: async () => {
       if (!current) return Boolean(await recovery);
       await current.requestShutdown();
