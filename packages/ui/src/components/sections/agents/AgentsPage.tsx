@@ -141,6 +141,8 @@ export const AgentsPage: React.FC = () => {
   const selectionRef = React.useRef(selectionKey);
   selectionRef.current = selectionKey;
   const hydratedSelectionRef = React.useRef<string | null>(null);
+  const [hydratedSelection, setHydratedSelection] = React.useState<string | null>(null);
+  const formReady = isNewAgent || hydratedSelection === selectionKey;
   const currentFields = { description, mode, model, variant, steps, temperature, topP, system, color };
   const currentFieldsRef = React.useRef(currentFields);
   currentFieldsRef.current = currentFields;
@@ -245,6 +247,7 @@ export const AgentsPage: React.FC = () => {
       setSystem(next.system);
       setColor(next.color);
       savedRef.current = next;
+      setHydratedSelection(selectionKey);
     })();
     return () => {
       cancelled = true;
@@ -423,6 +426,7 @@ export const AgentsPage: React.FC = () => {
           <span>{t('settings.agents.page.runtimeProvided.note')}</span>
         </p>
       )}
+      <fieldset disabled={!formReady} aria-busy={!formReady} className="contents">
       <SettingsSection
         title={t('settings.agents.page.section.identityRole')}
         contentClassName="space-y-3"
@@ -742,6 +746,7 @@ export const AgentsPage: React.FC = () => {
           className="w-full font-mono typography-meta min-h-[120px] max-h-[60vh] bg-transparent"
         />
       </SettingsSection>
+      </fieldset>
 
       {!isNewAgent && selectedAgent && (
         <AgentPermissionsEditor

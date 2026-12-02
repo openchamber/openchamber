@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { plugin } from 'bun';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -40,8 +40,10 @@ plugin({
 const { AgentsPage } = await import('./AgentsPage');
 const container = document.createElement('div');
 document.body.appendChild(container);
-const root = createRoot(container);
-afterEach(async () => { await act(async () => root.unmount()); fetchSpy.mockRestore(); browser.close(); });
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => { root = createRoot(container); });
+afterEach(async () => { await act(async () => root.unmount()); });
+afterAll(() => { fetchSpy.mockRestore(); browser.close(); });
 
 test('an agent catalog refresh during save preserves the newer blurred draft', async () => {
   let system = 'initial';
@@ -85,4 +87,43 @@ test('an agent catalog refresh during save preserves the newer blurred draft', a
   });
   expect(field.value).toBe('older');
   await act(async () => { writes[1].finish(); });
+});
+
+test('a newly selected agent cannot be edited until its config is read, so an early edit is never overwritten', async () => {
+  const pending = new Map<string, (description: string) => void>();
+  const writes: Array<{ name: string; description?: string | null; mode?: string }> = [];
+  const agent = (name: string) => ({ id: name, name, displayName: name, mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] });
+  useAgentsStore.setState({
+    selectedAgentName: 'first', agentsByDirectory: { __default__: [agent('first'), agent('second')] },
+    getAgentByName: (name: string) => useAgentsStore.getState().agentsByDirectory.__default__?.find((entry) => entry.name === name),
+    fetchAgentEntity: async (name: string) => new Promise((resolve) => {
+      pending.set(name, (description) => resolve({ source: 'json', scope: 'user', path: `/${name}.md`, legacy: false, config: { description } }));
+    }),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'json', path: '/config.json' }),
+    updateAgent: async (name, config) => {
+      writes.push({ name, description: config.description, mode: config.mode });
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  const descriptionField = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]');
+  const editable = () => descriptionField()?.closest('fieldset')?.disabled === false;
+  await act(async () => { pending.get('first')?.('First agent'); });
+  expect(descriptionField()?.value).toBe('First agent');
+  expect(editable()).toBe(true);
+
+  await act(async () => { useAgentsStore.setState({ selectedAgentName: 'second' }); });
+  expect(editable()).toBe(false);
+
+  await act(async () => { pending.get('second')?.('Second agent'); });
+  const field = descriptionField();
+  expect(editable()).toBe(true);
+  expect(field?.value).toBe('Second agent');
+
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  if (!field || !setValue) throw new Error('Missing description field');
+  await act(async () => { setValue.call(field, 'Edited second'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(writes).toEqual([{ name: 'second', description: 'Edited second', mode: 'subagent' }]);
 });

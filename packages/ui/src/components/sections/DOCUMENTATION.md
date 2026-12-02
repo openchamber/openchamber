@@ -51,7 +51,11 @@ Behavior only normalizes the submitted prompt if the user has not changed it.
 
 Scope reconciliation to the selected entity and Settings directory. Selecting
 another entity hydrates its form, and an older save completion must not replace
-its baseline. Runtime endpoint changes remount Settings through the keyed
+its baseline. Until the newly selected agent's config has been read, its
+form stays disabled: the fields still show the previous agent, a save has no
+baseline to compare against, and the read would overwrite whatever was typed, so
+an edit made then was lost or written next to stale values (the
+`agents.edit.autosave` and `agents.model.override-clear` failures under load). Runtime endpoint changes remount Settings through the keyed
 `SyncProvider` in `App.tsx`.
 
 ### Creating an entity
