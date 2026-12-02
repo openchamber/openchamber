@@ -6676,6 +6676,34 @@ describe('worktree archives', () => {
     expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['a4']);
   });
 
+  it('keeps the archive and says nothing was applied when the checkout did not finish setting up', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    await archiveWorktree(repo, { directory: linked, id: 'a5' });
+
+    runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+    // A bootstrap record left pending by a crash reads as a failed setup.
+    const bootstrapStore = {
+      read: vi.fn(async () => ({ status: 'pending', phase: 'directory-created', error: null, updatedAt: 1 })),
+      write: vi.fn(async (_directory, state) => state),
+    };
+    await expect(getWorktreeBootstrapStatus(linked, { bootstrapStore })).resolves.toMatchObject({ status: 'failed' });
+
+    // The client removes its new checkout only for this code.
+    await expect(restoreWorktreeArchive(linked, { id: 'a5' })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_APPLIED' });
+    expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['a5']);
+  });
+
+  it('says nothing was applied when it fails before touching the checkout', async () => {
+    if (!canRunGit()) return;
+    const { repo, linked } = createArchivableWorktree();
+    await archiveWorktree(repo, { directory: linked, id: 'a6' });
+
+    await expect(restoreWorktreeArchive(linked, { id: 'a6' })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_APPLIED' });
+    await expect(restoreWorktreeArchive(repo, { id: 'missing' })).rejects.toMatchObject({ code: 'WORKTREE_ARCHIVE_NOT_FOUND' });
+    expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['a6']);
+  });
+
   it('refuses the primary checkout, a folder git does not register, and a taken id', async () => {
     if (!canRunGit()) return;
     const { repo, linked } = createArchivableWorktree();
