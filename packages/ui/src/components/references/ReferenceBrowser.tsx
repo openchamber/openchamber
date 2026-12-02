@@ -25,6 +25,7 @@ import {
     referencePickerItemKey,
     repositoryKindOfTab,
     repositoryKindTabs,
+    peopleQualifierIn,
     stateQualifierIn,
     trackerStateFilterLabel,
     type ReferencePickerItem,
@@ -55,7 +56,6 @@ export const ReferenceBrowserTabs: React.FC<{ browser: ReferenceBrowser }> = ({ 
     );
 };
 
-const QUALIFIER_PEOPLE = /(^|\s)(assignee|author|mentions|review-requested|reviewed-by):\S+/i;
 
 const NO_LABEL_NAMES: readonly string[] = [];
 
@@ -72,7 +72,7 @@ const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser 
     const appliedNames = shownLabels.join(', ');
     const advancedSearch = source === 'repository' && browser.descriptor.features.advancedSearch;
     const stateQualifier = advancedSearch ? stateQualifierIn(browser.query) : null;
-    const peopleQualifier = advancedSearch ? browser.query.match(QUALIFIER_PEOPLE)?.[0].trim() ?? null : null;
+    const peopleQualifier = advancedSearch ? peopleQualifierIn(browser.query) : null;
     const stateFromSearch = stateQualifier !== null;
     const peopleFromSearch = peopleQualifier !== null;
 

@@ -23,7 +23,6 @@ import {
   requireProviderArray,
 } from './mappers.js';
 import {
-  buildReferenceSearchQuery,
   fetchDiscussionDetail,
   fetchReferenceDetail,
   labelSearchQualifiers,
@@ -35,6 +34,7 @@ import {
   searchGitHubReferences,
   searchGitHubReferencesAcross,
 } from './reference-search.js';
+import { PULL_SEARCH_RESULT_LIMIT, pullListSearchQuery } from './pull-list-query.js';
 import { createContextCache } from './context-cache.js';
 import { repositoryOfApiUrl } from './api-host.js';
 import { readAssignablePeople } from './people.js';
@@ -398,7 +398,7 @@ export function createGitHubResources({
       const ofPeople = isPullListPeople(people) ? people : 'any';
 
       if (ofState === 'merged' || ofPeople !== 'any' || query || (labels?.length ?? 0) > 0) {
-        const q = buildReferenceSearchQuery({ repos, kind: 'pull', state: ofState, people: ofPeople, text: query ?? '', labels });
+        const q = pullListSearchQuery({ repos, state: ofState, people: ofPeople, text: query ?? '', labels });
         const search = await octokit.rest.search.issuesAndPullRequests({ q, per_page: 50, page });
         const data = search?.data;
         if (!isPlainObject(data) || !Number.isSafeInteger(data.total_count) || data.total_count < 0) {
@@ -429,7 +429,7 @@ export function createGitHubResources({
         if (refs.length > 0 && failed.length === refs.length) throw retainedEntry(failed, 0).error;
         const primaryFailure = failed.find(({ repoRef }) => isPrimary(repoRef));
         if (primaryFailure) throw primaryFailure.error;
-        const result: PageResult<ReturnType<typeof mapChangeRequest>> = { items: results.filter((item): item is NonNullable<typeof item> => Boolean(item)), page, hasMore: (page - 1) * 50 + items.length < data.total_count };
+        const result: PageResult<ReturnType<typeof mapChangeRequest>> = { items: results.filter((item): item is NonNullable<typeof item> => Boolean(item)), page, hasMore: (page - 1) * 50 + items.length < Math.min(data.total_count, PULL_SEARCH_RESULT_LIMIT) };
         if (failed.length > 0) result.incompleteProjectIds = [...new Set(failed.map(({ repoRef }) => `${repoRef.owner}/${repoRef.repo}`))];
         return result;
       }
@@ -439,7 +439,7 @@ export function createGitHubResources({
           const list = await octokit.rest.pulls.list({ owner: repoRef.owner, repo: repoRef.repo, state: ofState, per_page: 50, page });
           const link = isProviderString(list?.headers?.link) ? list.headers.link : '';
           const prs = requireProviderArray<ListedPull>(list?.data, 'GitHub returned an invalid pull request list');
-          return { items: prs.map((pr) => toChangeRequest(pr, repoRef)), hasMore: /rel="next"/.test(link) };
+          return { items: prs.map((pr) => toChangeRequest(pr, repoRef)).filter((item) => ofState !== 'closed' || item.state !== 'merged'), hasMore: /rel="next"/.test(link) };
         } catch (error) {
           if (errorField(error, 'status') === 401) throw error;
           return { error, repoRef };

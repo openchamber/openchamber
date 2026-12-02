@@ -1,19 +1,24 @@
+import type { RepositoryReferencePeople, RepositoryReferenceState } from '@/lib/api/types';
 import type { ChangeRequest } from '@/lib/source-control/types';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
+import { REPOSITORY_PEOPLE } from '@/components/references/referencePickerItems';
 
-export type PullRequestStatusFilter = 'all' | 'open' | 'draft' | 'closed' | 'merged';
+export type PullRequestStatusFilter = 'all' | 'open' | 'draft' | 'merged' | 'closed';
 
 export type PullRequestFilter = {
   status: PullRequestStatusFilter;
+  people: RepositoryReferencePeople;
   repository: string;
   author: string;
   labels: readonly string[];
 };
 
-export const PULL_REQUEST_STATUS_FILTERS = ['all', 'open', 'draft', 'closed', 'merged'] as const satisfies readonly PullRequestStatusFilter[];
+export const PULL_REQUEST_STATUS_FILTERS = ['all', 'open', 'draft', 'merged', 'closed'] as const satisfies readonly PullRequestStatusFilter[];
+export const PULL_REQUEST_PEOPLE = REPOSITORY_PEOPLE.pull;
 
 export const DEFAULT_PULL_REQUEST_FILTER: PullRequestFilter = {
   status: 'open',
+  people: 'any',
   repository: '',
   author: '',
   labels: [],
@@ -21,30 +26,26 @@ export const DEFAULT_PULL_REQUEST_FILTER: PullRequestFilter = {
 
 const pullRequestRepository = (pr: ChangeRequest): string => joinProjectPath(pr.project.owner, pr.project.name);
 
+export const pullRequestListState = (status: PullRequestStatusFilter): RepositoryReferenceState => (
+  status === 'draft' ? 'open' : status
+);
+
 const matchesStatus = (pr: ChangeRequest, status: PullRequestStatusFilter): boolean => {
   if (status === 'all') return true;
   if (status === 'draft') return pr.state === 'open' && pr.draft === true;
   return pr.state === status;
 };
 
-const matchesLabels = (pr: ChangeRequest, labels: readonly string[]): boolean => (
-  labels.every((name) => (pr.labels ?? []).some((label) => label.name === name))
-);
-
-const matchesPullRequestFilter = (pr: ChangeRequest, filter: PullRequestFilter): boolean => (
-  matchesStatus(pr, filter.status)
+export const filterPullRequests = (
+  prs: readonly ChangeRequest[],
+  filter: PullRequestFilter,
+  statusTaken: boolean,
+): ChangeRequest[] => prs.filter((pr) => (
+  (statusTaken || matchesStatus(pr, filter.status))
   && (!filter.repository || pullRequestRepository(pr) === filter.repository)
   && (!filter.author || pr.author?.username === filter.author)
-  && matchesLabels(pr, filter.labels)
-);
-
-export const filterPullRequests = (prs: readonly ChangeRequest[], filter: PullRequestFilter): ChangeRequest[] => (
-  prs.filter((pr) => matchesPullRequestFilter(pr, filter))
-);
-
-export const pullRequestListState = (status: PullRequestStatusFilter): 'open' | 'all' => (
-  status === 'open' || status === 'draft' ? 'open' : 'all'
-);
+  && filter.labels.every((name) => (pr.labels ?? []).some((label) => label.name === name))
+));
 
 export const pullRequestFilterChoices = (prs: readonly ChangeRequest[], filter: PullRequestFilter) => ({
   repositories: [...new Set([...(filter.repository ? [filter.repository] : []), ...prs.map(pullRequestRepository)])],

@@ -340,16 +340,26 @@ Walkthrough and mobile Changes) and the Git panel's list
 `git/PullRequestFilterButton.tsx`, over the panel in
 `components/references/referenceFilterPanel.tsx`. The filter and its list read
 belong to `usePullRequestComparison`. Both start at Open, so the default read
-asks for open pull requests only; All, Closed and Merged read `state=all`, and
-every page of that list keeps the state (`pullRequestListState`). On a provider
-with `advancedSearch`, a status qualifier in the search text decides the status
-as it does on the board: the host ignores the state sent with it, so the status
-group is disabled and names the qualifier, and no loaded row is dropped for its
-status. The filter
-narrows the loaded rows on the client, so a page can hold no match: Load more,
-a failed page's error and its Retry stay reachable then. Repository, author and
-label choices come from the loaded rows, and a chosen one stays listed after
-the rows that carried it are gone. The filter belongs to the folder, branch and
+asks for open pull requests only, and every page is read with the filter shown:
+status (`All / Open / Draft / Merged / Closed`), people (the board's `Anyone /
+Assigned to me / Created by me / Review requested`) and labels go to the host
+(`changeRequestsList` `state`/`people`/`labels`; Draft reads `open`, since no
+host lists drafts by state). What the host cannot decide narrows the answered
+rows locally (`filterPullRequests`): Draft, the author (a login from the loaded
+rows), the repository of the bound repository's network, the labels (an
+extension provider may not narrow by them), and the status itself,
+so Closed and Merged stay apart on a host whose closed list also carries merged
+rows. A page can then hold no match: Load more, a failed page's error and its
+Retry stay reachable. On a provider with `advancedSearch`, a status qualifier in
+the search text decides the status as it does on the board, and no row is
+dropped for its status; a people qualifier
+(`assignee:`/`author:`/`mentions:`/`review-requested:`/`reviewed-by:`) does
+the same for people and the read sends no people criterion beside it. The host
+applies the typed qualifier and ignores the control, so that group is disabled,
+names the qualifier and ticks none of its choices. The board and the picker
+detect a qualifier with the same `peopleQualifierIn`/`stateQualifierIn`.
+Repository, author and label choices come from the loaded rows, and a chosen
+one stays listed, and removable, after the rows that carried it are gone. The filter belongs to the folder, branch and
 repository it was chosen in, and the picker drops it with its search text when
 it closes. The filter sits inside the picker's `Command`, so the picker stops
 its key presses there: Enter on the icon would otherwise pick the highlighted
