@@ -197,13 +197,9 @@ export type HostReadyContext = {
   item: GuestItem | null;
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
-  features?: GuestSessionLinkFeatures & {
-    deviceStorage?: true;
-    statusControls?: true;
-    popovers?: true;
-    lateGenerateResults?: true;
-    microphone?: true;
-  };
+  features?: GuestSessionLinkFeatures & Partial<Record<
+    'deviceStorage' | 'statusControls' | 'popovers' | 'lateGenerateResults' | 'microphone' | 'openSessionAnchor', true
+  >>;
   device?: HostDevice;
 };
 
@@ -659,7 +655,7 @@ export type GuestMessage =
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
   | GuestCall<'storage', GuestStorageRequest>
-  | GuestCall<'open-session', { sessionId: string }>
+  | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestHelloMessage
   | GuestToastMessage
   | GuestOpenUrlMessage

@@ -16,6 +16,9 @@ import { storeAnswersFor } from '@/sync/session-request-hooks';
 import { readDeferredGlobalUpdates, subscribeDeferredGlobalUpdates, withDeferredGlobalUpdate } from '@/sync/session-event-router';
 import { findSessionModelKey, limitsForAnsweringModel } from '@/lib/routing/contextWindowLimits';
 import { normalizePath } from '@/lib/pathNormalization';
+import { requestGuestSessionFocus } from '@/lib/router/messageFocus';
+import { openSessionInOwner } from '@/lib/contextWindow/panel';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { checkoutHoldsDirectory, checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
@@ -233,9 +236,17 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
   return () => { current.listeners.delete(listener); if (current.listeners.size === 0) current.dispose(); };
 };
 
-export const openGuestSession = (sessionId: string): void => {
+export const openGuestSession = (sessionId: string, messageId?: string): void => {
   const session = getAllSyncSessionMap().get(sessionId) ?? useGlobalSessionsStore.getState().entityById.get(sessionId);
   if (!session?.directory) throw new HostRequestError('NO_SESSION', 'Session is not available.');
+  requestGuestSessionFocus(sessionId, messageId);
   useSessionUIStore.getState().setCurrentSession(sessionId, session.directory);
   useUIStore.getState().closeMainSurfaces();
+};
+
+export const openGuestSessionFromFrame = async (sessionId: string, messageId?: string, showChatAfterReply?: () => void): Promise<void> => {
+  const routed = openSessionInOwner(sessionId, messageId);
+  if (routed) await routed;
+  else openGuestSession(sessionId, messageId);
+  if (showChatAfterReply) afterDelay(0, showChatAfterReply);
 };

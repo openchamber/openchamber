@@ -62,7 +62,7 @@ type HostBridgeEffects = {
   microphoneClose: () => void;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
-  openSession: (sessionId: string) => void;
+  openSession: (sessionId: string, messageId?: string) => void | Promise<void>;
   toast: (request: ToastRequest) => void;
   openUrl: (url: string) => Promise<boolean>;
   openSurface: (mode: ContextPanelMode, options?: OpenSurfaceOptions) => GuestOpenSurfaceResult | Promise<GuestOpenSurfaceResult>;
@@ -283,7 +283,7 @@ export const answerGuestMessage = async (
     case 'microphone-close': effects.microphoneClose(); return okResult(message.id);
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
-    case 'open-session': effects.openSession(message.payload.sessionId); return okResult(message.id);
+    case 'open-session': await effects.openSession(message.payload.sessionId, message.payload.messageId); return okResult(message.id);
     case 'hello':
     case 'action-result':
     case 'file-snapshot-result':

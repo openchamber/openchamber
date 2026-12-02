@@ -1,3 +1,5 @@
+import type { MessageFocusRequest } from '@/lib/router/messageFocus';
+
 export interface MessageViewportAnchor {
     readonly messageId: string;
     readonly offsetTop: number;
@@ -7,13 +9,31 @@ export interface MessageViewportAnchor {
 
 export type ViewportAnchorAlignment = 'missing' | 'moved' | 'aligned';
 
+export type PositionTarget =
+    | { readonly kind: 'remembered'; readonly anchor: MessageViewportAnchor }
+    | { readonly kind: 'link'; readonly anchor: MessageViewportAnchor; readonly request: MessageFocusRequest };
+
 export const ANCHOR_HOLD_STABLE_FRAMES = 30;
 export const ANCHOR_HOLD_MAX_FRAMES = 180;
 const MESSAGE_LINK_GAP_PX = 12;
+const MESSAGE_LINK_HIGHLIGHT_MS = 1200;
 
 export const messageLinkOffsetTop = (node: HTMLElement): number => {
     const fade = Number.parseFloat(getComputedStyle(node).getPropertyValue('--scroll-shadow-size'));
     return (Number.isFinite(fade) ? fade : 0) + MESSAGE_LINK_GAP_PX;
+};
+
+export const messageFocusTarget = (request: MessageFocusRequest, node: HTMLElement): PositionTarget | null => (
+    request.messageId === null
+        ? null
+        : { kind: 'link', request, anchor: { messageId: request.messageId, offsetTop: messageLinkOffsetTop(node) } }
+);
+
+export const highlightLinkedMessage = (node: HTMLElement, messageId: string): void => {
+    const element = node.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+    if (!element) return;
+    element.setAttribute('data-message-link-target', '');
+    window.setTimeout(() => element.removeAttribute('data-message-link-target'), MESSAGE_LINK_HIGHLIGHT_MS);
 };
 
 const isInsideStuckSticky = (node: HTMLElement, container: HTMLElement, containerTop: number): boolean => {

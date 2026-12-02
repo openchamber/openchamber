@@ -5,6 +5,7 @@ import { afterDelay } from '@/lib/timing/afterDelay';
 import { generateUuid } from '@/lib/uuid';
 import { openDetachedGuestSurface, type GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
+import { HostRequestError, resolveHostRequestErrorCode } from '@openchamber/sdk';
 import { contextWindowOwnerId } from './role';
 import { setSharedFieldsListener } from './storage';
 import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowFollowState, type ContextWindowMessage } from './protocol';
@@ -15,6 +16,11 @@ const OWNER_REPLY_MS = 8000;
 const ATTACH_TIMEOUT_MS = 30_000;
 
 let sendReturned: (() => void) | null = null;
+let openInOwner: ((sessionId: string, messageId?: string) => Promise<void>) | null = null;
+
+export const openSessionInOwner = (sessionId: string, messageId?: string): Promise<void> | null => (
+  openInOwner ? openInOwner(sessionId, messageId) : null
+);
 
 export const returnPanelToOwner = (): void => {
   sendReturned?.();
@@ -71,6 +77,34 @@ const forwardAttachments = (ownerId: string, channel: BroadcastChannel) => {
   };
 };
 
+type OpenSessionError = { code: string; message: string };
+
+const forwardSessionOpens = (ownerId: string, channel: BroadcastChannel) => {
+  const waiting = new Map<string, (error: OpenSessionError | null) => void>();
+  const unreachable: OpenSessionError = { code: 'HOST_UNAVAILABLE', message: 'The main window did not answer.' };
+  const open = async (sessionId: string, messageId?: string): Promise<void> => {
+    const requestId = generateUuid();
+    let cancelTimeout = () => {};
+    const answer = new Promise<OpenSessionError | null>((resolve) => {
+      waiting.set(requestId, resolve);
+      cancelTimeout = afterDelay(OWNER_REPLY_MS, () => resolve(unreachable));
+    });
+    try {
+      channel.postMessage({ kind: 'open-session', ownerId, requestId, sessionId, messageId } satisfies ContextWindowMessage);
+    } catch {
+      waiting.get(requestId)?.(unreachable);
+    }
+    const error = await answer;
+    cancelTimeout();
+    waiting.delete(requestId);
+    if (error) throw new HostRequestError(resolveHostRequestErrorCode(error.code), error.message);
+  };
+  return {
+    open,
+    settle: (requestId: string, error: OpenSessionError | null) => waiting.get(requestId)?.(error),
+  };
+};
+
 export const startContextWindowPanel = (): (() => void) => {
   const ownerId = contextWindowOwnerId();
   const channel = ownerId ? openContextWindowChannel() : null;
@@ -84,6 +118,8 @@ export const startContextWindowPanel = (): (() => void) => {
   };
 
   const attachments = forwardAttachments(ownerId, channel);
+  const sessionOpens = forwardSessionOpens(ownerId, channel);
+  openInOwner = sessionOpens.open;
   const localAddAttachedFile = useInputStore.getState().addAttachedFile;
   useInputStore.setState({ addAttachedFile: attachments.addAttachedFile });
 
@@ -133,6 +169,9 @@ export const startContextWindowPanel = (): (() => void) => {
       case 'attached':
         attachments.settle(message.requestId, message.files);
         return;
+      case 'session-opened':
+        sessionOpens.settle(message.requestId, message.error);
+        return;
       default:
         return;
     }
@@ -146,6 +185,7 @@ export const startContextWindowPanel = (): (() => void) => {
 
   return () => {
     sendReturned = null;
+    openInOwner = null;
     setSharedFieldsListener(null);
     ownerBack();
     window.removeEventListener('pagehide', onPageHide);

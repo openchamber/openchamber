@@ -3,6 +3,7 @@ import React from 'react';
 import type { ProjectRef } from '@/lib/projectContextApi';
 
 export type MobileAppActions = {
+  showChat?: () => void;
   openChanges: (options?: { diffPath?: string | null; staged?: boolean; scope?: 'turn'; turnId?: string; sessionId?: string | null; directory?: string | null }) => void;
   openFiles: () => void;
   openSourceBoard: () => void;

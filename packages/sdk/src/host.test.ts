@@ -103,6 +103,20 @@ const demoItem = {
 };
 
 describe('connectHost', () => {
+  test('opens a session with or without an anchor and resolves on acknowledgement', async () => {
+    const frame = createFrame();
+    const host = connectHost({ target: frame, acceptSource: () => true });
+    for (const messageId of [undefined, 'msg_1']) {
+      const pending = host.openSession('ses_1', messageId ? { messageId } : undefined);
+      const request = frame.posted.at(-1);
+      if (request?.type !== 'open-session') throw new Error('Expected session open');
+      expect(request.payload).toEqual({ sessionId: 'ses_1', messageId });
+      frame.dispatch(new MessageEvent('message', { data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: request.id, ok: true } }));
+      await pending;
+    }
+    host.dispose();
+  });
+
   test('a popover child reports only its own pointer and window focus transitions', async () => {
     const frame = createFrame();
     const host = connectHost({ target: frame, acceptSource: () => true });
