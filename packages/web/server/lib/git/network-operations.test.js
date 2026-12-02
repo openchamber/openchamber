@@ -10,7 +10,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
 import { createHttpsCredentialReference, createSshCredentialReference } from './credential-resolver.js';
 import { createNetworkOperations, createTrustedDirectoriesConfig } from './network-operations.js';
@@ -57,6 +57,8 @@ const createLocalRepository = async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  processKillSpy?.mockRestore();
+  fakeChildren.clear();
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
@@ -103,12 +105,30 @@ const syncRequest = (overrides = {}) => ({
   ...overrides,
 });
 
+// Fake children carry made-up pids, and cancellation signals a child's whole
+// process group with process.kill(-pid). Unrouted, that signal reaches
+// whatever real process group owns the number (a system daemon on macOS, a
+// runner process in CI) and never reaches the fake child. Each fake pid is
+// unique in the file and its group signal is delivered to the fake child.
+const fakeChildren = new Map();
+let nextFakePid = 10_000;
+const realProcessKill = process.kill.bind(process);
+let processKillSpy;
+beforeEach(() => {
+  processKillSpy = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+    const child = fakeChildren.get(Math.abs(pid));
+    if (!child) return realProcessKill(pid, signal);
+    return child.kill(signal);
+  });
+});
+
 const createSpawn = (results = [], responder) => {
   const calls = [];
   const children = [];
   const spawnImpl = vi.fn((file, args, options) => {
     const child = new EventEmitter();
-    child.pid = 10_000 + children.length;
+    child.pid = nextFakePid++;
+    fakeChildren.set(child.pid, child);
     child.exitCode = null;
     child.killed = false;
     child.stdout = new PassThrough();
