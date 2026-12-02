@@ -28,6 +28,22 @@ const mapLimited = async <Item, Result>(items: Item[], limit: number, work: (ite
   return results;
 };
 
+const createLimiter = (limit: number) => {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async <Result>(work: () => Promise<Result>): Promise<Result> => {
+    if (running < limit) running += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
+};
+
 export interface ArchiveReadOptions {
   signal?: AbortSignal | undefined;
 }
@@ -90,17 +106,18 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
     }
   };
 
-  const apply = (id: string, archivedAt: number | null) => runForSession(id, async () => {
+  const apply = async (id: string, archivedAt: number | null) => {
     if (await pushToOpenCode(id, archivedAt !== null) !== 'opencode') return false;
     const hadEntry = (await store.entry(id)) !== undefined;
     const { failedIds } = await store.forget([id]);
     if (failedIds.length > 0) return false;
     if (hadEntry) announce(id, archivedAt);
     return true;
-  });
+  };
 
   const applyBatch = async (ids: string[], archivedAt: number | null) => {
-    const held = await mapLimited(ids, CONCURRENCY, (id) => apply(id, archivedAt));
+    const limit = createLimiter(CONCURRENCY);
+    const held = await Promise.all(Array.from(ids, (id) => runForSession(id, () => limit(() => apply(id, archivedAt)))));
     return {
       applied: ids.filter((_, index) => held[index]),
       failedIds: ids.filter((_, index) => !held[index]),

@@ -20,6 +20,7 @@ This module owns server-side session creation, dispatch, forking, archive and me
   decided earlier. A restore made directly against OpenCode, outside this server,
   can still land between the read and the delete.
 - Archive migration and user archive operations share a per-session queue. Migration reads the entry inside its turn so an older archive cannot overwrite a newer restore. Unknown sessions lose their legacy entries; failed pushes retain them for a later migration.
+- An archive or restore batch takes its place in the per-session queue for every session as soon as it arrives; a separate limiter bounds how many OpenCode calls run at once. Queuing a session only when a worker lane reaches it would let a conditional delete that arrived after a long restore batch run before that batch's restore of the same session.
 - Archive batches bound request work and return per-session partial results. Callers split larger sets into batches. `archiveState` preserves an unknown read result for callers that might wake a session; the display-oriented `archivedAt` falls back to active on read failure.
 - Restoring an archived top-level session discovers archived descendants across every directory and uses OpenChamber lineage as well as OpenCode parentage. Moved parents can leave children in another worktree. Parents precede children, and repeated pagination cursors terminate the walk.
 - A send reads the archived tree before restoring its root and yields to a newer archive or restore. Restore failure after prompt acceptance is logged without failing the accepted send.
@@ -111,12 +112,12 @@ ids such as `__proto__` that a parser's cloned output could omit. Recursive
 merges narrow the previous field only after checking the incoming field, so
 scalar replacements do not read inherited getters.
 
-### Why archive batching shares a value iterator
+### Why archive batches read ids through `Array.from` and migration through a shared value iterator
 
-The shared iterator yields each indexed value without asserting array
-occupancy. It keeps the existing sparse-array calls, result indices and
-concurrency limit. The archive predicate retains its number check for upstream
-and injected values, including the previous acceptance of non-finite numbers.
+Both yield each indexed value without asserting array occupancy, so a sparse
+id array keeps its calls and result indices (`map` would skip the holes).
+Migration's shared iterator also keeps its concurrency limit. The archive
+predicate retains its number check for upstream and injected values, including the previous acceptance of non-finite numbers.
 
 ### Why route inputs retain unchecked fields
 

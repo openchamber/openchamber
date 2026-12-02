@@ -85,6 +85,29 @@ describe('session archive', () => {
     expect(Object.keys(openCode.state).sort()).toEqual(['ses_active', 'ses_recent', 'ses_restored']);
   });
 
+  it('keeps a session restored by a batch longer than the OpenCode call limit when its delete arrives later', async () => {
+    const ids = Array.from({ length: 8 }, (_, index) => `ses_${index}`);
+    const openCode = fakeOpenCode({ archived: Object.fromEntries(ids.map((id) => [id, 100])) });
+    const pushes = [];
+    openCode.setArchived.mockImplementation(async (id, value) => {
+      await new Promise((resolve) => pushes.push(resolve));
+      openCode.state[id] = value ? 1 : null;
+    });
+    const archive = createSessionArchive({ store: makeStore(), openCode });
+
+    const restore = archive.unarchive(ids);
+    await vi.waitFor(() => expect(pushes).toHaveLength(6));
+    const late = archive.deleteIfArchivedBefore('ses_7', 500, '/repo');
+    while (pushes.length > 0) {
+      pushes.shift()();
+      await vi.waitFor(() => expect(pushes.length > 0 || openCode.setArchived.mock.calls.length === ids.length).toBe(true));
+    }
+
+    await expect(restore).resolves.toEqual({ restored: ids.map((id) => ({ id, archivedAt: null })), failedIds: [] });
+    await expect(late).resolves.toBe('kept');
+    expect(openCode.remove).not.toHaveBeenCalled();
+  });
+
   it('deletes nothing while the legacy overlay, which may hold a restore, cannot be read', async () => {
     const openCode = fakeOpenCode({ archived: { ses_old: 100 } });
     const store = makeStore();
