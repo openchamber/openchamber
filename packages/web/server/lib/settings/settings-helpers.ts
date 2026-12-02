@@ -5,7 +5,7 @@ import { isOverviewFeatureAvailable } from '../overview/feature-flag.js';
 import { isPermissionMode } from '../permission-auto-accept/modes.js';
 import type { PermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
-import { isBoolean, isRecord, isString } from '../shared/object-guards.js';
+import { isBoolean, isInteger, isNumber, isRecord, isSafeInteger, isString } from '../shared/object-guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 import type { normalizeTunnelProvider, normalizeTunnelMode, normalizeOptionalPath } from '../tunnels/types.js';
@@ -13,6 +13,7 @@ import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
 import { PROVIDER_LOGO_MIMES } from '../appearance/provider-logo-routes.js';
 import { sanitizeChatActivitySettings } from './settings-chat-activity.js';
+import { sanitizeOutboundProxySettings } from './settings-outbound-proxy.js';
 import { sanitizeDictationSettings } from './settings-dictation.js';
 import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings, type SidebarSection } from './settings-sidebar.js';
 import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
@@ -21,10 +22,7 @@ import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './s
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
 const hasSettingsFields = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object');
-const isNumber = (value: unknown): value is number => typeof value === 'number';
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
-const isInteger = (value: unknown): value is number => Number.isInteger(value);
-const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isSetMember = (values: ReadonlySet<string>, value: unknown): value is string => isString(value) && values.has(value);
 const hasIdleStopSetting = (value: unknown): value is z.infer<typeof idleStopSchema> => idleStopSchema.safeParse(value).success;
 type UsageModelGroupInput = {
@@ -164,7 +162,7 @@ type BooleanSettingsKey =
 
 type StringSettingsKey =
   | 'themeId' | 'locale' | 'lightThemeId' | 'darkThemeId' | 'splashBgLight' | 'splashFgLight' | 'splashBgDark'
-  | 'splashFgDark' | 'lastDirectory' | 'homeDirectory' | 'opencodeBinary' | 'desktopUiPassword' | 'activeProjectId'
+  | 'splashFgDark' | 'lastDirectory' | 'homeDirectory' | 'opencodeBinary' | 'outboundProxyUrl' | 'desktopUiPassword' | 'activeProjectId'
   | 'uiFont' | 'monoFont' | 'customUiFont' | 'customMonoFont' | 'uiFontWeight' | 'githubClientId' | 'githubScopes'
   | 'gitlabClientId' | 'fileEditorVimMappings' | 'tunnelProvider' | 'tunnelMode' | 'lastSelectedModel'
   | 'pwaAppName' | 'pwaOrientation' | 'mobileKeyboardMode' | 'browserProvider' | 'agentMemoryDreamingModel'
@@ -495,6 +493,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       const normalized = normalizeDirectoryPath(candidate.opencodeBinary).trim();
       result.opencodeBinary = normalized;
     }
+    sanitizeOutboundProxySettings(candidate, result);
     if (isBoolean(candidate.workStatusPanelEnabled)) {
       result.workStatusPanelEnabled = candidate.workStatusPanelEnabled;
     }

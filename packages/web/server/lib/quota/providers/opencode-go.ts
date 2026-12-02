@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -294,7 +295,7 @@ const fetchKeyUsage = async ({ key, consoleKey }: GoApiKey, fetchImpl: typeof fe
   await fetchConsoleGoUsageWithKey(key, fetchImpl) ?? fetchOpenCodeGoUsage(key, fetchImpl, { consoleKey })
 );
 
-const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: OpenCodeGoQuotaDependencies = {}) => {
+const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: OpenCodeGoQuotaDependencies = {}) => {
   try {
     deleteLegacyOpenCodeGoCredential();
     const auth = await readAuth();

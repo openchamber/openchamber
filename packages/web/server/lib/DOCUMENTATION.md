@@ -1,4 +1,4 @@
-# Process-wide server helpers
+# Server environment and network helpers
 
 ## Ownership
 
@@ -36,6 +36,10 @@ belong to `../DOCUMENTATION.md`.
 - Outbound proxy environment resolution accepts uppercase and lowercase names,
   appends loopback bypasses and writes both NO_PROXY spellings. Node's optional
   global proxy API and Bun's environment-based fetch retain their own behavior.
+- Only quota and usage queries, models.dev metadata, skill catalogs and server
+  update checks use the saved outbound proxy. New requests check enterprise
+  policy when selecting the proxy. The override never changes the launch
+  environment or the process-wide proxy on Bun or on Node.
 - Enterprise policy parses file JSON through its existing schema. Invalid or
   unreadable policy enables protection. Environment values cannot override a
   file that enables enterprise mode. Policy polling rewrites managed config
@@ -67,6 +71,26 @@ belong to `../DOCUMENTATION.md`.
   excluded. Authentication, origin and target allowlists remain independent gates.
 
 ## Decisions
+
+### Why the saved proxy is selected per request
+
+Bun's per-request proxy keeps the override out of unrelated fetches and child
+processes. Node, the packaged desktop's embedded server included, has no public
+per-request fetch proxy. Its global proxy API (`http.setGlobalProxyFromEnv`)
+builds an `EnvHttpProxyAgent` and installs it under undici's
+`Symbol.for('undici.globalDispatcher.1')`. The server calls it, takes that
+dispatcher and restores the previous globals in one synchronous step, then
+passes the dispatcher to the supported requests only, so no other request of the
+process can run while the saved proxy is global. Installing the proxy around
+each request was rejected: every other request started meanwhile went through
+it too, and supported requests had to queue behind each other. The dispatcher is
+kept until the proxy URL or `NO_PROXY` changes, and a replaced one closes only
+once every fetch still using it has settled, so a request that follows a
+redirect on the old proxy is not cut off. The server advertises support
+only where Bun runs or this capture works; a Node build where it fails reports
+the setting as unsupported instead of sending requests direct. Clearing removes the override and
+leaves the normal launch proxy and `NO_PROXY` rules in place. A settings read
+failure at startup also leaves the launch proxy usable.
 
 ### Why runtime guards remain at external inputs
 

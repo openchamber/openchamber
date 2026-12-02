@@ -34,6 +34,13 @@
     "opencodeBinary": {
       "scope": "instance"
     },
+    "outboundProxyUrl": {
+      "scope": "instance"
+    },
+    "outboundProxySupported": {
+      "scope": "instance",
+      "computed": true
+    },
     "useGlobalOpenCodeService": {
       "scope": "instance"
     },

@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
 import { asAuthFields } from './fields.js';
@@ -38,7 +39,7 @@ const getConsoleCredential = (auth: LegacyAuthFile) => {
 
 export const isConfigured = (auth: LegacyAuthFile) => Boolean(getConsoleCredential(auth) || getApiKey(auth));
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch } = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy } = {}) => {
   try {
     const auth = await readAuth();
     const credential = getConsoleCredential(auth) ?? getApiKey(auth);

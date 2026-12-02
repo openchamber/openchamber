@@ -94,6 +94,8 @@ Otomatik algılama yanlışsa, güncelleme işlemlerinin kullandığı package m
 
 OpenChamber’ın kendi giden isteklerini, örneğin kullanım limitlerini ve skill kataloglarını, bir proxy üzerinden gönderir. Küçük harfli adlar da çalışır. `NO_PROXY` içindeki sunucular doğrudan bağlanır; `localhost`, `127.0.0.1` ve `::1` her zaman doğrudan bağlanır, böylece oturum açma geri çağrıları ve yerel OpenCode sunucusu çalışmaya devam eder.
 
+**Ayarlar > Genel > Giden proxy**, OpenChamber kota ve kullanım sorguları, models.dev meta verileri, beceri katalogları (sistem kimliğini kullanan Git dahil) ve sunucu güncelleme kontrolleri için geçerlidir. Kimlik bilgisi veya yol içermeyen bir HTTP veya HTTPS proxy adresi girin. Yeni istekler hemen bu adresi kullanır ve proxy erişilemiyorsa başarısız olur. Başlangıç ortamına dönmek için alanı temizleyip kaydedin. Ayar mobil uygulamada, mobil web arayüzünde ve VS Code'da gizlenir.
+
 ## OpenCode sunucusu
 
 ### `OPENCODE_HOST`

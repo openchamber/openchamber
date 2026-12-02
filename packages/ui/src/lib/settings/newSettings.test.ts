@@ -6,7 +6,7 @@ import {
   isNewSetting,
   resetNewSettingsBadgeCacheForTests,
 } from './newSettings';
-import { SETTINGS_ANCHOR_PAGES, type SettingsSearchAvailabilityContext } from './search';
+import { isSettingsAnchorAvailable, SETTINGS_ANCHOR_PAGES, type SettingsSearchAvailabilityContext } from './search';
 
 const runtimeCtx: SettingsSearchAvailabilityContext = {
   isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
@@ -65,6 +65,14 @@ afterAll(() => {
 });
 
 describe('new settings badge', () => {
+  test('the outbound proxy anchor requires explicit support from the host', () => {
+    const anchor = 'general.outbound-proxy';
+    expect(isSettingsAnchorAvailable(anchor, runtimeCtx)).toBe(false);
+    expect(isSettingsAnchorAvailable(anchor, { ...runtimeCtx, outboundProxySupported: false })).toBe(false);
+    expect(isSettingsAnchorAvailable(anchor, { ...runtimeCtx, outboundProxySupported: true })).toBe(true);
+    expect(isSettingsAnchorAvailable(anchor, { ...runtimeCtx, outboundProxySupported: true, enterpriseMode: true })).toBe(false);
+  });
+
   test('unavailable controls stay pending when their page is opened', () => {
     startFromBaseline(baselineWithout('appearance.dock-badge', 'appearance.language'));
     expect(getPages(runtimeCtx)).toEqual(['appearance']);

@@ -96,6 +96,8 @@ Turns off the anonymous usage report when set to any value except `0` or `false`
 
 Sends OpenChamber's own outgoing requests, such as usage limits and skill catalogs, through a proxy. Lowercase names work too. Hosts in `NO_PROXY` connect directly, and `localhost`, `127.0.0.1` and `::1` always do, so sign-in callbacks and the local OpenCode server keep working.
 
+**Settings > General > Outbound proxy** applies to OpenChamber's quota and usage queries, models.dev metadata, skill catalogs (including Git with the system identity), and server update checks. Enter an HTTP or HTTPS proxy URL without credentials or a path. New requests use it immediately and fail if the proxy is unavailable. Clear the field and save to return to the launch environment. The control is hidden in the mobile app, the hosted mobile interface, and VS Code.
+
 ## OpenCode server
 
 ### `OPENCODE_HOST`

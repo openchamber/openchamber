@@ -96,6 +96,8 @@ Zet het anonieme gebruiksrapport uit bij elke waarde behalve `0` of `false`, zoa
 
 Stuurt de eigen uitgaande verzoeken van OpenChamber, zoals gebruikslimieten en skill-catalogi, via een proxy. Namen in kleine letters werken ook. Hosts in `NO_PROXY` verbinden rechtstreeks, en `localhost`, `127.0.0.1` en `::1` altijd, zodat aanmeld-callbacks en de lokale OpenCode-server blijven werken.
 
+**Instellingen > Algemeen > Uitgaande proxy** geldt voor quota- en verbruiksverzoeken van OpenChamber, metadata van models.dev, skillcatalogi (inclusief Git met de systeemidentiteit) en updatecontroles van de server. Voer een HTTP- of HTTPS-proxy-URL in zonder inloggegevens of pad. Nieuwe verzoeken gebruiken die meteen en mislukken als de proxy niet bereikbaar is. Maak het veld leeg en sla op om terug te gaan naar de startomgeving van de server. De instelling is verborgen in de mobiele app, de mobiele webinterface en VS Code.
+
 ## OpenCode-server
 
 ### `OPENCODE_HOST`
