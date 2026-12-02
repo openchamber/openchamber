@@ -523,6 +523,23 @@ describe('seedGlobalSessionStatusFromHost', () => {
     expect(reads).toBe(2);
   });
 
+  test('a reseed asked on one server is not replayed on the next', async () => {
+    const previousKey = getRuntimeKey();
+    const slow = deferredSnapshot();
+    let reads = 0;
+    opencodeClient.getHostSessionStatusSnapshot = () => (++reads === 1 ? slow.promise : Promise.resolve({ serverTime: NOW, sessions: {} }));
+    const first = seedGlobalSessionStatusFromHost();
+    void reseedGlobalSessionStatusFromHost();
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://next-server.test', runtimeKey: 'next-server' });
+    try {
+      slow.resolve({ serverTime: NOW, sessions: {} });
+      await first;
+      expect(reads).toBe(1);
+    } finally {
+      switchRuntimeEndpoint({ apiBaseUrl: '', runtimeKey: previousKey || 'local' });
+    }
+  });
+
   test('an unchanged snapshot preserves references and a reset rejects an old in-flight seed', async () => {
     askPage('waiting');
     snapshot = { serverTime: NOW, sessions: {}, pending: { 'settled-here': pending(['waiting']) } };

@@ -29,4 +29,5 @@ test('a session notification still names its session, so a click after a restart
   assert.equal(link.searchParams.get('session'), 'ses_1');
   assert.equal(link.searchParams.get('host'), 'remote-a');
   assert.equal(new URL(clicks.link('n2', () => {}, { hostId: 'remote-a' })).search, '');
+  assert.equal(new URL(clicks.link('n3', () => {}, { sessionId: 'ses_1', messageId: 'msg_9' })).searchParams.get('message'), 'msg_9');
 });

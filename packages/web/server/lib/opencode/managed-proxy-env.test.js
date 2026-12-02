@@ -72,8 +72,10 @@ describe('the managed OpenCode child behind a proxy', () => {
     });
     const result = await runChild(env, stand.program);
     expect(result.code, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ outbound: 'through the proxy: /v1/chat', loopback: 'direct', loopback6: 'direct' });
-    expect(stand.proxied).toEqual(['CONNECT models.proxy-test.invalid:80']);
+    const tunnels = Number(process.versions.undici.split('.')[0]) < 8;
+    const path = tunnels ? '/v1/chat' : 'http://models.proxy-test.invalid/v1/chat';
+    expect(JSON.parse(result.stdout)).toEqual({ outbound: `through the proxy: ${path}`, loopback: 'direct', loopback6: 'direct' });
+    expect(stand.proxied).toEqual([tunnels ? 'CONNECT models.proxy-test.invalid:80' : path]);
     expect(stand.direct).toEqual(['/agent-tool', '[::1]/agent-tool']);
   });
 

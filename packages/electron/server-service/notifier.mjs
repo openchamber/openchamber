@@ -2,7 +2,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
 export const notificationLink = (payload) => {
-  if (payload.sessionId) return `openchamber://session/${encodeURIComponent(payload.sessionId)}`;
+  if (payload.sessionId) {
+    const message = typeof payload.messageId === 'string' && payload.messageId ? `?message=${encodeURIComponent(payload.messageId)}` : '';
+    return `openchamber://session/${encodeURIComponent(payload.sessionId)}${message}`;
+  }
   return payload.clickId ? `openchamber://notification/${encodeURIComponent(payload.clickId)}` : null;
 };
 

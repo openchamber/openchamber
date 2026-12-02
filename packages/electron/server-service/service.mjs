@@ -228,4 +228,3 @@ try {
   publishState();
   await stop('start failed');
 }
-

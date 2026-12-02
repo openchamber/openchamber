@@ -1219,7 +1219,7 @@ const maybeShowNativeNotification = (rawInput) => {
 
   if (macNotifier?.available) {
     const tag = readTrimmedString(payload.tag) || null;
-    const url = notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey) });
+    const url = notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
     macNotifier.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
     if (sessionId) sessionsWithHelperNotifications.add(sessionId);
     return;
@@ -1722,12 +1722,14 @@ const readDeepLinkQueryParam = (raw, name) => {
 };
 
 const openNotificationLink = async ({ value: id, raw }) => {
-  if (notificationClicks.click(id)) return;
   const sessionId = readDeepLinkQueryParam(raw, 'session');
+  if (!(sessionId && !primaryEventWindow()) && notificationClicks.click(id)) return;
   if (sessionId) {
     const sessionLink = new URL(`${DEEP_LINK_PROTOCOL}://session/${encodeURIComponent(sessionId)}`);
-    const hostId = readDeepLinkQueryParam(raw, 'host');
-    if (hostId) sessionLink.searchParams.set('host', hostId);
+    for (const name of ['host', 'message']) {
+      const value = readDeepLinkQueryParam(raw, name);
+      if (value) sessionLink.searchParams.set(name, value);
+    }
     handleDeepLinks([sessionLink.href]);
     return;
   }

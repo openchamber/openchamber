@@ -23,4 +23,3 @@ export interface ManagedOpenCodeLaunchSpec {
   env?: ProcessEnvironment;
   nodeVersion?: string | null;
 }
-

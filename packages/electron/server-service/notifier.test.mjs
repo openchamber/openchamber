@@ -68,3 +68,7 @@ test('a pull request notification shown without the app links by an id the serve
   assert.equal(line.url, 'openchamber://notification/c-1');
   assert.ok(!JSON.stringify(line).includes('github.com'));
 });
+
+test('a reply notification shown without the app opens its session at that message', () => {
+  assert.equal(JSON.parse(notifierLine({ title: 'Reply', sessionId: 'ses_1', messageId: 'msg 9' })).url, 'openchamber://session/ses_1?message=msg%209');
+});

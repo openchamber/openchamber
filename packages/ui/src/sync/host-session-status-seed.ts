@@ -55,12 +55,11 @@ const isHeldHere = (sessionId: string, activeSessionIds: ReadonlySet<string>): b
   !activeSessionIds.has(sessionId) && hasBackgroundWork(sessionId, activeSessionIds)
 );
 
-let inFlight: { runtimeKey: string; promise: Promise<void> } | null = null;
-let readAgain = false;
+let inFlight: { runtimeKey: string; promise: Promise<void>; readAgain: boolean } | null = null;
 
 export const reseedGlobalSessionStatusFromHost = (): Promise<void> => {
   if (!inFlight || inFlight.runtimeKey !== getRuntimeKey()) return seedGlobalSessionStatusFromHost();
-  readAgain = true;
+  inFlight.readAgain = true;
   return inFlight.promise;
 };
 
@@ -210,12 +209,11 @@ export const seedGlobalSessionStatusFromHost = (read = readHostSnapshot): Promis
     if (snapshot.context) seedSessionContextFromHost(new Map(Object.entries(snapshot.context)), contextSince);
   })().finally(() => {
     if (inFlight?.promise !== promise) return;
+    const again = inFlight.readAgain && getRuntimeKey() === runtimeKey;
     inFlight = null;
-    if (!readAgain) return;
-    readAgain = false;
-    void seedGlobalSessionStatusFromHost().catch(() => undefined);
+    if (again) void seedGlobalSessionStatusFromHost().catch(() => undefined);
   });
-  inFlight = { runtimeKey, promise };
+  inFlight = { runtimeKey, promise, readAgain: false };
   return promise;
 };
 
