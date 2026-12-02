@@ -5,6 +5,7 @@ import { readOpenCodeInfo } from './compatibility.js';
 import { waitForManagedPortRelease } from './network-runtime.js';
 import type { ManagedProcessCandidate, ManagedProcessRecovery, ManagedProcessRegistry } from './managed-process-registry.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLifecycleDependencies } from './lifecycle.js';
+import { MANAGED_PROXY_KEYS } from './managed-proxy-env.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 interface AdoptionTarget {
@@ -57,7 +58,7 @@ const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target:
 
   const expected = { ...target.env, ...target.launch.env };
   const launchKeys = [env[managedUserEnvironmentKeyList], expected[managedUserEnvironmentKeyList]].flatMap(value => value ? value.split(',') : []);
-  for (const name of new Set([...launchKeys, ...Object.keys(target.launch.env ?? {})])) {
+  for (const name of new Set([...launchKeys, ...Object.keys(target.launch.env ?? {}), ...MANAGED_PROXY_KEYS])) {
     if (name === 'OPENCODE_PASSWORD' || name === 'OPENCODE_SERVER_PASSWORD') continue;
     const oldValue = env[name];
     const previous = target.previousDirectory;

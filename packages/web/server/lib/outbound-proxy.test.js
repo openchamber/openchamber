@@ -24,10 +24,18 @@ describe('resolveOutboundProxyEnv', () => {
     expect(resolveOutboundProxyEnv({ NO_PROXY: 'internal.example' })).toBeNull();
   });
 
+  it('lets an empty variable fall back to the other spelling and keeps a bypass-all list', () => {
+    expect(resolveOutboundProxyEnv({ HTTPS_PROXY: '', https_proxy: 'http://proxy:7897' })).toEqual({
+      HTTPS_PROXY: 'http://proxy:7897',
+      NO_PROXY: 'localhost,127.0.0.1,::1,[::1]',
+    });
+    expect(resolveOutboundProxyEnv({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: '*' })).toEqual({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: '*' });
+  });
+
   it('reads either case and always bypasses loopback', () => {
     expect(resolveOutboundProxyEnv({ https_proxy: 'http://proxy:7897', no_proxy: 'corp.example, 127.0.0.1' })).toEqual({
       HTTPS_PROXY: 'http://proxy:7897',
-      NO_PROXY: 'corp.example,127.0.0.1,localhost,::1',
+      NO_PROXY: 'corp.example,127.0.0.1,localhost,::1,[::1]',
     });
   });
 });
@@ -227,9 +235,9 @@ describe('applyOutboundProxyFromEnv', () => {
     const env = { HTTP_PROXY: 'http://proxy:3128' };
     const setGlobalProxyFromEnv = vi.fn();
     expect(applyOutboundProxyFromEnv({ env, httpModule: { setGlobalProxyFromEnv } })).toBe(true);
-    expect(env.NO_PROXY).toBe('localhost,127.0.0.1,::1');
-    expect(env.no_proxy).toBe('localhost,127.0.0.1,::1');
-    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1' });
+    expect(env.NO_PROXY).toBe('localhost,127.0.0.1,::1,[::1]');
+    expect(env.no_proxy).toBe('localhost,127.0.0.1,::1,[::1]');
+    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1,[::1]' });
   });
 
   it('sends fetch through the proxy and keeps loopback direct in a real Node process', () => {

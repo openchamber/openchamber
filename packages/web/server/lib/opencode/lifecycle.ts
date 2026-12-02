@@ -21,7 +21,7 @@ import type { Application } from '../shared/http-contracts.js';
 import type { DiagnosticJournal } from '../diagnostics/contracts.js';
 import type { EnvironmentVariables, ProcessEnvironment } from '../environment/variables.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
-import { managedOpenCodeSpawnEnv } from './managed-proxy-env.js';
+import { managedOpenCodeSpawnEnv, setActiveOpenCodeProxy } from './managed-proxy-env.js';
 
 export type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
 export type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
@@ -430,6 +430,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     const launchSpec = resolveManagedOpenCodeLaunchSpec(sourceBinary);
     const spawnEnv = managedOpenCodeSpawnEnv(processEnv, launchSpec);
     managedProcessEnv = spawnEnv.env;
+    setActiveOpenCodeProxy(spawnEnv.proxy);
     const binary = launchSpec?.binary || sourceBinary;
     const launchWrapperType = launchSpec?.binary && launchSpec.wrapperType || null;
     const prefixArgs = launchSpec?.binary && Array.isArray(launchSpec.args) ? launchSpec.args : [];
@@ -862,15 +863,18 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     }
   };
 
+  let adoptedProxy: ReturnType<typeof managedOpenCodeSpawnEnv>['proxy'] | null = null;
   const recoverOpenCodeAtStartup = async (allowAdoption: boolean) => {
     if (managedProcessRegistry?.supportsRecovery) return recoverManagedOpenCode({
       registry: managedProcessRegistry, adoption: managedAdoption, env, state, allowAdoption, diagnosticJournal,
       serveArgs: managedServeArgs, setOpenCodePort, setDetectedOpenCodeApiPrefix, syncToHmrState,
-      publishEnvironment: (childEnv) => { managedProcessEnv = childEnv; },
+      publishEnvironment: (childEnv) => { managedProcessEnv = childEnv; setActiveOpenCodeProxy(adoptedProxy); },
       prepareTarget: async () => {
         const { launch, version } = await prepareManagedLaunch();
         const { processEnv } = await prepareManagedEnvironment();
-        return { launch, version, env: processEnv };
+        const spawnEnv = managedOpenCodeSpawnEnv(processEnv, launch);
+        adoptedProxy = spawnEnv.proxy;
+        return { launch, version, env: spawnEnv.env };
       },
     });
     try {

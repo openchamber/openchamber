@@ -46,11 +46,19 @@ describe('the managed OpenCode child behind a proxy', () => {
       direct.push(request.url);
       response.end('direct');
     });
+    const ipv6 = http.createServer((request, response) => {
+      direct.push(`[::1]${request.url}`);
+      response.end('direct');
+    });
+    ipv6.listen(0, '::1');
+    await once(ipv6, 'listening');
+    servers.push(ipv6);
     servers.push(proxy, local, target);
     const program = `(async () => {
       const outbound = await fetch('http://models.proxy-test.invalid/v1/chat').then((r) => r.text(), (error) => 'failed: ' + (error.cause?.code ?? error.message));
       const loopback = await fetch('http://127.0.0.1:${local.address().port}/agent-tool').then((r) => r.text());
-      console.log(JSON.stringify({ outbound, loopback }));
+      const loopback6 = await fetch('http://[::1]:${ipv6.address().port}/agent-tool').then((r) => r.text(), (error) => 'failed: ' + (error.cause?.code ?? error.message));
+      console.log(JSON.stringify({ outbound, loopback, loopback6 }));
     })()`;
     return { proxied, direct, proxyUrl: `http://127.0.0.1:${proxy.address().port}`, program };
   };
@@ -64,9 +72,9 @@ describe('the managed OpenCode child behind a proxy', () => {
     });
     const result = await runChild(env, stand.program);
     expect(result.code, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual({ outbound: 'through the proxy: /v1/chat', loopback: 'direct' });
+    expect(JSON.parse(result.stdout)).toEqual({ outbound: 'through the proxy: /v1/chat', loopback: 'direct', loopback6: 'direct' });
     expect(stand.proxied).toEqual(['CONNECT models.proxy-test.invalid:80']);
-    expect(stand.direct).toEqual(['/agent-tool']);
+    expect(stand.direct).toEqual(['/agent-tool', '[::1]/agent-tool']);
   });
 
   it('the same child without the flag would bypass the proxy', async () => {
@@ -81,10 +89,27 @@ describe('the managed OpenCode child behind a proxy', () => {
   });
 
   it('keeps loopback in NO_PROXY and adds nothing when no proxy is set', () => {
-    expect(managedOpenCodeProxyEnv({ PATH: '/bin' }, { usesNode: true, nodeVersion: '24.22.1' })).toEqual({ env: {}, proxy: { state: 'none' } });
-    const { env, proxy } = managedOpenCodeProxyEnv({ HTTPS_PROXY: 'http://corp:3128', NO_PROXY: 'corp.local' }, { usesNode: false, nodeVersion: null });
+    expect(managedOpenCodeProxyEnv({ PATH: '/bin' }, { wrapperType: 'bundled-server', nodeVersion: '24.22.1' })).toEqual({ env: {}, proxy: { state: 'none' } });
+    const { env, proxy } = managedOpenCodeProxyEnv({ HTTPS_PROXY: 'http://corp:3128', NO_PROXY: 'corp.local' }, { wrapperType: null });
     expect(proxy).toEqual({ state: 'env' });
-    expect(env).toEqual({ NO_PROXY: 'corp.local,localhost,127.0.0.1,::1', no_proxy: 'corp.local,localhost,127.0.0.1,::1' });
+    expect(env).toEqual({
+      NO_PROXY: 'corp.local,localhost,127.0.0.1,::1,[::1]', no_proxy: 'corp.local,localhost,127.0.0.1,::1,[::1]',
+      HTTPS_PROXY: 'http://corp:3128', https_proxy: 'http://corp:3128',
+    });
+    expect(managedOpenCodeProxyEnv({ HTTP_PROXY: 'http://corp:3128', no_proxy: '*' }, { wrapperType: null }).env.NO_PROXY).toBe('*');
+  });
+
+  it('hands the child one proxy in both spellings, the Settings value over an inherited one', () => {
+    const { env } = managedOpenCodeSpawnEnv({ https_proxy: 'http://inherited:1', HTTPS_PROXY: 'http://from-settings:2', HTTP_PROXY: '' , http_proxy: 'http://lower:3' }, { wrapperType: null });
+    expect([env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy]).toEqual(['http://from-settings:2', 'http://from-settings:2', 'http://lower:3', 'http://lower:3']);
+  });
+
+  it('turns the proxy on for every Node launcher, and warns only where OpenCode itself runs on Node', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(managedOpenCodeSpawnEnv({ HTTP_PROXY: 'http://corp:3128' }, { wrapperType: 'node-launcher' }).env.NODE_USE_ENV_PROXY).toBe('1');
+    expect(managedOpenCodeSpawnEnv({ HTTP_PROXY: 'http://corp:3128' }, { wrapperType: 'node-shebang' }).env.NODE_USE_ENV_PROXY).toBe('1');
+    expect(managedOpenCodeSpawnEnv({ HTTP_PROXY: 'http://corp:3128' }, { wrapperType: 'native-wrapper' }).env.NODE_USE_ENV_PROXY).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('on a Node that cannot use the proxy, says so instead of going direct quietly', () => {

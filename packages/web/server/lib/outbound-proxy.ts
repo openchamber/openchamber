@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { isEnterpriseMode } from './enterprise-mode.js';
 import { isString } from './shared/object-guards.js';
 
-const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1'];
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
-const readVariable = (env: NodeJS.ProcessEnv, name: string) => String(env[name] ?? env[name.toLowerCase()] ?? '').trim();
+const readVariable = (env: NodeJS.ProcessEnv, name: string) => String(env[name]?.trim() || env[name.toLowerCase()]?.trim() || '').trim();
 
 interface ProxyEnv {
   NO_PROXY: string;
@@ -27,6 +27,7 @@ export const outboundProxyUrlSchema = z.string().trim().max(2048).transform((val
 
 const bypassEntries = (env: NodeJS.ProcessEnv) => {
   const entries = readVariable(env, 'NO_PROXY').split(',').map((entry) => entry.trim()).filter(Boolean);
+  if (entries.includes('*')) return ['*'];
   for (const host of LOOPBACK_HOSTS) {
     if (!entries.includes(host)) entries.push(host);
   }

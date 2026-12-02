@@ -168,8 +168,17 @@ export const isSupportedBundledNodeVersion = (version: string | undefined | null
   return major >= MIN_BUNDLED_NODE_MAJOR_AFTER_22 || (major === MIN_BUNDLED_NODE_MAJOR && minor >= MIN_BUNDLED_NODE_MINOR_FOR_22);
 };
 
+const fileIdentity = (file: string): string => {
+  try {
+    const stat = fs.statSync(file);
+    return `${file}:${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return file;
+  }
+};
+
 const externalNodeVersion = (nodeBinary: string): string => {
-  const key = canonicalPath(nodeBinary);
+  const key = fileIdentity(canonicalPath(nodeBinary));
   const cached = nodeVersionCache.get(key);
   if (cached !== undefined) return cached;
   const result = spawnSync(nodeBinary, [

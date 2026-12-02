@@ -22,25 +22,42 @@ export const nodeHonorsProxyEnv = (version: string | null | undefined): boolean 
   return major >= 25;
 };
 
-export const managedOpenCodeProxyEnv = (
-  env: NodeJS.ProcessEnv,
-  runtime: { usesNode: boolean; nodeVersion: string | null },
-): ManagedOpenCodeProxyLaunch => {
+const NODE_WRAPPERS = new Set(['bundled-server', 'node-shebang', 'node-launcher']);
+
+export type ManagedOpenCodeRuntime = { wrapperType?: string | null | undefined; nodeVersion?: string | null | undefined };
+
+export const managedOpenCodeProxyEnv = (env: NodeJS.ProcessEnv, runtime: ManagedOpenCodeRuntime): ManagedOpenCodeProxyLaunch => {
   const proxyEnv = resolveOutboundProxyEnv(env);
   if (!proxyEnv) return { env: {}, proxy: { state: 'none' } };
-  const bypass = { NO_PROXY: proxyEnv.NO_PROXY, no_proxy: proxyEnv.NO_PROXY };
-  if (!runtime.usesNode) return { env: bypass, proxy: { state: 'env' } };
-  if (nodeHonorsProxyEnv(runtime.nodeVersion)) return { env: { ...bypass, NODE_USE_ENV_PROXY: '1' }, proxy: { state: 'env' } };
-  return { env: bypass, proxy: { state: 'unsupported-node', nodeVersion: runtime.nodeVersion } };
+  const vars: ManagedOpenCodeProxyLaunch['env'] = { NO_PROXY: proxyEnv.NO_PROXY, no_proxy: proxyEnv.NO_PROXY };
+  for (const [name, value] of [['HTTP_PROXY', proxyEnv.HTTP_PROXY], ['HTTPS_PROXY', proxyEnv.HTTPS_PROXY]] as const) {
+    if (!value) continue;
+    vars[name] = value;
+    vars[name.toLowerCase()] = value;
+  }
+  const wrapper = runtime.wrapperType ?? null;
+  if (!wrapper || !NODE_WRAPPERS.has(wrapper)) return { env: vars, proxy: { state: 'env' } };
+  if (wrapper !== 'bundled-server' || nodeHonorsProxyEnv(runtime.nodeVersion)) return { env: { ...vars, NODE_USE_ENV_PROXY: '1' }, proxy: { state: 'env' } };
+  return { env: vars, proxy: { state: 'unsupported-node', nodeVersion: runtime.nodeVersion ?? null } };
 };
 
-type SpawnLaunch = { env?: ProcessEnvironment; wrapperType?: string | null; nodeVersion?: string | null } | null | undefined;
+type SpawnLaunch = (ManagedOpenCodeRuntime & { env?: ProcessEnvironment }) | null | undefined;
 
 export const managedOpenCodeSpawnEnv = (processEnv: ProcessEnvironment | undefined, launch: SpawnLaunch) => {
   const base: ProcessEnvironment = { ...processEnv, ...launch?.env };
-  const { env, proxy } = managedOpenCodeProxyEnv(base, { usesNode: launch?.wrapperType === 'bundled-server', nodeVersion: launch?.nodeVersion ?? null });
+  const { env, proxy } = managedOpenCodeProxyEnv(base, { wrapperType: launch?.wrapperType, nodeVersion: launch?.nodeVersion });
   if (proxy.state === 'unsupported-node') {
     console.warn(`[OpenCode] HTTP_PROXY/HTTPS_PROXY is set, but OpenCode runs on Node ${proxy.nodeVersion ?? '(unknown version)'}, which cannot send requests through a proxy (Node 22.21+ or 24.5+ can). Model calls, web fetches and remote MCP servers will go direct.`);
   }
   return { env: { ...base, ...env }, proxy };
 };
+
+export const MANAGED_PROXY_KEYS = ['HTTP_PROXY', 'http_proxy', 'HTTPS_PROXY', 'https_proxy', 'NO_PROXY', 'no_proxy', 'NODE_USE_ENV_PROXY'];
+
+let activeProxy: ManagedOpenCodeProxy | null = null;
+
+export const setActiveOpenCodeProxy = (proxy: ManagedOpenCodeProxy | null) => {
+  activeProxy = proxy;
+};
+
+export const activeOpenCodeProxy = () => activeProxy;
