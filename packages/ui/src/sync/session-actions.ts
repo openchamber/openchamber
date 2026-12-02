@@ -2537,10 +2537,12 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
   const revertMessageID = transcriptCutForMessage(messages, messageId)
 
-  const prevRevert = state.session.find((candidate) => candidate.id === sessionId)?.revert
-  const sessions = [...state.session]
+  if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
+  assertRuntime()
+  const latestState = store.getState()
+  const prevRevert = latestState.session.find((candidate) => candidate.id === sessionId)?.revert
+  const sessions = [...latestState.session]
   const sessionIdx = sessions.findIndex((s) => s.id === sessionId)
-
   if (sessionIdx >= 0) {
     sessions[sessionIdx] = { ...sessions[sessionIdx], revert: { messageID: revertMessageID } }
     store.setState({ session: sessions })
@@ -2567,9 +2569,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
 
   try {
-    if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
-    assertRuntime()
-    await cascadeRevertToDescendants(getDescendantSessions(sessionId), descendantRevertCutoff(state, targetMessage), assertRuntime)
+    await cascadeRevertToDescendants(getDescendantSessions(sessionId), descendantRevertCutoff(latestState, targetMessage), assertRuntime)
     const { session: revertedSession, staged } = await stageAndReadRevert(sessionId, revertMessageID, directory, assertRuntime)
     const updated = [...store.getState().session]
     const idx = updated.findIndex((s) => s.id === sessionId)

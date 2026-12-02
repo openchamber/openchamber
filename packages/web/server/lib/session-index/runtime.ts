@@ -16,7 +16,7 @@ const wrappedSchema = z.object({ data: jsonSchema });
 const READ_TIMEOUT_MS = 15_000;
 const PAGE_SIZE = 500;
 const FALLBACK_PAGE_SIZE = 200;
-const REBUILD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
+const REBUILD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 10_000, 30_000];
 
 const newestFirst = (left: IndexedSession, right: IndexedSession) =>
   right.updated - left.updated || Buffer.compare(Buffer.from(right.id), Buffer.from(left.id));
@@ -60,32 +60,41 @@ export const createSessionIndexRuntime = ({
     onEntry: (entry) => {
       if (entry.hidden) hiddenSessions.add(entry.id);
     },
+    onStale: () => {
+      scheduleRebuild(connection, 0);
+    },
   });
 
   let connection = 0;
+  let connected = false;
   let rebuildRetry: ReturnType<typeof setTimeout> | null = null;
   const clearRebuildRetry = () => {
     if (rebuildRetry !== null) clearTimeout(rebuildRetry);
     rebuildRetry = null;
   };
-  const markStale = () => {
-    connection += 1;
-    clearRebuildRetry();
-    index.markStale();
-  };
-  const rebuild = async (generation: number, attempt: number) => {
-    if (await index.rebuild() || connection !== generation) return;
-    const delay = REBUILD_RETRY_DELAYS_MS[attempt];
-    if (delay === undefined) return;
+  const scheduleRebuild = (generation: number, attempt: number) => {
+    if (!connected || connection !== generation || rebuildRetry !== null) return;
+    const delay = REBUILD_RETRY_DELAYS_MS[Math.min(attempt, REBUILD_RETRY_DELAYS_MS.length - 1)];
     rebuildRetry = setTimeout(() => {
       rebuildRetry = null;
       void rebuild(generation, attempt + 1);
     }, delay);
     rebuildRetry.unref();
   };
+  const markStale = () => {
+    connected = false;
+    connection += 1;
+    clearRebuildRetry();
+    index.markStale();
+  };
+  const rebuild = async (generation: number, attempt: number) => {
+    if (await index.rebuild() || !connected || connection !== generation) return;
+    scheduleRebuild(generation, attempt);
+  };
   globalEventHub.subscribeStatus((status) => {
     if (status.type === 'disconnect' || status.type === 'error') markStale();
     else if (status.type === 'connect') {
+      connected = true;
       clearRebuildRetry();
       void rebuild(++connection, 0);
     }

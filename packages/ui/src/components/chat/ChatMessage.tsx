@@ -428,7 +428,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 
     const handleRevert = React.useCallback(() => {
         if (!sessionId || !message.info.id) return;
-        useSessionUIStore.getState().revertToMessage(sessionId, message.info.id);
+        void useSessionUIStore.getState().revertToMessage(sessionId, message.info.id).catch(() => undefined);
     }, [sessionId, message.info.id]);
 
     const guestActionEntries = useGuestActions();

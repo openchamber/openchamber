@@ -85,7 +85,7 @@ export function createUserActions(shell: HTMLElement) {
     };
     const revertMessage = () => {
         const { id, sessionID } = input.message.info;
-        if (id && sessionID) void useSessionUIStore.getState().revertToMessage(sessionID, id);
+        if (id && sessionID) void useSessionUIStore.getState().revertToMessage(sessionID, id).catch(() => undefined);
     };
     const close = (restoreFocus: boolean) => {
         if (!overlay) return;

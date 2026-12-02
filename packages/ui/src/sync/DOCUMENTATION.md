@@ -1185,11 +1185,16 @@ children would read as their deletion and clear their tabs, folders and drafts.
 - **What loads everything it acts on.** A lineage action loads its lineage
   first and stops when that fails. `ensureChildrenLoaded` resolves true only
   when every indexed child down the tree is held (false for a failed list, a
-  failed read of a still-linked child, or more than 32 levels);
-  `ensureLineageLoaded` repeats it over the lineage the action walks, review
-  edges included, until no new session appears. After a stream gap the map is
-  stale until a read that started after the gap succeeds: display keeps using
-  it, an action waits for that read and stops when it fails. Before walking
+  failed read of a still-linked child, or more than 32 levels); when the child
+  index is unavailable (`503` or stale), it falls back to reading OpenCode's
+  session list directly so revert and restore find both native and
+  metadata-linked children and reconcile taken-over records, and removes
+  indexed children that OpenCode confirms gone (`404`, guarded by per-session
+  mutation revision) instead of failing the whole action. `ensureLineageLoaded` repeats it over the lineage the action
+  walks, review edges included, until no new session appears. After a stream
+  gap the map is stale until a read that started after the gap succeeds:
+  display keeps using it, an action waits for that read and stops when it
+  fails. Before walking
   the lineage, held children whose parent differs from the map are read again,
   and the action takes its descendants from that lineage, not from the rows
   (archived state included, so Restore sees children archived meanwhile, and a
