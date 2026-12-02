@@ -110,7 +110,8 @@ loading session, an expanded composer and a pinned chat show the dock as
 before.
 
 On a phone the dock's body is clamped to the room above the keyboard
-(`useMobileAutocompleteMaxHeight`). iOS Safari raises the keyboard after the
+(`useMobileAutocompleteMaxHeight`), up to the top of `<main>`; the lead
+digest bound is `/btw`'s alone. iOS Safari raises the keyboard after the
 answer box takes focus, so the clamp shrinks the body under a box Safari has
 already revealed, and Safari does not reveal it again until the first
 keystroke. The dock therefore scrolls the focused field back into view
