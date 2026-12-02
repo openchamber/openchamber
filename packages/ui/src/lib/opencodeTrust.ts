@@ -38,7 +38,7 @@ type PendingOpenCodeTrustRequest = {
 
 let pendingRequest: PendingOpenCodeTrustRequest | null = null;
 const listeners = new Set<() => void>();
-const inFlight = new Map<string, { request: Promise<boolean>; spellings: Set<string> }>();
+const inFlight = new Map<string, { request: Promise<boolean>; spellings: Set<string>; owners: Map<() => boolean, boolean> }>();
 const declined = new Set<string>();
 const paused = new Map<string, string>();
 let promptQueue: Promise<unknown> = Promise.resolve();
@@ -165,17 +165,31 @@ const askForTrust = (assessment: OpenCodeTrustAssessment, generation: number, sp
   show(assessment);
 });
 
-export const requestOpenCodeTrust = (directory: string, { deliberate, background = false, throwOnError = false, alias }: { deliberate: boolean; background?: boolean; throwOnError?: boolean; alias?: string }): Promise<boolean> => {
-  const resultForCaller = (request: Promise<boolean>): Promise<boolean> => throwOnError ? request : request.catch((error) => {
-    console.warn('[opencode-trust] Could not check the folder:', error);
-    return false;
-  });
+const alwaysCurrent = () => true;
+
+export const requestOpenCodeTrust = (directory: string, {
+  deliberate, background = false, throwOnError = false, alias, isCurrent = alwaysCurrent,
+}: { deliberate: boolean; background?: boolean; throwOnError?: boolean; alias?: string; isCurrent?: () => boolean }): Promise<boolean> => {
+  const generation = runtimeGeneration;
+  const ownsRequest = () => generation === runtimeGeneration && isCurrent();
+  if (!ownsRequest()) return Promise.resolve(false);
+  const resultForCaller = (request: Promise<boolean>) => request.then(
+    (trusted) => ownsRequest() && trusted,
+    (error) => {
+      if (!ownsRequest()) return false;
+      if (throwOnError) throw error;
+      console.warn('[opencode-trust] Could not check the folder:', error);
+      return false;
+    },
+  );
   const existing = inFlight.get(directory);
   if (existing) {
     if (alias) existing.spellings.add(alias);
+    if (deliberate || !existing.owners.has(isCurrent)) existing.owners.set(isCurrent, deliberate);
     return resultForCaller(existing.request);
   }
   const spellings = new Set([directory, ...(alias ? [alias] : [])]);
+  const owners = new Map([[isCurrent, deliberate]]);
   const stillDeclined = (resolved: string): false => {
     if (paused.has(resolved) && [...spellings].some((spelling) => !paused.has(spelling))) {
       pauseFolder(resolved, spellings);
@@ -183,32 +197,39 @@ export const requestOpenCodeTrust = (directory: string, { deliberate, background
     }
     return false;
   };
-  const generation = runtimeGeneration;
-  const request = (async () => {
-    const assessment = await (background
-      ? runBackgroundNetworkTask(() => generation === runtimeGeneration ? fetchAssessment(directory) : Promise.resolve(null))
-      : fetchAssessment(directory));
-    if (!assessment || generation !== runtimeGeneration) return false;
+  const currentIntent = () => {
+    if (generation !== runtimeGeneration) return null;
+    if (owners.size === 1 && owners.has(alwaysCurrent)) return deliberate ? 'deliberate' : 'background';
+    let hasBackgroundOwner = false;
+    for (const [current, wantsPrompt] of owners) {
+      if (!current()) continue;
+      if (wantsPrompt) return 'deliberate';
+      hasBackgroundOwner = true;
+    }
+    return hasBackgroundOwner ? 'background' : null;
+  };
+  const readWhileOwned = () => currentIntent() ? fetchAssessment(directory) : Promise.resolve(null);
+  const decisionAfterRead = (assessment: OpenCodeTrustAssessment | null | undefined) => {
+    const intent = currentIntent();
+    if (!assessment || !intent) return false;
     if (assessment.trusted) {
       clearOpenCodeTrustPause(assessment.directory);
       return true;
     }
-    if (!deliberate && declined.has(`${assessment.directory}\n${assessment.fingerprint}`)) return stillDeclined(assessment.directory);
+    if (intent !== 'deliberate' && declined.has(`${assessment.directory}\n${assessment.fingerprint}`)) return stillDeclined(assessment.directory);
+    return assessment;
+  };
+  const request = (async () => {
+    const initial = decisionAfterRead(await (background ? runBackgroundNetworkTask(readWhileOwned) : readWhileOwned()));
+    if (initial === false || initial === true) return initial;
     const turn = promptQueue.then(async () => {
-      if (generation !== runtimeGeneration) return false;
-      const current = await fetchAssessment(directory);
-      if (generation !== runtimeGeneration) return false;
-      if (current.trusted) {
-        clearOpenCodeTrustPause(current.directory);
-        return true;
-      }
-      if (!deliberate && declined.has(`${current.directory}\n${current.fingerprint}`)) return stillDeclined(current.directory);
-      return askForTrust(current, generation, spellings);
+      const current = decisionAfterRead(await readWhileOwned());
+      return current === false || current === true ? current : askForTrust(current, generation, spellings);
     });
     promptQueue = turn.catch(() => undefined);
     return turn;
   })().finally(() => { if (inFlight.get(directory)?.request === request) inFlight.delete(directory); });
-  inFlight.set(directory, { request, spellings });
+  inFlight.set(directory, { request, spellings, owners });
   return resultForCaller(request);
 };
 
