@@ -85,9 +85,12 @@ stores own durable state and shared caches.
   priority over missing optional bundle parts. A sign-in in progress keeps its
   panel through reconnection. Failed and connected OAuth transports both permit
   fresh authorization because neither proves the stored grant authorizes tools.
-- After an MCP configuration write, a best-effort reload makes the new integration
-  available for OAuth. Failed connection attempts refresh status so `needs_auth`
-  can open sign-in; transport failures retain their failed state.
+- Installing an MCP server never restarts OpenCode, so replies running in any
+  session keep going. OpenCode's file watcher reads the new config and connects
+  the server itself; the install only refreshes status, and later status events
+  bring `connected`, `needs_auth` (which opens sign-in) or `failed`. A connect
+  sent right after the write races the watcher and answers "not found", which
+  the catalog used to show as a failed connection.
 
 ### Settings navigation and tracker reads
 
