@@ -356,7 +356,7 @@ none, and a session can allow what this layer denies. A user rule after ours
 (such as a project-wide allow-all) wins, which only puts the declaration back
 in that user's sessions. On the fallback path the same rules are merged into
 `OPENCODE_CONFIG_CONTENT` (`appendManagedPermissions`).
-- `packages/web/server/lib/opencode/model-discovery.js`: bounded custom-provider `/models` discovery and optional models.dev enrichment. It accepts only http(s), does not follow redirects, filters transport headers, never returns credentials, and treats models.dev failure as unenriched success. Edit requests may name the provider so the host can fall back to a stored credential when the form leaves the key blank — the key from OpenCode's credential store or, failing that, the provider's stored config entry (`settings.apiKey`, else the first `env` variable name that is set in the server environment) — but only while the form's base URL still matches the saved one, so a changed URL never receives the stored credential; an explicitly entered replacement key wins.
+- `packages/web/server/lib/opencode/model-discovery.ts`: bounded custom-provider `/models` discovery and optional models.dev enrichment. It accepts only http(s), does not follow redirects, filters transport headers, never returns credentials, and treats models.dev failure as unenriched success. Edit requests may name the provider so the host can fall back to a stored credential when the form leaves the key blank — the key from OpenCode's credential store or, failing that, the provider's stored config entry (`settings.apiKey`, else the first `env` variable name that is set in the server environment) — but only while the form's base URL still matches the saved one, so a changed URL never receives the stored credential; an explicitly entered replacement key wins. A model's declared `cost` travels with it in the shape a custom model stores (`input`, `output`, and an optional `cache` of `read` and `write`), read from `input`/`output` and from the `cacheRead`/`cache_read`/`cache.read` and `cacheWrite`/`cache_write`/`cache.write` spellings a gateway may choose.
 - `packages/web/server/lib/opencode/skill-routes.ts`: route registration for skill config CRUD, supporting files, and skills catalog scan/install flows.
 - `packages/web/server/lib/opencode/external-skill-switches.ts`: builds the skill-list response, with the switch that turns off `.claude` skills read from the managed OpenCode's launch environment, for the web route and the VS Code bridge alike.
 - `packages/web/server/lib/opencode/proxy.js`: OpenCode API/SSE forwarding and readiness-gate route registration.
@@ -391,6 +391,21 @@ what it cannot edit and a request cannot add a new one. The form uses only
 editable categories in newly discovered or inherited lists. The save merges
 `tools`, `input`, and `output` individually, keeping stored values for any
 omitted fields. An unrecognized entry is written back exactly as stored.
+
+### Why a declared price is dropped instead of repaired
+
+A gateway that bills its own models publishes the price on `/models` in USD per
+million tokens, in the shape the custom-provider form writes. OpenCode needs
+`input` and `output` in a `cost`, so discovery keeps a declared price only when
+both are numbers of 0 or more and drops it otherwise — a string, a null, a
+negative value, a tiered list or a single entry with a `tier` (discovery
+imports base prices only) — while keeping the model, because a model the
+form no longer lists is worse than one without a price. Cache prices are
+optional there, so a missing `cacheRead`/`cache_read`/`cache.read` leaves that
+field out instead of writing a zero, which would claim a free cache the gateway
+never declared. A cache amount the gateway sends but gets wrong drops the whole
+price, the same rule the form's parser applies: keeping the rest would bill
+that cache traffic as free.
 
 ### Why worktree discovery has a separate config reader
 

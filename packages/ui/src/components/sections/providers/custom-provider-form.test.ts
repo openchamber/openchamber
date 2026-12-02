@@ -889,6 +889,35 @@ describe('custom model prices', () => {
     expect(save(baseForm()).result?.config.models['model-a']).not.toHaveProperty('cost');
   });
 
+  test('a price the gateway declared arrives in the row and saves like a typed one', () => {
+    const discovered = modelDiscoveryResponseSchema.parse({
+      models: [{ id: 'glm-4.6', name: 'GLM 4.6', cost: { input: 0.6, output: 2.2, cache: { read: 0.11 } } }],
+    }).models[0];
+    const form = baseForm({ models: [modelRowFromDiscovery(discovered)] });
+    expect(pricesOf(form)).toEqual([{ inputPrice: '0.6', outputPrice: '2.2', cacheReadPrice: '0.11', cacheWritePrice: '', saved: false }]);
+    expect(save(form).result?.config.models['glm-4.6'].cost).toEqual({ input: 0.6, output: 2.2, cache: { read: 0.11 } });
+  });
+
+  test('an unusable discovered price leaves the row empty and keeps the model', () => {
+    const { models } = modelDiscoveryResponseSchema.parse({
+      models: [
+        { id: 'no-output', name: 'no-output', cost: { input: 1 } },
+        { id: 'negative', name: 'negative', cost: { input: 1, output: -2 } },
+        { id: 'bad-cache', name: 'bad-cache', cost: { input: 1, output: 2, cache: { read: -1 } } },
+        { id: 'tiers', name: 'tiers', cost: [{ input: 1, output: 2 }] },
+      ],
+    });
+    expect(models.map((model) => model.id)).toEqual(['no-output', 'negative', 'bad-cache', 'tiers']);
+    const form = baseForm({ models: models.map(modelRowFromDiscovery) });
+    expect(pricesOf(form)).toEqual(models.map(() => ({ inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '', saved: false })));
+  });
+
+  test('a model discovered without a price keeps the row empty and saves none', () => {
+    const form = baseForm({ models: [modelRowFromDiscovery({ id: 'plain', name: 'plain' })] });
+    expect(pricesOf(form)).toEqual([{ inputPrice: '', outputPrice: '', cacheReadPrice: '', cacheWritePrice: '', saved: false }]);
+    expect(save(form).result?.config.models.plain).not.toHaveProperty('cost');
+  });
+
   test('editing shows the stored base price, and saves it only once the user changes it', () => {
     const form = providerToEditFormState(live, stored({ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } }));
     expect(pricesOf(form)).toEqual([{ inputPrice: '3', outputPrice: '15', cacheReadPrice: '0.3', cacheWritePrice: '3.75', saved: true }]);

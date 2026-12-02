@@ -20,6 +20,7 @@ const storedPriceSchema = z.object({
   output: z.number().optional(),
   cache: z.object({ read: z.number().optional(), write: z.number().optional() }).optional(),
 });
+export type StoredPrice = z.infer<typeof storedPriceSchema>;
 export const storedCostSchema = z.union([storedPriceSchema, z.array(storedPriceSchema)]);
 export type StoredCost = z.infer<typeof storedCostSchema>;
 

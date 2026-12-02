@@ -2,10 +2,12 @@ import { z } from 'zod';
 import { editableCapabilities, resolveDiscoveredCapabilities } from './model-capabilities';
 import type { Model } from '@/lib/opencode/model';
 import type { CustomProviderIcon } from '@/lib/customProviderIcons';
+import type { DiscoveredModel } from './discovered-model';
 import { storedCapabilitiesSchema, storedCostSchema, storedLimitSchema, storedVariantsSchema, type InheritedCanonical, type StoredCost, type StoredProviderSource } from './stored-provider-entry';
-import { modelNumberConfig, modelNumberErrors, NO_PRICES, readStoredPrices, type ModelNumberErrors, type ModelPrice, type ModelPrices } from './model-numbers';
+import { modelNumberConfig, modelNumberErrors, declaredPriceFields, NO_PRICES, readStoredPrices, type ModelNumberErrors, type ModelPrice, type ModelPrices } from './model-numbers';
 
 export { storedProviderEntrySchema, type StoredProviderSource } from './stored-provider-entry';
+export { modelDiscoveryErrorSchema, modelDiscoveryResponseSchema, type DiscoveredModel } from './discovered-model';
 
 
 export const CUSTOM_PROVIDER_PROTOCOLS = {
@@ -215,26 +217,6 @@ export const createModelRow = (): ModelRow => ({
   ...NO_PRICES,
 });
 
-const discoveredLimitSchema = z.object({ context: z.number().optional(), output: z.number().optional() });
-const discoveredModelSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  limit: discoveredLimitSchema.optional(),
-  capabilities: storedCapabilitiesSchema.optional(),
-  metadata: z.object({
-    providerID: z.string(),
-    modelID: z.string(),
-    name: z.string().optional(),
-    limit: discoveredLimitSchema.optional(),
-    capabilities: storedCapabilitiesSchema.optional(),
-  }).optional(),
-});
-
-export const modelDiscoveryResponseSchema = z.object({ models: z.array(discoveredModelSchema) });
-export const modelDiscoveryErrorSchema = z.object({ error: z.string() });
-
-export type DiscoveredModel = z.infer<typeof discoveredModelSchema>;
-
 export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
   const metadata = model.metadata;
   const context = model.limit?.context ?? metadata?.limit?.context;
@@ -250,6 +232,7 @@ export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
     ...editableCapabilities(capabilities),
     tools: capabilities.tools ?? true,
     capabilitiesKnown: knownCapabilitiesOf(capabilities),
+    ...declaredPriceFields(model.cost),
     ...(describedByProvider
       ? { metadataSource: 'provider-api' as const }
       : metadata ? { metadataSource: 'models.dev' as const } : {}),
