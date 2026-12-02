@@ -101,6 +101,23 @@ describe('answerGuestMessage', () => {
     expect(refused).toMatchObject({ type: 'result', id: 'tracker-1', ok: false, code: 'NOT_GRANTED', error: 'This extension has no tracker.' });
   });
 
+  test('refuses a tracker request that does not match its schema', async () => {
+    // SAFETY: a panel can send any payload; the extra field is exactly what the bridge must refuse.
+    const message = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'tracker', id: 'tracker-bad',
+      payload: { op: 'list', options: { state: 'open', provider: 'linear' } },
+    } as GuestMessage;
+    let called = false;
+    const result = await answerGuestMessage(message, effects({
+      trackerRead: async () => {
+        called = true;
+        return { ok: false, code: 'NOT_GRANTED', message: 'This extension has no tracker.' };
+      },
+    }));
+    expect(called).toBe(false);
+    expect(result).toMatchObject({ type: 'result', id: 'tracker-bad', ok: false, code: 'HOST_REJECTED' });
+  });
+
   test('keeps valid tracker replies and rejects an incomplete one', async () => {
     const message: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'tracker', id: 'tracker-2', payload: { op: 'get', id: '10001' } };
     const item = {
