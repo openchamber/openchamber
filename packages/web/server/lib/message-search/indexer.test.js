@@ -678,6 +678,44 @@ describe.skipIf(!open)('message search index', () => {
     expect(optimizeSpy).toHaveBeenCalledTimes(1);
     optimizeSpy.mockRestore();
   });
+
+  it('warns and continues indexing remaining sessions if optimizeFts fails', async () => {
+    fake.session('keep');
+    fake.session('drop');
+    fake.user('keep', 'uk', 'initial kept term');
+    fake.user('drop', 'ud', 'dropped term');
+    await backfill();
+
+    fake.removeSession('drop');
+    fake.user('keep', 'uk2', 'freshly indexed term');
+    fake.touch('keep');
+
+    const warnings = [];
+    const failingIndexer = createMessageSearchIndexer({
+      store: {
+        ...store,
+        optimizeFts: () => {
+          throw new Error('corrupt FTS segment');
+        },
+      },
+      createClient: () => fake.client,
+      pageSize: 2,
+      liveDebounceMs: 0,
+      backfillPauseMs: 0,
+      logger: { warn: (...args) => warnings.push(args.join(' ')) },
+    });
+
+    failingIndexer.onConnected();
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (search('freshly').length > 0) break;
+    }
+
+    expect(warnings.some((line) => line.includes('FTS optimize failed'))).toBe(true);
+    expect(search('freshly')).toHaveLength(1);
+    failingIndexer.stop();
+    await failingIndexer.idle();
+  });
 });
 
 describe('snippets', () => {

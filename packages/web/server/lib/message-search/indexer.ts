@@ -419,7 +419,11 @@ export const createMessageSearchIndexer = ({
       deletedCount += 1;
     }
     if (deletedCount > 0) {
-      await store.optimizeFts?.();
+      try {
+        await store.optimizeFts?.();
+      } catch (error) {
+        logger.warn?.('[message-search] FTS optimize failed:', (hasMessage(error) ? error.message : undefined) ?? error);
+      }
     }
     let queued = 0;
     for (const rawSession of listed.values()) {

@@ -238,4 +238,20 @@ describe.skipIf(!open)('message search store', () => {
     postCloseCheck.close();
     expect(freelistAfter).toBe(0);
   });
+
+  it('skips close maintenance when skipMaintenance is passed', () => {
+    const connection = open(':memory:');
+    const executed = [];
+    const tracked = {
+      ...connection,
+      exec: (sql) => {
+        executed.push(sql);
+        connection.exec(sql);
+      },
+    };
+    const store = openMessageSearchStore(tracked);
+    executed.length = 0;
+    store.close({ skipMaintenance: true });
+    expect(executed).toEqual([]);
+  });
 });

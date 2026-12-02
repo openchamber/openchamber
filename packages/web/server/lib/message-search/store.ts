@@ -450,22 +450,24 @@ export const openMessageSearchStore = (
       connection.run("INSERT INTO messages_fts(messages_fts) VALUES('optimize')");
     },
 
-    close: () => {
-      try {
-        connection.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-        connection.exec('PRAGMA optimize');
-        const pageSize = Number(connection.get('PRAGMA page_size')?.page_size ?? 4096);
-        const freelistCount = Number(connection.get('PRAGMA freelist_count')?.freelist_count ?? 0);
-        if (freelistCount > 0 && freelistCount * pageSize >= shutdownVacuumBytes) {
-          try {
-            connection.exec('VACUUM');
-          } catch (error) {
-            console.warn('[message-search] VACUUM skipped on close:', error instanceof Error ? error.message : error);
-          }
+    close: (options?: { skipMaintenance?: boolean }) => {
+      if (!options?.skipMaintenance) {
+        try {
           connection.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+          connection.exec('PRAGMA optimize');
+          const pageSize = Number(connection.get('PRAGMA page_size')?.page_size ?? 4096);
+          const freelistCount = Number(connection.get('PRAGMA freelist_count')?.freelist_count ?? 0);
+          if (freelistCount > 0 && freelistCount * pageSize >= shutdownVacuumBytes) {
+            try {
+              connection.exec('VACUUM');
+            } catch (error) {
+              console.warn('[message-search] VACUUM skipped on close:', error instanceof Error ? error.message : error);
+            }
+            connection.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+          }
+        } catch (error) {
+          console.warn('[message-search] maintenance skipped on close:', error instanceof Error ? error.message : error);
         }
-      } catch (error) {
-        console.warn('[message-search] maintenance skipped on close:', error instanceof Error ? error.message : error);
       }
       connection.close();
     },

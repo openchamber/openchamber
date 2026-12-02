@@ -42,7 +42,7 @@ const wrapSyncStore = (store: MessageSearchStore): AsyncMessageSearchStore => ({
   search: async (...args) => store.search(...args),
   searchSessions: async (...args) => store.searchSessions(...args),
   optimizeFts: async () => store.optimizeFts(),
-  close: async () => store.close(),
+  close: async (...args) => store.close(...args),
 });
 
 const reconstructError = (name: string | undefined, message: string): Error => {
@@ -212,11 +212,11 @@ export const openMessageSearchWorkerStore = async (
       const reply = await send((id) => ({ id, method: 'optimizeFts', args: [] }));
       return reply.method === 'optimizeFts' ? reply.value : unexpectedReply('optimizeFts', reply.method);
     },
-    close: async () => {
+    close: async (...args) => {
       if (closed) return;
       closing = true;
       try {
-        await send((id) => ({ id, method: 'close', args: [] })).catch(() => undefined);
+        await send((id) => ({ id, method: 'close', args })).catch(() => undefined);
       } finally {
         closed = true;
         await worker.terminate();
@@ -294,13 +294,14 @@ export const createIdleClosingStore = async (
     markLifecycleComplete: () => withStore((store) => store.markLifecycleComplete()),
     search: (...args) => withStore((store) => store.search(...args)),
     searchSessions: (...args) => withStore((store) => store.searchSessions(...args)),
-    close: async () => {
+    optimizeFts: () => withStore((store) => store.optimizeFts()),
+    close: async (...args) => {
       closed = true;
       cancelIdle();
       const store = current;
       current = null;
       await closing;
-      if (store) await store.then((opened) => opened.close(), () => undefined);
+      if (store) await store.then((opened) => opened.close(...args), () => undefined);
     },
   };
 };
