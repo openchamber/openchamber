@@ -153,7 +153,11 @@ generic rendering.
 - Config folding preserves named entries from lower-priority documents. Policy
   decisions read every document because the effective document retains only the
   last policy list. Policy ordering and legacy resource spellings mirror
-  OpenCode; connected Console workspace statements are outside this read.
+  OpenCode. The pinned OpenCode returns a connected Console workspace's config
+  as one more document, so its policies are read too; that document can come
+  without a file path, and Settings then names no deciding file.
+  Provider policy matching uses the server's config paths to follow Windows
+  case-insensitive matching even when Settings runs on a different device.
 
 ### Transcript and result contracts
 

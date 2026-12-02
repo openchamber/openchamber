@@ -69,7 +69,6 @@ import { toJsonRecord } from "./json"
 import { projectProviderCatalog, type ProviderCatalog } from "./provider-catalog"
 import { readMessageThroughAncestors } from "./message-ownership"
 import {
-  deniesAnyProvider,
   mergeConfigDocuments,
   projectAgent,
   projectInboxMessage,
@@ -78,6 +77,7 @@ import {
   projectSession,
   projectVcs,
   readIntegrationPolicies,
+  readProviderPolicyConfig,
   type IntegrationPolicy,
 } from "./projection"
 
@@ -1708,9 +1708,9 @@ class OpencodeService {
     this.configCache.clear()
   }
 
-  async configDeniesAnyProvider(directory?: string | null): Promise<boolean> {
+  async getProviderPolicyConfig(directory: string | null) {
     const entries = await call("config.get", () => this.clientFor(this.resolveDirectory(directory)).config.get())
-    return deniesAnyProvider(entries)
+    return readProviderPolicyConfig(entries)
   }
 
   async getIntegrationPolicies(directory?: string | null): Promise<IntegrationPolicy[]> {

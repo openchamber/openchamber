@@ -1,6 +1,7 @@
 
 import type { OpenCodeClient } from "@opencode/client"
 import type { Config } from "@/lib/opencode/model"
+import { normalizePath } from "@/lib/pathNormalization"
 import type { ChildStoreManager } from "./child-store"
 import { getSessionMaterializationStatus } from "./materialization"
 import type { State } from "./types"
@@ -9,6 +10,7 @@ let _childStores: ChildStoreManager | null = null
 let _directory: string = ""
 let _registerSessionDirectory: ((sessionID: string, directory: string) => void) | null = null
 const configListeners = new Set<(directory: string, config: Config) => void>()
+const configCatalogListeners = new Map<() => void, string | null>()
 let cachedSessionManager: ChildStoreManager | null = null
 let cachedSessionSlices = new Map<string, State["session"]>()
 let cachedSessionsById = new Map<string, State["session"][number]>()
@@ -66,6 +68,20 @@ export function emitSyncConfigChanged(directory: string, config: Config): void {
   if (!directory) return
   for (const listener of configListeners) {
     listener(directory, config)
+  }
+}
+
+export function subscribeToConfigCatalogInvalidation(directory: string | null | undefined, listener: () => void): () => void {
+  configCatalogListeners.set(listener, normalizePath(directory))
+  return () => { configCatalogListeners.delete(listener) }
+}
+
+export function emitConfigCatalogInvalidated(directories: ReadonlySet<string> | null): void {
+  const invalidated = directories === null
+    ? null
+    : new Set([...directories].flatMap((directory) => normalizePath(directory) ?? []))
+  for (const [listener, directory] of configCatalogListeners) {
+    if (invalidated === null || (directory !== null && invalidated.has(directory))) listener()
   }
 }
 
