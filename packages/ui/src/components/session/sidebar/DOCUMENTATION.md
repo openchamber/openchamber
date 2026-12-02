@@ -1017,7 +1017,17 @@ clears the composer, which starts a fresh draft in the same place. A
 project draft switched to a new Chat takes its text along, and its row goes.
 Opening a row (`works/openSessionDraft.ts`) opens the draft at once with its
 text and server files through `pendingComposerRestore`; attachments stored on
-the server follow once downloaded, if the user is still on the draft. A draft
+the server follow once downloaded, if the user is still on the draft. A
+restored file keeps its stored attachment id (`draftAttachmentId`). Every save
+also names, by id only, each stored attachment no save from this window's
+composer has listed since the draft was opened (still downloading, failed to
+download, added on another device, or lost to a reload), so the server keeps
+it and recreates nothing; only an attachment a save listed and a later one
+leaves out counts as removed by the user. The list is taken when the save is
+called, not when its queued request runs. A composer emptied while such
+attachments exist saves instead of discarding the draft. Telling them apart by the file names cited in the text was rejected:
+two attachments can share a name, and the text can cite a file the user
+deleted. A draft
 started from a sidebar folder shows that folder in the composer and retains its
 folder target when saved and reopened. The label and the send take the folder
 from one scope (`sync/draft-folder-target.ts`): the directory the sidebar opened the

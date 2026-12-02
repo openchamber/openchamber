@@ -4,7 +4,7 @@ import React from 'react';
 import { workDraftIdOfComposerKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import { SessionDraftTooLargeError, useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
+import { hasUnloadedSessionDraftAttachments, SessionDraftTooLargeError, useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { useInputStore } from '@/sync/input-store';
 import { useComposerTextEffect, type ComposerText } from './composerText';
@@ -36,7 +36,7 @@ const hasContent = (snapshot: Snapshot): boolean => Boolean(snapshot.text.trim()
 
 const publish = (snapshot: Snapshot, hadContent: boolean, onTooLarge: () => void): void => {
   const drafts = useSessionDraftsStore.getState();
-  if (!hasContent(snapshot)) {
+  if (!hasContent(snapshot) && !hasUnloadedSessionDraftAttachments(snapshot.draftId)) {
     if (hadContent) void drafts.discard(snapshot.draftId).catch(() => undefined);
     return;
   }

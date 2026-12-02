@@ -23,6 +23,7 @@ export interface AttachedFile {
     vscodeSource?: 'file' | 'selection';
     agentPath?: string;
     sourceDocumentId?: string;
+    draftAttachmentId?: string;
     saveOnSend?: boolean;
     saveCopyOnSend?: boolean;
     original?: { mimeType: string; dataUrl: string; saveOnSend?: boolean };
