@@ -100,7 +100,14 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
       repositories stay listed. The root's own `.git` is never reported: the client
       decides whether the root or a discovered repository is the one a
       surface works in. `node_modules`, `dist`, `build`, `.venv`, `target`
-      and `.next` are skipped. Symlinked directories are followed, each real
+      and `.next` are skipped, and so is every folder the closest
+      repository holding it ignores (the root when it is a repository, or a
+      discovered one), read once per repository with
+      `git ls-files --others --ignored --exclude-standard --directory`. A
+      folder that is no repository applies no ignore rules. All reads of
+      one request share one check-ignore timeout (2500 ms by default), so a
+      slow mount delays the answer by that much at most; a failed read, or
+      one past that time, hides nothing. Symlinked directories are followed, each real
       directory is walked once, and repositories are reported under the link
       path. `complete` is `false` when either pass left folders unread
       because the budget ran out, when a folder below the root could not be
@@ -243,6 +250,10 @@ twelve children. Workspace search applies the same timeout and fallback to its
 ### Why repository discovery hides linked worktrees of the root repository
 
 A linked worktree inside the project (`.worktrees/feature`, with a `.git` file pointing back into the root's `.git/worktrees`) is another checkout of the root repository, so listing it gave the Changes panel a second group for the same repository under another name, with its own branch and commit box. The walk compares common git directories (the `commondir` a linked worktree's git directory names) and drops a match together with its subtree, whose submodules are copies of the root's. The check runs on the server, where the `.git` file can be read, rather than in the client, which only sees paths. The rejected alternative is hiding every `.git` file: submodules use one too and are real repositories to commit in. A linked worktree of another repository, or one inside a project folder that is no repository, stays listed: there it is the only checkout the project shows.
+
+### Why repository discovery skips folders a repository ignores
+
+Clones that tools and scripts leave in an ignored folder (`tmp/`, caches, vendored checkouts) are no work of the project, yet each one with changes got its own group in the Changes panel. The maintainer called that a bug, so the walk asks each repository it enters for its ignored folders and does not walk into them; a nested repository's own ignore rules apply below it. The answer comes from one `ls-files --directory` per repository (46 ms on this repository with a 17 GB ignored `tmp/`), which collapses wholly ignored folders and leaves the walk's folder budget for the rest; per-folder `check-ignore` would start a process for every listed folder. The rejected alternative is listing ignored repositories too, for a parent repository that ignores child clones on purpose: rare, and the child is still one click away as a project of its own. A folder that is no repository has no ignore rules to apply, so a plain folder of projects keeps every repository.
 
 ### Why repository discovery reads the folders outside repositories first
 
