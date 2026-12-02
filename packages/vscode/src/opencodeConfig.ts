@@ -1,4 +1,5 @@
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
+import { assertSkillSupportingFilePath, deleteSkillSupportingFile, writeSkillSupportingFile } from './skill-supporting-files';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -3278,39 +3279,6 @@ export const getSkillSources = (
   };
 };
 
-export const readSkillSupportingFile = (skillDir: string, relativePath: string): string | null => {
-  const fullPath = path.join(skillDir, relativePath);
-  if (!fs.existsSync(fullPath)) return null;
-  return fs.readFileSync(fullPath, 'utf8');
-};
-
-export const writeSkillSupportingFile = (skillDir: string, relativePath: string, content: string): void => {
-  const fullPath = path.join(skillDir, relativePath);
-  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-  fs.writeFileSync(fullPath, content, 'utf8');
-};
-
-export const deleteSkillSupportingFile = (skillDir: string, relativePath: string): void => {
-  const fullPath = path.join(skillDir, relativePath);
-  if (fs.existsSync(fullPath)) {
-    fs.unlinkSync(fullPath);
-    let parentDir = path.dirname(fullPath);
-    while (parentDir !== skillDir) {
-      try {
-        const entries = fs.readdirSync(parentDir);
-        if (entries.length === 0) {
-          fs.rmdirSync(parentDir);
-          parentDir = path.dirname(parentDir);
-        } else {
-          break;
-        }
-      } catch {
-        break;
-      }
-    }
-  }
-};
-
 const validateSkillName = (skillName: string): void => {
   if (!/^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$/.test(skillName) || skillName.length > 64) {
     throw new Error(`Invalid skill name "${skillName}". Must be 1-64 lowercase alphanumeric characters with hyphens, cannot start or end with hyphen.`);
@@ -3341,7 +3309,6 @@ export const createSkill = (skillName: string, config: Record<string, unknown>, 
       : getUserSkillDir(skillName);
   }
   
-  fs.mkdirSync(targetDir, { recursive: true });
   const targetPath = path.join(targetDir, 'SKILL.md');
   
   const {
@@ -3371,14 +3338,24 @@ export const createSkill = (skillName: string, config: Record<string, unknown>, 
     applyModelInvocation(frontmatter, true);
   }
   
-  writeMdFile(targetPath, frontmatter, typeof instructions === 'string' ? instructions : '');
-  
-  if (supportingFilesData && Array.isArray(supportingFilesData)) {
-    for (const file of supportingFilesData) {
-      if (file.path && file.content !== undefined) {
-        writeSkillSupportingFile(targetDir, file.path, file.content);
-      }
+  const supportingFiles = Array.isArray(supportingFilesData)
+    ? supportingFilesData.filter((file) => file.path && file.content !== undefined)
+    : [];
+
+  const createdDir = fs.mkdirSync(targetDir, { recursive: true });
+  try {
+    for (const file of supportingFiles) {
+      assertSkillSupportingFilePath(targetDir, file.path);
     }
+    writeMdFile(targetPath, frontmatter, typeof instructions === 'string' ? instructions : '');
+    for (const file of supportingFiles) {
+      writeSkillSupportingFile(targetDir, file.path, file.content);
+    }
+  } catch (error) {
+    if (createdDir) {
+      fs.rmSync(createdDir, { recursive: true, force: true });
+    }
+    throw error;
   }
 };
 
@@ -3392,6 +3369,15 @@ export const updateSkill = (skillName: string, updates: Record<string, unknown>,
   const mdDir = path.dirname(mdPath);
   const mdData = parseMdFile(mdPath);
   let mdModified = false;
+
+  const supportingFileChanges: Array<{ delete?: boolean; path?: string; content?: string }> = Array.isArray(updates?.supportingFiles)
+    ? updates.supportingFiles
+    : [];
+  for (const file of supportingFileChanges) {
+    if (file.path && (file.delete || file.content !== undefined)) {
+      assertSkillSupportingFilePath(mdDir, file.path);
+    }
+  }
   
   for (const [field, value] of Object.entries(updates || {})) {
     if (field === 'scope' || field === 'source' || field === 'targetPath' || field === 'renameTo') continue;
@@ -3404,7 +3390,7 @@ export const updateSkill = (skillName: string, updates: Record<string, unknown>,
     }
     
     if (field === 'supportingFiles' && Array.isArray(value)) {
-      for (const file of value as Array<{ delete?: boolean; path?: string; content?: string }>) {
+      for (const file of supportingFileChanges) {
         if (file.delete && file.path) {
           deleteSkillSupportingFile(mdDir, file.path);
         } else if (file.path && file.content !== undefined) {
