@@ -117,7 +117,7 @@ function parseRequest<Message>(message: Message): WorkerRequest {
 function ttsConfigOf(modelsDir: string, modelId: string): SherpaTtsConfig<string> {
   const spec = getLocalSttModelSpec(modelId);
   const modelDir = getLocalSttModelDir(modelsDir, modelId);
-  const { model, tokens, espeakData, voices } = spec.files;
+  const { model, tokens, voices } = spec.files;
   if (model === undefined || tokens === undefined) {
     throw new Error(`Local TTS model ${modelId} names no model or tokens file`);
   }
@@ -125,10 +125,10 @@ function ttsConfigOf(modelsDir: string, modelId: string): SherpaTtsConfig<string
     return { type: 'vits', modelDir, files: { ...spec.files, model, tokens }, numThreads: ENGINE_THREADS };
   }
   if (spec.type === 'kokoro') {
-    if (espeakData === undefined || voices === undefined) {
-      throw new Error(`Local TTS model ${modelId} names no espeak data or voices file`);
+    if (voices === undefined) {
+      throw new Error(`Local TTS model ${modelId} names no voices file`);
     }
-    return { type: 'kokoro', modelDir, files: { ...spec.files, model, tokens, espeakData, voices }, lexicon: spec.lexicon, numThreads: ENGINE_THREADS };
+    return { type: 'kokoro', modelDir, files: { ...spec.files, model, tokens, voices }, lexicon: spec.lexicon, numThreads: ENGINE_THREADS };
   }
   throw new Error(`Unsupported local TTS model type: ${spec.type}`);
 }

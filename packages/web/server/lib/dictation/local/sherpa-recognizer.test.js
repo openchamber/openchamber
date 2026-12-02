@@ -32,9 +32,7 @@ describe('SherpaOfflineRecognizerEngine', () => {
   }
 
   it.each([
-    ['unescaped controls in text and tokens', '{"text":"  你好 \\"quote\\" \\\\path\tline\nnext\u001f!  ", "tokens":["\u0001"]}', '你好 "quote" \\path line next!'],
-    ['already escaped controls', '{"text":"ok\\u0000\\tword\\r\\nnext\\r!  "}', 'ok word next !'],
-    ['a bare carriage return between words', '{"text":"one\rtwo"}', 'one two'],
+    ['escaped controls', '{"text":"ok\\u0000\\tword\\r\\nnext\\r!  "}', 'ok word next !'],
     ['ordinary text', '{"text":"  two  spaces  "}', 'two  spaces'],
   ])('returns clean transcript text for %s', (_label, json, transcript) => {
     expect(decodeNativeResult(json)).toBe(transcript);
@@ -42,7 +40,6 @@ describe('SherpaOfflineRecognizerEngine', () => {
 
   it.each([
     ['truncated text', '{"text":"truncated'],
-    ['an unescaped control and truncated tokens', '{"text":"one\u001ftwo","tokens":['],
   ])('still reports invalid JSON with %s', (_label, json) => {
     expect(() => decodeNativeResult(json)).toThrow(SyntaxError);
   });

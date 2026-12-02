@@ -14,6 +14,7 @@ const helpers = [
   `${web}/build/server/lib/git/repository-credential-helper.js`,
   `${web}/build/server/lib/git/repository-credential-helper-runtime.js`,
   `${web}/build/server/built-in-extensions/registry.json`,
+  'node_modules/piper-phonemize-node/espeak-ng-data/phontab',
 ];
 
 const completeApp = () => [

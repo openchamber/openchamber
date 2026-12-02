@@ -1,7 +1,6 @@
 import { EventEmitter } from 'events';
 import { existsSync } from 'fs';
 import { randomUUID } from 'crypto';
-import { createRequire } from 'module';
 import path from 'path';
 
 import { loadSherpaOnnxNode } from './sherpa-loader.js';
@@ -9,10 +8,7 @@ import type { SherpaNodeModule } from './sherpa-loader.js';
 import { resolveModelLanguage } from './model-language.js';
 import { pcm16lePeakAbs, pcm16leToFloat32 } from '../audio.js';
 
-const require = createRequire(import.meta.url);
-
 interface OfflineStream {
-  handle: unknown;
   acceptWaveform(request: { samples: Float32Array; sampleRate: number }): void;
   acceptWaveform(sampleRate: number, samples: Float32Array): void;
   setOption(name: string, value: string): void;
@@ -72,21 +68,6 @@ function replaceC0(text: string, replace: (char: string) => string) {
     start = i + 1;
   }
   return result + text.slice(start);
-}
-
-function getOfflineResult(recognizer: OfflineRecognizer, stream: OfflineStream): ReturnType<OfflineRecognizer['getResult']> {
-  try {
-    return recognizer.getResult(stream);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-
-    const fromWrapper = createRequire(require.resolve('sherpa-onnx-node'));
-    const addon: { getOfflineStreamResultAsJson(handle: OfflineStream['handle']): string } = fromWrapper('./addon.js');
-    const raw = addon.getOfflineStreamResultAsJson(stream.handle);
-    const escaped = replaceC0(raw, (char) => JSON.stringify(char).slice(1, -1));
-    if (escaped === raw) throw error;
-    return JSON.parse(escaped);
-  }
 }
 
 function hasWaveformInput(stream: OfflineStream | null | undefined): stream is OfflineStream {
@@ -227,7 +208,7 @@ export class SherpaOfflineRecognizerEngine {
       const floatSamples = pcm16leToFloat32(pcm16, gain);
       this.acceptWaveform(stream, this.sampleRate, floatSamples);
       this.recognizer.decode(stream);
-      const result = getOfflineResult(this.recognizer, stream);
+      const result = this.recognizer.getResult(stream);
       const text = hasTextField(result) ? result.text : result;
       const lines = String(text ?? '').replace(/\r\n/g, '\n');
       return replaceC0(lines, (char) => char === '\t' || char === '\n' || char === '\r' ? ' ' : '').trim();
