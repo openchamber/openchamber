@@ -23,7 +23,7 @@ import { type useFileDiagram } from './useFilePreviewModes';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
-import { type FileDraft, discardFileDrafts, fileDraftKey, keepFileDraft, listFileDrafts, readFileDraft } from '@/lib/fileDrafts';
+import { type FileDraft, discardFileDrafts, fileDraftKey, keepFileDraft, listFileDrafts, queueFileWrite, readFileDraft } from '@/lib/fileDrafts';
 import { useFileDraftAutoSaver } from '@/hooks/useFileDraftAutoSaver';
 
 export function useFileDraft() {
@@ -142,7 +142,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     setDraftContent(next);
     if (!loadedFilePath || loadedFilePath !== selectedFile?.path) return;
     if (next === fileContent) discardFileDrafts([loadedFilePath]);
-    else keepFileDraft(loadedFilePath, { draft: next, baseline: fileContent, lineEnding: loadedFileLineEnding, encoding: loadedFileEncoding });
+    else keepFileDraft(loadedFilePath, { draft: next, lineEnding: loadedFileLineEnding, encoding: loadedFileEncoding });
   }, [fileContent, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, selectedFile?.path]);
 
   const afterFileWritten = React.useCallback(async (path: string) => {
@@ -164,37 +164,31 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     }
   }, [root, t]);
 
-  const keptDraftWritesRef = React.useRef(new Map<string, Promise<boolean>>());
   const saveKeptDraft = React.useCallback((path: string): Promise<boolean> => {
-    const kept = readFileDraft(path);
-    if (!kept) return Promise.resolve(true);
-    if (!files.writeFile) {
+    const writeFile = files.writeFile;
+    if (!readFileDraft(path)) return Promise.resolve(true);
+    if (!writeFile) {
       toast.error(t('filesView.toast.savingNotSupported'));
       return Promise.resolve(false);
     }
     if (isFilePathMoveInFlight(path)) return Promise.resolve(false);
-    const writes = keptDraftWritesRef.current;
-    const running = writes.get(path);
-    if (running) return running;
-    const write = files.writeFile(path, serializeEditorContent(kept.draft, kept.lineEnding), { encoding: kept.encoding })
-      .then(async (result) => {
-        if (!result?.success) {
-          toast.error(t('filesView.toast.writeFileFailed'));
-          return false;
-        }
-        discardFileDrafts([path], kept);
-        await afterFileWritten(path);
-        return true;
-      })
-      .catch((error) => {
-        const encodingMessage = fileEncodingSaveErrorMessage(error, t);
-        if (encodingMessage) toast.error(encodingMessage, { id: fileEncodingToastId(path) });
-        else toast.error(error instanceof Error ? error.message : t('filesView.toast.saveFailed'));
+    return queueFileWrite(path, async () => {
+      const kept = readFileDraft(path);
+      if (!kept) return true;
+      const result = await writeFile(path, serializeEditorContent(kept.draft, kept.lineEnding), { encoding: kept.encoding });
+      if (!result?.success) {
+        toast.error(t('filesView.toast.writeFileFailed'));
         return false;
-      })
-      .finally(() => writes.delete(path));
-    writes.set(path, write);
-    return write;
+      }
+      discardFileDrafts([path], kept);
+      await afterFileWritten(path);
+      return true;
+    }).catch((error) => {
+      const encodingMessage = fileEncodingSaveErrorMessage(error, t);
+      if (encodingMessage) toast.error(encodingMessage, { id: fileEncodingToastId(path) });
+      else toast.error(error instanceof Error ? error.message : t('filesView.toast.saveFailed'));
+      return false;
+    });
   }, [afterFileWritten, files, t]);
 
   useFileDraftAutoSaver(autoSaveEnabled ? saveKeptDraft : null);
@@ -263,7 +257,8 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           return false;
         }
         lastLoadedFileStatRef.current = null;
-        const written = await files.uploadFile(selectedFile.path, new Blob([canvasSnapshot.bytes]), { overwrite: true });
+        const uploadFile = files.uploadFile;
+        const written = await queueFileWrite(selectedFile.path, () => uploadFile(selectedFile.path, new Blob([canvasSnapshot.bytes]), { overwrite: true }));
         if (!written?.success) {
           toast.error(t('filesView.toast.writeFileFailed'));
           return false;
@@ -271,7 +266,8 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
         canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
       } else {
         const contentToWrite = serializeEditorContent(canvasSnapshot ? canvasSnapshot.content : draftContent, loadedFileLineEnding);
-        const result = await files.writeFile(selectedFile.path, contentToWrite, { encoding: loadedFileEncoding });
+        const writeFile = files.writeFile;
+        const result = await queueFileWrite(selectedFile.path, () => writeFile(selectedFile.path, contentToWrite, { encoding: loadedFileEncoding }));
         if (!result?.success) {
           toast.error(t('filesView.toast.writeFileFailed'));
           return false;

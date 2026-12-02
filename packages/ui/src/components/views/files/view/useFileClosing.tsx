@@ -1,7 +1,7 @@
 import React from 'react';
 import { type FileNode, type FilesViewProps } from './fileViewTypes';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
-import { closeFilesKeepingDrafts, discardFileDrafts, settlePendingDraftClose, useFileDraftsStore } from '@/lib/fileDrafts';
+import { closeFilesKeepingDrafts, discardFileDrafts, readFileDraft, settlePendingDraftClose, useFileDraftsStore } from '@/lib/fileDrafts';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
 import { type useFileOpening } from './useFileOpening';
 import { type useFileCanvasState } from './useFileCanvas';
@@ -158,7 +158,7 @@ export function useFileClosing({ canvasState, closeState, draft, fileDocument, f
     if (!pending) return;
     setSavingDrafts(true);
     const saved = await Promise.all(pending.paths.map(saveKeptDraft)).finally(() => setSavingDrafts(false));
-    if (!saved.every(Boolean) || useFileDraftsStore.getState().pendingClose !== pending) return;
+    if (!saved.every(Boolean) || pending.paths.some(readFileDraft) || useFileDraftsStore.getState().pendingClose !== pending) return;
     settlePendingDraftClose();
     pending.close();
   }, [saveKeptDraft]);

@@ -38,6 +38,8 @@ const B = '/repo/notes/b.txt';
 const disk = new Map<string, string>();
 const writes: Array<[string, string]> = [];
 let failWrites = false;
+let holdWrites = false;
+const heldWrites: Array<() => void> = [];
 const web = createWebAPIs();
 const files = {
   ...web.files,
@@ -45,6 +47,7 @@ const files = {
   readFile: async (path: string) => ({ path, content: disk.get(path) ?? '' }),
   writeFile: async (path: string, content: string) => {
     if (failWrites) return { success: false, path };
+    if (holdWrites) await new Promise<void>((resolve) => heldWrites.push(resolve));
     writes.push([path, content]);
     disk.set(path, content);
     return { success: true, path };
@@ -115,6 +118,8 @@ beforeEach(async () => {
   disk.set(B, 'bravo\n');
   writes.length = 0;
   failWrites = false;
+  holdWrites = false;
+  heldWrites.length = 0;
   editor = null;
   useFilesViewTabsStore.setState({ byRoot: {} });
   useFileDraftsStore.setState({ drafts: {}, pendingClose: null });
@@ -204,6 +209,46 @@ test('with Auto-save on, closing saves and closes without asking, and asks when 
   expect(current().closing.askedDraftClose).toBeNull();
   expect(writes.at(-1)).toEqual([A, 'alpha\nagain\n']);
   expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toEqual([B]);
+});
+
+test('text typed while a save is still writing is neither overwritten by it nor closed away', async () => {
+  await act(async () => useUIStore.setState({ autoSaveEnabled: true }));
+  holdWrites = true;
+  await type('alpha\nfirst\n');
+  await act(async () => current().saving.saveNow());
+  await settle();
+  await type('alpha\nsecond\n');
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  await settle();
+  await type('alpha\nthird\n');
+
+  holdWrites = false;
+  while (heldWrites.length > 0) {
+    await act(async () => heldWrites.shift()?.());
+    await settle();
+  }
+
+  expect(writes.map(([, content]) => content)).toEqual(['alpha\nfirst\n', 'alpha\nthird\n']);
+  expect(disk.get(A)).toBe('alpha\nthird\n');
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toEqual([B]);
+});
+
+test('text typed after the close-save started keeps the tab open and asks', async () => {
+  holdWrites = true;
+  await type('alpha\nsaved\n');
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  const pendingSave = current().closing.saveDraftsAndClose();
+  await settle();
+  await type('alpha\nnewer\n');
+  holdWrites = false;
+  await act(async () => heldWrites.shift()?.());
+  await act(async () => { await pendingSave; });
+  await settle();
+
+  expect(disk.get(A)).toBe('alpha\nsaved\n');
+  expect(readFileDraft(A)?.draft).toBe('alpha\nnewer\n');
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toContain(A);
+  expect(current().closing.askedDraftClose?.paths).toEqual([A]);
 });
 
 test('a tab without unsaved text closes without asking', async () => {

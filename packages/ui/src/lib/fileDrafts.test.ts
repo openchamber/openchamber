@@ -3,7 +3,7 @@ import { beforeEach, expect, test } from 'bun:test';
 import { beginFilePathMove } from './filePathMoves';
 import { discardFileDraftsUnder, keepFileDraft, readFileDraft, useFileDraftsStore } from './fileDrafts';
 
-const keep = (path: string, draft: string) => keepFileDraft(path, { draft, baseline: '', lineEnding: '\n' });
+const keep = (path: string, draft: string) => keepFileDraft(path, { draft, lineEnding: '\n' });
 
 beforeEach(() => {
   useFileDraftsStore.setState({ drafts: {}, pendingClose: null });

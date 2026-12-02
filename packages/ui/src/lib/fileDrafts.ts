@@ -8,7 +8,6 @@ export type FileDraft = {
   runtimeKey: string;
   path: string;
   draft: string;
-  baseline: string;
   lineEnding: '\n' | '\r\n';
   encoding?: FileTextEncoding;
 };
@@ -28,6 +27,7 @@ type FileDraftSaver = (path: string) => Promise<boolean>;
 export const useFileDraftsStore = create<FileDraftsState>()(() => ({ drafts: {}, pendingClose: null }));
 
 let autoSaver: FileDraftSaver | null = null;
+const fileWrites = new Map<string, Promise<unknown>>();
 
 const comparablePath = (path: string): string => {
   const slashed = path.replace(/\\/g, '/');
@@ -37,6 +37,17 @@ const comparablePath = (path: string): string => {
 const draftKey = (runtimeKey: string, path: string): string => JSON.stringify([runtimeKey, comparablePath(path)]);
 
 export const fileDraftKey = (path: string): string => draftKey(getRuntimeKey(), path);
+
+export const queueFileWrite = <T>(path: string, write: () => Promise<T>): Promise<T> => {
+  const key = fileDraftKey(path);
+  const queued = (fileWrites.get(key) ?? Promise.resolve()).catch(() => undefined).then(write);
+  const settled = queued.catch(() => undefined);
+  fileWrites.set(key, settled);
+  void settled.then(() => {
+    if (fileWrites.get(key) === settled) fileWrites.delete(key);
+  });
+  return queued;
+};
 
 export const readFileDraft = (path: string): FileDraft | null => useFileDraftsStore.getState().drafts[fileDraftKey(path)] ?? null;
 
@@ -112,9 +123,10 @@ export const closeFilesKeepingDrafts = (paths: readonly string[], close: () => v
     askBeforeClosing(unsaved, close);
     return;
   }
-  void Promise.all(unsaved.map(saver)).then((saved) => {
-    if (saved.every(Boolean)) close();
-    else askBeforeClosing(unsaved.filter((path) => readFileDraft(path)), close);
+  void Promise.all(unsaved.map(saver)).then(() => {
+    const stillUnsaved = unsaved.filter((path) => readFileDraft(path));
+    if (stillUnsaved.length === 0) close();
+    else askBeforeClosing(stillUnsaved, close);
   });
 };
 

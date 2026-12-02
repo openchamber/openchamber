@@ -126,7 +126,7 @@ describe('useUIStore preview file tabs', () => {
     const store = useUIStore.getState();
     store.openContextFile('/repo', '/repo/a.ts', { preview: true });
     useFilesViewTabsStore.getState().addOpenPath('/repo', '/repo/a.ts');
-    keepFileDraft('/repo/a.ts', { draft: 'edited', baseline: 'saved', lineEnding: '\n' });
+    keepFileDraft('/repo/a.ts', { draft: 'edited', lineEnding: '\n' });
 
     store.openContextFile('/repo', '/repo/b.ts', { preview: true });
 
@@ -142,8 +142,8 @@ describe('useUIStore preview file tabs', () => {
     const store = useUIStore.getState();
     store.openContextFile('/repo', '/repo/a.ts');
     store.openContextFile('/repo', '/repo/b.ts');
-    keepFileDraft('/repo/a.ts', { draft: 'edited a', baseline: 'a', lineEnding: '\n' });
-    keepFileDraft('/repo/b.ts', { draft: 'edited b', baseline: 'b', lineEnding: '\n' });
+    keepFileDraft('/repo/a.ts', { draft: 'edited a', lineEnding: '\n' });
+    keepFileDraft('/repo/b.ts', { draft: 'edited b', lineEnding: '\n' });
 
     store.closeContextFile('/repo', '/repo/a.ts');
 

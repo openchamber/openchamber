@@ -81,6 +81,11 @@ functions.
   others, each draft tried once, and a close writes the text and closes
   without asking through the saver the editor registers
   (`useFileDraftAutoSaver`). The prompt appears only when that write fails.
+- Writes to one file run one after another through `queueFileWrite`, the
+  editor's own save included, and a queued draft write reads the newest text
+  when its turn comes, so an older write never lands after a newer one. A
+  close closes only when none of its files still holds text after its writes;
+  text typed during the write keeps the tab and asks.
 - The unsaved-change prompt stays modal without a separate Cancel action.
   For a close it names the files whose text would be lost. Canvas edits live in
   the canvas frame and cannot wait in a store, so a switch away from an edited
