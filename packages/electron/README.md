@@ -51,7 +51,8 @@ proceeds asynchronously, so shell startup files run while the window comes up.
 Startup callers share one probe and await its result before reading
 shell-provided server flags or importing the backend. The probe tries
 interactive login, then login-only on failure, with a five-second timeout per
-attempt. Text that shell startup files print to stdout before the environment
+attempt; a background job started by a startup file keeps running and does not
+hold the probe. Text that shell startup files print to stdout before the environment
 is discarded, so a banner never fuses with the first variable. Failure
 preserves the inherited process environment. Confirmed quit cancels an
 in-flight probe and waits for its process to exit.

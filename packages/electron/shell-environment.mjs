@@ -1,37 +1,70 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
-const executeShell = (shell, args, options) => new Promise((resolve, reject) => {
-  const child = spawn(shell, args, { ...options, stdio: ['ignore', 'pipe', 'ignore'] });
+const ENV_MARKER = '__OPENCHAMBER_ENV__';
+const ENV_END_MARKER = '__OPENCHAMBER_ENV_END__';
+const ENV_END_LINE = `${ENV_END_MARKER}\n`;
+const ENV_COMMAND = `echo ${ENV_MARKER}; env -0 && echo ${ENV_END_MARKER}`;
+const KILL_SIGNAL = 'SIGKILL';
+
+const executeShell = (shell, args, { timeout, ...options }) => new Promise((resolve, reject) => {
+  const child = spawn(shell, args, { ...options, killSignal: KILL_SIGNAL, stdio: ['ignore', 'pipe', 'ignore'] });
   const chunks = [];
   let bytes = 0;
   let outputTooLarge = false;
   let processError;
+  let exitedCleanly = false;
+  let settled = false;
+  const failed = (code) => code !== 0 || child.killed || outputTooLarge || Boolean(processError);
+  const output = () => Buffer.concat(chunks);
+  const settle = (succeeded) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(deadline);
+    child.stdout.removeAllListeners('data');
+    child.stdout.resume();
+    child.stdout.unref();
+    if (succeeded) resolve({ stdout: output() });
+    else reject(processError || new Error('Shell environment probe failed'));
+  };
+  const settleIfComplete = () => {
+    if (exitedCleanly && output().includes(ENV_END_LINE)) settle(true);
+  };
+  const deadline = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill(KILL_SIGNAL);
+    else settle(false);
+  }, timeout);
+  child.stdout.on('error', () => {});
   child.stdout.on('data', (chunk) => {
     if (outputTooLarge) return;
     bytes += chunk.length;
     if (bytes > 1024 * 1024) {
       outputTooLarge = true;
       chunks.length = 0;
-      child.kill();
+      child.kill(KILL_SIGNAL);
       return;
     }
     chunks.push(chunk);
+    settleIfComplete();
   });
-  child.once('error', (error) => { processError = error; });
-  child.once('close', (code) => {
-    if (code === 0 && !child.killed && !outputTooLarge && !processError) resolve({ stdout: Buffer.concat(chunks) });
-    else reject(processError || new Error('Shell environment probe failed'));
+  child.once('error', (error) => {
+    processError = error;
+    if (exitedCleanly) settle(false);
   });
+  child.once('exit', (code) => {
+    if (failed(code)) return settle(false);
+    exitedCleanly = true;
+    settleIfComplete();
+  });
+  child.once('close', (code) => settle(!failed(code)));
 });
-
-const ENV_MARKER = '__OPENCHAMBER_ENV__';
-const ENV_COMMAND = `echo ${ENV_MARKER}; env -0`;
 
 const stripShellStartupOutput = (text) => {
   const markerLine = `${ENV_MARKER}\n`;
   const markerIndex = text.lastIndexOf(markerLine);
-  return markerIndex === -1 ? text : text.slice(markerIndex + markerLine.length);
+  const environment = markerIndex === -1 ? text : text.slice(markerIndex + markerLine.length);
+  const endIndex = environment.lastIndexOf(ENV_END_LINE);
+  return endIndex === -1 ? environment : environment.slice(0, endIndex);
 };
 
 const parseShellEnv = (stdout) => {
