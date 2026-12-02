@@ -65,9 +65,8 @@ export const reseedGlobalSessionStatusFromHost = (): Promise<void> => {
 const readHostSnapshot = () => opencodeClient.getHostSessionStatusSnapshot();
 
 const takeBootSnapshot = (): HostSessionStatusSnapshot | null => {
-  const boot = globalThis.window?.__OPENCHAMBER_BOOT_SESSION_STATUS__;
-  if (boot === undefined) return null;
-  delete globalThis.window.__OPENCHAMBER_BOOT_SESSION_STATUS__;
+  const boot = globalThis.window?.__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__?.();
+  if (!boot) return null;
   const parsed = hostSessionStatusSnapshotSchema.safeParse(boot);
   return parsed.success && parsed.data.complete === true ? parsed.data : null;
 };
@@ -75,12 +74,12 @@ const takeBootSnapshot = (): HostSessionStatusSnapshot | null => {
 export const BOOT_STATUS_MAX_AGE_MS = 10_000;
 
 export const createGlobalSessionStatusSeeder = (now = Date.now): (() => Promise<void>) => {
-  let boot = takeBootSnapshot();
+  let taken = false;
   return () => {
-    if (!boot || inFlight) return seedGlobalSessionStatusFromHost();
-    const snapshot = boot;
-    boot = null;
-    if (now() - snapshot.serverTime > BOOT_STATUS_MAX_AGE_MS) return seedGlobalSessionStatusFromHost();
+    if (taken || inFlight) return seedGlobalSessionStatusFromHost();
+    taken = true;
+    const snapshot = takeBootSnapshot();
+    if (!snapshot || now() - snapshot.serverTime > BOOT_STATUS_MAX_AGE_MS) return seedGlobalSessionStatusFromHost();
     const statusesOnly = { ...snapshot, pending: undefined, context: undefined };
     return seedGlobalSessionStatusFromHost(() => Promise.resolve(statusesOnly)).then(() => seedGlobalSessionStatusFromHost());
   };

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { opencodeClient } from '@/lib/opencode/client';
+import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
 import type { Session } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import {
@@ -196,17 +197,24 @@ describe('seedGlobalSessionStatusFromHost', () => {
     expect(useGlobalSessionStatusStore.getState().statusById.has('settled-here')).toBe(true);
   });
 
+  const handOutOnce = (snapshot: HostSessionStatusSnapshot) => {
+    let left: HostSessionStatusSnapshot | null = snapshot;
+    window.__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__ = () => {
+      const taken = left;
+      left = null;
+      return taken;
+    };
+  };
+
   test('the desktop app\'s boot snapshot marks running sessions once the list loads, then a fresh read follows', async () => {
     const createdWindow = typeof window === 'undefined';
     if (createdWindow) Object.defineProperty(globalThis, 'window', { value: {}, configurable: true, writable: true });
-    const boot = (complete: boolean) => {
-      window.__OPENCHAMBER_BOOT_SESSION_STATUS__ = {
-        serverTime: NOW,
-        sessions: { 'busy-elsewhere': { status: 'busy', lastUpdateAt: NOW } },
-        pending: { 'busy-elsewhere': { permissions: [], forms: [], pages: [waitingPage('answered-meanwhile', 'busy-elsewhere')] } },
-        complete,
-      };
-    };
+    const boot = (complete: boolean) => handOutOnce({
+      serverTime: NOW,
+      sessions: { 'busy-elsewhere': { status: 'busy', lastUpdateAt: NOW } },
+      pending: { 'busy-elsewhere': { permissions: [], forms: [], pages: [waitingPage('answered-meanwhile', 'busy-elsewhere')] } },
+      complete,
+    });
     const loadList = () => useGlobalSessionsStore.getState().applySnapshot([session('busy-elsewhere', '/unopened')], [], 'ready');
     const isBusy = () => useGlobalSessionStatusStore.getState().statusById.has('busy-elsewhere');
     snapshot = null;
@@ -227,7 +235,6 @@ describe('seedGlobalSessionStatusFromHost', () => {
       useGlobalSessionsStore.getState().resetForRuntimeSwitch();
       boot(true);
       const seedStatus = createGlobalSessionStatusSeeder(() => NOW);
-      expect(window.__OPENCHAMBER_BOOT_SESSION_STATUS__).toBeUndefined();
       for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
       loadList();
       await seedStatus();
@@ -236,6 +243,7 @@ describe('seedGlobalSessionStatusFromHost', () => {
       expect(requests).toBe(1);
     } finally {
       if (createdWindow) Reflect.deleteProperty(globalThis, 'window');
+      else Reflect.deleteProperty(window, '__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__');
     }
   });
 
@@ -244,7 +252,7 @@ describe('seedGlobalSessionStatusFromHost', () => {
     if (createdWindow) Object.defineProperty(globalThis, 'window', { value: {}, configurable: true, writable: true });
     try {
       useGlobalSessionsStore.getState().resetForRuntimeSwitch();
-      window.__OPENCHAMBER_BOOT_SESSION_STATUS__ = { serverTime: NOW, sessions: { 'busy-elsewhere': { status: 'busy', lastUpdateAt: NOW } }, complete: true };
+      handOutOnce({ serverTime: NOW, sessions: { 'busy-elsewhere': { status: 'busy', lastUpdateAt: NOW } }, complete: true });
       const seedStatus = createGlobalSessionStatusSeeder(() => NOW);
       const pending = deferredSnapshot();
       const overlapping = seedGlobalSessionStatusFromHost(() => pending.promise);
@@ -257,6 +265,7 @@ describe('seedGlobalSessionStatusFromHost', () => {
       expect(useGlobalSessionStatusStore.getState().statusById.has('busy-elsewhere')).toBe(true);
     } finally {
       if (createdWindow) Reflect.deleteProperty(globalThis, 'window');
+      else Reflect.deleteProperty(window, '__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__');
     }
   });
 

@@ -68,8 +68,12 @@ is open, the updater and SSH stay in main.
   service's process group and hands the OpenCode process to the existing
   fallback.
 - The window gets a complete running-session snapshot only from a service that
-  already ran (`complete: true`), once, for the main window's first runtime
-  config read. A fresh or incomplete snapshot is never shown as idle.
+  already ran (`complete: true`), once, through
+  `openchamber:take-boot-session-status`, which only the main window's packaged
+  frame may call while its API is the local server. The UI asks for it right
+  after the session list loads, uses its statuses and turn starts when it is at
+  most ten seconds old, and reads fresh state from the server next. A fresh or
+  incomplete snapshot is never shown as idle.
 
 ## Decisions
 
@@ -91,11 +95,15 @@ The window may load before the service answers, with the token already in its
 runtime config. A token main owns survives a service restart, so the window
 keeps working without a new token; the service only has to be told it again.
 
-### Why the first-frame snapshot goes through the runtime config and not the init script
+### Why the first-frame snapshot is asked for after the list loads
 
-The packaged window reads its runtime config before the app's modules run, and
-the read is answered per window. The init script is fixed when early navigation
-starts; changing it reloads the page.
+The snapshot only helps once the window knows the sessions it names, and with
+the packaged UI the window starts loading before main has reached the service:
+early navigation releases the runtime config as soon as the port is predicted,
+and the server start itself waits for that page. A snapshot riding on the
+runtime config or the init script therefore arrived empty on every warm start.
+By the time the list has loaded, the server answered, so main has read the
+snapshot.
 
 ### Why every long-lived process gets its own name
 

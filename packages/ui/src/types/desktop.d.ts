@@ -11,7 +11,7 @@ declare global {
     __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: DesktopBootOutcome;
     __OPENCHAMBER_STARTUP_CONTENT_READY__?: () => void;
     __OPENCHAMBER_LOCAL_SERVER_STARTED__?: boolean;
-    __OPENCHAMBER_BOOT_SESSION_STATUS__?: unknown;
+    __OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__?: () => object | null;
     __OPENCHAMBER_SERVER_SERVICE__?: boolean;
   }
 

@@ -4947,6 +4947,12 @@ ipcMain.on('openchamber:take-safe-start', (event) => {
   event.returnValue = takeSafeStart(event.sender);
 });
 
+ipcMain.on('openchamber:take-boot-session-status', (event) => {
+  const senderWindow = BrowserWindow.fromWebContents(event.sender);
+  const ownWindow = isRuntimeConfigFrame(event.senderFrame) && senderWindow === state.mainWindow;
+  event.returnValue = ownWindow && sameOrigin(senderWindow.__ocRuntimeConfig?.apiBaseUrl || state.apiBaseUrl, state.sidecarUrl) ? takeBootStatusSnapshot() : null;
+});
+
 ipcMain.on('openchamber:read-runtime-config', (event) => {
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
   const windowConfig = senderWindow?.__ocRuntimeConfig;
@@ -4956,7 +4962,6 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
     clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
-    hostStatusSnapshot: senderWindow === state.mainWindow && sameOrigin(windowConfig?.apiBaseUrl || state.apiBaseUrl, state.sidecarUrl) ? takeBootStatusSnapshot() : null,
     serverService: isServerServiceEnabled(),
   } : null;
 });
