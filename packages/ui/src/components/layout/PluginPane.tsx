@@ -44,6 +44,7 @@ import {
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
 import { guestFileOperation } from '@/lib/guests/files';
+import { guestWorkspaceEffects } from '@/lib/guests/workspace-effects';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
 import { useHostTypography } from '@/lib/guests/useHostTypography';
 import { guestGenerate } from '@/lib/guests/generate';
@@ -77,7 +78,7 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { useTrackerAuthEntry, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
 import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from '@/lib/guests/start-session';
 import { useGuestsStore } from '@/lib/guests/store';
-import { readGuestWorkspace, observeGuestWorkspace, openGuestSessionFromFrame } from '@/lib/guests/workspace';
+import { openGuestSessionFromFrame } from '@/lib/guests/workspace';
 import { observeGuestShells, readGuestShellOutput } from '@/lib/guests/shells';
 import { canCaptureGuestMicrophone, markGuestListening, startGuestMicrophone, type GuestMicrophoneCapture } from '@/lib/guests/microphone';
 import { guestStorageOperation } from '@/lib/guests/storage';
@@ -326,6 +327,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const sentSessionRef = React.useRef<HostReadyContext['session'] | undefined>(undefined);
   const directoryRef = React.useRef(directory);
   directoryRef.current = directory;
+  const themeRef = React.useRef(currentTheme);
+  themeRef.current = currentTheme;
   const effectiveDirectoryRef = React.useRef(effectiveDirectory);
   effectiveDirectoryRef.current = effectiveDirectory;
   const sessionIdRef = React.useRef(currentSessionId);
@@ -629,18 +632,15 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       const requestDocument = frameDocumentRef.current;
 
       void answerGuestMessage(message, {
-        workspaceRead: (query) => { requireSessions(); return readGuestWorkspace(query, guestIdRef.current); },
-        workspaceSubscribe: ({ subscriptionId, query }) => {
-          requireSessions();
-          subscriptions.get(subscriptionId)?.();
-          subscriptions.delete(subscriptionId);
-          if (subscriptions.size >= 32) throw new HostRequestError('HOST_REJECTED', 'At most 32 workspace subscriptions per frame.');
-          subscriptions.set(subscriptionId, observeGuestWorkspace(query, guestIdRef.current, (snapshot) => {
-            if (ownsFrame() && guestMay(guestRef.current, 'sessions')) postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION,
-              type: 'workspace', payload: { subscriptionId, snapshot } });
-          }));
-        },
-        workspaceUnsubscribe: (id) => { subscriptions.get(id)?.(); subscriptions.delete(id); },
+        ...guestWorkspaceEffects({
+          requireSessions,
+          guestId: () => guestIdRef.current,
+          subscriptions,
+          ownsFrame,
+          mayPostSessions: () => guestMay(guestRef.current, 'sessions'),
+          post: postToGuest,
+          theme: () => ({ variant: themeRef.current.metadata.variant, iconColor: themeRef.current.colors.surface.foreground }),
+        }),
         shellsSubscribe: ({ subscriptionId, scope }) => {
           requireShells();
           subscriptions.get(subscriptionId)?.();
