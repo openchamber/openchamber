@@ -108,6 +108,7 @@
           };
           openchamber-desktop = pkgs.callPackage ./nix/gui.nix {
             inherit self version;
+            notifier = if pkgs.stdenv.hostPlatform.isLinux then pkgs.callPackage ./nix/notifier.nix { inherit self version; } else null;
             opencodeCli = opencode-cli;
             src = openchamber.passthru.src;
             openchamberCore = openchamber.passthru.core;
@@ -115,6 +116,9 @@
           };
           gui = openchamber-desktop;
           default = openchamber;
+        }
+        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          openchamber-notifier = pkgs.callPackage ./nix/notifier.nix { inherit self version; };
         })
         // {
           # The pinned OpenCode CLI that OpenChamber's Nix packages run, exposed
