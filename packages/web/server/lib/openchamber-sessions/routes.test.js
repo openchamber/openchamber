@@ -114,7 +114,8 @@ vi.mock('@opencode/client', () => ({
         message: { list: sessionMessagesMock },
         command: { list: commandListMock },
         plugin: { list: async () => ({ data: [{ state: { status: 'active' } }] }) },
-        model: { list: modelListMock },
+        // The client's directory goes last, so a catalog can differ per directory.
+        model: { list: (...args) => modelListMock(...args, decodeURIComponent(options.headers?.['x-opencode-directory'] ?? '')) },
         agent: { list: agentListMock },
         config: { get: configGetMock },
       };
@@ -1243,8 +1244,11 @@ describe('openchamber session routes', () => {
     });
   });
 
-  it('resolves an Auto default through the routing hook before switching the session', async () => {
-    useCatalog();
+  it.each([
+    { name: 'a default', model: undefined, models: CATALOG_MODELS },
+    { name: 'an explicit request with an empty catalog', model: 'openchamber/auto', models: [] },
+  ])('routes Auto before switching the session for $name', async ({ model, models }) => {
+    useCatalog({ models });
     const resolveAutoSelection = vi.fn(async () => ({
       model: { providerID: 'openai', id: 'gpt-5.5', variant: 'high' },
       agent: 'plan',
@@ -1252,7 +1256,7 @@ describe('openchamber session routes', () => {
     }));
     const { app } = createApp({
       readSettingsFromDiskMigrated: async () => ({
-        defaultModel: 'openchamber/auto',
+        defaultModel: model ? 'openai/gpt-5.5' : 'openchamber/auto',
         defaultAgent: 'build',
         projects: [{ id: 'proj_1', path: '/repo/app' }],
       }),
@@ -1260,7 +1264,7 @@ describe('openchamber session routes', () => {
     });
     const response = await request(app)
       .post('/api/openchamber/sessions')
-      .send({ directory: '/repo/app', prompt: 'Run this' })
+      .send({ directory: '/repo/app', prompt: 'Run this', model })
       .expect(200);
 
     expect(resolveAutoSelection).toHaveBeenCalledWith({
@@ -2583,15 +2587,71 @@ describe('openchamber session routes', () => {
     expect(sessionPromptMock).not.toHaveBeenCalled();
   });
 
-  it('finds a model the catalog leaves out while OpenCode reloads its config', async () => {
+  it.each([
+    { name: 'empty', models: [] },
+    { name: 'partial', models: [CATALOG_MODELS[1]] },
+  ])('finds the requested model before creating a session when the initial catalog is $name', async ({ models }) => {
     useCatalog();
-    modelListMock.mockImplementationOnce(async () => ({ data: [CATALOG_MODELS[1]] }));
+    modelListMock.mockResolvedValueOnce({ data: models });
     const { app } = createApp();
     await request(app)
       .post('/api/openchamber/sessions')
-      .send({ directory: '/repo/app', prompt: 'Run this', model: 'openai/gpt-5.5' })
+      .send({ directory: '/repo/app', prompt: 'Run this', agent: 'build', model: 'openai/gpt-5.5', variant: 'high' })
       .expect(200);
+    const createOrder = sessionCreateMock.mock.invocationCallOrder[0];
+    expect(modelListMock.mock.invocationCallOrder.slice(1).some((readOrder) => readOrder < createOrder)).toBe(true);
     expect(sessionPromptMock).toHaveBeenCalled();
+  });
+
+  it.each([
+    { location: 'directory', worktree: undefined },
+    { location: 'new worktree', worktree: { name: 'side-task' } },
+  ])('refuses a prompted create when the catalog stays empty in the $location', async ({ worktree }) => {
+    useCatalog({ models: [] });
+    // A new worktree: the source lists the model, so only the destination's empty catalog can refuse it.
+    if (worktree) modelListMock.mockImplementation(async (...args) => ({ data: args.at(-1) === '/repo/app' ? CATALOG_MODELS : [] }));
+    const { app } = createApp();
+    const error = 'Session selection is not ready: the model catalog is unavailable';
+    await request(app).post('/api/openchamber/sessions')
+      .send({ directory: '/repo/app', worktree, prompt: 'Run this', agent: 'build', model: 'openai/gpt-5.5', variant: 'high' })
+      .expect(503, worktree ? { error, partial: true, partialAction: 'worktree-created', directory: '/repo/worktrees/side-task' } : { error });
+    expect(createWorktreeMock).toHaveBeenCalledTimes(worktree ? 1 : 0);
+    expect(sessionCreateMock).not.toHaveBeenCalled();
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+  });
+
+  it('creates in a new worktree whose setup makes the model available despite an empty source catalog', async () => {
+    useCatalog();
+    let setupDone = false;
+    modelListMock.mockImplementation(async (...args) => ({
+      data: setupDone && args.at(-1) === '/repo/worktrees/side-task' ? CATALOG_MODELS : [],
+    }));
+    const { app } = createApp({ waitForActiveWorktreeBootstrap: async () => { setupDone = true; } });
+    const response = await request(app).post('/api/openchamber/sessions')
+      .send({ directory: '/repo/app', worktree: { name: 'side-task' }, prompt: 'Run this', agent: 'build', model: 'openai/gpt-5.5', variant: 'high' })
+      .expect(200);
+    expect(createWorktreeMock).toHaveBeenCalledTimes(1);
+    expect(response.body.directory).toBe('/repo/worktrees/side-task');
+    expect(sessionPromptMock).toHaveBeenCalled();
+  });
+
+  it('switches a prompted session to the catalog ID of a model requested by its upstream name', async () => {
+    useCatalog({ models: [{ id: 'target-id', modelID: 'upstream', providerID: 'gateway', variants: [] }] });
+    const { app } = createApp();
+    await request(app).post('/api/openchamber/sessions')
+      .send({ directory: '/repo/app', prompt: 'Run this', agent: 'build', model: 'gateway/upstream' })
+      .expect(200);
+    expect(sessionSwitchModelMock).toHaveBeenCalledWith({ sessionID: 'ses_123', model: { id: 'target-id', providerID: 'gateway' } });
+  });
+
+  it('rejects a model the source catalog does not list before creating a worktree', async () => {
+    useCatalog({ models: [CATALOG_MODELS[1]] });
+    const { app } = createApp();
+    await request(app).post('/api/openchamber/sessions')
+      .send({ directory: '/repo/app', worktree: { name: 'side-task' }, prompt: 'Run this', agent: 'build', model: 'openai/gpt-5.5', variant: 'high' })
+      .expect(400, { error: "Unknown model 'openai/gpt-5.5' for /repo/app" });
+    expect(createWorktreeMock).not.toHaveBeenCalled();
+    expect(sessionCreateMock).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown model when looking it up again fails', async () => {
