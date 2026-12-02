@@ -1768,12 +1768,12 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
         await captureStdout(() => commands.restart.call({
           stop: async () => {},
           serve: async (options) => {
-            served.push(options);
+            served.push(process.env.OPENCHAMBER_NODE_BINARY);
             return options.port;
           },
         }, { explicitPort: true, port: server.port, host: '127.0.0.1', json: true }));
-        expect(served).toHaveLength(1);
-        expect(served[0].launchEnv).toEqual({ OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' });
+        expect(served).toEqual(['/opt/node22/bin/node']);
+        expect(process.env.OPENCHAMBER_NODE_BINARY).toBeUndefined();
       } finally {
         await server.close();
       }

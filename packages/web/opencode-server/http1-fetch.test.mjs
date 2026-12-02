@@ -21,7 +21,19 @@ test('outbound requests use HTTP/1.1, through the environment proxy only when No
 
   const proxied = createHttp1Dispatcher(fakeUndici(), { env: { NODE_USE_ENV_PROXY: '1', NO_PROXY: 'internal.example' }, execArgv: [] });
   assert.equal(proxied.kind, 'env-proxy');
-  assert.deepEqual(proxied.options, { allowH2: false, noProxy: 'internal.example,localhost,127.0.0.1,::1,[::1]' });
+  assert.deepEqual(proxied.options, { allowH2: false, proxyTls: { allowH2: false }, proxyTunnel: true, noProxy: 'internal.example,localhost,127.0.0.1,::1,[::1]' });
+});
+
+test('the environment proxy follows Node: the last flag wins over NODE_USE_ENV_PROXY, in any spelling, quoted or not', () => {
+  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '"--use-env-proxy"' }, execArgv: [] }), true);
+  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '--use_env_proxy' }, execArgv: [] }), true);
+  assert.equal(usesEnvProxy({ env: { NODE_USE_ENV_PROXY: '1' }, execArgv: ['--no-use-env-proxy'] }), false);
+  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '--no-use-env-proxy' }, execArgv: ['--use-env-proxy'] }), true);
+});
+
+test('lowercase no_proxy wins over NO_PROXY, as in Node', () => {
+  const proxied = createHttp1Dispatcher(fakeUndici(), { env: { NODE_USE_ENV_PROXY: '1', no_proxy: 'lower.example', NO_PROXY: 'upper.example' }, execArgv: [] });
+  assert.equal(proxied.options.noProxy, 'lower.example,localhost,127.0.0.1,::1,[::1]');
 });
 
 test('the environment proxy is on with NODE_USE_ENV_PROXY=1 or --use-env-proxy in either place', () => {
@@ -79,12 +91,12 @@ test('an aborted request on an HTTP/2 server no longer crashes the process when 
   assert.notEqual(before.code, 0);
 
   assert.equal(direct.code, 0, direct.stderr);
-  assert.deepEqual(JSON.parse(direct.stdout.split('\n')[0]), { loopback: '1.1', proxied: 'failed: ENOTFOUND', tunnels: 0 });
+  assert.deepEqual(JSON.parse(direct.stdout.split('\n')[0]), { loopback: '1.1', proxied: 'failed: ENOTFOUND', plainProxied: 'failed: ENOTFOUND', tunnels: 0 });
   assert.match(direct.stdout, /survived/);
 
   for (const run of [withUndici, withGlobalFetch]) {
     assert.equal(run.code, 0, run.stderr);
-    assert.deepEqual(JSON.parse(run.stdout.split('\n')[0]), { loopback: '1.1', proxied: '1.1', tunnels: 1 });
+    assert.deepEqual(JSON.parse(run.stdout.split('\n')[0]), { loopback: '1.1', proxied: '1.1', plainProxied: 'plain', tunnels: 2 });
     assert.match(run.stdout, /survived/);
   }
 });

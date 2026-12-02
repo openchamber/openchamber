@@ -23,7 +23,7 @@ import {
 } from '../cli-output.js';
 import type { CliOptions } from './cli-args.js';
 import type { CliNotice } from './cli-process.js';
-import { captureLaunchEnv, restoreLaunchEnv, type LaunchEnv } from './cli-launch-env.js';
+import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 
 export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' | 'uiPassword' | 'apiOnly'>> {
@@ -35,7 +35,6 @@ export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' |
   suppressUiPasswordWarning?: boolean;
   suppressStartupSummary?: boolean;
   suppressQuietOutput?: boolean;
-  launchEnv?: LaunchEnv | undefined;
 }
 
 interface GeneratedPasswordResult {
@@ -148,7 +147,6 @@ async function serveCommand(options: ServeOptions) {
       }
     }
 
-    if (options.launchEnv) restoreLaunchEnv(process.env, options.launchEnv);
     const opencodeBinary = await checkOpenCodeCLI(emitNotice);
     const runtimeBin = getServerRuntimeBinary();
 

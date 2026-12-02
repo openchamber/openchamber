@@ -66,7 +66,11 @@ describe('update command', () => {
       restart = () => {},
     }) {
       const calls = [];
-      const serveCommand = vi.fn();
+      const servedNodeBinaries = [];
+      const serveCommand = vi.fn(async () => {
+        servedNodeBinaries.push(process.env.OPENCHAMBER_NODE_BINARY);
+        return 1;
+      });
       const updateCommand = createUpdateCommand({
         packageManagerPath: '/fake/package-manager.js',
         serveCommand,
@@ -97,7 +101,7 @@ describe('update command', () => {
         process.stdout.write = vi.fn(() => true);
         try {
           const error = await updateCommand({ json: true }).then(() => null, (failure) => failure);
-          return { calls, serveCommand, error };
+          return { calls, serveCommand, error, servedNodeBinaries };
         } finally {
           process.stdout.write = originalWrite;
         }
@@ -197,13 +201,19 @@ describe('update command', () => {
       const instanceFilePath = path.join(dir, 'openchamber-1.json');
       fs.writeFileSync(instanceFilePath, JSON.stringify({ port: 1, launchMode: 'daemon', apiOnly: true, launchEnv: { OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' } }));
       try {
-        const { serveCommand, error } = await runUpdate({
+        const previous = process.env.OPENCHAMBER_NODE_BINARY;
+        process.env.OPENCHAMBER_NODE_BINARY = '/from/the/updating/shell';
+        const { serveCommand, error, servedNodeBinaries } = await runUpdate({
           serviceVersionReached: true,
           instances: [{ pid: 999999, port: 1, pidFilePath: '/fake/pid', instanceFilePath, launchMode: 'daemon' }],
           serviceInstance: null,
         });
         expect(error).toBeNull();
-        expect(serveCommand.mock.calls[0][0]).toMatchObject({ port: 1, apiOnly: true, launchEnv: { OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' } });
+        expect(serveCommand.mock.calls[0][0]).toMatchObject({ port: 1, apiOnly: true });
+        expect(servedNodeBinaries).toEqual(['/opt/node22/bin/node']);
+        expect(process.env.OPENCHAMBER_NODE_BINARY).toBe('/from/the/updating/shell');
+        if (previous === undefined) delete process.env.OPENCHAMBER_NODE_BINARY;
+        else process.env.OPENCHAMBER_NODE_BINARY = previous;
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

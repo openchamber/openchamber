@@ -1,35 +1,65 @@
 import { z } from 'zod';
-import { injectedEnvKeys } from '../../server/lib/injected-env.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
 
-const LAUNCH_SETTING_PREFIXES = ['OPENCHAMBER_', 'OPENCODE_'];
-const LAUNCH_SETTING_NAMES = new Set(['NODE_BINARY', 'NODE_OPTIONS']);
-const SECRET_NAME = /PASSWORD|TOKEN|SECRET|KEY|CREDENTIAL/i;
+const LAUNCH_SETTINGS = new Set([
+  'NODE_BINARY',
+  'OPENCHAMBER_NODE_BINARY',
+  'OPENCHAMBER_BUN_BINARY',
+  'OPENCHAMBER_GIT_BINARY',
+  'OPENCHAMBER_WSL_BINARY',
+  'OPENCODE_BINARY',
+  'OPENCHAMBER_DATA_DIR',
+  'OPENCHAMBER_CHATS_DIR',
+  'OPENCODE_CONFIG',
+  'OPENCODE_CONFIG_DIR',
+  'OPENCODE_SERVER_DIR',
+  'OPENCODE_HOST',
+  'OPENCODE_HOSTNAME',
+  'OPENCODE_PORT',
+]);
 
 const launchEnvSchema = z.record(z.string(), z.string());
 
 export type LaunchEnv = z.infer<typeof launchEnvSchema>;
 
-const isLaunchSetting = (name: string) => (
-  (LAUNCH_SETTING_NAMES.has(name) || LAUNCH_SETTING_PREFIXES.some((prefix) => name.startsWith(prefix)))
-  && !SECRET_NAME.test(name)
-);
-
-const launchSettingsOf = (entries: [string, string | undefined][]) => launchEnvSchema.parse(Object.fromEntries(
-  entries.filter((entry): entry is [string, string] => entry[1] !== undefined && isLaunchSetting(entry[0])),
-));
-
-export const captureLaunchEnv = (env: NodeJS.ProcessEnv) => launchSettingsOf(Object.entries(env));
-
-export const readLaunchEnv = (value: JsonValue | undefined) => {
-  const parsed = z.record(z.string(), z.string().optional()).safeParse(value);
-  return parsed.success ? launchSettingsOf(Object.entries(parsed.data)) : undefined;
+const launchSettingName = (name: string, platform: NodeJS.Platform) => {
+  const canonical = platform === 'win32' ? name.toUpperCase() : name;
+  return LAUNCH_SETTINGS.has(canonical) ? canonical : null;
 };
 
-export const restoreLaunchEnv = (env: NodeJS.ProcessEnv, launchEnv: LaunchEnv) => {
-  const injected = injectedEnvKeys(env);
-  for (const name of Object.keys(env)) {
-    if (isLaunchSetting(name) && !injected.has(name)) delete env[name];
+const launchSettingsOf = (entries: [string, string | undefined][], platform: NodeJS.Platform) => {
+  const settings = new Map<string, string>();
+  for (const [name, value] of entries) {
+    const setting = launchSettingName(name, platform);
+    if (setting !== null && value !== undefined) settings.set(setting, value);
   }
+  return launchEnvSchema.parse(Object.fromEntries(settings));
+};
+
+export const captureLaunchEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform) => (
+  launchSettingsOf(Object.entries(env), platform)
+);
+
+export const readLaunchEnv = (value: JsonValue | undefined, platform: NodeJS.Platform = process.platform) => {
+  const parsed = z.record(z.string(), z.string().optional()).safeParse(value);
+  return parsed.success ? launchSettingsOf(Object.entries(parsed.data), platform) : undefined;
+};
+
+export const withLaunchEnv = async <Result>(
+  launchEnv: LaunchEnv | undefined,
+  run: () => Promise<Result>,
+  { env = process.env, platform = process.platform }: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform } = {},
+) => {
+  if (launchEnv === undefined) return run();
+  const saved = Object.entries(env).filter(([name]) => launchSettingName(name, platform) !== null);
+  for (const [name] of saved) delete env[name];
   Object.assign(env, launchEnv);
+  try {
+    return await run();
+  } finally {
+    for (const name of Object.keys(env)) {
+      if (launchSettingName(name, platform) !== null) delete env[name];
+    }
+    for (const [name, value] of saved) env[name] = value;
+  }
 };

@@ -1,49 +1,46 @@
 import { describe, expect, it } from 'vitest';
 
-import { INJECTED_ENV_KEY } from '../../server/lib/injected-env.js';
-import { captureLaunchEnv, readLaunchEnv, restoreLaunchEnv } from './cli-launch-env.js';
+import { captureLaunchEnv, readLaunchEnv, withLaunchEnv } from './cli-launch-env.js';
 
 describe('launch settings an instance keeps across restart and update', () => {
-  it('keeps OpenChamber, OpenCode and Node launch settings and never a secret', () => {
+  it('keeps the binaries, folders and OpenCode address it started with, never config content, options or secrets', () => {
     expect(captureLaunchEnv({
       OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node',
       OPENCODE_BINARY: '/usr/local/bin/opencode',
-      NODE_OPTIONS: '--max-old-space-size=4096',
-      OPENCHAMBER_UI_PASSWORD: 'hunter2',
+      OPENCHAMBER_DATA_DIR: '/srv/openchamber',
+      OPENCODE_CONFIG_CONTENT: '{"provider":{"openai":{"options":{"apiKey":"sk-secret"}}}}',
+      NODE_OPTIONS: '--import ./preload.mjs',
+      OPENCHAMBER_ENTERPRISE_MODE: '1',
       OPENCODE_SERVER_PASSWORD: 'lease',
-      OPENCHAMBER_AGENT_TOOL_TOKEN: 'token',
-      OPENAI_API_KEY: 'sk-secret',
       PATH: '/usr/bin',
-    })).toEqual({
+    }, 'linux')).toEqual({
       OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node',
       OPENCODE_BINARY: '/usr/local/bin/opencode',
-      NODE_OPTIONS: '--max-old-space-size=4096',
+      OPENCHAMBER_DATA_DIR: '/srv/openchamber',
     });
   });
 
-  it('restores exactly the launch settings, leaving secrets, other variables and injected ones alone', () => {
-    const env = {
-      OPENCODE_BINARY: '/from/this/shell/opencode',
-      OPENCHAMBER_DATA_DIR: '/shell/data',
-      OPENCODE_CONFIG: '/injected/config.json',
-      [INJECTED_ENV_KEY]: 'OPENCODE_CONFIG',
-      OPENCODE_SERVER_PASSWORD: 'kept',
-      PATH: '/usr/bin',
-    };
-    restoreLaunchEnv(env, { OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' });
-    expect(env).toEqual({
-      OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node',
-      OPENCODE_CONFIG: '/injected/config.json',
-      [INJECTED_ENV_KEY]: 'OPENCODE_CONFIG',
-      OPENCODE_SERVER_PASSWORD: 'kept',
-      PATH: '/usr/bin',
-    });
+  it('reads a Windows variable whatever its case, and only exact names elsewhere', () => {
+    expect(captureLaunchEnv({ openchamber_node_binary: 'C:\\node22\\node.exe' }, 'win32')).toEqual({ OPENCHAMBER_NODE_BINARY: 'C:\\node22\\node.exe' });
+    expect(captureLaunchEnv({ openchamber_node_binary: '/opt/node22/bin/node' }, 'linux')).toEqual({});
+  });
+
+  it('starts with exactly the saved settings and gives the shell its own back afterwards', async () => {
+    const env = { OPENCODE_BINARY: '/from/this/shell/opencode', OPENCHAMBER_ENTERPRISE_MODE: '1', PATH: '/usr/bin' };
+    const seen = await withLaunchEnv({ OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' }, async () => ({ ...env }), { env, platform: 'linux' });
+    expect(seen).toEqual({ OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node', OPENCHAMBER_ENTERPRISE_MODE: '1', PATH: '/usr/bin' });
+    expect(env).toEqual({ OPENCODE_BINARY: '/from/this/shell/opencode', OPENCHAMBER_ENTERPRISE_MODE: '1', PATH: '/usr/bin' });
+  });
+
+  it('leaves the shell alone for an instance file without saved settings', async () => {
+    const env = { OPENCODE_BINARY: '/from/this/shell/opencode' };
+    expect(await withLaunchEnv(undefined, async () => ({ ...env }), { env, platform: 'linux' })).toEqual(env);
   });
 
   it('reads launch settings back from an instance file and ignores one it did not write', () => {
-    expect(readLaunchEnv(undefined)).toBeUndefined();
-    expect(readLaunchEnv(['x'])).toBeUndefined();
-    expect(readLaunchEnv({ OPENCODE_PORT: 4096 })).toBeUndefined();
-    expect(readLaunchEnv({ OPENCHAMBER_NODE_BINARY: '/n', PATH: '/p', OPENCHAMBER_UI_PASSWORD: 'x' })).toEqual({ OPENCHAMBER_NODE_BINARY: '/n' });
+    expect(readLaunchEnv(undefined, 'linux')).toBeUndefined();
+    expect(readLaunchEnv(['x'], 'linux')).toBeUndefined();
+    expect(readLaunchEnv({ OPENCODE_PORT: 4096 }, 'linux')).toBeUndefined();
+    expect(readLaunchEnv({ OPENCHAMBER_NODE_BINARY: '/n', PATH: '/p', OPENCODE_CONFIG_CONTENT: '{}' }, 'linux')).toEqual({ OPENCHAMBER_NODE_BINARY: '/n' });
   });
 });

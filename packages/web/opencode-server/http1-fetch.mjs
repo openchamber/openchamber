@@ -1,10 +1,17 @@
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
-const ENV_PROXY_FLAG = /(?:^|\s)--use-env-proxy(?:[=\s]|$)/;
+const ENV_PROXY_FLAG = /^--(no-)?use[-_]env[-_]proxy$/;
 
-export const usesEnvProxy = ({ env = process.env, execArgv = process.execArgv } = {}) => (
-  env.NODE_USE_ENV_PROXY === '1' || ENV_PROXY_FLAG.test([...execArgv, env.NODE_OPTIONS ?? ''].join(' '))
-);
+const optionTokens = (value) => (value.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((token) => token.replace(/^(["'])(.*)\1$/, '$2'));
+
+export const usesEnvProxy = ({ env = process.env, execArgv = process.execArgv } = {}) => {
+  let flagged = null;
+  for (const token of [...optionTokens(env.NODE_OPTIONS ?? ''), ...execArgv]) {
+    const match = ENV_PROXY_FLAG.exec(token);
+    if (match) flagged = !match[1];
+  }
+  return flagged ?? env.NODE_USE_ENV_PROXY === '1';
+};
 
 export const noProxyWithLoopback = (value) => {
   const listed = (value ?? '').trim();
@@ -14,7 +21,12 @@ export const noProxyWithLoopback = (value) => {
 
 export const createHttp1Dispatcher = (undici, { env = process.env, execArgv = process.execArgv } = {}) => (
   usesEnvProxy({ env, execArgv })
-    ? new undici.EnvHttpProxyAgent({ allowH2: false, noProxy: noProxyWithLoopback(env.NO_PROXY ?? env.no_proxy) })
+    ? new undici.EnvHttpProxyAgent({
+      allowH2: false,
+      proxyTls: { allowH2: false },
+      proxyTunnel: true,
+      noProxy: noProxyWithLoopback(env.no_proxy ?? env.NO_PROXY),
+    })
     : new undici.Agent({ allowH2: false })
 );
 
