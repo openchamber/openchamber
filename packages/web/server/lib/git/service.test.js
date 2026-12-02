@@ -561,6 +561,75 @@ describe.runIf(canRunGit())('file actions on a name that reads as a pattern', ()
   });
 });
 
+// The mobile Changes row sends scope `unstaged` and leaves the conflict check
+// to the live index: the status the phone shows can predate a staged resolution.
+describe.runIf(canRunGit())('reverting a Changes row with scope unstaged', () => {
+  const write = (repo, name, content) => fs.writeFileSync(path.join(repo, name), content);
+  const read = (repo, name) => fs.readFileSync(path.join(repo, name), 'utf8');
+  const conflictedRepo = async () => {
+    const { tmpDir } = await createTempRepo();
+    write(tmpDir, 'notes.txt', 'base\n');
+    runGit(tmpDir, ['add', '.']);
+    runGit(tmpDir, ['commit', '-m', 'base']);
+    runGit(tmpDir, ['checkout', '-q', '-b', 'other']);
+    write(tmpDir, 'notes.txt', 'theirs\n');
+    runGit(tmpDir, ['commit', '-qam', 'theirs']);
+    runGit(tmpDir, ['checkout', '-q', 'main']);
+    write(tmpDir, 'notes.txt', 'ours\n');
+    runGit(tmpDir, ['commit', '-qam', 'ours']);
+    expect(() => runGit(tmpDir, ['merge', '-q', 'other'])).toThrow();
+    return tmpDir;
+  };
+
+  it('keeps a resolution staged after the status showed the conflict', async () => {
+    const repo = await conflictedRepo();
+    const shown = (await getStatus(repo)).files.find((file) => file.path === 'notes.txt');
+    expect(shown).toMatchObject({ index: 'U', working_dir: 'U' });
+
+    write(repo, 'notes.txt', 'resolved\n');
+    runGit(repo, ['add', 'notes.txt']);
+    write(repo, 'notes.txt', 'resolved, then edited\n');
+
+    await revertFile(repo, 'notes.txt', { scope: 'unstaged' });
+    expect(runGit(repo, ['show', ':notes.txt'])).toBe('resolved\n');
+    expect(runGit(repo, ['diff', '--cached', '--name-only'])).toBe('notes.txt\n');
+    expect(read(repo, 'notes.txt')).toBe('resolved\n');
+  });
+
+  it('reverts a file that is still unmerged back to HEAD', async () => {
+    const repo = await conflictedRepo();
+    await revertFile(repo, 'notes.txt', { scope: 'unstaged' });
+    expect(runGit(repo, ['ls-files', '--unmerged'])).toBe('');
+    expect(read(repo, 'notes.txt')).toBe('ours\n');
+  });
+
+  it('keeps the staged part of a partly staged file and drops the unstaged part', async () => {
+    const { tmpDir: repo } = await createTempRepo();
+    write(repo, 'notes.txt', 'committed\n');
+    runGit(repo, ['add', '.']);
+    runGit(repo, ['commit', '-qm', 'base']);
+    write(repo, 'notes.txt', 'staged\n');
+    runGit(repo, ['add', 'notes.txt']);
+    write(repo, 'notes.txt', 'staged, then edited\n');
+
+    await revertFile(repo, 'notes.txt', { scope: 'unstaged' });
+    expect(runGit(repo, ['show', ':notes.txt'])).toBe('staged\n');
+    expect(read(repo, 'notes.txt')).toBe('staged\n');
+  });
+
+  it('writes nothing when the index cannot be read', async () => {
+    const { tmpDir: repo } = await createTempRepo();
+    write(repo, 'notes.txt', 'committed\n');
+    runGit(repo, ['add', '.']);
+    runGit(repo, ['commit', '-qm', 'base']);
+    write(repo, 'notes.txt', 'edited\n');
+    fs.writeFileSync(path.join(repo, '.git', 'index'), 'not an index');
+
+    await expect(revertFile(repo, 'notes.txt', { scope: 'unstaged' })).rejects.toThrow(/Could not read the Git index/);
+    expect(read(repo, 'notes.txt')).toBe('edited\n');
+  });
+});
+
 describe.runIf(canRunGit())('configureRepositoryTransport', () => {
   const helper = "!'/data/bin/git-credential-openchamber'";
   const helpers = (repo) => {

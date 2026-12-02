@@ -332,11 +332,7 @@ test('mobile comparisons drill into files, retry, resume, change source, and yie
   // test processes at once, and there it crossed the 5 second default on Windows.
 }, 30_000);
 
-// Revert All used to launch one POST /api/git/revert per changed path at once.
-// The server serializes reverts per repository, so the extra requests only hold
-// browser connections away from reads. This drives the real Changes surface and
-// counts transport calls in flight at the fetch boundary.
-test('bounds Revert All fan-out to two in-flight revert requests', async () => {
+const mountWorkingChanges = async (files: GitStatus['files'], revert: (init?: RequestInit) => Promise<Response>) => {
   const dom = new Window({ url: 'http://localhost' });
   dom.happyDOM.setWindowSize({ width: 390, height: 844 });
   const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -353,14 +349,8 @@ test('bounds Revert All fan-out to two in-flight revert requests', async () => {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
-  const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
-  let revertCalls = 0;
-  let activeReverts = 0;
-  let peakReverts = 0;
-  let releaseReverts: () => void = () => {};
-  const revertGate = new Promise<void>((resolve) => { releaseReverts = () => resolve(); });
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = Object.assign(async (input: RequestInfo | URL) => {
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
     if (url.pathname === '/api/fs/home' || url.pathname === '/api/session-folders') return new Promise<Response>(() => {});
     switch (url.pathname) {
@@ -369,14 +359,7 @@ test('bounds Revert All fan-out to two in-flight revert requests', async () => {
       case '/api/git/branches': return Response.json({ all: ['feature', 'main'], current: 'feature', branches: {}, defaultBranches: { origin: 'main' } });
       case '/api/git/status': return Response.json({ current: 'feature', tracking: null, ahead: 0, behind: 0, files: [], isClean: true, diffStats: { staged: {}, working: {} } });
       case '/api/git/file-diff': return Response.json({ path: url.searchParams.get('path'), original: '', modified: '', isBinary: true });
-      case '/api/git/revert': {
-        revertCalls += 1;
-        activeReverts += 1;
-        peakReverts = Math.max(peakReverts, activeReverts);
-        await revertGate;
-        activeReverts -= 1;
-        return Response.json({ success: true });
-      }
+      case '/api/git/revert': return revert(init);
       default: throw new Error(`Unexpected request ${url.pathname}`);
     }
   }, originalFetch);
@@ -394,7 +377,7 @@ test('bounds Revert All fan-out to two in-flight revert requests', async () => {
   const apis = createWebAPIs();
   const dirtyStatus: GitStatus = {
     current: 'feature', tracking: null, ahead: 0, behind: 0, isClean: false,
-    files: files.map((path) => ({ path, index: ' ', working_dir: 'M' })),
+    files,
     diffStats: { staged: {}, working: {} },
   };
   useGitStore.getState().setActiveDirectory('/repo');
@@ -412,6 +395,15 @@ test('bounds Revert All fan-out to two in-flight revert requests', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  const unmount = async () => {
+    await act(async () => root.unmount());
+    globalThis.fetch = originalFetch;
+    await dom.happyDOM.abort();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  };
   try {
     await act(async () => {
       root.render(<SyncProvider sdk={SYNC_SDK} directory="/repo"><I18nProvider><RuntimeAPIContext.Provider value={apis}>
@@ -420,6 +412,33 @@ test('bounds Revert All fan-out to two in-flight revert requests', async () => {
           visible />
       </RuntimeAPIContext.Provider></I18nProvider></SyncProvider>);
     });
+  } catch (error) {
+    await unmount();
+    throw error;
+  }
+  return { container, unmount };
+};
+
+// Revert All used to launch one POST /api/git/revert per changed path at once.
+// The server serializes reverts per repository, so the extra requests only hold
+// browser connections away from reads. This drives the real Changes surface and
+// counts transport calls in flight at the fetch boundary.
+test('bounds Revert All fan-out to two in-flight revert requests', async () => {
+  const files = Array.from({ length: 8 }, (_, index) => `src/file-${index}.ts`);
+  let revertCalls = 0;
+  let activeReverts = 0;
+  let peakReverts = 0;
+  let releaseReverts: () => void = () => {};
+  const revertGate = new Promise<void>((resolve) => { releaseReverts = () => resolve(); });
+  const { container, unmount } = await mountWorkingChanges(files.map((path) => ({ path, index: ' ', working_dir: 'M' })), async () => {
+    revertCalls += 1;
+    activeReverts += 1;
+    peakReverts = Math.max(peakReverts, activeReverts);
+    await revertGate;
+    activeReverts -= 1;
+    return Response.json({ success: true });
+  });
+  try {
     const revertAll = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Revert all');
     if (!revertAll) throw new Error('Missing Revert all');
     await act(async () => { revertAll.click(); });
@@ -434,12 +453,31 @@ test('bounds Revert All fan-out to two in-flight revert requests', async () => {
     expect(peakReverts).toBeLessThanOrEqual(2);
     expect(container.textContent).not.toContain('Revert all');
   } finally {
-    await act(async () => root.unmount());
-    globalThis.fetch = originalFetch;
-    await dom.happyDOM.abort();
-    for (const [name, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-      else Reflect.deleteProperty(globalThis, name);
+    await unmount();
+  }
+}, 30_000);
+
+// Both files show under Staged and under Changes. The row leaves the conflict
+// check to the server's live index: the status shown here can predate a staged
+// resolution, so it never asks for the staged version to go.
+test('a Changes row revert asks the server to keep what is staged, conflicted or not', async () => {
+  for (const [index, working] of [['M', 'M'], ['U', 'U']]) {
+    const reverts: unknown[] = [];
+    const { container, unmount } = await mountWorkingChanges([{ path: 'notes.txt', index, working_dir: working }], async (init) => {
+      reverts.push(JSON.parse(String(init?.body)));
+      return Response.json({ success: true });
+    });
+    try {
+      // Only the Changes row offers a revert; the Staged row does not.
+      const revertRow = [...container.querySelectorAll<HTMLElement>('button[aria-label="Revert changes in notes.txt"]')];
+      expect(revertRow).toHaveLength(1);
+      await act(async () => { revertRow[0].click(); });
+      const confirm = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Revert file');
+      if (!confirm) throw new Error('Missing Revert file confirmation');
+      await act(async () => { confirm.click(); });
+      expect(reverts).toEqual([{ path: 'notes.txt', scope: 'unstaged' }]);
+    } finally {
+      await unmount();
     }
   }
 }, 30_000);
