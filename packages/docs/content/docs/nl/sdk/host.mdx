@@ -29,7 +29,7 @@ Het is geen eenmalige callback voor het opbouwen van de interface. Bouw uw UI en
 | `directory` | huidige projectmap, of `null` |
 | `session` | `{ id, title, busy }` of `null`; zonder titel wordt de sessie-ID gebruikt. `busy` is de livestatus. `model` en `agent`, de OpenCode-agent, zijn aanwezig wanneer de sessie die heeft. |
 | `surface` | `panel` in de balk, `dialog` in het bijlagevenster, `page` schermvullend, `status` in Werkstatus, `file` als editor in Bestanden, `block` in een UI-blok in de chat |
-| `item` | waarvoor de weergave werd geopend, of `null`: het aangeklikte gekoppelde item met dezelfde velden als bij `attach`, inclusief `data`, een bericht met `kind: "message"` of een sessie met `kind: "session"` uit een opgegeven actie. Zie [Acties](/nl/sdk/#acties-opdrachten-en-de-badge). |
+| `item` | waarvoor de weergave werd geopend, of `null`: het aangeklikte gekoppelde item met dezelfde velden als bij `attach`, inclusief `data`, een bericht met `kind: "message"` of een sessie met `kind: "session"` uit een opgegeven actie. Een link die u met `contributes.links` claimt geeft `kind: "link"`, en de openknop van een van uw toolkaarten geeft `kind: "tool"`. Zie [Acties](/nl/sdk/#acties-opdrachten-en-de-badge). |
 | `connection` | `{ connected, account }` voor uw integratie |
 | `settings` | waarden van de velden uit `integration.settings` |
 | `device` | `{ formFactor, pointer, insets, keyboard }`: `phone`, `tablet` of `desktop`; `coarse` of `fine`; de marges van de veilige zone in px; de px die het schermtoetsenbord bedekt. Wordt opnieuw gestuurd als er iets verandert, zoals bij draaien of het toetsenbord. Oudere hosts laten het weg. Zie [Op de telefoon](/sdk/#op-de-telefoon). |

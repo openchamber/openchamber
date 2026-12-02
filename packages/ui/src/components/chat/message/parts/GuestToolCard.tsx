@@ -1,20 +1,23 @@
 import React from 'react';
-import type { GuestTone } from '@openchamber/sdk';
+import { resolveAttachMode, type GuestTone } from '@openchamber/sdk';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
-import { GuestIcon } from '@/components/layout/GuestRailIcon';
+import { GuestIconMask } from '@/components/layout/GuestRailIcon';
+import { openGuestFrameSurface, useFrameSurfaceInView } from '@/components/layout/openGuestFrameSurface';
 import { toast } from '@/components/ui';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
-import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useChatColumnDirectory } from '@/hooks/useEffectiveDirectory';
 import { openGuestWithItem } from '@/lib/guests/dialog-store';
 import { useGuestScopeStore } from '@/lib/guests/folders';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
 import { guestPanelOpensHere } from '@/lib/guests/phone';
 import { useGuestsStore } from '@/lib/guests/store';
+import { useGuestIconSource } from '@/lib/guests/useGuestIconSource';
 import { useI18n } from '@/lib/i18n';
 import type { GuestToolCardResult, GuestToolCardView } from '@/lib/guests/tool-presentation';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
+import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { cn } from '@/lib/utils';
 
 import { guestPanelHiddenHere } from '../../markdown/guestLinkClick';
@@ -29,29 +32,46 @@ const STATUS_TONE_CLASS = {
 } satisfies Record<GuestTone, string>;
 
 type CardOpener = {
-    icon: IconName;
-    iconSrc: string | undefined;
+    icon: IconName | { mask: string | undefined };
     open: (value: string) => void;
 };
 
-const useCardOpener = (guestId: string, tool: string): CardOpener | null => {
+const latestOpenByGuest = new Map<string, number>();
+
+const useCardOpener = (guestId: string, tool: string, wanted: boolean): CardOpener | null => {
     const { t } = useI18n();
     const guest = useGuestsStore((state) => state.guests.find((entry) => entry.id === guestId));
     const scopePaths = useGuestScopeStore((state) => state.paths);
-    const directory = useEffectiveDirectory() ?? '';
+    const directory = useChatColumnDirectory() ?? '';
+    const inView = useFrameSurfaceInView(pluginModeFromId(guestId), directory || null);
+    const dialog = guest !== undefined && resolveAttachMode(guest.attach) === 'dialog';
+    const reachable = wanted && guest !== undefined && guestPanelOpensHere(guest) && guestPanelHiddenHere(guest, scopePaths) === null
+        && (dialog || (directory !== '' && inView));
+    const iconSrc = reachable ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined;
+    const mask = useGuestIconSource(iconSrc ?? '');
     return React.useMemo(() => {
-        if (!guest || !guestPanelOpensHere(guest) || guestPanelHiddenHere(guest, scopePaths) !== null) return null;
+        if (!reachable) return null;
         return {
-            icon: resolveGuestIconName(guest.icon),
-            iconSrc: guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset),
+            icon: iconSrc ? { mask } : resolveGuestIconName(guest.icon),
             open: (value) => {
-                if (!openGuestWithItem(guest, { kind: 'tool', tool, value }, directory)) {
-                    toast.info(t('chat.guestLink.noProject', { name: guest.name }));
+                const item = { kind: 'tool', tool, value } as const;
+                if (dialog) {
+                    openGuestWithItem(guest, item, directory);
+                    return;
                 }
+                const click = (latestOpenByGuest.get(guest.id) ?? 0) + 1;
+                latestOpenByGuest.set(guest.id, click);
+                void Promise.resolve(openGuestFrameSurface(pluginModeFromId(guest.id), directory, guest, { item })).then((result) => {
+                    if (!result.ok && latestOpenByGuest.get(guest.id) === click) toast.error(t('chat.toolPart.cardOpenFailed', { name: guest.name }));
+                });
             },
         };
-    }, [directory, guest, scopePaths, t, tool]);
+    }, [dialog, directory, guest, iconSrc, mask, reachable, t, tool]);
 };
+
+const OpenerIcon: React.FC<{ icon: CardOpener['icon']; className: string }> = ({ icon, className }) => (
+    typeof icon === 'string' ? <Icon name={icon} className={className} /> : <GuestIconMask src={icon.mask} className={className} />
+);
 
 const stopPointer = (event: React.PointerEvent) => event.stopPropagation();
 
@@ -101,14 +121,14 @@ const SingleCard: React.FC<{ card: GuestToolCardView; opener: CardOpener | null 
                             {opener && open ? (
                                 <button
                                     type="button"
-                                    className="inline-flex max-w-full items-center gap-1 typography-meta text-primary hover:underline"
+                                    className="inline-flex max-w-full items-center gap-1 typography-meta text-primary hover:underline pointer-coarse:min-h-9"
                                     onPointerDown={stopPointer}
                                     onClick={(event) => {
                                         event.stopPropagation();
                                         opener.open(open.value);
                                     }}
                                 >
-                                    <GuestIcon icon={opener.icon} iconSrc={opener.iconSrc} className="size-3 shrink-0" />
+                                    <OpenerIcon icon={opener.icon} className="size-3 shrink-0" />
                                     <span dir="auto" className="truncate">{open.label}</span>
                                 </button>
                             ) : null}
@@ -137,11 +157,11 @@ const ListRow: React.FC<{ row: GuestToolCardView; last: boolean; opener: CardOpe
     const fieldLeads = row.title === null && field !== undefined;
     const open = row.open;
     return (
-        <li className={cn('flex items-center gap-3 px-3 py-2', !last && 'border-b border-edge')}>
+        <li className={cn('flex items-center gap-3 px-3 py-2 pointer-coarse:flex-wrap', !last && 'border-b border-edge')}>
             {row.label !== null ? (
                 <span dir="auto" className="max-w-[35%] shrink-0 truncate font-mono typography-code text-muted-foreground" title={row.label}>{row.label}</span>
             ) : null}
-            <span dir="auto" className="min-w-0 flex-1 truncate oc-ui-start-align typography-meta text-foreground" title={fieldLeads ? fieldTitle : row.title ?? undefined}>
+            <span dir="auto" className="min-w-0 flex-1 truncate oc-ui-start-align typography-meta text-foreground pointer-coarse:min-w-32" title={fieldLeads ? fieldTitle : row.title ?? undefined}>
                 {fieldLeads ? field.value : row.title}
             </span>
             {field && !fieldLeads ? (
@@ -159,14 +179,15 @@ const ListRow: React.FC<{ row: GuestToolCardView; last: boolean; opener: CardOpe
                     <button
                         type="button"
                         aria-label={`${open.label}: ${row.label ?? row.title ?? field?.value ?? open.value}`}
-                        className="-my-1 inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+                        className="-my-1 inline-flex h-6 min-w-6 max-w-[40%] shrink-0 items-center justify-center gap-1 rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground pointer-coarse:my-0 pointer-coarse:ms-auto pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2"
                         onPointerDown={stopPointer}
                         onClick={(event) => {
                             event.stopPropagation();
                             opener.open(open.value);
                         }}
                     >
-                        <GuestIcon icon={opener.icon} iconSrc={opener.iconSrc} className="size-3.5" />
+                        <OpenerIcon icon={opener.icon} className="size-3.5 shrink-0" />
+                        <span dir="auto" className="hidden min-w-0 truncate typography-meta pointer-coarse:block">{open.label}</span>
                     </button>
                 </HoverTooltip>
             ) : null}
@@ -176,7 +197,8 @@ const ListRow: React.FC<{ row: GuestToolCardView; last: boolean; opener: CardOpe
 
 export const GuestToolCard: React.FC<{ result: GuestToolCardResult; guestId: string; tool: string }> = ({ result, guestId, tool }) => {
     const { t } = useI18n();
-    const opener = useCardOpener(guestId, tool);
+    const wanted = result.kind === 'card' ? result.card.open !== null : result.rows.some((row) => row.open !== null);
+    const opener = useCardOpener(guestId, tool, wanted);
     if (result.kind === 'card') return <SingleCard card={result.card} opener={opener} />;
 
     return (
