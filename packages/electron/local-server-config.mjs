@@ -1,4 +1,5 @@
 import net from 'node:net';
+import { z } from 'zod';
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
 
 export const DEFAULT_DESKTOP_PORT = 57123;
@@ -8,8 +9,7 @@ const LAN_BIND_HOST = '0.0.0.0';
 export const pickUnusedPort = (host = LOOPBACK_BIND_HOST) => new Promise((resolve, reject) => {
   const server = net.createServer();
   server.listen(0, host, () => {
-    const address = server.address();
-    const port = typeof address === 'object' && address ? address.port : 0;
+    const port = server.address()?.port ?? 0;
     server.close(() => resolve(port));
   });
   server.on('error', reject);
@@ -35,9 +35,16 @@ export const chooseLocalServerPort = async (storedPort, bindHost) => {
   return pickUnusedPort(bindHost);
 };
 
-export const resolveLocalServerConfig = (settings, { isNetworkAccessBlocked }) => {
+const localServerSettingsSchema = z.object({
+  desktopLanAccessEnabled: z.boolean().optional().catch(undefined),
+  desktopUiPassword: z.string().optional().catch(undefined),
+  desktopLocalPort: z.number().optional().catch(undefined),
+});
+
+export const resolveLocalServerConfig = (rawSettings, { isNetworkAccessBlocked }) => {
+  const settings = localServerSettingsSchema.parse(rawSettings);
   const lanAccessEnabled = settings.desktopLanAccessEnabled === true;
-  const uiPassword = typeof settings.desktopUiPassword === 'string' ? settings.desktopUiPassword.trim() : '';
+  const uiPassword = settings.desktopUiPassword?.trim() ?? '';
   const lanBlockedReason = !lanAccessEnabled ? null
     : isNetworkAccessBlocked() ? 'enterprise-mode'
       : !uiPassword ? 'missing-password' : null;

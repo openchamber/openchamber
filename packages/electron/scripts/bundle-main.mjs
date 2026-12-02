@@ -12,6 +12,7 @@ const result = await Bun.build({
     path.join(root, 'entry.mjs'),
     path.join(root, 'main.mjs'),
     path.join(root, 'early-startup.mjs'),
+    path.join(root, 'server-service', 'service.mjs'),
   ],
   outdir: path.join(root, 'dist-bundle'),
   target: 'node',
@@ -46,7 +47,7 @@ for (const output of result.outputs) {
   if (oneByte) await fs.writeFile(output.path, oneByte.code);
 }
 
-console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup}.mjs (updater E2E=${updaterE2eBuild})`);
+console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup,service}.mjs (updater E2E=${updaterE2eBuild})`);
 
 if (process.argv.includes('--bundle-web-server')) {
   const { bundleWebServer } = await import('./bundle-web-server.mjs');

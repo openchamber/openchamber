@@ -40,6 +40,9 @@ Options:
   --out <dir>       Artifacts directory (default: tmp/verify/<time>)
   --keep            Keep the stand running after the run; prints how to attach
   --attach <file>   Reuse a stand kept by --keep (its stand.json)
+  --service         Run the server the way the desktop app does: in its own
+                    process, under Electron as Node, through the desktop
+                    service entry
   --headed          Show the browser window
   --chrome <path>   Chrome executable
   --help            Show this help`
@@ -59,6 +62,7 @@ const parseArgs = (argv) => {
     else if (value === "--keep") options.keep = true
     else if (value === "--attach") options.attach = resolve(argv[++index])
     else if (value === "--headed") options.headed = true
+    else if (value === "--service") process.env.OPENCHAMBER_VERIFY_SERVICE = "1"
     else if (value === "--chrome") options.chrome = argv[++index]
     else if (value.startsWith("--")) throw new Error(`Unknown option: ${value}`)
     else options.selection.push(value)
