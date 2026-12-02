@@ -7,6 +7,7 @@ export interface NotificationPayload {
   tag?: string;
   kind?: string;
   sessionId?: string;
+  messageId?: string;
   directory?: string;
   itemUrl?: string;
   runtimeKey?: string;
@@ -17,6 +18,7 @@ export interface NotificationPayload {
 export type OpenchamberNotification = {
   kind?: string
   sessionId?: string
+  messageId?: string
   directory?: string
   itemUrl?: string
   title?: string
@@ -35,6 +37,7 @@ export const openchamberNotificationSchema = z.object({
     .object({
       kind: z.string(),
       sessionId: z.string(),
+      messageId: z.string(),
       directory: z.string(),
       itemUrl: z.string(),
       title: z.string(),
@@ -55,6 +58,7 @@ export const notificationPropertiesSchema = z.object({
   tag: z.string().optional(),
   kind: z.string().optional(),
   sessionId: z.string().optional(),
+  messageId: z.string().optional(),
   directory: z.string().optional(),
   itemUrl: z.string().optional(),
   requireHidden: z.boolean().optional(),
