@@ -4,6 +4,7 @@ import { loadAppearancePreferences, applyAppearancePreferences } from '@/lib/app
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { setStoredMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { notifySettingsSynced } from '@/lib/settingsSynced';
 import { isCapacitorApp } from '@/lib/platform';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -201,6 +202,7 @@ const dispatchSettingsSynced = (settings: DesktopSettings, bootstrap: boolean, a
   window.dispatchEvent(new CustomEvent<SettingsSyncedDetail>('openchamber:settings-synced', {
     detail: { settings, bootstrap, adoptTheme },
   }));
+  notifySettingsSynced();
 };
 
 type SettingsSaveState = 'idle' | 'saving' | 'error';

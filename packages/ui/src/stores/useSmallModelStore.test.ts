@@ -15,6 +15,7 @@ environment.respond(async (url) => {
 });
 
 const { useSmallModelStore, selectSmallModelAvailability } = await import('./useSmallModelStore');
+const { notifySettingsSynced } = await import('@/lib/settingsSynced');
 
 describe('useSmallModelStore', () => {
   beforeEach(() => {
@@ -73,7 +74,7 @@ describe('useSmallModelStore', () => {
     expect(selectSmallModelAvailability(useSmallModelStore.getState(), '/p')).toBe('unavailable');
 
     responses = [{ status: 200, body: { available: true } }];
-    window.dispatchEvent(new CustomEvent('openchamber:settings-synced'));
+    notifySettingsSynced();
     expect(selectSmallModelAvailability(useSmallModelStore.getState(), '/p')).toBe('unknown');
 
     await useSmallModelStore.getState().ensureFresh('/p');

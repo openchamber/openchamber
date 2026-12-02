@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { subscribeToConfigChanges } from '@/lib/configSync';
+import { subscribeToSettingsSynced } from '@/lib/settingsSynced';
 
 
 export type SmallModelAvailability = 'unknown' | 'available' | 'unavailable';
@@ -70,4 +71,4 @@ export const selectSmallModelAvailability = (
 
 subscribeToConfigChanges(() => useSmallModelStore.getState().invalidate());
 subscribeRuntimeEndpointChanged(() => useSmallModelStore.getState().invalidate());
-window.addEventListener('openchamber:settings-synced', () => useSmallModelStore.getState().invalidate());
+subscribeToSettingsSynced(() => useSmallModelStore.getState().invalidate());
