@@ -114,8 +114,14 @@ memory. Node's `--title` names the service `OpenChamber Server`, bundled OpenCod
 Linux that sets the process name (`comm`, cut at 15 bytes) and the command line
 `ps` shows; the command line then no longer names the script, and nothing in
 OpenChamber identifies its processes by command line. Under Bun the flag is left
-out. Windows and macOS name a process after its executable, so they need a
-separately named executable and helper bundles.
+out. Windows and macOS name a process after its executable. On Windows the
+installer hard-links `OpenChamber Server.exe`, `OpenCode.exe`, `OpenChamber
+Git.exe`, `OpenChamber Files.exe` and `OpenChamber Extension.exe` to
+`OpenChamber.exe` (`resources/installer.nsh`; the same signed file, no extra
+disk), and `titledExecutable` starts each process from its link when it exists.
+Extensions share one name there. The installer finds running processes by
+their path under the install folder, so it stops these before replacing files.
+macOS still needs helper bundles.
 
 ### Why measured in PSS
 

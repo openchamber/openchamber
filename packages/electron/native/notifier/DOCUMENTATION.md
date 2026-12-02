@@ -28,8 +28,9 @@ takes the app's id as its only argument. A click opens `url`, an
   its first notification, and exits with an error when it cannot.
 - Packaging builds it for the target architecture (`build:notifier`, in every
   release workflow), and the Windows signing flow signs it with the app.
-  Windows still needs a toast activator CLSID on the Start menu shortcut, or
-  Action Center drops a toast whose app has exited before the user clicks it.
+  Windows keeps a toast in Action Center after the helper exits only when the
+  Start menu shortcut carries a toast activator CLSID next to the app id; the
+  app adds it to the shortcut at startup (`windows-toast-shortcut.mjs`).
 
 ## Decisions
 

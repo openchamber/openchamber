@@ -34,6 +34,7 @@ import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { WARM_START_PAGE_WAIT_MS, bootStatusHasRunningSessions, waitAtMost, waitForBootStatusHandoff } from './server-service/boot-status-handoff.mjs';
+import { ensureToastActivatorShortcut, startMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
@@ -5350,6 +5351,7 @@ app.whenReady().then(async () => {
     void applyDevDockIdentity({ app, electronDir: __dirname, log });
   }
   setupTray();
+  if (process.platform === 'win32' && app.isPackaged) ensureToastActivatorShortcut({ shell, shortcutPath: startMenuShortcutPath(app.getPath('appData'), app.getName()), appUserModelId: APP_USER_MODEL_ID, log });
   applyDesktopMiniChatGlobalShortcut();
   applyDesktopQuakeModeShortcut();
 

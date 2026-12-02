@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { PROCESS_TITLES, titleArg } from '@openchamber/web/server/lib/process-title.js';
+import { PROCESS_TITLES, titleArg, titledExecutable } from '@openchamber/web/server/lib/process-title.js';
 import { createServiceConnection } from './client.mjs';
 import { buildServiceLaunchEnv, launchKeyFor } from './launch.mjs';
 import { INHERITED_DESCRIPTORS_ENV, listInheritableDescriptors } from './inherited-descriptors.mjs';
@@ -54,7 +54,7 @@ const openServerLog = (logsDir) => {
 const spawnServiceProcess = ({ execPath, entryPath, env, logsDir }) => {
   const logFd = openServerLog(logsDir);
   try {
-    const child = spawn(execPath, [...SERVICE_NODE_ARGS, entryPath], {
+    const child = spawn(titledExecutable(PROCESS_TITLES.server, execPath), [...SERVICE_NODE_ARGS, entryPath], {
       env: { ...env, [INHERITED_DESCRIPTORS_ENV]: listInheritableDescriptors().join(',') },
       detached: true,
       stdio: ['ignore', logFd, logFd],
