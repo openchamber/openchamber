@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -12,7 +13,7 @@ const filesUnder = async (root) => {
 
 export const serverBuildHash = async ({ roots, files }) => {
   const hash = crypto.createHash('sha256');
-  for (const root of roots) {
+  for (const root of roots.filter((candidate) => existsSync(candidate))) {
     for (const file of await filesUnder(root)) {
       hash.update(path.relative(root, file).split(path.sep).join('/'));
       hash.update('\0');
@@ -20,7 +21,7 @@ export const serverBuildHash = async ({ roots, files }) => {
       hash.update('\0');
     }
   }
-  for (const file of files) {
+  for (const file of files.filter((candidate) => existsSync(candidate))) {
     hash.update(path.basename(file));
     hash.update('\0');
     hash.update(await fs.readFile(file));

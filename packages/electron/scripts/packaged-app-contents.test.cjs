@@ -18,7 +18,7 @@ const helpers = [
 ];
 
 const completeApp = () => [
-  ...['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'dist-bundle/service.mjs', 'dist-bundle/agent.mjs', 'preload.cjs', 'browser-panel-preload.cjs', 'package.json'],
+  ...['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'dist-bundle/service.mjs', 'dist-bundle/agent.mjs', 'dist-bundle/server-build.json', 'preload.cjs', 'browser-panel-preload.cjs', 'package.json'],
   `${web}/package.json`,
   `${web}/build/server/index.js`,
   `${web}/build/server/index.js.map`,

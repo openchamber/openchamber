@@ -57,11 +57,12 @@ if (process.argv.includes('--bundle-web-server')) {
     path.resolve(root, '../web/build/server'),
     await Promise.all(result.outputs.map((output) => output.text())),
   );
-  const { serverBuildHash } = await import('./server-build-hash.mjs');
-  const server = await serverBuildHash({
-    roots: [path.resolve(root, '../web/build/server'), path.join(root, 'resources', 'opencode-server')],
-    files: [path.resolve(root, '../../bun.lock')],
-  });
-  await fs.writeFile(path.join(root, 'dist-bundle', 'server-build.json'), `${JSON.stringify({ server })}\n`);
-  console.log(`[electron] server build ${server} -> dist-bundle/server-build.json`);
 }
+
+const { serverBuildHash } = await import('./server-build-hash.mjs');
+const server = await serverBuildHash({
+  roots: [path.resolve(root, '../web/build/server'), path.resolve(root, '../sdk/dist'), path.join(root, 'resources', 'opencode-server')],
+  files: [path.resolve(root, '../../bun.lock')],
+});
+await fs.writeFile(path.join(root, 'dist-bundle', 'server-build.json'), `${JSON.stringify({ server })}\n`);
+console.log(`[electron] server build ${server} -> dist-bundle/server-build.json`);

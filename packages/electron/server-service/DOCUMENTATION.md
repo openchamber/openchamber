@@ -65,8 +65,9 @@ is open, the updater and SSH stay in main.
   its own. A service that is stopping is waited out, never reused.
 - The build is the server code, not the app: `buildId` is the app version, the
   hash of `service.mjs` and the hash `bundle-main.mjs` writes to
-  `dist-bundle/server-build.json` over the web server build, the bundled
-  OpenCode and `bun.lock`. The packaged window's UI comes from the app's own
+  `dist-bundle/server-build.json` over the web server build, the emitted SDK,
+  the bundled OpenCode and `bun.lock` (whichever of them the build has; Nix
+  writes it too). The packaged window's UI comes from the app's own
   resources, so a rebuild that changed only the UI keeps the running server and
   its sessions, and one that changed the server replaces it even at the same
   version. Without that file (a development checkout) only `service.mjs` counts.

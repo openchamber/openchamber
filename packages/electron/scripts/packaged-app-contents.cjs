@@ -11,6 +11,7 @@ const APP_FILES = [
   'dist-bundle/early-startup.mjs',
   'dist-bundle/service.mjs',
   'dist-bundle/agent.mjs',
+  'dist-bundle/server-build.json',
   'preload.cjs',
   'browser-panel-preload.cjs',
   'package.json',
