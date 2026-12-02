@@ -70,10 +70,16 @@ is open, the updater and SSH stay in main.
 - The window gets a complete running-session snapshot only from a service that
   already ran (`complete: true`), once, through
   `openchamber:take-boot-session-status`, which only the main window's packaged
-  frame may call while its API is the local server. The UI asks for it right
-  after the session list loads, uses its statuses and turn starts when it is at
-  most ten seconds old, and reads fresh state from the server next. A fresh or
-  incomplete snapshot is never shown as idle.
+  frame may call while its API is the local server. The page never waits for
+  it: main sends `openchamber:boot-session-status-ready` once it holds the
+  snapshot, and the UI takes it then or on any change of a directory's session
+  list, marks each running session busy as soon as some list knows it, for up
+  to 15 seconds and only while the snapshot is at most ten seconds old, and
+  after the global list loads checks those sessions against the server's
+  active list. A fresh or incomplete snapshot is never shown as idle.
+- On a warm start (the service's control endpoint answers within 300 ms) main
+  attaches at once instead of waiting for the first page to load; that wait
+  only keeps a cold server start from competing with the page.
 
 ## Decisions
 
@@ -95,15 +101,21 @@ The window may load before the service answers, with the token already in its
 runtime config. A token main owns survives a service restart, so the window
 keeps working without a new token; the service only has to be told it again.
 
-### Why the first-frame snapshot is asked for after the list loads
+### Why the page does not wait for the boot snapshot
 
-The snapshot only helps once the window knows the sessions it names, and with
-the packaged UI the window starts loading before main has reached the service:
-early navigation releases the runtime config as soon as the port is predicted,
-and the server start itself waits for that page. A snapshot riding on the
-runtime config or the init script therefore arrived empty on every warm start.
-By the time the list has loaded, the server answered, so main has read the
-snapshot.
+Holding the page until main had attached to the service (up to 1.5 s) and the
+window's first requests until it took the snapshot made the row show running
+in its first frame, but measured on the packaged Linux build it bought nothing:
+over five warm starts each, the first painted frame came at 725 ms (median)
+with the wait and 692 ms without, and the session row appeared already running
+in the same frame in both, at 1521 and 1644 ms, with no idle-running-idle
+flicker. With a session open (three starts each through its deep link) the
+waits cost time: the row came at 1510 ms with them and 1351 without, the first
+transcript message at 1898 and 1736. The row comes from the server's answer, which arrives after the
+snapshot either way, so the snapshot lands before the row without delaying the
+page. An instant start from cache wins over the first frame; a snapshot riding
+on the runtime config or the init script arrived empty, since the page reads
+those before main reaches the service.
 
 ### Why every long-lived process gets its own name
 

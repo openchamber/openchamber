@@ -33,7 +33,6 @@ import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serviceAnswers, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
-import { WARM_START_PAGE_WAIT_MS, bootStatusHasRunningSessions, waitAtMost, waitForBootStatusHandoff } from './server-service/boot-status-handoff.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
@@ -1054,7 +1053,6 @@ const registerPackagedUiProtocol = () => {
 
     if (new URL(request.url).pathname === RUNTIME_CONFIG_SCRIPT_PATHNAME) {
       await runtimeConfigGate.whenReleased();
-      if (await state.warmServiceProbe) await waitAtMost(state.localServerSettled?.promise, WARM_START_PAGE_WAIT_MS);
       return new Response(RUNTIME_CONFIG_SCRIPT, {
         headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' },
       });
@@ -1335,7 +1333,6 @@ const startServerService = async (serverConfig) => {
   });
   const { bootStatusSnapshot } = await service.start();
   state.bootStatusSnapshot = bootStatusSnapshot;
-  state.bootStatusTaken = bootStatusHasRunningSessions(bootStatusSnapshot) ? Promise.withResolvers() : null;
   state.pushServerHostState = service.pushHostState;
   return service.handle;
 };
@@ -1343,7 +1340,6 @@ const startServerService = async (serverConfig) => {
 const takeBootStatusSnapshot = () => {
   const snapshot = state.bootStatusSnapshot ?? null;
   state.bootStatusSnapshot = null;
-  state.bootStatusTaken?.resolve();
   return snapshot;
 };
 
@@ -1365,7 +1361,6 @@ const spawnLocalServer = async () => {
   state.serverHandle = handle;
   state.sidecarUrl = url;
   if (state.bootStatusSnapshot) emitToWindow(state.mainWindow, 'openchamber:boot-session-status-ready');
-  state.localServerSettled?.resolve();
   recordElectronStartupPerformance('electron.server.ready', {
     durationMs: performance.now() - serverStartedAt,
   });
@@ -2397,7 +2392,6 @@ const startEarlyMainNavigation = (url) => {
   state.earlyNavigation = early;
   const serviceRuns = isServerServiceEnabled() ? serviceAnswers(app.getPath('userData')) : Promise.resolve(false);
   state.warmServiceProbe = serviceRuns;
-  state.localServerSettled = Promise.withResolvers();
   void serviceRuns.then((storedPortServedByUs) => localPreflight.predictOrigin(readSettingsRoot().desktopLocalPort, LOOPBACK_BIND_HOST, buildLocalUrl, { storedPortServedByUs })).then((origin) => {
     if (state.earlyNavigation !== early || mainWindow.isDestroyed()) return;
     const bootOutcome = computeBootOutcome({ envTargetUrl: null, probe: null, config: readDesktopHostsConfig(), localAvailable: true });
@@ -2454,8 +2448,6 @@ const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig =
   const mainWindow = applyMainRuntimeConfig(url, localOrigin, bootOutcome, runtimeConfig);
   const earlyLoaded = earlyNavigation?.window === mainWindow && earlyNavigation?.url === url
     && (earlyNavigation.initScript === null || earlyNavigation.initScript === state.initScript);
-  if (earlyLoaded && sameOrigin(runtimeConfig.apiBaseUrl, state.sidecarUrl)) await waitForBootStatusHandoff(state.bootStatusTaken?.promise);
-  state.bootStatusTaken = null;
   localPreflight.releaseRequests(state.sidecarUrl ? new URL(state.sidecarUrl).origin : null);
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (earlyLoaded) {
