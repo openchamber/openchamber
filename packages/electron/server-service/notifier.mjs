@@ -98,11 +98,19 @@ export const createNativeNotifier = ({ binary, appId, platform = process.platfor
   };
 };
 
-export const askForNotificationPermission = async ({ notifier, enabled, log }) => {
-  if (!enabled || !notifier?.available) return null;
-  const status = await notifier.authorize();
-  if (status !== 'authorized') {
-    log.warn(`[notifier] notification permission: ${status ?? 'unknown'}; macOS shows no OpenChamber notifications until they are allowed in System Settings > Notifications`);
-  }
-  return status;
+export const createPermissionRequest = ({ notifier, isEnabled, log }) => {
+  let pending = null;
+  let answered = false;
+  return () => {
+    if (answered || pending || !notifier?.available || !isEnabled()) return pending;
+    pending = notifier.authorize().then((status) => {
+      pending = null;
+      answered = status !== null;
+      if (status !== 'authorized') {
+        log.warn(`[notifier] notification permission: ${status ?? 'unknown'}; macOS shows no OpenChamber notifications until they are allowed in System Settings > Notifications`);
+      }
+      return status;
+    });
+    return pending;
+  };
 };

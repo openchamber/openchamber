@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { askForNotificationPermission, createNativeNotifier, notifierLine } from './notifier.mjs';
+import { createNativeNotifier, createPermissionRequest, notifierLine } from './notifier.mjs';
 
 test('a notification for a session opens that session when clicked', () => {
   const line = notifierLine({ title: ' Agent finished ', body: 'Release notes are ready', sessionId: 'ses_a/b' });
@@ -95,17 +95,21 @@ test('asking for notification permission reports what macOS answered, and an unr
   assert.ok(warnings.some((line) => line.includes('[notifier] permission request failed')));
 });
 
-test('permission is asked only while notifications are on, and anything but allowed is logged', async () => {
-  const asked = [];
+test('permission is asked on window focus while notifications are on, until macOS has answered', async () => {
+  const answers = ['unknown-first', 'denied'];
+  let asked = 0;
+  let enabled = false;
   const warnings = [];
-  const notifier = (status) => ({ available: true, authorize: async () => { asked.push(status); return status; } });
-  const log = { warn: (line) => warnings.push(line) };
-  assert.equal(await askForNotificationPermission({ notifier: notifier('authorized'), enabled: false, log }), null);
-  assert.deepEqual(asked, []);
-  assert.equal(await askForNotificationPermission({ notifier: notifier('authorized'), enabled: true, log }), 'authorized');
-  assert.deepEqual(warnings, []);
-  assert.equal(await askForNotificationPermission({ notifier: notifier('denied'), enabled: true, log }), 'denied');
-  assert.equal(await askForNotificationPermission({ notifier: notifier(null), enabled: true, log }), null);
-  assert.equal(warnings.length, 2);
-  assert.ok(warnings[0].includes('denied') && warnings[1].includes('unknown'));
+  const notifier = { available: true, authorize: async () => { asked += 1; const answer = answers.shift(); return answer === 'unknown-first' ? null : answer; } };
+  const request = createPermissionRequest({ notifier, isEnabled: () => enabled, log: { warn: (line) => warnings.push(line) } });
+  assert.equal(await request(), null);
+  assert.equal(asked, 0);
+  enabled = true;
+  const first = request();
+  assert.equal(request(), first);
+  assert.equal(await first, null);
+  assert.equal(await request(), 'denied');
+  assert.equal(await request(), null);
+  assert.equal(asked, 2);
+  assert.ok(warnings[0].includes('unknown') && warnings[1].includes('denied'));
 });

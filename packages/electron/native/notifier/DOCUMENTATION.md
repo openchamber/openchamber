@@ -17,12 +17,14 @@ in the app it is bundled in, never in another copy that registered the same
 scheme (a canary next to the stable app, a test build). Started with
 `--remove`, it reads session ids, one per line, and removes the delivered
 notifications grouped under them (`thread`). Permission belongs to its own
-bundle id, and macOS asks for it once. Main starts it with `--authorize` after
-the window opens while notifications are on, so the request appears in front
-of the person; it prints `authorized`, `denied` or `unavailable` (macOS refused
-to ask) and main logs anything but `authorized`. A post asks too when nothing
-was decided yet, and waits for the answer: a request the helper gave up on
-counts as a refusal. It runs as an accessory app, as `LSUIElement` declares,
+bundle id, and macOS asks for it once. Main starts it with `--authorize` when
+one of its windows gains focus while notifications are on, so the request
+appears in front of the person (also after a start at login, or when
+notifications were turned on after launch), and stops once macOS answered.
+It prints `authorized`, `denied` or `unavailable` (macOS refused to ask) and
+main logs anything but `authorized`. A post asks too when nothing was decided
+yet. Both wait for the answer and nothing stops them on quit: a request the
+helper gave up on counts as a refusal. It runs as an accessory app, as `LSUIElement` declares,
 not a background-only one, which macOS may refuse the request.
 
 On macOS main starts the helper for one notification or removal at a time, so

@@ -34,7 +34,7 @@ import { createQuitRisk } from './quit-risk.mjs';
 import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
 import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
-import { askForNotificationPermission, createNativeNotifier } from './server-service/notifier.mjs';
+import { createNativeNotifier, createPermissionRequest } from './server-service/notifier.mjs';
 import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
@@ -5390,6 +5390,7 @@ const scheduleCompileCacheSettle = () => {
 };
 
 app.whenReady().then(async () => {
+  app.on('browser-window-focus', createPermissionRequest({ notifier: macNotifier, isEnabled: () => readSettingsRoot().nativeNotificationsEnabled === true, log }));
   if (wasEarlyWindowClosed()) return;
   const loginItemSettings = readLoginItemSettings();
   const isBackgroundStart = shouldStartInBackground(loginItemSettings);
@@ -5484,7 +5485,6 @@ app.whenReady().then(async () => {
   initialStartup.resolve();
   replayDeferredAppEvents();
   scheduleCompileCacheSettle();
-  void askForNotificationPermission({ notifier: macNotifier, enabled: readSettingsRoot().nativeNotificationsEnabled === true, log });
 
 }).catch((error) => {
   if (state.quitInProgress || state.updateInstallPending || state.installingUpdate) return;
