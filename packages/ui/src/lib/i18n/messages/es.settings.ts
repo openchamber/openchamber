@@ -1174,6 +1174,7 @@ export const settingsDict = {
   "settings.openchamber.desktopNetwork.error.restartServerFailed": "No se pudo reiniciar el servidor",
   "settings.openchamber.desktopNetwork.field.launchAtLogin": "Iniciar OpenChamber al iniciar sesión",
   "settings.openchamber.desktopNetwork.field.launchAtLoginDescription": "Inicia la app en segundo plano sin abrir una ventana. Usa el icono de estado del escritorio para abrirla.",
+  "settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription": "Al iniciar sesión arranca solo el servidor de OpenChamber, para que los agentes y las tareas programadas funcionen antes de abrir la app.",
   "settings.openchamber.desktopNetwork.field.macMenuBarAria": "Mostrar OpenChamber en la barra de menús de macOS",
   "settings.openchamber.desktopNetwork.field.macMenuBar": "Mostrar OpenChamber en la barra de menús",
   "settings.openchamber.desktopNetwork.field.macMenuBarDescription": "Requiere reiniciar la aplicación. Al desactivarlo, OpenChamber no crea el elemento de la barra de menús ni ejecuta sus actualizaciones de sesiones, aprobaciones y uso.",

@@ -1174,6 +1174,7 @@ export const settingsDict = {
   "settings.openchamber.desktopNetwork.error.restartServerFailed": "Не вдалося перезапустити сервер",
   "settings.openchamber.desktopNetwork.field.launchAtLogin": "Запускати OpenChamber під час входу в систему",
   "settings.openchamber.desktopNetwork.field.launchAtLoginDescription": "Запускає застосунок у фоні без відкриття вікна. Відкрийте його через піктограму стану на робочому столі.",
+  "settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription": "Під час входу запускає лише сервер OpenChamber, щоб агенти й розклади працювали ще до того, як ви відкриєте застосунок.",
   "settings.openchamber.desktopNetwork.field.macMenuBarAria": "Показувати OpenChamber у смузі меню macOS",
   "settings.openchamber.desktopNetwork.field.macMenuBar": "Показувати OpenChamber у смузі меню",
   "settings.openchamber.desktopNetwork.field.macMenuBarDescription": "Потребує перезапуску застосунку. Якщо вимкнено, OpenChamber не створює елемент смуги меню та не запускає пов’язані оновлення сесій, запитів на підтвердження й використання.",

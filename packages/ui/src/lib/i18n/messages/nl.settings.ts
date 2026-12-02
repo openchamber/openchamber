@@ -1207,6 +1207,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'De server kon niet worden herstart',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'OpenChamber starten bij aanmelden',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Start de app op de achtergrond zonder een venster te openen. Open de app via het statuspictogram in de systeembalk.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Start bij het inloggen alleen de OpenChamber-server, zodat agents en planningen al draaien voordat je de app opent.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'OpenChamber tonen in de macOS-menubalk',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'OpenChamber tonen in de menubalk',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Vereist een herstart van de app. Zolang dit uit staat, maakt OpenChamber geen menubalkitem aan en voert het geen sessie-, goedkeurings- en gebruiksupdates uit.',

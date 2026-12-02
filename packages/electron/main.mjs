@@ -5388,6 +5388,10 @@ app.whenReady().then(async () => {
     log.info('[electron] started in background without window');
     initialStartup.resolve();
     replayDeferredAppEvents();
+    if (state.serverHandle?.detach && keepsServerAfterQuit() && BrowserWindow.getAllWindows().length === 0) {
+      log.info('[electron] started at login: the server keeps running and the app exits');
+      return void performConfirmedQuit({ installOnQuit: false });
+    }
     scheduleCompileCacheSettle();
     return;
   }

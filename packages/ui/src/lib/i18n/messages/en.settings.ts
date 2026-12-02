@@ -1206,6 +1206,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Failed to restart the server',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Start OpenChamber when you log in',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Starts the app in the background without opening a window. Use the desktop status icon to open it.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Starts only the OpenChamber server when you log in, so agents and schedules run before you open the app.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'Show OpenChamber in the macOS menu bar',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'Show OpenChamber in the menu bar',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Requires an app restart. When off, OpenChamber does not create the menu bar item or run its session, approval, and usage updates.',

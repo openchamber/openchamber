@@ -1179,6 +1179,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Sunucu yeniden başlatılamadı',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Oturum açtığınızda OpenChamber\'ı başlat',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Uygulamayı pencere açmadan arka planda başlatır. Açmak için masaüstü durum simgesini kullanın.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Oturum açtığınızda yalnızca OpenChamber sunucusunu başlatır; böylece ajanlar ve zamanlanmış görevler uygulamayı açmadan önce çalışır.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'OpenChamber\'ı macOS menü çubuğunda göster',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'OpenChamber\'ı menü çubuğunda göster',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Uygulamanın yeniden başlatılmasını gerektirir. Kapalıyken OpenChamber, menü çubuğu öğesini oluşturmaz ve session, onay ile kullanım güncellemelerini çalıştırmaz.',

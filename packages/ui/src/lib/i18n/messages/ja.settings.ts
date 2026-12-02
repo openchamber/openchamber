@@ -1207,6 +1207,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'サーバーを再起動できませんでした',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'ログイン時に OpenChamber を起動',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'ウィンドウを開かずにバックグラウンドでアプリを起動します。デスクトップのステータスアイコンから開けます。',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'ログイン時に OpenChamber サーバーだけを起動し、アプリを開く前からエージェントとスケジュールが動くようにします。',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'macOS のメニューバーに OpenChamber を表示',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'メニューバーに OpenChamber を表示',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'アプリの再起動が必要です。オフにすると、OpenChamber はメニューバー項目を作成せず、セッション、承認、使用量の更新も実行しません。',

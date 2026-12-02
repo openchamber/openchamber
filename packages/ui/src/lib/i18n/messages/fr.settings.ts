@@ -1077,6 +1077,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Impossible de redémarrer le serveur',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Démarrez OpenChamber lorsque vous vous connectez',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Démarre l\'application en arrière-plan sans ouvrir de fenêtre. Utilisez l\'icône d\'état du bureau pour l\'ouvrir.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'À l\'ouverture de session, ne démarre que le serveur OpenChamber, pour que les agents et les tâches planifiées tournent avant que vous ouvriez l\'app.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'Afficher OpenChamber dans la barre des menus macOS',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'Afficher OpenChamber dans la barre des menus',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Nécessite un redémarrage de l\'application. Lorsque cette option est désactivée, OpenChamber ne crée pas l\'élément de barre des menus et n\'exécute pas ses mises à jour de sessions, d\'approbations et d\'utilisation.',

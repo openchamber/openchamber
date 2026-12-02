@@ -1206,6 +1206,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'تعذّرت إعادة تشغيل الخادم',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'تشغيل OpenChamber عند تسجيل دخولك',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'يشغّل التطبيق في الخلفية دون فتح نافذة. استخدم أيقونة الحالة على سطح المكتب لفتحه.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'يشغّل خادم OpenChamber فقط عند تسجيل الدخول، لتعمل الوكلاء والمهام المجدولة قبل أن تفتح التطبيق.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'إظهار OpenChamber في شريط قوائم macOS',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'إظهار OpenChamber في شريط القوائم',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'يتطلب إعادة تشغيل التطبيق. عند إيقافه، لا ينشئ OpenChamber عنصر شريط القوائم ولا يشغّل تحديثات الجلسات والموافقات والاستخدام الخاصة به.',

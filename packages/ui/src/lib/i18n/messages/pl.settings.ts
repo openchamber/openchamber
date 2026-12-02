@@ -878,6 +878,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Nie udało się zmienić ustawienia serwera w tle',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Nie udało się ponownie uruchomić serwera',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Uruchamia aplikację w tle bez otwierania okna. Otworzysz ją z ikony stanu na pulpicie.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Przy logowaniu uruchamia tylko serwer OpenChamber, żeby agenci i zaplanowane zadania działały, zanim otworzysz aplikację.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'Pokazuj OpenChamber na pasku menu macOS',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'Pokazuj OpenChamber na pasku menu',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Wymaga ponownego uruchomienia aplikacji. Po wyłączeniu OpenChamber nie tworzy elementu paska menu ani nie uruchamia aktualizacji sesji, zatwierdzeń i użycia.',

@@ -299,7 +299,7 @@ export const DesktopAppSettings: React.FC = () => {
             }}
             disabled={isSavingLaunchAtLogin}
             label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
-            info={t('settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
+            info={t(isDesktopServerServiceActive() ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
             ariaLabel={t('settings.openchamber.desktopNetwork.field.launchAtLoginAria')}
           />
         ) : null}

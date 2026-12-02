@@ -1157,6 +1157,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Der Server konnte nicht neu gestartet werden',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'OpenChamber beim Einloggen starten',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Startet die App im Hintergrund ohne Öffnen eines Fensters. Verwenden Sie das Desktop-Statussymbol, um sie zu öffnen.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Startet beim Anmelden nur den OpenChamber-Server, damit Agenten und Zeitpläne laufen, bevor du die App öffnest.',
   'settings.openchamber.desktopNetwork.field.minimizeToTrayAria': 'OpenChamber in die Systemleiste schließen',
   'settings.openchamber.desktopNetwork.field.minimizeToTray': 'In die Systemleiste schließen',
   'settings.openchamber.desktopNetwork.field.minimizeToTrayDescription': 'Lässt OpenChamber in der Systemleiste weiterlaufen, wenn das Hauptfenster geschlossen wird. Beim Minimieren bleibt das Fenster in der Taskleiste.',

@@ -1206,6 +1206,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'הפעלת השרת מחדש נכשלה',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'הפעל את OpenChamber בכניסה למערכת',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'מפעיל את האפליקציה ברקע בלי לפתוח חלון. אפשר לפתוח אותה דרך סמל הסטטוס בשולחן העבודה.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'בכניסה למערכת מופעל רק שרת OpenChamber, כדי שסוכנים ומשימות מתוזמנות ירוצו עוד לפני שתפתחו את האפליקציה.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'הצג את OpenChamber בשורת התפריטים של macOS',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'הצג את OpenChamber בשורת התפריטים',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'נדרשת הפעלה מחדש של האפליקציה. כשהאפשרות כבויה, OpenChamber לא יוצר את הפריט בשורת התפריטים ולא מריץ את עדכוני ההפעלות, האישורים והשימוש שלו.',

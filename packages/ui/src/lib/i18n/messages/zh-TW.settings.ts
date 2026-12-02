@@ -2647,6 +2647,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': '無法更新背景伺服器設定',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': '無法重新啟動伺服器',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': '在背景啟動應用程式，不開啟視窗。可透過桌面狀態圖示開啟。',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': '登入時只啟動 OpenChamber 伺服器，讓代理程式與排程在你開啟應用程式前就開始執行。',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': '在 macOS 選單列中顯示 OpenChamber',
   'settings.openchamber.desktopNetwork.field.macMenuBar': '在選單列中顯示 OpenChamber',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': '需要重新啟動應用程式。關閉後，OpenChamber 不會建立選單列項目，也不會執行相關的工作階段、核准與用量更新。',

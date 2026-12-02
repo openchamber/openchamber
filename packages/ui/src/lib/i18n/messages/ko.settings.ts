@@ -1174,6 +1174,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': '서버를 다시 시작하지 못했습니다',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': '로그인 시 OpenChamber 시작',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': '창을 열지 않고 백그라운드에서 앱을 시작합니다. 데스크톱 상태 아이콘으로 열 수 있습니다.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': '로그인할 때 OpenChamber 서버만 시작해, 앱을 열기 전부터 에이전트와 예약 작업이 실행되게 합니다.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'macOS 메뉴 막대에 OpenChamber 표시',
   'settings.openchamber.desktopNetwork.field.macMenuBar': '메뉴 막대에 OpenChamber 표시',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': '앱을 다시 시작해야 합니다. 끄면 OpenChamber가 메뉴 막대 항목을 만들지 않으며 세션, 승인 및 사용량 업데이트도 실행하지 않습니다.',

@@ -1174,6 +1174,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.error.restartServerFailed': '无法重启服务器',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': '登录时启动 OpenChamber',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': '在后台启动应用且不打开窗口。可通过桌面状态图标打开。',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': '登录时只启动 OpenChamber 服务器，让智能体和计划任务在你打开应用之前就开始运行。',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': '在 macOS 菜单栏中显示 OpenChamber',
   'settings.openchamber.desktopNetwork.field.macMenuBar': '在菜单栏中显示 OpenChamber',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': '需要重启应用。关闭后，OpenChamber 不会创建菜单栏项目，也不会运行相关的会话、审批和用量更新。',
