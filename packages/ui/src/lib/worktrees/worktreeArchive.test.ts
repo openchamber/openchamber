@@ -196,12 +196,18 @@ describe('restoreArchivedWorktree after a failed restore request', () => {
     });
   }
 
-  test('a server that applied nothing gets its new checkout removed', async () => {
-    restoreArchive = () => Promise.reject(new GitWorktreeRequestError('WORKTREE_ARCHIVE_NOT_APPLIED', 'The archive is kept.', 409));
-    listArchives = async () => [archive];
+  const refusals: Array<[string, GitWorktreeRequestError]> = [
+    ['could not apply the archive', new GitWorktreeRequestError('WORKTREE_ARCHIVE_NOT_APPLIED', 'The archive is kept.', 409)],
+    ['no longer has the archive', new GitWorktreeRequestError('WORKTREE_ARCHIVE_NOT_FOUND', 'Worktree archive not found', 404)],
+  ];
+  for (const [when, refusal] of refusals) {
+    test(`a server that ${when} gets the new checkout removed`, async () => {
+      restoreArchive = () => Promise.reject(refusal);
+      listArchives = async () => [archive];
 
-    await expect(restoreArchivedWorktree({ project, archive })).rejects.toThrow('The archive is kept.');
+      await expect(restoreArchivedWorktree({ project, archive })).rejects.toThrow(refusal.message);
 
-    expect(removedWorktrees).toEqual(['/worktrees/notes']);
-  });
+      expect(removedWorktrees).toEqual(['/worktrees/notes']);
+    });
+  }
 });
