@@ -11,7 +11,9 @@ import { PROTOCOL_VERSION } from './protocol.mjs';
 import { launchKeyFor, readServiceLaunch } from './launch.mjs';
 import { backgroundServerBlockedReason } from './background.mjs';
 import { createNativeNotifier } from './notifier.mjs';
+import { closeInheritedDescriptors } from './inherited-descriptors.mjs';
 
+closeInheritedDescriptors();
 v8.setFlagsFromString('--no-sparkplug');
 startIdleHeapTrim();
 

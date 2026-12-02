@@ -46,6 +46,14 @@ is open, the updater and SSH stay in main.
 - Secrets never go on the command line. The login shell snapshot goes in a 0600
   file the service reads and deletes. The service removes every launch variable
   and `ELECTRON_RUN_AS_NODE` from its own environment before it starts children.
+- On Linux the service closes, first thing, every descriptor it shares with
+  the main process that started it (`inherited-descriptors.mjs`). libuv starts
+  children with fork and exec there and closes nothing, so the service would
+  otherwise keep about 45 of Electron's descriptors (Local Storage and GPU cache
+  files, sockets, the debugging port) open after main exits and hand them on to
+  OpenCode. An object counts as inherited when the parent has it open too;
+  anonymous ones (eventpoll, eventfd) are left alone because they all look
+  alike. macOS and Windows children inherit nothing by default.
 - A service without an attached main stops after the grace period
   (`OPENCHAMBER_SERVICE_LEASE_GRACE_MS`, 10 s), unless the background setting,
   the policy and the platform allow it to keep running; it checks them when the
