@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { mutateDesktopSettings } from './settings-writer.mjs';
-import { persistMainWindowState } from './window-state.mjs';
+import { captureQuakeRestoreState, persistMainWindowState } from './window-state.mjs';
 import { createContextWindowController } from './context-window-controller.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
 import { attachWindowEvents, isNativeWindowVisible } from './window-events.mjs';
@@ -495,7 +495,7 @@ const prepareForQuit = () => {
 
   setDesktopKeepAwakeActive(false);
 
-  return Promise.all([flushRendererStorage(), shutdownBackgroundServices()]);
+  return Promise.all([flushRendererStorage(), shutdownBackgroundServices(), windowGeometryState.settled()]);
 };
 
 const isLinuxPackageInstall = () => process.platform === 'linux'
@@ -2172,18 +2172,13 @@ const shouldHideMainWindowToQuake = (browserWindow) => {
 const showQuakeWindow = (browserWindow, heightFraction) => {
   if (!browserWindow || browserWindow.isDestroyed()) return false;
   if (!state.quakeActive) {
-    try {
-      state.quakeNormalBounds = browserWindow.getBounds();
-    } catch {
-      state.quakeNormalBounds = null;
+    const restoreState = captureQuakeRestoreState(browserWindow);
+    if (!restoreState) {
+      log.warn('[electron] quake mode: could not read the windowed bounds; leaving the window as it is');
+      return false;
     }
-    state.quakeNormalMaximized = (() => {
-      try {
-        return browserWindow.isMaximized();
-      } catch {
-        return false;
-      }
-    })();
+    state.quakeNormalBounds = restoreState.bounds;
+    state.quakeNormalMaximized = restoreState.maximized;
   }
   try {
     if (process.platform === 'darwin') app.focus({ steal: true });
