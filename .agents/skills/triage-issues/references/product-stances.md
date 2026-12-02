@@ -85,6 +85,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A tool for one user's niche, such as a worktree scratchpad, is an extension.
 - Extension contributions are declared independently of each other (#6313).
 - Quota cards for third-party services are extensions.
+- A theme editor is not built into core: it is an extension, Theme Studio, built in-house ([#3712](https://github.com/openchamber/openchamber/issues/3712)). A PR that adds a theme editor to core closes with a pointer to it ([#7816](https://github.com/openchamber/openchamber/pull/7816)).
 - An extension's part of OpenChamber's own screens, such as its options on its Settings page, is declared by the extension (fields, switches, tabs) and drawn by the host with its own controls. No extra iframes there ([#7125](https://github.com/openchamber/openchamber/issues/7125)).
 - A host capability over providers covers all of them; the extension filters to the ones it wants. No per-provider lists in the manifest for reading or switching accounts ([#7303](https://github.com/openchamber/openchamber/issues/7303)).
 - Extensions do not write the user's model preferences, such as the order of favorites ([#6745](https://github.com/openchamber/openchamber/issues/6745)).
