@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { EMPTY_SIDEBAR_SECTION_FILTER, type CustomSidebarSection, type SidebarWorkFacts } from '@/lib/sidebarSections';
+import { attentionFocusSection, EMPTY_SIDEBAR_SECTION_FILTER, type CustomSidebarSection, type SidebarWorkFacts } from '@/lib/sidebarSections';
 import type { SidebarWorkRef } from '../works/sidebarWorks';
 import { isChatListedInPinSections, resolveSidebarSectionMembership, resolveVisibleSidebarSections, type VisibleSidebarSection } from './sectionMembership';
 
@@ -177,5 +177,67 @@ describe('isChatListedInPinSections', () => {
   test('a section without a Pins condition never lists a Chat', () => {
     expect(listed([custom(section('running', { filter: { ...EMPTY_SIDEBAR_SECTION_FILTER, states: ['running'] } }))], 'pinned', { running: true })).toBe(false);
     expect(listed([{ kind: 'chats' }, { kind: 'work', claims: false }], 'pinned')).toBe(false);
+  });
+});
+
+describe('the attention focus', () => {
+  const visibleWith = (focus: CustomSidebarSection | null) => resolveVisibleSidebarSections({
+    sections: [{ kind: 'builtin', id: 'chats' }, { kind: 'builtin', id: 'pinned' }, section('mine'), { kind: 'builtin', id: 'work' }, { kind: 'builtin', id: 'projects' }],
+    hiddenSections: [],
+    draft: null,
+    draftIsNew: false,
+    focus,
+    show: { chats: true, pinned: true, work: true },
+    keepWorkInPlace: false,
+    keepPinnedInPlace: false,
+    customSections: true,
+    pages: false,
+  });
+
+  test('the focus is the Waiting on me template under one fixed id, and it stays when empty', () => {
+    const focus = attentionFocusSection('Waiting on me');
+    expect(focus.name).toBe('Waiting on me');
+    expect(focus.filter.states).toEqual(['needs-answer', 'unread']);
+    expect(focus.hideWhenEmpty).toBe(false);
+    expect(attentionFocusSection('En attente').id).toBe(focus.id);
+  });
+
+  test('a focused list shows that one section and nothing else', () => {
+    const focus = attentionFocusSection('Waiting on me');
+    expect(visibleWith(focus)).toEqual([{ kind: 'custom', section: focus, preview: false, focus: true }]);
+    expect(visibleWith(null).map((entry) => entry.kind)).toEqual(['chats', 'pinned', 'custom', 'work', 'projects']);
+  });
+
+  test('it lists the works and chats waiting on an answer or unread, where a saved section leaves chats to Chats', () => {
+    const focus = attentionFocusSection('Waiting on me');
+    const saved = { ...focus, id: 'saved' };
+    const waiting = new Map([['a', { needsAnswer: true }], ['b', { unread: true }], ['c', { running: true }], ['chat', { unread: true }]]);
+    const result = resolveSidebarSectionMembership({
+      sections: [...visibleWith(focus), custom(saved)], pinned: [], work: [], isPinned: () => false,
+      all: [ref('a'), ref('b'), ref('c', 'p2'), { kind: 'session', key: 'session:chat', projectId: null, rootSessionId: 'chat', chat: true }],
+      projectIds: new Set(['p1', 'p2']),
+      factsOf: (work) => facts({ ...(work.kind === 'session' ? waiting.get(work.rootSessionId) : undefined), projectId: work.projectId }),
+      now: 1_000,
+    });
+    expect(result.custom.get(focus.id)?.map((work) => work.key)).toEqual(['session:a', 'session:b', 'session:chat']);
+    expect(result.custom.get('saved')?.map((work) => work.key)).toEqual(['session:a', 'session:b']);
+  });
+
+  test('on a server with only Chats it lists the chats waiting on the user, and the cleared list gives Chats back', () => {
+    const chat = (id: string): SidebarWorkRef => ({ kind: 'session', key: `session:${id}`, projectId: null, rootSessionId: id, chat: true });
+    const waiting = new Map([['unread', { unread: true }], ['asking', { needsAnswer: true }]]);
+    const membershipOf = (sections: VisibleSidebarSection[]) => resolveSidebarSectionMembership({
+      sections, pinned: [], work: [], isPinned: () => false,
+      all: [chat('unread'), chat('asking'), chat('read')], projectIds: new Set(),
+      factsOf: (work) => facts({ ...(work.kind === 'session' ? waiting.get(work.rootSessionId) : undefined), projectId: null }),
+      now: 1_000,
+    });
+    const focus = attentionFocusSection('Waiting on me');
+    const focused = membershipOf(visibleWith(focus));
+    expect(focused.custom.get(focus.id)?.map((work) => work.key)).toEqual(['session:unread', 'session:asking']);
+    expect(focused.claimedKeys.size).toBe(0);
+
+    expect(visibleWith(null).map((entry) => entry.kind)).toContain('chats');
+    expect(membershipOf([custom({ ...focus, id: 'saved' })]).custom.get('saved')).toEqual([]);
   });
 });

@@ -356,6 +356,12 @@ describe('buildSessionSidebarRowModel', () => {
     const rows = buildSessionSidebarRowModel(input).rows;
     expect(rows[0]).toMatchObject({ kind: 'activity-header', activityKey: 'section:s1' });
     expect(rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section' });
+
+    input.blocks = [{ kind: 'custom', id: 's1', name: 'Today', entries: [], hideWhenEmpty: false, preview: false, pending: 'loading' }, { kind: 'projects' }];
+    expect(buildSessionSidebarRowModel(input).rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section-loading' });
+
+    input.blocks = [{ kind: 'custom', id: 's1', name: 'Today', entries: [], hideWhenEmpty: false, preview: false, pending: 'failed' }, { kind: 'projects' }];
+    expect(buildSessionSidebarRowModel(input).rows[1]).toMatchObject({ kind: 'empty', emptyKind: 'section-failed' });
   });
 
   test('an empty group of projects shows its caption only when kept', () => {

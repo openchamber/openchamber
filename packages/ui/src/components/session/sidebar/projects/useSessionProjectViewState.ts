@@ -2,11 +2,15 @@ import React from 'react';
 import type { DesktopSettings } from '@/lib/desktop';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { ATTENTION_FOCUS_SECTION_ID } from '@/lib/sidebarSections';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { z } from 'zod';
 import { PROJECTS_CAPTION_COLLAPSE_KEY, SIDEBAR_ACTIVITY_KEYS, sidebarSectionActivityKey } from '../sessionSidebarRowModel';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { useSidebarSectionsUiStore } from '../sections/sectionActions';
+
+const ATTENTION_FOCUS_ACTIVITY_KEY = sidebarSectionActivityKey(ATTENTION_FOCUS_SECTION_ID);
 
 const PROJECT_COLLAPSE_STORAGE_KEY = 'oc.sessions.projectCollapse';
 const PENDING_PROJECT_COLLAPSE_STORAGE_KEY = 'oc.sessions.projectCollapse.pending';
@@ -95,6 +99,14 @@ export const useSessionProjectViewState = ({
   const [workExpansion, setWorkExpansion] = React.useState<WorkExpansion>(() => (
     parseWorkExpansion(safeStorage.getItem(WORK_EXPAND_STORAGE_KEY))
   ));
+  const attentionFocus = useSidebarSectionsUiStore((state) => state.focus);
+  const [expandedForFocus, setExpandedForFocus] = React.useState(attentionFocus);
+  if (attentionFocus !== expandedForFocus) {
+    setExpandedForFocus(attentionFocus);
+    if (attentionFocus && collapsedActivities.has(ATTENTION_FOCUS_ACTIVITY_KEY)) {
+      setCollapsedActivities(new Set([...collapsedActivities].filter((key) => key !== ATTENTION_FOCUS_ACTIVITY_KEY)));
+    }
+  }
   const workExpansionDirty = React.useRef(false);
   const ignoreIntersectionUntil = React.useRef<number>(0);
   const groupCollapseDirty = React.useRef(false);
@@ -173,7 +185,7 @@ export const useSessionProjectViewState = ({
   React.useEffect(() => {
     if (!activityCollapseDirty.current) return;
     try {
-      safeStorage.setItem(ACTIVITY_COLLAPSE_STORAGE_KEY, JSON.stringify(Array.from(collapsedActivities)));
+      safeStorage.setItem(ACTIVITY_COLLAPSE_STORAGE_KEY, JSON.stringify(Array.from(collapsedActivities).filter((key) => key !== ATTENTION_FOCUS_ACTIVITY_KEY)));
     } catch {
       // ignored
     }
