@@ -6,6 +6,7 @@ import { useBrowserAuthRequests, type BrowserAuthRequest, type BrowserCertificat
 import { useShownAfter } from '@/hooks/useShownAfter';
 import { toDisplayUrl } from '@/lib/browser/devTunnel';
 import { getIntlLocale, useI18n } from '@/lib/i18n';
+import { isSurfaceAttended, onSurfaceAttentionChange } from '@/lib/surfaceAttention';
 
 const siteOf = (url: string): string => {
   const display = toDisplayUrl(url);
@@ -87,7 +88,8 @@ const CertificatePrompt: React.FC<{
   const { t, locale } = useI18n();
   const titleId = React.useId();
   const errorId = React.useId();
-  const canTrust = useShownAfter(visible, 500);
+  const focused = React.useSyncExternalStore(onSurfaceAttentionChange, isSurfaceAttended);
+  const canTrust = useShownAfter(visible && focused, 500);
 
   const date = (seconds: number) => new Date(seconds * 1000).toLocaleString(getIntlLocale(locale), {
     dateStyle: 'medium', timeStyle: 'short',

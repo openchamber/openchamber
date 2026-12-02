@@ -4,6 +4,8 @@ import { Window } from 'happy-dom';
 import { BROWSER_PANEL_AUTH_EVENT, BROWSER_PANEL_CERTIFICATE_EVENT } from '@/lib/browser/challenge-events';
 
 const browser = new Window({ url: 'http://localhost/' });
+let focused = true;
+Object.defineProperty(browser.document, 'hasFocus', { value: () => focused });
 Object.assign(globalThis, {
   window: browser, document: browser.document, Event: browser.Event, CustomEvent: browser.CustomEvent,
   navigator: browser.navigator, localStorage: browser.localStorage,
@@ -59,8 +61,15 @@ const typeInto = (input: HTMLInputElement, value: string) => act(async () => {
 const form = () => document.querySelector('form[role="dialog"]');
 const submit = () => act(async () => { form()?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
 const advance = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+const setWindowFocus = (next: boolean) => act(async () => {
+  focused = next;
+  window.dispatchEvent(new Event(next ? 'focus' : 'blur'));
+});
 
-beforeEach(() => { jest.useFakeTimers(); });
+beforeEach(() => {
+  focused = true;
+  jest.useFakeTimers();
+});
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
@@ -229,4 +238,37 @@ test('Trust waits 500 ms after a hidden tab becomes visible, including when it i
   expect(trust.disabled).toBe(true);
   await advance(500);
   expect(trust.disabled).toBe(false);
+});
+
+test('a visible certificate prompt waits 500 ms after the window gains focus', async () => {
+  await setWindowFocus(false);
+  await mount();
+  await askCertificate();
+  const [cancel, trust] = dialog()?.querySelectorAll('button') ?? [];
+  await advance(1000);
+  expect(cancel.disabled).toBe(false);
+  expect(trust.disabled).toBe(true);
+  await setWindowFocus(true);
+  await advance(499);
+  expect(trust.disabled).toBe(true);
+  await advance(1);
+  expect(trust.disabled).toBe(false);
+});
+
+test('blur disables Trust and refocusing starts a fresh delay while Cancel keeps working', async () => {
+  await mount();
+  await askCertificate();
+  const [cancel, trust] = dialog()?.querySelectorAll('button') ?? [];
+  await advance(500);
+  expect(trust.disabled).toBe(false);
+  await setWindowFocus(false);
+  expect(trust.disabled).toBe(true);
+  await setWindowFocus(true);
+  await advance(499);
+  expect(trust.disabled).toBe(true);
+  await advance(1);
+  expect(trust.disabled).toBe(false);
+  await setWindowFocus(false);
+  await act(async () => cancel.click());
+  expect(certificateAnswers).toEqual([{ requestId: 'c1', trust: false }]);
 });
