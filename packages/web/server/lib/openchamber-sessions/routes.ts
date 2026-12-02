@@ -28,7 +28,7 @@ import { OpenChamberControlError, asControlError, controlErrorFields, type Contr
 import { readObjective, writeObjective } from '../session-goal/objectives.js';
 import { worktreeSetupOf } from '../projects/worktree-setup.js';
 import { createArchiveStore } from './archive-store.js';
-import { createOpenCodeSessionArchive, createSessionArchive } from './session-archive.js';
+import { createOpenCodeSessionArchive, createSessionArchive, registerArchivedSessionDeleteRoute } from './session-archive.js';
 import { applyForkInheritance, listForkMessages } from './fork-inheritance.js';
 import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-client.js';
 import { createSessionMetadataStore, createOpenCodeSessionMetadata, type SessionMetadata, type MetadataDecider } from './session-metadata-store.js';
@@ -1609,7 +1609,7 @@ export const registerOpenChamberSessionRoutes = (app: Application, dependencies:
   });
 
   registerConditionalMetadataRoute(app, service.compareAndSetMetadata, sendServiceError);
-
+  registerArchivedSessionDeleteRoute(app, service.sessionArchive.deleteIfArchivedBefore, sendServiceError);
   app.post('/api/openchamber/sessions/unarchive', express.json({ limit: '1mb' }), async (req, res) => {
     try {
       return res.json(await service.unarchive(isPayload(req.body) ? req.body : {}));

@@ -1,3 +1,8 @@
+import express from 'express';
+import { z } from 'zod';
+import { asNonEmptyString } from '../shared/guards.js';
+import { OpenChamberControlError, asControlError } from '../openchamber-control/error.js';
+import type { Application, Response } from '../shared/http-contracts.js';
 import { hasMessage, hasTag } from './contracts.js';
 import type { createArchiveStore } from './archive-store.js';
 import type { SessionClient } from './opencode-client-contract.js';
@@ -30,10 +35,20 @@ export interface ArchiveReadOptions {
 export interface OpenCodeSessionArchive {
   setArchived: (sessionID: string, archived: boolean) => Promise<void>;
   readArchivedAt: (sessionID: string, options?: ArchiveReadOptions) => Promise<number | null | undefined>;
+  remove: (sessionID: string, directory: string | undefined) => Promise<'removed' | 'missing'>;
 }
 
-export const createOpenCodeSessionArchive = ({ clientFor }: { clientFor: () => SessionClient }): OpenCodeSessionArchive => ({
+export const createOpenCodeSessionArchive = ({ clientFor }: { clientFor: (directory?: string) => SessionClient }): OpenCodeSessionArchive => ({
   setArchived: (sessionID, archived) => clientFor().session.update({ sessionID, archived }),
+  remove: async (sessionID, directory) => {
+    try {
+      await clientFor(directory).session.remove({ sessionID });
+      return 'removed';
+    } catch (error) {
+      if (hasTag(error) && error._tag === 'SessionNotFoundError') return 'missing';
+      throw error;
+    }
+  },
   readArchivedAt: async (sessionID, { signal } = {}) => {
     try {
       const session = await clientFor().session.get({ sessionID }, { signal });
@@ -113,6 +128,17 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
     }
   };
 
+  const deleteIfArchivedBefore = (id: string, cutoff: number, directory: string | undefined) => runForSession(id, async () => {
+    const overlay = await store.getAll({ requireComplete: true });
+    const entry = Object.hasOwn(overlay, id) ? overlay[id] : undefined;
+    const at = entry !== undefined ? entry : await openCode.readArchivedAt(id);
+    if (at === undefined) return 'missing';
+    if (!isArchiveTimestamp(at) || at >= cutoff) return 'kept';
+    const removed = await openCode.remove(id, directory);
+    if (removed === 'removed' && entry !== undefined) await store.forget([id]);
+    return removed === 'removed' ? 'deleted' : 'missing';
+  });
+
   const migrateEntry = (id: string) => runForSession(id, async () => {
     const entry = await store.entry(id);
     if (entry === undefined) return;
@@ -137,8 +163,33 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
       return { restored: applied.map((id) => ({ id, archivedAt: null })), failedIds };
     },
     archivedAt,
+    deleteIfArchivedBefore,
     isArchived: async (sessionID: string) => isArchiveTimestamp(await archivedAt(sessionID)),
     archiveState,
     migrateLegacy,
   };
 };
+
+type DeleteIfArchivedBefore = (sessionID: string, cutoff: number, directory: string | undefined) => Promise<'deleted' | 'kept' | 'missing'>;
+
+const archivedDeleteRequest = z.object({ archivedBefore: z.number().int().positive(), directory: z.string().optional() });
+
+export function registerArchivedSessionDeleteRoute(
+  app: Application,
+  deleteIfArchivedBefore: DeleteIfArchivedBefore,
+  sendError: (res: Response, error: OpenChamberControlError, fallback: string) => Response,
+) {
+  app.post('/api/openchamber/sessions/:sessionId/delete-if-archived', express.json({ limit: '16kb' }), async (req, res) => {
+    try {
+      const id = asNonEmptyString(req.params.sessionId);
+      const request = archivedDeleteRequest.safeParse(req.body);
+      if (!id) throw new OpenChamberControlError('a session id is required', 400);
+      if (!request.success) throw new OpenChamberControlError('archivedBefore must be a positive integer timestamp', 400);
+      const { archivedBefore, directory } = request.data;
+      return res.json({ outcome: await deleteIfArchivedBefore(id, archivedBefore, asNonEmptyString(directory) || undefined) });
+    } catch (error) {
+      console.error('[OpenChamberSessions] failed to delete an archived session:', error);
+      return sendError(res, asControlError(error, 'Failed to delete the archived session'), 'Failed to delete the archived session');
+    }
+  });
+}

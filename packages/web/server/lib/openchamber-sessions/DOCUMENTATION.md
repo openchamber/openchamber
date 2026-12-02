@@ -12,6 +12,13 @@ This module owns server-side session creation, dispatch, forking, archive and me
 - The session index and lead inventory need a complete archive overlay. They use
   `getAll({ requireComplete: true })` so an I/O failure cannot look like absence
   of a legacy archive or restore.
+- Archived-only cleanup deletes through `POST /api/openchamber/sessions/:id/delete-if-archived`
+  (`deleteIfArchivedBefore`): inside the same per-session queue as restores, it
+  reads the archive state and deletes only a session still archived before the
+  cutoff, answering `deleted`, `kept` or `missing`. A restore from another client
+  that reached this server first is therefore never undone by a cleanup that
+  decided earlier. A restore made directly against OpenCode, outside this server,
+  can still land between the read and the delete.
 - Archive migration and user archive operations share a per-session queue. Migration reads the entry inside its turn so an older archive cannot overwrite a newer restore. Unknown sessions lose their legacy entries; failed pushes retain them for a later migration.
 - Archive batches bound request work and return per-session partial results. Callers split larger sets into batches. `archiveState` preserves an unknown read result for callers that might wake a session; the display-oriented `archivedAt` falls back to active on read failure.
 - Restoring an archived top-level session discovers archived descendants across every directory and uses OpenChamber lineage as well as OpenCode parentage. Moved parents can leave children in another worktree. Parents precede children, and repeated pagination cursors terminate the walk.

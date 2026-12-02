@@ -54,6 +54,8 @@ beforeEach(() => {
     return item;
   });
   spyOn(console, 'error').mockImplementation(() => {});
+  // A server without the conditional delete route: archived-only cleanup falls back to a plain delete.
+  spyOn(sessionRoutes, 'requestArchivedSessionDelete').mockResolvedValue('unsupported');
 });
 afterEach(() => { mock.restore(); });
 
@@ -361,6 +363,27 @@ describe('archived-only retention', () => {
     expect(useGlobalSessionsStore.getState().entityById.has('parent')).toBe(true);
     expect(useGlobalSessionsStore.getState().entityById.has('restored')).toBe(true);
     expect(useGlobalSessionsStore.getState().activeSessions.some((item) => item.id === 'restored-elsewhere')).toBe(true);
+  });
+});
+
+describe('archived-only cleanup on a server that deletes conditionally', () => {
+  test('lets the server keep a session restored meanwhile, and counts it neither deleted nor failed', async () => {
+    seed([...recentArchived, archived('old'), archived('restored-meanwhile')]);
+    useUIStore.getState().setSessionRetentionOnlyArchived(true);
+    const plainDelete = spyOn(opencodeClient, 'deleteSession').mockResolvedValue(true);
+    const conditional = spyOn(sessionRoutes, 'requestArchivedSessionDelete')
+      .mockImplementation(async (id) => (id === 'restored-meanwhile' ? 'kept' : 'deleted'));
+
+    const result = await runSessionRetentionCleanup({ force: true });
+
+    expect(result.completedIds).toEqual(['old']);
+    expect(result.failedIds).toEqual([]);
+    expect(conditional.mock.calls.map(([id, archivedBefore]) => [id, archivedBefore < now - 29 * day])).toEqual([
+      ['old', true], ['restored-meanwhile', true],
+    ]);
+    expect(plainDelete).not.toHaveBeenCalled();
+    expect(useGlobalSessionsStore.getState().entityById.has('old')).toBe(false);
+    expect(useGlobalSessionsStore.getState().entityById.has('restored-meanwhile')).toBe(true);
   });
 });
 

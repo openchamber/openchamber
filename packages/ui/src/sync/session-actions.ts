@@ -1428,7 +1428,7 @@ async function cleanupDeletedChatDirectory(plan: ChatDirectoryCleanupPlan): Prom
 }
 
 export type DeleteSessionOptions = {
-  expectedRuntimeKey?: string
+  expectedRuntimeKey?: string; remove?: (sessionId: string, directory: string | undefined) => Promise<boolean | "kept">
 }
 
 export const deleteSession = (sessionId: string, options?: DeleteSessionOptions): Promise<boolean> => whileRowsHidden([sessionId], () => deleteSessionNow(sessionId, options))
@@ -1440,8 +1440,8 @@ async function deleteSessionNow(sessionId: string, options?: DeleteSessionOption
   try {
     await cleanupReviewMetadataBeforeDelete(sessionId, sessionDirectory, expectedRuntimeKey)
     if (isStaleRuntime(expectedRuntimeKey)) return false
-    const deleted = await opencodeClient.deleteSession(sessionId, sessionDirectory)
-    if (isStaleRuntime(expectedRuntimeKey)) return false
+    const deleted = await (options?.remove ?? ((id, directory) => opencodeClient.deleteSession(id, directory)))(sessionId, sessionDirectory)
+    if (isStaleRuntime(expectedRuntimeKey) || deleted === "kept") return false
     if (deleted !== true) {
       throw new Error("session.delete failed: server did not confirm deletion")
     }

@@ -1220,6 +1220,14 @@ visibility event after the cooldown, and not when the app has been left
 untouched for ten minutes. A window that mounts hidden waits for it to be
 shown. Manual runs bypass the cooldown and enabled checkbox.
 
+The archived-only mode rechecks each session in the global list right before
+its delete, then deletes through the server's conditional route
+(`requestArchivedSessionDelete`), which deletes only a session still archived
+before the cutoff, in order with restores. A session the server keeps counts as
+neither deleted nor failed. The local recheck alone left a restore that landed
+while the delete request was on its way to be undone. A server without the
+route (404) gets the plain delete, as before.
+
 A session's age counts only time the app was in use. Each run credits this
 device with one interval (a day) of use; when the next run comes later, the
 stretch from the end of that day to the run is an absence, excluded from the

@@ -28,6 +28,7 @@ const sessionMessagesMock = vi.fn(async () => ({ data: [] }));
 const sessionGetMock = vi.fn(async ({ sessionID }) => ({ id: sessionID, location: { directory: '/repo/app' } }));
 const sessionListMock = vi.fn(async () => ({ data: [] }));
 const sessionUpdateMock = vi.fn(async () => undefined);
+const sessionRemoveMock = vi.fn(async () => true);
 const sessionMoveMock = vi.fn(async () => undefined);
 const sessionPromptMock = vi.fn(async () => ({ id: 'msg_dispatched' }));
 const sessionSyntheticMock = vi.fn(async () => ({ id: 'msg_synthetic' }));
@@ -104,6 +105,7 @@ vi.mock('@opencode/client', () => ({
           get: sessionGetMock,
           list: sessionListMock,
           update: sessionUpdateMock,
+          remove: sessionRemoveMock,
           move: sessionMoveMock,
           command: sessionCommandMock,
           prompt: sessionPromptMock,
@@ -344,6 +346,22 @@ describe('openchamber session routes', () => {
       expect(response.body).toEqual({ restored: [{ id: 'ses_a', archivedAt: null }], failedIds: [] });
       expect(sessionUpdateMock).toHaveBeenCalledWith({ sessionID: 'ses_a', archived: false });
       await expect(archiveStore.getAll()).resolves.toEqual({});
+    });
+
+    it('deletes a session for cleanup only while it is still archived before the cutoff', async () => {
+      sessionRemoveMock.mockClear();
+      const archivedAt = { ses_old: 100, ses_restored: undefined };
+      sessionGetMock.mockImplementation(async ({ sessionID }) => ({ id: sessionID, time: { archived: archivedAt[sessionID] } }));
+      const { app } = createApp();
+
+      const deleted = await request(app).post('/api/openchamber/sessions/ses_old/delete-if-archived')
+        .send({ archivedBefore: 500, directory: '/repo/app' }).expect(200);
+      const kept = await request(app).post('/api/openchamber/sessions/ses_restored/delete-if-archived')
+        .send({ archivedBefore: 500 }).expect(200);
+      await request(app).post('/api/openchamber/sessions/ses_old/delete-if-archived').send({}).expect(400);
+
+      expect([deleted.body.outcome, kept.body.outcome]).toEqual(['deleted', 'kept']);
+      expect(sessionRemoveMock.mock.calls).toEqual([[{ sessionID: 'ses_old' }]]);
     });
 
     it('rejects an empty batch, an oversized batch, and non-string ids', async () => {

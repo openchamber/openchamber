@@ -12,6 +12,8 @@ import { useUIStore, type SessionRetentionAction } from '@/stores/useUIStore';
 import { useSessionUIStore } from './session-ui-store';
 import { useGlobalSessionStatusStore } from './global-session-status';
 import { archiveSession, deleteSession } from './session-actions';
+import { requestArchivedSessionDelete } from './session-archive-batch';
+import { opencodeClient } from '@/lib/opencode/client';
 import { holdEveryChild } from './session-children-window';
 
 const DAY_MS = 86_400_000;
@@ -287,11 +289,18 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
         result.failedIds.push(id);
         continue;
       }
+      let kept = false;
+      const removeIfStillArchived = async (sessionId: string, directory: string | undefined) => {
+        const outcome = await requestArchivedSessionDelete(sessionId, cutoff, directory);
+        kept = outcome === 'kept';
+        if (outcome === 'unsupported') return isCurrentRuntime() && opencodeClient.deleteSession(sessionId, directory);
+        return kept ? 'kept' as const : true;
+      };
       const completed = action === 'archive'
         ? await archiveSession(id, runtimeKey)
-        : await deleteSession(id, { expectedRuntimeKey: runtimeKey });
+        : await deleteSession(id, { expectedRuntimeKey: runtimeKey, remove: onlyArchived ? removeIfStillArchived : undefined });
       if (completed) result.completedIds.push(id);
-      else {
+      else if (!kept) {
         failedIds.add(id);
         result.failedIds.push(id);
       }

@@ -56,6 +56,24 @@ export async function requestSessionArchiveBatch(
   };
 }
 
+const archivedDeleteResponseSchema = z.object({ outcome: z.enum(['deleted', 'kept', 'missing']) });
+
+export async function requestArchivedSessionDelete(
+  sessionId: string,
+  archivedBefore: number,
+  directory: string | undefined,
+): Promise<'deleted' | 'kept' | 'missing' | 'unsupported'> {
+  const response = await runtimeFetch(`/api/openchamber/sessions/${encodeURIComponent(sessionId)}/delete-if-archived`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ archivedBefore, directory }),
+    directory,
+  });
+  if (response.status === 404) return 'unsupported';
+  if (!response.ok) throw new Error(`archived session delete failed with ${response.status}`);
+  return archivedDeleteResponseSchema.parse(await response.json()).outcome;
+}
+
 const unarchiveResponseSchema = z.object({
   restored: z.array(z.object({ id: z.string().min(1), archivedAt: z.null() })),
   failedIds: z.array(z.string().min(1)),
