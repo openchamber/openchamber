@@ -3371,6 +3371,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'Güncellemeyi aç',
   'updateDialog.status.updating': 'Güncelleniyor...',
   'updateDialog.error.updateFailed': 'Güncelleme başarısız oldu',
+  'updateDialog.error.installFailed': 'Güncelleme başarısız oldu. OpenChamber {version} çalışmaya devam ediyor.',
   'updateDialog.error.takingLonger': 'Güncelleme beklenenden uzun sürüyor. Biraz bekleyip sayfayı yenileyin ya da şunu çalıştırın: openchamber update',
   'updateDialog.error.signatureRejected': 'İndirilen güncelleme reddedildi: kod imzası bu kurulumla eşleşmiyor. Bu genellikle çalışan kopyanın resmi imzalı bir sürümden kurulmadığı anlamına gelir. OpenChamber’ı resmi bir sürümden kurun ve yeniden güncelleyin.',
   'updateDialog.error.updaterDisabled': 'Başarısız bir kurulumdan sonra güncelleyici durdu. OpenChamber’dan çıkın, yeniden açın ve güncellemeyi tekrar deneyin.',

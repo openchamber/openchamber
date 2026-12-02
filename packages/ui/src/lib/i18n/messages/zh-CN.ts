@@ -3525,6 +3525,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': '打开更新',
   'updateDialog.status.updating': '更新中...',
   'updateDialog.error.updateFailed': '更新失败',
+  'updateDialog.error.installFailed': '更新失败。OpenChamber {version} 仍在运行。',
   'updateDialog.error.takingLonger': '更新耗时超出预期。请稍等后刷新，或运行：openchamber update',
   'updateDialog.error.signatureRejected': '下载的更新被拒绝：其代码签名与当前安装不匹配。这通常说明正在运行的副本不是从官方签名版本安装的。请从官方版本安装 OpenChamber，然后再次更新。',
   'updateDialog.error.updaterDisabled': '一次安装失败后，更新程序已停止。请退出 OpenChamber，重新打开后再试一次更新。',

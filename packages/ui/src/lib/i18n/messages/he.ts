@@ -3448,6 +3448,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'פתח את העדכון',
   'updateDialog.status.updating': 'מעדכן…',
   'updateDialog.error.updateFailed': 'העדכון נכשל',
+  'updateDialog.error.installFailed': 'העדכון נכשל. OpenChamber {version} עדיין פועל.',
   'updateDialog.error.takingLonger': 'העדכון נמשך יותר מהצפוי. אפשר לחכות קצת ולרענן, או להריץ: openchamber update',
   'updateDialog.error.signatureRejected': 'העדכון שהורד נדחה: חתימת הקוד שלו לא תואמת להתקנה הזו. בדרך כלל זה אומר שהעותק הפועל לא הותקן מגרסה רשמית חתומה. יש להתקין את OpenChamber מגרסה רשמית ולעדכן שוב.',
   'updateDialog.error.updaterDisabled': 'מנגנון העדכון נעצר אחרי התקנה שנכשלה. יש לצאת מ-OpenChamber, לפתוח אותו שוב ולנסות לעדכן שוב.',
