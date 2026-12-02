@@ -1,6 +1,6 @@
 import { hostTurnStart, type SessionTurnStart, type SyncEvent } from '@/lib/opencode/events';
 import { opencodeClient } from '@/lib/opencode/client';
-import type { HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
+import { hostSessionStatusSnapshotSchema, type HostSessionStatusSnapshot } from '@/lib/opencode/session-status';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { applyGlobalSessionStatusEvents, hasBackgroundWork, useGlobalSessionStatusStore } from './global-session-status';
@@ -53,23 +53,38 @@ const isHeldHere = (sessionId: string, activeSessionIds: ReadonlySet<string>): b
   !activeSessionIds.has(sessionId) && hasBackgroundWork(sessionId, activeSessionIds)
 );
 
-let inFlight: { runtimeKey: string; promise: Promise<void> } | null = null;
+let inFlight: Promise<void> | null = null;
 let readAgain = false;
 
 export const reseedGlobalSessionStatusFromHost = (): Promise<void> => {
-  if (!inFlight || inFlight.runtimeKey !== getRuntimeKey()) return seedGlobalSessionStatusFromHost();
+  if (!inFlight) return seedGlobalSessionStatusFromHost();
   readAgain = true;
-  return inFlight.promise;
+  return inFlight;
 };
 
-export const seedGlobalSessionStatusFromHost = (): Promise<void> => {
+const readHostSnapshot = () => opencodeClient.getHostSessionStatusSnapshot();
+
+const takeBootSnapshot = (): HostSessionStatusSnapshot | null => {
+  const boot = globalThis.window?.__OPENCHAMBER_BOOT_SESSION_STATUS__;
+  if (boot === undefined) return null;
+  delete globalThis.window.__OPENCHAMBER_BOOT_SESSION_STATUS__;
+  const parsed = hostSessionStatusSnapshotSchema.safeParse(boot);
+  return parsed.success && parsed.data.complete === true ? parsed.data : null;
+};
+
+export const seedGlobalSessionStatusFromBoot = (): void => {
+  const boot = takeBootSnapshot();
+  if (boot) void seedGlobalSessionStatusFromHost(() => Promise.resolve(boot)).catch(() => undefined);
+};
+
+export const seedGlobalSessionStatusFromHost = (read = readHostSnapshot): Promise<void> => {
+  if (inFlight) return inFlight;
   const runtimeKey = getRuntimeKey();
-  if (inFlight?.runtimeKey === runtimeKey) return inFlight.promise;
   const requestedAt = Date.now();
   const contextSince = sessionContextRevision();
-  const promise: Promise<void> = (async () => {
+  inFlight = (async () => {
     const snapshot = await readHostBlockingRequestsSnapshot(async () => {
-      const response = await opencodeClient.getHostSessionStatusSnapshot();
+      const response = await read();
       return getRuntimeKey() === runtimeKey ? response : null;
     }, (sessionId) => {
       const session = useGlobalSessionsStore.getState().entityById.get(sessionId);
@@ -94,20 +109,13 @@ export const seedGlobalSessionStatusFromHost = (): Promise<void> => {
     applyHostTurnStarts(buildHostTurnStarts(snapshot, (sessionId) => held.has(sessionId)), held, { requestedAt, answeredAt });
     if (snapshot.context) seedSessionContextFromHost(new Map(Object.entries(snapshot.context)), contextSince);
   })().finally(() => {
-    if (inFlight?.promise !== promise) return;
     inFlight = null;
     if (!readAgain) return;
     readAgain = false;
     void seedGlobalSessionStatusFromHost().catch(() => undefined);
   });
-  inFlight = { runtimeKey, promise };
-  return promise;
+  return inFlight;
 };
-
-export const seedHostStatusWhenSessionListLoads = (): (() => void) => useGlobalSessionsStore.subscribe((state, previous) => {
-  if (!state.authoritativeSessions || previous.authoritativeSessions) return;
-  void seedGlobalSessionStatusFromHost().catch(() => undefined);
-});
 
 const TURN_START_REQUEST_DELAY_MS = 300;
 let turnStartRequest: ReturnType<typeof setTimeout> | null = null;

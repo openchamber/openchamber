@@ -17,7 +17,8 @@ import {
 
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const CONNECT_POLL_MS = 100;
-const STOP_TIMEOUT_MS = 40_000;
+const SHUTDOWN_REQUEST_TIMEOUT_MS = 5_000;
+const STOP_DEADLINE_MS = 25_000;
 
 const isAlive = (pid) => {
   try {
@@ -28,7 +29,15 @@ const isAlive = (pid) => {
   }
 };
 
-const handshake = (userDataDir, { handlers, onEvent, onClose }) => new Promise((resolve, reject) => {
+const killServiceTree = (pid) => {
+  for (const target of process.platform === 'win32' ? [pid] : [-pid, pid]) {
+    try {
+      process.kill(target, 'SIGKILL');
+    } catch {}
+  }
+};
+
+const handshake = (userDataDir, { handlers, onAttached, onEvent, onClose }) => new Promise((resolve, reject) => {
   const socket = net.connect(controlEndpoint(userDataDir));
   const requester = createRequester(socket);
   const clientNonce = newNonce();
@@ -52,7 +61,7 @@ const handshake = (userDataDir, { handlers, onEvent, onClose }) => new Promise((
     if (attached) {
       if (message.t === 'res') requester.settle(message);
       else if (message.t === 'req') void serveRequest(socket, message, handlers);
-      else if (message.t === 'event') onEvent(message.name, message.data);
+      else if (message.t === 'event') onEvent(attached, message.name, message.data);
       return;
     }
     if (message.t === 'challenge') {
@@ -69,7 +78,8 @@ const handshake = (userDataDir, { handlers, onEvent, onClose }) => new Promise((
         return;
       }
       clearTimeout(timer);
-      attached = { socket, info: serviceInfoSchema.parse(message.info), request: requester.request };
+      attached = { socket, request: requester.request };
+      onAttached(attached, serviceInfoSchema.parse(message.info));
       resolve(attached);
     } else if (message.t === 'refused') {
       fail(new Error(`the server refused the connection: ${message.reason}`));
@@ -77,24 +87,32 @@ const handshake = (userDataDir, { handlers, onEvent, onClose }) => new Promise((
   }, fail);
 });
 
-export const createServiceConnection = ({ userDataDir, spawnService, handlers, onNotification, onClosed, log }) => {
+export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawnService, handlers, onNotification, onClosed, log }) => {
   let session = null;
   let info = null;
-  let spawned = null;
-  const readyWaiters = new Set();
+  let spawned = false;
+  let openCodeProcess = null;
+  const changeWaiters = new Set();
 
-  const settleReady = () => {
-    if (info?.state === 'starting') return;
-    for (const waiter of readyWaiters) waiter();
-    readyWaiters.clear();
+  const notifyChange = () => {
+    for (const waiter of changeWaiters) waiter();
+    changeWaiters.clear();
   };
 
-  const onEvent = (name, data) => {
+  const onAttached = (attached, initialInfo) => {
+    if (session && session !== attached) session.socket.destroy();
+    session = attached;
+    info = initialInfo;
+    notifyChange();
+  };
+
+  const onEvent = (attached, name, data) => {
+    if (attached !== session) return;
     if (name === 'state') {
       const parsed = serviceInfoSchema.safeParse(data);
       if (!parsed.success) return;
       info = parsed.data;
-      settleReady();
+      notifyChange();
     } else if (name === 'notification') {
       onNotification(data);
     }
@@ -103,56 +121,19 @@ export const createServiceConnection = ({ userDataDir, spawnService, handlers, o
   const onClose = (closed) => {
     if (session !== closed) return;
     session = null;
-    settleReady();
+    notifyChange();
     onClosed?.(info);
   };
 
-  const attach = async () => {
-    const attached = await handshake(userDataDir, { handlers, onEvent, onClose });
-    session = attached;
-    info = attached.info;
-    return attached;
-  };
+  const tryAttach = () => handshake(userDataDir, { handlers, onAttached, onEvent, onClose }).then(() => true, () => false);
 
-  const tryAttach = () => attach().then(() => true, () => false);
-
-  const waitForReady = () => new Promise((resolve) => {
-    if (info?.state !== 'starting') {
+  const waitForChange = (deadline) => new Promise((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+    changeWaiters.add(() => {
+      clearTimeout(timer);
       resolve();
-      return;
-    }
-    readyWaiters.add(resolve);
+    });
   });
-
-  const connectOrStart = async ({ startTimeoutMs = 60_000 } = {}) => {
-    if (!(await tryAttach())) {
-      spawned = spawnService();
-      const started = Date.now();
-      let exited = false;
-      spawned.once('exit', () => {
-        exited = true;
-      });
-      while (!(await tryAttach())) {
-        if (Date.now() - started > startTimeoutMs) throw new Error('the OpenChamber server did not start in time');
-        if (exited && !(await tryAttach())) {
-          spawned = spawnService();
-          exited = false;
-          spawned.once('exit', () => {
-            exited = true;
-          });
-        }
-        await delay(CONNECT_POLL_MS);
-      }
-      log.info(`[service] started the server (pid ${info.pid})`);
-    } else {
-      log.info(`[service] attached to the running server (pid ${info.pid}, ${info.state})`);
-    }
-    await waitForReady();
-    if (info?.state !== 'ready' || !info.port) {
-      throw new Error(`the OpenChamber server did not start: ${info?.error || info?.state || 'closed'}`);
-    }
-    return info;
-  };
 
   const request = (method, params, options) => {
     if (!session) return Promise.reject(new Error('the OpenChamber server is not connected'));
@@ -162,22 +143,86 @@ export const createServiceConnection = ({ userDataDir, spawnService, handlers, o
   const stop = async () => {
     const pid = info?.pid;
     if (!session || !pid) return;
-    await request('shutdown', null, { timeoutMs: 5_000 }).catch((error) => log.warn('[service] shutdown request failed:', error?.message || error));
-    const deadline = Date.now() + STOP_TIMEOUT_MS;
+    const deadline = Date.now() + STOP_DEADLINE_MS;
+    openCodeProcess = await request('getOpenCodeProcessInfo', null, { timeoutMs: 2_000 }).catch(() => null);
+    await request('shutdown', null, { timeoutMs: SHUTDOWN_REQUEST_TIMEOUT_MS }).catch((error) => log.warn('[service] shutdown request failed:', error?.message || error));
     while (isAlive(pid) && Date.now() < deadline) await delay(100);
     if (isAlive(pid)) {
       log.warn(`[service] the server did not stop in time; killing pid ${pid}`);
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {}
+      killServiceTree(pid);
+      throw new Error('the OpenChamber server did not stop in time');
     }
+  };
+
+  const waitUntilGone = async (deadline) => {
+    session?.socket.destroy();
+    session = null;
+    while (Date.now() < deadline) {
+      if (!(await tryAttach())) return;
+      if (info?.state !== 'stopping') return;
+      session.socket.destroy();
+      session = null;
+      await delay(CONNECT_POLL_MS);
+    }
+  };
+
+  const startAndAttach = async (deadline) => {
+    let child = null;
+    let spawnError = null;
+    let exited = false;
+    const launch = () => {
+      child = spawnService();
+      spawned = true;
+      exited = false;
+      child.once('error', (error) => {
+        spawnError = error;
+      });
+      child.once('exit', () => {
+        exited = true;
+      });
+    };
+    launch();
+    for (;;) {
+      if (await tryAttach()) return;
+      if (spawnError) throw new Error(`could not start the OpenChamber server: ${spawnError.message}`);
+      if (Date.now() > deadline) throw new Error('the OpenChamber server did not start in time');
+      if (exited) launch();
+      await delay(CONNECT_POLL_MS);
+    }
+  };
+
+  const isReplaceable = () => info.buildId !== buildId || info.launchKey !== launchKey;
+
+  const connectOrStart = async ({ startTimeoutMs = 60_000 } = {}) => {
+    const deadline = Date.now() + startTimeoutMs;
+    if (await tryAttach()) {
+      if (info.state === 'stopping') {
+        await waitUntilGone(deadline);
+      } else if (isReplaceable()) {
+        log.warn(`[service] the running server (${info.buildId}) is not this app's (${buildId}); replacing it`);
+        await stop().catch((error) => log.warn('[service] could not stop the old server:', error?.message || error));
+        await waitUntilGone(deadline);
+      } else {
+        log.info(`[service] attached to the running server (pid ${info.pid}, ${info.state})`);
+      }
+    }
+    if (!session) {
+      await startAndAttach(deadline);
+      log.info(`[service] started the server (pid ${info.pid})`);
+    }
+    while (session && info.state === 'starting' && Date.now() < deadline) await waitForChange(deadline);
+    if (!session || info.state !== 'ready' || !info.port) {
+      throw new Error(`the OpenChamber server did not start: ${info?.error || (session ? info?.state : 'it closed the control channel')}`);
+    }
+    return info;
   };
 
   return {
     connectOrStart,
+    startedHere: () => spawned,
     info: () => info,
-    isConnected: () => Boolean(session),
     getPort: () => info?.port ?? null,
+    getOpenCodeProcessInfo: () => openCodeProcess,
     trustClientToken: (token) => request('trustClientToken', { token }),
     setHostState: (hostState) => request('setHostState', hostState).catch(() => false),
     getQuitRiskStatus: () => request('getQuitRiskStatus'),
@@ -185,6 +230,9 @@ export const createServiceConnection = ({ userDataDir, spawnService, handlers, o
     getManagedOpenCodePreflight: () => request('getManagedOpenCodePreflight').catch(() => false),
     mintOutsideFileGrant: (filePath, scopes) => request('mintOutsideFileGrant', { filePath, scopes }),
     stop,
-    detach: () => session?.socket.destroy(),
+    detach: () => {
+      session?.socket.destroy();
+      session = null;
+    },
   };
 };

@@ -19,11 +19,20 @@ export const ensureRunDirectory = (userDataDir) => {
   return dir;
 };
 
+const sharedSocketDirectory = () => {
+  const dir = path.join('/tmp', `openchamber-${process.getuid?.() ?? 'user'}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.()) throw new Error(`${dir} belongs to someone else`);
+  fs.chmodSync(dir, 0o700);
+  return dir;
+};
+
 export const controlEndpoint = (userDataDir, platform = process.platform) => {
   const hash = crypto.createHash('sha256').update(path.resolve(userDataDir)).digest('hex').slice(0, 16);
   if (platform === 'win32') return `\\\\.\\pipe\\openchamber-server-${hash}`;
   const inUserData = path.join(runDirectory(userDataDir), 'server.sock');
-  return inUserData.length <= UNIX_SOCKET_PATH_LIMIT ? inUserData : path.join(os.tmpdir(), `openchamber-server-${hash}.sock`);
+  return Buffer.byteLength(inUserData) <= UNIX_SOCKET_PATH_LIMIT ? inUserData : path.join(sharedSocketDirectory(), `${hash}.sock`);
 };
 
 export const proofFor = (key, role, nonce) => crypto.createHmac('sha256', key).update(`${role}:${nonce}`).digest('base64url');
@@ -42,6 +51,7 @@ export const serviceInfoSchema = z.object({
   protocol: z.number().int(),
   appVersion: z.string(),
   buildId: z.string(),
+  launchKey: z.string(),
   generation: z.string().min(1),
   pid: z.number().int().positive(),
   startedAt: z.number(),

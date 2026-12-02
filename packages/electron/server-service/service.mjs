@@ -8,7 +8,7 @@ import { applyLocalServerEnv, chooseLocalServerPort, lanBlockedWarning, resolveL
 import { mutateDesktopSettings } from '../settings-writer.mjs';
 import { ServiceAlreadyRunning, startControlServer } from './control-server.mjs';
 import { PROTOCOL_VERSION } from './protocol.mjs';
-import { readServiceLaunch } from './launch.mjs';
+import { launchKeyFor, readServiceLaunch } from './launch.mjs';
 
 v8.setFlagsFromString('--no-sparkplug');
 startIdleHeapTrim();
@@ -43,6 +43,7 @@ const info = () => ({
   protocol: PROTOCOL_VERSION,
   appVersion: launch.appVersion,
   buildId: launch.buildId,
+  launchKey: launchKeyFor(launch.settingsPath),
   generation,
   pid: process.pid,
   startedAt,
@@ -89,19 +90,24 @@ const handlers = {
   getQuitRiskStatus: () => requireHandle().getQuitRiskStatus(),
   getUpdateIdleStatus: () => (handle ? handle.getUpdateIdleStatus() : { state: 'unknown' }),
   getManagedOpenCodePreflight: () => (handle ? handle.getManagedOpenCodePreflight() : false),
+  getOpenCodeProcessInfo: () => handle?.getOpenCodeProcessInfo() ?? null,
   shutdown: () => {
     setImmediate(() => void stop('requested by the desktop app'));
     return true;
   },
 };
 
-const onMainDetached = (_session, remaining) => {
-  hostState.focused = false;
-  if (remaining > 0 || launch.keepRunning) return;
+const stopWithoutMainLater = () => {
+  if (launch.keepRunning) return;
   clearTimeout(leaseTimer);
   leaseTimer = setTimeout(() => {
-    if (!control?.hasMain()) void stop('the desktop app is gone');
+    if (!control?.hasMain()) void stop('no desktop app is attached');
   }, launch.leaseGraceMs);
+};
+
+const onMainDetached = (_session, remaining) => {
+  hostState.focused = false;
+  if (remaining === 0) stopWithoutMainLater();
 };
 
 try {
@@ -122,6 +128,7 @@ try {
 }
 
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => void stop(signal));
+stopWithoutMainLater();
 
 const readSettings = () => {
   try {

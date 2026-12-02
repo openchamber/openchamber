@@ -1,22 +1,34 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 
 const PREFIX = 'OPENCHAMBER_SERVICE_';
 const envSnapshotSchema = z.record(z.string(), z.string());
 const DEFAULT_LEASE_GRACE_MS = 10_000;
 
-const encodeEnvSnapshot = (snapshot) => (snapshot ? Buffer.from(JSON.stringify(snapshot)).toString('base64') : '');
+export const launchKeyFor = (settingsPath) => crypto.createHash('sha256').update(path.resolve(settingsPath)).digest('hex').slice(0, 16);
 
-const decodeEnvSnapshot = (encoded) => {
-  if (!encoded) return null;
+const writeEnvSnapshot = (runDir, snapshot) => {
+  if (!snapshot) return '';
+  const file = path.join(runDir, `shell-env-${crypto.randomBytes(8).toString('hex')}.json`);
+  fs.writeFileSync(file, JSON.stringify(snapshot), { mode: 0o600 });
+  return file;
+};
+
+const takeEnvSnapshot = (file) => {
+  if (!file) return null;
   try {
-    const parsed = envSnapshotSchema.safeParse(JSON.parse(Buffer.from(encoded, 'base64').toString('utf8')));
+    const parsed = envSnapshotSchema.safeParse(JSON.parse(fs.readFileSync(file, 'utf8')));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
+  } finally {
+    fs.rmSync(file, { force: true });
   }
 };
 
-export const buildServiceLaunchEnv = (baseEnv, launch) => ({
+export const buildServiceLaunchEnv = (baseEnv, launch, runDir) => ({
   ...baseEnv,
   ELECTRON_RUN_AS_NODE: '1',
   [`${PREFIX}USER_DATA`]: launch.userDataDir,
@@ -29,7 +41,7 @@ export const buildServiceLaunchEnv = (baseEnv, launch) => ({
   [`${PREFIX}REGISTRY_ID`]: launch.registryId,
   [`${PREFIX}OPENCODE_CWD`]: launch.opencodeCwd,
   [`${PREFIX}BUILTIN_EXTENSIONS_DIR`]: launch.builtInExtensionsDir || '',
-  [`${PREFIX}LOGIN_SHELL_ENV`]: encodeEnvSnapshot(launch.loginShellEnv),
+  [`${PREFIX}LOGIN_SHELL_ENV`]: runDir ? writeEnvSnapshot(runDir, launch.loginShellEnv) : '',
   [`${PREFIX}KEEP_RUNNING`]: launch.keepRunning ? '1' : '0',
 });
 
@@ -51,7 +63,7 @@ export const readServiceLaunch = (env) => {
     registryId: read('REGISTRY_ID'),
     opencodeCwd: read('OPENCODE_CWD'),
     builtInExtensionsDir: read('BUILTIN_EXTENSIONS_DIR'),
-    loginShellEnv: decodeEnvSnapshot(read('LOGIN_SHELL_ENV')),
+    loginShellEnv: takeEnvSnapshot(read('LOGIN_SHELL_ENV')),
     keepRunning: read('KEEP_RUNNING') === '1',
     leaseGraceMs: Number(read('LEASE_GRACE_MS')) || DEFAULT_LEASE_GRACE_MS,
   };

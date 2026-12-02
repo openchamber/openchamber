@@ -31,7 +31,7 @@ import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { createQuitRisk } from './quit-risk.mjs';
-import { isServerServiceEnabled, resolveServiceEntry, serviceBuildId, startDesktopServerService } from './server-service/desktop.mjs';
+import { createDesktopServerService, isServerServiceEnabled, resolveServiceEntry, serviceBuildId } from './server-service/desktop.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
@@ -1289,9 +1289,10 @@ const startEmbeddedServer = async (config) => {
 
 const startServerService = async () => {
   const entryPath = resolveServiceEntry(__dirname);
-  const { connection } = await startDesktopServerService({
+  const service = createDesktopServerService({
     app,
     BrowserWindow,
+    webRequest: session.defaultSession.webRequest,
     launch: {
       ...localServerPaths(),
       entryPath,
@@ -1309,10 +1310,20 @@ const startServerService = async () => {
     getRuntimeConfig: localRuntimeConfig,
     onNotification: showLocalNotification,
     updater: localDesktopUpdater,
-    onClosed: () => log.warn('[service] the OpenChamber server closed its control channel'),
+    onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
+    onGaveUp: () => log.warn('[service] the OpenChamber server could not be restarted'),
     log,
   });
-  return connection;
+  const { bootStatusSnapshot } = await service.start();
+  state.bootStatusSnapshot = bootStatusSnapshot;
+  state.pushServerHostState = service.pushHostState;
+  return service.handle;
+};
+
+const takeBootStatusSnapshot = () => {
+  const snapshot = state.bootStatusSnapshot ?? null;
+  state.bootStatusSnapshot = null;
+  return snapshot;
 };
 
 const spawnLocalServer = async () => {
@@ -2395,6 +2406,7 @@ const applyMainRuntimeConfig = (url, localOrigin, bootOutcome, runtimeConfig) =>
   const rendererRuntimeConfig = buildRendererRuntimeConfig(url, { apiBaseUrl: state.apiBaseUrl || '', clientToken: state.clientToken || '', requestHeaders: state.requestHeaders || {} });
   const { apiBaseUrl, clientToken, requestHeaders } = rendererRuntimeConfig;
   state.initScript = buildInitScript(localOrigin, state.bootOutcome, apiBaseUrl, clientToken, requestHeaders);
+  void state.pushServerHostState?.();
   syncMainWindowInitScript(state.initScript);
   const mainWindow = state.mainWindow;
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -4915,6 +4927,7 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
     clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
+    hostStatusSnapshot: senderWindow === state.mainWindow ? takeBootStatusSnapshot() : null,
   } : null;
 });
 

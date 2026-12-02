@@ -51,23 +51,43 @@ const endpointAnswers = (endpoint) => new Promise((resolve) => {
   socket.once('error', () => done(false));
 });
 
+const lockOwnerAlive = (lock) => {
+  const owner = Number(fs.readFileSync(path.join(lock, 'owner'), { encoding: 'utf8', flag: 'r' }).trim());
+  if (!Number.isInteger(owner) || owner <= 0) return false;
+  try {
+    process.kill(owner, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+};
+
 const withBindLock = async (runDir, task) => {
   const lock = path.join(runDir, 'bind.lock');
+  const started = Date.now();
   for (;;) {
     try {
       fs.mkdirSync(lock);
+      fs.writeFileSync(path.join(lock, 'owner'), String(process.pid), { mode: 0o600 });
       break;
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;
-      const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
-      if (age > BIND_LOCK_STALE_MS) fs.rmSync(lock, { recursive: true, force: true });
+      let alive = true;
+      try {
+        alive = lockOwnerAlive(lock);
+      } catch {
+        alive = Date.now() - started < BIND_LOCK_STALE_MS;
+      }
+      if (!alive) fs.rmSync(lock, { recursive: true, force: true });
       else await delay(50);
     }
   }
   try {
     return await task();
   } finally {
-    fs.rmSync(lock, { recursive: true, force: true });
+    try {
+      if (fs.readFileSync(path.join(lock, 'owner'), 'utf8').trim() === String(process.pid)) fs.rmSync(lock, { recursive: true, force: true });
+    } catch {}
   }
 };
 
@@ -156,7 +176,6 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
     close: () => new Promise((resolve) => {
       for (const main of mains) main.socket.destroy();
       server.close(() => resolve());
-      if (process.platform !== 'win32') fs.rmSync(endpoint, { force: true });
     }),
   };
 };

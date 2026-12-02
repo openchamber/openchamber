@@ -6,7 +6,7 @@ import {
   useGlobalSessionsStore,
 } from '@/stores/useGlobalSessionsStore';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { seedGlobalSessionStatusFromHost } from '@/sync/host-session-status-seed';
+import { seedGlobalSessionStatusFromBoot, seedGlobalSessionStatusFromHost } from '@/sync/host-session-status-seed';
 import { subscribeFirstServerConnect } from '@/sync/first-server-connect';
 import { subscribeStreamGap } from '@/sync/stream-gap';
 import { isDesktopShell } from '@/lib/desktop';
@@ -198,6 +198,7 @@ export const useGlobalSessionsPolling = (enabled: boolean): void => {
     const start = () => {
       const runtimeKey = getRuntimeKey();
       let active = true;
+      seedGlobalSessionStatusFromBoot();
       const load = async (initial: boolean): Promise<boolean> => {
         if (initial) await ensureGlobalSessionsLoaded(getAllSyncSessions());
         else await refreshGlobalSessions();
