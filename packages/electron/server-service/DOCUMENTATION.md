@@ -133,7 +133,35 @@ Git.exe`, `OpenChamber Files.exe` and `OpenChamber Extension.exe` to
 disk), and `titledExecutable` starts each process from its link when it exists.
 Extensions share one name there. The installer finds running processes by
 their path under the install folder, so it stops these before replacing files.
-macOS still needs helper bundles.
+On macOS each starts from the app's own helper stub (`<Product> Helper.app`)
+with `--title`: libuv then checks the process in with LaunchServices under that
+name as a background element, which is what Activity Monitor shows, and the stub
+is already signed and notarized with the app. Separate helper bundles with
+their own executables do not work: the stub finds Electron's framework only
+when its executable name ends in ` Helper` or ` Helper (...)`, and otherwise
+traps at start.
+
+### Why login on macOS is a launchd agent and how it finds its profile
+
+"Start at login" with the server kept running registers
+`Contents/Library/LaunchAgents/<appId>.server.plist` through `SMAppService`
+(`setLoginItemSettings({ type: 'agentService' })`, `login-agent.mjs`).
+`after-pack.cjs` writes the plist; it runs the helper stub with
+`ELECTRON_RUN_AS_NODE`, `--title=OpenChamber Server` and a one-line bootstrap
+that imports `dist-bundle/agent.mjs` from the bundle it runs in. `KeepAlive`
+restarts the server after a crash but not after a clean exit, and an agent that
+finds a server already running exits cleanly.
+
+The agent cannot take its profile from the app name: every packaged build is
+named OpenChamber, so a test build's agent would start the real profile. Main
+writes the launch on every service start to
+`~/Library/Application Support/<bundle id>/server-agent.json`, with the
+profile, settings and logs paths and the data-location variables it runs with
+(`OPENCHAMBER_DATA_DIR`, `XDG_*`, `OPENCHAMBER_RELAY_HOST`), never secrets. The
+agent reads its bundle id from `Contents/Info.plist`, so it finds only its own
+app's launch, and rebases bundle paths to the bundle it runs from, so an updated
+or moved app starts its own files. It reads the login shell environment itself,
+as main does.
 
 ### Why measured in PSS
 
@@ -142,3 +170,9 @@ made the second process look about 100 MiB heavier than it is. On the packaged
 Linux build at 60 s idle, the app as a whole read 665 to 668 MiB of PSS with the
 server in main and 698 to 701 MiB with the service: main fell from 165 to 113
 MiB and the service read 95 to 97 MiB.
+
+On macOS the same measure is `footprint` (what Activity Monitor shows as
+Memory). On the packaged arm64 build with a window open, 60 s idle, the app as
+a whole read 478 MiB with the server in main and 482 MiB with the service in one
+run, 525 against 471 in another, the GPU helper alone moving by 47 MiB between
+them: main fell from about 120 to 73 MiB and the service read 84 MiB.

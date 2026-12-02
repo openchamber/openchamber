@@ -6,7 +6,14 @@ Shows OpenChamber's notifications on Windows and Linux while no OpenChamber
 window runs; the server service (`../../server-service/notifier.mjs`) starts it.
 While a window runs, main shows notifications itself. macOS gets its own signed
 helper instead, because a notification there belongs to the app bundle that
-posts it.
+posts it: `../notifier-macos`, `OpenChamber Notifications.app` in
+`Contents/Helpers` (Swift, `LSUIElement`, bundle id `<appId>.notifications`,
+shown as OpenChamber). Started with `--post`, it reads the same lines, posts
+them through `UNUserNotificationCenter` and exits; a click makes macOS launch it
+again without arguments, and it opens the notification's `url`. It asks for
+permission on its first post, under its own bundle id. Main's own
+notifications on macOS still go through Electron, so System Settings lists two
+entries until they move to the helper as well.
 
 It reads one JSON object per line on stdin (`title`, `body`, `url`, `tag`) and
 takes the app's id as its only argument. A click opens `url`, an
