@@ -41,29 +41,29 @@ import {
   worktreeMapsEqual,
   type ProjectRef,
 } from '@/lib/worktrees/worktreeManager';
-import { getProjectWorktreeDiscovery, resolveProjectForCreatedSession, resolveProjectsForWorktreeChange } from '@/lib/worktrees/worktreeTopologyRefresh';
+import { getProjectWorktreeDiscovery } from '@/lib/worktrees/worktreeTopologyRefresh';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { checkIsGitRepository } from '@/lib/gitApi';
 import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { normalizePath } from './sidebar/utils';
 import { recordWorktreesSeen } from './sidebar/projects/worktreeFirstSeen';
+import { useWorktreeTopologyEvents } from '@/hooks/useWorktreeTopologyEvents';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { streamPerfCount, streamPerfMark } from '@/stores/utils/streamDebug';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { buildKnownSessionDirectories } from './sidebar/list/sessionListDirectories';
 import { sortProjectsByOrder } from './sidebar/list/projectSort';
 import { z } from 'zod';
-import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import {
   commitDiscoveredRawWorktreesByProject,
   ensureRawWorktreesByProjectScope,
-  refreshProjectWorktreeTopology,
   resolveSessionWorktreeMenuProject,
   startSessionWorktreeMenuLoad,
   type RawWorktreesByProjectScope,
   type StartSessionWorktreeMenuLoadArgs,
 } from './sidebar/sessionWorktreeMenu';
 import { publishSessionWorktreeMenuLoader } from './sidebar/sessionWorktreeMenuLoader';
+import { createWorktreeDiscoveryForce, readProjectWorktrees } from './sidebar/worktreeDiscoveryForce';
 import { resolveProjectRef } from '@/lib/worktreeSessionCreator';
 import type { SearchScope } from '@/lib/search/omniQuery';
 import { effectiveSearchScope, useSearchScopes } from '@/components/search/searchScopes';
@@ -213,7 +213,12 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const [resolvedWorktreeTopologyKey, setResolvedWorktreeTopologyKey] = React.useState<string | null>(
     isVSCode ? projectWorktreeDiscoveryKey : null,
   );
-  const [worktreeDiscoveryRevision, requestWorktreeDiscovery] = React.useReducer((revision) => revision + 1, 0);
+  const [worktreeDiscoveryRevision, bumpWorktreeDiscoveryRevision] = React.useReducer((revision) => revision + 1, 0);
+  const worktreeDiscoveryForceRef = React.useRef(createWorktreeDiscoveryForce());
+  const requestWorktreeDiscovery = React.useCallback((force = false) => {
+    worktreeDiscoveryForceRef.current.request(force);
+    bumpWorktreeDiscoveryRevision();
+  }, []);
   const isWorktreeTopologyLoading = !isVSCode && resolvedWorktreeTopologyKey !== projectWorktreeDiscoveryKey;
   const [unresolvedWorktreeProjectPaths, setUnresolvedWorktreeProjectPaths] = React.useState<ReadonlySet<string>>(new Set());
   const unresolvedWorktreeProjectPathsRef = React.useRef(unresolvedWorktreeProjectPaths);
@@ -231,10 +236,14 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
 
     const discoverWorktrees = async () => {
       const isCurrent = captureRuntimeInstance();
+      const discoveryRun = worktreeDiscoveryForceRef.current.begin();
       const connectedAtStart = useConfigStore.getState().isConnected;
       const projectEntries = useProjectsStore.getState().projects;
-      useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map(projectEntries.map((project) => [normalizePath(project.path) ?? project.path, 'loading'])) });
+      if (!discoveryRun.forceAll) {
+        useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map(projectEntries.map((project) => [normalizePath(project.path) ?? project.path, 'loading'])) });
+      }
       if (projectEntries.length === 0 || isVSCode) {
+        worktreeDiscoveryForceRef.current.settle([]);
         if (!cancelled) {
           rawWorktreesByProjectRef.current = {
             runtimeKey: null,
@@ -255,30 +264,17 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       });
       const capturedRawRevision = seededRawScope.revision;
       const worktreesByProject = new Map(seededRawScope.worktreesByProject);
-      const unresolvedProjectPaths = new Set<string>();
-
-      await runBackgroundNetworkTask(() => Promise.all(projectEntries.map(async (project) => {
-        const projectPath = normalizePath(project.path);
-        if (!projectPath) return;
-        try {
-          const cachedIsGitRepo = useGitStore.getState().directories.get(projectPath)?.isGitRepo;
-          const isGitRepo = cachedIsGitRepo ?? await checkIsGitRepository(projectPath);
-          if (cancelled || !isCurrent()) return;
-          if (!isGitRepo) {
-            worktreesByProject.delete(projectPath);
-            return;
-          }
-          const worktrees = await listProjectWorktrees({ id: project.id, path: projectPath });
-          if (cancelled || !isCurrent()) return;
-          if (worktrees.length === 0) {
-            worktreesByProject.delete(projectPath);
-          } else {
-            worktreesByProject.set(projectPath, worktrees);
-          }
-        } catch {
-          unresolvedProjectPaths.add(projectPath);
-        }
-      })));
+      const unresolvedProjectPaths = await readProjectWorktrees({
+        projects: projectEntries,
+        run: discoveryRun,
+        worktreesByProject,
+        normalizePath,
+        isStale: () => cancelled || !isCurrent(),
+        isGitRepository: async (projectPath) => useGitStore.getState().directories.get(projectPath)?.isGitRepo
+          ?? checkIsGitRepository(projectPath),
+        listWorktrees: listProjectWorktrees,
+        runTask: runBackgroundNetworkTask,
+      });
 
       if (cancelled || !isCurrent() || getRuntimeKey() !== runtimeKey) return;
 
@@ -293,7 +289,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         runtimeKey,
         capturedRevision: capturedRawRevision,
         nextRawWorktreesByProject: worktreesByProject,
-        publishedWorktreesByProject: knownPublishedWorktreesByProject,
+        publishedWorktreesByProject: useSessionUIStore.getState().availableWorktreesByProject,
         partitionWorktreesByRegisteredProject,
         projects: projectEntries,
         worktreeMapsEqual,
@@ -307,8 +303,10 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         now: () => Date.now(),
       });
       if (!committed) {
+        worktreeDiscoveryForceRef.current.cancel();
         return;
       }
+      worktreeDiscoveryForceRef.current.settle(unresolvedProjectPaths);
       setUnresolvedWorktreeProjectPaths(unresolvedProjectPaths);
       useSessionUIStore.setState({ worktreeDiscoveryByProject: new Map(projectEntries.map((project) => {
         const path = normalizePath(project.path) ?? project.path;
@@ -316,7 +314,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       })) });
       setResolvedWorktreeTopologyKey(projectWorktreeDiscoveryKey);
       if (unresolvedProjectPaths.size > 0 && !connectedAtStart && useConfigStore.getState().isConnected) {
-        requestWorktreeDiscovery();
+        requestWorktreeDiscovery(true);
       }
     };
 
@@ -324,14 +322,15 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
 
     return () => {
       cancelled = true;
+      worktreeDiscoveryForceRef.current.cancel();
     };
-  }, [isVSCode, projectWorktreeDiscoveryKey, runtimeKey, worktreeDiscoveryRevision]);
+  }, [isVSCode, projectWorktreeDiscoveryKey, requestWorktreeDiscovery, runtimeKey, worktreeDiscoveryRevision]);
 
   React.useEffect(() => {
     if (isConnected && unresolvedWorktreeProjectPathsRef.current.size > 0) {
-      requestWorktreeDiscovery();
+      requestWorktreeDiscovery(true);
     }
-  }, [isConnected]);
+  }, [isConnected, requestWorktreeDiscovery]);
 
   const isDesktopShellRuntime = React.useMemo(() => isDesktopShell(), []);
 
@@ -631,51 +630,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   }, [projectRootBranches, projects, worktreeRefreshDependencies]);
   React.useEffect(() => publishSessionWorktreeMenuLoader(handleSessionWorktreeMenuLoad), [handleSessionWorktreeMenuLoad]);
 
-  React.useEffect(() => {
-    if (isVSCode) return;
-    const refreshProjects = (projects: ProjectRef[]) => {
-      for (const project of projects) {
-        const projectPath = normalizePath(project.path);
-        const refreshRuntime = getRuntimeKey();
-        const publishDiscovery = (status: 'loading' | 'ready' | 'error') => {
-          if (!projectPath || getRuntimeKey() !== refreshRuntime) return;
-          useSessionUIStore.setState((state) => ({ worktreeDiscoveryByProject: new Map(state.worktreeDiscoveryByProject).set(projectPath, status) }));
-        };
-        publishDiscovery('loading');
-        void refreshProjectWorktreeTopology(project, null, worktreeRefreshDependencies)
-          .then(() => {
-            if (!projectPath || getRuntimeKey() !== refreshRuntime) return;
-            publishDiscovery('ready');
-            setUnresolvedWorktreeProjectPaths((current) => {
-              if (!current.has(projectPath)) return current;
-              const next = new Set(current);
-              next.delete(projectPath);
-              return next;
-            });
-          })
-          .catch(() => {
-            if (!projectPath || getRuntimeKey() !== refreshRuntime) return;
-            publishDiscovery('error');
-            setUnresolvedWorktreeProjectPaths((current) => new Set(current).add(projectPath));
-          });
-      }
-    };
-
-    return subscribeOpenchamberEvents((event) => {
-      if (event.type === 'session-created') {
-        const project = resolveProjectForCreatedSession(event.directory, useProjectsStore.getState().projects);
-        if (!project) {
-          requestWorktreeDiscovery();
-          return;
-        }
-        refreshProjects([project]);
-        return;
-      }
-      if (event.type !== 'worktree-changed') return;
-
-      refreshProjects(resolveProjectsForWorktreeChange(event.directories));
-    });
-  }, [isVSCode, worktreeRefreshDependencies]);
+  useWorktreeTopologyEvents({
+    enabled: !isVSCode,
+    runtimeKey,
+    dependencies: worktreeRefreshDependencies,
+    requestDiscovery: requestWorktreeDiscovery,
+    setUnresolvedProjectPaths: setUnresolvedWorktreeProjectPaths,
+  });
 
   const collection = (
     <SessionProjectCollection

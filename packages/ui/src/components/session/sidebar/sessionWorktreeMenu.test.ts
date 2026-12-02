@@ -193,6 +193,45 @@ describe('commitDiscoveredRawWorktreesByProject', () => {
     expect(rawRef.current.worktreesByProject.get('/repo')?.map((entry) => entry.path)).toEqual(['/repo-old']);
     expect(published).toEqual([]);
   });
+
+  test('a full re-list keeps the pending or invalid status of a checkout still being set up', () => {
+    const rawRef = rawScope('runtime-1', []);
+    const published: Array<{ availableWorktreesByProject: Map<string, WorktreeMetadata[]> }> = [];
+    const committed = commitDiscoveredRawWorktreesByProject({
+      rawWorktreesByProjectRef: rawRef,
+      runtimeKey: 'runtime-1',
+      capturedRevision: rawRef.current.revision,
+      nextRawWorktreesByProject: new Map([
+        ['/repo', [
+          worktree({ path: '/repo-pending', branch: 'pending', label: 'pending' }),
+          worktree({ path: '/repo-invalid', branch: 'invalid', label: 'invalid' }),
+          worktree({ path: '/repo-moved', branch: 'moved', label: 'moved' }),
+        ]],
+      ]),
+      publishedWorktreesByProject: new Map([
+        ['/repo', [
+          worktree({ path: '/repo-pending', branch: 'pending', label: 'pending', worktreeStatus: 'pending', worktreeSource: 'created-for-session' }),
+          worktree({ path: '/repo-invalid', branch: 'invalid', label: 'invalid', worktreeStatus: 'invalid', worktreeSource: 'created-for-session' }),
+        ]],
+      ]),
+      partitionWorktreesByRegisteredProject: (_projects, worktreesByProject) => new Map(worktreesByProject),
+      projects: [{ id: 'owner', path: '/repo' }],
+      worktreeMapsEqual: () => false,
+      recordWorktreesSeen: () => {},
+      publishTopology: (next) => {
+        published.push(next);
+      },
+      requestRediscovery: () => {},
+      now: () => 123,
+    });
+
+    expect(committed).toBe(true);
+    expect(published[0]?.availableWorktreesByProject.get('/repo')?.map((entry) => [entry.path, entry.worktreeStatus])).toEqual([
+      ['/repo-pending', 'pending'],
+      ['/repo-invalid', 'invalid'],
+      ['/repo-moved', 'ready'],
+    ]);
+  });
 });
 
 describe('startSessionWorktreeMenuLoad', () => {
