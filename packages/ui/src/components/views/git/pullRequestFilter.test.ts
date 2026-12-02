@@ -27,7 +27,7 @@ const changeRequest = (overrides: Partial<ChangeRequest>): ChangeRequest => ({
 });
 
 const filtered = (filter: Partial<PullRequestFilter>) => (prs: ChangeRequest[]) => (
-  filterPullRequests(prs, { ...DEFAULT_PULL_REQUEST_FILTER, ...filter }).map((pr) => pr.number)
+  filterPullRequests(prs, { ...DEFAULT_PULL_REQUEST_FILTER, ...filter }, false).map((pr) => pr.number)
 );
 
 describe('the pull request filter predicate', () => {
@@ -67,20 +67,24 @@ describe('the pull request filter predicate', () => {
     expect(filtered({ author: 'octocat' })([mine, theirs, anonymous])).toEqual([7]);
   });
 
-  test('labels match every selected label, not just one of them', () => {
-    const both = changeRequest({ number: 6, labels: [{ name: 'bug' }, { name: 'docs' }] });
+  test('a status typed into the search decides on the host, so no row is dropped for its status', () => {
+    const shown = filterPullRequests(all, { ...DEFAULT_PULL_REQUEST_FILTER, status: 'open' }, true).map((pr) => pr.number);
+    expect(shown).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  test('labels also match on the rows, for a provider that answers unlabelled ones', () => {
+    const unlabelled = changeRequest({ number: 6 });
     const bug = changeRequest({ number: 7, labels: [{ name: 'bug' }] });
-    const none = changeRequest({ number: 8 });
-    expect(filtered({ labels: ['bug'] })([both, bug, none])).toEqual([6, 7]);
-    expect(filtered({ labels: ['bug', 'docs'] })([both, bug, none])).toEqual([6]);
-    expect(filtered({ labels: [] })([both, bug, none])).toEqual([6, 7, 8]);
+    const both = changeRequest({ number: 8, labels: [{ name: 'bug' }, { name: 'ui' }] });
+    expect(filtered({ labels: ['bug'] })([unlabelled, bug, both])).toEqual([7, 8]);
+    expect(filtered({ labels: ['bug', 'ui'] })([unlabelled, bug, both])).toEqual([8]);
   });
 
   test('all criteria must hold together', () => {
-    const match = changeRequest({ number: 6, author: user('nebula'), labels: [{ name: 'bug' }] });
-    const otherAuthor = changeRequest({ number: 7, author: user('octocat'), labels: [{ name: 'bug' }] });
-    const otherLabel = changeRequest({ number: 8, author: user('nebula'), labels: [{ name: 'docs' }] });
-    expect(filtered({ status: 'open', author: 'nebula', labels: ['bug'] })([match, otherAuthor, otherLabel])).toEqual([6]);
+    const match = changeRequest({ number: 6, author: user('nebula'), draft: true });
+    const otherAuthor = changeRequest({ number: 7, author: user('octocat'), draft: true });
+    const notDraft = changeRequest({ number: 8, author: user('nebula') });
+    expect(filtered({ status: 'draft', author: 'nebula' })([match, otherAuthor, notDraft])).toEqual([6]);
   });
 });
 
@@ -103,10 +107,10 @@ describe('the pull request filter choices', () => {
   });
 });
 
-test('closed and merged rows are read only for a status that shows them', () => {
+test('the host is asked for the status shown, and Draft reads the open list', () => {
   expect(pullRequestListState('open')).toBe('open');
   expect(pullRequestListState('draft')).toBe('open');
   expect(pullRequestListState('all')).toBe('all');
-  expect(pullRequestListState('closed')).toBe('all');
-  expect(pullRequestListState('merged')).toBe('all');
+  expect(pullRequestListState('closed')).toBe('closed');
+  expect(pullRequestListState('merged')).toBe('merged');
 });
