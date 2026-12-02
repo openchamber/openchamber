@@ -39,6 +39,7 @@ import { useTrackedItems } from '@/lib/trackedItems/interest';
 import type { TrackedItem, TrackedItemState } from '@/lib/trackedItems/model';
 import { trackerStateGlyph } from '@/lib/trackers/stateLook';
 import { clampContextEditorTreeWidth, isTrackerBranchTab, useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
+import { useContextFileTabDrafts } from './useContextFileTabDrafts';
 import { useContextZoneCloseAction } from './useContextZoneCloseAction';
 import { useGitStatus } from '@/stores/useGitStore';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
@@ -354,7 +355,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
 
   const panelState = useGuestTabsInScope(useUIStore((state) => (directoryKey ? state.contextPanelByDirectory[directoryKey] : undefined)));
   const placement = useUIStore((state) => state.contextSurfaceZones);
-  const closeContextPanelTab = useUIStore((state) => state.closeContextPanelTab);
   const pinContextPanelTab = useUIStore((state) => state.pinContextPanelTab);
   const toggleContextPanelExpanded = useUIStore((state) => state.toggleContextPanelExpanded);
   const setContextZoneSize = useUIStore((state) => state.setContextZoneSize);
@@ -682,6 +682,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
   const trackerBranch = useGitStatus(activeTab?.mode === 'pr' && directoryKey ? directoryKey : null)?.current ?? null;
 
   const activeTabId = activeTab?.id;
+  const { closeTabsKeepingDrafts, unsavedMark } = useContextFileTabDrafts(directoryKey, tabs);
   const tabItems = React.useMemo(() => {
     const fileFolders = getDisambiguatingFolders(activeModeTabs
       .filter((tab) => tab.mode === 'file')
@@ -701,9 +702,10 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         closeShortcut: tab.id === activeTabId && isDesktopShell() ? formatShortcutForDisplay('mod+w', '') : undefined,
         closable: !branchTab,
         preview: tab.preview,
+        accessory: unsavedMark(tab),
       };
     });
-  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, trackerBranch]);
+  }, [activeModeTabs, activeTabId, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, trackerBranch, unsavedMark]);
 
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent /></ContextPanelHeaderSlotProvider>
@@ -736,11 +738,10 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     ? activeTab.id
     : null;
   React.useEffect(() => {
-    if (!directoryKey || !shortcutClosableTabId) return;
-    return registerCloseTabTarget(() => closeContextPanelTab(directoryKey, shortcutClosableTabId), panelRef);
-  }, [closeContextPanelTab, directoryKey, shortcutClosableTabId]);
+    if (!shortcutClosableTabId) return;
+    return registerCloseTabTarget(() => closeTabsKeepingDrafts([shortcutClosableTabId]), panelRef);
+  }, [closeTabsKeepingDrafts, shortcutClosableTabId]);
 
-  const closeContextPanelTabs = useUIStore((state) => state.closeContextPanelTabs);
   const renderTabContextMenu = React.useCallback(
     (args: { id: string; index: number; allIds: string[]; close: () => void }): React.ReactNode => {
       if (!directoryKey) {
@@ -758,12 +759,12 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
           }
         });
       };
-      const closeOthers = () => closeContextPanelTabs(directoryKey, allIds.filter((tabId) => tabId !== id));
+      const closeOthers = () => closeTabsKeepingDrafts(allIds.filter((tabId) => tabId !== id));
       const before = allIds.slice(0, index);
       const after = allIds.slice(index + 1);
-      const closeToLeft = () => closeContextPanelTabs(directoryKey, isRtl ? after : before);
-      const closeToRight = () => closeContextPanelTabs(directoryKey, isRtl ? before : after);
-      const closeAll = () => closeContextPanelTabs(directoryKey, allIds);
+      const closeToLeft = () => closeTabsKeepingDrafts(isRtl ? after : before);
+      const closeToRight = () => closeTabsKeepingDrafts(isRtl ? before : after);
+      const closeAll = () => closeTabsKeepingDrafts(allIds);
       const hasOthers = allIds.length > 1;
       const nothingToLeft = isRtl ? index === allIds.length - 1 : index === 0;
       const nothingToRight = isRtl ? index === 0 : index === allIds.length - 1;
@@ -819,7 +820,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         </>
       );
     },
-    [activeTab, closeContextPanelTabs, directoryKey, effectiveDirectory, files, isRtl, runtime.platform, t, tabs, variant],
+    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, files, isRtl, runtime.platform, t, tabs, variant],
   );
 
   const handleTabDragOut = React.useCallback((tabId: string, isOutside: (point: { x: number; y: number }) => boolean) => {
@@ -886,12 +887,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
             }
             setActiveContextPanelTab(directoryKey, tabID);
           }}
-          onClose={(tabID) => {
-            if (!directoryKey) {
-              return;
-            }
-            closeContextPanelTab(directoryKey, tabID);
-          }}
+          onClose={(tabID) => closeTabsKeepingDrafts([tabID])}
           onReorder={(activeTabID, overTabID) => {
             if (!directoryKey) {
               return;

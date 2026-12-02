@@ -7,6 +7,7 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { getDropTargetLabel, getParentPath, getRootPrefix, normalizePath } from './treePaths';
+import { discardFileDraftsUnder } from '@/lib/fileDrafts';
 
 export type FileTreeDialogType = 'createFile' | 'createFolder' | 'rename' | 'delete';
 export type FileTreeDialogData = { path: string; name?: string; type?: 'file' | 'directory' };
@@ -167,6 +168,7 @@ export const useFileTreeDialogs = ({
             await refreshDirectory(parentDir);
             if (root) {
               removeOpenPathsByPrefix(root, deletedPath);
+              discardFileDraftsUnder(deletedPath);
             }
             if (selectedPath === deletedPath || (selectedPath && selectedPath.startsWith(deletedPath + '/'))) {
               setSelectedPath(root, null);

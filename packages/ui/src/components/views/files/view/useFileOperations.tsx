@@ -10,6 +10,7 @@ import { type useFileDocument } from './useFileDocument';
 import { type useFileLayout } from './useFileLayout';
 import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
+import { discardFileDraftsUnder } from '@/lib/fileDrafts';
 
 export function useFileOperations({ fileDirectory, fileDocument, layout, scope, tabs, files, isMobile, t }: {
   fileDirectory: Pick<ReturnType<typeof useFileDirectory>, 'refreshDirectory'>;
@@ -183,6 +184,7 @@ export function useFileOperations({ fileDirectory, fileDocument, layout, scope, 
             await refreshDirectory(parentDir);
             if (root) {
               removeOpenPathsByPrefix(root, deletedPath);
+              discardFileDraftsUnder(deletedPath);
             }
             if (selectedFile?.path === deletedPath || selectedFile?.path.startsWith(`${deletedPath}/`)) {
               if (root) {
