@@ -4,7 +4,7 @@ Decisions the maintainer has made about what OpenChamber takes and what it leave
 
 Add a line when the maintainer decides something that will come up again: the stance, the reason in one clause, and the issue or pull request where it was decided.
 
-Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Agent tools, Extensions, Providers and quotas, Classification features, Releases.
+Sections: Runtimes and backends, Platform scope, Localization, Composer, Sessions and sidebar, Source control and board, Agent tools, Extensions, Providers and quotas, Classification features, Releases.
 
 ## Runtimes and backends
 
@@ -39,6 +39,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - No usage timers that resend a prompt. Quota exhaustion is handled by a fallback provider or model and by switching accounts.
 - Switching primary agents keeps each agent's own model and level by default. Keeping the model and level on screen instead is an opt-in setting (`keepModelOnAgentSwitch`); an agent that pins a model still brings it, and subagents keep their own ([#6058](https://github.com/openchamber/openchamber/issues/6058)).
 - A model that can't read images always gets images as saved files and their paths, with no setting. `savePastedImagesAsFiles` only adds the saved copy for models that read images (Discord report on browser annotation screenshots, 2026-11).
+- Send goes to the model the composer shows. When the session's recorded model is gone from the live catalog (a disabled provider), Send uses the shown model and the session leaves Auto mode ([#7867](https://github.com/openchamber/openchamber/pull/7867)).
 
 ## Chat
 
@@ -64,6 +65,12 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - The agent's sidebar row shows no running/finished count of its `ownWork` sessions: they keep the row working and sit in its subtree.
 - A lead decides what its `ownWork` sessions ask; it is never a proxy for their questions. Its digest's Needs you holds only the lead's own questions, never a count of its children's pending permissions or questions. A lead stays one session with a brief and a digest: no per-lead task tracker, groups of leads or lead workspaces.
 - Between sessions, an idle session has answered: nothing an agent asked another session for waits on that session's subagents, workflow agents or `ownWork` sessions. Signals for the user and for review keep waiting on them, because the parent wakes again on each result: the "ready" notification, the extensions' `turn-finished` event and automatic review.
+
+## Source control and board
+
+- Host text editors (an item's description, an edited comment) write at the body's type size and share one 12-line height cap; a 4-line comment box is too cramped ([#7726](https://github.com/openchamber/openchamber/pull/7726)).
+- A board control that depends on the host's permission waits for the item's detail read instead of appearing and vanishing. A failed read keeps the controls, and only an explicit denial hides one; an issue's author without write access gets the single Close, without close reasons ([#7721](https://github.com/openchamber/openchamber/pull/7721)).
+- The pull request picker filters on the host: status, people and up to 20 labels go to the host, with a hint at the cap. All stays the first status option ([#7722](https://github.com/openchamber/openchamber/pull/7722)).
 
 ## Agent tools
 
