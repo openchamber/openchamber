@@ -160,9 +160,20 @@ it('lets a Node request on the previous proxy finish its redirect after the prox
     import assert from 'node:assert/strict';
     import { networkInterfaces } from 'node:os';
     import { fetchWithOutboundProxy, setOutboundProxyUrl } from ${JSON.stringify(moduleUrl)};
-    const tunnel = async () => {
-      const proxy = http.createServer();
+    const seen = [];
+    const tunnel = async (name) => {
+      // Node 26 sends plain HTTP to a proxy as a forward request and HTTPS as CONNECT.
+      const proxy = http.createServer((req, res) => {
+        seen.push(name + ' ' + new URL(req.url).pathname);
+        const upstream = http.request(req.url, { method: req.method, headers: req.headers }, (response) => {
+          res.writeHead(response.statusCode, response.headers);
+          response.pipe(res);
+        });
+        upstream.on('error', () => res.destroy());
+        req.pipe(upstream);
+      });
       proxy.on('connect', (req, socket, head) => {
+        seen.push(name);
         const [host, port] = req.url.split(':');
         const upstream = net.connect(Number(port), host, () => {
           socket.write('HTTP/1.1 200 OK\\r\\n\\r\\n');
@@ -190,13 +201,16 @@ it('lets a Node request on the previous proxy finish its redirect after the prox
     for (const key of Object.keys(process.env)) if (/^(https?|all|no)_proxy$/i.test(key)) delete process.env[key];
     const address = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === 'IPv4' && !entry.internal)?.address ?? '127.0.0.2';
     const base = 'http://' + address + ':' + target.address().port;
-    setOutboundProxyUrl(await tunnel());
+    setOutboundProxyUrl(await tunnel('previous'));
     const first = fetchWithOutboundProxy(base + '/start', { signal: AbortSignal.timeout(5000) });
     await redirected;
-    setOutboundProxyUrl(await tunnel());
+    setOutboundProxyUrl(await tunnel('next'));
     const second = await fetchWithOutboundProxy(base + '/end', { signal: AbortSignal.timeout(5000) });
     assert.equal(await second.text(), 'done');
     assert.equal(await (await first).text(), 'done');
+    // Undici 7 tunnels plain HTTP too, so the proxy sees no path there.
+    assert.ok([['next /end', 'previous /end', 'previous /start'], ['next', 'previous', 'previous']]
+      .some((expected) => JSON.stringify(seen.sort()) === JSON.stringify(expected)), JSON.stringify(seen));
     process.exit(0);
   `], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);

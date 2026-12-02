@@ -78,7 +78,11 @@ Bun's per-request proxy keeps the override out of unrelated fetches and child
 processes. Node, the packaged desktop's embedded server included, has no public
 per-request fetch proxy. Its global proxy API (`http.setGlobalProxyFromEnv`)
 builds an `EnvHttpProxyAgent` and installs it under undici's
-`Symbol.for('undici.globalDispatcher.1')`. The server calls it, takes that
+`Symbol.for('undici.globalDispatcher.2')` (Node 26.14 and later, which also put
+a new compatibility wrapper under `.1` on every install) or
+`Symbol.for('undici.globalDispatcher.1')` (earlier). The server reads `.2`
+first, because the `.1` wrapper never matches the dispatcher it saved before.
+The server calls it, takes that
 dispatcher and restores the previous globals in one synchronous step, then
 passes the dispatcher to the supported requests only, so no other request of the
 process can run while the saved proxy is global. Installing the proxy around

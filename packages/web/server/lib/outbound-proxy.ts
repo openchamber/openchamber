@@ -85,7 +85,7 @@ export const setOutboundProxyUrl = (url: string | undefined) => {
 
 export const configuredOutboundProxy = () => configuredUrl && !isEnterpriseMode() ? configuredUrl : undefined;
 
-const UNDICI_GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.1');
+const UNDICI_GLOBAL_DISPATCHERS = [Symbol.for('undici.globalDispatcher.2'), Symbol.for('undici.globalDispatcher.1')];
 
 interface ScopedDispatcher {
   dispatch: (...args: never[]) => boolean;
@@ -109,8 +109,11 @@ const isDispatcher = (value: unknown): value is ScopedDispatcher => typeof value
   && 'dispatch' in value && typeof value.dispatch === 'function' && 'close' in value && typeof value.close === 'function';
 
 const readGlobalDispatcher = (): ScopedDispatcher | undefined => {
-  const value: unknown = Object.getOwnPropertyDescriptor(globalThis, UNDICI_GLOBAL_DISPATCHER)?.value;
-  return isDispatcher(value) ? value : undefined;
+  for (const key of UNDICI_GLOBAL_DISPATCHERS) {
+    const value: unknown = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
+    if (isDispatcher(value)) return value;
+  }
+  return undefined;
 };
 
 const createScopedDispatcher = (proxyEnv: ProxyEnv) => {
