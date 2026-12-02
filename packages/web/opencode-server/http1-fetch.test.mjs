@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createHttp1Dispatcher, noProxyWithLoopback, usesEnvProxy } from './http1-fetch.mjs';
+import { createHttp1Dispatcher, noProxyWithLoopback, nodeUsesEnvProxy } from './http1-fetch.mjs';
 
 const fixture = fileURLToPath(new URL('./http1-fetch-test.fixture.mjs', import.meta.url));
 
@@ -15,34 +15,28 @@ const fakeUndici = () => ({
 });
 
 test('outbound requests use HTTP/1.1, through the environment proxy only when Node would use it', () => {
-  const direct = createHttp1Dispatcher(fakeUndici(), { env: { HTTPS_PROXY: 'http://proxy:8080' }, execArgv: [] });
+  const direct = createHttp1Dispatcher(fakeUndici(), { env: { HTTPS_PROXY: 'http://proxy:8080' }, envProxy: false });
   assert.equal(direct.kind, 'direct');
   assert.deepEqual(direct.options, { allowH2: false });
 
-  const proxied = createHttp1Dispatcher(fakeUndici(), { env: { NODE_USE_ENV_PROXY: '1', NO_PROXY: 'internal.example' }, execArgv: [] });
+  const proxied = createHttp1Dispatcher(fakeUndici(), { env: { NO_PROXY: 'internal.example' }, envProxy: true });
   assert.equal(proxied.kind, 'env-proxy');
   assert.deepEqual(proxied.options, { allowH2: false, proxyTls: { allowH2: false }, proxyTunnel: true, noProxy: 'internal.example,localhost,127.0.0.1,::1,[::1]' });
 });
 
-test('the environment proxy follows Node: the last flag wins over NODE_USE_ENV_PROXY, in any spelling, quoted or not', () => {
-  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '"--use-env-proxy"' }, execArgv: [] }), true);
-  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '--use_env_proxy' }, execArgv: [] }), true);
-  assert.equal(usesEnvProxy({ env: { NODE_USE_ENV_PROXY: '1' }, execArgv: ['--no-use-env-proxy'] }), false);
-  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '--no-use-env-proxy' }, execArgv: ['--use-env-proxy'] }), true);
+test('the environment proxy is on exactly when Node installed its own proxy dispatcher at startup', () => {
+  class EnvHttpProxyAgent {}
+  class Agent {}
+  class Dispatcher1Wrapper {}
+  assert.equal(nodeUsesEnvProxy({}), false);
+  assert.equal(nodeUsesEnvProxy({ [Symbol.for('undici.globalDispatcher.1')]: new Agent() }), false);
+  assert.equal(nodeUsesEnvProxy({ [Symbol.for('undici.globalDispatcher.1')]: new EnvHttpProxyAgent() }), true);
+  assert.equal(nodeUsesEnvProxy({ [Symbol.for('undici.globalDispatcher.1')]: new Dispatcher1Wrapper(), [Symbol.for('undici.globalDispatcher.2')]: new EnvHttpProxyAgent() }), true);
 });
 
 test('lowercase no_proxy wins over NO_PROXY, as in Node', () => {
-  const proxied = createHttp1Dispatcher(fakeUndici(), { env: { NODE_USE_ENV_PROXY: '1', no_proxy: 'lower.example', NO_PROXY: 'upper.example' }, execArgv: [] });
+  const proxied = createHttp1Dispatcher(fakeUndici(), { env: { no_proxy: 'lower.example', NO_PROXY: 'upper.example' }, envProxy: true });
   assert.equal(proxied.options.noProxy, 'lower.example,localhost,127.0.0.1,::1,[::1]');
-});
-
-test('the environment proxy is on with NODE_USE_ENV_PROXY=1 or --use-env-proxy in either place', () => {
-  assert.equal(usesEnvProxy({ env: {}, execArgv: [] }), false);
-  assert.equal(usesEnvProxy({ env: { NODE_USE_ENV_PROXY: '0' }, execArgv: [] }), false);
-  assert.equal(usesEnvProxy({ env: { NODE_USE_ENV_PROXY: '1' }, execArgv: [] }), true);
-  assert.equal(usesEnvProxy({ env: {}, execArgv: ['--use-env-proxy'] }), true);
-  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '--max-old-space-size=4096 --use-env-proxy' }, execArgv: [] }), true);
-  assert.equal(usesEnvProxy({ env: { NODE_OPTIONS: '--use-env-proxy-not-a-flag' }, execArgv: [] }), false);
 });
 
 test('loopback always connects directly, and NO_PROXY=* stays bypass-all', () => {
@@ -61,8 +55,8 @@ const hasOpenSsl = (() => {
 
 const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
   const env = { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_NO_WARNINGS: '1' };
-  delete env.NODE_USE_ENV_PROXY;
-  if (envProxy) env.NODE_USE_ENV_PROXY = '1';
+  for (const name of ['NODE_USE_ENV_PROXY', 'NODE_OPTIONS', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy']) delete env[name];
+  if (envProxy) Object.assign(env, { NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1' });
   const child = spawn(process.execPath, [fixture, certDir, mode, client], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

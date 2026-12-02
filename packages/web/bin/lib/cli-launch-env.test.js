@@ -20,6 +20,11 @@ describe('launch settings an instance keeps across restart and update', () => {
     });
   });
 
+  it('keeps skip-start with the external OpenCode address, and never an address carrying credentials', () => {
+    expect(captureLaunchEnv({ OPENCODE_HOST: 'https://user:secret@opencode.internal:4096', OPENCODE_SKIP_START: 'true' }, 'linux')).toEqual({ OPENCODE_SKIP_START: 'true' });
+    expect(captureLaunchEnv({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' }, 'linux')).toEqual({ OPENCODE_HOST: 'https://opencode.internal:4096', OPENCODE_PORT: '4096' });
+  });
+
   it('reads a Windows variable whatever its case, and only exact names elsewhere', () => {
     expect(captureLaunchEnv({ openchamber_node_binary: 'C:\\node22\\node.exe' }, 'win32')).toEqual({ OPENCHAMBER_NODE_BINARY: 'C:\\node22\\node.exe' });
     expect(captureLaunchEnv({ openchamber_node_binary: '/opt/node22/bin/node' }, 'linux')).toEqual({});
