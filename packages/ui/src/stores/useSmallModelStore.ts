@@ -70,3 +70,4 @@ export const selectSmallModelAvailability = (
 
 subscribeToConfigChanges(() => useSmallModelStore.getState().invalidate());
 subscribeRuntimeEndpointChanged(() => useSmallModelStore.getState().invalidate());
+window.addEventListener('openchamber:settings-synced', () => useSmallModelStore.getState().invalidate());
