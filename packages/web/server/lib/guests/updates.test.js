@@ -940,6 +940,43 @@ exec "$@"
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  test('a newer floor with a field this host refuses is not offered, and a direct apply names the floor', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
+    const persistPath = path.join(dir, 'data', 'extensions.json');
+    const { work, bare } = await setupRemote(dir, 'upd-floor');
+    await installFrom(bare, persistPath);
+    const guest = await loadGuest('upd-floor', persistPath);
+
+    await fs.writeFile(path.join(work, 'package.json'), JSON.stringify({
+      name: '@openchamber/upd-floor',
+      version: '1.1.0',
+      openchamber: {
+        apiVersion: 1,
+        engines: { openchamber: '>=9.9.9' },
+        contributes: {
+          panel: { id: 'upd-floor', name: 'Floor', icon: 'window', entry: 'panel/index.html' },
+          blocks: [{ name: 'FutureBlock', description: 'A block', args: [], entry: 'panel/index.html', future: true }],
+        },
+      },
+    }));
+    commit(work, 'needs newer host and schema');
+    git(work, ['push', '-q', 'origin', 'HEAD']);
+
+    expect(await checkGuestUpdate({ guest, origin: guest.gitOrigin, persistPath })).toEqual({ available: false, error: 'invalid-manifest' });
+    expect(await checkAllGuestUpdates({ persistPath, force: true })).toEqual({});
+
+    expect(await updateGuest({ guest, origin: guest.gitOrigin, persistPath, openchamberVersion: '1.30.0' })).toEqual({
+      ok: false,
+      code: 'host-too-old',
+      required: '9.9.9',
+    });
+    expect((await loadGuest('upd-floor', persistPath)).version).toBe('1.0.0');
+    const leftovers = (await fs.readdir(path.dirname(guest.packageRoot))).filter((name) => name.startsWith('.'));
+    expect(leftovers).toEqual([]);
+
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
   test('a failure before the swap leaves the install untouched', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-upd-'));
     const persistPath = path.join(dir, 'data', 'extensions.json');

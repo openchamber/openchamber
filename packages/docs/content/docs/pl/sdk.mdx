@@ -78,7 +78,7 @@ Możesz też dodać lokalny plik `.zip` albo link https do repozytorium git lub 
 
 `apiVersion` to `1`. OpenChamber odrzuca każdą inną wartość.
 
-`engines.openchamber` jest opcjonalne. Podaj najstarszą wersję OpenChamber, z którą działa Twoje rozszerzenie, jako `1.24.0` lub `>=1.24.0`. Starsze wersje odmówią instalacji zamiast zawieść później.
+`engines.openchamber` jest opcjonalne. Podaj najstarszą wersję OpenChamber, z którą działa Twoje rozszerzenie, w postaci `X.Y.Z` lub `>=X.Y.Z`, na przykład `1.24.0` lub `>=1.24.0`. Obie formy oznaczają tę wersję lub nowszą. Przy instalacji OpenChamber sprawdza tę wersję przed resztą manifestu. Dzięki temu starsza wersja OpenChamber mówi użytkownikowi, której wersji potrzebuje, nawet gdy Twój manifest używa pól, których jeszcze nie zna. Jeśli ta wersja OpenChamber odrzuca nowy manifest aktualizacji z Gita, w ogóle jej nie zaproponuje. Nieznane pola, które po prostu pomija, nie ukrywają aktualizacji, a zastosowanie takiej, która wymaga nowszego OpenChamber, pokazuje ten sam komunikat. Wydania sprzed tego sprawdzenia mogą nadal odrzucać taki manifest jako nieprawidłowy.
 
 `id`, `name` i `icon` identyfikują rozszerzenie. `id` jest w kebab-case i musi być unikalne wśród zainstalowanych rozszerzeń. `icon` to nazwa ikony Remixicon (`RiWindowLine` staje się `window`) albo plik SVG w Twoim folderze, na przykład `icon.svg`. `contributes.panel` to panel rozszerzenia na pasku bocznym: jego `entry` to plik HTML w Twoim folderze. Rozszerzenie bez panelu na pasku bocznym pomija `panel`. Starsze pakiety trzymają `id`, `name` i `icon` w `panel` i to nadal działa.
 
