@@ -659,8 +659,8 @@ not kept either.
 its head commit, when the branch is gone) that the client created through the
 normal worktree creation, so setup commands run. It first waits for that
 checkout's background population (`waitForActiveWorktreeBootstrap`) and refuses
-a failed one: changes applied while git still fills the folder raced the
-checkout. It then `cherry-pick --no-commit`s the snapshot, which applies it on
+a failed one with `WORKTREE_ARCHIVE_NOT_APPLIED`: changes applied while git
+still fills the folder raced the checkout. It then `cherry-pick --no-commit`s the snapshot, which applies it on
 top of whatever the branch gained since, and unstages it, and deletes the ref.
 A conflict leaves git's conflict state, which holds both sides, and deletes
 the ref too: kept, the archive would still claim sessions that are back at
@@ -682,7 +682,11 @@ is deleted after the ref, on restore and by `deleteWorktreeArchive` (which
 deletes the ref and, with `deleteBranch`, the local branch unless a checkout
 uses it again). A copy that cannot be deleted then, because another program
 holds a file in it, is logged and left: the restore or delete already
-happened, and failing it would make the client remove the restored checkout.
+happened.
+Every failure before the ref is deleted carries `WORKTREE_ARCHIVE_NOT_APPLIED`
+(or `WORKTREE_ARCHIVE_NOT_FOUND`), so these two are the answers that say the
+archive is still there. A successful reply comes after the ref is gone, so a
+client that never receives one must not treat the failure as a refusal.
 
 #### Why the ref is the record
 
