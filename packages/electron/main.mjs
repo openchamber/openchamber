@@ -30,6 +30,7 @@ import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
+import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
@@ -161,7 +162,6 @@ import { fetchUpdateNotes } from '@openchamber/web/server/lib/changelog/update-n
 import { compareVersions } from '@openchamber/web/server/lib/version-order.js';
 import { applyConnectAttemptTimeout } from '@openchamber/web/server/lib/network-defaults.js';
 import { isNetworkAccessBlocked } from '@openchamber/web/server/lib/enterprise-mode.js';
-import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
 import { createDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
 import { createLocalRuntimePreflight, desktopManagedProcessRegistryId } from './local-runtime-preflight.mjs';
 
@@ -263,9 +263,6 @@ const readAppMetadata = () => {
 const APP_METADATA = readAppMetadata();
 const APP_VERSION = APP_METADATA.version;
 
-const DEFAULT_DESKTOP_PORT = 57123;
-const LOOPBACK_BIND_HOST = '127.0.0.1';
-const LAN_BIND_HOST = '0.0.0.0';
 const MINI_CHAT_WINDOW_WIDTH = 520;
 const MINI_CHAT_WINDOW_HEIGHT = 760;
 const MINI_CHAT_MIN_WINDOW_WIDTH = 360;
@@ -848,33 +845,6 @@ const waitForHealth = async (url, timeoutMs = 20_000, initialPollMs = 250, maxPo
   return false;
 };
 
-const pickUnusedPort = async (host = '127.0.0.1') => {
-  const net = await import('node:net');
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.listen(0, host, () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-};
-
-const isPortFree = async (port, host = '127.0.0.1') => {
-  if (!Number.isFinite(port) || port <= 0) return false;
-  const net = await import('node:net');
-  return await new Promise((resolve) => {
-    const test = net.createServer();
-    const done = (value) => {
-      try { test.close(); } catch {}
-      resolve(value);
-    };
-    test.once('error', () => done(false));
-    test.listen(port, host, () => done(true));
-  });
-};
-
 const detectLanIPv4Address = async () => {
   const ip = await new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
@@ -1350,55 +1320,25 @@ const spawnLocalServer = async () => {
   await inheritUserShellEnv();
   await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 }).then(() => { if (state.quitInProgress) throw new Error('quit before the local server started'); });
   const settings = readSettingsRoot();
-  const storedPort = Number.isFinite(settings.desktopLocalPort) ? settings.desktopLocalPort : null;
-  const lanAccessEnabled = settings.desktopLanAccessEnabled === true;
   setDesktopKeepAwakeActive(settings.desktopKeepAwakeEnabled === true);
-  const desktopUiPassword = typeof settings.desktopUiPassword === 'string' ? settings.desktopUiPassword.trim() : '';
-  const lanAccessBlockedByEnterprise = lanAccessEnabled && isNetworkAccessBlocked();
-  const lanAccessBlockedByMissingPassword = lanAccessEnabled && !lanAccessBlockedByEnterprise && !desktopUiPassword;
-  const effectiveLanAccessEnabled = lanAccessEnabled && !lanAccessBlockedByEnterprise && !lanAccessBlockedByMissingPassword;
-  const bindHost = effectiveLanAccessEnabled ? LAN_BIND_HOST : LOOPBACK_BIND_HOST;
-  if (lanAccessBlockedByEnterprise) {
-    log.warn('[desktop] LAN access is turned off by enterprise mode; starting on loopback only.');
-  } else if (lanAccessBlockedByMissingPassword) {
-    log.warn('[desktop] LAN access was requested without a desktop UI password; starting on loopback only.');
-  }
+  const config = resolveLocalServerConfig(settings, { isNetworkAccessBlocked });
+  const warning = lanBlockedWarning(config.lanBlockedReason);
+  if (warning) log.warn(warning);
 
   localPreflight.markServerOwned();
-  const chosenPort = await localPreflight.choosePort(storedPort, bindHost);
-
-  if (!lanAccessBlockedByEnterprise && !lanAccessBlockedByMissingPassword) {
-    delete process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON;
-  }
-  if (!desktopUiPassword) {
-    delete process.env.OPENCHAMBER_UI_PASSWORD;
-  }
-  assignInjectedEnv(process.env, {
-    OPENCHAMBER_HOST: bindHost,
-    OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: effectiveLanAccessEnabled ? 'true' : 'false',
-    OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON: lanAccessBlockedByEnterprise
-      ? 'enterprise-mode'
-      : lanAccessBlockedByMissingPassword ? 'missing-password' : undefined,
-    OPENCHAMBER_DIST_DIR: resolveWebDistDir(),
-    OPENCHAMBER_RUNTIME: 'desktop',
-    OPENCHAMBER_DESKTOP_REGISTRY_ID: desktopManagedProcessRegistryId(app),
-    OPENCHAMBER_OPENCODE_CWD: resolveManagedOpenCodeCwd({
-      env: process.env,
-      homedir: () => os.homedir(),
-    }),
-    OPENCHAMBER_DESKTOP_NOTIFY: 'true',
-    OPENCHAMBER_UI_PASSWORD: desktopUiPassword || undefined,
-    OPENCHAMBER_SKIP_API_COMPRESSION: process.env.OPENCHAMBER_SKIP_API_COMPRESSION || 'true',
-    NO_PROXY: process.env.NO_PROXY || 'localhost,127.0.0.1',
-    no_proxy: process.env.no_proxy || 'localhost,127.0.0.1',
+  const chosenPort = await localPreflight.choosePort(config.storedPort, config.bindHost);
+  applyLocalServerEnv(process.env, config, {
+    distDir: resolveWebDistDir(),
+    registryId: desktopManagedProcessRegistryId(app),
+    opencodeCwd: resolveManagedOpenCodeCwd({ env: process.env, homedir: () => os.homedir() }),
   });
 
   const { startWebUiServer } = await import('@openchamber/web/server/index.js');
 
   const handle = await startWebUiServer({
     port: chosenPort,
-    host: bindHost,
-    uiPassword: desktopUiPassword || null,
+    host: config.bindHost,
+    uiPassword: config.uiPassword,
     desktopClientToken: localPreflight.ownToken(),
     attachSignals: false,
     exitOnShutdown: false,
