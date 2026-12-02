@@ -1,5 +1,6 @@
+import type { TrackerProviderRequest } from './tracker-provider-types.ts';
+
 export type { SourceControlReviewState, SourceControlReviewSummary } from './source-control-reviews.ts';
-import type { TrackerProviderContainer, TrackerProviderItem, TrackerProviderItemSummary, TrackerProviderPriority, TrackerProviderStateCategory } from './tracker-provider-items.ts';
 export type { TrackerProviderComment, TrackerProviderContainer, TrackerProviderField, TrackerProviderItem, TrackerProviderItemState, TrackerProviderItemSummary, TrackerProviderLabel, TrackerProviderPerson, TrackerProviderPriority, TrackerProviderProgress, TrackerProviderStateCategory } from './tracker-provider-items.ts';
 
 export const BROWSER_PROVIDER_PATH = '/browser-control';
@@ -704,75 +705,7 @@ export const trackerProviderTimeoutMs = (method: TrackerProviderMethod): number 
   return TRACKER_PROVIDER_READ_TIMEOUT_MS;
 };
 
-export type TrackerProviderWorkflowState = { id: string; name: string; category: TrackerProviderStateCategory | null; position: number };
-export type TrackerProviderLiveSummary = { identifier: string; title: string; state: { name: string; category: TrackerProviderStateCategory } };
-
-export type TrackerProviderAccount = { id: string; login: string | null };
-export type TrackerProviderSavedFilter = { id: string; name: string };
-
-export type TrackerProviderSession = {
-  instance: string;
-  handle: string;
-  account: TrackerProviderAccount | null;
-};
-
-export type TrackerProviderInputs = {
-  'auth.probe': Record<string, never>;
-  'auth.verify': Record<string, never>;
-  'items.list': {
-    query?: string;
-    cursor?: string;
-    state: string;
-    people: 'any' | 'me' | 'created';
-    priority: 'all' | TrackerProviderPriority;
-    containerId: string | null;
-    savedFilter?: string | null;
-  };
-  'items.get': { id: string };
-  'items.updateState': { id: string; stateId: string };
-  'items.liveSummaries': { identifiers: string[] };
-  'states.list': { containerId: string };
-  'containers.list': Record<string, never>;
-  'filters.list': Record<string, never>;
-  'comments.create': { identifier: string; body: string };
-};
-
-export type TrackerProviderRequest = {
-  v: typeof TRACKER_PROVIDER_WIRE_VERSION;
-  requestId: string;
-  method: TrackerProviderMethod;
-  provider: string;
-  session: TrackerProviderSession;
-  input: SourceControlJsonObject;
-};
-
-export type TrackerProviderAccountData = { account: { id: string; login: string | null; name?: string; avatarUrl?: string } };
-export type TrackerProviderProbeData = { supported: boolean; message?: string };
-export type TrackerProviderListData = { items: TrackerProviderItemSummary[]; cursor: string | null; hasMore: boolean };
-export type TrackerProviderItemData = { item: TrackerProviderItem | null };
-export type TrackerProviderStatesData = { states: TrackerProviderWorkflowState[] };
-export type TrackerProviderLiveSummariesData = { items: TrackerProviderLiveSummary[] };
-export type TrackerProviderContainersData = { containers: TrackerProviderContainer[] };
-export type TrackerProviderSavedFiltersData = { filters: TrackerProviderSavedFilter[] };
-export type TrackerProviderCommentData = { comment: { id: string } | null };
-
-export type TrackerProviderDataByMethod = {
-  'auth.probe': TrackerProviderProbeData;
-  'auth.verify': TrackerProviderAccountData;
-  'items.list': TrackerProviderListData;
-  'items.get': TrackerProviderItemData;
-  'items.updateState': TrackerProviderItemData;
-  'items.liveSummaries': TrackerProviderLiveSummariesData;
-  'states.list': TrackerProviderStatesData;
-  'containers.list': TrackerProviderContainersData;
-  'filters.list': TrackerProviderSavedFiltersData;
-  'comments.create': TrackerProviderCommentData;
-};
-
-export type TrackerProviderError = SourceControlProviderError;
-export type TrackerProviderResult =
-  | { ok: true; data: SourceControlJson }
-  | { ok: false; error: TrackerProviderError };
+export type * from './tracker-provider-types.ts';
 
 export const isTrackerProviderMethod = (value: string): value is TrackerProviderMethod => (
   TRACKER_PROVIDER_METHODS.some((method) => method === value)
