@@ -51,6 +51,11 @@ with the owner's runtime; the web opens a same-origin popup with
   composer address, so in the owner's composer; files for the composer (an
   annotation's screenshot, an image pasted into a comment) go to the owner
   over the channel, because the panel window has no composer.
+- An extension in the panel window that opens a session (`openSession`,
+  with or without a message anchor) asks the owner over the channel
+  (`open-session`), because the transcript is the owner's; the extension's
+  call settles when the owner answers (`session-opened`), with the owner's
+  error when it could not open the session.
 - The panel window's zone layout is its own. It persists placement, zone
   sizes and its tabs in `openchamber.context-window.v1` (`storage.ts`), never
   in `ui-store`, so `followZonePlacementOfOtherWindows` never carries its

@@ -28,7 +28,7 @@ type MobileShell = {
 export function useMobileDeepLinkHandlers({
   isTabletLayout, setSidebarOpen, setSessionsSheetOpen, setWorkspaceTab, setWorkspaceOpen, setOpenReceivedPage,
   openSurface, openFilesSurface, openChangesSurface, openSettingsSurface, closeSurface, closeGuestPage, closeWorkspace,
-}: MobileShell): void {
+}: MobileShell): () => void {
   const handlers = React.useMemo(
     () => ({
       showChat: () => {
@@ -70,4 +70,5 @@ export function useMobileDeepLinkHandlers({
     ],
   );
   useDeepLinkHandlers(handlers);
+  return handlers.showChat;
 }

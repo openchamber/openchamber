@@ -1,13 +1,18 @@
 
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+
 const MESSAGE_FOCUS_TTL_MS = 60_000;
 
 const LINK_IDENTIFIER_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export const isLinkIdentifier = (value: string): boolean => LINK_IDENTIFIER_RE.test(value);
 
-export type MessageFocusRequest = {
+type FocusTarget =
+    | { readonly source: 'link'; readonly messageId: string }
+    | { readonly source: 'guest'; readonly messageId: string | null; readonly isCurrentRuntime: () => boolean };
+
+export type MessageFocusRequest = FocusTarget & {
     readonly sessionId: string;
-    readonly messageId: string;
     readonly serial: number;
     readonly requestedAt: number;
 };
@@ -23,9 +28,8 @@ const notifyStatus = () => {
     for (const listener of statusListeners) listener();
 };
 
-export const requestMessageFocus = (sessionId: string, messageId: string): void => {
-    if (!isLinkIdentifier(sessionId) || !isLinkIdentifier(messageId)) return;
-    const request = { sessionId, messageId, serial: nextSerial++, requestedAt: Date.now() };
+const requestFocus = (sessionId: string, target: FocusTarget): void => {
+    const request = { ...target, sessionId, serial: nextSerial++, requestedAt: Date.now() };
     pending = request;
     if (expiryTimer !== null) clearTimeout(expiryTimer);
     expiryTimer = setTimeout(() => {
@@ -37,10 +41,24 @@ export const requestMessageFocus = (sessionId: string, messageId: string): void 
     notifyStatus();
 };
 
-export const peekMessageFocus = (sessionId: string | null): MessageFocusRequest | null => {
+export const requestMessageFocus = (sessionId: string, messageId: string): void => {
+    if (!isLinkIdentifier(sessionId) || !isLinkIdentifier(messageId)) return;
+    requestFocus(sessionId, { source: 'link', messageId });
+};
+
+export const requestGuestSessionFocus = (sessionId: string, messageId?: string): void => {
+    requestFocus(sessionId, {
+        source: 'guest',
+        messageId: messageId && isLinkIdentifier(messageId) ? messageId : null,
+        isCurrentRuntime: captureRuntimeInstance(),
+    });
+};
+
+export const peekMessageFocus = (sessionId: string | null, pinned = false): MessageFocusRequest | null => {
     const request = pending;
     if (!request || !sessionId || request.sessionId !== sessionId) return null;
-    if (Date.now() - request.requestedAt > MESSAGE_FOCUS_TTL_MS) {
+    if (request.source === 'guest' && pinned) return null;
+    if (Date.now() - request.requestedAt > MESSAGE_FOCUS_TTL_MS || (request.source === 'guest' && !request.isCurrentRuntime())) {
         pending = null;
         return null;
     }
@@ -53,8 +71,8 @@ export const settleMessageFocus = (request: MessageFocusRequest): void => {
     notifyStatus();
 };
 
-export const releaseMessageFocusOutside = (sessionId: string | null): void => {
-    if (!pending || pending.sessionId === sessionId) return;
+export const releaseMessageFocusOutside = (sessionId: string | null, pinned = false): void => {
+    if (!pending || pending.sessionId === sessionId || (pending.source === 'guest' && pinned)) return;
     pending = null;
     notifyStatus();
 };

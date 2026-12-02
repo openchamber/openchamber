@@ -98,6 +98,13 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
     options: z.object({ shared: z.boolean().optional(), saveOnSend: z.enum(['reference', 'copy']).optional() }).optional(),
   }),
   z.object({ kind: z.literal('attached'), ownerId: z.string(), requestId: z.string(), files: z.array(attachedFileSchema).nullable().catch(null) }),
+  z.object({ kind: z.literal('open-session'), ownerId: z.string(), requestId: z.string(), sessionId: z.string(), messageId: z.string().optional() }),
+  z.object({
+    kind: z.literal('session-opened'),
+    ownerId: z.string(),
+    requestId: z.string(),
+    error: z.object({ code: z.string(), message: z.string() }).nullable(),
+  }),
 ]);
 
 export type ContextWindowMessage = z.infer<typeof contextWindowMessageSchema>;

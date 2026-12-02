@@ -29,6 +29,8 @@ Public author pages live in `packages/docs/content/docs/sdk.mdx`, `sdk/host.mdx`
 
 ## Invariants
 
+- `openSessionAnchor` is additive on wire 1. Its presence in `ready.features` signals anchor support. The `sessions` grant still owns the operation, and its acknowledgement carries no message data.
+
 - Exported TypeScript types do not constrain JavaScript callers. Guest-side guards reject malformed requests before posting, because the host drops schema-invalid messages without a reply; host-side schemas remain authoritative.
 - Host push listeners run independently. A listener that throws reports its error without preventing later listeners from receiving the same push.
 - A late generate answer already handed to a frame stays queued there while no listener exists. Removing the last listener must not discard an outcome the host already considers delivered.

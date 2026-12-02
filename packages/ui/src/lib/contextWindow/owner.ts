@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { HostRequestError } from '@openchamber/sdk';
+import { openGuestSession } from '@/lib/guests/workspace';
 import { flushDeferredStorage, getSafeSessionStorage, getSafeStorage } from '@/stores/utils/safeStorage';
 import { useUIStore } from '@/stores/useUIStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -351,6 +353,19 @@ const attachForPanel = async (message: Extract<ContextWindowMessage, { kind: 'at
   if (!post(landed)) post({ ...landed, files: null });
 };
 
+const openSessionForPanel = (message: Extract<ContextWindowMessage, { kind: 'open-session' }>, detached: boolean): void => {
+  let error: { code: string; message: string } | null = null;
+  try {
+    if (!detached) throw new HostRequestError('HOST_UNAVAILABLE', 'The context panel is not in its own window.');
+    openGuestSession(message.sessionId, message.messageId);
+  } catch (cause) {
+    error = cause instanceof HostRequestError
+      ? { code: cause.code, message: cause.message }
+      : { code: 'HOST_REJECTED', message: cause instanceof Error ? cause.message : 'Could not open the session.' };
+  }
+  post({ kind: 'session-opened', ownerId: message.ownerId, requestId: message.requestId, error });
+};
+
 const onPanelGone = (current: Owner): void => {
   current.ready = false;
   waitForPanel(PANEL_REPLY_MS);
@@ -394,6 +409,9 @@ const onMessage = (event: MessageEvent): void => {
       return;
     case 'attach':
       if (detached) void attachForPanel(message);
+      return;
+    case 'open-session':
+      openSessionForPanel(message, detached);
       return;
     case 'prefs': {
       if (!detached) return;

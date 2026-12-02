@@ -5,6 +5,7 @@ import {
     peekMessageFocus,
     readMessageFocusInFlight,
     releaseMessageFocusOutside,
+    requestGuestSessionFocus,
     requestMessageFocus,
     settleMessageFocus,
     subscribeMessageFocus,
@@ -67,6 +68,15 @@ describe('message focus requests', () => {
 
     test('ignores identifiers outside the link alphabet', () => {
         requestMessageFocus('ses_a', 'msg"]');
+        expect(peekMessageFocus('ses_a')).toBeNull();
+    });
+
+    test('pinned timelines leave extension navigation to the main chat', () => {
+        requestGuestSessionFocus('ses_a', 'msg_1');
+        expect(peekMessageFocus('ses_a', true)).toBeNull();
+        releaseMessageFocusOutside('ses_b', true);
+        expect(peekMessageFocus('ses_a')?.messageId).toBe('msg_1');
+        releaseMessageFocusOutside('ses_b');
         expect(peekMessageFocus('ses_a')).toBeNull();
     });
 

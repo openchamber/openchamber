@@ -112,7 +112,7 @@ export type HostClient = {
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
   readShellOutput: (shellId: string, options?: { cursor?: number; tailBytes?: number }) => Promise<GuestShellOutputResult>;
   stopShell: (shellId: string) => Promise<GuestShellStopResult>;
-  openSession: (sessionId: string) => Promise<void>;
+  openSession: (sessionId: string, options?: { messageId?: string }) => Promise<void>;
   storage: {
     get: (key: string, options?: GuestStorageOptions) => Promise<JsonValue | undefined>;
     set: (key: string, value: JsonValue, options?: GuestStorageOptions) => Promise<void>;
@@ -773,9 +773,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       if (result?.stopped !== true) throw new HostRequestError('HOST_REJECTED', 'Host did not stop the shell.');
       return { stopped: true as const };
     },
-    openSession: async (sessionId) => {
+    openSession: async (sessionId, options) => {
       requireIdentity(sessionId);
-      await request({ ...envelope, type: 'open-session', id: nextId(ids), payload: { sessionId } });
+      await request({ ...envelope, type: 'open-session', id: nextId(ids), payload: { sessionId, messageId: options?.messageId } });
     },
     storage: {
       get: async (key, options) => {
