@@ -223,6 +223,8 @@ describe('when to link', () => {
       expect(guidance).toContain('openchamber directly');
     }
     expect(DISPATCH_GUIDANCE).toContain('session.send');
+    expect(DISPATCH_GUIDANCE).toMatch(/only from session\.create with ownWork: true/);
+    expect(DISPATCH_GUIDANCE).toMatch(/session\.send or session\.fork, pass returnResult: true with the prompt/);
     expect(DISPATCH_GUIDANCE).toContain('subagent tool');
   });
 
