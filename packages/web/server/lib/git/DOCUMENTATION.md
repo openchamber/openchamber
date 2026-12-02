@@ -631,6 +631,29 @@ drops its registration, and restoring it brings back the branch. A folder that
 lost only its `.git` file is prunable too, but its files are still there, so
 that archive fails and leaves no ref.
 
+The snapshot holds a submodule only as the commit id of its gitlink, and the
+submodule's own repository goes with the checkout (inside its folder, or under
+`.git/worktrees/<name>/modules`). So before writing the ref, the archive copies
+the work of every submodule it would lose into a bare repository of its own,
+`<git common dir>/openchamber/archive/<id>`: for each submodule repository in
+the worktree, nested ones included, and each repository git records as a gitlink
+(an embedded clone `git add` picked up), a snapshot commit of its uncommitted
+files (taken the same way, on top of its HEAD), its HEAD, every local branch,
+every tag and every stash entry. The snapshot's JSON record lists them under
+`submodules` (path, HEAD, checked-out branch, snapshot, branches with their
+upstream, tags, stash entries, remote URLs), parents before their nested ones; the
+listing does not return that key. A submodule that is clean, sits at the commit
+the branch records and has no commit its remote-tracking refs lack, with no
+saved nested one, is left out, because the next checkout fetches it again; a
+submodule that was never initialized has nothing to lose. When the work of a
+submodule cannot be copied completely, for example another ref (`git notes`,
+a tool's own refs) keeps a commit no remote has, or git fails reading it, the
+archive fails with `WORKTREE_ARCHIVE_SUBMODULE` naming the submodule and the
+ref, and deletes nothing: no ref, no copy, the worktree untouched. Files git
+ignores inside a submodule are not kept, as in the worktree itself; refs other
+than branches, tags and the stash whose commits a remote or a kept ref has are
+not kept either.
+
 `listWorktreeArchives` reads the refs (`GET /api/git/worktrees/archives`).
 `restoreWorktreeArchive` runs in a new checkout of the archive's branch (or of
 its head commit, when the branch is gone) that the client created through the
@@ -644,8 +667,22 @@ the ref too: kept, the archive would still claim sessions that are back at
 work. When git refuses to apply anything (files the setup commands wrote would
 be overwritten), the ref stays and the call fails with
 `WORKTREE_ARCHIVE_NOT_APPLIED`; the client then removes the checkout it made,
-so a retry finds the branch free. `deleteWorktreeArchive` deletes the ref and, with `deleteBranch`, the
-local branch unless a checkout uses it again.
+so a retry finds the branch free. After the cherry-pick, each saved submodule
+is put back, parents first: a submodule the new checkout has not fetched gets
+a new repository with the recorded remotes. The saved commits are fetched from
+the archive's copy, missing branches and tags are created, a branch behind the
+archived tip is fast-forwarded, and one that moved past it keeps its place. A
+ref that diverged, or the checked-out branch when it moved past the archived
+commit, leaves the archived tip under `<name>-archived-<short sha>`. HEAD
+returns to the recorded commit, on that branch when there was one, the
+uncommitted files are applied and unstaged, and the stash entries are stored
+again. A submodule that cannot be put back, or a missing copy, fails the call
+with `WORKTREE_ARCHIVE_NOT_APPLIED` naming it, and the archive stays. The copy
+is deleted after the ref, on restore and by `deleteWorktreeArchive` (which
+deletes the ref and, with `deleteBranch`, the local branch unless a checkout
+uses it again). A copy that cannot be deleted then, because another program
+holds a file in it, is logged and left: the restore or delete already
+happened, and failing it would make the client remove the restored checkout.
 
 #### Why the ref is the record
 
@@ -656,6 +693,24 @@ obvious alternative and was rejected: the stash stack is shared by every
 worktree of the repository, so another session could pop or drop the entry.
 Files git ignores (`node_modules`, `.env`) are not kept; the project's setup
 commands bring them back on restore.
+
+#### Why submodule work goes to a separate bare repository
+
+Submodule commits have no place in the project's history. Fetched into the
+project's own object database under a ref, they would be reachable from
+`--all`, so the history graph (`getLog` with `all`) and every `git log --all`
+would fill with the submodule's commits, and they would stay on disk until a
+`gc` after the archive is gone. Keeping them in the main checkout's
+`.git/modules/<name>` was rejected too: that copy may not exist, belongs to
+another checkout, and has no place for nested submodules. A bare repository
+per archive holds only that archive's submodule work, is invisible to the
+project's commands, and is deleted with the archive in one `rm`. The ref stays
+the record: the archive's message lists what was saved, and restore fails when
+the listed copy is missing instead of bringing the worktree back without it.
+The archive itself never contacts a remote, so a submodule whose remote is
+unreachable is archived like any other; restore depends on the remote only
+through the normal checkout setup, which fetches submodules before restore
+runs.
 
 ### Worktree topology change tracking
 There is no filesystem watcher and no polling. The server notices worktree changes in two ways, and both scale with what users are doing rather than with the number of registered projects:

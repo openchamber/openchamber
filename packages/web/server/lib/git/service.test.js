@@ -6705,6 +6705,168 @@ describe('worktree archives', () => {
     await expect(deleteWorktreeArchive(second.repo, { id: 'd2', deleteBranch: true })).resolves.toEqual({ id: 'd2', branchDeleted: false });
     await expect(deleteWorktreeArchive(second.repo, { id: 'd2' })).rejects.toThrow('not found');
   });
+
+  describe('with a submodule', () => {
+    const gitFile = (cwd, args) => runGit(cwd, ['-c', 'protocol.file.allow=always', ...args]);
+    const archiveStore = (repo, id) => path.join(repo, '.git', 'openchamber', 'archive', id);
+    const identify = (cwd) => {
+      runGit(cwd, ['config', 'user.email', 'test@example.com']);
+      runGit(cwd, ['config', 'user.name', 'Test User']);
+    };
+    const createLibrary = (name) => {
+      const library = path.join(createTempDir(), name);
+      runGit(path.dirname(library), ['init', '-b', 'main', name]);
+      identify(library);
+      fs.writeFileSync(path.join(library, 'parser.js'), 'parse\n');
+      runGit(library, ['add', '.']);
+      runGit(library, ['commit', '-m', 'library']);
+      return library;
+    };
+    // A worktree whose vendor/lib holds an unpushed commit on its own branch,
+    // an edit and a new file: the work the issue lost.
+    const createWorktreeWithSubmoduleWork = () => {
+      const library = createLibrary('lib');
+      const repo = createTempDir();
+      runGit(repo, ['init', '-b', 'main']);
+      identify(repo);
+      gitFile(repo, ['submodule', 'add', library, 'vendor/lib']);
+      runGit(repo, ['commit', '-m', 'Add lib']);
+      const linked = path.join(createTempDir(), 'linked');
+      runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
+      gitFile(linked, ['submodule', 'update', '--init']);
+      const sub = path.join(linked, 'vendor/lib');
+      identify(sub);
+      runGit(sub, ['checkout', '-b', 'csv-trim']);
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'parse and trim\n');
+      runGit(sub, ['commit', '-am', 'Trim CSV cells']);
+      const unpushed = runGit(sub, ['rev-parse', 'HEAD']).trim();
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'parse, trim and quote\n');
+      fs.writeFileSync(path.join(sub, 'quotes.test.js'), 'test quotes\n');
+      return { library, repo, linked, sub, unpushed };
+    };
+
+    it('restores the submodule\'s unpushed commit, branch, edit and new file into a checkout that fetched it again', async () => {
+      if (!canRunGit()) return;
+      const { library, repo, linked, sub, unpushed } = createWorktreeWithSubmoduleWork();
+
+      await archiveWorktree(repo, { directory: linked, id: 's1' });
+      expect(fs.existsSync(linked)).toBe(false);
+
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      // What worktree setup does: a clone inside the folder, detached at the gitlink.
+      runGit(linked, ['clone', '--quiet', '--no-checkout', '--no-tags', library, 'vendor/lib']);
+      runGit(sub, ['checkout', '--quiet', '--detach', runGit(linked, ['rev-parse', 'HEAD:vendor/lib']).trim()]);
+      await expect(restoreWorktreeArchive(linked, { id: 's1' })).resolves.toEqual({ id: 's1', conflicts: false });
+
+      expect(runGit(sub, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe('csv-trim');
+      expect(runGit(sub, ['rev-parse', 'HEAD']).trim()).toBe(unpushed);
+      expect(runGit(sub, ['log', '-1', '--format=%s']).trim()).toBe('Trim CSV cells');
+      expect(fs.readFileSync(path.join(sub, 'parser.js'), 'utf8')).toBe('parse, trim and quote\n');
+      expect(fs.readFileSync(path.join(sub, 'quotes.test.js'), 'utf8')).toBe('test quotes\n');
+      expect(runGit(sub, ['status', '--porcelain']).split('\n').filter(Boolean).sort()).toEqual([' M parser.js', '?? quotes.test.js']);
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+      expect(fs.existsSync(archiveStore(repo, 's1'))).toBe(false);
+    });
+
+    it('restores a nested submodule and a stash into a checkout whose submodules were never fetched', async () => {
+      if (!canRunGit()) return;
+      const inner = createLibrary('inner');
+      const library = createLibrary('lib');
+      gitFile(library, ['submodule', 'add', inner, 'deps/inner']);
+      runGit(library, ['commit', '-m', 'Add inner']);
+      const repo = createTempDir();
+      runGit(repo, ['init', '-b', 'main']);
+      identify(repo);
+      gitFile(repo, ['submodule', 'add', library, 'vendor/lib']);
+      runGit(repo, ['commit', '-m', 'Add lib']);
+      const linked = path.join(createTempDir(), 'linked');
+      runGit(repo, ['worktree', 'add', '-b', 'feature/task', linked]);
+      gitFile(linked, ['submodule', 'update', '--init', '--recursive']);
+      const sub = path.join(linked, 'vendor/lib');
+      const nested = path.join(sub, 'deps/inner');
+      identify(sub);
+      identify(nested);
+      fs.writeFileSync(path.join(nested, 'parser.js'), 'inner change\n');
+      runGit(nested, ['commit', '-am', 'Inner change']);
+      const nestedCommit = runGit(nested, ['rev-parse', 'HEAD']).trim();
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'stashed\n');
+      runGit(sub, ['stash', 'push', '-m', 'half done']);
+
+      await archiveWorktree(repo, { directory: linked, id: 's2' });
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      expect(fs.existsSync(path.join(sub, '.git'))).toBe(false);
+      await expect(restoreWorktreeArchive(linked, { id: 's2' })).resolves.toEqual({ id: 's2', conflicts: false });
+
+      expect(runGit(nested, ['rev-parse', 'HEAD']).trim()).toBe(nestedCommit);
+      expect(fs.readFileSync(path.join(nested, 'parser.js'), 'utf8')).toBe('inner change\n');
+      expect(runGit(sub, ['stash', 'list', '--format=%gs']).trim()).toBe('On (no branch): half done');
+      expect(runGit(sub, ['remote', 'get-url', 'origin']).trim()).toBe(library);
+      expect(runGit(sub, ['status', '--porcelain']).trim()).toBe('M deps/inner');
+    });
+
+    it('keeps a commit only a tag holds, and puts HEAD back on the archived commit when its branch moved on', async () => {
+      if (!canRunGit()) return;
+      const { library, repo, linked, sub } = createWorktreeWithSubmoduleWork();
+      runGit(sub, ['commit', '-qam', 'Edit on csv-trim']);
+      runGit(sub, ['checkout', '-q', '--detach']);
+      runGit(sub, ['commit', '-q', '--allow-empty', '-m', 'Tagged only']);
+      runGit(sub, ['tag', '-a', '-m', 'try', 'experiment']);
+      const tagged = runGit(sub, ['rev-parse', 'HEAD']).trim();
+      // HEAD on main at the commit the remote had, with an edit.
+      runGit(sub, ['checkout', '-q', 'main']);
+      const archivedHead = runGit(sub, ['rev-parse', 'HEAD']).trim();
+      fs.writeFileSync(path.join(sub, 'parser.js'), 'edit on main\n');
+      await archiveWorktree(repo, { directory: linked, id: 's5' });
+
+      // The remote's main moves on before the restore fetches it again.
+      fs.writeFileSync(path.join(library, 'later.js'), 'later\n');
+      runGit(library, ['add', '.']);
+      runGit(library, ['commit', '-qm', 'Later']);
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      runGit(linked, ['clone', '--quiet', '--no-checkout', '--no-tags', library, 'vendor/lib']);
+      runGit(sub, ['checkout', '--quiet', '--detach', runGit(linked, ['rev-parse', 'HEAD:vendor/lib']).trim()]);
+      await expect(restoreWorktreeArchive(linked, { id: 's5' })).resolves.toEqual({ id: 's5', conflicts: false });
+
+      expect(runGit(sub, ['rev-parse', 'HEAD']).trim()).toBe(archivedHead);
+      expect(runGit(sub, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe(`main-archived-${archivedHead.slice(0, 8)}`);
+      expect(fs.readFileSync(path.join(sub, 'parser.js'), 'utf8')).toBe('edit on main\n');
+      expect(runGit(sub, ['rev-parse', 'experiment^{commit}']).trim()).toBe(tagged);
+      expect(runGit(sub, ['cat-file', '-t', 'experiment']).trim()).toBe('tag');
+    });
+
+    it('refuses to archive, naming the submodule, when a ref it does not keep holds unpushed work, and deletes nothing', async () => {
+      if (!canRunGit()) return;
+      const { repo, linked, sub } = createWorktreeWithSubmoduleWork();
+      runGit(sub, ['notes', 'add', '-m', 'review later']);
+
+      await expect(archiveWorktree(repo, { directory: linked, id: 's3' })).rejects.toMatchObject({
+        code: 'WORKTREE_ARCHIVE_SUBMODULE',
+        message: expect.stringMatching(/vendor\/lib: refs\/notes\/commits /),
+      });
+      expect(fs.readFileSync(path.join(sub, 'quotes.test.js'), 'utf8')).toBe('test quotes\n');
+      expect(runGit(sub, ['for-each-ref', 'refs/openchamber/']).trim()).toBe('');
+      expect(await listWorktreeArchives(repo)).toEqual([]);
+      expect(fs.existsSync(archiveStore(repo, 's3'))).toBe(false);
+    });
+
+    it('deletes the saved submodule work with the archive, and never restores without it', async () => {
+      if (!canRunGit()) return;
+      const { repo, linked } = createWorktreeWithSubmoduleWork();
+      await archiveWorktree(repo, { directory: linked, id: 's4' });
+      expect(fs.existsSync(archiveStore(repo, 's4'))).toBe(true);
+      fs.renameSync(archiveStore(repo, 's4'), `${archiveStore(repo, 's4')}-moved`);
+      runGit(repo, ['worktree', 'add', linked, 'feature/task']);
+      await expect(restoreWorktreeArchive(linked, { id: 's4' })).rejects.toMatchObject({
+        code: 'WORKTREE_ARCHIVE_NOT_APPLIED',
+        message: expect.stringContaining('vendor/lib'),
+      });
+      expect((await listWorktreeArchives(repo)).map((entry) => entry.id)).toEqual(['s4']);
+
+      fs.renameSync(`${archiveStore(repo, 's4')}-moved`, archiveStore(repo, 's4'));
+      await deleteWorktreeArchive(repo, { id: 's4' });
+      expect(fs.existsSync(archiveStore(repo, 's4'))).toBe(false);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
