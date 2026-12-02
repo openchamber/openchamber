@@ -182,6 +182,7 @@
   "settings.search": {"selector": "input[placeholder=\"Search settings\"]", "means": "The search field at the top of Settings."},
   "settings.chip": {"selector": "[data-settings-item=\"{item}\"] button[aria-pressed]", "means": "A choice of a Settings row that offers a few, by the row's search anchor; pair it with its label."},
   "settings.chipOn": {"selector": "[data-settings-item=\"{item}\"] button[aria-pressed=\"true\"]", "means": "The chosen choice of that row; pair it with its label."},
+  "settings.chipEnabled": {"selector": "[data-settings-item=\"{item}\"] button[aria-pressed]:enabled", "means": "A choice of a Settings row that the user can press now, such as an agent's Mode once its config has been read; pair it with its label."},
   "chat.sidePanelAllowOnce": {"selector": "[data-chat-column=\"pinned\"] button", "text": "Allow once", "means": "Allow once on a permission request shown in the chat in the context panel."},
   "chat.sidePanelEditor": {"selector": "[data-chat-column=\"pinned\"] [data-chat-input=\"true\"] .cm-content[contenteditable=\"true\"]", "means": "The composer's text field of the chat in the context panel."},
   "settings.searchResult": {"selector": "[role=\"dialog\"] button", "means": "A result of the Settings search in the list on the left; pair it with its title."},

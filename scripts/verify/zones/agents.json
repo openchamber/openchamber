@@ -11,7 +11,7 @@
     "scenarios": [{
       "id": "project",
       "kind": "path",
-      "title": "Create normalizes the name and writes the description and prompt in the project",
+      "title": "Create normalizes the name, writes the description and prompt in the project, and the next edit saves to that agent",
       "steps": [
         {"do": "open"},
         {"do": "click", "on": "sidebar.settings"},
@@ -30,7 +30,9 @@
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "Reviews local changes"},
         {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "Read before editing."},
         {"do": "see", "on": "agents.row", "text": "net-helper"},
-        {"do": "gone", "on": "agents.name"}
+        {"do": "gone", "on": "agents.name"},
+        {"do": "click", "on": "settings.chipEnabled", "item": "agents.mode", "text": "All", "exact": true},
+        {"do": "file.expect", "path": ".opencode/agents/net-helper.md", "contains": "mode: all"}
       ]
     }, {
       "id": "cancel",
