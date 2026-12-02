@@ -6748,6 +6748,8 @@ describe('worktree archives', () => {
     it('restores the submodule\'s unpushed commit, branch, edit and new file into a checkout that fetched it again', async () => {
       if (!canRunGit()) return;
       const { library, repo, linked, sub, unpushed } = createWorktreeWithSubmoduleWork();
+      // A ref the archive does not keep, holding only pushed commits, does not stop it.
+      runGit(sub, ['update-ref', 'refs/keep/base', 'origin/main']);
 
       await archiveWorktree(repo, { directory: linked, id: 's1' });
       expect(fs.existsSync(linked)).toBe(false);
