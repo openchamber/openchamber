@@ -80,6 +80,7 @@ preferences are inputs to these owners.
 - Editing a queued message removes it from the queue and restores its complete
   content from the owner, including attachments and armed goal. Scheduled or
   already-delivering items stay outside manual delivery to prevent duplicates.
+- Send and Edit waiting for a queued row's server ID belong to the composer that started them. Leaving that session or runtime cancels the wait quietly. The phone's collapsed and expanded composer share the same scope. Send captures the pending receipt and model at the click, because the optimistic row may be replaced while Send prepares.
 - A queued goal travels with its captured message. A queued-only send leaves
   the normal composer's armed goal and remembered effort unchanged.
 - A question that still holds a turn requires inbox delivery because waiting
