@@ -165,15 +165,24 @@ describe('who gets a state menu', () => {
     return detail;
   };
 
-  test('an author without write access and a viewer the host does not grade do, a read-only viewer does not', async () => {
+  test('nobody before the read answers, then an author without write access and a viewer the host does not grade, but not a read-only viewer', async () => {
+    const { canChangeReferenceState } = await import('@/components/references/referencePickerItems');
+    const ready = (detail: RepositoryReferenceDetail) => ({ status: 'ready' as const, value: detail });
+    for (const reference of [issue(), issue('completed'), pull(false)]) {
+      expect(canChangeReferenceState(reference, { status: 'idle' })).toBe(false);
+      expect(canChangeReferenceState(reference, { status: 'loading' })).toBe(false);
+      expect(canChangeReferenceState(reference, ready(answers()))).toBe(true);
+      expect(canChangeReferenceState(reference, ready(answers(false, true)))).toBe(true);
+      expect(canChangeReferenceState(reference, ready(answers(false)))).toBe(true);
+      expect(canChangeReferenceState(reference, ready(answers(undefined, false)))).toBe(true);
+      expect(canChangeReferenceState(reference, ready(answers(false, false)))).toBe(false);
+    }
+  });
+
+  test('everyone when the read fails, as before the read existed', async () => {
     const { canChangeReferenceState } = await import('@/components/references/referencePickerItems');
     for (const reference of [issue(), issue('completed'), pull(false)]) {
-      expect(canChangeReferenceState(reference, null)).toBe(true);
-      expect(canChangeReferenceState(reference, answers())).toBe(true);
-      expect(canChangeReferenceState(reference, answers(false, true))).toBe(true);
-      expect(canChangeReferenceState(reference, answers(false))).toBe(true);
-      expect(canChangeReferenceState(reference, answers(undefined, false))).toBe(true);
-      expect(canChangeReferenceState(reference, answers(false, false))).toBe(false);
+      expect(canChangeReferenceState(reference, { status: 'error', error: 'offline' })).toBe(true);
     }
   });
 });
