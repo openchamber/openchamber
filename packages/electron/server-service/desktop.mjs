@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PROCESS_TITLES, titleArg, titledExecutable } from '@openchamber/web/server/lib/process-title.js';
@@ -60,6 +61,18 @@ export const resolveNotifierPath = ({ packaged, resourcesPath, mainDirectory, pl
   return packaged
     ? path.join(resourcesPath, 'notifier', binary)
     : path.join(mainDirectory, 'resources', 'notifier', binary);
+};
+
+const requireBuiltin = createRequire(import.meta.url);
+
+export const installedAppIdentity = (resourcesPath) => {
+  if (!resourcesPath) return null;
+  try {
+    const stat = requireBuiltin('original-fs').statSync(path.join(resourcesPath, 'app.asar'));
+    return `${stat.dev}:${stat.ino}:${stat.mtimeMs}`;
+  } catch {
+    return null;
+  }
 };
 
 export const serviceBuildId = (appVersion, entryPath) => {
@@ -161,6 +174,7 @@ export const createDesktopServerService = ({
   let gate = null;
   let ended = null;
   const restarts = [];
+  const installedAtStart = launch.packaged ? installedAppIdentity(launch.resourcesPath) : null;
 
   const pushHostState = () => current?.setHostState({
     focused: BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isFocused()),
@@ -219,7 +233,7 @@ export const createDesktopServerService = ({
       restarts.push(now);
       await delay(RESTART_DELAYS_MS[Math.min(attempt, RESTART_DELAYS_MS.length - 1)]);
       if (ending) return false;
-      if (serviceBuildId(launch.appVersion, launch.entryPath) !== launch.buildId) {
+      if (installedAtStart && installedAppIdentity(launch.resourcesPath) !== installedAtStart) {
         log.warn('[service] the installed app changed under the running one; restarting the app instead of the server');
         gate?.close();
         onInstallChanged();

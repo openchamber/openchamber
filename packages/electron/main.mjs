@@ -1345,7 +1345,7 @@ const startServerService = async (serverConfig) => {
     },
     updater: localDesktopUpdater,
     onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
-    onInstallChanged: () => void handleInvoke(null, 'desktop_restart'),
+    onInstallChanged: () => void performConfirmedQuit({ relaunch: true, installOnQuit: false }),
     onGaveUp: () => log.warn('[service] the OpenChamber server could not be restarted'),
     log,
   });
@@ -1399,13 +1399,17 @@ const spawnLocalServer = async () => {
 
 const keepsServerAfterQuit = () => backgroundServer.keepsRunning() && !state.stopServerOnQuit && !state.updateInstallPending;
 
+const STARTING_SERVER_STOP_LIMIT_MS = 15_000;
+
 const killSidecar = async () => {
   const handle = state.serverHandle;
   state.serverHandle = null;
   state.sidecarUrl = null;
   const starting = state.startingServer;
-  if (!handle && starting && !keepsServerAfterQuit()) {
-    await starting.stop().catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
+  if (!handle && !keepsServerAfterQuit() && serverServiceEnabled() && process.env.OPENCHAMBER_SKIP_LOCAL_SERVER !== '1') {
+    const stopping = starting ? starting.stop() : stopRunningService({ userDataDir: app.getPath('userData'), log });
+    await Promise.race([stopping, new Promise((resolve) => setTimeout(resolve, STARTING_SERVER_STOP_LIMIT_MS))])
+      .catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
   }
   if (!handle) return;
   if (handle.detach && keepsServerAfterQuit()) return handle.detach();
@@ -5477,7 +5481,7 @@ app.whenReady().then(async () => {
   scheduleCompileCacheSettle();
 
 }).catch((error) => {
-  if (state.quitInProgress) return;
+  if (state.quitInProgress || state.updateInstallPending || state.installingUpdate) return;
   log.error('[electron] startup failed:', error);
   app.exit(1);
 });

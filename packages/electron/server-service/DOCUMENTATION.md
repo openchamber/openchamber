@@ -19,8 +19,10 @@ package. apt or dnf can replace or remove the files without the app, so the
 package scripts stop the services running from `/opt/<product>/`
 (`resources/linux/after-install.tpl`, `after-remove.tpl`); each starts again
 when its user opens the app. A window still open on the old version does not
-bring the server back from the replaced files: when the service entry on disk no
-longer matches the build main started, recovery restarts the whole app instead.
+bring the server back from the replaced files: when `app.asar` on disk is no
+longer the file main started from (its inode, read through `original-fs`, since
+Electron keeps reading the archive it opened), recovery relaunches the whole app
+instead. Development builds skip this check.
 An old service that holds the profile's endpoint but fails the handshake stops
 startup with an error rather than counting as absent. On Windows the installer
 finds the named processes by their path under the install folder.

@@ -22,6 +22,7 @@ const CONNECT_POLL_MS = 100;
 const SHUTDOWN_REQUEST_TIMEOUT_MS = 5_000;
 const STOP_DEADLINE_MS = 25_000;
 const MAX_REPLACEMENTS = 2;
+const ENDPOINT_RECHECKS = 3;
 
 const isAlive = (pid) => {
   try {
@@ -251,11 +252,14 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
     requestShutdown: () => request('shutdown', null, { timeoutMs: SHUTDOWN_REQUEST_TIMEOUT_MS }),
     stop,
     stopIfRunning: async () => {
-      if (!(await tryAttach())) {
-        if (await endpointAnswers(controlEndpoint(userDataDir), { timeoutMs: 300 })) {
-          throw new Error('an OpenChamber server owns this profile but does not answer; quit it from Activity Monitor or Task Manager and open the app again');
-        }
-        return false;
+      let attached = await tryAttach();
+      for (let check = 0; !attached && check < ENDPOINT_RECHECKS; check += 1) {
+        if (!(await endpointAnswers(controlEndpoint(userDataDir), { timeoutMs: 300 }))) return false;
+        await delay(CONNECT_POLL_MS * 3);
+        attached = await tryAttach();
+      }
+      if (!attached) {
+        throw new Error('an OpenChamber server owns this profile but does not answer; quit it from Activity Monitor or Task Manager and open the app again');
       }
       log.info(`[service] stopping the running server (pid ${info.pid}) before the app runs its own`);
       if (info.state !== 'stopping') await stop().catch((error) => log.warn('[service] could not stop the running server:', error?.message || error));
