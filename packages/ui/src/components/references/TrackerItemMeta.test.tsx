@@ -52,6 +52,12 @@ describe('tracker item meta fields', () => {
         expect(markup.match(/col-span-2 grid min-h-6 grid-cols-subgrid/g)?.length ?? 0).toBe(4);
     });
 
+    test('keeps both cells of a provider field aligned to the interface start', () => {
+        const markup = renderMeta({ priority: true, fields: true });
+        expect(markup.match(/<dt[^>]*oc-ui-start-align/g)?.length ?? 0).toBe(2);
+        expect(markup.match(/<dd[^>]*oc-ui-start-align/g)?.length ?? 0).toBe(2);
+    });
+
     test('draws no fields when the capability is off or the item has none', () => {
         expect(rows(renderMeta({ priority: true, fields: false })).map(([label]) => label)).toEqual(['Group', 'Priority']);
         expect(rows(renderMeta({ priority: true, fields: true }, { ...issue, fields: undefined })).map(([label]) => label)).toEqual(['Group', 'Priority']);
