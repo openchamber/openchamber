@@ -2,7 +2,7 @@ import { listIntegrateCheckouts } from '@/lib/worktrees/integrateCheckouts';
 import { HostRequestError, type GuestLoadState, type GuestSessionRecord, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestWorktree } from '@openchamber/sdk';
 import type { Session } from '@/lib/opencode/model';
 import { useProjectsStore } from '@/stores/useProjectsStore';
-import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { ensureGlobalSessionsLoaded, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
@@ -12,6 +12,7 @@ import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { isSessionUnread } from '@/sync/session-unread';
 import { currentLiveTool, useSessionLiveWorkStore } from '@/sync/session-live-work';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { storeAnswersFor } from '@/sync/session-request-hooks';
 import { readDeferredGlobalUpdates, subscribeDeferredGlobalUpdates, withDeferredGlobalUpdate } from '@/sync/session-event-router';
 import { findSessionModelKey, limitsForAnsweringModel } from '@/lib/routing/contextWindowLimits';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -88,14 +89,15 @@ const projectSession = (session: Session, projectId: string, guestId: string, wo
   const contextLimit = reading?.state === 'measured'
     ? limitsForAnsweringModel(findSessionModelKey(session), useConfigStore.getState().providers).context
     : 0;
-  const pages = useGlobalBlockingRequestsStore.getState().bySession.get(session.id)?.pages;
+  const blocking = useGlobalBlockingRequestsStore.getState().bySession.get(session.id);
+  const indexed = storeAnswersFor(child, session.id) ? undefined : blocking;
   let activity: GuestSessionRecord['activity'] = 'unknown';
   if (connected) {
     if (status?.type === 'busy') activity = 'running';
     else if (status?.type === 'retry') activity = 'retrying';
     else if (status?.type === 'idle' || (!statusInvalidated && (child?.sessionStatusReady || observed))) activity = 'idle';
-    if (child?.permission[session.id]?.length) activity = 'waiting-permission';
-    else if (child?.form[session.id]?.length || pages?.length) activity = 'waiting-question';
+    if (child?.permission[session.id]?.length || indexed?.permissions.length) activity = 'waiting-permission';
+    else if (child?.form[session.id]?.length || indexed?.forms.length || blocking?.pages.length) activity = 'waiting-question';
   }
   return {
     id: session.id, title: session.title || session.id, projectId, directory,
@@ -216,6 +218,7 @@ export const observeGuestWorkspace = (query: GuestWorkspaceQuery, guestId: strin
         manager.subscribeAllSelected((state) => state.sessionStatusReady, update),
         manager.subscribeAllSelected((state) => state.sessionStatusInvalidated, update),
       );
+      void ensureGlobalSessionsLoaded().catch(() => undefined);
     }
     current.dispose = () => { disposed = true; for (const unsubscribe of unsubs) unsubscribe(); observers.delete(key); };
     unsubs.push(subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
