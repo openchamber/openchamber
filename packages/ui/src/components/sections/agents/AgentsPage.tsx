@@ -308,11 +308,12 @@ export const AgentsPage: React.FC = () => {
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     const saved = savedRef.current;
     const agentName = selectedAgentName?.trim();
-    if (isNewAgent || !saved || !agentName || hydratedSelection !== selectionKey) return AUTOSAVE_UNCHANGED;
+    if (isNewAgent || !agentName) return AUTOSAVE_UNCHANGED;
 
     const permissionsResult = permissionsSaveRef.current
       ? await permissionsSaveRef.current()
       : AUTOSAVE_UNCHANGED;
+    if (!saved || hydratedSelection !== selectionKey) return permissionsResult;
 
     const unchanged =
       description === saved.description &&

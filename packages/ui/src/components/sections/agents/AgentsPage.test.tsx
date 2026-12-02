@@ -187,3 +187,25 @@ test('coming back from a new-agent draft waits for the agent to be read again be
   expect(editable()).toBe(true);
   expect(container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]')?.value).toBe('Kept agent');
 });
+
+test('a permission change saves while the agent config is still being read', async () => {
+  const writes: Array<{ name: string; keys: string[] }> = [];
+  const agent = { id: 'slow', name: 'slow', displayName: 'slow', mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] };
+  useAgentsStore.setState({
+    selectedAgentName: 'slow', agentDraft: null, agentsByDirectory: { __default__: [agent] },
+    getAgentByName: () => agent,
+    fetchAgentEntity: async () => new Promise(() => {}),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'json', path: '/config.json' }),
+    updateAgent: async (name, config) => {
+      writes.push({ name, keys: Object.keys(config) });
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  expect(container.querySelector('textarea[rows="2"]')?.closest('fieldset')?.disabled).toBe(true);
+  const deny = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Deny' && button.closest('fieldset') === null);
+  if (!deny) throw new Error('Missing a Deny permission choice');
+  await act(async () => { deny.click(); });
+  expect(writes).toEqual([{ name: 'slow', keys: ['permissions'] }]);
+});
