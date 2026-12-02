@@ -168,6 +168,9 @@ OpenCode access.
   already supplies bounds, and downward-growing lists would feed their changed
   bottom back into measurement. Bounds include visual-viewport panning, with a
   minimum visible height during transient keyboard geometry.
+- Only the expanded `/btw` panel is bounded by the lead digest row
+  (`belowLeadDigest`); autocompletes, the form and permission docks and prompt
+  history search keep the `<main>` top as their bound.
 - Snippet creation always opens its dialog before writing. An unmatched token
   such as `#42` cannot save a snippet through an accidental Enter.
 - Starter fit sums fractional rendered widths without rounding individual chips.
