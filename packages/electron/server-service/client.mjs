@@ -254,6 +254,11 @@ export const createServiceConnection = ({ userDataDir, buildId, launchKey, spawn
       log.info(`[service] stopping the running server (pid ${info.pid}) before the app runs its own`);
       if (info.state !== 'stopping') await stop().catch((error) => log.warn('[service] could not stop the running server:', error?.message || error));
       await waitUntilGone(Date.now() + STOP_DEADLINE_MS);
+      if (session || await tryAttach()) {
+        session?.socket.destroy();
+        session = null;
+        throw new Error('the running OpenChamber server did not stop; it still owns this profile');
+      }
       return true;
     },
     detach: () => {

@@ -538,7 +538,8 @@ const requestQuitWithConfirmation = async ({ stopServer = false } = {}) => {
     if (stopServer) state.stopServerOnQuit = true;
     return performConfirmedQuit();
   };
-  if (!stopServer && keepsServerAfterQuit()) return proceed();
+  const installsUpdate = state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
+  if (!stopServer && !installsUpdate && keepsServerAfterQuit()) return proceed();
   await quitRisk.refresh();
 
   if (!quitRisk.requiresConfirmation()) {
@@ -1372,7 +1373,8 @@ const spawnLocalServer = async () => {
   if (warning) log.warn(warning);
 
   localPreflight.markServerOwned();
-  if (serverServiceSwitch() === 'off') {
+  const appImageKeepsServerInMain = process.platform === 'linux' && Boolean(process.env.APPIMAGE) && serverServiceSwitch() !== 'on';
+  if (serverServiceSwitch() === 'off' || appImageKeepsServerInMain) {
     await stopRunningService({ userDataDir: app.getPath('userData'), log });
   } else if (!serverServiceEnabled() && await serviceAnswers(app.getPath('userData'))) {
     attachedToRunningService = true;
@@ -1397,6 +1399,9 @@ const killSidecar = async () => {
   const handle = state.serverHandle;
   state.serverHandle = null;
   state.sidecarUrl = null;
+  if (!handle && !keepsServerAfterQuit() && serverServiceEnabled()) {
+    await stopRunningService({ userDataDir: app.getPath('userData'), log }).catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
+  }
   if (!handle) return;
   if (handle.detach && keepsServerAfterQuit()) return handle.detach();
 

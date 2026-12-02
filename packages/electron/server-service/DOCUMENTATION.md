@@ -8,9 +8,17 @@ except the AppImage, whose mount point goes away when the app quits.
 Development builds keep the server in main. `OPENCHAMBER_DESKTOP_SERVICE=1`
 turns the service on anywhere and `=0` off, for diagnostics; with `0` main
 first stops a service still running for the profile, so the two never open the
-same data. A registered macOS login agent, or a service already answering for
-the profile, also puts main in service mode (`isServerServiceEnabled`,
-`serverServiceSwitch` in `desktop.mjs`).
+same data. The AppImage does the same with a service a `.deb` or `.rpm` install
+left running for the profile. A registered macOS login agent, or a service
+already answering for the profile, puts any other build in service mode
+(`isServerServiceEnabled`, `serverServiceSwitch` in `desktop.mjs`). If the old
+service will not stop, main fails to start rather than open the data beside it.
+
+On Linux the desktop app never updates a `.deb` or `.rpm` itself, so the
+package scripts stop the services running from `/opt/<product>/` when apt or dnf
+replaces or removes the files (`resources/linux/after-install.tpl`,
+`after-remove.tpl`); each starts again when its user opens the app. On Windows
+the installer finds the named processes by their path under the install folder.
 
 - `service.mjs` is the process. It runs under the app's own executable with
   `ELECTRON_RUN_AS_NODE=1`, applies the desktop's V8 flags and idle heap trim,
