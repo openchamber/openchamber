@@ -52,7 +52,7 @@ serve arrives as an extension id. Permission types are owned by
 - `pinList` is the user's pin list the pin is filed in
   (`lib/sidebarSections.ts`), and is absent when the worktree sits in Pinned.
 - `aheadBase` is the base ref `ahead` was counted against when there is no
-  upstream.
+  upstream or its remote branch is gone.
 - `worktreeRoot` is the canonical root path, equal to `path` for secondary
   worktrees.
 
