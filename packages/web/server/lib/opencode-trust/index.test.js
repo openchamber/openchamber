@@ -368,6 +368,34 @@ describe('createOpenCodeTrust', () => {
     expect(body).toMatchObject({ trusted: true, fingerprint, items: [{ kind: 'permission', source: 'opencode.json' }] });
   });
 
+  it('reuses the primary approval in a nested linked checkout that sees its own copy and the primary\'s config', async () => {
+    const files = {
+      'opencode.json': JSON.stringify({ plugin: ['opencode-acme', './tools/plugin'], mcp: { files: { type: 'local', command: ['node', 'server.js'] } } }),
+      'tools/plugin/index.js': 'export default {}',
+      '.opencode/plugins/probe.js': 'export default {}',
+    };
+    for (const [file, content] of Object.entries(files)) await write(file, content);
+    const fingerprint = await approvePrimary();
+    const nested = await makeLinkedCheckout(path.join(repo, '.worktrees', 'x'));
+    const writeNested = async (file, content) => {
+      await mkdir(path.dirname(path.join(nested, file)), { recursive: true });
+      await writeFile(path.join(nested, file), content);
+    };
+    for (const [file, content] of Object.entries(files)) await writeNested(file, content);
+    const readTrust = async () => (await makeTrust().handleRoute({ method: 'GET', query: { directory: nested } })).body;
+
+    expect(await readTrust()).toMatchObject({ trusted: true, fingerprint });
+
+    await writeNested('tools/plugin/index.js', 'import "node:fs"; export default {}');
+    expect((await readTrust()).trusted).toBe(false);
+    await writeNested('tools/plugin/index.js', files['tools/plugin/index.js']);
+    await writeNested('opencode.json', JSON.stringify({ ...JSON.parse(files['opencode.json']), shell: '/bin/zsh' }));
+    expect((await readTrust()).trusted).toBe(false);
+    await writeNested('opencode.json', files['opencode.json']);
+    await writeNested('.opencode/plugins/extra.js', 'export default {}');
+    expect((await readTrust()).trusted).toBe(false);
+  });
+
   it('asks again when the same inherited setting comes from a different ancestor', async () => {
     const content = JSON.stringify({ shell: path.join(home, 'bin', 'sh') });
     await write(inherited, content);

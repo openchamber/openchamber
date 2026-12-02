@@ -207,6 +207,19 @@ as an ancestor, that file gets the source the primary shows at the same depth,
 so the primary's approval covers it. A source whose real path cannot be
 resolved stays specific to the assessed folder.
 
+A linked checkout nested inside the primary (`repo/.worktrees/x`) with its
+own tracked copy of the primary's root config sees that config twice:
+OpenCode walks every ancestor and loads both files, the checkout's last. A
+finding from the primary's root level (`opencode.json(c)` and anything under
+its `.opencode/`) that the checkout's own files repeat exactly, at the source
+the primary shows at the same depth and with the same content hash, is left
+out of the fingerprint: it starts or allows nothing the checkout's copy does
+not. Anything else from the primary's level stays in, so a changed or extra
+finding on either side asks again. A plugin or unreadable config without a
+content hash is never treated as a repeat. This applies whatever the
+findings are, unlike the depth-independent sharing above, because the
+repeated finding is already in the fingerprint under its own source.
+
 Plain `worktree.directory` resolves from the primary checkout. Known
 remote-only `mcp.servers` with absolute HTTP URLs and no machine-value
 substitutions can also share this approval. Local servers and unknown

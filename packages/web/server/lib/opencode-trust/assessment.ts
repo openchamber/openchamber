@@ -597,23 +597,33 @@ const isCheckoutIndependent = ({ kind, detail }: FingerprintedTrustItem) => (
   kind === 'permission' || (kind === 'shell' && isFullyQualifiedPath(detail))
 );
 
-const fingerprintOf = async (fsPromises: TrustFileSystem, items: FingerprintedTrustItem[], directory: string, resolvedDirectory: string, sharedCheckout: Checkout | null) => {
+const isWithin = (parent: string, target: string) => !path.relative(parent, target).startsWith(`..${path.sep}`);
+
+const primaryLevelSource = (checkout: Checkout | null, directory: string, file: string) => {
+  if (!checkout || isWithin(checkout.root, file)) return null;
+  const { root, primaryRoot } = checkout;
+  const fromPrimary = path.relative(primaryRoot, file);
+  const atPrimaryLevel = path.dirname(fromPrimary) === '.' || fromPrimary.startsWith(`.opencode${path.sep}`);
+  if (!atPrimaryLevel) return null;
+  return toSlashes(path.relative(path.join(primaryRoot, path.relative(root, directory)), file));
+};
+
+const hasKnownContent = ({ kind, hash }: FingerprintedTrustItem) => hash !== null || (kind !== 'plugin' && kind !== 'config');
+
+const fingerprintOf = async (fsPromises: TrustFileSystem, items: FingerprintedTrustItem[], directory: string, resolvedDirectory: string, checkout: Checkout | null, shared: boolean) => {
   if (items.length === 0) return null;
   const alias = directory !== resolvedDirectory;
   const origins = new Map<string, Promise<(string | null)[]>>();
+  const sharedCheckout = shared ? checkout : null;
   const fingerprintSource = (source: string) => {
     if (!alias && !sharedCheckout) return source;
     const existing = origins.get(source);
     if (existing) return existing;
     const file = path.resolve(directory, source);
     if (sharedCheckout) {
-      const { root, primaryRoot } = sharedCheckout;
-      if (!path.relative(root, file).startsWith(`..${path.sep}`)) return source;
-      const parent = path.dirname(path.relative(primaryRoot, file));
-      const primaryConfigAsAncestor = parent === '.' || parent === '.opencode';
-      if (primaryConfigAsAncestor) {
-        return toSlashes(path.relative(path.join(primaryRoot, path.relative(root, directory)), file));
-      }
+      if (isWithin(sharedCheckout.root, file)) return source;
+      const primarySource = primaryLevelSource(sharedCheckout, directory, file);
+      if (primarySource !== null) return primarySource;
     }
 
     const origin = fsPromises.realpath(file).then(
@@ -623,7 +633,15 @@ const fingerprintOf = async (fsPromises: TrustFileSystem, items: FingerprintedTr
     origins.set(source, origin);
     return origin;
   };
-  const entries = await Promise.all(items.map(async ({ kind, source, name, detail, hash }) => (
+  const ownEntries = new Set(items
+    .filter((item) => checkout && isWithin(checkout.root, path.resolve(directory, item.source)))
+    .map(({ kind, source, name, detail, hash }) => JSON.stringify([kind, source, name, detail, hash])));
+  const repeatsOwnFinding = (item: FingerprintedTrustItem) => {
+    const primarySource = primaryLevelSource(checkout, directory, path.resolve(directory, item.source));
+    return primarySource !== null && hasKnownContent(item)
+      && ownEntries.has(JSON.stringify([item.kind, primarySource, item.name, item.detail, item.hash]));
+  };
+  const entries = await Promise.all(items.filter((item) => !repeatsOwnFinding(item)).map(async ({ kind, source, name, detail, hash }) => (
     [kind, await fingerprintSource(source), name, detail, hash]
   )));
   return sha256(JSON.stringify(alias ? [directory, resolvedDirectory, entries] : entries));
@@ -646,12 +664,12 @@ export const assessOpenCodeConfig = async (directory: string, {
   const alias = location !== resolved;
   const scan = globalDirectories.has(resolved) ? null : await scanConfig(fsPromises, location, home, globalDirectories, alias);
   const items = scan?.items ?? [];
-  const sharedCheckout = scan?.depthIndependent && !alias && items.every(isCheckoutIndependent) ? checkout : null;
+  const shared = Boolean(scan?.depthIndependent && items.every(isCheckoutIndependent));
   return {
     directory: location,
     resolvedDirectory: resolved,
     repositoryKey: key,
-    fingerprint: await fingerprintOf(fsPromises, items, location, resolved, sharedCheckout),
+    fingerprint: await fingerprintOf(fsPromises, items, location, resolved, alias ? null : checkout, shared),
     items,
   };
 };
