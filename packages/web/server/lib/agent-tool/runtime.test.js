@@ -1178,6 +1178,12 @@ describe('managed agent tool runtime', () => {
     expect(scheduleParameters.runInWorktree.type).toBe('boolean');
     expect(scheduleParameters.cleanupWorktree.type).toBe('boolean');
     expect(scheduleParameters.baseBranch.type).toBe('string');
+    // A new session without an agent takes the configured default, which can be
+    // plan, so a dispatched or scheduled worker that edits files is told to pass build.
+    for (const parameters of [tools.openchamber.input.properties.parameters.properties, scheduleParameters]) {
+      expect(parameters.agent.description).toContain('which can be plan; pass build for a task that edits files');
+      expect(parameters.agent.description).not.toContain('Default: build');
+    }
 
     await runtime.materializePlugin({ includeControl: true, includeSchedule: false });
     expect(await loadTools(dataDir, 'schedule-disabled')).not.toHaveProperty('openchamber_schedule');
