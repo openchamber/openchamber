@@ -127,6 +127,7 @@ export const ActiveEditorFileSuggestion = memo(() => {
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
 interface FilePart {
+  inlineImage?: Blob;
   type: string;
   mime?: string;
   url?: string;
@@ -201,6 +202,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
               {isImage && file.url ? (
                 <StatusImage
                   src={file.url}
+                  blob={file.inlineImage}
                   alt={fileName}
                   variant="thumbnail"
                   className="absolute inset-0 h-full w-full"
@@ -255,6 +257,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
             >
               <StatusImage
                 src={file.url}
+                blob={file.inlineImage}
                 alt={fileName}
                 variant="thumbnail"
                 className="h-full w-full"

@@ -1121,7 +1121,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         res.end(result.bodyText);
         return;
       }
-      res.json(shellMessagePage(result.payload, keepWhole));
+      res.json(shellMessagePage(result.payload, keepWhole, req.query));
     } catch (error) {
       const status = sessionRouteErrorStatus(error);
       if (status === null) return;

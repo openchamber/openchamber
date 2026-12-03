@@ -87,6 +87,9 @@ turn projection and scroll-follow policy.
   The viewer does not fetch arbitrary remote or runtime asset URLs, and VS Code
   offers no download. Export geometry and runtime save contracts are documented
   in [message parts](parts/DOCUMENTATION.md#turn-footer-copy-and-image).
+- Inline prompt image tiles and their full-size previews give `StatusImage`
+  the image Blob. Each mounted image owns its object URL. The stable part
+  identity is used for navigation and gallery selection, never for fetching.
 
 ## Decisions
 

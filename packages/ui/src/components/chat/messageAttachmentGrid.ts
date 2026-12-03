@@ -3,7 +3,7 @@ import { getIssueLinkKind, resolveAttachmentOpenTarget } from '@/lib/messages/at
 import { isDrawioFile, isExcalidrawFile } from '@/lib/toolHelpers';
 import type { ToolPopupContent } from './message/types';
 
-type Attachment = { filename?: string; mime?: string; url?: string; source?: object };
+type Attachment = { filename?: string; mime?: string; url?: string; source?: object; inlineImage?: Blob };
 const fileSourceSchema = z.object({ type: z.literal('file'), path: z.string() });
 
 export function attachmentTileName(file: Attachment): string {
@@ -24,5 +24,5 @@ export function attachmentTilePopup(file: Attachment, filename: string): ToolPop
     if (!file.url) return undefined;
     const target = resolveAttachmentOpenTarget(file, [file]);
     if (target?.kind === 'popup' && !target.popup.image) return { ...target.popup, title: filename };
-    return { open: true, title: filename, content: '', image: { url: file.url, mimeType: file.mime, filename } };
+    return { open: true, title: filename, content: '', image: { url: file.url, blob: file.inlineImage, mimeType: file.mime, filename } };
 }

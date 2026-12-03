@@ -10,6 +10,31 @@ interface ShellToolInput {
 }
 
 export const PART_SHELLS_HEADER = 'x-openchamber-part-shells';
+const COLD_WINDOW_OPTION = 'cold-window';
+
+const trimColdMessagePage = <Payload>(payload: Payload) => {
+  if (!isRecord(payload) || !Array.isArray(payload.data)) return payload;
+  if (payload.data.length <= 100 || payload.data.some(message => !isRecord(message) || !isString(message.id) || !message.id || !isString(message.type))) return payload;
+  let prompts = 0;
+  let promptEnd = 0;
+  for (const [index, message] of payload.data.entries()) {
+    if (isRecord(message) && message.type === 'user' && ++prompts === 10) {
+      promptEnd = index + 1;
+      break;
+    }
+  }
+  if (prompts < 10) return payload;
+  for (const older of payload.data.slice(promptEnd)) {
+    if (!isRecord(older) || older.type !== 'synthetic') break;
+    promptEnd += 1;
+  }
+  const keep = Math.max(100, promptEnd);
+  const last: unknown = payload.data[keep - 1];
+  if (keep === payload.data.length || !isRecord(last) || !isString(last.id)) return payload;
+  const next = Buffer.from(JSON.stringify({ id: last.id, order: 'desc', direction: 'next' })).toString('base64url');
+  const cursor = isRecord(payload.cursor) ? { ...payload.cursor, next } : { next };
+  return { ...payload, data: payload.data.slice(0, keep), cursor, openchamberColdWindow: true };
+};
 
 export const CONTENT_SHELL_METADATA_KEY = 'openchamberContentShell';
 
@@ -85,7 +110,10 @@ const shellMessage = <Message>(message: Message, keepWhole: ReadonlySet<string>)
   return { ...kept, content: kept.content.map((part) => shellPart(part, keepWhole)) };
 };
 
-export const shellMessagePage = <Payload>(payload: Payload, keepWhole: ReadonlySet<string>) => {
-  if (!isRecord(payload) || !Array.isArray(payload.data)) return payload;
-  return { ...payload, data: payload.data.map((message) => shellMessage(message, keepWhole)) };
+export const shellMessagePage = <Payload>(payload: Payload, keepWhole: ReadonlySet<string>, query?: { cursor?: unknown; type?: unknown; order?: unknown; limit?: unknown }) => {
+  const window = query?.limit === '200' && query.cursor === undefined && query.type === undefined
+    && (query.order === undefined || query.order === 'desc') && keepWhole.has(COLD_WINDOW_OPTION)
+    ? trimColdMessagePage(payload) : payload;
+  if (!isRecord(window) || !Array.isArray(window.data)) return window;
+  return { ...window, data: window.data.map((message) => shellMessage(message, keepWhole)) };
 };

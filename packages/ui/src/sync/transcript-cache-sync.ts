@@ -1,5 +1,6 @@
 import type { StoreApi } from "zustand"
 import type { Message, Part } from "@/lib/opencode/model"
+import { historyPartImageBytes } from "@/lib/opencode/history-image"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { afterDelay } from "@/lib/timing/afterDelay"
 import { reportStartupContentReady } from "@/lib/startupContentSignal"
@@ -86,14 +87,15 @@ const tailStart = (messages: readonly Message[], turns: number, records: number)
 
 const fitsTranscriptCache = (records: readonly CachedTranscriptRecord[]): boolean => {
   let attachmentChars = 0
+  let binaryBytes = 0
   for (const { parts } of records) {
     for (const part of parts) {
-      if (part.type !== "file") continue
-      attachmentChars += part.url?.length ?? 0
-      if (attachmentChars > CACHED_MAX_CHARS) return false
+      if (part.type === "file") attachmentChars += part.url?.length ?? 0
+      binaryBytes += historyPartImageBytes(part)
+      if (attachmentChars + binaryBytes > CACHED_MAX_CHARS) return false
     }
   }
-  return JSON.stringify(records).length <= CACHED_MAX_CHARS
+  return JSON.stringify(records).length + binaryBytes <= CACHED_MAX_CHARS
 }
 
 export function buildCachedTranscript(

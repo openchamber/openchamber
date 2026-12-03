@@ -1,4 +1,5 @@
 import type { TextPart, FilePart } from '@/lib/opencode/model';
+import { historyFilesForDraft } from '@/lib/opencode/history-image';
 import { selectUnansweredPrompt } from './unanswered-prompt';
 import { opencodeClient } from '@/lib/opencode/client';
 import { attachmentBasename, withMissingCitations } from '@/lib/attachmentIdentity';
@@ -61,8 +62,8 @@ const settlesIdle = (sessionId: string) => new Promise<boolean>((resolve) => {
   }
 });
 
-const restorePrompt = (sessionId: string, directory: string | undefined, text: string, files: readonly FilePart[], carriers: ReturnType<typeof contextCarriersForMessage>) => {
-  const restored = withMissingCitations(text, files.filter((part) => part.url).map((part) => ({ filename: attachmentBasename(part.filename ?? 'attachment') })));
+const restorePrompt = (sessionId: string, directory: string | undefined, text: string, files: Awaited<ReturnType<typeof historyFilesForDraft>>, carriers: ReturnType<typeof contextCarriersForMessage>) => {
+  const restored = withMissingCitations(text, files.map((file) => ({ filename: attachmentBasename(file.filename) })));
   if (restored) useInputStore.getState().setPendingSessionRestore(sessionId, restored);
   if (files.length > 0) restoreFilePartsToInput(files, createChatDraftIdentity(getRuntimeKey(), directory, sessionId));
   if (carriers.length > 0 && directory) restoreContextPartsToInput(carriers, { directory, sessionKey: sessionId });
@@ -78,7 +79,8 @@ const takeBackPrompt = async (sessionId: string, promptID: string, isCurrentRunt
   const messages = state.message[sessionId] ?? [];
   const parts = state.part[prompt.id] ?? [];
   const text = parts.filter((part): part is TextPart => part.type === 'text').map((part) => part.text).join('\n').trim();
-  const files = parts.filter((part): part is FilePart => part.type === 'file');
+  const files = await historyFilesForDraft(parts.filter((part): part is FilePart => part.type === 'file'));
+  if (!isCurrentRuntime() || readUnansweredPrompt(sessionId)?.id !== promptID || !composerIsEmpty(sessionId, directory)) return;
   const carriers = contextCarriersForMessage(messages, prompt.id);
   const boundary = transcriptCutForMessage(messages, prompt.id);
   hideRevertBar(sessionId, boundary);

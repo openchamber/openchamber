@@ -37,8 +37,8 @@ import { getToolIcon } from './parts/toolPresentation';
 import { useGuestToolPresentation } from '@/lib/guests/tool-presentation';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n, type I18nKey, type I18nParams } from '@/lib/i18n';
-import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
-import { isVSCodeRuntime } from '@/lib/desktop';
+import { runtimeFetch } from '@/lib/runtime-fetch';
+import { imageLoader, type GalleryItem } from './imagePreviewSource';
 import { toast } from '@/components/ui';
 import { saveFile } from './parts/saveFile';
 import { MermaidLoadFailure, getMermaidDataUrlSourcePromise, isCurrentMermaidLoadRequest, isMermaidLoadFailure, nextMermaidLoadRequestId } from './toolOutputDialogMermaid';
@@ -212,16 +212,6 @@ const usePreviewViewport = (open: boolean) => {
     return viewport;
 };
 
-type GalleryItem = NonNullable<NonNullable<ToolPopupContent['image']>['gallery']>[number];
-
-const imageLoader = (image: GalleryItem | undefined): (() => Promise<Blob>) | null => {
-    if (!image || isVSCodeRuntime()) return null;
-    if (image.load) return image.load;
-    const { url } = image;
-    if (/^(?:data|blob):/i.test(url)) return () => fetchBypassingRuntimeBridge(url).then((response) => response.blob());
-    return null;
-};
-
 const EXTENSION_BY_IMAGE_MIME = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp'], ['image/svg+xml', 'svg']]);
 
 const savedImageName = (filename: string | undefined, blob: Blob): string => {
@@ -249,6 +239,7 @@ const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
 
         return [{
             url: baseImage.url,
+            blob: baseImage.blob,
             mimeType: baseImage.mimeType,
             filename: baseImage.filename,
             size: baseImage.size,
@@ -425,6 +416,7 @@ const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
 
                     <StatusImage
                         src={currentImage.url}
+                        blob={currentImage.blob}
                         alt={imageTitle}
                         variant="large"
                         className="pointer-events-auto self-center"
@@ -434,7 +426,7 @@ const ImagePreviewDialog: React.FC<ToolPreviewLifecycle & {
                         onLoad={(element) => {
                             const width = element.naturalWidth;
                             const height = element.naturalHeight;
-                            const url = element.getAttribute('src') ?? '';
+                            const url = currentImage.blob ? currentImage.url : element.getAttribute('src') ?? '';
                             if (width > 0 && height > 0) {
                                 setImageNaturalSize((previous) => {
                                     if (previous && previous.url === url && previous.width === width && previous.height === height) {

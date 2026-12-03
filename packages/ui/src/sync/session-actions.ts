@@ -1,5 +1,6 @@
 
 import { compact, partIds, type FilePart, type FormRequest, type Message, type Metadata, type ModelSelection, type Part, type PermissionRequest, type Session, type SyntheticMessage, type TextPart, type UserMessage } from "@/lib/opencode/model"
+import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history-image"
 import { readSubagentRun } from "@/lib/opencode/subagent-run"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
@@ -758,16 +759,9 @@ function getSessionReplyDirectory(sessionId?: string): string | undefined {
   return directory ?? dir()
 }
 
-export function restoreFilePartsToInput(fileParts: readonly FilePart[], target: ChatDraftIdentity | null): void {
+export function restoreFilePartsToInput(files: Awaited<ReturnType<typeof historyFilesForDraft>>, target: ChatDraftIdentity | null): void {
   useInputStore.getState().clearAttachedFiles(target)
-  for (const filePart of fileParts) {
-    if (!filePart.url) continue
-    useInputStore.getState().addRestoredAttachment({
-      url: filePart.url,
-      mimeType: filePart.mime,
-      filename: filePart.filename ?? "attachment",
-    }, target)
-  }
+  for (const file of files) useInputStore.getState().addRestoredAttachment(file, target)
 }
 
 export function contextCarriersForMessage(messages: readonly Message[], messageID: string): ContextCarrierPart[] {
@@ -1847,7 +1841,7 @@ export async function optimisticSend(input: {
     : []
   if (input.files) {
     input.files.forEach((file, index) => {
-      optimisticParts.push({
+      optimisticParts.push(compactHistoryFile({
         id: partIds.userFile(messageID, index),
         sessionID: input.sessionId,
         messageID,
@@ -1855,7 +1849,7 @@ export async function optimisticSend(input: {
         mime: file.mime,
         url: file.url,
         filename: file.filename,
-      })
+      }))
     })
   }
 
@@ -2536,6 +2530,8 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
     submittedContextParts = contextCarriersForMessage(messages, messageId)
   }
   const revertMessageID = transcriptCutForMessage(messages, messageId)
+  const restoredFiles = await historyFilesForDraft(submittedFileParts)
+  assertRuntime()
 
   if (!(await loadSessionChildren([sessionId]))) throw new Error("Could not load the session's subsessions")
   assertRuntime()
@@ -2564,7 +2560,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
 
   if (targetMsg?.role === "user") {
-    restoreFilePartsToInput(submittedFileParts, restoreIdentity)
+    restoreFilePartsToInput(restoredFiles, restoreIdentity)
     if (draftTarget) restoreContextPartsToInput(submittedContextParts, draftTarget)
   }
 
@@ -2719,7 +2715,8 @@ export async function forkFromMessage(sessionId: string, messageId: string): Pro
     .map((part) => part.text)
     .join("\n")
     .trim()
-  const fileParts = parts.filter((part): part is FilePart => part.type === "file")
+  const files = await historyFilesForDraft(parts.filter((part): part is FilePart => part.type === "file"))
+  if (!isCurrent()) return
 
   const forkedSession = await opencodeClient.forkSession(sessionId, {
     before: transcriptCutForMessage(state.message[sessionId] ?? [], messageId),
@@ -2735,11 +2732,7 @@ export async function forkFromMessage(sessionId: string, messageId: string): Pro
     pendingComposerRestore: {
       target,
       text: messageText,
-      files: fileParts.filter((part) => part.url).map((part) => ({
-        url: part.url,
-        mimeType: part.mime,
-        filename: part.filename ?? "attachment",
-      })),
+      files,
     },
   })
   restoreContextPartsToInput(
