@@ -270,6 +270,7 @@ export function mapGitLabDiff(value: GitLabPayload | null | undefined) {
 const SUCCESS = new Set(['success', 'skipped']);
 const FAILURE = new Set(['failed', 'canceled']);
 const PENDING = new Set(['created', 'waiting_for_resource', 'preparing', 'pending', 'running', 'manual', 'scheduled']);
+const isOptionalManual = (job: GitLabPayload) => job.status === 'manual' && job.allow_failure === true;
 
 export function mapGitLabCI(pipeline: GitLabPayload | null | undefined, jobs: GitLabPayload[] | null | undefined, identity: GitLabIdentity) {
   if (!isPayload(pipeline) || !integer(pipeline.id)) return null;
@@ -278,7 +279,7 @@ export function mapGitLabCI(pipeline: GitLabPayload | null | undefined, jobs: Gi
   let failure = 0;
   let pending = 0;
   for (const job of list) {
-    if (containsStatus(SUCCESS, job.status) || (job.allow_failure === true && containsStatus(FAILURE, job.status))) success += 1;
+    if (containsStatus(SUCCESS, job.status) || (job.allow_failure === true && containsStatus(FAILURE, job.status)) || isOptionalManual(job)) success += 1;
     else if (containsStatus(FAILURE, job.status)) failure += 1;
     else if (containsStatus(PENDING, job.status)) pending += 1;
   }
