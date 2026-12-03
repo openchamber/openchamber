@@ -922,6 +922,8 @@ export function ScheduledTaskEditorDialog(props: {
           </>
           )}
 
+          <ScheduledTaskCheckField value={draft.execution.check} onChange={(check) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, check } }))} />
+
           <div className="flex flex-col gap-1">
             <FieldLabel htmlFor="sched-prompt" required>{t('sessions.scheduledTasks.editor.prompt.label')}</FieldLabel>
             <div className="relative">
@@ -991,8 +993,6 @@ export function ScheduledTaskEditorDialog(props: {
               ) : null}
             </div>
           </div>
-
-          <ScheduledTaskCheckField value={draft.execution.check} onChange={(check) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, check } }))} />
 
           {draft.sessionMode === 'new' && draft.execution.goalEnabled ? (
           <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
