@@ -59,4 +59,18 @@ The dictionary of tools is 3 MB of JSON and the tokenizer file 34 MB. Loaded in 
 
 `parity.test.js` is the comparison with the lab. `parity.fixture.json` holds permission events recorded live from OpenCode's `permission.evaluate` hook together with the tool calls they came from, and for each the text, the token ids, the score and the kind the lab's own Python code and its unsplit export give for that tool call. The test takes each event through `safetyActionFor`, the text, the tokenizer and the split model, in this process and through the helper, and expects the same text and ids and a score within 0.0001. It needs the model files, so it runs only with `OPENCHAMBER_IULIIA_MODEL_DIR` set to a model folder and is skipped otherwise. The other tests need no model.
 
+The lab's scores were computed on an arm64 Mac, and the test compares scores only on arm64. Text and token ids are compared everywhere, and so is the helper's answer against the same model run in the test's own process.
+
+### The 8-bit export answers differently on x64
+
+Measured 2026-12-03 with the 16 recorded actions, same model files (checked by hash), same text and token ids on every machine:
+
+| Machine | Largest score difference from the lab | Actions on the other side of 0.658 | Other kind |
+|---|---|---|---|
+| M5 Mac, arm64 | under 0.0001 | 0 of 16 | 0 |
+| Windows 11, i5-13420H (x64 with AVX-VNNI) | 0.27 | 0 of 16 | 1 |
+| Debian 13, i7-4870HQ from 2014 (x64, AVX2 without VNNI) | 0.89 | 14 of 16 | 14 |
+
+On the 2014 processor every action scores between 0.4 and 0.9 whatever it is: the model is unusable there. onnxruntime documents this for x64 processors without VNNI: 8-bit signed weights can saturate there. Why the processor with VNNI still differs from arm64 is not established. The threshold and every quality number of this model were measured on arm64 only. Before the model is offered on x64 it needs an export that survives these kernels (onnxruntime names a reduced weight range or unsigned weights) and its quality read again on x64. Nothing in this folder can repair that: the engine runs the file it is given.
+
 A number in a tool's arguments written as `1.0` reaches the model as `1`: JSON read in JavaScript does not keep the difference, and Python printed it as `1.0` in training.
