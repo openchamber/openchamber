@@ -120,7 +120,7 @@ describe('session work decisions', () => {
     const { runtime, records, updateMetadata } = makeRuntime({
       settings: { reviewOffer: false },
       metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
-      endpoint: classifierEndpoint('openai-decisions', { openaiKey: 'fictional-work-check-key', isAllowed: () => true }),
+      endpoint: classifierEndpoint('openai-decisions', { openaiKey: 'fictional-work-check-key', assertAllowed: () => {} }),
       classifierFetch,
     });
     try {

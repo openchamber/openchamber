@@ -1279,7 +1279,7 @@ describe('session goal progress check', () => {
       { type: 'predicate', name: 'needs_user', probability: 0.05 },
     ];
     const classifierFetch = vi.fn(async () => Response.json({ answers: batch === 'complete' ? answers : answers.slice(0, -1) }));
-    const endpoint = classifierEndpoint('openai-decisions', { openaiKey: 'fictional-goal-check-key', isAllowed: () => true });
+    const endpoint = classifierEndpoint('openai-decisions', { openaiKey: 'fictional-goal-check-key', assertAllowed: () => {} });
     const generate = vi.fn(async () => ({ text: smallModelSays({ all_done: true }), providerID: 'anthropic', modelID: 'claude-haiku-5' }));
     const { runtime } = makeRuntime({
       ...seam,

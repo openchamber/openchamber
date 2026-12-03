@@ -70,7 +70,7 @@ export interface OpenAIDecisionsEndpoint {
   url: typeof OPENAI_DECISIONS_URL;
   model: typeof OPENAI_DECISIONS_MODEL;
   key: string;
-  isAllowed: () => boolean;
+  assertAllowed: () => void | Promise<void>;
 }
 
 export const openAIDecisionsBlocked = () => Object.assign(
@@ -151,7 +151,8 @@ export const askOpenAIDecisions = async (
   const key = apiKey.safeParse(endpoint.key);
   if (!key.success) throw new Error('OpenAI Decisions requires an API key');
   const body = encodeRequest(request, key.data);
-  if (!endpoint.isAllowed()) throw openAIDecisionsBlocked();
+  await endpoint.assertAllowed();
+  signal.throwIfAborted();
   let response;
   try {
     response = await fetchImpl(OPENAI_DECISIONS_URL, {
@@ -180,6 +181,6 @@ export const askOpenAIDecisions = async (
     throw invalidAnswer();
   });
   if (names.size) throw invalidAnswer();
-  if (!endpoint.isAllowed()) throw openAIDecisionsBlocked();
+  await endpoint.assertAllowed();
   return Object.fromEntries<unknown>(entries);
 };

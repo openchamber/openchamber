@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -119,6 +119,29 @@ describe('routing store', () => {
     expect(await store.readClassifierSource()).toBe('custom');
     await store.writeClassifierSource('openai-decisions');
     expect(await createRoutingStore({ dataDir: dir }).readClassifierSource()).toBe('openai-decisions');
+  });
+
+  it('returns the saved classifier pick if a concurrent read captured the previous file', async () => {
+    const store = createRoutingStore({ dataDir: await tempDir() });
+    await store.writeClassifierSource('openai-decisions');
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const readFile = fs.readFile.bind(fs);
+    const read = vi.spyOn(fs, 'readFile').mockImplementationOnce(async (...args) => {
+      const previous = await readFile(...args);
+      started.resolve();
+      await resume.promise;
+      return previous;
+    });
+    try {
+      const pending = store.readClassifierSource();
+      await started.promise;
+      await store.writeClassifierSource('off');
+      resume.resolve();
+      await expect(pending).resolves.toBe('off');
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('keeps the custom endpoint in its own 0600 file, round-trips it and clears it', async () => {

@@ -8,6 +8,7 @@ import {
 } from './jev.js';
 import { SAFETY_CRITERIA, SAFETY_INSTRUCTIONS } from './defaults.js';
 import { classifierEndpoint } from './classifier.js';
+import { openAIDecisionsBlocked } from './openai-decisions.js';
 import { buildTurnEndRequest } from '../session-work/questions.js';
 import { buildJevAuditRequest, readJevAnswers } from '../session-goal/audit.js';
 import { decideAssist, decideReviewReady } from '../session-work/questions.js';
@@ -101,7 +102,7 @@ describe('jev client timeout', () => {
 
 describe('OpenAI Decisions', () => {
   const key = 'fictional-openai-test-credential';
-  const endpoint = (isAllowed = () => true) => classifierEndpoint('openai-decisions', { openaiKey: key, isAllowed });
+  const endpoint = (assertAllowed = () => {}) => classifierEndpoint('openai-decisions', { openaiKey: key, assertAllowed });
   const choice = (name, value, confidence = 0.83) => ({
     type: 'choice', name, choice: value, confidence, probabilities: [{ value, probability: 0.99 }],
   });
@@ -211,12 +212,28 @@ describe('OpenAI Decisions', () => {
       allowed = false;
       return reply(choice('probe', 'blue'));
     });
-    const ask = () => client(fetchImpl).ask(buildProbeRequest(), endpoint(() => allowed));
+    const ask = () => client(fetchImpl).ask(buildProbeRequest(), endpoint(() => {
+      if (!allowed) throw openAIDecisionsBlocked();
+    }));
     await expect(ask()).rejects.toMatchObject({ code: 'enterprise_mode' });
     expect(fetchImpl).not.toHaveBeenCalled();
     allowed = true;
     await expect(ask()).rejects.toMatchObject({ code: 'enterprise_mode' });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not dispatch after the request times out waiting for authorization', async () => {
+    vi.useFakeTimers();
+    const authorization = Promise.withResolvers();
+    const fetchImpl = vi.fn(async () => reply(choice('probe', 'blue')));
+    const result = client(fetchImpl).ask(buildProbeRequest(), endpoint(() => authorization.promise));
+    const timedOut = expect(result).rejects.toMatchObject({ code: 'timeout' });
+    await vi.advanceTimersByTimeAsync(4000);
+    await timedOut;
+
+    authorization.resolve();
+    await Promise.resolve();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 

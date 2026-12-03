@@ -251,6 +251,7 @@ export const createRoutingStore = ({ dataDir }: { dataDir: string }) => {
   const classifierFile = classifierPath(dataDir);
   const customEndpointFile = customEndpointPath(dataDir);
   const geminiKeyFile = geminiKeyPath(dataDir);
+  let lastClassifierWrite: z.infer<typeof classifierSchema> | null = null;
   let writeChain: Promise<RoutingConfig | void> = Promise.resolve();
   const serialize = <T extends RoutingConfig | void>(run: () => Promise<T>) => {
     const next = writeChain.catch(() => undefined).then(run);
@@ -277,14 +278,20 @@ export const createRoutingStore = ({ dataDir }: { dataDir: string }) => {
       await fs.rm(authFile, { force: true });
     }),
     readClassifierSource: async () => {
+      const writeAtStart = lastClassifierWrite;
+      let saved = null;
       try {
-        return (await readJsonFile(classifierFile, classifierSchema))?.source ?? null;
+        saved = await readJsonFile(classifierFile, classifierSchema);
       } catch (error) {
         console.warn('[routing] classification.json is unreadable:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
-        return null;
       }
+      return (lastClassifierWrite !== writeAtStart ? lastClassifierWrite : saved)?.source ?? null;
     },
-    writeClassifierSource: (source: z.infer<typeof classifierSchema>['source']) => serialize(() => writeJsonFile(classifierFile, { version: FILE_VERSION, source })),
+    writeClassifierSource: (source: z.infer<typeof classifierSchema>['source']) => serialize(async () => {
+      const saved = { version: FILE_VERSION, source } as const;
+      await writeJsonFile(classifierFile, saved);
+      lastClassifierWrite = saved;
+    }),
     readCustomEndpoint: async () => {
       try {
         return (await readJsonFile(customEndpointFile, customEndpointFileSchema))?.endpoint ?? null;

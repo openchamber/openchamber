@@ -163,6 +163,11 @@ export function createRoutingRuntime({
   const enabledCategories = (config: RoutingConfig) => config.categories.filter((category) => category.enabled);
 
   const openAIAllowed = () => !enterpriseMode();
+  const assertOpenAIAllowed = async () => {
+    const selected = await store.readClassifierSource();
+    if (!openAIAllowed()) throw openAIDecisionsBlocked();
+    if (selected !== 'openai-decisions') throw new Error('OpenAI Decisions is no longer selected');
+  };
 
   const resolveAccess = async (
     directory?: SessionScope['directory'],
@@ -197,13 +202,13 @@ export function createRoutingRuntime({
       : source === 'gemini'
         ? keys.geminiKey ? classifierEndpoint(source, { ...keys, geminiKey: keys.geminiKey }) : null
         : source === 'openai-decisions'
-          ? keys.openaiKey ? classifierEndpoint(source, { openaiKey: keys.openaiKey, isAllowed: openAIAllowed }) : null
+          ? keys.openaiKey ? classifierEndpoint(source, { openaiKey: keys.openaiKey, assertAllowed: assertOpenAIAllowed }) : null
           : source ? classifierEndpoint(source, keys) : null;
     return {
       classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), customEndpoint, pinned: pinned !== null,
       safetyEndpoint: classifier.selected === 'openai-decisions' || endpoint?.format === 'openai-decisions' ? null : endpoint,
       openaiCredentialStatus: openaiCredential?.status,
-      enterprise,
+      enterprise, stored,
     };
   };
 
@@ -462,12 +467,16 @@ export function createRoutingRuntime({
 
   const evaluatePermission = async (permission: RoutingPermission | null | undefined, directory?: JsonValue) => {
     if (!permission?.id) return { action: 'hold' };
-    const [config, { safetyEndpoint, enterprise }] = await Promise.all([store.readConfig(), resolveAccess(undefined, 'safety')]);
+    const [config, { safetyEndpoint, enterprise, stored }] = await Promise.all([store.readConfig(), resolveAccess(undefined, 'safety')]);
     if (!safetyEndpoint) return { action: 'hold', unavailable: true };
     const endpointKey = `${safetyEndpoint.url}\n${safetyEndpoint.model}`;
+    const approvalStillAllowed = async () => (await store.readClassifierSource()) === stored && enterpriseMode() === enterprise;
     const cached = permissionDecisions.get(permission.id);
     if (cached && now() - cached.at < PERMISSION_DECISION_TTL_MS
-      && (cached.result.action === 'hold' || (cached.endpoint === endpointKey && cached.enterprise === enterprise))) return cached.result;
+      && (cached.result.action === 'hold' || (cached.endpoint === endpointKey && cached.enterprise === enterprise))) {
+      if (cached.result.action === 'hold' || await approvalStillAllowed()) return cached.result;
+      return { action: 'hold', unavailable: true };
+    }
     let result: PermissionVerdict;
     try {
       const { answers } = await jev.ask(buildPermissionRequest(permission), safetyEndpoint);
@@ -475,6 +484,7 @@ export function createRoutingRuntime({
       result = verdict.hold
         ? { action: 'hold', score: verdict.score, kind: verdict.kind }
         : { action: 'accept', score: verdict.score, kind: verdict.kind };
+      if (result.action === 'accept' && !await approvalStillAllowed()) return { action: 'hold', unavailable: true };
     } catch (error) {
       const skipped = errorMessage(error);
       broadcast('openchamber:routing.safety-skipped', {

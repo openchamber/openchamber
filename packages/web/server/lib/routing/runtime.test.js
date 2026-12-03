@@ -5,6 +5,7 @@ import { excerptHead, excerptHeadTail, turnsToHistory } from './history.js';
 import { createJevClient, decidePermission, decideRouting } from './jev.js';
 import { classifierEndpoint, parseCustomEndpointUrl, resolveClassifier } from './classifier.js';
 import { readOpenAIDecisionsCredential } from './openai-decisions.js';
+import { buildTurnEndRequest } from '../session-work/questions.js';
 
 const AUTO = { providerID: 'openchamber', id: 'auto' };
 const FALLBACK = { model: { providerID: 'anthropic', modelID: 'claude-sonnet-5' }, variant: 'medium' };
@@ -305,6 +306,70 @@ describe('OpenAI Decisions runtime', () => {
 
     expect(classifierFetch).not.toHaveBeenCalled();
     expect(routed.decision).toMatchObject({ reason: 'error', modelID: FALLBACK.model.modelID, variant: 'medium' });
+  });
+
+  it('does not send a turn-end request through an OpenAI endpoint resolved before classification was turned off', async () => {
+    const classifierFetch = vi.fn(async () => reply({ name: 'recap', type: 'predicate', probability: 0.2 }));
+    const { runtime, store, jev } = makeRuntime({ classifierSource: source, readOpenAI: credential, classifierFetch });
+    const endpoint = await runtime.classifierEndpoint('/demo');
+    expect(endpoint).toMatchObject({ format: source });
+
+    store.readClassifierSource.mockResolvedValue('off');
+    await runtime.setClassifierSource('off');
+    const request = buildTurnEndRequest({
+      history: [], request: 'Write a note.', answer: 'The note is ready.',
+      ask: { wrapUp: false, reviewReady: false, recap: true, nextStep: false },
+    });
+
+    await expect(jev.ask(request, endpoint)).rejects.toThrow('OpenAI Decisions is no longer selected');
+    expect(classifierFetch).not.toHaveBeenCalled();
+  });
+
+  it('discards a pending Safety Net approval after switching to OpenAI', async () => {
+    const started = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const accepted = () => Response.json({ answers: { ask: { noul: 0.01 }, kind: { choice: 'read_only' } } });
+    const classifierFetch = vi.fn(async () => accepted()).mockImplementationOnce(() => {
+      started.resolve();
+      return response.promise;
+    });
+    const { runtime, store } = makeRuntime({ classifierSource: 'typesafe', readOpenAI: credential, classifierFetch });
+    const pending = runtime.evaluatePermission(permission, '/demo');
+    await started.promise;
+
+    store.readClassifierSource.mockResolvedValue(source);
+    await runtime.setClassifierSource(source);
+    response.resolve(accepted());
+
+    await expect(pending).resolves.toEqual({ action: 'hold', unavailable: true });
+    store.readClassifierSource.mockResolvedValue('typesafe');
+    await runtime.setClassifierSource('typesafe');
+    await expect(runtime.evaluatePermission(permission, '/demo')).resolves.toMatchObject({ action: 'accept' });
+    expect(classifierFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a cached Safety Net approval if OpenAI is selected while resolving access', async () => {
+    const { runtime, store, jev } = makeRuntime({
+      classifierSource: 'typesafe',
+      readOpenAI: credential,
+      answers: { ask: { noul: 0.01 }, kind: { choice: 'read_only' } },
+    });
+    expect(await runtime.evaluatePermission(permission, '/demo')).toMatchObject({ action: 'accept' });
+
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    store.readCustomEndpoint.mockImplementationOnce(() => {
+      started.resolve();
+      return resume.promise;
+    });
+    const pending = runtime.evaluatePermission(permission, '/demo');
+    await started.promise;
+    store.readClassifierSource.mockResolvedValue(source);
+    await runtime.setClassifierSource(source);
+    resume.resolve(null);
+
+    await expect(pending).resolves.toEqual({ action: 'hold', unavailable: true });
+    expect(jev.ask).toHaveBeenCalledOnce();
   });
 });
 

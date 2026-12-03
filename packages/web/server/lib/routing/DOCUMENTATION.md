@@ -404,13 +404,17 @@ Classification providers:
   Safety Net is unavailable while OpenAI Decisions is the selected classifier,
   even if another classifier is answering for Auto. It leaves requests for
   the user before building a permission payload or reusing a cached approval.
+  Before returning any approval, including a cached one, Safety Net checks
+  that the saved classifier pick and enterprise mode still match.
+  A classifier read that overlaps a save in the same store returns the
+  confirmed pick, since an open file read can finish after the file was replaced.
   This keeps permission details off the direct OpenAI endpoint and avoids a
   separate approval policy for one classifier.
   Enterprise mode blocks direct calls, including when OpenAI already serves
   the session through OpenCode; a Jev pin cannot enable the direct adapter.
-  Auto resolves the scoped credential context once per send. It rechecks the
-  current classifier choice and enterprise policy at dispatch without looking
-  up the same OpenAI credential again.
+  Auto resolves the scoped credential context once per send. The adapter
+  rechecks the saved classifier pick and enterprise policy before sending
+  and before returning a result, without looking up the credential again.
 - `typesafe`: `api.typesafe.ai/v1/systemone` as `jev-latest` with the key saved
   in `routing-auth.json`. Saving a key also picks it.
 - `custom`: any endpoint that speaks the System One API, with the URL, model

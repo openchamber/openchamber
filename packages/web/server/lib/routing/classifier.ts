@@ -107,12 +107,12 @@ export const legacyClassifier = (classifier: Classifier) => {
 export const classifierEndpoint = (...args:
   | [source: 'custom', keys: ClassifierKeys & { customEndpoint: CustomEndpoint }]
   | [source: 'gemini', keys: ClassifierKeys & { geminiKey: string }]
-  | [source: 'openai-decisions', keys: { openaiKey: string; isAllowed: () => boolean }]
+  | [source: 'openai-decisions', keys: { openaiKey: string; assertAllowed: OpenAIDecisionsEndpoint['assertAllowed'] }]
   | [source: Exclude<ClassifierSource, 'custom' | 'gemini' | 'openai-decisions'>, keys: ClassifierKeys]
 ): ClassifierEndpoint => {
   const [source, keys] = args;
   if (source === 'openai-decisions') {
-    return { format: source, url: OPENAI_DECISIONS_URL, model: OPENAI_DECISIONS_MODEL, key: keys.openaiKey, isAllowed: keys.isAllowed };
+    return { format: source, url: OPENAI_DECISIONS_URL, model: OPENAI_DECISIONS_MODEL, key: keys.openaiKey, assertAllowed: keys.assertAllowed };
   }
   if (source === 'custom') {
     const { customEndpoint } = keys;
