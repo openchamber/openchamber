@@ -5,7 +5,7 @@ import type pathModule from 'node:path';
 import { isString } from '../shared/guards.js';
 
 const DIRECTORY_NAME = 'workflow-runs';
-const FILE_VERSION = 1;
+const FILE_VERSION = 2;
 const MAX_RUNS = 100;
 
 const RUN_ID_PATTERN = /^wf_[A-Za-z0-9]{8,40}$/;
@@ -18,7 +18,10 @@ const agentSchema = z.object({
   agent: z.string().optional(),
   model: z.string().optional(),
   schema: z.unknown().optional(),
+  callName: z.string().optional(),
   sessionId: z.string().optional(),
+  afterIdleId: z.string().nullable().optional(),
+  submitted: z.object({ value: z.unknown() }).optional(),
   modelUsed: z.string().optional(),
   usage: z.object({
     cost: z.number(),
@@ -36,19 +39,41 @@ const agentSchema = z.object({
   error: z.string().optional(),
 });
 
-const RUN_STATES = ['awaiting-approval', 'running', 'completed', 'failed', 'stopped', 'declined'] as const;
+const stepSchema = z.object({
+  key: z.string().min(1),
+  name: z.string(),
+  phase: z.string().nullable(),
+  state: z.enum(['completed', 'failed']),
+  replayed: z.boolean().optional(),
+  startedAt: z.number(),
+  endedAt: z.number(),
+  result: z.unknown().optional(),
+  error: z.string().optional(),
+});
 
-const runSchema = z.object({
-  version: z.literal(FILE_VERSION),
+const questionSchema = z.object({
+  key: z.string().min(1),
+  question: z.string(),
+  choices: z.array(z.string()).nullable(),
+  phase: z.string().nullable(),
+  replayed: z.boolean().optional(),
+  askedAt: z.number(),
+  answeredAt: z.number().optional(),
+  answer: z.object({ choice: z.string().nullable(), note: z.string() }).optional(),
+});
+
+const V1_STATES = ['awaiting-approval', 'running', 'completed', 'failed', 'stopped', 'declined'] as const;
+const RUN_STATES = [...V1_STATES, 'waiting'] as const;
+
+const runFields = {
   id: z.string().regex(RUN_ID_PATTERN),
-  parentSessionId: z.string().min(1),
+  parentSessionId: z.string().min(1).nullable(),
   directory: z.string().min(1),
   name: z.string().min(1),
   description: z.string(),
   phases: z.array(z.string()),
   script: z.string(),
   args: z.unknown().optional(),
-  state: z.enum(RUN_STATES),
   attempt: z.number().int().nonnegative(),
   agentsStarted: z.number().int().nonnegative().optional(),
   createdAt: z.number(),
@@ -62,19 +87,49 @@ const runSchema = z.object({
   result: z.unknown().optional(),
   error: z.string().optional(),
   report: z.object({ messageId: z.string(), delivered: z.boolean(), resume: z.boolean() }).optional(),
+};
+
+const carriedSchema = z.object({
+  agents: z.array(agentSchema),
+  steps: z.array(stepSchema),
+  questions: z.array(questionSchema),
 });
 
-export type WorkflowRun = z.infer<typeof runSchema>;
+const currentRunSchema = z.object({
+  version: z.union([z.literal(1), z.literal(FILE_VERSION)]),
+  ...runFields,
+  state: z.enum(RUN_STATES),
+  steps: z.array(stepSchema),
+  questions: z.array(questionSchema),
+  carried: carriedSchema.optional(),
+  wakePending: z.boolean().optional(),
+  origin: z.literal('panel').optional(),
+  trigger: z.object({ key: z.string().min(1), index: z.number().int().nonnegative(), kind: z.enum(['cron', 'event', 'webhook']) }).optional(),
+  readOnly: z.literal(true).optional(),
+});
+
+export type WorkflowRun = z.infer<typeof currentRunSchema>;
 export type WorkflowAgent = z.infer<typeof agentSchema>;
+export type WorkflowStep = z.infer<typeof stepSchema>;
+export type WorkflowQuestion = z.infer<typeof questionSchema>;
+
+const runSchema = z.union([
+  currentRunSchema,
+  z.object({ version: z.literal(1), ...runFields, state: z.enum(V1_STATES) })
+    .transform((run): WorkflowRun => ({ ...run, steps: [], questions: [] })),
+]);
 
 export interface WorkflowRunStore {
-  version: WorkflowRun['version'];
+  version: typeof FILE_VERSION;
   load: () => Promise<void>;
   save: (run: WorkflowRun) => Promise<void>;
   get: (id: string) => Promise<WorkflowRun | null>;
   list: () => Promise<WorkflowRun[]>;
   remove: (id: string) => Promise<boolean>;
   flush: () => Promise<void>;
+  saveState: (id: string, state: Uint8Array) => Promise<void>;
+  takeState: (id: string) => Promise<Uint8Array | null>;
+  removeState: (id: string) => Promise<void>;
 }
 
 interface WorkflowRunStoreOptions {
@@ -90,7 +145,7 @@ const hasCode = (value: unknown): value is { code: unknown } => value !== null
 
 export const isWorkflowRunId = (value: string) => isString(value) && RUN_ID_PATTERN.test(value);
 
-const isFinished = (run: WorkflowRun) => run.state !== 'running' && run.state !== 'awaiting-approval';
+const isFinished = (run: WorkflowRun) => run.state !== 'running' && run.state !== 'awaiting-approval' && run.state !== 'waiting';
 
 export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.now, lighten = null }: WorkflowRunStoreOptions): WorkflowRunStore => {
   const directory = path.join(dataDir, DIRECTORY_NAME);
@@ -107,6 +162,7 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
   let writeChain = Promise.resolve();
 
   const fileFor = (id: string) => path.join(directory, `${id}.json`);
+  const stateFileFor = (id: string) => path.join(directory, `${id}.state`);
 
   const readAll = async () => {
     let names;
@@ -153,6 +209,7 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     for (const run of finished.slice(0, Math.max(0, runs.size - MAX_RUNS))) {
       runs.delete(run.id);
       await fsPromises.rm(fileFor(run.id), { force: true }).catch(() => undefined);
+      await fsPromises.rm(stateFileFor(run.id), { force: true }).catch(() => undefined);
     }
   };
 
@@ -204,7 +261,10 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     const run = runs.get(id);
     if (!run) return false;
     runs.delete(id);
-    const removal = writeChain.then(() => fsPromises.rm(fileFor(id), { force: true }));
+    const removal = writeChain.then(async () => {
+      await fsPromises.rm(fileFor(id), { force: true });
+      await fsPromises.rm(stateFileFor(id), { force: true }).catch(() => undefined);
+    });
     writeChain = removal.catch((error) => {
       console.warn(`[workflows] failed to delete run ${id}:`, error?.message ?? error);
     });
@@ -218,5 +278,22 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     return true;
   };
 
-  return { version: FILE_VERSION, load, save, get, list, remove, flush: () => writeChain };
+  const saveState = async (id: string, state: Uint8Array) => {
+    await fsPromises.mkdir(directory, { recursive: true, mode: 0o700 });
+    const target = stateFileFor(id);
+    const temporary = `${target}.${process.pid}.tmp`;
+    await fsPromises.writeFile(temporary, state, { mode: 0o600 });
+    await fsPromises.rename(temporary, target);
+  };
+
+  const takeState = async (id: string) => {
+    const target = stateFileFor(id);
+    const bytes = await fsPromises.readFile(target).catch(() => null);
+    await fsPromises.rm(target, { force: true }).catch(() => undefined);
+    return bytes ? new Uint8Array(bytes) : null;
+  };
+
+  const removeState = (id: string) => fsPromises.rm(stateFileFor(id), { force: true }).catch(() => undefined);
+
+  return { version: FILE_VERSION, load, save, get, list, remove, flush: () => writeChain, saveState, takeState, removeState };
 };

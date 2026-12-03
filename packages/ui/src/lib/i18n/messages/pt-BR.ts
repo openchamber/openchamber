@@ -75,6 +75,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -293,6 +294,7 @@ export const dict: Record<I18nKey, string> = {
   ...chatExchangeI18n['pt-BR'],
   ...integrateConflictI18n['pt-BR'],
   ...workflowsI18n['pt-BR'],
+  ...workflowWebhooksI18n['pt-BR'],
   ...subagentsI18n['pt-BR'],
   ...sessionReferencesI18n['pt-BR'],
   ...guestStatusViewI18n['pt-BR'],
@@ -4078,6 +4080,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Cada execução usa, ao começar, o modelo, o nível de raciocínio e o agente padrão de Configurações → Sessões (ou os padrões do projeto).',
   'sessions.scheduledTasks.editor.worktree.label': 'Executar cada execução em um worktree novo',
   'sessions.scheduledTasks.editor.worktree.hint': 'Cada execução ganha seu próprio worktree e branch.',
+  'sessions.scheduledTasks.editor.check.label': 'Executar só se',
+  'sessions.scheduledTasks.editor.check.hint': 'Executa este comando na pasta do projeto antes de cada execução. Se ele não imprimir nada ou sair com código 1, a execução é pulada. Caso contrário, a saída dele é adicionada ao prompt.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Branch de origem',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Limpar o worktree após a execução',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'O worktree e seu branch são removidos quando a execução termina.',

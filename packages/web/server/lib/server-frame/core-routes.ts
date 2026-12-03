@@ -6,7 +6,7 @@ import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
-import { createApiAuthGate, isRouteGatedApiRequest } from './api-auth-gate.js';
+import { createApiAuthGate, isInboundWebhookRequest, isRouteGatedApiRequest } from './api-auth-gate.js';
 import { registerHealthRoute } from './health-route.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
@@ -1141,7 +1141,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
   const { express, verboseRequestLogs = false, skipBodyParsing = () => false } = dependencies;
 
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
     } else if (req.path === '/api/config/themes' || req.path.startsWith('/api/config/themes/')) {
       express.json({ limit: '1mb' })(req, res, next);
@@ -1200,7 +1200,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
 
   const urlencoded = express.urlencoded({ extended: true, limit: '50mb' });
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
       return;
     }

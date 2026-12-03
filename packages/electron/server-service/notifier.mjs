@@ -6,7 +6,10 @@ const notificationLink = (payload) => {
     const message = typeof payload.messageId === 'string' && payload.messageId ? `?message=${encodeURIComponent(payload.messageId)}` : '';
     return `openchamber://session/${encodeURIComponent(payload.sessionId)}${message}`;
   }
-  return payload.clickId ? `openchamber://notification/${encodeURIComponent(payload.clickId)}` : null;
+  if (payload.clickId) return `openchamber://notification/${encodeURIComponent(payload.clickId)}`;
+  return payload.workflowRunId && payload.directory
+    ? `openchamber://workflow-run/${encodeURIComponent(payload.workflowRunId)}?dir=${encodeURIComponent(payload.directory)}&host=local`
+    : null;
 };
 
 export const notifierLine = (payload) => `${JSON.stringify({

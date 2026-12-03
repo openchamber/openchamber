@@ -9,6 +9,9 @@ import type { RouteState, AppRouteState } from '@/lib/router';
 import { resolveSettingsSlug } from '@/lib/settings/metadata';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { isContextWindow } from '@/lib/contextWindow/role';
+import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
+import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
+import { useDesktopWorkflowRunClicks } from './useDesktopWorkflowRunClicks';
 import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
 
 function isVSCodeContext(): boolean {
@@ -21,6 +24,7 @@ function isVSCodeContext(): boolean {
 
 export function useRouter(): void {
   const isVSCode = React.useMemo(() => isVSCodeContext() || isContextWindow(), []);
+  useDesktopWorkflowRunClicks();
 
   const initializedRef = React.useRef(false);
   const isApplyingRouteRef = React.useRef(false);
@@ -38,6 +42,9 @@ export function useRouter(): void {
 
       if (route.sessionId) {
         await openSessionLink(route.sessionId, route.messageId);
+        if (route.workflowRunId) openWorkflowRunFromLink(route.sessionId, route.workflowRunId);
+      } else if (route.workflowRunId && route.workflowRunDirectory) {
+        openTriggeredRunFromLink(route.workflowRunDirectory, route.workflowRunId);
       }
 
       if (route.trackerItem) {

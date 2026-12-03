@@ -39,6 +39,7 @@ export interface ScheduledTaskRunResponse {
   sessionId: ScheduledTaskRunResult['sessionID'];
   persistError?: string;
   directory?: string;
+  skipped?: string;
 }
 
 interface ProjectSelector {
@@ -271,6 +272,9 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
       throw new OpenChamberControlError(result.error || 'Task already running', 409, { busy: result.queued ? 'queued' : 'running' });
     }
     if (result.skipped) throw new OpenChamberControlError('Task not found or disabled', 404);
+    if (result.status === 'skipped') {
+      return { task: result.task, sessionId: undefined, skipped: isString(result.error) ? result.error : 'The check found nothing to do' } satisfies ScheduledTaskRunResponse;
+    }
     if (!result.ok) {
       throw new OpenChamberControlError(result.error || 'Task run failed', result.statusCode || 500, { task: result.task });
     }

@@ -39,8 +39,10 @@ export const useGlobalBlockingRequestsStore = create<GlobalBlockingRequestsState
   bySession: new Map(),
 }));
 
+const holdsTurn = (page: { id: string }): boolean => !page.id.startsWith('workflow:');
+
 export const useIsPageWaiting = (sessionId: string | null | undefined): boolean => (
-  useGlobalBlockingRequestsStore((state) => Boolean(sessionId && state.bySession.get(sessionId)?.pages.length))
+  useGlobalBlockingRequestsStore((state) => Boolean(sessionId && state.bySession.get(sessionId)?.pages.some(holdsTurn)))
 );
 
 export const useIsCallWaiting = (sessionId: string | null | undefined, callId: string | null | undefined): boolean => (

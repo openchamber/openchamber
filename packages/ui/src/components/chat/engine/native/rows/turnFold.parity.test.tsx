@@ -421,7 +421,7 @@ test('both pending workflow cards stay visible without duplication when Activity
     useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
     const runs: WorkflowRun[] = ['first', 'second'].map((id) => ({
         id, parentSessionId: sessionId, directory, name: `Workflow ${id}`, description: 'Review files',
-        state: 'awaiting-approval', attempt: 0, createdAt: 1, currentPhase: null, phases: [], agents: [], logs: [],
+        state: 'awaiting-approval', attempt: 0, createdAt: 1, currentPhase: null, phases: [], agents: [], steps: [], questions: [], logs: [],
     }));
     useWorkflowRunsStore.setState({ bySession: { [sessionId]: { status: 'ready', runs } } });
     const proposal = (id: string): ChatMessageEntry => assistant(id, [{

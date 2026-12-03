@@ -125,7 +125,7 @@ export type SyncEvent =
   | { type: "openchamber.page-settled"; properties: { sessionID: string; pageID: string } }
   | { type: "openchamber.session-assist"; properties: { sessionID: string; directory: string | null; pending: boolean } }
   | { type: "openchamber.workflow-run"; properties: { run: WorkflowRun } }
-  | { type: "openchamber.workflow-run-removed"; properties: { runId: string; parentSessionId: string } }
+  | { type: "openchamber.workflow-run-removed"; properties: { runId: string; parentSessionId: string | null } }
 
 export type { OpenchamberNotification }
 

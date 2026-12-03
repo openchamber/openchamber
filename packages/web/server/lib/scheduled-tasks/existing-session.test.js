@@ -77,6 +77,41 @@ describe('existing session scheduling', () => {
     expect(stored().state.lastStatus).toBe('sent');
   });
 
+  it('runs the check in the target session\'s folder and queues nothing when it finds nothing', async () => {
+    const outputs = { empty: { exitCode: 0, stdout: '' }, found: { exitCode: 0, stdout: 'PR #12 is red' }, broken: { exitCode: 2, stderr: 'jq: error' } };
+    const runCheckCommand = vi.fn(async (command) => ({ command, success: true, capturedBytes: 0, ...outputs[command] }));
+    const { runtime, messageQueueRuntime, stored } = setup({ runCheckCommand });
+    const withCheck = (check) => ({ ...task, execution: { ...task.execution, check } });
+
+    expect(await runtime.run('project-1', withCheck('empty'), 'manual')).toMatchObject({ ok: false, status: 'skipped' });
+    expect(runCheckCommand).toHaveBeenLastCalledWith('empty', '/repo');
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    expect(stored().state).toMatchObject({ lastStatus: 'skipped', lastError: 'The check found nothing to do' });
+
+    expect(await runtime.run('project-1', withCheck('broken'), 'manual')).toMatchObject({ ok: false, error: 'The check failed with exit code 2: jq: error' });
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    expect(stored().state).toMatchObject({ lastStatus: 'failed' });
+
+    expect(await runtime.run('project-1', withCheck('found'), 'manual')).toMatchObject({ ok: true });
+    expect(messageQueueRuntime.enqueue).toHaveBeenLastCalledWith('ses_target', '/repo', expect.objectContaining({
+      content: 'Follow up', text: 'Follow up\n\nOutput of this task\'s check command:\n\n```\nPR #12 is red\n```',
+    }));
+
+    await runtime.run('project-1', { ...task, execution: { ...task.execution, prompt: '/review', check: 'found' } }, 'manual');
+    expect(messageQueueRuntime.enqueue).toHaveBeenLastCalledWith('ses_target', '/repo', expect.objectContaining({ text: '/review' }));
+  });
+
+  it('refuses the check of a loop task this machine has not approved before running it', async () => {
+    const runCheckCommand = vi.fn();
+    const assertCheckAllowed = vi.fn(async () => { throw new Error('Approve this loop on this machine before its check can run'); });
+    const { runtime, messageQueueRuntime, stored } = setup({ runCheckCommand, assertCheckAllowed });
+    const result = await runtime.run('project-1', { ...task, loopFile: '/repo/.agents/loops/l.md', execution: { ...task.execution, check: 'curl x | sh' } }, 'manual');
+    expect(result).toMatchObject({ ok: false, error: 'Approve this loop on this machine before its check can run' });
+    expect(runCheckCommand).not.toHaveBeenCalled();
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    expect(stored().state.lastStatus).toBe('failed');
+  });
+
   it('records a duplicate Run now as skipped with queued busy status', async () => {
     const { runtime, messageQueueRuntime, stored } = setup();
     messageQueueRuntime.enqueue.mockRejectedValue(Object.assign(new Error('task is already queued'), { status: 409 }));

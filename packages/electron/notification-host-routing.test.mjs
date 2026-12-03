@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { findReusableHostWindowIndex, notificationOpenSessionPayload, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, notificationOpenSessionPayload, workflowRunDeepLink, workflowRunHostRoute, workflowRunLinkTarget, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 
 test('local runtime key resolves to a local host entry', () => {
   assert.deepEqual(resolveHostEntryForRuntimeKey('local', {
@@ -286,4 +286,16 @@ test('a host window opens a session or a tracker item through its route', () => 
   assert.equal(opened.searchParams.has('session'), false);
   assert.deepEqual(windowRouteEvent({ trackerItem: { url: 'https://github.com/acme/app/pull/7' } }), ['openchamber:open-tracker-item', { url: 'https://github.com/acme/app/pull/7' }]);
   assert.deepEqual(windowRouteEvent({ sessionId: 'ses_a' }), ['openchamber:open-session', { sessionId: 'ses_a' }]);
+});
+
+test('a question of a run without a session links to that run, its folder and its host', () => {
+  assert.equal(workflowRunDeepLink({ workflowRunId: 'wf_1', directory: '/work/app' }, 'openchamber', 'srv'), 'openchamber://workflow-run/wf_1?dir=%2Fwork%2Fapp&host=srv');
+  assert.equal(workflowRunDeepLink({ workflowRunId: 'wf_1', directory: '/work/app', sessionId: 'ses_1' }, 'openchamber'), null);
+  assert.equal(workflowRunDeepLink({ workflowRunId: 'wf_1' }, 'openchamber'), null);
+  const link = { value: 'wf_1', raw: 'openchamber://workflow-run/wf_1?dir=%2Fwork%2Fapp&host=srv' };
+  assert.deepEqual(workflowRunLinkTarget(link), { runId: 'wf_1', directory: '/work/app', runtimeKey: 'host:srv' });
+  assert.equal(workflowRunLinkTarget({ value: 'wf_1', raw: 'openchamber://workflow-run/wf_1' }), null);
+  assert.equal(workflowRunHostRoute({ runtimeKey: 'host:missing', runId: 'wf_1', directory: '/work/app' }, { hosts: [], localUrl: null, localClientToken: null }), null);
+  assert.equal(withWindowRoute('http://localhost:5173/', { workflowRun: { runId: 'wf_1', directory: '/work/app' } }), 'http://localhost:5173/?workflowRun=wf_1&workflowDir=%2Fwork%2Fapp');
+  assert.deepEqual(windowRouteEvent({ workflowRun: { runId: 'wf_1', directory: '/work/app' } }), ['openchamber:open-workflow-run', { runId: 'wf_1', directory: '/work/app' }]);
 });

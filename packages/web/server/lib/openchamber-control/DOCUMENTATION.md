@@ -70,6 +70,12 @@ constructor retains its existing `Object.assign` behavior.
   reused session keeps its own permission mode, so the flag would be stored and
   never applied. The tool description tells the agent to set it only when the
   user asks, the same as `goal`.
+  Both actions take `check`, the editor's "Run only if" command
+  (`../scheduled-tasks/run-check.ts`): a string stored trimmed on the
+  execution, empty on update removes it, and update leaves it alone when the
+  field is absent. The command runs as the user, outside OpenCode's permission
+  rules; that is no more than a task with `permissionAutoAccept` already runs,
+  so it takes no extra confirmation.
   A `name` over 80 characters or a `prompt` over 20,000 characters after
   trimming is a 400 from either action that names the limit. The CLI exits
   non-zero with that message. The refused request applies none of its fields.

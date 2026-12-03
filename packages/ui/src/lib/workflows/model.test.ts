@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  canResumeWorkflowRun,
   groupWorkflowAgentsByPhase,
+  openWorkflowQuestions,
   workflowAgentDetailSchema,
   workflowRunSchema,
   workflowRunTotals,
@@ -44,6 +46,29 @@ describe('groupWorkflowAgentsByPhase', () => {
       [null, 1, 0, 0, 1],
       ['Extra', 1, 1, 0, 0],
     ]);
+  });
+
+  test('files steps under their phase and keeps a phase that only ran steps', () => {
+    const parsed = workflowRunSchema.parse({
+      ...run([agent('a', 'Audit', 'completed')], ['Audit']),
+      steps: [{ key: 's1', name: 'collect', phase: 'Prepare', state: 'completed', startedAt: 1, endedAt: 2, preview: '3 files' }],
+    });
+    expect(groupWorkflowAgentsByPhase(parsed).map((group) => [group.title, group.agents.length, group.steps.map((step) => step.name)])).toEqual([
+      ['Audit', 1, []],
+      ['Prepare', 0, ['collect']],
+    ]);
+  });
+
+  test('lists the open questions only while the run can still take an answer', () => {
+    const questions = [
+      { key: 'q1', question: 'Ship?', choices: ['Yes', 'No'], phase: null, askedAt: 1 },
+      { key: 'q2', question: 'Name?', choices: null, phase: null, askedAt: 1, answeredAt: 2, answer: { choice: null, note: 'Ada' } },
+    ];
+    const waiting = workflowRunSchema.parse({ ...run([], []), state: 'waiting', questions });
+    expect(openWorkflowQuestions(waiting).map((question) => question.key)).toEqual(['q1']);
+    expect(openWorkflowQuestions({ ...waiting, state: 'stopped' })).toEqual([]);
+    expect(canResumeWorkflowRun({ ...waiting, state: 'stopped' })).toBe(true);
+    expect(canResumeWorkflowRun({ ...waiting, state: 'stopped', version: 1 })).toBe(false);
   });
 });
 

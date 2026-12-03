@@ -75,6 +75,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -283,6 +284,7 @@ export const dict: Record<I18nKey, string> = {
   ...chatExchangeI18n['ja'],
   ...integrateConflictI18n['ja'],
   ...workflowsI18n['ja'],
+  ...workflowWebhooksI18n['ja'],
   ...subagentsI18n['ja'],
   ...sessionReferencesI18n['ja'],
   ...guestStatusViewI18n['ja'],
@@ -4077,6 +4079,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.useDefaults.hint': '各実行は開始時点で、設定 → セッション（またはプロジェクト独自の既定値）の既定モデル、思考レベル、エージェントを使います。',
   'sessions.scheduledTasks.editor.worktree.label': '各実行を新しいワークツリーで実行',
   'sessions.scheduledTasks.editor.worktree.hint': '各実行は専用のワークツリーとブランチを取得します。',
+  'sessions.scheduledTasks.editor.check.label': '実行条件',
+  'sessions.scheduledTasks.editor.check.hint': '各実行の前に、このコマンドをプロジェクトフォルダーで実行します。何も出力しないか終了コード 1 で終わった場合、その実行はスキップされます。それ以外の場合は、出力がプロンプトに追加されます。',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'ソースブランチ',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '実行後にワークツリーを削除',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '実行が終わるとワークツリーとブランチは削除されます。',

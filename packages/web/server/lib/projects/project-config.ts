@@ -10,12 +10,13 @@ import type { FileHandle } from 'node:fs/promises';
 import type { PlatformPath } from 'node:path';
 import type { JsonObject, JsonValue } from '../magic-prompts/runtime.js';
 import type { StorageSwitch } from '../project-context/contracts.js';
-import type { DiscoveredLoop, LoopDefinition } from '../scheduled-tasks/loops.js';
-import type { ScheduledTask, ScheduledTaskExecution, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
+import { isLoopCheckApproved, type DiscoveredLoop, type LoopDefinition } from '../scheduled-tasks/loops.js';
+import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
 import { resolvePlansDirectory } from './plans-directory.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
-import { MAX_TASK_NAME_LENGTH, MAX_TASK_PROMPT_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
+import { MAX_TASK_NAME_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
+import { normalizeExecution } from './scheduled-task-execution.js';
 import {
   EMPTY_SHARED_PROJECT_CONFIG,
   NOTES_TODOS_RELATIVE_PATH,
@@ -82,12 +83,9 @@ type SharedEntryMutation = (stored: JsonValue | undefined) => JsonValue | undefi
 
 const hasScheduleFields = (value: unknown): value is TaskScheduleSource & { kind?: unknown; weekdays?: unknown; date?: unknown; cron?: unknown } =>
   Boolean(value) && typeof value === 'object';
-const hasExecutionFields = (value: unknown): value is { prompt?: unknown; providerID?: unknown; modelID?: unknown; variant?: unknown; agent?: unknown; goalEnabled?: unknown; permissionAutoAccept?: unknown; useDefaults?: unknown; goalTokenBudget?: unknown } =>
-  Boolean(value) && typeof value === 'object';
 const hasTaskFields = (value: unknown): value is ScheduledTaskInput => Boolean(value) && typeof value === 'object';
 const hasObjectErrorFields = (value: unknown): value is { code?: unknown } => Boolean(value) && typeof value === 'object';
 const hasReadableErrorFields = (value: unknown): value is { code?: unknown; message?: unknown } => value !== null && value !== undefined;
-const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isInputArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isJsonArray = (value: JsonValue | undefined): value is JsonValue[] => Array.isArray(value);
@@ -265,49 +263,6 @@ const normalizeSchedule = (value: ScheduledTaskInput['schedule'], existingSchedu
   }
 
   return { kind, cron, timezone };
-};
-
-const normalizeExecution = (value: ScheduledTaskInput['execution'], targetSessionId: string | null): ScheduledTaskExecution => {
-  if (!hasExecutionFields(value)) {
-    throw new Error('execution is required');
-  }
-
-  const prompt = clampLength(asNonEmptyString(value.prompt) || '', MAX_TASK_PROMPT_LENGTH);
-  const providerID = asNonEmptyString(value.providerID);
-  const modelID = asNonEmptyString(value.modelID);
-  const variant = asNonEmptyString(value.variant);
-  const agent = asNonEmptyString(value.agent);
-  const goalEnabled = value.goalEnabled === true;
-  const permissionAutoAccept = value.permissionAutoAccept === true;
-  const useDefaults = value.useDefaults === true;
-  const goalTokenBudget = isFiniteNumber(value.goalTokenBudget)
-    && value.goalTokenBudget > 0
-    ? Math.floor(value.goalTokenBudget)
-    : undefined;
-
-  if (!prompt) {
-    throw new Error('execution.prompt is required');
-  }
-  if (!useDefaults && !targetSessionId && !providerID) {
-    throw new Error('execution.providerID is required');
-  }
-  if (!useDefaults && !targetSessionId && !modelID) {
-    throw new Error('execution.modelID is required');
-  }
-  if (targetSessionId && Boolean(providerID) !== Boolean(modelID)) throw new Error('execution providerID and modelID are required together');
-
-  const execution: ScheduledTaskExecution = { prompt };
-  if (providerID && modelID) {
-    execution.providerID = providerID;
-    execution.modelID = modelID;
-  }
-  if (useDefaults) execution.useDefaults = true;
-  if (variant) execution.variant = variant;
-  if (agent) execution.agent = agent;
-  if (goalEnabled) execution.goalEnabled = true;
-  if (goalEnabled && goalTokenBudget) execution.goalTokenBudget = goalTokenBudget;
-  if (permissionAutoAccept) execution.permissionAutoAccept = true;
-  return execution;
 };
 
 const normalizeTaskForStorage = (value: JsonValue | ScheduledTaskInput, options: NormalizeTaskOptions): ScheduledTask => {
@@ -875,7 +830,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
               {
                 ...task,
                 ...loop.definition,
-                execution: { ...task.execution, ...loop.definition.execution },
+                execution: { ...task.execution, ...loop.definition.execution, check: loop.definition.execution.check },
                 loopFile: loop.filePath,
               },
               {
@@ -1208,6 +1163,9 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     updateScheduledTaskStateIf,
     reconcileLoopTasks,
     setLoopApproval,
+    isLoopCheckApproved: async (projectID: string, loopFile: string, check: string) => (
+      isLoopCheckApproved(loopFile, check, readLoopApprovals(await readRawProjectConfigFromDisk(projectID)))
+    ),
     resolveProjectConfigPath,
   };
 };

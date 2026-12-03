@@ -75,6 +75,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -283,6 +284,7 @@ export const dict: Record<I18nKey, string> = {
   ...chatExchangeI18n['zh-TW'],
   ...integrateConflictI18n['zh-TW'],
   ...workflowsI18n['zh-TW'],
+  ...workflowWebhooksI18n['zh-TW'],
   ...subagentsI18n['zh-TW'],
   ...sessionReferencesI18n['zh-TW'],
   ...guestStatusViewI18n['zh-TW'],
@@ -4077,6 +4079,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.useDefaults.hint': '每次執行在開始時都會使用「設定 → 工作階段」（或專案自身預設值）中的預設模型、思考等級與代理。',
   'sessions.scheduledTasks.editor.worktree.label': '在全新 worktree 中執行每次執行',
   'sessions.scheduledTasks.editor.worktree.hint': '每次執行都會建立自己的 worktree 與分支。',
+  'sessions.scheduledTasks.editor.check.label': '僅在以下條件下執行',
+  'sessions.scheduledTasks.editor.check.hint': '每次執行前先在專案資料夾中執行此命令。如果它沒有任何輸出或以結束代碼 1 結束，就略過本次執行；否則會將其輸出附加到提示詞中。',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '來源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '執行結束後清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '執行結束後會移除 worktree 及其分支。',

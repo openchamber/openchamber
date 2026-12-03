@@ -33,16 +33,93 @@ export async function fetchProjectWorkflowRuns(directories: readonly string[]): 
   return workflowRunListSchema.parse(await response.json()).runs;
 }
 
+const savedTriggerSchema = z.union([
+  z.object({ cron: z.string(), timezone: z.string().optional() }),
+  z.object({ event: z.string(), args: z.record(z.string(), z.unknown()).optional() }),
+  z.object({ webhook: z.string(), events: z.array(z.string()).optional(), readOnly: z.boolean().optional() }),
+]).and(z.object({ nextFireAt: z.number().nullable().optional(), error: z.string().nullable().optional() }));
+
 const savedWorkflowListSchema = z.object({
-  workflows: z.array(z.object({ name: z.string().min(1), description: z.string().optional(), error: z.string().optional() })),
+  workflows: z.array(z.object({
+    name: z.string().min(1),
+    description: z.string().optional(),
+    error: z.string().optional(),
+    triggers: z.array(savedTriggerSchema).optional().catch(undefined),
+    approval: z.enum(['off', 'on', 'outdated']).optional().catch(undefined),
+    fingerprint: z.string().optional().catch(undefined),
+    queued: z.number().optional().catch(undefined),
+    webhook: z.object({
+      provider: z.string().nullable(),
+      relayUrl: z.string().nullable(),
+      directPath: z.string(),
+      secret: z.string().nullable(),
+      secretFromService: z.boolean(),
+      readOnly: z.boolean(),
+      github: z.string().nullable(),
+      blocked: z.boolean(),
+      relayError: z.string().nullable(),
+      log: z.array(z.object({
+        at: z.number(),
+        outcome: z.string(),
+        event: z.string().optional(),
+        deliveryId: z.string().optional(),
+        runId: z.string().optional(),
+        reason: z.string().optional(),
+      })),
+    }).nullable().optional().catch(null),
+    lastFire: z.object({
+      at: z.number(),
+      outcome: z.enum(['started', 'skipped', 'failed', 'queued']),
+      runId: z.string().optional(),
+      reason: z.string().optional(),
+    }).nullable().optional().catch(null),
+  })),
 });
 
 export type SavedWorkflow = z.infer<typeof savedWorkflowListSchema>['workflows'][number];
+export type SavedWorkflowTrigger = z.infer<typeof savedTriggerSchema>;
+export type SavedWorkflowWebhook = NonNullable<SavedWorkflow['webhook']>;
+export type WebhookTrigger = Extract<SavedWorkflowTrigger, { webhook: string }>;
+export const isWebhookTrigger = (trigger: SavedWorkflowTrigger): trigger is WebhookTrigger => 'webhook' in trigger;
+
+type WebhookTarget = { directory: string; name: string; secret?: string };
+
+const postWebhook = async (path: string, body: WebhookTarget, fallback: string) => {
+  const response = await runtimeFetch(`/api/openchamber/workflows/saved/webhook/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await failure(response, fallback);
+  return response.json();
+};
+
+const rotatedSchema = z.object({ githubError: z.string().nullable().optional() });
+const registeredSchema = z.object({ repository: z.string() });
+
+export const rotateWorkflowWebhook = async (input: { directory: string; name: string }) =>
+  rotatedSchema.parse(await postWebhook('rotate', input, 'Could not replace the webhook address'));
+
+export const setWorkflowWebhookSecret = async (input: { directory: string; name: string; secret: string }) => {
+  await postWebhook('secret', input, 'Could not save the webhook secret');
+};
+
+export const registerWorkflowWebhookOnGitHub = async (input: { directory: string; name: string }) =>
+  registeredSchema.parse(await postWebhook('github', input, 'Could not register the webhook on GitHub'));
 
 export async function fetchSavedWorkflows(directory: string): Promise<SavedWorkflow[]> {
   const response = await runtimeFetch('/api/openchamber/workflows/saved', { query: { directory } });
   if (!response.ok) throw await failure(response, 'Could not read saved workflows');
   return savedWorkflowListSchema.parse(await response.json()).workflows;
+}
+
+export async function setSavedWorkflowTriggers(input: { directory: string; name: string; enabled: boolean; fingerprint?: string | undefined }): Promise<void> {
+  const response = await runtimeFetch('/api/openchamber/workflows/saved/triggers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw await failure(response, 'Could not change the workflow triggers');
 }
 
 const startedSchema = z.object({ runId: z.string().min(1), sessionId: z.string().min(1) });
@@ -72,6 +149,15 @@ export async function fetchWorkflowAgentDetail(runId: string, key: string): Prom
 export async function deleteWorkflowRun(runId: string): Promise<void> {
   const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}`, { method: 'DELETE' });
   if (!response.ok) throw await failure(response, 'Could not delete the workflow run');
+}
+
+export async function answerWorkflowQuestion(runId: string, answer: { key: string; choice: string | null; note: string }): Promise<void> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}/answer`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(answer),
+  });
+  if (!response.ok) throw await failure(response, 'The workflow did not take the answer');
 }
 
 export async function sendWorkflowRunAction(runId: string, action: WorkflowRunAction): Promise<void> {

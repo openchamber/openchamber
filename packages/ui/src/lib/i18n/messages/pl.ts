@@ -75,6 +75,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -283,6 +284,7 @@ export const dict: Record<I18nKey, string> = {
   ...chatExchangeI18n['pl'],
   ...integrateConflictI18n['pl'],
   ...workflowsI18n['pl'],
+  ...workflowWebhooksI18n['pl'],
   ...subagentsI18n['pl'],
   ...sessionReferencesI18n['pl'],
   ...guestStatusViewI18n['pl'],
@@ -4082,6 +4084,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Każde uruchomienie bierze w chwili startu domyślny model, poziom myślenia i agenta z Ustawienia → Sesje (lub z ustawień projektu).',
   'sessions.scheduledTasks.editor.worktree.label': 'Uruchamiaj każde uruchomienie w świeżym worktree',
   'sessions.scheduledTasks.editor.worktree.hint': 'Każde uruchomienie dostaje własne worktree i gałąź.',
+  'sessions.scheduledTasks.editor.check.label': 'Uruchom tylko, jeśli',
+  'sessions.scheduledTasks.editor.check.hint': 'Przed każdym uruchomieniem wykonuje to polecenie w folderze projektu. Jeśli nic nie wypisze albo zakończy się kodem 1, uruchomienie jest pomijane. W przeciwnym razie jego wynik trafia do promptu.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Gałąź źródłowa',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Posprzątaj worktree po uruchomieniu',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Worktree i jego gałąź są usuwane po zakończeniu uruchomienia.',

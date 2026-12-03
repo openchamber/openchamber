@@ -74,6 +74,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -282,6 +283,7 @@ export const dict = {
   ...chatExchangeI18n['en'],
   ...integrateConflictI18n['en'],
   ...workflowsI18n['en'],
+  ...workflowWebhooksI18n['en'],
   ...subagentsI18n['en'],
   ...sessionReferencesI18n['en'],
   ...guestStatusViewI18n['en'],
@@ -4077,6 +4079,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Each run takes the default model, thinking level and agent from Settings → Sessions (or the project\'s own defaults) at the time it starts.',
   'sessions.scheduledTasks.editor.worktree.label': 'Run each run in a fresh worktree',
   'sessions.scheduledTasks.editor.worktree.hint': 'Each run gets its own worktree and branch.',
+  'sessions.scheduledTasks.editor.check.label': 'Run only if',
+  'sessions.scheduledTasks.editor.check.hint': 'Runs this command in the project folder before each run. If it prints nothing or exits with code 1, the run is skipped. Otherwise its output is added to the prompt.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Source branch',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Clean up worktree after run',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'The worktree and its branch are removed when the run ends.',

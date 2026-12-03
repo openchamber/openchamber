@@ -25,7 +25,8 @@ import {
   WORKFLOW_ANSWER_TOOL,
   CONTROL_ONLY_PARAMETER_PROPERTIES,
 } from '../openchamber-control/actions.js';
-import { MAX_AGENTS_PER_RUN, MAX_CONCURRENT_AGENTS } from '../workflows/runtime.js';
+import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
+import { SCHEDULE_ONLY_PARAMETER_NAMES, SCHEDULE_PARAMETER_NAMES, SCHEDULE_PARAMETER_OVERRIDES, SCHEDULE_FIELD_PROPERTIES } from './schedule-parameters.js';
 import {
   isAgentPrompt,
   RENDER_PAGE_CLOSED_IN_CHAT_NOTE,
@@ -162,14 +163,6 @@ const ACTIONS = new Set(Object.keys(AGENT_TOOL_ACTION_TITLES));
 const WEB_PARAMETER_NAMES = ['url', 'ref', 'selector', 'text', 'value', 'submit', 'direction', 'viewport', 'label', 'tabId', 'to', 'toSelector', 'key', 'paths', 'accept', 'dialog', 'gone', 'timeoutMs'];
 const MEMORY_ONLY_PARAMETER_NAMES = ['body', 'scope', 'memoryId', 'type'];
 const MEMORY_PARAMETER_NAMES = [...MEMORY_ONLY_PARAMETER_NAMES, 'title'];
-const SCHEDULE_ONLY_PARAMETER_NAMES = ['taskId', 'name', 'targetSessionId', 'daily', 'weekly', 'once', 'time', 'cron', 'timezone', 'disabled', 'permissionAutoAccept', 'runInWorktree', 'baseBranch', 'cleanupWorktree'];
-const SCHEDULE_PARAMETER_NAMES = [...SCHEDULE_ONLY_PARAMETER_NAMES, 'projectId', 'directory', 'prompt', 'model', 'variant', 'agent', 'goal', 'goalTokenBudget'];
-
-const SCHEDULE_PARAMETER_OVERRIDES = {
-  model: { type: 'string', description: 'provider/model; required unless targetSessionId is set. With targetSessionId, the task\'s model becomes that session\'s model; create the task without one to keep the session\'s own. A named model is checked against the catalog when the task is written' },
-  agent: { type: 'string', description: 'Default for a new session: OpenCode\'s default_agent, which can be plan; pass build for a task that edits files, any other agent only when the user asks. With targetSessionId, the task\'s agent becomes that session\'s agent; without one the session keeps its own' },
-};
-
 const MEMORY_PARAMETER_OVERRIDES = {
   title: { type: 'string', description: 'As the session index spells it; prefer it over memoryId for an entry you can see. On save: at most 60 characters, no date (the store keeps dates)' },
   scope: { type: 'string', enum: ['global', 'project', 'both'], description: 'global: about the user, every project. project: this codebase. Required for save and delete; read and list search both when omitted' },
@@ -222,17 +215,7 @@ const ALL_PARAMETER_PROPERTIES = {
   withStatus: { type: 'boolean' },
   role: { type: 'string', enum: ['all', 'user', 'assistant'] },
   name: { type: 'string' },
-  daily: { type: 'string', description: 'HH:mm' },
-  weekly: { type: 'string', description: 'Comma-separated weekdays, 0 is Sunday' },
-  once: { type: 'string', description: 'YYYY-MM-DD' },
-  time: { type: 'string', description: 'HH:mm for weekly or once' },
-  cron: { type: 'string' },
-  timezone: { type: 'string', description: 'IANA' },
-  disabled: { type: 'boolean' },
-  permissionAutoAccept: { type: 'boolean', description: 'New task sessions auto-accept permission requests; only when the user asks. Not with targetSessionId' },
-  runInWorktree: { type: 'boolean', description: 'Run each run in a fresh worktree of the project (git only); conflicts with targetSessionId' },
-  baseBranch: { type: 'string', description: 'Source ref the isolated run branches from (git only); default the checked-out HEAD at run time' },
-  cleanupWorktree: { type: 'boolean', description: 'False keeps the run\'s worktree and branch for review; default removes them when the run settles (git only)' },
+  ...SCHEDULE_FIELD_PROPERTIES,
   path: { type: 'string', description: 'Absolute, or relative to the session directory' },
   url: { type: 'string', description: 'http(s)' },
   ref: { type: 'string', description: 'An element from the last browser.snapshot, such as e12; reaches inside frames and shadow DOM' },
@@ -375,23 +358,6 @@ const TERMINAL_PARAMETER_PROPERTIES = {
   directory: { type: 'string', description: "terminal.list: an absolute folder to list instead of this session's" },
   sessionId: { type: 'string', description: 'terminal.read: a terminal id from terminal.list' },
   maxBytes: { type: 'integer', minimum: 1, maximum: 262144, description: 'terminal.read: how much of the end to return, 32768 by default, 262144 at most' },
-};
-
-const WORKFLOW_SCRIPT_DESCRIPTION = [
-  "JavaScript. It starts with export const meta = { name: 'audit-routes', description: 'One sentence', phases: ['Find', 'Audit'] }, then a body with top-level await and return.",
-  "The body sees: agent(prompt, { id, forkFrom, label, phase, agent, model, schema }) runs one agent in a fresh session and resolves to its final answer text, to the JSON value matching schema (JSON Schema: type, properties, required, items, enum; the agent hands it over through a checking tool), or to null when it failed. model is provider/model, optionally #variant; without it the agent runs on this session's model. The agent has none of this conversation, so the prompt carries everything it needs: paths, the question, what to answer. To branch, name a call with id and, once it has completed, pass forkFrom: that id to a later call: it runs in a fork of that agent's session, with its history and its agent and model unless given; ids are unique within a run, and a bad id or forkFrom fails the run.",
-  "parallel([() => agent(...), ...]) runs tasks together and waits for all of them: a barrier, resolving to their results, null for a failed one. pipeline(items, stage1, stage2, ...) runs each item through the stages on its own, each stage called as (previous, item, index) with previous the last stage's result (the item itself for the first), with no wait between stages; a stage that gives null ends that item as null; prefer it, and use parallel() between steps only when a step needs every earlier result at once, such as deduplicating across them. phase(title) groups the agents that follow under a title listed in meta.phases; inside parallel() or pipeline() pass phase to agent() instead. log(message) shows a line in the run. args is the JSON passed to workflow.run, {} when none was.",
-  `At most ${MAX_CONCURRENT_AGENTS} agents work at once and ${MAX_AGENTS_PER_RUN} per run. No imports, files, network, timers, Date.now(), new Date() or Math.random(): agents read and write files and run commands, the script only coordinates them, and a resumed run replays it.`,
-  "Return a short report value: each agent's full answer stays readable with workflow.result.",
-].join(' ');
-
-const WORKFLOW_PARAMETER_PROPERTIES = {
-  script: { type: 'string', description: WORKFLOW_SCRIPT_DESCRIPTION },
-  name: { type: 'string', description: 'A saved workflow, instead of script' },
-  args: { type: 'object', description: 'An object the script reads as args, such as { paths: [...] }' },
-  runId: { type: 'string', description: 'From workflow.run' },
-  agent: { type: 'string', description: "workflow.result: one agent's key or session id, from workflow.status" },
-  overwrite: { type: 'boolean', description: 'workflow.save: replace a saved workflow of the same name' },
 };
 
 const WORKFLOW_ANSWER_PARAMETER_PROPERTIES = {

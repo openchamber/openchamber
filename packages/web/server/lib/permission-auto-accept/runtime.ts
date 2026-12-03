@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { PERMISSION_MODES, isAutoAnsweringMode, isPermissionMode, toPermissionMode } from './modes.js';
-import { sessionParentId } from '../session-lineage.js';
+import { sessionWalkParentId } from '../session-lineage.js';
 import { isJsonObject, isString } from '../event-stream/guards.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type { Application } from '../shared/http-contracts.js';
@@ -150,7 +150,7 @@ export function createPermissionAutoAcceptRuntime({
   const rememberSession = (info: JsonValue | undefined, directoryHint: PermissionDirectory, { complete = false } = {}) => {
     if (!isSessionInfo(info)) return;
     const previous = sessions.get(info.id);
-    const parentID = sessionParentId(info)
+    const parentID = sessionWalkParentId(info)
       ?? (previous?.parentID !== undefined ? previous.parentID : (complete ? null : undefined));
     const directory = isString(info.directory) && info.directory
       ? info.directory

@@ -1,6 +1,11 @@
 import vm from 'node:vm';
 
+import { parseProgram } from 'psychoscript';
+
 import { isPlainObject, isString } from '../shared/guards.js';
+import { workflowProgram } from './sandbox.js';
+import { WorkflowTriggerError, readTriggerMeta } from './triggers/meta.js';
+import type { WorkflowTriggerMeta } from './triggers/meta.js';
 
 const WORKFLOW_SCRIPT_MAX_LENGTH = 100_000;
 const MAX_DESCRIPTION_LENGTH = 500;
@@ -14,10 +19,10 @@ type WorkflowText = Pick<string, 'length' | 'trim' | 'startsWith' | 'indexOf' | 
 };
 
 const isWorkflowString = (value: unknown): value is WorkflowText => isString(value);
-const isMetaObject = (value: unknown): value is { name?: unknown; description?: unknown; phases?: unknown } => isPlainObject(value);
+const isMetaObject = (value: unknown): value is { name?: unknown; description?: unknown; phases?: unknown; triggers?: unknown; concurrency?: unknown } => isPlainObject(value);
 
 export interface WorkflowScript {
-  meta: { name: string; description: string; phases: string[] };
+  meta: { name: string; description: string; phases: string[] } & WorkflowTriggerMeta;
   body: string;
 }
 
@@ -92,10 +97,15 @@ const readMeta = (literal: string) => {
     || !phases.every((phase): phase is WorkflowText => isWorkflowString(phase) && Boolean(phase.trim()) && phase.trim().length <= MAX_PHASE_TITLE_LENGTH)) {
     throw new WorkflowScriptError(`meta.phases, when given, is a list of at most ${MAX_PHASES} titles of at most ${MAX_PHASE_TITLE_LENGTH} characters`);
   }
-  return { name, description, phases: phases.map((phase) => phase.trim()) };
+  let triggers: WorkflowTriggerMeta;
+  try {
+    triggers = readTriggerMeta(value);
+  } catch (error) {
+    if (error instanceof WorkflowTriggerError) throw new WorkflowScriptError(error.message);
+    throw error;
+  }
+  return { name, description, phases: phases.map((phase) => phase.trim()), ...triggers };
 };
-
-export const wrapWorkflowBody = (body: string) => `(async () => {\n${body}\n})()`;
 
 export const parseWorkflowScript = (source: string): WorkflowScript => {
   if (!isWorkflowString(source) || !source.trim()) {
@@ -115,12 +125,11 @@ export const parseWorkflowScript = (source: string): WorkflowScript => {
   if (source[bodyStart] === ';') bodyStart += 1;
   const body = source.slice(bodyStart);
   if (/^\s*import\s[\s\S]*?from\s/m.test(body)) {
-    throw new WorkflowScriptError('A workflow cannot import modules; the body is plain JavaScript with agent(), parallel(), pipeline(), phase(), log() and args');
+    throw new WorkflowScriptError('A workflow cannot import modules; the body is plain JavaScript with agent(), ask(), step(), parallel(), pipeline(), phase(), log() and args');
   }
-  try {
-    new vm.Script(wrapWorkflowBody(body), { filename: `${meta.name}.workflow.js` });
-  } catch (error) {
-    throw new WorkflowScriptError(`The script does not compile: ${error instanceof Error ? error.message : String(error)}`);
+  const compiled = parseProgram(workflowProgram(body));
+  if (!compiled.ok) {
+    throw new WorkflowScriptError(`The script does not compile: ${compiled.error.message.replace(/^SyntaxError: /, '')}`);
   }
   for (const title of findPhaseCalls(body)) {
     if (meta.phases.length > 0 && !meta.phases.includes(title)) {

@@ -119,6 +119,8 @@ describe('subagents rail visibility', () => {
         currentPhase: null,
         phases: [],
         agents: [{ key: 'a1', label: 'a1', phase: null, state: 'running', sessionId: workflowChild.id, startedAt: 1 }],
+        steps: [],
+        questions: [],
         logs: [],
         createdAt: 1,
       });

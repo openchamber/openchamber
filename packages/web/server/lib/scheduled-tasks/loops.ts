@@ -6,16 +6,17 @@ import os from 'os';
 import path from 'path';
 import { parseMdFile, writeMdFile } from '../opencode/markdown-files.js';
 import { getAncestors, findWorktreeRoot } from '../opencode/config-files.js';
-import { MAX_TASK_NAME_LENGTH } from '../projects/task-text-limits.js';
+import { MAX_TASK_CHECK_LENGTH, MAX_TASK_NAME_LENGTH } from '../projects/task-text-limits.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
-import { isBoolean } from '../shared/object-guards.js';
+import { isBoolean, isString } from '../shared/object-guards.js';
+import type { JsonObject } from '../shared/json-values.js';
 
 export interface LoopDefinition {
   name: string;
   enabled: boolean;
   schedule: { kind: 'cron'; cron: string; timezone?: string };
-  execution: { prompt: string; providerID: string; modelID: string; agent?: string };
+  execution: { prompt: string; providerID: string; modelID: string; agent?: string; check?: string };
 }
 
 export interface LoopFile {
@@ -34,6 +35,7 @@ const isLoopFrontmatter = (value: unknown): value is {
   model?: unknown;
   timezone?: unknown;
   agent?: unknown;
+  check?: unknown;
   enabled?: unknown;
 } => Boolean(value && typeof value === 'object');
 
@@ -95,6 +97,16 @@ export const parseLoopDefinition = (filePath: string): LoopDefinition | null => 
     return null;
   }
 
+  if (frontmatter.check !== undefined && frontmatter.check !== null && !isString(frontmatter.check)) {
+    console.warn(`[loops] skipped ${filePath}: frontmatter "check" must be a shell command string`);
+    return null;
+  }
+  const check = asNonEmptyString(frontmatter.check)?.trim();
+  if (check && check.length > MAX_TASK_CHECK_LENGTH) {
+    console.warn(`[loops] skipped ${filePath}: frontmatter "check" exceeds ${MAX_TASK_CHECK_LENGTH} characters`);
+    return null;
+  }
+
   const timezone = asNonEmptyString(frontmatter.timezone);
   const agent = asNonEmptyString(frontmatter.agent);
   const schedule: LoopDefinition['schedule'] = { kind: 'cron', cron };
@@ -105,6 +117,7 @@ export const parseLoopDefinition = (filePath: string): LoopDefinition | null => 
     modelID: providerModel.modelId,
   };
   if (agent) execution.agent = agent;
+  if (check) execution.check = check;
 
   return {
     name,
@@ -117,6 +130,12 @@ export const parseLoopDefinition = (filePath: string): LoopDefinition | null => 
 export const loopFingerprint = (definition: LoopDefinition) => createHash('sha256')
   .update(JSON.stringify({ name: definition.name, schedule: definition.schedule, execution: definition.execution }))
   .digest('hex');
+
+export const isLoopCheckApproved = (loopFile: string, check: string, approvals: JsonObject) => {
+  if (path.dirname(path.resolve(loopFile)) === USER_LOOP_ROOT()) return true;
+  const definition = parseLoopDefinition(loopFile);
+  return definition !== null && definition.execution.check === check && approvals[loopFile] === loopFingerprint(definition);
+};
 
 export const setLoopFileEnabled = (filePath: string, enabled: boolean) => {
   if (!parseLoopDefinition(filePath)) {

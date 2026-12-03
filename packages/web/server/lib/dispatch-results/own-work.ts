@@ -31,7 +31,7 @@ export const createOwnWork = ({ jobs, sources, dispatched }: OwnWorkOptions) => 
         ...pulls.map(({ title }) => `wait: ${title}`),
         ...runs.filter(({ state }) => state === 'running').map(({ name }) => `workflow: ${name}`),
       ],
-      waitsOnAnswer: related.some(waitsOnAnswer) || runs.some(({ state }) => state === 'awaiting-approval'),
+      waitsOnAnswer: related.some(waitsOnAnswer) || runs.some(({ state }) => state === 'awaiting-approval' || state === 'waiting'),
     };
   };
 

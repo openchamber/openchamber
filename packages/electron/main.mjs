@@ -97,8 +97,9 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readDeepLinkQueryParam, readTrimmedString, sessionDeepLinkTarget, workflowRunDeepLink, workflowRunLinkTarget, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
+import { createWorkflowRunClicks } from './notification-workflow-run.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
 import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
 import { RUNTIME_CONFIG_SCRIPT, RUNTIME_CONFIG_SCRIPT_PATHNAME, createRuntimeConfigGate, injectRuntimeConfig, isRuntimeConfigFrame } from './packaged-runtime-config.mjs';
@@ -1212,6 +1213,8 @@ const maybeShowNativeNotification = (rawInput) => {
     } else if (process.platform === 'darwin') {
       app.focus({ steal: true });
     }
+    const runLink = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey));
+    if (runLink) handleDeepLinks([runLink]);
     const sessionTarget = notificationOpenSessionPayload(payload);
     if (sessionTarget) emitToPrimaryWindow('openchamber:open-session', sessionTarget);
     release();
@@ -1219,7 +1222,8 @@ const maybeShowNativeNotification = (rawInput) => {
 
   if (macNotifier?.available) {
     const tag = readTrimmedString(payload.tag) || null;
-    const url = notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
+    const url = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey))
+      ?? notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
     macNotifier.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
     if (sessionId) sessionsWithHelperNotifications.add(sessionId);
     return;
@@ -1646,16 +1650,6 @@ let mainWindowTrayActionsReady = false;
 let lastJumpListKey = '';
 const PENDING_SESSION_LINK_FALLBACK_MS = 10_000;
 
-const sessionDeepLinkTarget = (link) => {
-  const target = { sessionId: link.value };
-  if (readDeepLinkQueryParam(link.raw, 'source') === 'jump-list') target.requireKnownSession = true;
-  const messageId = readDeepLinkQueryParam(link.raw, 'message');
-  if (messageId) target.messageId = messageId;
-  const runtimeKey = runtimeKeyForDeepLinkHost(readDeepLinkQueryParam(link.raw, 'host'));
-  if (runtimeKey) target.runtimeKey = runtimeKey;
-  return target;
-};
-
 const takePendingSessionDeepLinks = () => {
   const taken = [];
   for (let index = pendingDeepLinks.length - 1; index >= 0; index -= 1) {
@@ -1706,16 +1700,6 @@ const parseDeepLink = (raw) => {
     if (url.searchParams.get('source') === 'jump-list'
       && (type !== 'session' || !isJumpListSessionId(value) || segments.length !== 1)) return null;
     return { type, value, raw: trimmed };
-  } catch {
-    return null;
-  }
-};
-
-const readDeepLinkQueryParam = (raw, name) => {
-  if (typeof raw !== 'string') return null;
-  try {
-    const value = new URL(raw).searchParams.get(name);
-    return value && value.trim() ? value.trim() : null;
   } catch {
     return null;
   }
@@ -1860,6 +1844,10 @@ const dispatchDeepLink = (link) => {
     void openNotificationLink(link);
     return;
   }
+  if (link.type === 'workflow-run') {
+    void workflowRunClicks.open(workflowRunLinkTarget(link));
+    return;
+  }
   if (link.type === 'extensions') {
     const url = extensionInstallUrl(link);
     if (!url) {
@@ -1904,7 +1892,7 @@ const handleDeepLinks = (urls) => {
   for (const raw of urls) {
     const parsed = parseDeepLink(raw);
     if (!parsed) continue;
-    if (parsed.type === NOTIFICATION_LINK_TYPE) {
+    if (parsed.type === NOTIFICATION_LINK_TYPE || parsed.type === 'workflow-run') {
       dispatchDeepLink(parsed);
       continue;
     }
@@ -2676,10 +2664,12 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
   }
 };
 
-const trackerItemClicks = createTrackerItemClicks({
+const clickDependencies = {
   app, getMainWindow: () => state.mainWindow, showWindow, emitToWindow, openMainWindow, openHostWindow, hostRoutingContext, log,
   isMainWindowReady: isMainWindowReadyForDeepLink,
-});
+};
+const trackerItemClicks = createTrackerItemClicks(clickDependencies);
+const workflowRunClicks = createWorkflowRunClicks(clickDependencies);
 
 const createAdditionalWindow = async (url, runtimeConfig = {}) => {
   if (!state.startupResolved || !url) return null;
@@ -4579,6 +4569,11 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
     case 'desktop_open_host_tracker_item':
       return trackerItemClicks.openInHostWindow(args);
+
+    case 'desktop_open_host_workflow_run':
+      return workflowRunClicks.openInHostWindow(args);
+    case 'desktop_take_pending_workflow_run':
+      return workflowRunClicks.take(browserWindow);
 
     case 'desktop_focus_main_window': {
       const sessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';

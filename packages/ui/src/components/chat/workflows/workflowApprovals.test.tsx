@@ -20,7 +20,7 @@ const sessionId = 'workflow-approvals';
 const directory = '/project';
 const runOf = (id: string): WorkflowRun => ({
     id, parentSessionId: sessionId, directory, name: `Workflow ${id}`, description: 'Review files',
-    state: 'awaiting-approval', attempt: 0, createdAt: 1, currentPhase: null, phases: [], agents: [], logs: [],
+    state: 'awaiting-approval', attempt: 0, createdAt: 1, currentPhase: null, phases: [], agents: [], steps: [], questions: [], logs: [],
 });
 const proposal = (id: string, messageID: string) => ({
     type: 'tool', tool: 'openchamber_workflow', id, callID: id, sessionID: sessionId, messageID,
@@ -151,4 +151,17 @@ test('the panel uses the decline endpoint and disables both buttons until it res
         finish();
         fetchSpy.mockRestore();
     }
+});
+
+test('opening a run brings the panel back to its question view, even on the run already shown', async () => {
+    const { openWorkflowRunInPanel } = await import('@/lib/workflows/panel');
+    seedRuns([{ ...runOf('asking'), state: 'waiting' }]);
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowsPanel directory={directory} />
+    </ParityProviders>));
+    const viewButton = (label: string) => host.querySelector<HTMLButtonElement>(`nav button[aria-label="${label}"]`);
+    await act(async () => viewButton('Log')?.click());
+    expect(viewButton('Log')?.getAttribute('aria-current')).toBe('page');
+    await act(async () => openWorkflowRunInPanel(directory, sessionId, 'asking'));
+    expect(viewButton('Agents')?.getAttribute('aria-current')).toBe('page');
 });

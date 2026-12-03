@@ -126,7 +126,7 @@ const openchamberWorkflowRunSchema = z.object({
 
 const openchamberWorkflowRunRemovedSchema = z.object({
   type: z.literal("openchamber:workflow-run-removed"),
-  properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1) }),
+  properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1).nullable() }),
 })
 
 const openchamberSpaceStreamSchema = z.object({

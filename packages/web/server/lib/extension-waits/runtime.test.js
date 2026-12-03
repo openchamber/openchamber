@@ -123,7 +123,7 @@ const createService = ({ start = () => ({ ok: true, state: { checks: 0 }, label:
   return { calls: requests.events, proxyServiceRequest, checked: () => requests.waitFor((call) => call.path === '/waits/check') };
 };
 
-const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, isSessionArchived = () => false, retryDelayMs = () => 5 } = {}) => {
+const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, isSessionArchived = () => false, retryDelayMs = () => 5, routeWake } = {}) => {
   let eventHandler = () => {};
   const clock = { now: 1_000_000 };
   // `catalogError` set: the catalog read fails with it.
@@ -148,6 +148,7 @@ const createRuntime = async ({ dataDir, catalog = [guest()], service = createSer
     timers,
     insideSpace,
     isSessionArchived,
+    routeWake,
   });
   runtimes.push(runtime);
   runtime.start({
@@ -241,6 +242,21 @@ describe('createExtensionWaitsRuntime', () => {
     expect(openCode.state.admitted[0].text).toContain('<openchamber-wait source="wait-kit/timer"');
     await removed();
     expect((await runtime.listWaits(SESSION)).waiting).toHaveLength(0);
+  });
+
+  it('hands a wake that routeWake takes to it instead of the session, and ends the wait', async () => {
+    const service = createService({ check: (body) => ({ results: body.waits.map((wait) => ({ id: wait.id, fired: true, summary: 'Done' })) }) });
+    const routed = [];
+    const routeWake = async (sessionID, wake, deliveryKey) => {
+      routed.push({ sessionID, wake, deliveryKey });
+      return true;
+    };
+    const { runtime, openCode, advance, removed } = await createRuntime({ service, routeWake });
+    const { waiting } = await runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'wait-kit/timer', args: { seconds: 5 } });
+    await advance(10_000);
+    await removed();
+    expect(routed).toEqual([{ sessionID: SESSION, deliveryKey: waiting.waitId, wake: expect.objectContaining({ metadata: expect.objectContaining({ outcome: 'fired', summary: 'Done' }) }) }]);
+    expect(openCode.state.admitted).toEqual([]);
   });
 
   it('tells clients what each session waits on, while it waits, wakes and after', async () => {

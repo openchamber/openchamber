@@ -6,7 +6,7 @@ import { isEnterpriseMode } from '../enterprise-mode.js';
 import { genericNotificationTitle, truncateNotificationText } from './message.js';
 import { createPullRequestNotifier } from './pull-request-notice.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
-import { buildSessionDeepLinkUrl, createTargetMetadataReader, createTurnReplies, resolveReplyTarget } from './session-target.js';
+import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadataReader, createTurnReplies, resolveReplyTarget, workflowRunOfQuestion } from './session-target.js';
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
 import { createPluginPush } from './plugin-push.js';
@@ -891,7 +891,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const { header, questionText } = ask;
-        const formSessionId = sessionId === LOCATION_SCOPED_FORM_SESSION_ID ? undefined : sessionId;
+        const formSessionId = sessionId === LOCATION_SCOPED_FORM_SESSION_ID || sessionId.startsWith('workflow-run:') ? undefined : sessionId;
 
         const texts = notificationTexts(localeOf(settings.locale));
         let title = /plan\s*mode/i.test(header)
@@ -924,16 +924,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         if (!isClaimCurrent(questionTag, claim)) return;
 
         if (settings.nativeNotificationsEnabled) {
-          const notificationPayload = {
-            kind: 'question',
-            title,
-            body,
-            tag: `question-${sessionId}`,
-            sessionId: formSessionId,
-            directory: notificationDirectory,
-            requireHidden: settings.notificationMode !== 'always',
-          };
-          showInOpenClients(notificationPayload);
+          const workflowRunId = workflowRunOfQuestion(formSessionId, isString(ask.id) ? ask.id : null);
+          const notificationPayload = { kind: 'question', title, body, tag: `question-${sessionId}`, sessionId: formSessionId, directory: notificationDirectory, workflowRunId };
+          showInOpenClients({ ...notificationPayload, requireHidden: settings.notificationMode !== 'always' });
         }
 
         void fanoutPush(
@@ -944,7 +937,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             claim,
             tag: `question-${sessionId}`,
             data: {
-              url: buildSessionDeepLinkUrl(formSessionId),
+              url: buildQuestionDeepLinkUrl(formSessionId, isString(ask.id) ? ask.id : null, notificationDirectory),
               sessionId: formSessionId,
               sessionName,
               type: 'question',

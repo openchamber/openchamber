@@ -6,12 +6,13 @@ import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
-import { groupWorkflowAgentsByPhase, type WorkflowRun } from '@/lib/workflows/model';
+import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, type WorkflowRun } from '@/lib/workflows/model';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { useWorkflowRunsStore, useWorkflowRun } from '@/lib/workflows/store';
 import { useUIStore } from '@/stores/useUIStore';
 import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
+import { WorkflowQuestionBlock } from './WorkflowQuestionBlock';
 import { useWorkflowRunAction, workflowRunLook } from './workflowRunPresentation';
 
 export const WorkflowRunCard: React.FC<{ sessionId: string; runId: string }> = ({ sessionId, runId }) => {
@@ -48,8 +49,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
   const look = workflowRunLook(run.state);
   const phases = React.useMemo(() => groupWorkflowAgentsByPhase(run), [run]);
   const busy = pending === run.id;
-  const isMobile = useUIStore((state) => state.isMobile);
-  const panelAvailable = !isMobile && !isVSCodeRuntime();
+  const panelAvailable = !isVSCodeRuntime();
 
   return (
     <div data-component="workflow-run" className="my-2 oc-tile rounded-xl px-3 py-2.5">
@@ -60,7 +60,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
             <TooltipTrigger asChild>
               <button
                 type="button"
-                onClick={() => openWorkflowRunInPanel(run.directory, run.parentSessionId, run.id)}
+                onClick={() => openWorkflowRunInPanel(run.directory, run.parentSessionId ?? `directory:${run.directory}`, run.id)}
                 aria-label={t('chat.workStatus.workflow.openRun', { name: run.name })}
                 className="min-w-0 truncate text-start typography-ui-label text-foreground/80 hover:text-foreground"
                 dir="auto"
@@ -95,6 +95,8 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
         </ol>
       ) : null}
 
+      <WorkflowQuestionBlock run={run} />
+
       {run.error && (run.state === 'failed' || run.state === 'stopped') ? (
         <p dir="auto" className="mt-2 text-[0.8125rem]" style={{ color: run.state === 'failed' ? 'var(--status-error)' : undefined }}>
           {run.error}
@@ -115,7 +117,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
             </Button>
           </ButtonTooltip>
         </div>
-      ) : run.state === 'running' ? (
+      ) : run.state === 'running' || run.state === 'waiting' ? (
         <div className="mt-3 flex items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.stop')} className="shrink-0">
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run.id, 'stop')}>
@@ -124,7 +126,7 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
             </Button>
           </ButtonTooltip>
         </div>
-      ) : run.state === 'failed' || run.state === 'stopped' ? (
+      ) : canResumeWorkflowRun(run) ? (
         <div className="mt-3 flex items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.resume')} className="shrink-0">
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run.id, 'resume')}>

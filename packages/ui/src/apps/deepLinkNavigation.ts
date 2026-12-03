@@ -16,9 +16,11 @@ import { useQuotaStore } from '@/stores/useQuotaStore';
 import type { QuotaProviderId } from '@/types';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { openSession } from '@/lib/router/openSessionFromRoute';
+import { openSession, openSessionForNotice } from '@/lib/router/openSessionFromRoute';
+import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
 import { isLinkIdentifier } from '@/lib/router/messageFocus';
 import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
+import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
 
 import { parseDeepLink, type DeepLinkIntent, type SessionsFilter, type ViewTarget } from './deepLinks';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
@@ -94,12 +96,26 @@ const execute = (intent: NavigationIntent): boolean => {
       openShortcutSession(intent);
       return true;
 
-    case 'session':
-      void openSession(intent.sessionId, { directory: intent.directory ?? null, messageId: intent.messageId ?? null });
+    case 'session': {
+      const { sessionId, workflowRunId } = intent;
+      if (!workflowRunId) {
+        void openSessionForNotice(sessionId, { directory: intent.directory ?? null, messageId: intent.messageId ?? null });
+        return true;
+      }
+      if (!handlers.showChat) return false;
+      handlers.showChat();
+      void openSession(sessionId, { directory: intent.directory ?? null }).then(() => openWorkflowRunFromLink(sessionId, workflowRunId));
       return true;
+    }
 
     case 'tracker-item':
       requestTrackerItemOpen({ url: intent.url, directory: intent.directory ?? null });
+      return true;
+
+    case 'workflow-run':
+      if (!handlers.showChat) return false;
+      handlers.showChat();
+      openTriggeredRunFromLink(intent.directory, intent.runId);
       return true;
 
     case 'new-session': {
@@ -242,7 +258,7 @@ export const notificationTapIntent = (data: NotificationTapData | null | undefin
   const fromData: DeepLinkIntent | null = sessionId ? { type: 'session', sessionId } : null;
   if (fromData && messageId && isLinkIdentifier(messageId)) fromData.messageId = messageId;
   const intent: DeepLinkIntent | null = fromUrl ?? fromData;
-  if ((intent?.type === 'session' || intent?.type === 'tracker-item') && serverId) intent.serverId = serverId;
+  if ((intent?.type === 'session' || intent?.type === 'tracker-item' || intent?.type === 'workflow-run') && serverId) intent.serverId = serverId;
   return intent;
 };
 

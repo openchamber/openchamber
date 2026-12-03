@@ -244,7 +244,8 @@ describe("createEventPipeline", () => {
       ],
       2,
     )
-    expect(events[0]).toEqual({ type: "openchamber.workflow-run", properties: { run } })
+    // A summary from an older server reads with no steps or questions.
+    expect(events[0]).toEqual({ type: "openchamber.workflow-run", properties: { run: { ...run, steps: [], questions: [] } } })
     expect(events[1]).toEqual({ type: "openchamber.workflow-run-removed", properties: { runId: "wf_one", parentSessionId: "ses_1" } })
   })
 

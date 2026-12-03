@@ -77,6 +77,7 @@ export const handleUiNotificationEvent = (notification: OpenchamberNotification,
     messageId,
     directory: directory || undefined,
     itemUrl: trimmedOrUndefined(notification.itemUrl),
+    workflowRunId: trimmedOrUndefined(notification.workflowRunId),
     runtimeKey: getRuntimeKey(),
     requireHidden: notification.kind === "plugin" ? true : notification.requireHidden === true,
   }).catch((error) => {

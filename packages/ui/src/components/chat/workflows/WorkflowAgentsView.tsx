@@ -18,9 +18,12 @@ import {
   workflowRunTotals,
   type WorkflowAgent,
   type WorkflowAgentDetail,
+  type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowStep,
 } from '@/lib/workflows/model';
 import { WorkflowAnswerBlock } from './WorkflowAnswerBlock';
+import { WorkflowQuestionBlock } from './WorkflowQuestionBlock';
 import { workflowAgentLook } from './workflowRunPresentation';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -51,22 +54,24 @@ const PhaseStrip: React.FC<{ run: WorkflowRun; groups: PhaseGroup[] }> = ({ run,
   return (
     <ScrollableOverlay outerClassName="overlay-scrollbar-wrapper--no-gutter" fillContainer={false} className="flex gap-1.5 pb-1">
       {titled.map((group) => {
-        const total = group.agents.length;
+        const others = [...group.steps.map((step) => step.state === 'completed'), ...group.questions.map((question) => Boolean(question.answer))];
+        const total = group.agents.length || others.length;
+        const finishedItems = group.agents.length > 0 ? group.done : others.filter(Boolean).length;
         const span = phaseSpan(group.agents);
-        const current = run.state === 'running' && run.currentPhase === group.title;
+        const current = (run.state === 'running' || run.state === 'waiting') && run.currentPhase === group.title;
         return (
           <div key={group.title} className="oc-tile min-w-[7.5rem] flex-1 rounded-lg px-2.5 py-2">
             <div className={cn('truncate typography-meta', current ? 'font-semibold text-foreground' : 'text-foreground')} dir="auto">{group.title}</div>
             <div className="mt-0.5 flex items-center gap-1.5 typography-micro text-muted-foreground">
-              {total > 0 ? <span className="tabular-nums" dir="auto">{`${group.done}/${total}`}</span> : <span>{t('workflows.panel.phase.waiting')}</span>}
-              {total > 0 ? <Duration start={span.start} end={span.end} className="ms-auto" /> : null}
+              {total > 0 ? <span className="tabular-nums" dir="auto">{`${finishedItems}/${total}`}</span> : <span>{t('workflows.panel.phase.waiting')}</span>}
+              {group.agents.length > 0 ? <Duration start={span.start} end={span.end} className="ms-auto" /> : null}
             </div>
             <div className="oc-tile-inset mt-1.5 h-1 overflow-hidden rounded-full">
               {total > 0 ? (
                 <div
                   className="h-full rounded-full"
                   style={{
-                    width: `${Math.round((group.done / total) * 100)}%`,
+                    width: `${Math.round((finishedItems / total) * 100)}%`,
                     background: group.failed > 0 ? 'var(--status-warning)' : 'var(--status-success)',
                   }}
                 />
@@ -195,6 +200,67 @@ const AgentRow: React.FC<{
   );
 };
 
+const StepRow: React.FC<{ step: WorkflowStep; open: boolean; onToggle: () => void }> = ({ step, open, onToggle }) => {
+  const { t } = useI18n();
+  const failed = step.state === 'failed';
+  return (
+    <>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        title={step.name}
+        className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md text-start typography-meta text-foreground/80 hover:text-foreground"
+      >
+        <Icon
+          name={failed ? 'close-circle' : 'braces'}
+          className={cn('size-3.5 shrink-0', !failed && 'text-muted-foreground')}
+          style={failed ? { color: 'var(--status-error)' } : undefined}
+          aria-label={t(failed ? 'workflows.panel.step.failed' : 'workflows.panel.step.completed')}
+        />
+        <span className="min-w-0 flex-1 truncate" dir="auto">{step.name}</span>
+        {step.replayed ? <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.workflow.agent.reused')}</span> : null}
+        <Duration start={step.replayed ? undefined : step.startedAt} end={step.endedAt} className="min-w-12 text-end typography-micro text-muted-foreground" />
+      </button>
+      {open ? (
+        <div className="oc-tile mb-1.5 ms-5 rounded-lg px-3 py-2.5">
+          {failed
+            ? <p className="typography-meta" style={{ color: 'var(--status-error)' }}>{step.error}</p>
+            : <pre dir="auto" className="whitespace-pre-wrap break-words font-mono typography-micro text-foreground">{step.preview ?? t('workflows.panel.step.noResult')}</pre>}
+        </div>
+      ) : null}
+    </>
+  );
+};
+
+const QuestionRow: React.FC<{ question: WorkflowQuestion }> = ({ question }) => {
+  const { t } = useI18n();
+  const answer = question.answer ? [question.answer.choice, question.answer.note].filter(Boolean).join(' · ') : null;
+  return (
+    <div title={answer ? `${question.question}\n${answer}` : question.question} className="flex h-7 w-full min-w-0 items-center gap-2 typography-meta text-foreground/80">
+      <Icon
+        name="question"
+        className={cn('size-3.5 shrink-0', answer !== null && 'text-muted-foreground')}
+        style={answer === null ? { color: 'var(--status-warning)' } : undefined}
+        aria-label={t(answer === null ? 'chat.workflow.state.waiting' : 'workflows.panel.question.answered')}
+      />
+      <span className="min-w-0 flex-1 truncate" dir="auto">{question.question}</span>
+      {answer ? <span className="max-w-[45%] shrink-0 truncate typography-micro text-muted-foreground" dir="auto">{answer}</span> : null}
+    </div>
+  );
+};
+
+type PhaseRow =
+  | { kind: 'step'; step: WorkflowStep; at: number }
+  | { kind: 'question'; question: WorkflowQuestion; at: number }
+  | { kind: 'agent'; agent: WorkflowAgent; at: number };
+
+const phaseRows = (group: PhaseGroup): PhaseRow[] => [
+  ...group.steps.map((step): PhaseRow => ({ kind: 'step', step, at: step.startedAt })),
+  ...group.questions.map((question): PhaseRow => ({ kind: 'question', question, at: question.askedAt })),
+  ...group.agents.map((agent): PhaseRow => ({ kind: 'agent', agent, at: agent.startedAt ?? Number.POSITIVE_INFINITY })),
+].sort((left, right) => left.at - right.at);
+
 type SpendColumns = { tokens: boolean; cost: boolean };
 
 const spendText = (agents: readonly WorkflowAgent[], columns: SpendColumns): string | null => {
@@ -232,12 +298,13 @@ export const WorkflowAgentsView: React.FC<{ run: WorkflowRun; directory: string 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-3 py-3" disableHorizontal>
+        <WorkflowQuestionBlock run={run} />
         <PhaseStrip run={run} groups={groups} />
         {groups.map((group) => {
-          if (group.agents.length === 0) return null;
+          if (group.agents.length === 0 && group.steps.length === 0 && group.questions.length === 0) return null;
           const key = group.title ?? '';
           const finished = group.done + group.failed === group.agents.length;
-          const foldedByDefault = run.state === 'running' && finished;
+          const foldedByDefault = (run.state === 'running' || run.state === 'waiting') && finished;
           const expanded = foldedByDefault === toggledPhases.has(key);
           const model = phaseModel(group.agents);
           const spend = spendText(group.agents, columns);
@@ -253,11 +320,19 @@ export const WorkflowAgentsView: React.FC<{ run: WorkflowRun; directory: string 
                 <span className="min-w-0 truncate" dir="auto">{group.title ?? t('chat.workflow.phase.unphased')}</span>
                 {model ? <span className="min-w-0 truncate font-normal" dir="ltr">{`· ${model}`}</span> : null}
                 {spend ? <span className="ms-auto shrink-0 tabular-nums font-normal" dir="ltr">{spend}</span> : null}
-                <span className={cn('shrink-0 tabular-nums font-normal', !spend && 'ms-auto')} dir="auto">
-                  {spend ? `· ${group.done}/${group.agents.length}` : `${group.done}/${group.agents.length}`}
-                </span>
+                {group.agents.length > 0 ? (
+                  <span className={cn('shrink-0 tabular-nums font-normal', !spend && 'ms-auto')} dir="auto">
+                    {spend ? `· ${group.done}/${group.agents.length}` : `${group.done}/${group.agents.length}`}
+                  </span>
+                ) : null}
               </button>
-              {expanded ? group.agents.map((agent) => {
+              {expanded ? phaseRows(group).map((row) => {
+                if (row.kind === 'question') return <QuestionRow key={`question:${row.question.key}`} question={row.question} />;
+                if (row.kind === 'step') {
+                  const stepKey = `step:${row.step.key}`;
+                  return <StepRow key={stepKey} step={row.step} open={openAgents.has(stepKey)} onToggle={() => flip(setOpenAgents, stepKey)} />;
+                }
+                const { agent } = row;
                 const sessionId = agent.sessionId;
                 return (
                   <AgentRow
@@ -281,7 +356,7 @@ export const WorkflowAgentsView: React.FC<{ run: WorkflowRun; directory: string 
         {run.startedAt !== undefined ? (
           <>
             <span aria-hidden>·</span>
-            <Duration start={run.startedAt} end={run.state === 'running' ? undefined : run.endedAt ?? run.startedAt} />
+            <Duration start={run.startedAt} end={run.state === 'running' || run.state === 'waiting' ? undefined : run.endedAt ?? run.startedAt} />
           </>
         ) : null}
         {totals.measured > 0 ? (

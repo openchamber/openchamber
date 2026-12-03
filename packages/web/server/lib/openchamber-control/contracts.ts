@@ -48,6 +48,7 @@ export interface ControlInput {
   goal?: unknown;
   goalTokenBudget?: unknown;
   permissionAutoAccept?: unknown;
+  check?: unknown;
   runInWorktree?: unknown;
   cleanupWorktree?: unknown;
   baseBranch?: unknown;

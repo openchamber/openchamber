@@ -1,9 +1,10 @@
-import { asNonEmptyString, isBoolean } from '../shared/guards.js';
+import { asNonEmptyString, isBoolean, isString } from '../shared/guards.js';
 import { OpenChamberControlError } from './error.js';
 import type { ControlInput } from './contracts.js';
 
 interface TaskExecution {
   prompt: string;
+  check?: string;
   providerID?: string;
   modelID?: string;
   agent?: string;
@@ -91,6 +92,9 @@ const buildSchedule = (input: ControlInput): TaskSchedule => {
 };
 
 const assertPermissionAutoAccept = (input: ControlInput, targetSessionId: ControlInput['targetSessionId']) => {
+  if (input.check !== undefined && input.check !== null && !isString(input.check)) {
+    throw new OpenChamberControlError('check must be a string', 400);
+  }
   if (input.permissionAutoAccept !== undefined && !isBoolean(input.permissionAutoAccept)) {
     throw new OpenChamberControlError('permissionAutoAccept must be a boolean', 400);
   }
@@ -141,6 +145,7 @@ export const buildScheduledTask = (input: ControlInput) => {
     },
   };
   if (hasText(input.agent)) task.execution.agent = input.agent.trim();
+  if (hasText(input.check)) task.execution.check = input.check.trim();
   if (hasText(input.variant)) task.execution.variant = input.variant.trim();
   if (input.goal === true) task.execution.goalEnabled = true;
   if (goalTokenBudget !== undefined) task.execution.goalTokenBudget = goalTokenBudget;
@@ -168,7 +173,7 @@ export const patchScheduledTask = (existing: ControlTask & { id: string }, input
     delete execution.variant;
     delete execution.useDefaults;
   }
-  for (const field of ['variant', 'agent'] as const) {
+  for (const field of ['variant', 'agent', 'check'] as const) {
     if (input[field] === undefined) continue;
     const value = asNonEmptyString(input[field]);
     if (value) execution[field] = value;

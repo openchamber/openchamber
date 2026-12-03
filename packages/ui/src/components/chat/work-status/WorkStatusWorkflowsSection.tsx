@@ -4,10 +4,9 @@ import { Icon } from '@/components/icon/Icon';
 import { useWorkflowRunAction, workflowAgentLook, workflowRunLook } from '@/components/chat/workflows/workflowRunPresentation';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
-import { groupWorkflowAgentsByPhase, isWorkflowRunOpen, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
+import { canResumeWorkflowRun, groupWorkflowAgentsByPhase, isWorkflowRunOpen, type WorkflowAgent, type WorkflowRun } from '@/lib/workflows/model';
 import { openWorkflowRunInPanel } from '@/lib/workflows/panel';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
-import { useUIStore } from '@/stores/useUIStore';
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { useOpenChildSession } from './useOpenChildSession';
@@ -37,8 +36,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
   const runs = useSessionWorkflowRuns(sessionId);
   const openChildSession = useOpenChildSession(directory);
   const { pending, act } = useWorkflowRunAction();
-  const isMobile = useUIStore((state) => state.isMobile);
-  const panelAvailable = !isMobile && !isVSCodeRuntime();
+  const panelAvailable = !isVSCodeRuntime();
   const [toggled, setToggled] = React.useState<ReadonlySet<string>>(() => new Set());
 
   useReportWorkStatusPresence('workflows', runs.length > 0);
@@ -75,8 +73,10 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                     <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run.id, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
                     <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
                   </>
-                ) : run.state === 'failed' || run.state === 'stopped' ? (
+                ) : canResumeWorkflowRun(run) ? (
                   <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
+                ) : run.state === 'waiting' ? (
+                  <WorkStatusValue tone="warning">{t(look.labelKey)}</WorkStatusValue>
                 ) : progress ? (
                   <WorkStatusValue tone="muted">{progress}</WorkStatusValue>
                 ) : null}
@@ -105,10 +105,10 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
         </>
       );
     }
-    if (run.state === 'running') {
+    if (run.state === 'running' || run.state === 'waiting') {
       return <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
     }
-    if (run.state === 'failed' || run.state === 'stopped') {
+    if (canResumeWorkflowRun(run)) {
       return <WorkStatusRowAction disabled={busy} onClick={() => act(run.id, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
     }
     return null;

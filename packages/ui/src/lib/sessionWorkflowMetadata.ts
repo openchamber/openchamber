@@ -15,3 +15,9 @@ export const isWorkflowAgentSession = (session: Session | null | undefined): boo
 export const workflowAgentParentId = (metadata: Metadata | undefined): string | undefined => (
   parseMetadata(workflowAgentLinkSchema, metadata).data?.openchamber.parentID
 );
+
+const runAgentSchema = z.object({ openchamber: z.object({ kind: z.literal('workflow-agent'), parentKind: z.literal('run') }) });
+
+export const isSessionlessWorkflowAgent = (session: Session | null | undefined): boolean => (
+  parseMetadata(runAgentSchema, session?.metadata).success
+);

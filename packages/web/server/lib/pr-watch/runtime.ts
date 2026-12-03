@@ -140,6 +140,7 @@ export interface PrWatchOptions {
   dataDir: string;
   readSettings?: () => Promise<SettingsDocument | null>;
   readArchiveState?: (sessionID: string) => Promise<'active' | 'archived' | 'unknown'>;
+  routeWake?: (sessionID: string, wake: ReturnType<typeof buildWakeMessage>, deliveryKey: string) => Promise<boolean>;
   insideSpace?: boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -336,6 +337,7 @@ export function createPrWatchRuntime({
   dataDir,
   readSettings = async () => null,
   readArchiveState = async () => 'active',
+  routeWake = async () => false,
   insideSpace = false,
   fetchImpl = fetch,
   now = Date.now,
@@ -535,6 +537,11 @@ export function createPrWatchRuntime({
     const archive = await readArchiveState(sessionID).catch(() => 'unknown');
     if (!isCurrent(watch)) return undefined;
     if (archive !== 'active') return archive === 'archived' ? drop(...watchesOf(sessionID)) : retry(watch, 'could not read whether the session is archived');
+    try {
+      if (await routeWake(sessionID, buildWakeMessage(watch), `${keyOf(watch)}@${watch.startedAt}`)) return drop(watch);
+    } catch (error) {
+      return retry(watch, failureMessage(error) ?? String(error));
+    }
     if (!watch.wake.messageID) {
       watch.wake.messageID = createMessageId(now());
       await persist();
@@ -761,40 +768,4 @@ export function createPrWatchRuntime({
     stop,
     flush: () => writePromise,
   };
-}
-
-type PrWatchRuntime = ReturnType<typeof createPrWatchRuntime>;
-type PrWatchRouteBody = PublicPrWatchSnapshot | PrWatchStopResult | { error: unknown };
-
-export interface PrWatchRouteResponse {
-  status: (status: number) => PrWatchRouteResponse;
-  json: (body: PrWatchRouteBody) => void;
-}
-
-export interface PrWatchRouteApp {
-  get: (route: string, handler: (req: { params: { sessionID?: string }; query: { url?: unknown } }, res: PrWatchRouteResponse) => Promise<void>) => void;
-  delete: PrWatchRouteApp['get'];
-}
-
-export function registerPrWatchRoutes(app: PrWatchRouteApp, runtime: PrWatchRuntime) {
-  const respondError = (res: PrWatchRouteResponse, cause: unknown, fallback: string) => {
-    res.status(hasHttpStatus(cause) ? cause.status : 500).json({ error: failureMessage(cause) ?? fallback });
-  };
-
-  app.get('/api/pr-watch', async (_req, res) => {
-    try {
-      await runtime.load();
-      res.json(runtime.snapshot());
-    } catch (error) {
-      respondError(res, error, 'Failed to load pull request watches');
-    }
-  });
-
-  app.delete('/api/pr-watch/sessions/:sessionID', async (req, res) => {
-    try {
-      res.json(await runtime.unwatch(req.params.sessionID, req.query.url));
-    } catch (error) {
-      respondError(res, error, 'Failed to stop watching the pull request');
-    }
-  });
 }

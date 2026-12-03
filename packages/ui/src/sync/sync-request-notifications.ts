@@ -13,6 +13,7 @@ import { toast } from "@/components/ui"
 import { appendErrorNotification } from "./notification-store"
 import { recordSessionError, responseBodyOf, summarizeOpenCodeError } from "./session-error-log"
 import { openSessionFromToast } from "./session-navigation"
+import { revealPanelQuestion } from "@/lib/workflows/panel"
 import { revealRequest, revealWaitingPage } from "./request-reveal"
 import { getPermissionToastKey, showPermissionNeededToast } from "./permission-toast"
 import { type DirectoryEventBatch, getDirectoryEventState } from "./directory-event-batch"
@@ -165,6 +166,7 @@ export const notifyWaitingPage = (event: Extract<SyncEvent, { type: "openchamber
       onClick: () => {
         revealWaitingPage(sessionID)
         openSessionFromToast(sessionID, directory)
+        revealPanelQuestion(sessionID, directory)
       },
     },
   })

@@ -54,7 +54,7 @@ import {
 } from '@/lib/desktopBoot';
 import type { RecoveryVariant } from '@/components/onboarding/DesktopConnectionRecovery';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { openSession, openSessionLink } from '@/lib/router/openSessionFromRoute';
+import { openSession, openSessionForNotice, openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { parseRoute } from '@/lib/router';
 import { beginLastSessionRestore, type LastSessionRestoreResult } from '@/sync/last-session-restore';
 import { markSessionViewed } from '@/sync/notification-store';
@@ -517,7 +517,7 @@ function App({ apis }: AppProps) {
       if (openSessionInOwningHostWindow(sessionId, String(detail?.runtimeKey ?? '').trim(), messageId)) return;
       // A session event carries the owning directory; a link carries none and
       // lets the opener resolve it from the global session list.
-      void openSession(sessionId, { directory, messageId, requireKnownSession: detail?.requireKnownSession === true });
+      void openSessionForNotice(sessionId, { directory, messageId, requireKnownSession: detail?.requireKnownSession === true });
     };
 
     window.addEventListener('openchamber:open-session', handler as EventListener);

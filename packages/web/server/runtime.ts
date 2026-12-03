@@ -119,6 +119,7 @@ import { isAutoModel, JEV_BACKGROUND_TIMEOUT_MS } from './lib/routing/defaults.j
 import { createMessageSearchRuntime } from './lib/message-search/runtime.js';
 import { applyOwnedArchiveState } from './lib/opencode/proxy.js';
 import { createScheduledTasksRuntime } from './lib/scheduled-tasks/runtime.js';
+import { createRunCheckCommand } from './lib/scheduled-tasks/run-check.js';
 import { createReadSessionDefaults, resolveSessionDefaults } from './lib/scheduled-tasks/session-defaults.js';
 import { createChatsScope } from './lib/scheduled-tasks/chats-scope.js';
 import { createChatDirectoryCleanupRuntime } from './lib/chat-directories/runtime.js';
@@ -145,8 +146,9 @@ import { createExtensionWaitsRuntime } from './lib/extension-waits/runtime.js';
 import { createLaterPages } from './lib/openchamber-control/later-pages.js';
 import { createMergeFollowRuntime } from './lib/github/merge-follow.js';
 import { createWorkflowAgentSessions } from './lib/workflows/agent-session.js';
-import { createWorkflowRuntime, lightenWorkflowRun } from './lib/workflows/runtime.js';
-import { createWorkflowRunStore } from './lib/workflows/store.js';
+import { createWorkflowServices } from './lib/workflows/services.js';
+import { isWorkflowTriggerOwner } from './lib/workflows/triggers/runtime.js';
+import { createWebhookServerOptions } from './lib/workflows/webhooks/server-options.js';
 import { createSharePagesRuntime } from './lib/share-pages/runtime.js';
 import { createSharePageStore } from './lib/share-pages/store.js';
 import {
@@ -1353,7 +1355,8 @@ const prWatchRuntime = createPrWatchRuntime({
   broadcastUiEvent: broadcastOpenChamberUiEvent,
   dataDir: OPENCHAMBER_DATA_DIR,
   readSettings: () => readSettingsFromDiskMigrated(),
-  readArchiveState: (sessionID) => openChamberSessionService.sessionArchive.archiveState(sessionID),
+  readArchiveState: async (sessionID) => (isWorkflowTriggerOwner(sessionID) ? 'active' : openChamberSessionService.sessionArchive.archiveState(sessionID)),
+  routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
 });
 prWatchRuntime.start(globalMessageStreamHub);
@@ -1365,7 +1368,8 @@ const extensionWaitsRuntime = createExtensionWaitsRuntime({
   getOpenCodeAuthHeaders,
   dataDir: OPENCHAMBER_DATA_DIR,
   broadcastUiEvent: broadcastOpenChamberUiEvent,
-  isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
+  isSessionArchived: (sessionID) => !isWorkflowTriggerOwner(sessionID) && openChamberSessionService.sessionArchive.isArchived(sessionID),
+  routeWake: (...wake) => workflowRuntime.triggers.receiveWake(...wake),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
 });
 extensionWaitsRuntime.start(globalMessageStreamHub);
@@ -1392,18 +1396,38 @@ const workflowAgentSessions = createWorkflowAgentSessions({
   waitForOpenCodeReady: (...args) => waitForOpenCodeReady(...args),
   globalEventHub: globalMessageStreamHub,
 });
-const workflowRuntime = createWorkflowRuntime({
-  store: createWorkflowRunStore({ fsPromises, path, dataDir: OPENCHAMBER_DATA_DIR, lighten: lightenWorkflowRun }),
+function announceWaitingPage(change: { type: string; sessionId: string; callId: string; title?: string; directory?: string | null; restored?: boolean }) {
+  sessionRuntime.trackWaitingPage(change);
+  if (change.type === 'waiting') {
+    const payload = {
+      type: 'openchamber:page-waiting',
+      properties: { sessionID: change.sessionId, directory: change.directory, page: { id: change.callId, title: change.title } },
+    };
+    broadcastOpenChamberUiEvent(payload);
+    if (!change.restored) void maybeSendPushForTrigger(payload);
+    extensionSessionEvents.processPayload(payload, change.directory ?? undefined);
+    return;
+  }
+  const settled = {
+    type: 'openchamber:page-settled',
+    properties: { sessionID: change.sessionId, pageID: change.callId },
+  };
+  broadcastOpenChamberUiEvent(settled);
+  void maybeSendPushForTrigger(settled);
+  extensionSessionEvents.processPayload(settled);
+}
+const workflowRuntime = createWorkflowServices({
+  dataDir: OPENCHAMBER_DATA_DIR, fsPromises, path,
   agentSessions: workflowAgentSessions,
   postSynthetic: workflowAgentSessions.postSynthetic,
   broadcast: (event) => broadcastOpenChamberUiEvent(event),
   isEnabled: isWorkflowToolEnabled,
   startsWithoutApproval: (sessionID) => sessionLead.startsWorkflowWithoutApproval(sessionID),
-  fsPromises,
-  path,
-});
-void workflowRuntime.start().catch((error) => {
-  console.warn('[workflows] failed to restore runs:', error?.message ?? error);
+  onQuestionChange: announceWaitingPage,
+  pushQuestion: (event) => maybeSendPushForTrigger(event),
+  readSettings: readWorkflowSettings,
+  extensionWaits: extensionWaitsRuntime, prWatch: prWatchRuntime, openCodeHub: globalMessageStreamHub,
+  webhooks: createWebhookServerOptions({ crypto, relayKeyStore, readSettings: readSettingsFromDiskMigrated }),
 });
 const sharePagesRuntime = createSharePagesRuntime({
   crypto,
@@ -1431,6 +1455,7 @@ const receivedPagesRuntime = createReceivedPagesRuntime({
 globalMessageStreamHub.subscribeStatus((status) => {
   if (status?.type !== 'connect') return;
   void workflowRuntime.deliverPending();
+  void workflowRuntime.resumeInterrupted();
   void sharePagesRuntime.poll();
 });
 
@@ -1923,6 +1948,10 @@ const scheduledChatsScope = createChatsScope(OPENCHAMBER_CHATS_DIR);
 const scheduledWorktreeBridge = createUnregisteredScheduledWorktreeBridge();
 const scheduledTasksRuntime = createScheduledTasksRuntime({
   projectConfigRuntime,
+  runCheckCommand: createRunCheckCommand({
+    spawn,
+    buildEnv: (directory) => environmentRuntime.applyToDirectory(directory, { ...process.env, PATH: buildAugmentedPath() }, { refresh: true }),
+  }),
   chatsScope: scheduledChatsScope,
   readSessionMetadata: readStoredSessionMetadata,
   messageQueueRuntime,
@@ -2206,26 +2235,7 @@ const openChamberControlService = createOpenChamberControlService({
   isRenderToolEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.agentRenderToolEnabled !== false,
   isSecretToolEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.agentSecretToolEnabled !== false,
   secretFiles, savedSecrets: savesSecrets ? createSavedSecrets({ store: environmentStore, projectIdFor: environmentRuntime.projectIdFor }) : null,
-  onPageWaitChange: (change) => {
-    sessionRuntime.trackWaitingPage(change);
-    if (change.type === 'waiting') {
-      const payload = {
-        type: 'openchamber:page-waiting',
-        properties: { sessionID: change.sessionId, directory: change.directory, page: { id: change.callId, title: change.title } },
-      };
-      broadcastOpenChamberUiEvent(payload);
-      void maybeSendPushForTrigger(payload);
-      extensionSessionEvents.processPayload(payload, change.directory ?? undefined);
-      return;
-    }
-    const settled = {
-      type: 'openchamber:page-settled',
-      properties: { sessionID: change.sessionId, pageID: change.callId },
-    };
-    broadcastOpenChamberUiEvent(settled);
-    void maybeSendPushForTrigger(settled);
-    extensionSessionEvents.processPayload(settled);
-  },
+  onPageWaitChange: announceWaitingPage,
   notifyUser: async (input) => {
     const settings = await readSettingsFromDiskMigrated().catch(() => null);
     if (settings?.agentNotifyToolEnabled !== true) {
@@ -2810,6 +2820,7 @@ async function main(options: WebUiServerOptions = {}) {
     onShareState: (shareId) => {
       void sharePagesRuntime.handleShareState(shareId).catch(() => undefined);
     },
+    onHookEvent: () => void workflowRuntime.webhooks.poll(),
     allowPassiveHost: process.env.OPENCHAMBER_RELAY_HOST === 'on'
       || (process.env.OPENCHAMBER_RELAY_HOST !== 'off' && process.env.OPENCHAMBER_ELECTRON_DEV !== '1'),
     hasRelayDemand: async () => {

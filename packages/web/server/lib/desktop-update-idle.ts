@@ -1,3 +1,5 @@
+import { isWorkflowQuestionPageId } from './workflows/engine/questions.js';
+
 export type DesktopUpdateIdle = { state: 'idle' | 'busy' | 'unknown' };
 type State = DesktopUpdateIdle['state'];
 
@@ -5,7 +7,7 @@ export type SessionStateReader = {
   getSessionStateSnapshot: () => Readonly<Record<string, { status: string }>>;
   getSessionActivitySnapshot: () => Readonly<Record<string, { type: string }>>;
   getPendingBlockingRequestsSnapshot: () => Readonly<Record<string, {
-    permissions: readonly unknown[]; forms: readonly unknown[]; pages: readonly unknown[];
+    permissions: readonly unknown[]; forms: readonly unknown[]; pages: readonly { id: string }[];
   }>>;
 };
 
@@ -21,7 +23,8 @@ export function workingSessionIds(runtime: SessionStateReader): Set<string> | nu
     if (phase.type === 'busy') active.add(id);
   }
   for (const [id, pending] of Object.entries(runtime.getPendingBlockingRequestsSnapshot())) {
-    if (pending.permissions.length || pending.forms.length || pending.pages.length) active.add(id);
+    const pages = pending.pages.filter((page) => !isWorkflowQuestionPageId(page.id));
+    if (pending.permissions.length || pending.forms.length || pages.length) active.add(id);
   }
   for (const [id, { status }] of Object.entries(sessions)) {
     if (status === 'busy' || status === 'retry') active.add(id);

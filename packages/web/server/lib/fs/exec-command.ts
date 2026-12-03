@@ -86,8 +86,8 @@ export const stopActiveCommands = async () => {
   await Promise.all(kills);
 };
 
-export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, maxOutputBytes, spawn, execEnv, commandTimeoutMs }: CommandOptions & {
-  spawn: typeof nodeSpawn; execEnv: NodeJS.ProcessEnv; commandTimeoutMs: number;
+export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, maxOutputBytes, spawn, execEnv, commandTimeoutMs, windowsVerbatimArguments = false }: CommandOptions & {
+  spawn: typeof nodeSpawn; execEnv: NodeJS.ProcessEnv; commandTimeoutMs: number; windowsVerbatimArguments?: boolean;
 }) => {
   if (admissionClosed) {
     return Promise.resolve<CapturedCommandResult>({
@@ -107,6 +107,7 @@ export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, 
       cwd: resolvedCwd,
       env: execEnv,
       windowsHide: true,
+      windowsVerbatimArguments,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });

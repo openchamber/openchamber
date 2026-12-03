@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  areWebhooksBlocked,
   isCredentialListRequest,
   isEnterpriseMode,
   isNetworkAccessBlocked,
@@ -60,6 +61,7 @@ describe('enterprise policy', () => {
       relayUrl: null,
       jev: null,
       allowNetworkAccess: false,
+      allowWebhooks: false,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -91,6 +93,7 @@ describe('enterprise policy', () => {
       relayUrl: 'wss://relay.acme.test/ws',
       jev: { url: 'https://llm.acme.test/v1', model: 'acme-jev', apiKey: 'k' },
       allowNetworkAccess: false,
+      allowWebhooks: false,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -186,6 +189,21 @@ describe('enterprise policy', () => {
       .toEqual(['https://github.com/acme/ext']);
     expect(readEnterprisePolicy(machine({}, { env: { ...env, OPENCHAMBER_ENTERPRISE_MODE: '1' } })).allowedExtensions)
       .toEqual(['https://github.com/me/ext', 'https://github.com/me/other']);
+  });
+
+  describe('webhooks', () => {
+    it('are blocked in enterprise mode unless the policy file or, without a governing file, the environment allows them', () => {
+      expect(areWebhooksBlocked(machine({}))).toBe(false);
+      expect(areWebhooksBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }))).toBe(true);
+      expect(areWebhooksBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "allowWebhooks": true}' }))).toBe(false);
+      expect(areWebhooksBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1' } }))).toBe(true);
+      expect(areWebhooksBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_ALLOW_WEBHOOKS: '1' } }))).toBe(false);
+      expect(areWebhooksBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }, { env: { OPENCHAMBER_ALLOW_WEBHOOKS: '1' } }))).toBe(true);
+    });
+
+    it('stay blocked when the policy file is broken', () => {
+      expect(areWebhooksBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "allowWebhooks": true' }))).toBe(true);
+    });
   });
 
   describe('network access', () => {

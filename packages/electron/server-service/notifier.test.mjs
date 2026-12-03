@@ -8,6 +8,10 @@ test('a notification for a session opens that session when clicked', () => {
   assert.deepEqual(JSON.parse(line), { title: 'Agent finished', body: 'Release notes are ready', url: 'openchamber://session/ses_a%2Fb', tag: 'ses_a/b', id: null, thread: 'ses_a/b', sound: null });
 });
 
+test('a question of a run without a session opens that run in its folder when clicked', () => {
+  assert.equal(JSON.parse(notifierLine({ title: 'Input needed', workflowRunId: 'wf_1', directory: '/work/app' })).url, 'openchamber://workflow-run/wf_1?dir=%2Fwork%2Fapp&host=local');
+});
+
 test('a notification without a session or title still has a title and opens nothing', () => {
   assert.deepEqual(JSON.parse(notifierLine({ body: 'Update ready', tag: 'update' })), { title: 'OpenChamber', body: 'Update ready', url: null, tag: 'update', id: null, thread: 'update', sound: null });
 });
