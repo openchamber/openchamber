@@ -118,4 +118,19 @@ describe('scheduledTaskEditorDraft.buildScheduledTaskPayload', () => {
     const payload = buildScheduledTaskPayload(draft);
     expect('cleanupWorktree' in payload).toBe(false);
   });
+
+  test('a stored check reads back into the editor and saves trimmed', () => {
+    const draft = toDraft({ ...baseTask, execution: { ...baseTask.execution, check: 'gh issue list' } }, defaults);
+    expect(draft.execution.check).toBe('gh issue list');
+    expect(toDraft(baseTask, defaults).execution.check).toBe('');
+
+    const payload = buildScheduledTaskPayload({ ...draft, execution: { ...draft.execution, check: '  gh issue list  \n' } });
+    expect(payload.execution?.check).toBe('gh issue list');
+  });
+
+  test('an empty check is left out, so saving removes it', () => {
+    const draft = toDraft({ ...baseTask, execution: { ...baseTask.execution, check: 'gh issue list' } }, defaults);
+    const payload = buildScheduledTaskPayload({ ...draft, execution: { ...draft.execution, check: '   ' } });
+    expect(payload.execution && 'check' in payload.execution).toBe(false);
+  });
 });

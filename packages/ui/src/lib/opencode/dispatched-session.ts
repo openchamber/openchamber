@@ -3,7 +3,7 @@ import { z } from "zod"
 
 import type { Message } from "./model"
 
-export type DispatchedSessionState = "completed" | "error" | "cancelled"
+type DispatchedSessionState = "completed" | "error" | "cancelled"
 
 export type DispatchedSessionResult = {
   sessionID: string

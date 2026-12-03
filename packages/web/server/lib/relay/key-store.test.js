@@ -25,7 +25,7 @@ const readJson = (filePath) => JSON.parse(fs.readFileSync(filePath, 'utf8'));
 const writeJson = (filePath, value) => fs.writeFileSync(filePath, JSON.stringify(value));
 
 // Settings accessors over a real settings.json, strict like the app's.
-const makeStore = ({ writeSettingsToDisk } = {}) => {
+const makeStore = ({ removeLegacySettings } = {}) => {
   const readSettingsStrict = async () => {
     try {
       return JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
@@ -38,9 +38,12 @@ const makeStore = ({ writeSettingsToDisk } = {}) => {
     fsPromises: fs.promises,
     path,
     dataDir,
-    readSettingsFromDiskMigrated: async () => readSettingsStrict().catch(() => ({})),
     readSettingsStrict,
-    writeSettingsToDisk: writeSettingsToDisk ?? (async (next) => writeJson(settingsPath(), next)),
+    removeLegacySettings: removeLegacySettings ?? (async (keys) => {
+      const next = await readSettingsStrict();
+      for (const key of keys) delete next[key];
+      writeJson(settingsPath(), next);
+    }),
     logger: { warn: () => {} },
   });
 };
@@ -144,7 +147,7 @@ describe('relay key store', () => {
     const signing = makePair();
     writeJson(settingsPath(), { relaySigningKey: signing });
     const store = makeStore({
-      writeSettingsToDisk: async () => {
+      removeLegacySettings: async () => {
         throw new Error('disk full');
       },
     });

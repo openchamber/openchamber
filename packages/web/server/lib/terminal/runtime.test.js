@@ -577,7 +577,7 @@ describe('terminal runtime', () => {
     } finally { await harness.runtime.shutdown(); }
   });
 
-  it('rejects invalid and unsupported login modes', async () => {
+  it('rejects invalid login modes and an explicit shell without login mode', async () => {
     const harness = createHarness({
       fs: {
         promises: {
@@ -600,6 +600,73 @@ describe('terminal runtime', () => {
       }
       expect(harness.processes).toHaveLength(0);
     } finally { await harness.runtime.shutdown(); }
+  });
+
+  it('starts the first Auto shell with login mode before shells without it', async () => {
+    const previousShell = process.env.OPENCHAMBER_TERMINAL_SHELL;
+    const previousUserShell = process.env.SHELL;
+    process.env.OPENCHAMBER_TERMINAL_SHELL = '/bin/sh';
+    process.env.SHELL = '/bin/zsh';
+    const executables = new Set(['/bin/sh', '/bin/zsh']);
+    const harness = createHarness({
+      searchPathFor: (name) => executables.has(`/bin/${name}`) ? `/bin/${name}` : null,
+      isExecutable: (candidate) => executables.has(candidate),
+    });
+    const shellOf = (spawned) => process.platform === 'win32' ? spawned.shell : spawned.args[4];
+    const argsOf = (spawned) => process.platform === 'win32' ? spawned.args : spawned.args.slice(5);
+    try {
+      const created = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-login', cwd: '/repo', shell: 'auto', loginShell: true } }, created);
+      expect(created.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(1);
+      expect(shellOf(harness.processes[0])).toBe('/bin/zsh');
+      expect(argsOf(harness.processes[0])).toEqual(['-l']);
+
+      const plain = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-plain', cwd: '/repo', shell: 'auto', loginShell: false } }, plain);
+      expect(plain.statusCode).toBe(200);
+      expect(shellOf(harness.processes[1])).toBe('/bin/sh');
+      expect(argsOf(harness.processes[1])).toEqual([]);
+    } finally {
+      if (previousShell === undefined) delete process.env.OPENCHAMBER_TERMINAL_SHELL;
+      else process.env.OPENCHAMBER_TERMINAL_SHELL = previousShell;
+      if (previousUserShell === undefined) delete process.env.SHELL;
+      else process.env.SHELL = previousUserShell;
+      await harness.runtime.shutdown();
+    }
+  });
+
+  it('falls back to an Auto shell without login mode when none can log in', async () => {
+    const previousShell = process.env.OPENCHAMBER_TERMINAL_SHELL;
+    process.env.OPENCHAMBER_TERMINAL_SHELL = '/bin/sh';
+    const harness = createHarness({
+      searchPathFor: (name) => name === 'sh' ? '/bin/sh' : null,
+      isExecutable: (candidate) => candidate === '/bin/sh',
+    });
+    try {
+      const created = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-fallback', cwd: '/repo', shell: 'auto', loginShell: true } }, created);
+      expect(created.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(1);
+      expect(harness.processes[0].args).not.toContain('-l');
+
+      const restarted = createResponse();
+      await harness.routes.post.get('/api/terminal/:sessionId/restart')({ params: { sessionId: 'term-auto-fallback' }, body: { shell: 'auto', loginShell: true } }, restarted);
+      expect(restarted.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(2);
+      expect(harness.processes[1].args).not.toContain('-l');
+
+      const command = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-command', cwd: '/repo', mode: 'command', command: 'printf ready', shell: 'auto', loginShell: true } }, command);
+      expect(command.statusCode).toBe(200);
+      expect(harness.processes).toHaveLength(3);
+      expect(harness.processes[2].args).not.toContain('-l');
+      expect(harness.processes[2].args).toContain('-c');
+    } finally {
+      if (previousShell === undefined) delete process.env.OPENCHAMBER_TERMINAL_SHELL;
+      else process.env.OPENCHAMBER_TERMINAL_SHELL = previousShell;
+      await harness.runtime.shutdown();
+    }
   });
 
   it('preserves the running process when a replacement shell is unavailable', async () => {

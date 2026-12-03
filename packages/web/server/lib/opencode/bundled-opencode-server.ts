@@ -2,20 +2,21 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isRecord } from '../shared/object-guards.js';
+import { PROCESS_TITLES, titleArg, titledExecutable } from '../process-title.js';
 
 const ENTRY = 'serve.mjs';
 const MANIFEST = path.join('assets', 'manifest.json');
 const MIN_BUNDLED_NODE_MAJOR = 22;
 const MIN_BUNDLED_NODE_MINOR_FOR_22 = 16;
 const MIN_BUNDLED_NODE_MAJOR_AFTER_22 = 24;
-const nodeCompatibilityCache = new Map<string, boolean>();
+const nodeVersionCache = new Map<string, string>();
 
 export type BundledOpenCodeServerLaunch = {
   binary: string;
   args: string[];
   env: Record<string, string>;
   wrapperType: 'bundled-server';
+  nodeVersion: string | null;
 };
 
 const entries = (directories: ReadonlyArray<string | null | undefined>): string[] => directories
@@ -39,16 +40,124 @@ const isFile = (candidate: string): boolean => {
   }
 };
 
-const isLinuxMusl = (): boolean => {
-  if (process.platform !== 'linux') return false;
+const LDD_PROBE_BYTES = 8192;
+const LDD_PATH = '/usr/bin/ldd';
+const ALPINE_RELEASE_PATH = '/etc/alpine-release';
+
+const PT_INTERP = 3;
+const MAX_PROGRAM_HEADERS = 256;
+const MAX_INTERPRETER_BYTES = 4096;
+
+export type LibcProbe = {
+  read: (file: string, offset: number, length: number) => Buffer | null;
+  realpath: (file: string) => string | null;
+  exists: (file: string) => boolean;
+};
+
+type Libc = 'musl' | 'glibc' | null;
+
+const readAt = (file: string, offset: number, length: number): Buffer | null => {
+  let fd: number;
   try {
-    const report: unknown = process.report?.getReport?.();
-    if (!isRecord(report) || !isRecord(report.header)) return false;
-    return !report.header.glibcVersionRuntime;
+    fd = fs.openSync(file, 'r');
   } catch {
-    return false;
+    return null;
+  }
+  try {
+    const buffer = Buffer.alloc(length);
+    const read = fs.readSync(fd, buffer, 0, length, offset);
+    return buffer.subarray(0, read);
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
   }
 };
+
+const elfInterpreter = (file: string, probe: LibcProbe): string | null => {
+  const header = probe.read(file, 0, 64);
+  if (!header || header.length < 52 || header.toString('latin1', 0, 4) !== '\x7fELF') return null;
+  const is64 = header[4] === 2;
+  const le = header[5] === 1;
+  const u16 = (buf: Buffer, at: number) => (le ? buf.readUInt16LE(at) : buf.readUInt16BE(at));
+  const u32 = (buf: Buffer, at: number) => (le ? buf.readUInt32LE(at) : buf.readUInt32BE(at));
+  const word = (buf: Buffer, at: number) => (is64
+    ? Number(le ? buf.readBigUInt64LE(at) : buf.readBigUInt64BE(at))
+    : u32(buf, at));
+  if (is64 && header.length < 64) return null;
+  const phoff = word(header, is64 ? 0x20 : 0x1C);
+  const phentsize = u16(header, is64 ? 0x36 : 0x2A);
+  const phnum = u16(header, is64 ? 0x38 : 0x2C);
+  if (phentsize < (is64 ? 56 : 32) || phnum === 0 || phnum > MAX_PROGRAM_HEADERS) return null;
+  const table = probe.read(file, phoff, phentsize * phnum);
+  if (!table || table.length < phentsize * phnum) return null;
+  for (let at = 0; at < table.length; at += phentsize) {
+    if (u32(table, at) !== PT_INTERP) continue;
+    const offset = word(table, at + (is64 ? 0x08 : 0x04));
+    const size = Math.min(word(table, at + (is64 ? 0x20 : 0x10)), MAX_INTERPRETER_BYTES);
+    const interp = probe.read(file, offset, size);
+    return interp ? interp.toString('latin1').replace(/\0[\s\S]*$/, '') : null;
+  }
+  return null;
+};
+
+const realpathOrNull = (file: string): string | null => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return null;
+  }
+};
+
+const defaultLibcProbe: LibcProbe = { read: readAt, realpath: realpathOrNull, exists: fs.existsSync };
+
+const libcFromInterpreter = (interpreter: string | null): Libc => {
+  if (!interpreter) return null;
+  if (interpreter.includes('ld-musl-')) return 'musl';
+  if (interpreter.includes('ld-linux')) return 'glibc';
+  return null;
+};
+
+const libcFromLdd = (probe: LibcProbe): Libc => {
+  if (probe.realpath(LDD_PATH)?.includes('ld-musl-')) return 'musl';
+  const text = probe.read(LDD_PATH, 0, LDD_PROBE_BYTES)?.toString('latin1');
+  if (!text) return null;
+  if (text.includes('GNU C Library') || text.includes('GNU libc')) return 'glibc';
+  if (text.includes('musl')) return 'musl';
+  return null;
+};
+
+const detectLibc = (execPath: string, probe: LibcProbe): Libc => (
+  libcFromInterpreter(elfInterpreter(execPath, probe))
+  ?? libcFromLdd(probe)
+  ?? (probe.exists(ALPINE_RELEASE_PATH) ? 'musl' : null)
+);
+
+export const createLinuxMuslCheck = ({
+  platform = process.platform,
+  execPath = process.execPath,
+  probe = defaultLibcProbe,
+}: { platform?: NodeJS.Platform; execPath?: string; probe?: LibcProbe } = {}): (() => boolean) => {
+  let cached: boolean | undefined;
+  return () => {
+    if (cached !== undefined) return cached;
+    if (platform !== 'linux') {
+      cached = false;
+      return cached;
+    }
+    let libc: Libc;
+    try {
+      libc = detectLibc(execPath, probe);
+    } catch {
+      return false;
+    }
+    if (libc === null) return false;
+    cached = libc === 'musl';
+    return cached;
+  };
+};
+
+const isLinuxMusl = createLinuxMuslCheck();
 
 export const isSupportedBundledNodeVersion = (version: string | undefined | null): boolean => {
   if (!version) return false;
@@ -59,16 +168,18 @@ export const isSupportedBundledNodeVersion = (version: string | undefined | null
   return major >= MIN_BUNDLED_NODE_MAJOR_AFTER_22 || (major === MIN_BUNDLED_NODE_MAJOR && minor >= MIN_BUNDLED_NODE_MINOR_FOR_22);
 };
 
-export const canRunBundledOpenCodeServer = (
-  resolveNodeBinary: () => string | null | undefined,
-): boolean => {
-  if (!process.versions.bun) {
-    return Boolean(process.versions.electron) || isSupportedBundledNodeVersion(process.versions.node);
+const fileIdentity = (file: string): string => {
+  try {
+    const stat = fs.statSync(file);
+    return `${file}:${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return file;
   }
-  const nodeBinary = resolveNodeBinary()?.trim();
-  if (!nodeBinary) return false;
-  const key = canonicalPath(nodeBinary);
-  const cached = nodeCompatibilityCache.get(key);
+};
+
+const externalNodeVersion = (nodeBinary: string): string => {
+  const key = fileIdentity(canonicalPath(nodeBinary));
+  const cached = nodeVersionCache.get(key);
   if (cached !== undefined) return cached;
   const result = spawnSync(nodeBinary, [
     '-e',
@@ -80,15 +191,32 @@ export const canRunBundledOpenCodeServer = (
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   const output = result.status === 0 ? result.stdout.trim() : '';
-  const supported = output !== 'bun' && isSupportedBundledNodeVersion(output);
-  nodeCompatibilityCache.set(key, supported);
-  return supported;
+  nodeVersionCache.set(key, output);
+  return output;
+};
+
+export const bundledOpenCodeNodeVersion = (resolveNodeBinary: () => string | null | undefined): string | null => {
+  if (!process.versions.bun) return process.versions.node ?? null;
+  const nodeBinary = resolveNodeBinary()?.trim();
+  if (!nodeBinary) return null;
+  const version = externalNodeVersion(nodeBinary);
+  return version && version !== 'bun' ? version : null;
+};
+
+export const canRunBundledOpenCodeServer = (
+  resolveNodeBinary: () => string | null | undefined,
+): boolean => {
+  if (!process.versions.bun) {
+    return Boolean(process.versions.electron) || isSupportedBundledNodeVersion(process.versions.node);
+  }
+  return isSupportedBundledNodeVersion(bundledOpenCodeNodeVersion(resolveNodeBinary));
 };
 
 export const resolvePackageBundledOpenCodeServerDir = (
   moduleUrl: string = import.meta.url,
+  isMusl: () => boolean = isLinuxMusl,
 ): string | null => {
-  if (isLinuxMusl()) return null;
+  if (isMusl()) return null;
   const moduleDir = path.dirname(fileURLToPath(moduleUrl));
   const buildRoot = path.resolve(moduleDir, '..', '..', '..');
   if (path.basename(buildRoot) !== 'build') return null;
@@ -127,10 +255,11 @@ export const bundledOpenCodeServerLaunch = (
   entry: string,
   resolveNodeBinary: () => string | null | undefined,
 ): BundledOpenCodeServerLaunch => ({
-  binary: process.versions.bun ? (resolveNodeBinary() || 'node') : process.execPath,
-  args: [entry],
+  binary: process.versions.bun ? (resolveNodeBinary() || 'node') : titledExecutable(PROCESS_TITLES.openCode),
+  args: [titleArg(PROCESS_TITLES.openCode), entry],
   env: bundledServerEnv(),
   wrapperType: 'bundled-server',
+  nodeVersion: bundledOpenCodeNodeVersion(resolveNodeBinary),
 });
 
 export const isRetiredBundledCliSetting = (configured: string): boolean => {

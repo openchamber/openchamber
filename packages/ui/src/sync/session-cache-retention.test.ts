@@ -71,8 +71,12 @@ function setup(surface: "desktop" | "mobile" | "vscode" = "desktop", recordsFor 
       const all = recordsFor(sessionID)
       // The fixture uses the upstream cursor's time boundary; IDs intentionally
       // do not sort chronologically across assistant steps.
-      const boundary: { id: string; time: number } | null = options?.cursor
+      // A cut window's cursor names only the oldest kept record (`olderMessagesCursor`).
+      const decoded: { id: string; time?: number } | null = options?.cursor
         ? JSON.parse(Buffer.from(options.cursor, "base64url").toString()) : null
+      const boundary = decoded
+        ? { id: decoded.id, time: decoded.time ?? all.find(({ info }) => info.id === decoded.id)?.info.time.created ?? 0 }
+        : null
       const eligible = boundary ? all.filter(({ info }) => info.time.created < boundary.time
         || (info.time.created === boundary.time && info.id < boundary.id)) : all
       const page = eligible.slice(-limit)
@@ -338,10 +342,11 @@ describe("session cache retention", () => {
     expect(env.messages("s0")).toBeDefined()
   })
 
-  // One extension sized from the prompt density of the first page, with 20%
-  // headroom, capped by the surface's record ceiling. 13-record turns: desktop
-  // reads 100 + 72 (13 turns), mobile 50 + 150 (15 turns, at its 200 ceiling).
-  for (const [surface, expected, limits] of [["desktop", 172, [100, 72]], ["mobile", 200, [50, 150]]] as const) {
+  // 13-record turns. Desktop opens with OpenCode's page of 200 and keeps back
+  // to the tenth prompt (130 records). Mobile keeps its small first page and
+  // one extension sized from its prompt density, with 20% headroom, capped by
+  // its 200-record ceiling: 50 + 150 (15 turns).
+  for (const [surface, expected, limits] of [["desktop", 130, [200]], ["mobile", 200, [50, 150]]] as const) {
     test(`${surface}: cold navigation expands toward ten turns and publishes once`, async () => {
       const env = setup(surface, (id) => transcript(id, 20, 12))
       const store = env.childStores.ensureChild("/repo", { bootstrap: false })

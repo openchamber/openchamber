@@ -102,6 +102,7 @@ describe('loadHistoryUntilMessage', () => {
     const renderHarness = (options: {
         pages: ChatMessageEntry[][];
         complete?: boolean;
+        initialLoading?: boolean;
         hasMessageRow?: (messageId: string, messages: ChatMessageEntry[]) => boolean;
     }) => {
         const dom = installMinimalDom();
@@ -109,6 +110,7 @@ describe('loadHistoryUntilMessage', () => {
         const root = createRoot(dom.container);
         let messages: ChatMessageEntry[] = [userMessage('msg_9', 9)];
         let calls = 0;
+        let initialLoading = options.initialLoading === true;
         let controller!: UseChatTimelineControllerResult;
         const { hasMessageRow } = options;
         // SAFETY: the history search reads only `hasMessageRow` from the list.
@@ -120,7 +122,9 @@ describe('loadHistoryUntilMessage', () => {
         const Harness = () => {
             controller = useChatTimelineController({
                 sessionId: 'session', sessionKey: 'runtime\n/repo\nsession', messages,
-                historyMeta: { limit: messages.length, complete: options.complete === true, loading: false },
+                historyMeta: initialLoading
+                    ? { limit: messages.length, complete: true, loading: true }
+                    : { limit: messages.length, complete: options.complete === true, loading: false },
                 scrollRef: { current: null }, messageListRef, isPinned: true, showScrollButton: false,
                 loadMoreMessages: async () => {
                     const page = options.pages[calls] ?? [];
@@ -136,6 +140,10 @@ describe('loadHistoryUntilMessage', () => {
         return {
             get controller() { return controller; },
             get calls() { return calls; },
+            finishInitialLoad: () => {
+                initialLoading = false;
+                root.render(React.createElement(Harness));
+            },
             ready: () => new Promise((resolve) => setTimeout(resolve, 20)),
             dispose: () => {
                 root.unmount();
@@ -186,6 +194,38 @@ describe('loadHistoryUntilMessage', () => {
         }
     });
 
+    test('waits for the first history page before treating cached rows as complete', async () => {
+        const harness = renderHarness({ pages: [[userMessage('msg_1', 1)]], initialLoading: true });
+        try {
+            await harness.ready();
+            const request = harness.controller.loadHistoryUntilMessage('msg_1', { maxBatches: Number.POSITIVE_INFINITY });
+            await harness.ready();
+            expect(harness.calls).toBe(0);
+            harness.finishInitialLoad();
+            expect(await request).toBe(true);
+            expect(harness.calls).toBe(1);
+        } finally {
+            harness.dispose();
+        }
+    });
+
+    test('stops paging once a newer navigation has replaced the search', async () => {
+        const harness = renderHarness({ pages: [[userMessage('msg_5', 5)], [userMessage('msg_1', 1)]] });
+        try {
+            await harness.ready();
+            let current = true;
+            const request = harness.controller.loadHistoryUntilMessage('msg_1', {
+                maxBatches: Number.POSITIVE_INFINITY,
+                shouldContinue: () => current,
+            });
+            current = false;
+            expect(await request).toBe(false);
+            expect(harness.calls).toBe(1);
+        } finally {
+            harness.dispose();
+        }
+    });
+
     test('loads nothing when the history is already complete', async () => {
         const harness = renderHarness({ pages: [], complete: true });
         try {
@@ -218,8 +258,6 @@ describe('useChatTimelineController identity lifecycle', () => {
         let messages: ChatMessageEntry[] = [{ info: { id: 'new', sessionID: 'session', role: 'user', time: { created: 3 } }, parts: [] }];
         let controller!: UseChatTimelineControllerResult;
         const list: MessageListHandle = {
-            resolveUiPageMessageId: (messageId) => messageId,
-            scrollToUiPageRow: () => false,
             captureViewportAnchor: () => null, restoreViewportAnchor: () => false, alignViewportAnchor: () => 'missing',
             hasMessageRow: () => false,
             isHistoryVirtualized: () => false, scrollToTurnId: () => false, scrollToMessageId: () => false,

@@ -1,23 +1,19 @@
 import React from 'react';
-import type { Part, ToolPart as ToolPartType } from '@/lib/opencode/model';
+import type { Part } from '@/lib/opencode/model';
 import type { StreamPhase, ToolPopupContent } from '../types';
 import type { TurnGroupingContext } from '../../lib/turns/types';
 import ToolPart from '../parts/ToolPart';
 import AssistantTextPart from '../parts/AssistantTextPart';
 import ReasoningPart from '../parts/ReasoningPart';
-import { isEmptyTextPart } from '../partUtils';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { FadeInOnReveal } from '../FadeInOnReveal';
 import { SessionNoticeBlock } from '../SessionNoticeBlock';
 import { readSessionNoticePart } from '@/lib/opencode/session-notices';
 import { StaticToolRow } from '../parts/ProgressiveGroup';
 import { isExpandableTool } from '../parts/toolRenderUtils';
-import { ShownPartCard, ShownToolCard } from '../parts/ShownToolCard';
+import { ShownToolCard } from '../parts/ShownToolCard';
 import { isShownInPlace } from '@/lib/opencode/tools';
-import { NestedBlock } from '../../components/NestedRow';
-import { LiveActivityCollapse } from '../../components/LiveActivityCollapse';
-import { ActivityRowSkipContext, isActivityRowPart, isToolRowShown } from '../../lib/turns/activityRows';
-import { LiveFinalActivityContext, LiveTurnHoistedPagesContext } from '../../components/liveActivityContext';
+import { isToolRowShown } from '../../lib/turns/activityRows';
 import { MessageSliceContext } from '../messageSliceContext';
 import { MessageSelectionMark } from '../../messageSelection/MessageSelectionMark';
 import { useUIStore } from '@/stores/useUIStore';
@@ -31,8 +27,6 @@ export const useAssistantRenderedParts = ({
     messageActionButtons,
     answerSelectionKey,
     effectiveStreamPhase,
-    hasStopFinish,
-    isLastAssistantInTurn,
     turnGroupingContext,
     showReasoningTraces,
     expandedTools,
@@ -50,8 +44,6 @@ export const useAssistantRenderedParts = ({
     messageActionButtons: React.ReactNode;
     answerSelectionKey: string | null;
     effectiveStreamPhase: StreamPhase;
-    hasStopFinish: boolean;
-    isLastAssistantInTurn: boolean;
     turnGroupingContext: TurnGroupingContext | undefined;
     showReasoningTraces: boolean;
     expandedTools: Set<string>;
@@ -63,29 +55,10 @@ export const useAssistantRenderedParts = ({
     lastRenderableTextPartIndex: number;
 }) => {
     const collapsibleThinkingBlocks = useUIStore((state) => state.collapsibleThinkingBlocks);
-    const liveFinalActivity = React.useContext(LiveFinalActivityContext);
-    const activityRowSkip = React.useContext(ActivityRowSkipContext);
-    const hoistedPages = React.useContext(LiveTurnHoistedPagesContext);
     const slice = React.useContext(MessageSliceContext);
 
     return React.useMemo(() => {
-        const answerRendered: React.ReactNode[] = [];
-        const activityRendered: React.ReactNode[] = [];
-        let rendered = answerRendered;
-        const splitLiveActivity = liveFinalActivity?.messageId === messageId && hasStopFinish;
-        let hasRenderedAnswerText = false;
-        const isFinalLiveAnswer = isLastAssistantInTurn && hasStopFinish;
-        const hasEarlierVisibleActivity = isFinalLiveAnswer && Boolean(turnGroupingContext?.activityParts?.some((activity) => {
-            if (activity.messageId === messageId) {
-                return false;
-            }
-            if (activity.part.type === 'tool') {
-                return isToolRowShown(activity.part);
-            }
-            return showReasoningTraces && !isEmptyTextPart(activity.part);
-        }));
-
-        let rowsToSkip = activityRowSkip?.messageId === messageId ? activityRowSkip.rows : 0;
+        const rendered: React.ReactNode[] = [];
         let sliceStarted = !slice?.from;
         const firstTextPartId = visibleParts.find((candidate) => candidate.type === 'text')?.id;
         let i = 0;
@@ -99,36 +72,10 @@ export const useAssistantRenderedParts = ({
                 }
             }
             if (slice?.to && (slice.to.offset === 0 ? part.id === slice.to.partId : visibleParts[i - 1]?.id === slice.to.partId)) break;
-            if (rowsToSkip > 0 && isActivityRowPart(part) && !hoistedPages?.has(part.id)) {
-                rowsToSkip -= 1;
-                i += 1;
-                continue;
-            }
-            rendered = splitLiveActivity && part.type !== 'text' ? activityRendered : answerRendered;
 
             if (part.type === 'text') {
-                if (part.id && hoistedPages?.has(part.id)) {
-                    i++;
-                    continue;
-                }
                 const textStart = slice?.from?.partId === part.id ? slice.from.offset : 0;
                 const textEnd = slice?.to?.partId === part.id && slice.to.offset > 0 ? slice.to.offset : undefined;
-                if (textStart > 0 || (slice?.from && part.id !== firstTextPartId)) {
-                    hasRenderedAnswerText = true;
-                }
-                const divider = !hasRenderedAnswerText && isFinalLiveAnswer && (rendered.length > 0 || activityRendered.length > 0 || hasEarlierVisibleActivity || turnGroupingContext?.earlierAssistantText) ? (
-                    <div
-                        key={`final-answer-divider-${messageId}`}
-                        aria-hidden="true"
-                        className="mt-1.5 mb-3 h-px w-full bg-muted-foreground/20"
-                    />
-                ) : null;
-                const pages = splitLiveActivity && !hasRenderedAnswerText && textStart === 0
-                    ? (liveFinalActivity?.pages ?? []).map((pagePart) => <ShownPartCard key={`page-${pagePart.id}`} part={pagePart} onShowPopup={onShowPopup} />)
-                    : [];
-                const lead = [divider, ...pages];
-                for (const node of lead) if (node) rendered.push(node);
-                hasRenderedAnswerText = true;
                 rendered.push(
                     <div
                         key={`assistant-text-${messageId}-${i}`}
@@ -196,7 +143,7 @@ export const useAssistantRenderedParts = ({
             }
 
             if (part.type === 'tool') {
-                const toolPart = part as ToolPartType;
+                const toolPart = part;
                 const toolName = toolPart.tool?.toLowerCase() ?? '';
 
                 const notice = readSessionNoticePart(toolPart);
@@ -216,9 +163,7 @@ export const useAssistantRenderedParts = ({
                 }
 
                 if (isShownInPlace(toolPart.tool, toolPart.state)) {
-                    if (!hoistedPages?.has(toolPart.id)) {
-                        rendered.push(<ShownToolCard key={`page-${toolPart.id}`} part={toolPart} onShowPopup={onShowPopup} />);
-                    }
+                    rendered.push(<ShownToolCard key={`page-${toolPart.id}`} part={toolPart} onShowPopup={onShowPopup} />);
                     i++;
                     continue;
                 }
@@ -266,26 +211,12 @@ export const useAssistantRenderedParts = ({
             i++;
         }
 
-        if (splitLiveActivity && liveFinalActivity && (!slice?.from || activityRendered.length > 0)) {
-            return [
-                <LiveActivityCollapse key="final-message-activity" expanded={liveFinalActivity.expanded}
-                    id={slice?.from ? undefined : liveFinalActivity.contentId}>
-                    <NestedBlock>{activityRendered}</NestedBlock>
-                </LiveActivityCollapse>,
-                ...answerRendered,
-            ];
-        }
-        return answerRendered;
+        return rendered;
     }, [
-        activityRowSkip,
         alwaysShowMessageActions,
-        hoistedPages,
         collapsibleThinkingBlocks,
         expandedTools,
         isMobile,
-        liveFinalActivity,
-        isLastAssistantInTurn,
-        hasStopFinish,
         lastRenderableTextPartIndex,
         messageId,
         messageActionButtons,

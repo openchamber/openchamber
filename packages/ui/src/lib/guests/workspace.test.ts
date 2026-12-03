@@ -11,7 +11,7 @@ import { createRuntimeOpencodeClient } from '@/lib/opencode/client';
 import { applyGlobalSessionStatusEvent, replaceGlobalSessionStatusById } from '@/sync/global-session-status';
 import { applySessionEventToGlobalSessions } from '@/sync/session-event-router';
 import { applySessionLiveWorkEvents, resetSessionLiveWork } from '@/sync/session-live-work';
-import { applyWaitingPageEvent, resetGlobalBlockingRequests } from '@/sync/global-blocking-requests';
+import { applyGlobalBlockingRequestEvents, applyWaitingPageEvent, readHostBlockingRequestsSnapshot, resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import type { OpenCodeEvent } from '@opencode/client';
 import { translateWireEvent } from '@/lib/opencode/events';
 import { readGuestWorkspace, observeGuestWorkspace } from './workspace';
@@ -64,6 +64,26 @@ describe('extension workspace projection', () => {
       }
       expect(fetch.mock.calls.length).toBe(0);
     } finally { fetch.mockRestore(); }
+  });
+  test('watching sessions before the session list loads starts the load once', async () => {
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+    const load = spyOn(useGlobalSessionsStore.getState(), 'loadSessions').mockImplementation(async () => {
+      useGlobalSessionsStore.getState().applySnapshot([session('b-session', '/b-tree')], [], 'ready');
+      return { activeSessions: [session('b-session', '/b-tree')], archivedSessions: [] };
+    });
+    const seen: string[][] = [];
+    const stop = observeGuestWorkspace({ kind: 'sessions', projectId: 'b' }, 'board', (next) => {
+      if (next.kind === 'sessions') seen.push(next.sessions.map((entry) => entry.id));
+    });
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(seen.at(-1)).toEqual(['b-session']);
+    } finally {
+      stop();
+      load.mockRestore();
+    }
   });
   test('forwards the session agent to extensions and publishes changes', async () => {
     useGlobalSessionsStore.getState().applySnapshot([
@@ -233,6 +253,73 @@ describe('extension workspace projection', () => {
     child.setState({ permission: {}, form: { 'b-session': [{ id: 'form', sessionID: 'b-session', title: 'Pick one', fields: [{ key: 'answer', type: 'boolean' }] }] } });
     expect(readB().sessions[0].activity).toBe('waiting-question');
     expect('messages' in readB().sessions[0]).toBe(false);
+  });
+  test('a session already waiting on a host form reports it before any live event', async () => {
+    const child = manager.ensureChild('/b-tree', { bootstrap: false });
+    applyGlobalSessionStatusEvent('/b-tree', { type: 'session.status', properties: { sessionID: 'b-session', status: { type: 'busy' } } });
+    expect(readB().sessions[0].activity).toBe('running');
+
+    await readHostBlockingRequestsSnapshot(async () => ({
+      sessions: { 'b-session': { status: 'busy', lastUpdateAt: 1 } },
+      pending: { 'b-session': { permissions: [], forms: [{ id: 'form_1', sessionID: 'b-session', title: 'Pick one' }], pages: [] } },
+      serverTime: 2,
+    }), () => '/b-tree');
+
+    // The child store is filled by live events only, so a page load leaves it empty.
+    expect(child.getState().form['b-session']).toBeUndefined();
+    expect(child.getState().permission['b-session']).toBeUndefined();
+    expect(readB().sessions[0].activity).toBe('waiting-question');
+  });
+  test('a host permission the child store never saw reports waiting-permission', async () => {
+    const child = manager.ensureChild('/b-tree', { bootstrap: false });
+    applyGlobalSessionStatusEvent('/b-tree', { type: 'session.status', properties: { sessionID: 'b-session', status: { type: 'busy' } } });
+    await readHostBlockingRequestsSnapshot(async () => ({
+      sessions: { 'b-session': { status: 'busy', lastUpdateAt: 1 } },
+      pending: { 'b-session': { permissions: [{ id: 'permission_1', sessionID: 'b-session', action: 'bash', resources: ['rm *'] }], forms: [], pages: [] } },
+      serverTime: 2,
+    }), () => '/b-tree');
+    expect(child.getState().permission['b-session']).toBeUndefined();
+    expect(readB().sessions[0].activity).toBe('waiting-permission');
+  });
+  test('a session the index already holds a form for picks up the host\'s permission before its store covers it', async () => {
+    manager.ensureChild('/b-tree', { bootstrap: false });
+    applyGlobalSessionStatusEvent('/b-tree', { type: 'session.status', properties: { sessionID: 'b-session', status: { type: 'busy' } } });
+    applyGlobalBlockingRequestEvents('/b-tree', [{ type: 'form.created', properties: { form: { id: 'form_1', sessionID: 'b-session', title: 'Pick one', fields: [{ key: 'answer', type: 'boolean' }] } } }]);
+    expect(readB().sessions[0].activity).toBe('waiting-question');
+
+    await readHostBlockingRequestsSnapshot(async () => ({
+      sessions: { 'b-session': { status: 'busy', lastUpdateAt: 1 } },
+      pending: { 'b-session': { permissions: [{ id: 'permission_1', sessionID: 'b-session', action: 'bash', resources: ['rm *'] }], forms: [{ id: 'form_1', sessionID: 'b-session', title: 'Pick one' }], pages: [] } },
+      serverTime: 2,
+    }), () => '/b-tree');
+    expect(readB().sessions[0].activity).toBe('waiting-permission');
+  });
+  test('a bootstrapped directory store answers for its sessions and ignores a stale index request', async () => {
+    const child = manager.ensureChild('/b-tree', { bootstrap: false });
+    applyGlobalSessionStatusEvent('/b-tree', { type: 'session.status', properties: { sessionID: 'b-session', status: { type: 'busy' } } });
+    child.setState({ status: 'complete', requestCoverage: new Set(['b-session']) });
+    await readHostBlockingRequestsSnapshot(async () => ({
+      sessions: { 'b-session': { status: 'busy', lastUpdateAt: 1 } },
+      pending: { 'b-session': { permissions: [{ id: 'stale_permission', sessionID: 'b-session', action: 'bash', resources: ['rm *'] }], forms: [{ id: 'stale_form', sessionID: 'b-session', title: 'Pick one' }], pages: [] } },
+      serverTime: 2,
+    }), () => '/b-tree');
+
+    expect(child.getState().status).toBe('complete');
+    expect(child.getState().requestCoverage?.has('b-session')).toBe(true);
+    expect(useGlobalBlockingRequestsStore.getState().bySession.get('b-session')?.permissions).toHaveLength(1);
+    expect(readB().sessions[0].activity).toBe('running');
+  });
+  test('a session with nothing pending stays running rather than waiting', async () => {
+    const child = manager.ensureChild('/b-tree', { bootstrap: false });
+    applyGlobalSessionStatusEvent('/b-tree', { type: 'session.status', properties: { sessionID: 'b-session', status: { type: 'busy' } } });
+    await readHostBlockingRequestsSnapshot(async () => ({
+      sessions: { 'b-session': { status: 'busy', lastUpdateAt: 1 } },
+      pending: { 'b-session': { permissions: [], forms: [], pages: [] } },
+      serverTime: 2,
+    }), () => '/b-tree');
+    expect(child.getState().form['b-session']).toBeUndefined();
+    expect(child.getState().permission['b-session']).toBeUndefined();
+    expect(readB().sessions[0].activity).toBe('running');
   });
   test('a turn waiting on an answer page reads as waiting-question until the page settles, and publishes both', async () => {
     applyGlobalSessionStatusEvent('/b-tree', { type: 'session.status', properties: { sessionID: 'b-session', status: { type: 'busy' } } });

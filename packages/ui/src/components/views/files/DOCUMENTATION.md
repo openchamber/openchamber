@@ -233,17 +233,51 @@ however fast the agent works; it holds the batch while the window is hidden.
 A folder whose last listing had more than 1000 entries
 (`AUTO_RELIST_MAX_ENTRIES`) is never re-listed on its own, because each
 re-list resends the whole listing; the refresh button and expanding it still
-read it. The sidebar drops changes while its tab is
-hidden, because reopening re-lists everything anyway; the phone browser holds
-them and reloads the folder on screen when the drawer shows it again, keeping
-the listing if that reload fails. In the sidebar a listing on screen reloads
+read it. While a tree is hidden (a closed panel or tab, the phone drawer) it
+holds the changes and delivers them when it shows again; the phone browser
+keeps the listing if that reload fails. Reopening the sidebar tree re-lists
+nothing else unless it stayed hidden for 30 seconds or more
+(`RESUME_RELIST_AFTER_MS`); then, once the open animation settles, it re-lists
+what an unknown change would, to catch edits no signal reported. A tree that
+shows without a listing of its root (mounted while hidden, or its hidden-file
+settings changed while closed) reads the root and its folders on screen then.
+In the sidebar a listing on screen reloads
 (forced, superseding an in-flight read); a loaded folder out of sight is only
 forgotten so expanding it reads it again; a new folder re-lists its nearest
 loaded ancestor. An unknown change re-lists the root and every expanded folder
 on screen. Changes made outside the agent (an editor, a terminal) still need
-the refresh button or reopening the tab. VS Code has no file tree, so nothing
-subscribes there. Desktop `FilesView` keeps its own 8-second poll of expanded
-folders.
+the refresh button or a tree reopened after that 30-second close. VS Code has no file tree, so nothing
+subscribes there. `FilesView` shows its own tree only in the mobile layout and
+keeps an 8-second poll there while the tree is on screen; an open file covers
+the tree, and the poll stops.
+
+### Why reopening holds changes instead of re-listing everything
+
+Reopening the sidebar tree used to forget every listing and read the root and
+every expanded folder on screen again. The folders of open files are expanded,
+so that is often dozens of requests on each open of the panel, answered while
+the panel animates, and it skipped the 1000-entry rule. Held changes keep the
+tree right for everything a signal reports; the re-list after a 30-second close
+covers the rest without costing anything on a quick toggle.
+
+### Why only folders on screen are listed
+
+A folder stays in `expandedPaths` when its parent collapses, so reopening the
+parent restores the subtree. The stored list therefore grows with every folder
+ever opened in that root. Mounting the tree, refreshing and
+the `FilesView` poll list only `expandedFoldersOnScreen`: expanded folders whose
+every ancestor is expanded too, parents first. Listing every stored folder made
+opening the tab send a request per folder ever opened, in batches of three,
+before the folders on screen were read; a folder out of sight is read when its
+parent opens.
+
+Refresh forgets every loaded folder before reading the ones on screen, so a
+folder out of sight is read again when it shows. A forgotten folder still keeps
+its old listing in `childrenByDir`, and a file change inside it counts against
+that folder: it stays forgotten, and the change never climbs to a loaded
+ancestor on screen and re-lists it. In `FilesView` an expansion change reads
+(unforced) every folder on screen that has no listing yet, so a remembered child
+of a parent that just opened appears at once instead of on the next poll.
 
 ## Artifact previews
 
@@ -392,10 +426,13 @@ through `getRuntimeUrlResolver().authenticatedAsset('/api/fs/raw', …)` with
 the scoped URL token; the server streams byte ranges so playback can seek.
 Images keep the object-URL/data-URL path.
 
-On Capacitor with active proxy headers and on any runtime in relay mode,
-`useRawAssetUrl` reads PDF, audio, video and fonts through `runtimeFetch` into
-an object URL: the browser cannot attach those headers to a URL it loads, and
-such a URL never enters the relay tunnel. Reads retain at
+On Capacitor with active proxy headers, in the Android app connected to a
+plain-http server, and on any runtime in relay mode, `useRawAssetUrl` reads
+PDF, audio, video and fonts through `runtimeFetch` into an object URL: the
+browser cannot attach those headers to a URL it loads, the Android WebView
+blocks an `http:` media address from its `https://localhost` page as mixed
+content, and such a URL never enters the relay tunnel. The same test
+(`runtimeAssetsNeedFetch`) sends chat images through `runtimeFetch`. Reads retain at
 most the existing 10 MiB file-open limit and have a 30-second deadline. A
 file, revision or runtime change aborts the old read and revokes its URL;
 unmount does the same. Failed reads show the existing error without falling
@@ -421,6 +458,16 @@ only authenticates to OpenChamber. Reading through the shared HTTP transport
 keeps proxy credentials out of URLs and preserves redirect refusal. The
 existing file-open limit bounds retained bytes, at the cost of waiting for
 the file to finish downloading before playback starts.
+
+### Why the Android app fetches media only from a plain-http server
+
+`android.allowMixedContent` lets `fetch` and WebSockets reach a LAN server
+over `http:`, but the WebView still blocks an image or audio/video address
+there from the `https://localhost` page. The test asks exactly that: an
+`https:` page and an `http:` runtime base. Fetching on every Capacitor runtime
+would also buffer media for the iOS app (`capacitor://` page) and for `https`
+servers, where the WebView loads the address itself and playback streams
+byte ranges past the 10 MiB file-open limit.
 
 ### Why the URL is held and not rebuilt with every new token
 
@@ -514,7 +561,27 @@ does not hold, so its edge jumps away from the pointer.
 
 A CSV edit replaces one field in the text (`setDelimitedField`, with the same
 separator `resolveDelimiter` gave the table) and goes through
-the editor's draft, so it saves and guards like typing. A workbook edit goes
+the editor's draft, so it saves and guards like typing. CSV undo and redo
+(`tableHistory.ts`) take back only the user's own edits, and these must stay
+true:
+
+- A change on disk reaches the open table as new text with the history kept.
+  The next undo leaves that change in place: while the text is still what the
+  step left, the step's saved text comes back as is, and otherwise the step is
+  made again on the newer text, cell by cell or row by row.
+- A cell that someone else changed since the step keeps their value, and so
+  does every cell of a row whose other cells changed: rows have no identity of
+  their own, so a row that moved on disk would otherwise take another row's
+  value. A row or column that no longer matches what the step removed or added
+  stays. A deleted column comes back only while nothing changed since, because
+  its values could land on rows that moved. A deleted row comes back at its old
+  index, which adds data and never overwrites it. A step with nothing left to
+  undo is dropped and the next one runs.
+- Many cells of one edit are one step, written in one pass over the text
+  (`setDelimitedFields`), so undoing a large paste after a change on disk costs
+  about what the paste did.
+
+A workbook edit goes
 through `workbook/WorkbookSession`, and these must stay true:
 
 - A write changes only the cells it names. The archive keeps every other entry;
@@ -576,6 +643,17 @@ A `.csv` file is not always comma-separated. Spreadsheets in locales that use a 
 `resolveDelimiter` (`previews/tableDelimiter.ts`) reads the first records with each candidate separator, comma, semicolon and tab, and compares only the candidates the file actually uses. Among those it prefers one whose split keeps quotes where RFC 4180 allows them (at the start of a field, closed before the next separator or line end), then the one that holds its column count over the most records it actually splits, then the one that gives the wider table, then the comma. The order matters in every direction: a semicolon export reads as one column under a comma, so the wider table wins that tie; a comma file whose values happen to contain semicolons reads as two ragged columns under a semicolon, so the steadier column count keeps the comma; and a comma file with a quoted header next to a semicolon-laden value would read as wider under the semicolon, but that split puts a quote in the middle of a field, so the comma wins. A separator that never appears does not compete, so a comma file with a missing trailing field is not handed to a semicolon that splits nothing. A file with no separator at all keeps the comma it would have had before, so nothing changes for a one-column file. The parser itself stays forgiving for files no candidate reads cleanly.
 
 A `.tsv` path stays a hard hint for the tab and is not sniffed, because that extension names the separator itself. The separator belongs to the loaded file, not to the draft: `view/useTableDelimiter` reads it once per loaded source (the file revision, plus whether the path is `.tsv`) and hands the same value to the preview, the cell and row edits, and the XLSX export. An edit can write a field that reads differently under another separator (a semicolon file accepts an unquoted comma), so sniffing the draft would move the column boundaries mid-edit; a save and a rename or move of the open file keep the separator, a reload or another file reads it again. The sniffer lives apart from `delimitedText.ts` so the view hooks can hold it without importing the lazily loaded parser.
+
+### Why CSV undo keeps changes and not just snapshots of the text
+
+The table stays mounted when the file changes on disk, so the agent's edits
+arrive in the middle of the user's history. An undo stack of whole-file texts put
+back a copy from before the agent wrote, and autosave then wrote that over the
+agent's change. Clearing the history on a change from disk would be safe but
+would leave the user with no undo while an agent works on the file. So each step
+keeps what it changed (cells with their old and new values, a row's text, a
+column's fields) next to the texts before and after it. The saved text is still
+used when nothing changed since, which keeps plain undo exact to the byte.
 
 ### Large tables
 
@@ -794,11 +872,11 @@ which asks for a new grant and reloads the frame, so a page changed on disk
 shows up in an open preview. A save from the editor sets the content directly;
 the preview gets it when the user switches back from the code.
 
-On a relay connection the panel says the preview is unavailable and offers the
-code, asks for no grant, and the toolbar has no "Annotate page". The browser loads the page and its files itself,
-and a URL it loads never enters the tunnel. Reading the page through the tunnel
-into `srcDoc` was rejected: its neighbouring files would be lost, and a relative
-URL in a `srcDoc` frame resolves against the app's own address.
+On a relay connection, or in Capacitor with custom runtime headers (`runtimeAssetsNeedFetch()`), the browser cannot reach `/api/fs/preview/<grant>/<path>` directly with an iframe `src`. Instead `useHtmlPreviewUrl` still mints the grant and fetches the HTML and its relative styles, scripts, and media through `runtimeFetch` with `inline=1` using the shared `inlineRelayHtmlDocument` helper, inlining them as `data:` URLs for `<iframe srcDoc>`. The server enforces the grant's canonical `readRoot` for `inline=1` requests so files outside `readRoot` (such as `~/.config/openchamber` secrets) are refused with 403 and never inlined into script-readable `data:` URLs. Because the server still serves the root HTML through `/api/fs/preview/<grant>/<path>`, it injects `preview-bridge.js` and in-memory storage as usual.
+
+### Why inline `srcDoc` over relay with `<base href>` and a fragment-scroll handler
+
+Previously relay connections showed an "unavailable over the relay" placeholder because passing raw HTML into `srcDoc` lost neighbouring files and let relative URLs resolve against the app's own address. Inlining local subresources through the preview grant fixes neighbouring assets, and prepending `<base href="https://preview.invalid/...">` isolates every unresolved relative URL, form action, and dynamic script URL from the host app's address. Because `<base href>` makes clicks on `<a href="#section">` attempt to navigate away from `about:srcdoc`, the preview injects a small click handler that scrolls to the target element inside the frame. Missing subresources degrade in place instead of failing the whole page, unlike strict extension packages, and preview load errors stay inside the preview pane so the loaded source code remains accessible. Runtime `fetch('./...')` from page scripts still cannot cross the relay tunnel from an opaque `srcDoc` frame.
 
 The preview toolbar has the browser panel's "Annotate page" toggle
 (`useHtmlPreviewAnnotation`, a thin use of `components/browser/useFrameAnnotation.ts`,

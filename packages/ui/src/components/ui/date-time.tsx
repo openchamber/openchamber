@@ -356,13 +356,15 @@ const isSameCalendarDay = (a: Date, b: Date) => (
   && a.getDate() === b.getDate()
 );
 
-export function DatePicker({ value, onChange, placeholder, disablePast = false, disabled, ariaLabel }: {
+export function DatePicker({ value, onChange, placeholder, disablePast = false, disabled, ariaLabel, id, ariaLabelledBy }: {
   value: string;
   onChange: (isoDate: string) => void;
   placeholder: string;
   disablePast?: boolean;
   disabled?: boolean;
   ariaLabel?: string;
+  id?: string;
+  ariaLabelledBy?: string;
 }) {
   const { t } = useI18n();
   const { locale, weekStartsOn, weekdays } = useCalendarPreferences();
@@ -389,7 +391,7 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
     >
       <Popover.Trigger
         disabled={disabled}
-        render={<button type="button" aria-label={ariaLabel} className={cn(dropdownTriggerVariants({ size: 'default' }), 'w-fit max-w-full')} />}
+        render={<button type="button" id={id} aria-label={ariaLabel} aria-labelledby={ariaLabelledBy} className={cn(dropdownTriggerVariants({ size: 'default' }), 'w-fit max-w-full')} />}
       >
         <span className="inline-flex items-center gap-2">
           <Icon name="calendar" className="h-4 w-4 text-muted-foreground" />

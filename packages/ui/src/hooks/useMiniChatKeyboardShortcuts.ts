@@ -1,4 +1,5 @@
 import React from 'react';
+import { stopCurrentOperation } from '@/sync/prompt-take-back';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop } from '@/lib/desktop';
 import { getNextFavoriteModel } from '@/lib/modelRefs';
@@ -13,7 +14,6 @@ import { useKeybinds } from './useKeybind';
 import { hasActiveBtwComposer, hasOpenDropdown, isEditableEventTarget, typesOutsidePrefixField } from './keyboard-shortcut-dom';
 import { useComposerAbortEscape } from './useComposerAbortEscape';
 import { useCurrentSessionActivity } from './useSessionActivity';
-import * as sessionActions from '@/sync/session-actions';
 import { dispatchPromptHistorySearch } from '@/components/chat/composer/state/promptHistorySearchRoute';
 
 export const useMiniChatKeyboardShortcuts = () => {
@@ -24,7 +24,7 @@ export const useMiniChatKeyboardShortcuts = () => {
   const { handleKeyDown: handleAbortEscapeKeyDown } = useComposerAbortEscape({
     isBlocked: () => hasOpenDropdown() || Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]')),
     resolveTarget: () => ({ sessionId: currentSessionId, working: sessionPhase !== 'idle' }),
-    abort: (sessionId) => { void sessionActions.abortCurrentOperation(sessionId); },
+    abort: (sessionId) => { void stopCurrentOperation(sessionId); },
   });
 
   if (!dispatcherRef.current) {
@@ -59,7 +59,13 @@ export const useMiniChatKeyboardShortcuts = () => {
     setProvider(next.providerID);
     setModel(next.modelID);
     const sessionId = useSessionUIStore.getState().currentSessionId;
-    if (sessionId) useSelectionStore.getState().pickSessionModel(sessionId, next.providerID, next.modelID);
+    if (sessionId) {
+      const selection = useSelectionStore.getState();
+      selection.saveSessionModelSelection(sessionId, next.providerID, next.modelID);
+      const agentName = selection.getSessionAgentSelection(sessionId) || useConfigStore.getState().currentAgentName;
+      if (agentName) selection.saveAgentModelForSession(sessionId, agentName, next.providerID, next.modelID);
+      selection.pickSessionModel(sessionId, next.providerID, next.modelID);
+    }
     addRecentModel(next.providerID, next.modelID);
     setLastSelectedModel(next.providerID, next.modelID);
   };

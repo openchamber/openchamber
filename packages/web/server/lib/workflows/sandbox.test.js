@@ -2,42 +2,77 @@ import { describe, expect, it } from 'vitest';
 
 import { runWorkflowSandbox } from './sandbox.js';
 
-const run = (body, { args, onAgent = async ({ prompt }) => `answer to ${prompt}` } = {}) => {
+const run = (body, {
+  args,
+  steps = {},
+  snapshot = null,
+  runId = 'wf_test0001',
+  onAgent = async ({ prompt }) => `answer to ${prompt}`,
+  onAsk = async () => ({ choice: null, note: 'yes' }),
+} = {}) => {
   const phases = [];
   const logs = [];
   const calls = [];
+  const asks = [];
+  const recorded = [];
+  const reused = [];
+  const rejected = [];
   const sandbox = runWorkflowSandbox({
     body,
     args,
-    filename: 'test.workflow.js',
+    runId,
+    steps,
+    snapshot,
     onAgent: (call) => {
       calls.push(call);
       return onAgent(call);
     },
+    onAsk: (call) => {
+      asks.push(call);
+      return onAsk(call);
+    },
+    onStep: (step) => recorded.push(step),
+    onStepReused: (key) => reused.push(key),
+    onSnapshotRejected: (message) => rejected.push(message),
     onPhase: (title) => phases.push(title),
     onLog: (message) => logs.push(message),
   });
-  return { sandbox, phases, logs, calls };
+  const value = () => sandbox.result.then((end) => end.value);
+  return { sandbox, value, phases, logs, calls, asks, recorded, reused, rejected };
+};
+
+// An ask() that never gets an answer, and a promise that settles once the
+// program reached it, so a test suspends a program that is waiting.
+const unanswered = () => {
+  let reached;
+  const asked = new Promise((resolve) => { reached = resolve; });
+  return { asked, onAsk: () => { reached(); return new Promise(() => {}); } };
 };
 
 describe('runWorkflowSandbox', () => {
   it('runs agents, phases and fan-out, and returns the script value', async () => {
-    const { sandbox, phases, calls } = run(`
+    const { value, phases, calls } = run(`
       phase('Find')
       const first = await agent('list', { label: 'Lister' })
       phase('Audit')
       const audits = await pipeline(args.items, (item) => agent('audit ' + item))
       return { first, audits }
     `, { args: { items: ['a', 'b'] } });
-    await expect(sandbox.result).resolves.toEqual({ first: 'answer to list', audits: ['answer to audit a', 'answer to audit b'] });
+    await expect(value()).resolves.toEqual({ first: 'answer to list', audits: ['answer to audit a', 'answer to audit b'] });
     expect(phases).toEqual(['Find', 'Audit']);
     expect(calls.map(({ prompt, phase }) => [prompt, phase])).toEqual([['list', 'Find'], ['audit a', 'Audit'], ['audit b', 'Audit']]);
     expect(calls[0].options).toEqual({ label: 'Lister' });
   });
 
+  it('counts identical calls, so each gets its own key in program order', async () => {
+    const { value, calls } = run("return parallel([() => agent('same'), () => agent('same'), () => agent('other')])");
+    await value();
+    expect(calls.map(({ prompt, occurrence }) => [prompt, occurrence])).toEqual([['same', 1], ['same', 2], ['other', 1]]);
+  });
+
   it('runs each pipeline item through its stages without waiting for the others', async () => {
     const order = [];
-    const { sandbox } = run(`
+    const { value } = run(`
       return pipeline(['slow', 'fast'],
         (item) => agent('find ' + item),
         (found, item, index) => agent('check ' + found + ' #' + index),
@@ -49,42 +84,41 @@ describe('runWorkflowSandbox', () => {
         return prompt.replace('find ', '');
       },
     });
-    await expect(sandbox.result).resolves.toEqual(['check slow #0', 'check fast #1']);
-    // The fast item reached its second stage before the slow one left its first.
+    await expect(value()).resolves.toEqual(['check slow #0', 'check fast #1']);
     expect(order.indexOf('check fast #1')).toBeLessThan(order.indexOf('check slow #0'));
   });
 
   it('ends a pipeline item at a stage that gives null, without starting the next stage', async () => {
-    const { sandbox, calls } = run(`
+    const { value, calls } = run(`
       return pipeline(['bad', 'good'], (item) => agent('find ' + item), (found) => agent('check ' + found))
     `, { onAgent: async ({ prompt }) => (prompt === 'find bad' ? null : prompt.replace('find ', '')) });
-    await expect(sandbox.result).resolves.toEqual([null, 'check good']);
+    await expect(value()).resolves.toEqual([null, 'check good']);
     expect(calls.map(({ prompt }) => prompt).sort()).toEqual(['check good', 'find bad', 'find good']);
   });
 
   it("files an agent under its own phase over the script's current one", async () => {
-    const { sandbox, calls } = run(`
+    const { value, calls } = run(`
       phase('Find')
       return parallel([() => agent('a'), () => agent('b', { phase: 'Verify' })])
     `);
-    await sandbox.result;
+    await value();
     expect(calls.map(({ prompt, phase }) => [prompt, phase])).toEqual([['a', 'Find'], ['b', 'Verify']]);
   });
 
   it('gives a run without args an empty object', async () => {
-    const { sandbox } = run(`return args.items ?? 'default'`);
-    await expect(sandbox.result).resolves.toBe('default');
+    const { value } = run(`return args.items ?? 'default'`);
+    await expect(value()).resolves.toBe('default');
   });
 
   it('turns a failed agent and a failed task into null and logs the task', async () => {
-    const { sandbox, logs } = run(`
+    const { value, logs } = run(`
       return parallel([
         () => agent('fails'),
         () => { throw new Error('boom') },
         () => agent('works'),
       ])
-    `, { onAgent: async ({ prompt }) => prompt === 'fails' ? null : prompt });
-    await expect(sandbox.result).resolves.toEqual([null, null, 'works']);
+    `, { onAgent: async ({ prompt }) => (prompt === 'fails' ? null : prompt) });
+    await expect(value()).resolves.toEqual([null, null, 'works']);
     expect(logs).toEqual(['A task in parallel() failed: boom']);
   });
 
@@ -110,18 +144,18 @@ describe('runWorkflowSandbox', () => {
   });
 
   it('gives the script nothing of the host', async () => {
-    const { sandbox } = run('return [typeof require, typeof process, typeof fetch, typeof setTimeout]');
-    await expect(sandbox.result).resolves.toEqual(['undefined', 'undefined', 'undefined', 'undefined']);
+    const { value } = run("let loaded = 'refused'; try { require('node:fs'); loaded = 'loaded' } catch {} return [loaded, typeof process, typeof fetch, typeof setTimeout, typeof globalThis]");
+    await expect(value()).resolves.toEqual(['refused', 'undefined', 'undefined', 'undefined', 'undefined']);
   });
 
-  it.each(['Math.random()', 'Date.now()', 'new Date()'])('refuses %s, which would break a replay', async (expression) => {
+  it.each(['Math.random()', 'Date.now()', 'crypto.randomUUID()'])('refuses %s outside a step, which would break a replay', async (expression) => {
     const { sandbox } = run(`return ${expression}`);
-    await expect(sandbox.result).rejects.toThrow(/not available in a workflow/);
+    await expect(sandbox.result).rejects.toThrow(/only available inside step\(\)/);
   });
 
   it('keeps dates built from a value', async () => {
-    const { sandbox } = run("return new Date('2026-01-02T00:00:00Z').getUTCFullYear()");
-    await expect(sandbox.result).resolves.toBe(2026);
+    const { value } = run("return new Date('2026-01-02T00:00:00Z').getUTCFullYear()");
+    await expect(value()).resolves.toBe(2026);
   });
 
   it('rejects with the script error', async () => {
@@ -133,5 +167,86 @@ describe('runWorkflowSandbox', () => {
     const { sandbox } = run('while (true) {}');
     sandbox.terminate();
     await expect(sandbox.result).rejects.toMatchObject({ stopped: true });
+  });
+
+  it('runs a step once, journals its value and reads the clock inside it', async () => {
+    const { value, recorded } = run(`
+      const picked = step('pick', () => ({ at: Date.now() > 0, n: Math.random() < 2 }))
+      return picked
+    `);
+    await expect(value()).resolves.toEqual({ at: true, n: true });
+    expect(recorded).toEqual([expect.objectContaining({ name: 'pick', result: { at: true, n: true }, key: expect.stringMatching(/^step-[0-9a-f]+-1$/) })]);
+  });
+
+  it('returns a journaled step without running it again', async () => {
+    const first = run("return step('pick', () => 41 + 1)");
+    await first.value();
+    const { key } = first.recorded[0];
+    const second = run("return step('pick', () => { throw new Error('ran again') })", { steps: { [key]: 42 } });
+    await expect(second.value()).resolves.toBe(42);
+    expect(second.recorded).toEqual([]);
+    expect(second.reused).toEqual([key]);
+  });
+
+  it.each([
+    ["step('s', () => agent('x'))", 'agent() cannot run inside step()'],
+    ["step('s', () => ask('x'))", 'ask() cannot run inside step()'],
+    ["step('s', () => step('t', () => 1))", 'step() cannot run inside step()'],
+    ["step('s', () => phase('P'))", 'phase() cannot run inside step()'],
+    ["step('s', async () => 1)", 'takes a synchronous function'],
+  ])('refuses %s', async (body, message) => {
+    const { sandbox, recorded } = run(`return ${body}`);
+    await expect(sandbox.result).rejects.toThrow(message);
+    expect(recorded[0]).toMatchObject({ name: 's', error: expect.stringContaining(message) });
+  });
+
+  it('asks the host and resolves to the answer', async () => {
+    const { value, asks } = run("return ask('Ship it?', { choices: ['Yes', 'No'] })", { onAsk: async () => ({ choice: 'Yes', note: '' }) });
+    await expect(value()).resolves.toEqual({ choice: 'Yes', note: '' });
+    expect(asks).toEqual([{ question: 'Ship it?', choices: ['Yes', 'No'], phase: null, occurrence: 1 }]);
+  });
+
+  it.each([
+    ["ask('')", 'needs a question'],
+    ["ask('q', { choices: [] })", 'choices is a list'],
+    ["ask('q', { choices: ['a', 'a'] })", 'choices must differ'],
+  ])('refuses %s', async (body, message) => {
+    const { sandbox } = run(`return ${body}`);
+    await expect(sandbox.result).rejects.toThrow(message);
+  });
+
+  it('suspends where it waits on a question and resumes from the saved state', async () => {
+    const waiting = unanswered();
+    const first = run(`
+      const n = step('n', () => 2)
+      const reply = await ask('Go?')
+      return [n, reply.note, await agent('after ' + reply.note)]
+    `, { onAsk: waiting.onAsk });
+    await waiting.asked;
+    await expect(first.sandbox.suspend()).resolves.toBe(true);
+    const end = await first.sandbox.result;
+    expect(end.kind).toBe('suspended');
+
+    const second = run('throw new Error("the resumed run must not start over")', { snapshot: end.state, onAsk: async () => ({ choice: null, note: 'go' }) });
+    await expect(second.value()).resolves.toEqual([2, 'go', 'answer to after go']);
+    expect(second.asks).toEqual([first.asks[0]]);
+    expect(second.recorded).toEqual([]);
+  });
+
+  it('replays the script with the same calls when the saved state is from another build', async () => {
+    const waiting = unanswered();
+    const first = run("const reply = await ask('Go?'); return agent('after ' + reply.note)", { onAsk: waiting.onAsk });
+    await waiting.asked;
+    await first.sandbox.suspend();
+    const { state } = await first.sandbox.result;
+    const saved = JSON.parse(new TextDecoder().decode(state));
+    saved.header.build = 'another-build';
+    const second = run("const reply = await ask('Go?'); return agent('after ' + reply.note)", {
+      snapshot: new TextEncoder().encode(JSON.stringify(saved)),
+      onAsk: async () => ({ choice: null, note: 'go' }),
+    });
+    await expect(second.value()).resolves.toBe('answer to after go');
+    expect(second.rejected).toEqual([expect.stringContaining('another psychoscript build')]);
+    expect(second.asks).toEqual(first.asks);
   });
 });

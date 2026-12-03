@@ -49,4 +49,28 @@ describe('session event router', () => {
     expect(stored?.title).toBe('renamed');
     expect(stored?.cost).toBe(5);
   });
+
+  test('an assistant message backfills missing agent and model on a held global session', () => {
+    useGlobalSessionsStore.getState().upsertSession(session('ses-worker', '/wt'));
+    applySessionEventsToGlobalSessions([
+      {
+        type: 'message.updated',
+        properties: {
+          info: {
+            id: 'msg_1',
+            sessionID: 'ses-worker',
+            role: 'assistant',
+            time: { created: 2 },
+            agent: 'build',
+            providerID: 'openai',
+            modelID: 'gpt-5',
+            variant: 'high',
+          },
+        },
+      },
+    ]);
+    const stored = useGlobalSessionsStore.getState().entityById.get('ses-worker');
+    expect(stored?.agent).toBe('build');
+    expect(stored?.model).toEqual({ providerID: 'openai', id: 'gpt-5', variant: 'high' });
+  });
 });

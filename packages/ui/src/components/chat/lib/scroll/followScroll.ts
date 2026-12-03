@@ -1,18 +1,3 @@
-
-export const resolveFollowGlideTarget = (end: number, scroll: number): number | null => (
-    end - scroll <= 1 ? null : Math.max(0, end)
-);
-
-export const resolveFollowStop = (
-    target: number,
-    stop: { readonly limit: number; readonly bottom: number },
-    visibleLength: number,
-): { target: number; hold: boolean } => (
-    target > stop.limit + 1 && stop.bottom - stop.limit > visibleLength
-        ? { target: stop.limit, hold: true }
-        : { target, hold: false }
-);
-
 export const resolvePageRevealTarget = (
     page: { readonly top: number; readonly bottom: number },
     scroll: number,
@@ -26,4 +11,10 @@ export const resolvePageRevealTarget = (
     if (target === null) return null;
     const clamped = Math.max(0, target);
     return Math.abs(clamped - scroll) <= 1 ? null : clamped;
+};
+
+export const pinEndAtRest = (node: HTMLElement): void => {
+    const end = node.scrollHeight - node.clientHeight;
+    if (end - node.scrollTop <= 1) return;
+    node.scrollTop = end;
 };

@@ -12,10 +12,12 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -26,6 +28,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -62,6 +65,8 @@ import { mcpGridI18n } from './mcp-grid.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
+import { diffReviewedI18n } from './diff-reviewed.i18n';
+import { gitRepositoriesI18n } from './git-repositories.i18n';
 import { contextWindowI18n } from './context-window.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
@@ -69,6 +74,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -130,13 +136,12 @@ export const dict = {
   'commitComparison.loadError': 'Impossible de charger les commits',
   'commitComparison.noCommits': 'Aucun commit trouvé',
   'commitComparison.emptyDiff': 'Aucune modification dans ce commit',
-  'chat.liveActivity.title': 'Activité',
-  'chat.liveActivity.moreRows': '+{count} de plus',
   'chat.liveActivity.changedFile': '{count} fichier modifié',
   'chat.liveActivity.changedFiles': '{count} fichiers modifiés',
-  'chat.liveActivity.explored': 'Base de code explorée',
+  'chat.liveActivity.working': 'En cours…',
   'chat.liveActivity.ranCommand': '{count} commande exécutée',
   'chat.liveActivity.ranCommands': '{count} commandes exécutées',
+  'chat.liveActivity.explored': 'Base de code explorée',
   'chat.liveActivity.researched': 'Recherche sur le web effectuée',
   'chat.liveActivity.usedSubagent': '{count} sous-agent utilisé',
   'chat.liveActivity.usedSubagents': '{count} sous-agents utilisés',
@@ -172,7 +177,7 @@ export const dict = {
   'gitView.hydration.identity': 'Identité pour ce serveur',
   'gitView.hydration.authorizationNeeded': 'Certains sous-modules ou fichiers LFS sont sur des serveurs qu’OpenChamber n’atteint pas encore. Choisissez une identité pour chacun, puis téléchargez à nouveau.',
   'gitView.hydration.chooseEndpoint': 'Choisir un serveur',
-  'gitView.hydration.lfsMissing': 'Git LFS n’est pas installé. Installez git-lfs, puis téléchargez à nouveau.',
+  'gitView.hydration.lfsMissing': 'Installez Git LFS sur le serveur si nécessaire. Exécutez git lfs install avec le compte qui exécute OpenChamber, puis téléchargez à nouveau.',
   'gitView.hydration.kind.submodule': 'Sous-module',
   'gitView.hydration.kind.lfs': 'Git LFS',
   'gitView.hydration.status.succeeded': 'Terminé',
@@ -180,7 +185,7 @@ export const dict = {
   'gitView.hydration.status.cancelled': 'Annulé',
   'gitView.hydration.status.authorization-required': 'Autorisation requise',
   'gitView.hydration.status.invalid': 'Configuration incorrecte',
-  'gitView.hydration.status.client-missing': 'Git LFS non installé',
+  'gitView.hydration.status.client-missing': 'Configuration de Git LFS requise',
   'gitView.hydration.status.not-needed': 'Non nécessaire',
   'gitView.publish.title': 'Publier',
   'gitView.publish.pushTo': 'Pousser vers…',
@@ -217,10 +222,12 @@ export const dict = {
   ...fileContentSearchI18n.fr,
   ...fileEditorAidsI18n.fr,
   ...htmlRenderI18n.fr,
+  ...browserAuthI18n.fr,
   ...documentToolbarI18n.fr,
   ...uiBlocksI18n.fr,
   ...updateDialogCanaryI18n.fr, ...updateIdleI18n.fr,
   ...aboutReleaseNotesI18n.fr,
+  ...connectionUnavailableI18n.fr,
   ...updateCheckErrorsI18n.fr,
   ...secretRequestI18n.fr,
   ...questionsInChatI18n.fr,
@@ -231,6 +238,7 @@ export const dict = {
   ...sessionWarmingI18n.fr,
   ...sessionCostI18n.fr,
   ...connectionHeartbeatI18n.fr,
+  ...openCodeProxyI18n.fr,
   ...compactionSettingsI18n.fr,
   ...heapSnapshotI18n.fr,
   ...consoleBudgetsI18n.fr,
@@ -266,6 +274,8 @@ export const dict = {
   ...pluginsGridI18n.fr,
   ...integrationsCatalogI18n['fr'],
   ...diffFindI18n['fr'],
+  ...diffReviewedI18n['fr'],
+  ...gitRepositoriesI18n['fr'],
   ...contextWindowI18n['fr'],
   ...markdownOutlineI18n['fr'],
   ...markdownGithubI18n['fr'],
@@ -273,6 +283,7 @@ export const dict = {
   ...chatExchangeI18n['fr'],
   ...integrateConflictI18n['fr'],
   ...workflowsI18n['fr'],
+  ...workflowWebhooksI18n['fr'],
   ...subagentsI18n['fr'],
   ...sessionReferencesI18n['fr'],
   ...guestStatusViewI18n['fr'],
@@ -713,6 +724,7 @@ export const dict = {
   'sessions.sidebar.session.export.dialog.confirm': 'Exporter',
   'sessions.sidebar.session.status.active': 'Session active',
   'sessions.sidebar.session.status.unread': 'Mises à jour non lues',
+  'sessions.sidebar.session.status.failed': 'Dernier tour échoué',
   'sessions.sidebar.session.status.backgroundSubagent': 'Sous-agent en cours en arrière-plan',
   'sessions.sidebar.session.status.backgroundCommand': 'Commande en cours en arrière-plan',
   'sessions.sidebar.session.status.backgroundImage': 'Image en cours de génération en arrière-plan',
@@ -859,11 +871,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'Worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Chemin du worktree indisponible.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Les modifications non validées seront ignorées.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Impossible de vérifier les modifications non validées. Elles seront perdues.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Supprimer la branche du dépôt distant',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informations sur la branche du dépôt distant indisponibles',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Supprimer la branche locale',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'Suppression…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'Supprimer le worktree',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'Supprimer quand même',
   'gitView.branch.branchToMergeInto': 'Branche à fusionner avec {branch}',
   'gitView.branch.branchToRebaseOnto': 'Branche sur laquelle rebaser',
   'gitView.branch.create': 'Créer une nouvelle branche...',
@@ -1104,7 +1118,7 @@ export const dict = {
   'gitView.stashes.actions.pop': 'Pop',
   'gitView.stashes.actions.stashCurrent': 'Mettre les modifications actuelles en stash',
   'gitView.stashes.actions.stashCurrentWithCount': 'Mettre {count} fichiers en stash',
-  'gitView.stashes.confirm.drop': 'Supprimer {ref} ?',
+  'gitView.stashes.confirm.drop': 'Supprimer {name} ?',
   'gitView.stashes.description': 'Enregistrez, restaurez et nettoyez les stashes Git pour ce dépôt.',
   'gitView.stashes.empty.list': 'Aucun stash pour l\'instant.',
   'gitView.stashes.empty.search': 'Aucun stash correspondant.',
@@ -1458,6 +1472,7 @@ export const dict = {
   'contextPanel.browser.empty': 'Navigateur Internet',
   'contextPanel.browser.emptyHint': 'Entrez une adresse ci-dessus pour commencer à naviguer sur le Web',
   'contextPanel.tab.closeTabAria': 'Fermer l\'onglet {label}',
+  'contextPanel.tab.menu.openInMainChat': 'Ouvrir dans le chat principal',
   'contextPanel.tab.menu.close': 'Fermer',
   'contextPanel.tab.menu.closeOthers': 'Fermer les autres',
   'contextPanel.tab.menu.closeToLeft': 'Fermer les onglets à gauche',
@@ -1535,6 +1550,7 @@ export const dict = {
   'sidebarFilesTree.toast.revealFailed': 'Impossible de révéler le chemin',
   'sidebarFilesTree.toast.filenameRequired': 'Le nom du fichier est obligatoire',
   'sidebarFilesTree.toast.writeNotSupported': 'Écriture non prise en charge',
+  'sidebarFilesTree.toast.createNotSupported': 'Ce serveur ne peut pas créer de fichiers en toute sécurité. Mettez OpenChamber à jour sur ce serveur pour utiliser Nouveau fichier',
   'sidebarFilesTree.toast.fileCreated': 'Fichier créé',
   'sidebarFilesTree.toast.operationFailed': 'L\'opération a échoué',
   'sidebarFilesTree.toast.uploaded': 'Fichiers téléversés',
@@ -2305,6 +2321,8 @@ export const dict = {
   'chat.revert.toast.undo': 'Revenu à {preview}',
   'chat.revert.toast.redo': 'Refait',
   'chat.revert.toast.restored': 'Restauré tous les messages',
+  "chat.revert.toast.filesUnchanged": "Retour en arrière dans la conversation. Les fichiers n'ont pas été modifiés.",
+  "chat.revert.toast.failed": "Impossible de revenir à ce message",
   'chat.toast.opencodeRestartInterrupted.title': 'Discussion interrompue',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode a redémarré alors qu’une réponse était encore en cours. Envoyez un message pour continuer.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode a redémarré alors qu’une réponse était encore en cours. La discussion reprendra automatiquement ; envoyez un message si elle ne reprend pas.',
@@ -2365,7 +2383,7 @@ export const dict = {
   'chat.btw.expandAria': 'Développer le panneau btw',
   'chat.btw.promoteAria': 'Conserver comme session à part',
   'chat.btw.toast.promoteFailed': 'Échec de la conservation de la session btw',
-  'chat.container.readOnlySubagentPromptBanner': 'Les sessions de sous-agent ne peuvent pas être invitées.',
+  'chat.container.readOnlySubagentPromptBanner': 'Impossible d\'envoyer des messages aux sessions de sous-agent.',
   'chat.container.sessionLoadError.title': 'Impossible de charger la session',
   'chat.container.sessionLoadError.description': 'Impossible de récupérer la conversation — le serveur est peut-être hors ligne ou injoignable. Rien n\'est perdu ; réessayez quand il sera de retour.',
   'chat.container.sessionLoadError.authDescription': 'Votre session a expiré, le serveur a donc refusé la requête. Connectez-vous et la conversation se chargera.',
@@ -2508,6 +2526,7 @@ export const dict = {
   'chat.chatInput.toast.sendAttachmentsFailed': 'Échec de l\'envoi des pièces jointes. Essayez moins de fichiers ou des images plus petites.',
   'chat.chatInput.toast.messageSendFailed': 'Le message n\'a pas pu être envoyé. Pièces jointes restaurées.',
   'chat.chatInput.toast.agentUnavailable': 'L\'agent "{agent}" n\'est pas disponible dans le dossier de cette session. Choisissez un autre agent et renvoyez le message.',
+  'chat.chatInput.toast.skillLoadFailed': 'Le skill "{skill}" n\'a pas pu être chargé depuis son serveur MCP. Vérifiez dans les Réglages que le serveur est connecté, puis renvoyez le message.',
   'chat.chatInput.toast.noModelSelected': 'Sélectionnez un fournisseur et un modèle avant d\'envoyer.',
   'chat.chatInput.toast.clipboardAttachFailed': 'Échec de la pièce jointe de l\'image du presse-papiers',
   'chat.chatInput.toast.clipboardTextAttachFailed': 'Échec de la pièce jointe du texte collé comme fichier',
@@ -2656,7 +2675,7 @@ export const dict = {
   'chat.modelControls.selectAgent': 'Sélectionner un agent',
   'chat.modelControls.costPerMillion': 'Coût ($/1 million de jetons)',
   'chat.modelControls.metadataUnavailable': 'Métadonnées du modèle indisponibles.',
-  'chat.modelControls.addNewProvider': 'Ajouter un nouveau fournisseur',
+  'chat.modelControls.addNewProvider': 'Ajouter un fournisseur',
   'chat.modelControls.noAgentSelected': 'Aucun agent sélectionné.',
   'chat.modelControls.agentUnavailable': 'L\'agent "{agent}" n\'est pas disponible dans le dossier de cette session. Choisissez un autre agent.',
   'chat.modelControls.modelUnavailable': 'Le modèle "{model}" n\'est plus disponible. Son fournisseur a été supprimé ou désactivé. Choisissez un autre modèle.',
@@ -3012,6 +3031,7 @@ export const dict = {
   'relayConnection.limitReached.title': "Le Relay a refusé la connexion",
   'relayConnection.limitReached.description': "Trop d'appareils ou de reconnexions pour cette instance. Fermez OpenChamber sur un autre appareil ou attendez une minute, puis réessayez.",
   'relayConnection.limitReached.retry': "Réessayer",
+  'miniChat.window.title': 'Mini-chat',
   'miniChat.header.newSession': 'Nouvelle session',
   'miniChat.header.session': 'Session',
   'miniChat.header.defaultAgent': 'Agent par défaut',
@@ -3209,6 +3229,7 @@ export const dict = {
   'updateDialog.changelog.title': 'Nouveautés',
   'updateDialog.status.updating': 'Mise à jour...',
   'updateDialog.error.updateFailed': 'La mise à jour a échoué',
+  'updateDialog.error.installFailed': 'La mise à jour a échoué. OpenChamber {version} fonctionne toujours.',
   'updateDialog.error.takingLonger': 'La mise à jour prend plus de temps que prévu. Attendez un peu et actualisez, ou exécutez : openchamber update',
   'updateDialog.error.signatureRejected': 'La mise à jour téléchargée a été rejetée : sa signature de code ne correspond pas à cette installation. Cela signifie généralement que la copie en cours n’a pas été installée depuis une version officielle signée. Installez OpenChamber depuis une version officielle, puis relancez la mise à jour.',
   'updateDialog.error.updaterDisabled': 'Le programme de mise à jour s’est arrêté après une installation échouée. Quittez OpenChamber, rouvrez-le, puis réessayez la mise à jour.',
@@ -3482,6 +3503,7 @@ export const dict = {
   'mobile.sessions.showMore': 'Afficher {count} de plus',
   'mobile.sessions.search.section.archived': 'Archivées',
   'mobile.sessions.clearSearchAria': 'Effacer la recherche',
+  'mobile.sessions.showAllAria': 'Afficher toutes les sessions',
   'mobile.header.noProject': 'Sélectionnez un projet',
   'mobile.header.activeSession': 'Session active',
   'mobile.header.noSession': 'Aucune session active',
@@ -3538,7 +3560,7 @@ export const dict = {
   'worktree.bootstrap.toast.failed': 'Échec de la configuration du worktree',
   'worktree.bootstrap.toast.failedDescription': 'Le worktree a été créé, mais la configuration en arrière-plan ne s’est pas terminée.',
   'worktree.bootstrap.toast.authorizationRequired': 'OpenChamber n’atteint pas le dépôt ou ses sous-modules. Configurez l’accès dans Configurer le dépôt, puis réessayez.',
-  'worktree.bootstrap.toast.lfsClientMissing': 'Installez Git LFS sur le serveur, puis relancez la configuration du worktree.',
+  'worktree.bootstrap.toast.lfsClientMissing': 'Installez Git LFS sur le serveur si nécessaire. Exécutez git lfs install sur le serveur avec le compte qui exécute OpenChamber, puis relancez la configuration du worktree.',
   'worktree.bootstrap.toast.invalidConfiguration': 'Vérifiez la configuration des sous-modules et de Git LFS du dépôt, puis réessayez.',
   'worktree.bootstrap.toast.repositoryTooManyFiles': 'Le dépôt contient trop de fichiers.',
   'worktree.bootstrap.toast.branchNameConflict': 'Le nom de la branche entre en conflit avec une branche existante : le même nom, ou l’un imbriqué dans l’autre. Renommez la branche et recréez le worktree.',
@@ -3586,6 +3608,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Cette page ne répond plus',
   'contextPanel.browser.crashedHint': 'La page a planté plusieurs fois de suite. Rechargez pour réessayer.',
   'contextPanel.browser.devServers.title': 'Serveurs de développement actifs',
+  'contextPanel.browser.devServers.otherFolders': 'Autres',
   'projectActions.toast.multipleServers': 'Plusieurs serveurs ont démarré — choisissez-en un dans le panneau navigateur',
   'contextPanel.browser.devServers.justStarted': 'Démarrés à l’instant',
   'contextPanel.browser.devServers.unavailable': 'Impossible de vérifier les serveurs de développement actifs.',
@@ -3867,6 +3890,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Ouvrez le lien, puis continuez.',
   'chat.permissionCard.title': 'Autorisation requise',
   'chat.permissionCard.summary.externalDirectory': "Accéder à des fichiers hors du projet",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "N'importe quel dossier hors du projet",
   'chat.permissionCard.summary.read': "Lire un fichier",
   'chat.permissionCard.summary.edit': "Modifier des fichiers",
   'chat.permissionCard.summary.shell': "Exécuter une commande",
@@ -3960,6 +3984,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': 'Garder {name} ? L\'autre exécution est archivée et son worktree supprimé. Son travail reste récupérable.',
   'multirun.overview.keep.done': '{name} conservé',
   'multirun.overview.keep.failed': 'Impossible de nettoyer les autres exécutions.',
+  'multirun.overview.keep.inUsePlural': '{name} conservé. {count} worktrees restent : des chats y sont encore ouverts.',
+  'multirun.overview.keep.inUseSingle': '{name} conservé. Le worktree de {other} reste : un chat y est encore ouvert.',
   'multirun.overview.keep.partialPlural': '{name} conservé. {count} exécutions n\'ont pas pu être nettoyées et sont restées telles quelles.',
   'multirun.overview.keep.partialSingle': '{name} conservé. Une exécution n\'a pas pu être nettoyée et est restée telle quelle.',
   'multirun.overview.keep.working': 'Nettoyage…',
@@ -4052,6 +4078,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Chaque exécution prend, au démarrage, le modèle, le niveau de réflexion et l’agent par défaut de Réglages → Sessions (ou ceux du projet).',
   'sessions.scheduledTasks.editor.worktree.label': 'Exécuter chaque run dans un worktree neuf',
   'sessions.scheduledTasks.editor.worktree.hint': 'Chaque exécution obtient son propre worktree et sa propre branche.',
+  'sessions.scheduledTasks.editor.check.label': 'Exécuter seulement si',
+  'sessions.scheduledTasks.editor.check.hint': 'Lance cette commande dans le dossier du projet avant chaque exécution. Si elle n\'affiche rien ou se termine avec le code 1, l\'exécution est ignorée. Sinon, sa sortie est ajoutée au prompt.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Branche source',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Nettoyer le worktree après le run',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Le worktree et sa branche sont supprimés à la fin du run.',

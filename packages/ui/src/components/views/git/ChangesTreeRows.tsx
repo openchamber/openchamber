@@ -5,13 +5,12 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { GitStatus } from '@/lib/api/types';
 import { FileTreeChevron, FileTreeIndentGuides, FileTreeRowEnd, FileTreeStatusLetter } from '../files/FileTreeRowParts';
-import { fileTreeRowMenuFillClassName, fileTreeRowPaddingLeft, fileTreeRowStateClassName } from '../files/fileTreeRow';
+import { FILE_TREE_GROUP_HOVER_ROW_CLASSNAME as GROUP_HOVER_ROW, fileTreeRowMenuFillClassName, fileTreeRowPaddingLeft, fileTreeRowStateClassName } from '../files/fileTreeRow';
 import { describeChange } from './changeStatus';
 import { changedPathName } from './changesTree';
 
-const GROUP_HOVER_ROW = 'group-hover:bg-interactive-hover group-hover:text-foreground group-hover:[--oc-file-tree-row-fill:var(--interactive-hover)]';
-
 const ROW_STYLE: React.CSSProperties = { blockSize: 'calc(max(1lh, 1rem) + 0.5rem)' };
+const ROW_END_CLASSNAME = 'pe-2 end-[3.375rem] after:rounded-e-none';
 
 const LaneButton: React.FC<{
   label: string;
@@ -48,20 +47,25 @@ const ActionLane: React.FC<{ actions: RowActions; isActive: boolean }> = ({ acti
   return (
     <div
       className={cn(
-        'oc-file-tree-row-end justify-end gap-0.5 pe-1 transition-opacity',
-        revert ? '-ms-[3.375rem] w-[3.375rem]' : '-ms-7 w-7',
-        revert?.reverting ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100',
+        'oc-file-tree-row-end w-[3.375rem] justify-end pe-1 after:start-0 after:[mask-image:none]',
+        '[transition:--oc-file-tree-row-fill_150ms_cubic-bezier(0.4,0,0.2,1)]',
+        'group-has-[.oc-file-tree-row:focus-visible]:[--oc-file-tree-row-focus:var(--interactive-hover)]',
         fileTreeRowMenuFillClassName(isActive),
       )}
     >
-      {revert ? (
-        <LaneButton label={revert.label} tooltip={revert.tooltip} onClick={revert.onRevert} disabled={revert.reverting}>
-          <Icon name={revert.reverting ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5', revert.reverting && 'animate-spin')} />
+      <span className={cn(
+        'flex items-center gap-0.5 transition-opacity',
+        revert?.reverting ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100',
+      )}>
+        {revert ? (
+          <LaneButton label={revert.label} tooltip={revert.tooltip} onClick={revert.onRevert} disabled={revert.reverting}>
+            <Icon name={revert.reverting ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5', revert.reverting && 'animate-spin')} />
+          </LaneButton>
+        ) : null}
+        <LaneButton label={actions.stageLabel} tooltip={actions.stageTooltip} onClick={actions.onStage}>
+          <Icon name={actions.stageIcon} className="size-3.5" />
         </LaneButton>
-      ) : null}
-      <LaneButton label={actions.stageLabel} tooltip={actions.stageTooltip} onClick={actions.onStage}>
-        <Icon name={actions.stageIcon} className="size-3.5" />
-      </LaneButton>
+      </span>
     </div>
   );
 };
@@ -88,7 +92,7 @@ export const ChangesTreeFileRow: React.FC<{
         }}
         aria-current={isSelected ? 'true' : undefined}
         className={cn(
-          'oc-file-tree-row flex w-full items-center gap-1.5 rounded-md py-1 text-start',
+          'oc-file-tree-row flex w-full items-center gap-1.5 rounded-s-md py-1 text-start',
           isSelected ? cn(fileTreeRowStateClassName(true), 'transition-none') : cn('text-foreground/90', GROUP_HOVER_ROW),
         )}
         style={{ paddingInlineStart: fileTreeRowPaddingLeft(depth) }}
@@ -96,7 +100,7 @@ export const ChangesTreeFileRow: React.FC<{
       >
         <FileTypeIcon filePath={file.path} className="ms-0.5 size-3.5 flex-shrink-0" />
         <span className="oc-file-tree-row-name typography-meta">{changedPathName(file.path)}</span>
-        <FileTreeRowEnd className="pe-2">
+        <FileTreeRowEnd className={ROW_END_CLASSNAME}>
           <FileTreeStatusLetter code={descriptor.code} color={descriptor.color} label={t(descriptor.descriptionKey)} />
         </FileTreeRowEnd>
       </button>
@@ -125,13 +129,13 @@ export const ChangesTreeDirectoryRow: React.FC<{
         aria-label={expanded
           ? t('gitView.changes.collapseDirectoryAria', { path })
           : t('gitView.changes.expandDirectoryAria', { path })}
-        className={cn('oc-file-tree-row flex w-full items-center gap-1 rounded-md py-1 text-start text-muted-foreground', GROUP_HOVER_ROW)}
+        className={cn('oc-file-tree-row flex w-full items-center gap-1 rounded-s-md py-1 text-start text-muted-foreground', GROUP_HOVER_ROW)}
         style={{ paddingInlineStart: fileTreeRowPaddingLeft(depth) }}
         title={path}
       >
         <FileTreeChevron expanded={expanded} />
         <span className="oc-file-tree-row-name typography-meta">{label}</span>
-        <FileTreeRowEnd className="pe-2">
+        <FileTreeRowEnd className={ROW_END_CLASSNAME}>
           {expanded ? null : <span className="typography-micro tabular-nums text-muted-foreground">{fileCount}</span>}
         </FileTreeRowEnd>
       </button>

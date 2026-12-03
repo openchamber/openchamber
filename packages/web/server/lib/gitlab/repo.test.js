@@ -72,6 +72,17 @@ describe('GitLab repository resolution', () => {
     expect(exact.projects).toEqual([{ projectPath: 'team/repo', url: 'https://gitlab.example.com/team/repo', remoteName: 'origin' }]);
   });
 
+  it('reads SSH remotes on the instance\'s separate SSH address, on its port only', () => {
+    const instance = 'https://gitlab.example.com';
+    const options = { sshUrl: 'ssh://ssh.gitlab.example.com' };
+    expect(parseGitLabRemoteUrl('git@ssh.gitlab.example.com:group/app.git', instance)).toBeNull();
+    expect(parseGitLabRemoteUrl('git@ssh.gitlab.example.com:group/app.git', instance, options)?.projectPath).toBe('group/app');
+    expect(parseGitLabRemoteUrl('ssh://git@ssh.gitlab.example.com/group/team/app.git', instance, options)?.projectPath).toBe('group/team/app');
+    expect(parseGitLabRemoteUrl('ssh://git@ssh.gitlab.example.com:2222/group/app.git', instance, options)).toBeNull();
+    expect(parseGitLabRemoteUrl('ssh://git@ssh.gitlab.example.com:2222/group/app.git', instance, { sshUrl: 'ssh://ssh.gitlab.example.com:2222' })?.projectPath).toBe('group/app');
+    expect(parseGitLabRemoteUrl('git@elsewhere.example.com:group/app.git', instance, options)).toBeNull();
+  });
+
   it('deduplicates projects while preserving the highest-ranked remote', async () => {
     const result = await resolveGitLabProjectsFromDirectory('/repo', 'gitlab.example.com', 'fork', {
       getStatus: async () => ({ current: 'topic', tracking: 'origin/topic' }),

@@ -9,10 +9,10 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setTerminalCloseOnExit'
   | 'setTerminalOpenOnProjectAction'
   | 'setShowReasoningTraces'
-  | 'setStreamingAutoFollowEnabled'
   | 'setSessionRecapEnabled'
   | 'setSessionSuggestionEnabled'
   | 'setSessionWorkEnabled'
+  | 'setSessionWorkAutoDoneDays'
   | 'setSessionReviewOfferEnabled'
   | 'setSessionGoalEnabled'
   | 'setSessionGoalChecker'
@@ -21,7 +21,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSessionGoalDefaultBudget'
   | 'setCollapsibleThinkingBlocks'
   | 'setExpandReasoningWhileStreaming'
-  | 'setActivityRenderMode'
   | 'setShowDeletionDialog'
   | 'setAutoDeleteEnabled'
   | 'setMergedWorktreeCleanupEnabled'
@@ -52,6 +51,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setDiffHideWhitespace'
   | 'setWalkthroughTocWidth'
   | 'setGitChangesViewMode'
+  | 'setLastGitPanelScope'
   | 'setToolJsonViewMode'
   | 'setInputBarOffset'
   | 'setMobileKeyboardMode'
@@ -88,6 +88,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setShowSplitAssistantMessageActions'
   | 'setAllowPromptingSubagentSessions'
   | 'setSavePastedImagesAsFiles'
+  | 'setKeepModelOnAgentSwitch'
   | 'setReportUsage'
   | 'setShortcutOverride'
   | 'clearShortcutOverride'
@@ -114,10 +115,6 @@ export const createPreferenceActions: UIStoreSlice<
     set({ showReasoningTraces: value });
   },
 
-  setStreamingAutoFollowEnabled: (value) => {
-    set({ streamingAutoFollowEnabled: value });
-  },
-
   setSessionRecapEnabled: (value) => {
     set({ sessionRecapEnabled: value });
   },
@@ -128,6 +125,11 @@ export const createPreferenceActions: UIStoreSlice<
 
   setSessionWorkEnabled: (value) => {
     set({ sessionWorkEnabled: value });
+  },
+
+  setSessionWorkAutoDoneDays: (days) => {
+    const normalized = Number.isFinite(days) ? Math.max(0, Math.min(365, Math.round(days))) : 0;
+    set({ sessionWorkAutoDoneDays: normalized });
   },
 
   setSessionReviewOfferEnabled: (value) => {
@@ -161,10 +163,6 @@ export const createPreferenceActions: UIStoreSlice<
 
   setExpandReasoningWhileStreaming: (value) => {
     set({ expandReasoningWhileStreaming: value });
-  },
-
-  setActivityRenderMode: (value) => {
-    set({ activityRenderMode: value });
   },
 
   setShowDeletionDialog: (value) => {
@@ -295,6 +293,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setGitChangesViewMode: (mode) => {
     set({ gitChangesViewMode: mode });
+  },
+
+  setLastGitPanelScope: (scope) => {
+    set({ lastGitPanelScope: scope });
   },
 
   setToolJsonViewMode: (mode) => {
@@ -439,6 +441,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setSavePastedImagesAsFiles: (value) => {
     set({ savePastedImagesAsFiles: value });
+  },
+
+  setKeepModelOnAgentSwitch: (value) => {
+    set({ keepModelOnAgentSwitch: value });
   },
 
   setReportUsage: (value) => {

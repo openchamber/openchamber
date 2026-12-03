@@ -16,13 +16,14 @@ import { getCurrentIntlLocale } from '@/lib/i18n/intl';
 import type { I18nKey } from '@/lib/i18n/messages/en';
 import { cn } from '@/lib/utils';
 import { deleteWorkflowRun, fetchWorkflowRunDetail, startSavedWorkflow, type SavedWorkflow } from '@/lib/workflows/api';
-import type { WorkflowRun, WorkflowRunDetail } from '@/lib/workflows/model';
+import { canResumeWorkflowRun, isWorkflowRunOpen, type WorkflowRun, type WorkflowRunDetail } from '@/lib/workflows/model';
 import { useWorkflowPanelStore } from '@/lib/workflows/panel';
 import { useWorkflowProjectScope } from '@/lib/workflows/project';
 import { useSavedWorkflows } from '@/lib/workflows/saved';
-import { useProjectWorkflowRuns, useWorkflowRunsStore } from '@/lib/workflows/store';
+import { runGroupOf, useProjectWorkflowRuns, useWorkflowRunsStore } from '@/lib/workflows/store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { SavedWorkflowsList } from './SavedWorkflowsView';
 import { WorkflowAgentsView } from './WorkflowAgentsView';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { WorkflowAnswerBlock } from './WorkflowAnswerBlock';
@@ -51,7 +52,7 @@ const useRunDetail = (run: WorkflowRun, view: View): RunDetailState => {
   const [failedRunId, setFailedRunId] = React.useState<string | null>(null);
   const lastRead = React.useRef<{ runId: string; at: number } | null>(null);
   const wanted = view !== 'agents';
-  const logTick = view === 'log' && run.state === 'running' ? run.logs.at(-1)?.at ?? 0 : 0;
+  const logTick = view === 'log' && (run.state === 'running' || run.state === 'waiting') ? run.logs.at(-1)?.at ?? 0 : 0;
   React.useEffect(() => {
     if (!wanted) return;
     let current = true;
@@ -109,7 +110,7 @@ const ResultView: React.FC<{ run: WorkflowRun; detail: WorkflowRunDetail | null;
       </p>
     );
   }
-  if (run.state === 'awaiting-approval' || run.state === 'running' || run.state === 'declined') {
+  if (run.state === 'awaiting-approval' || run.state === 'running' || run.state === 'waiting' || run.state === 'declined') {
     return <p className="px-4 py-6 typography-meta text-muted-foreground">{t('workflows.panel.result.pending')}</p>;
   }
   if (failed && !detail) return <p className="px-4 py-6 typography-meta text-muted-foreground">{t('workflows.panel.detail.loadFailed')}</p>;
@@ -171,7 +172,7 @@ const RunAction: React.FC<{ run: WorkflowRun }> = ({ run }) => {
       </>
     );
   }
-  if (run.state === 'running') {
+  if (run.state === 'running' || run.state === 'waiting') {
     return (
       <ButtonTooltip label={t('contextTooltips.workspace.workflow.stop')} side="bottom" className="shrink-0">
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run.id, 'stop')} aria-label={t('chat.workflow.action.stop')}>
@@ -181,7 +182,7 @@ const RunAction: React.FC<{ run: WorkflowRun }> = ({ run }) => {
       </ButtonTooltip>
     );
   }
-  if (run.state === 'failed' || run.state === 'stopped') {
+  if (canResumeWorkflowRun(run)) {
     return (
       <ButtonTooltip label={t('contextTooltips.workspace.workflow.resume')} side="bottom" className="shrink-0">
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run.id, 'resume')} aria-label={t('chat.workflow.action.resume')}>
@@ -224,13 +225,15 @@ const RunPicker: React.FC<{
   saved: SavedWorkflow[];
   onSelect: (runId: string) => void;
   onRunSaved: (name: string) => void;
+  onShowSaved: () => void;
   onDelete: (() => void) | null;
-}> = ({ runs, selected, sessionId, sessionTitles, saved, onSelect, onRunSaved, onDelete }) => {
+}> = ({ runs, selected, sessionId, sessionTitles, saved, onSelect, onRunSaved, onShowSaved, onDelete }) => {
   const { t } = useI18n();
   const look = workflowRunLook(selected.state);
   const newestFirst = runs.slice().reverse();
-  const own = newestFirst.filter((run) => run.parentSessionId === sessionId);
-  const others = newestFirst.filter((run) => run.parentSessionId !== sessionId);
+  const own = newestFirst.filter((run) => run.parentSessionId && run.parentSessionId === sessionId);
+  const triggered = newestFirst.filter((run) => !run.parentSessionId);
+  const others = newestFirst.filter((run) => run.parentSessionId && run.parentSessionId !== sessionId);
   return (
     <DropdownMenu>
       <Tooltip>
@@ -252,16 +255,23 @@ const RunPicker: React.FC<{
             {own.map((run) => <RunItem key={run.id} run={run} selected={run.id === selected.id} onSelect={() => onSelect(run.id)} />)}
           </>
         ) : null}
-        {others.length > 0 ? (
+        {triggered.length > 0 ? (
           <>
             {own.length > 0 ? <DropdownMenuSeparator /> : null}
+            <DropdownMenuLabel>{t('workflows.panel.picker.triggered')}</DropdownMenuLabel>
+            {triggered.map((run) => <RunItem key={run.id} run={run} selected={run.id === selected.id} onSelect={() => onSelect(run.id)} />)}
+          </>
+        ) : null}
+        {others.length > 0 ? (
+          <>
+            {own.length > 0 || triggered.length > 0 ? <DropdownMenuSeparator /> : null}
             <DropdownMenuLabel>{t('workflows.panel.picker.otherSessions')}</DropdownMenuLabel>
             {others.map((run) => (
               <RunItem
                 key={run.id}
                 run={run}
                 selected={run.id === selected.id}
-                caption={sessionTitles.get(run.parentSessionId) || t('workflows.panel.picker.untitledSession')}
+                caption={(run.parentSessionId && sessionTitles.get(run.parentSessionId)) || t('workflows.panel.picker.untitledSession')}
                 onSelect={() => onSelect(run.id)}
               />
             ))}
@@ -277,6 +287,10 @@ const RunPicker: React.FC<{
                 <span className="min-w-0 flex-1 truncate" dir="auto">{workflow.name}</span>
               </DropdownMenuItem>
             ))}
+            <DropdownMenuItem onSelect={onShowSaved}>
+              <Icon name="list-settings" className="size-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{t('workflows.panel.saved.manage')}</span>
+            </DropdownMenuItem>
           </>
         ) : null}
         {onDelete ? (
@@ -320,31 +334,34 @@ const useRunSavedWorkflow = (directory: string | null, scriptDirectory: string |
   return { run, dialog };
 };
 
-const EmptyState: React.FC<{ saved: SavedWorkflow[]; onRunSaved: (name: string) => void }> = ({ saved, onRunSaved }) => {
+const SavedView: React.FC<{
+  directory: string | null;
+  saved: SavedWorkflow[];
+  runs: WorkflowRun[];
+  onRunSaved: (name: string) => void;
+  onBack: (() => void) | null;
+}> = ({ directory, saved, runs, onRunSaved, onBack }) => {
   const { t } = useI18n();
-  if (saved.length === 0) {
-    return <div className="flex h-full items-center justify-center px-6 text-center typography-meta text-muted-foreground">{t('workflows.panel.emptyProject')}</div>;
-  }
   return (
-    <div className="flex flex-col gap-1 px-3 py-3">
-      <p className="typography-meta text-muted-foreground">{t('workflows.panel.emptyProject')}</p>
-      <h4 className="mt-2 typography-micro font-medium text-muted-foreground">{t('workflows.panel.picker.saved')}</h4>
-      {saved.map((workflow) => (
-        <div key={workflow.name} className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="truncate typography-meta text-foreground" dir="auto">{workflow.name}</div>
-            {workflow.description || workflow.error ? (
-              <div className="truncate typography-micro text-muted-foreground" dir="auto" title={workflow.error ?? workflow.description}>{workflow.error ?? workflow.description}</div>
-            ) : null}
-          </div>
-          <ButtonTooltip label={t('workflows.panel.saved.runAria', { name: workflow.name })} className="shrink-0">
-            <Button type="button" size="sm" variant="outline" disabled={Boolean(workflow.error)} onClick={() => onRunSaved(workflow.name)} aria-label={t('workflows.panel.saved.runAria', { name: workflow.name })}>
-              <Icon name="play" className="size-3.5" />
-              {t('workflows.panel.saved.confirmAction')}
-            </Button>
-          </ButtonTooltip>
+    <div className="flex h-full min-h-0 flex-col">
+      <ContextPanelHeaderToolbar>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 ps-1 pe-1">
+          {onBack ? (
+            <ButtonTooltip label={t('workflows.panel.saved.back')} side="bottom" className="shrink-0">
+              <Button type="button" size="sm" variant="ghost" onClick={onBack} aria-label={t('workflows.panel.saved.back')}>
+                <Icon name="arrow-left" className="size-3.5" />
+              </Button>
+            </ButtonTooltip>
+          ) : null}
+          <span className="min-w-0 truncate typography-meta text-foreground">{t('workflows.panel.picker.saved')}</span>
         </div>
-      ))}
+      </ContextPanelHeaderToolbar>
+      <ScrollableOverlay outerClassName="min-h-0 flex-1" disableHorizontal>
+        <div className="flex flex-col gap-2 px-3 py-3">
+          {runs.length === 0 ? <p className="typography-meta text-muted-foreground">{t('workflows.panel.emptyProject')}</p> : null}
+          <SavedWorkflowsList directory={directory} saved={saved} runs={runs} onRunSaved={onRunSaved} />
+        </div>
+      </ScrollableOverlay>
     </div>
   );
 };
@@ -357,17 +374,25 @@ export const WorkflowsPanel: React.FC<{ directory: string | null }> = ({ directo
   const selectionKey = sessionId ?? `directory:${directory ?? ''}`;
   const selectedId = useWorkflowPanelStore((state) => state.selectedBySession[selectionKey]);
   const { run: runSaved, dialog } = useRunSavedWorkflow(directory, scope?.savedDirectory ?? null, sessionId, selectionKey);
+  const [savedOpenedOn, setSavedOpenedOn] = React.useState<string | null | undefined>(undefined);
+  const revealed = useWorkflowPanelStore((state) => state.revealed);
+  const [shownReveal, setShownReveal] = React.useState(revealed);
+  if (shownReveal !== revealed) {
+    setShownReveal(revealed);
+    setSavedOpenedOn(undefined);
+  }
+  const showSaved = savedOpenedOn !== undefined && savedOpenedOn === (selectedId ?? null);
   const run = runs.find((candidate) => candidate.id === selectedId)
-    ?? runs.filter((candidate) => candidate.parentSessionId === sessionId).at(-1)
+    ?? runs.filter((candidate) => candidate.parentSessionId && candidate.parentSessionId === sessionId).at(-1)
     ?? runs.at(-1)
     ?? null;
 
   return (
     <>
       {dialog}
-      {run
-        ? <WorkflowRunView sessionId={sessionId} selectionKey={selectionKey} runs={runs} saved={saved} run={run} directory={directory} onRunSaved={(name) => void runSaved(name)} />
-        : <EmptyState saved={saved} onRunSaved={(name) => void runSaved(name)} />}
+      {run && !showSaved
+        ? <WorkflowRunView sessionId={sessionId} selectionKey={selectionKey} runs={runs} saved={saved} run={run} directory={directory} onRunSaved={(name) => void runSaved(name)} onShowSaved={() => setSavedOpenedOn(selectedId ?? null)} />
+        : <SavedView directory={scope?.savedDirectory ?? null} saved={saved} runs={runs} onRunSaved={(name) => void runSaved(name)} onBack={run ? () => setSavedOpenedOn(undefined) : null} />}
     </>
   );
 };
@@ -380,17 +405,25 @@ const WorkflowRunView: React.FC<{
   run: WorkflowRun;
   directory: string | null;
   onRunSaved: (name: string) => void;
-}> = ({ sessionId, selectionKey, runs, saved, run, directory, onRunSaved }) => {
+  onShowSaved: () => void;
+}> = ({ sessionId, selectionKey, runs, saved, run, directory, onRunSaved, onShowSaved }) => {
   const { t } = useI18n();
   const select = useWorkflowPanelStore((state) => state.select);
   const sessionTitles = useSessionTitles();
   const [view, setView] = React.useState<View>('agents');
+  const revealed = useWorkflowPanelStore((state) => state.revealed);
+  const [shownReveal, setShownReveal] = React.useState(revealed);
+  if (shownReveal !== revealed) {
+    setShownReveal(revealed);
+    setView('agents');
+  }
   const { detail, failed } = useRunDetail(run, view);
   const headerRef = React.useRef<HTMLDivElement | null>(null);
   useToolbarFit(headerRef, WORKFLOWS_HEADER_FIT);
   const { confirm, dialog } = useConfirmDialog();
-  const open = run.state === 'running' || run.state === 'awaiting-approval';
-  const foreign = run.parentSessionId !== sessionId;
+  const open = isWorkflowRunOpen(run);
+  const owner = run.parentSessionId;
+  const foreign = owner !== null && owner !== sessionId;
 
   const deleteRun = async () => {
     const confirmed = await confirm({
@@ -402,15 +435,16 @@ const WorkflowRunView: React.FC<{
     if (!confirmed) return;
     try {
       await deleteWorkflowRun(run.id);
-      useWorkflowRunsStore.getState().remove(run.parentSessionId, run.id);
+      useWorkflowRunsStore.getState().remove(runGroupOf(run), run.id);
     } catch (error) {
       toast.error(t('workflows.panel.delete.failed'), { description: error instanceof Error ? error.message : undefined });
     }
   };
 
   const openOwnerSession = () => {
-    select(run.parentSessionId, run.id);
-    useSessionUIStore.getState().setCurrentSession(run.parentSessionId, run.directory);
+    if (!owner) return;
+    select(owner, run.id);
+    useSessionUIStore.getState().setCurrentSession(owner, run.directory);
   };
 
   return (
@@ -426,6 +460,7 @@ const WorkflowRunView: React.FC<{
             saved={saved}
             onSelect={(runId) => select(selectionKey, runId)}
             onRunSaved={onRunSaved}
+            onShowSaved={onShowSaved}
             onDelete={open ? null : () => void deleteRun()}
           />
           <nav className="flex shrink-0 items-center gap-1" aria-label={t('workflows.panel.view.label')}>
@@ -468,7 +503,7 @@ const WorkflowRunView: React.FC<{
                   <span className="workflows-header__action-label">{t('workflows.panel.agent.openSession')}</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6}>{sessionTitles.get(run.parentSessionId) || t('workflows.panel.picker.untitledSession')}</TooltipContent>
+              <TooltipContent side="bottom" sideOffset={6}>{(owner && sessionTitles.get(owner)) || t('workflows.panel.picker.untitledSession')}</TooltipContent>
             </Tooltip>
           ) : null}
           <RunAction run={run} />

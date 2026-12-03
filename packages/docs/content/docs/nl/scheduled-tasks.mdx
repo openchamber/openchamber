@@ -23,6 +23,29 @@ Met **Nu uitvoeren** kunt u elke taak meteen starten om te controleren of die do
 
 Vink **Uitvoeren als doel** aan om de prompt tot voltooiing te laten uitvoeren in plaats van na één antwoord te stoppen. Zie [Sessiedoelen](/nl/session-goals/).
 
+## Alleen uitvoeren als er iets te doen is
+
+Zet een shellopdracht in **Alleen uitvoeren als**, en de taak voert die vóór elke uitvoering uit. Een taak die maar op sommige dagen werk heeft, start dan op rustige dagen geen sessie.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Deze opdracht drukt één regel af voor elke open issue met het label `bug`, en niets als die er niet zijn. Hiermee draait de taak alleen zolang zulke issues bestaan, en krijgt de prompt de lijst.
+
+| Resultaat van de opdracht | Wat er gebeurt |
+|---|---|
+| Afsluitcode 0 met uitvoer | De taak draait. De uitvoer wordt aan het einde van de prompt toegevoegd. |
+| Geen uitvoer, of afsluitcode 1 | De uitvoering wordt overgeslagen. Er start geen sessie, en de taak toont **Overgeslagen** met de reden. |
+| Elke andere afsluitcode, meer dan 60 seconden, of een opdracht die niet start | De uitvoering mislukt, en de taak toont de fout. |
+
+`grep` en `jq -e` sluiten af met code 1 als ze niets vinden, dus ze werken zoals ze zijn als voorwaarde. Een opdracht die bij succes niets afdrukt, heeft een `echo` nodig, bijvoorbeeld `test -f release-notes.md && echo ready`. Een verkeerd getypte opdracht of een verlopen login sluit af met een andere code en verschijnt dus als mislukte uitvoering.
+
+- De opdracht draait in de projectmap. Bij een taak die haar prompt naar een bestaande sessie stuurt, draait ze in de map van die sessie.
+- Ze ziet dezelfde omgeving als de andere opdrachten van de app: het `PATH` van uw loginshell, de variabelen uit **Instellingen → Algemeen → Omgevingsvariabelen** (zie [Omgevingsvariabelen](/nl/environment/)) en de [projectomgeving](/nl/projects/#projectomgeving).
+- **Nu uitvoeren** controleert ook, en laat dus zien wat de volgende geplande uitvoering zou doen.
+- Is de prompt een slash-opdracht, dan beslist de opdracht alleen of de taak draait. Haar uitvoer wordt niet toegevoegd.
+
 ## Loops: geplande taken als Markdown-bestanden
 
 Een **loop** is een geplande taak in een overdraagbaar Markdown-bestand dat u in uw repository kunt committen. Plaats een bestand in `.agents/loops/` en open de lijst met geplande taken om het te synchroniseren. Een serverherstart is niet nodig:
@@ -56,6 +79,7 @@ Hebben een projectloop en een gebruikersloop dezelfde naam, dan krijgt de projec
 | `model` | `provider/model`, verplicht, bijvoorbeeld `anthropic/claude-sonnet-4-5`. |
 | `agent` | Te gebruiken agent, optioneel. |
 | `timezone` | IANA-tijdzone, optioneel. Standaard wordt de tijdzone van de server gebruikt. |
+| `check` | Shellopdracht voor **Alleen uitvoeren als**, optioneel. Een loop die met een repository meekomt, voert hem pas uit nadat u de loop op uw eigen machine hebt aangezet, en een wijziging van de opdracht vraagt opnieuw om uw goedkeuring. |
 | inhoud | De uit te voeren prompt, verplicht. Mag een slash-opdracht zijn, zoals `/review src/`. |
 
 ### Hoe loops werken
@@ -67,7 +91,7 @@ Hebben een projectloop en een gebruikersloop dezelfde naam, dan krijgt de projec
 
 ## Het resultaat controleren
 
-Na een uitvoering toont de taak wanneer die voor het laatst draaide, of dat is gelukt en een link naar de aangemaakte sessie. Als de uitvoering mislukt, ziet u daar ook de fout.
+Na een uitvoering toont de taak wanneer die voor het laatst draaide, of dat is gelukt en een link naar de aangemaakte sessie. Als de uitvoering mislukt, ziet u daar ook de fout. Een uitvoering die **Alleen uitvoeren als** heeft overgeslagen, staat er als **Overgeslagen** met de reden.
 
 ## Om te onthouden
 

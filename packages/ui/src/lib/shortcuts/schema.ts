@@ -18,7 +18,7 @@ export type ShortcutAction = (typeof SHORTCUT_SCHEMA)[number];
 export type ShortcutActionId = ShortcutAction['id'];
 export type ShortcutCategory = ShortcutAction['category'];
 export type CustomizableShortcutAction = Extract<ShortcutAction, { customizable: true }>;
-export type ShortcutBindingConflictKind = ShortcutConflict | 'contextual-prefix';
+export type ShortcutBindingConflictKind = ShortcutConflict | 'contextual-prefix' | 'hidden-prefix';
 export type ShortcutBindingConflict = {
   action: ShortcutAction;
   kind: ShortcutBindingConflictKind;
@@ -34,9 +34,20 @@ export function getCustomizableShortcutActions(): ReadonlyArray<CustomizableShor
   );
 }
 
-export function isShortcutAvailable(action: ShortcutAction): boolean {
+type ShortcutPlatform = { isDesktop: boolean; isMac: boolean };
+
+function isShortcutAvailableOnPlatform(action: ShortcutAction, platform?: ShortcutPlatform): boolean {
   if (!('nativeMenu' in action)) return true;
-  return isDesktopShell() && (action.nativeMenu === 'all' || !isMacOS());
+  return (platform?.isDesktop ?? isDesktopShell()) && (action.nativeMenu === 'all' || !(platform?.isMac ?? isMacOS()));
+}
+
+export function isShortcutAvailable(
+  action: ShortcutAction,
+  overviewFeatureAvailable: boolean,
+  platform?: ShortcutPlatform,
+): boolean {
+  if (action.id === 'open_overview' && !overviewFeatureAvailable) return false;
+  return isShortcutAvailableOnPlatform(action, platform);
 }
 
 export function isSingleChordShortcut(action: ShortcutAction): boolean {
@@ -117,15 +128,17 @@ export function getShortcutBindingConflicts(
   actionId: ShortcutActionId,
   combo: ShortcutCombo,
   overrides?: Record<string, ShortcutCombo>,
+  overviewFeatureAvailable = true,
 ): ShortcutBindingConflict[] {
   const conflicts: ShortcutBindingConflict[] = [];
   const action = getShortcutAction(actionId);
   if (!action) return conflicts;
   for (const candidate of SHORTCUT_SCHEMA) {
-    if (candidate.id === actionId || !isShortcutAvailable(candidate)) continue;
+    if (candidate.id === actionId || !isShortcutAvailableOnPlatform(candidate)) continue;
     const kind = getShortcutConflict(combo, getEffectiveShortcutBinding(candidate, overrides));
     if (!kind) continue;
-    conflicts.push({ action: candidate, kind });
+    const hidden = !isShortcutAvailable(candidate, overviewFeatureAvailable);
+    conflicts.push({ action: candidate, kind: kind === 'prefix' && hidden ? 'hidden-prefix' : kind });
   }
   return conflicts;
 }

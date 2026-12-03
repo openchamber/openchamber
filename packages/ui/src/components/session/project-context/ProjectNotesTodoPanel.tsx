@@ -1,4 +1,5 @@
 import React from 'react';
+import { PROJECT_KNOWLEDGE_TABS } from '@openchamber/sdk';
 
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
@@ -45,9 +46,8 @@ interface ProjectNotesTodoPanelProps {
   className?: string;
 }
 
-type ProjectContextTab = 'notes' | 'todos' | 'plans' | 'memory';
-
-const TAB_ORDER: ProjectContextTab[] = ['notes', 'todos', 'plans', 'memory'];
+const TAB_ORDER = [...PROJECT_KNOWLEDGE_TABS, 'memory'] as const;
+type ProjectContextTab = (typeof TAB_ORDER)[number];
 
 const SPLIT_MIN_WIDTH = 1040;
 
@@ -224,7 +224,13 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   }, [projectRef, visible]);
 
   const reportedErrorRef = React.useRef<string | null>(null);
+  const reportedSharedPlansErrorRef = React.useRef<string | null>(null);
   React.useEffect(() => {
+    const sharedPlansError = contextEntry.sharedPlansError;
+    if (sharedPlansError && reportedSharedPlansErrorRef.current !== sharedPlansError) {
+      toast.error(t('rightSidebar.contextNotesTodo.toast.loadSharedPlansFailed'), { description: sharedPlansError });
+    }
+    reportedSharedPlansErrorRef.current = sharedPlansError;
     if (!contextEntry.error) {
       reportedErrorRef.current = null;
       return;
@@ -236,7 +242,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     if (!contextEntry.loaded) {
       toast.error(t('rightSidebar.contextNotesTodo.toast.loadNotesFailed'));
     }
-  }, [contextEntry.error, contextEntry.loaded, t]);
+  }, [contextEntry.error, contextEntry.loaded, contextEntry.sharedPlansError, t]);
 
   const listShown = openEntry === null || openEntry.section !== activeTab;
   React.useLayoutEffect(() => {

@@ -60,11 +60,21 @@ export function withAttachmentChips(
 }
 
 export function glueChipPunctuation(nodes: readonly InlineTextNode[], keyPrefix: string): InlineTextNode[] {
-    const glued: InlineTextNode[] = [];
+    return joinChipPunctuation(nodes, React.isValidElement, (node, trailing, index) => (
+        <span key={`${keyPrefix}-${index}`} className="whitespace-nowrap">{node}{trailing}</span>
+    ));
+}
+
+export function joinChipPunctuation<T>(
+    nodes: readonly (string | T)[],
+    isChip: (node: string | T) => node is T,
+    wrap: (node: T, trailing: string, index: number) => T,
+): (string | T)[] {
+    const glued: (string | T)[] = [];
     for (let index = 0; index < nodes.length; index++) {
         const node = nodes[index];
         const next = nodes[index + 1];
-        if (!React.isValidElement<unknown>(node) || next === undefined || React.isValidElement<unknown>(next)) {
+        if (!isChip(node) || next === undefined || isChip(next)) {
             glued.push(node);
             continue;
         }
@@ -73,7 +83,7 @@ export function glueChipPunctuation(nodes: readonly InlineTextNode[], keyPrefix:
             glued.push(node);
             continue;
         }
-        glued.push(<span key={`${keyPrefix}-${index}`} className="whitespace-nowrap">{node}{trailing}</span>);
+        glued.push(wrap(node, trailing, index));
         if (next.length > trailing.length) glued.push(next.slice(trailing.length));
         index++;
     }

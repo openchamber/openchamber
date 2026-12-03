@@ -68,15 +68,18 @@ export const MobileDiffDetail: React.FC<{
   pendingContextExpansion?: ContextExpansionRequest | null;
   contextLoading?: boolean;
   commentOrigin?: DiffCommentOrigin;
+  commentLabel?: string;
   targetLine?: { line: number; side: 'additions' | 'deletions'; nonce: number } | null;
   onTargetReached?: () => void;
-}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, targetLine = null, onTargetReached }) => {
+  isReviewed?: boolean;
+  onToggleReviewed?: () => void;
+}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed }) => {
   const { t } = useI18n();
   const language = React.useMemo(() => getLanguageFromExtension(path) || 'text', [path]);
-  const wholeFileComment = useWholeFileComment({ fileLabel: path, origin: commentOrigin });
+  const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? path, origin: commentOrigin });
   const viewerRef = React.useRef<PierreDiffViewerHandle | null>(null);
   useScrollToLineTarget({ viewerRef, target: targetLine, revision: diff, onReached: onTargetReached });
-  const trimmedPath = path.replace(/\/$/, '');
+  const trimmedPath = (commentLabel ?? path).replace(/\/$/, '');
   const lastSlash = trimmedPath.lastIndexOf('/');
   const fileName = trimmedPath.slice(lastSlash + 1);
   const folder = lastSlash > 0 ? trimmedPath.slice(0, lastSlash) : null;
@@ -114,6 +117,21 @@ export const MobileDiffDetail: React.FC<{
         >
           <Icon name="chat-1" className="size-5" />
         </button>
+        {fileExists && onToggleReviewed && (
+          <button
+            type="button"
+            className={cn(
+              MOBILE_HEADER_BUTTON_CLASS,
+              isReviewed ? 'text-[var(--status-success)]' : 'text-muted-foreground',
+            )}
+            aria-label={isReviewed ? t('diffView.actions.unmarkReviewed') : t('diffView.actions.markReviewed')}
+            aria-pressed={isReviewed}
+            title={isReviewed ? t('diffView.actions.unmarkReviewed') : t('diffView.actions.markReviewed')}
+            onClick={onToggleReviewed}
+          >
+            <Icon name={isReviewed ? 'checkbox-circle' : 'checkbox-blank-circle'} className="size-5" />
+          </button>
+        )}
       </header>
       {wholeFileComment.cards}
       {wholeFileComment.editor}
@@ -178,6 +196,7 @@ export const MobileDiffDetail: React.FC<{
               fileDiff={diff.fileDiff}
               language={language}
               fileName={path}
+              commentLabel={commentLabel}
               commentOrigin={commentOrigin}
               ref={viewerRef}
               renderSideBySide={false}

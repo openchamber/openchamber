@@ -256,6 +256,29 @@ test('the GitHub picker looks up a pasted Enterprise PR URL in its named reposit
   expect(graphql).not.toHaveBeenCalled();
 });
 
+test('issue search on an enterprise instance reads results from that instance API host', async () => {
+  const issue = (number) => ({ number, title: 'Bug', html_url: `https://acme.ghe.com/acme/app/issues/${number}`, state: 'open',
+    user: { id: 1, login: 'octocat' }, labels: [], comments: 0, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' });
+  const resourcesOn = (instance, host, remotePath = 'acme/app') => createGitHubResources({
+    load: async () => ({ rateLimit: { isGitHubRateLimited: () => false, noteIfGitHubRateLimit: () => false, isGitHubRateLimitError } }),
+    accountOf: () => ({ octokit: { rest: {
+      search: { issuesAndPullRequests: async () => ({ data: { total_count: 1, items: [
+        { number: 3, repository_url: `${host}/repos/acme/app` },
+      ] } }) },
+      issues: { get: async ({ issue_number }) => ({ data: issue(issue_number) }) },
+    } } }),
+    resolveRepo: async () => ({ repo: { owner: remotePath.split('/')[0], repo: remotePath.split('/')[1], host: instance } }),
+    resolveNetwork: async () => null,
+  }).listIssues({ session: { ...session, instance }, directory: '/repo', page: 1, query: 'bug', remote: 'origin' });
+
+  expect((await resourcesOn('acme.ghe.com', 'https://api.acme.ghe.com')).items).toMatchObject([{ number: 3 }]);
+  expect((await resourcesOn('github.example.com', 'https://github.example.com/api/v3')).items).toMatchObject([{ number: 3 }]);
+  expect((await resourcesOn('github.com', 'https://api.github.com')).items).toMatchObject([{ number: 3 }]);
+  expect((await resourcesOn('acme.ghe.com', 'https://api.acme.ghe.com', 'ACME/App')).items).toMatchObject([{ number: 3 }]);
+  // A result from another instance's API is not this instance's issue.
+  await expect(resourcesOn('acme.ghe.com', 'https://api.other.ghe.com')).rejects.toThrow('invalid repository URL');
+});
+
 describe('listChangeRequests filters', () => {
   const makeListResources = () => {
     const list = vi.fn(async () => ({ data: [], headers: {} }));
@@ -298,15 +321,36 @@ describe('listChangeRequests filters', () => {
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ state: 'open' }));
   });
 
-  test('a closed or all board view reads the REST list, which answers those states', async () => {
+  test('an all view reads the REST list, which answers that state', async () => {
     const { resources, list, search } = makeListResources();
-    await read(resources, { state: 'closed' });
-    expect(search).not.toHaveBeenCalled();
-    expect(list).toHaveBeenCalledWith(expect.objectContaining({ state: 'closed', per_page: 50, page: 1 }));
-
     await read(resources, { state: 'all' });
     expect(search).not.toHaveBeenCalled();
-    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'all' }));
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'all', per_page: 50, page: 1 }));
+  });
+
+  test('a closed view reads the REST list and leaves merged pull requests to Merged, keeping its next page', async () => {
+    const { resources, list, search } = makeListResources();
+    const closed = { ...openPull, number: 41, state: 'closed', merged_at: null };
+    const merged = { ...openPull, number: 42, state: 'closed', merged_at: '2026-01-02T00:00:00Z' };
+    list.mockResolvedValueOnce({ data: [closed, merged], headers: { link: '<https://api.github.com/x?page=2>; rel="next"' } });
+    const result = await read(resources, { state: 'closed' });
+    expect(search).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalledWith(expect.objectContaining({ state: 'closed', per_page: 50, page: 1 }));
+    expect(result.items.map((item) => [item.number, item.state])).toEqual([[41, 'closed']]);
+    expect(result.hasMore).toBe(true);
+  });
+
+  test('a closed search leaves merged pull requests out unless the search text names a state', async () => {
+    const { resources, search } = makeListResources();
+    await read(resources, { state: 'closed', query: 'fix' });
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      q: 'repo:acme/app is:pr is:closed sort:updated-desc fix is:unmerged',
+    }));
+
+    await read(resources, { state: 'closed', query: 'is:merged' });
+    expect(search).toHaveBeenLastCalledWith(expect.objectContaining({
+      q: 'repo:acme/app is:pr sort:updated-desc is:merged',
+    }));
   });
 
   test('merged, labels, people and text still search, which is all the REST list cannot express', async () => {
@@ -320,12 +364,20 @@ describe('listChangeRequests filters', () => {
     expect(labelled.list).not.toHaveBeenCalled();
   });
 
+  test('a search offers no page past the 1,000 results GitHub search answers', async () => {
+    const { resources, search } = makeListResources();
+    const items = Array.from({ length: 50 }, (_, index) => ({ number: index + 1, repository_url: 'https://api.github.com/repos/acme/app' }));
+    search.mockResolvedValue({ data: { total_count: 5000, items } });
+    expect((await read(resources, { state: 'merged', page: 19 })).hasMore).toBe(true);
+    expect((await read(resources, { state: 'merged', page: 20 })).hasMore).toBe(false);
+  });
+
   test('a board page narrowed by state, people or labels searches instead', async () => {
     const { resources, list, search } = makeListResources();
     await read(resources, { state: 'closed', people: 'reviewRequested', labels: ['bug'] });
     expect(list).not.toHaveBeenCalled();
     expect(search).toHaveBeenCalledWith(expect.objectContaining({
-      q: 'repo:acme/app is:pr is:closed sort:updated-desc review-requested:@me label:"bug"',
+      q: 'repo:acme/app is:pr is:closed sort:updated-desc review-requested:@me label:"bug" is:unmerged',
       per_page: 50,
       page: 1,
     }));
@@ -366,6 +418,79 @@ describe('change request context reviews', () => {
 
   const review = (id, login, state, createdAt, avatarUrl) => ({
     databaseId: id, author: { login, avatarUrl: avatarUrl ?? null }, body: '', state, createdAt, url: `r${id}`,
+  });
+
+  test('reads the comments, files, checks and reviews of a pull request together', async () => {
+    const started = [];
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const held = (name, data) => async () => { started.push(name); await gate; return { data }; };
+    const resources = createGitHubResources({
+      load: async () => ({
+        rateLimit: { isGitHubRateLimited: () => false, noteIfGitHubRateLimit: () => false, isGitHubRateLimitError },
+        checks: await import('./checks-summary.js'),
+      }),
+      accountOf: () => ({
+        user: { login: 'octocat' },
+        octokit: {
+          graphql: async () => { started.push('reviews'); await gate; return { repository: { pullRequest: {
+            reviews: { totalCount: 0, nodes: [] },
+            latestOpinionatedReviews: { pageInfo: { hasNextPage: false }, nodes: [] },
+            latestReviews: { pageInfo: { hasNextPage: false }, nodes: [] },
+          } } }; },
+          rest: {
+            pulls: {
+              get: async () => ({ data: { ...openPull, head: { ...openPull.head, sha: 'abc123' }, user: { id: 1, login: 'contributor' }, requested_reviewers: [] } }),
+              listReviewComments: held('review comments', []),
+              listFiles: held('files', []),
+            },
+            issues: { listComments: held('comments', []) },
+            checks: { listForRef: held('checks', { check_runs: [] }) },
+            repos: { getCombinedStatusForRef: held('statuses', { statuses: [] }) },
+          },
+        },
+      }),
+      resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: 'github.com' } }),
+      resolveNetwork: async () => null,
+      resolvePrStatus: async () => null,
+      invalidateAccount: () => {},
+    });
+    const read = resources.changeRequestContext({
+      session, context: {}, directory: '/repo', number: 42, includeDiff: false, includeCIDetails: false, includeTimeline: false,
+    });
+    await vi.waitFor(() => expect(started).toHaveLength(6));
+    expect(started).toEqual(expect.arrayContaining(['reviews', 'comments', 'review comments', 'files', 'checks', 'statuses']));
+    release();
+    expect((await read).changeRequest).toMatchObject({ number: 42 });
+  });
+
+  test('reports the failure of the earliest read when several reads fail', async () => {
+    let reviewCommentsFailed;
+    const reviewCommentsFailure = new Promise((resolve) => { reviewCommentsFailed = resolve; });
+    const resources = createGitHubResources({
+      load: async () => ({ rateLimit: { isGitHubRateLimited: () => false, noteIfGitHubRateLimit: () => false, isGitHubRateLimitError } }),
+      accountOf: () => ({
+        user: { login: 'octocat' },
+        octokit: {
+          graphql: async () => ({ repository: { pullRequest: { reviews: { totalCount: 0, nodes: [] } } } }),
+          rest: {
+            pulls: {
+              get: async () => ({ data: { ...openPull, user: { id: 1, login: 'contributor' }, requested_reviewers: [] } }),
+              listReviewComments: async () => { reviewCommentsFailed(); throw httpError(429, 'rate limited'); },
+              listFiles: async () => ({ data: [] }),
+            },
+            issues: { listComments: async () => { await reviewCommentsFailure; throw httpError(502, 'bad gateway'); } },
+          },
+        },
+      }),
+      resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: 'github.com' } }),
+      resolveNetwork: async () => null,
+      resolvePrStatus: async () => null,
+      invalidateAccount: () => {},
+    });
+    await expect(resources.changeRequestContext({
+      session, context: {}, directory: '/repo', number: 42, includeDiff: false, includeCIDetails: false, includeTimeline: false,
+    })).rejects.toMatchObject({ status: 502 });
   });
 
   test('carries every submitted review of the newest page, newest first, dismissed included', async () => {

@@ -7,7 +7,7 @@ description: Instala extensiones de terceros en OpenChamber, aprueba lo que pued
 
 Una extensión puede ofrecer una página a pantalla completa, como un tablero de tareas. Ábrela desde su fila en la sección **Páginas** de la barra lateral. La fila solo aparece para páginas habilitadas y aprobadas. Elegir un chat, volver a pulsar la fila, recargar, pausar, eliminar o cambiar de servidor cierra la página. La extensión no puede abrirla por su cuenta.
 
-Sus propios datos se guardan en el servidor conectado y se borran al eliminar la extensión. Un tablero puede seguir sesiones de varios proyectos y worktrees sin crear archivos en tu proyecto.
+Sus propios datos se guardan en el servidor conectado, se conservan al actualizar o reinstalar y se borran al eliminar la extensión. Un tablero puede seguir sesiones de varios proyectos y worktrees sin crear archivos en tu proyecto.
 
 Usa **Configuración → Extensiones** para añadir a OpenChamber paneles hechos por otras personas. Una extensión es una página pequeña que se coloca en la barra derecha, junto a los paneles integrados. Puede mostrarte datos de otro servicio, adjuntar una tarea al chat y, si se lo permites, iniciar sesiones, enviar prompts o leer archivos.
 
@@ -38,6 +38,8 @@ Una instalación desde carpeta se ejecuta directamente desde esa carpeta, así q
 Las instalaciones SSH aceptan `git@github.com:owner/extension.git` y `ssh://git@github.com/owner/extension.git`, con `#branch-or-tag` opcional. Elige la identidad global o una identidad Git guardada en el menú de huella junto al campo. La selección se conserva para comprobar e instalar actualizaciones; los cambios de clave se aplican en la siguiente operación.
 
 La identidad global usa la configuración Git/SSH y el agente SSH del usuario que ejecuta el servidor OpenChamber seleccionado. En una instancia remota, la clave debe estar disponible allí. Desbloquea primero las claves protegidas en el agente SSH de ese proceso. HTTPS usa las credenciales HTTPS de Git, sin cambiar automáticamente a SSH. Los hosts Git deben resolver a direcciones públicas; no se admiten alias SSH locales ni destinos de redes privadas.
+
+Una identidad Git cuyo inicio de sesión es una cuenta usa esa cuenta conectada para las instalaciones por HTTPS, las comprobaciones de actualización y las actualizaciones, así que un repositorio privado en ese host no necesita clave SSH ni Git credential helper en el servidor. Si la cuenta se desconecta, la instalación falla; no se usan en su lugar las credenciales Git del propio servidor.
 
 ## Qué puede hacer una extensión
 

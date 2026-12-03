@@ -57,4 +57,18 @@ describe('prepareInstanceDir', () => {
 
     expect(await fs.readFile(path.join(ownDir, 'file'), 'utf8')).toBe('kept');
   });
+
+  it('keeps the assets of a surviving managed process after its host dies', async () => {
+    const dataDir = await createDataDir();
+    const oldDir = path.join(instancesDirOf(dataDir), '101');
+    await fs.mkdir(oldDir, { recursive: true });
+    await fs.writeFile(path.join(oldDir, 'opencode.managed.json'), 'surviving config');
+    const instanceId = '101-00000000-0000-0000-0000-000000000001';
+    const ownDir = await prepareInstanceDir({
+      fsPromises: fs, path, dataDir, pid: 101, instanceId, isPidAlive: () => false,
+      getProtectedIds: async () => new Set(['101']),
+    });
+    expect(ownDir).toBe(path.join(instancesDirOf(dataDir), instanceId));
+    expect(await fs.readFile(path.join(oldDir, 'opencode.managed.json'), 'utf8')).toBe('surviving config');
+  });
 });

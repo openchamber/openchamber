@@ -1,6 +1,7 @@
 import type { Message, Part } from '@/lib/opencode/model';
 import { isConversationRole } from '@/lib/opencode/model';
 import { computeCacheHitRate } from '@/stores/utils/tokenUtils';
+import { formatMinutesOrHours } from '@/lib/timeFormat';
 
 type SessionMessageRecord = {
   info: Message;
@@ -82,10 +83,7 @@ export const formatTelemetryDuration = (ms: number): string => {
   if (ms < 60_000) {
     return `${(ms / 1000).toFixed(1)}s`;
   }
-  const totalSeconds = Math.round(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
+  return formatMinutesOrHours(Math.round(ms / 1000));
 };
 
 export const formatTelemetryTokens = (tokens: number): string => {

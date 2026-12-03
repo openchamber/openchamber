@@ -43,6 +43,7 @@ type ServerReply = {
   revision: number
   session?: ServerSession
   sessions?: ServerSession[]
+  itemId?: string
   item?: ServerItem
   items?: ServerItem[]
 }
@@ -287,7 +288,7 @@ describe("server-owned message queue", () => {
   })
 
   test("addToQueue shows the message at once and settles on the server's copy", async () => {
-    respond = () => json({ revision: 5, session: session([serverItem("srv-1", "hi @reviewer", { agentMention: "reviewer", skills: ["setup"] })]) })
+    respond = () => json({ revision: 5, session: session([serverItem("srv-1", "hi @reviewer", { agentMention: "reviewer", skills: ["setup"] })]), itemId: "srv-1" })
     const pending = useMessageQueueStore.getState().addToQueue(target, {
       content: "hi @reviewer",
       text: "hi",
@@ -297,6 +298,7 @@ describe("server-owned message queue", () => {
       sendConfig: { providerID: "p", modelID: "m", agent: "build" },
     })
     expect(useMessageQueueStore.getState().queuedMessages[key]).toHaveLength(1)
+    const clientKey = useMessageQueueStore.getState().queuedMessages[key]?.[0]?.id
     await pending
 
     expect(calls[0]).toEqual({
@@ -304,6 +306,7 @@ describe("server-owned message queue", () => {
       path: "/api/message-queue/sessions/session-1/items",
       body: {
         directory: "/repo",
+        clientKey,
         item: {
           content: "hi @reviewer",
           text: "hi",
@@ -321,7 +324,7 @@ describe("server-owned message queue", () => {
   test("accepted queue history survives automatic delivery and manual take without recapture", async () => {
     const historyTarget = { runtimeKey: 'runtime-a', directory: '/repo', sessionId: 'history-accepted' };
     const item = serverItem('history-item', 'original prompt');
-    respond = () => json({ revision: 100, session: { ...session([item]), sessionId: historyTarget.sessionId } });
+    respond = () => json({ revision: 100, session: { ...session([item]), sessionId: historyTarget.sessionId }, itemId: item.id });
     const pending = useMessageQueueStore.getState().addToQueue(historyTarget, {
       content: item.content,
       attachments: [{ ...attachment, dataUrl: 'file:///repo/note.txt' }],
@@ -344,7 +347,7 @@ describe("server-owned message queue", () => {
     const historyTarget = { runtimeKey: 'runtime-a', directory: '/original', sessionId: 'history-runtime-switch' };
     respond = () => {
       activateRuntime('runtime-b');
-      return json({ revision: 110, session: { ...session([]), sessionId: historyTarget.sessionId, directory: historyTarget.directory } });
+      return json({ revision: 110, session: { ...session([]), sessionId: historyTarget.sessionId, directory: historyTarget.directory }, itemId: 'srv-1' });
     };
     await useMessageQueueStore.getState().addToQueue(historyTarget, {
       content: 'for original runtime', sendConfig: { providerID: 'p', modelID: 'm' },
@@ -367,7 +370,7 @@ describe("server-owned message queue", () => {
       { kind: "context" as const, text: "issue body", metadata: issueMetadata },
       { kind: "synthetic" as const, text: "conflict payload" },
     ]
-    respond = () => json({ revision: 6, session: session([serverItem("srv-1", "with context")]) })
+    respond = () => json({ revision: 6, session: session([serverItem("srv-1", "with context")]), itemId: "srv-1" })
     await useMessageQueueStore.getState().addToQueue(target, {
       content: "with context",
       context,
@@ -386,7 +389,7 @@ describe("server-owned message queue", () => {
 
   test("a message queued as a goal keeps its goal on the server, in the projection, and on take", async () => {
     const goal = { objective: "the whole plan", tokenBudget: 5000 }
-    respond = () => json({ revision: 9, session: session([serverItem("srv-1", "Implement this plan", { goal })]) })
+    respond = () => json({ revision: 9, session: session([serverItem("srv-1", "Implement this plan", { goal })]), itemId: "srv-1" })
     await useMessageQueueStore.getState().addToQueue(target, {
       content: "Implement this plan",
       sendConfig: { providerID: "p", modelID: "m" },
@@ -445,7 +448,7 @@ describe("server-owned message queue", () => {
 
   test("a path note keeps the picked file across the server for Edit", async () => {
     const original = { mimeType: "application/pdf", dataUrl: "data:application/pdf;base64,JVBERg==" }
-    respond = () => json({ revision: 2, session: session([]) })
+    respond = () => json({ revision: 2, session: session([]), itemId: "q1" })
     await useMessageQueueStore.getState().addToQueue(target, {
       content: "pdf", attachments: [{ ...attachment, filename: "manual.pdf", original }], sendConfig: { providerID: "p", modelID: "m" },
     })
@@ -464,7 +467,7 @@ describe("server-owned message queue", () => {
       original: { mimeType: "application/msword", dataUrl: `data:application/msword;base64,${"A".repeat(28 * 1024 * 1024)}` },
     })
     const small = { mimeType: "application/pdf", dataUrl: "data:application/pdf;base64,JVBERg==" }
-    respond = () => json({ revision: 2, session: session([]) })
+    respond = () => json({ revision: 2, session: session([]), itemId: "q1" })
     await useMessageQueueStore.getState().addToQueue(target, {
       content: "docs",
       attachments: [large("a.doc"), large("b.doc"), { ...attachment, id: "c", filename: "c.pdf", original: small }],
@@ -551,7 +554,7 @@ describe("server-owned message queue", () => {
       ...session([serverItem("q1", "first"), serverItem("q2", "second")], "q1"),
       directory: "/repo/moved",
     }), "runtime-a")
-    enqueue.resolve(json({ revision: 4, session: session([serverItem("q1", "first")]) }))
+    enqueue.resolve(json({ revision: 4, session: session([serverItem("q1", "first")]), itemId: "q1" }))
     await pending
 
     const state = useMessageQueueStore.getState()
@@ -629,6 +632,359 @@ describe("server-owned message queue", () => {
     await environment.settle()
     expect(calls[0]).toEqual({ method: "PUT", path: "/api/message-queue/sessions/session-1/order", body: { itemIds: ["q2", "q1"] } })
   })
+
+  const startEnqueue = (content: string, queueTarget = target) => {
+    const { addToQueue, getQueueForTarget } = useMessageQueueStore.getState()
+    const queued = addToQueue(queueTarget, { content, sendConfig: { providerID: "p", modelID: "m" } })
+    const id = getQueueForTarget(queueTarget).at(-1)?.id
+    if (!id) throw new Error("Expected an optimistic queue row")
+    return { id, queued }
+  }
+
+  test("confirmed row actions finish while an unrelated enqueue stalls", async () => {
+    const send = serverItem("send", "Send me")
+    const edit = serverItem("edit", "Edit me")
+    const remove = serverItem("remove", "Remove me")
+    const first = serverItem("first", "First")
+    const second = serverItem("second", "Second")
+    const enqueue = deferredResponse()
+    applyMessageQueueUpdatedEvent(updated(1, session([send, edit, remove, first, second])), "runtime-a")
+    respond = (call) => {
+      if (call.path.endsWith("/order")) return json({ revision: 2, session: session([send, edit, remove, second, first]) })
+      if (call.path.endsWith("/send/take")) return json({ revision: 3, session: session([edit, remove, second, first]), item: send })
+      if (call.path.endsWith("/edit/take")) return json({ revision: 4, session: session([remove, second, first]), item: edit })
+      if (call.method === "DELETE") return json({ revision: 5, session: session([second, first]) })
+      return enqueue.promise
+    }
+    const stalled = startEnqueue("Unrelated")
+    const store = useMessageQueueStore.getState()
+    store.reorderQueue(target, "second", "first")
+    await environment.settle()
+    const sending = store.takeForSend(target, "send")
+    await environment.settle()
+    const editing = store.popToInput(target, "edit")
+    await environment.settle()
+    store.removeFromQueue(target, "remove")
+    await environment.settle()
+    const beforeReceipt = calls.slice(1)
+    enqueue.resolve(json({ revision: 6, session: session([second, first, serverItem("accepted", "Unrelated")]), itemId: "accepted" }))
+    await stalled.queued
+
+    expect(beforeReceipt.map(({ method, path }) => `${method} ${path.replace("/api/message-queue/sessions/session-1", "")}`)).toEqual([
+      "PUT /order", "POST /items/send/take", "POST /items/edit/take", "DELETE /items/remove",
+    ])
+    expect(beforeReceipt[0]?.body).toEqual({ itemIds: ["send", "edit", "remove", "second", "first"] })
+    expect((await sending).map(({ content }) => content)).toEqual(["Send me"])
+    expect((await editing)?.content).toBe("Edit me")
+  })
+
+  test("a take waits only for the row it was requested on", async () => {
+    const first = deferredResponse()
+    const second = deferredResponse()
+    const item = serverItem("accepted", "Second")
+    respond = (call) => {
+      if (call.path.endsWith("/accepted/take")) return json({ revision: 3, session: session([]), item })
+      if (call.path.endsWith("/take")) return json({ revision: 1 }, 404)
+      if (call.method === "GET") return json({ revision: 1, sessions: [] })
+      return call.body.item.content === "First" ? first.promise : second.promise
+    }
+    const stalled = startEnqueue("First")
+    const pending = startEnqueue("Second")
+    const editing = useMessageQueueStore.getState().popToInput(target, pending.id).catch(() => null)
+    await environment.settle()
+    const beforeReceipt = calls.map(({ path }) => path)
+    second.resolve(json({ revision: 2, session: session([item]), itemId: item.id }))
+    await environment.settle()
+    const beforeOtherReceipt = calls.map(({ path }) => path)
+    first.resolve(json({ revision: 4, session: session([serverItem("first", "First")]), itemId: "first" }))
+    await Promise.all([pending.queued, stalled.queued])
+
+    const itemsPath = "/api/message-queue/sessions/session-1/items"
+    expect(beforeReceipt).toEqual([itemsPath, itemsPath])
+    expect(beforeOtherReceipt).toEqual([itemsPath, itemsPath, `${itemsPath}/accepted/take`])
+    expect(await editing).toMatchObject({ content: "Second" })
+  })
+
+  test("a Send captured before acceptance can take the row after preparing", async () => {
+    const enqueue = deferredResponse()
+    const item = serverItem("accepted", "Send me")
+    respond = (call) => call.path.endsWith("/take") ? json({ revision: 2, session: session([]), item }) : enqueue.promise
+    const pending = startEnqueue("Send me")
+    const store = useMessageQueueStore.getState()
+    const captured = store.capturePendingQueueItem(target, pending.id)
+    enqueue.resolve(json({ revision: 1, session: session([item]), itemId: "accepted" }))
+    await pending.queued
+
+    expect((await store.takeForSend(target, pending.id, captured)).map(({ content }) => content)).toEqual(["Send me"])
+    expect(calls[1]?.path).toBe("/api/message-queue/sessions/session-1/items/accepted/take")
+  })
+
+  for (const receiptBeforeDrop of [false, true]) {
+    test(receiptBeforeDrop ? "a drag survives acknowledgment before drop" : "a drag waits for its pending row", async () => {
+      const enqueue = deferredResponse()
+      const first = serverItem("first", "First")
+      const moved = serverItem("accepted", "Second")
+      applyMessageQueueUpdatedEvent(updated(1, session([first])), "runtime-a")
+      respond = (call) => call.method === "PUT" ? json({ revision: 3, session: session([moved, first]) }) : enqueue.promise
+      const pending = startEnqueue("Second")
+      const store = useMessageQueueStore.getState()
+      const item = store.capturePendingQueueItem(target, pending.id)
+      if (!item) throw new Error("Expected pending drag source")
+      if (!receiptBeforeDrop) store.reorderQueue(target, pending.id, first.id)
+      await environment.settle()
+      const beforeReceipt = calls.map(({ method }) => method)
+      enqueue.resolve(json({ revision: 2, session: session([first, moved]), itemId: moved.id }))
+      await pending.queued
+      if (receiptBeforeDrop) store.reorderQueue(target, pending.id, first.id, { id: pending.id, item })
+      await environment.settle()
+
+      expect(beforeReceipt).toEqual(["POST"])
+      expect(calls[1]?.body).toEqual({ itemIds: ["accepted", "first"] })
+      expect(store.getQueueForTarget(target).map(({ id }) => id)).toEqual(["accepted", "first"])
+    })
+  }
+
+  test("a drag that outlives a change to the queue drops where the current list puts it", async () => {
+    const enqueue = deferredResponse()
+    const [a, b, c] = [serverItem("a", "A"), serverItem("b", "B"), serverItem("c", "C")]
+    const moved = serverItem("accepted", "P")
+    applyMessageQueueUpdatedEvent(updated(1, session([a, b, c])), "runtime-a")
+    respond = (call) => call.method === "PUT" ? json({ revision: 4, session: session([b, c, moved]) }) : enqueue.promise
+    const pending = startEnqueue("P")
+    const store = useMessageQueueStore.getState()
+    const item = store.capturePendingQueueItem(target, pending.id)
+    if (!item) throw new Error("Expected pending drag source")
+    enqueue.resolve(json({ revision: 2, session: session([a, b, moved, c]), itemId: moved.id }))
+    await pending.queued
+    applyMessageQueueUpdatedEvent(updated(3, session([b, moved, c])), "runtime-a")
+    store.reorderQueue(target, pending.id, c.id, { id: pending.id, item })
+    await environment.settle()
+
+    expect(calls[1]?.body).toEqual({ itemIds: ["b", "c", "accepted"] })
+    expect(store.getQueueForTarget(target).map(({ id }) => id)).toEqual(["b", "c", "accepted"])
+  })
+
+  test("a row removed after its admission broadcast stays gone when the enqueue reply arrives late", async () => {
+    const enqueue = deferredResponse()
+    const deletion = deferredResponse()
+    const sibling = serverItem("sibling", "Sibling")
+    respond = (call) => call.method === "DELETE" ? deletion.promise : enqueue.promise
+    applyMessageQueueUpdatedEvent(updated(1, session([sibling])), "runtime-a")
+    const pending = startEnqueue("Remove me")
+    const admitted = session([sibling, serverItem("accepted", "Remove me", { clientKey: pending.id })])
+    applyMessageQueueUpdatedEvent(updated(2, admitted), "runtime-a")
+    const store = useMessageQueueStore.getState()
+    store.removeFromQueue(target, "accepted")
+    enqueue.resolve(json({ revision: 2, session: admitted, itemId: "accepted" }))
+    await pending.queued
+    const afterReply = store.getQueueForTarget(target).map(({ id }) => id)
+    deletion.resolve(json({ revision: 3, session: session([sibling]) }))
+    await environment.settle()
+
+    expect(calls.map(({ method, path }) => `${method} ${path.replace("/api/message-queue/sessions/session-1", "")}`)).toEqual([
+      "POST /items", "DELETE /items/accepted",
+    ])
+    expect(afterReply).toEqual(["sibling"])
+    expect(store.getQueueForTarget(target).map(({ id }) => id)).toEqual(["sibling"])
+  })
+
+  test("confirmed reorder recovers when a stalled enqueue already reached the server", async () => {
+    const enqueue = deferredResponse()
+    const first = serverItem("first", "First")
+    const second = serverItem("second", "Second")
+    const third = serverItem("third", "Already accepted")
+    applyMessageQueueUpdatedEvent(updated(1, session([first, second])), "runtime-a")
+    respond = (call) => {
+      if (call.method === "GET") return json({ revision: 2, sessions: [session([first, second, third])] })
+      if (call.method === "PUT") {
+        if (!call.body.itemIds.includes(third.id)) return json({ revision: 2 }, 400)
+        return json({ revision: 3, session: session([second, first, third]) })
+      }
+      return enqueue.promise
+    }
+    const stalled = startEnqueue(third.content)
+    const store = useMessageQueueStore.getState()
+    store.reorderQueue(target, second.id, first.id)
+    await environment.settle()
+    const beforeReceipt = calls.map(({ method }) => method)
+    const order = store.getQueueForTarget(target).map(({ id }) => id)
+    enqueue.resolve(json({ revision: 2, session: session([first, second, third]), itemId: third.id }))
+    await stalled.queued
+
+    expect(beforeReceipt).toEqual(["POST", "PUT", "GET", "PUT"])
+    expect(calls[3]?.body).toEqual({ itemIds: ["second", "first", "third"] })
+    expect(order).toEqual(["second", "first", "third"])
+  })
+
+  for (const scenario of ["same directory", "after a move"] as const) {
+    test(`remove cancels a pending row at once and keeps it hidden until the cancel settles (${scenario})`, async () => {
+      const enqueue = deferredResponse()
+      const cancel = deferredResponse()
+      const sibling = serverItem("sibling", "Remove me")
+      const shownTarget = scenario === "after a move" ? { ...target, directory: "/repo/moved" } : target
+      const revision = scenario === "after a move" ? 3 : 2
+      respond = (call) => call.method === "DELETE" ? cancel.promise : enqueue.promise
+      applyMessageQueueUpdatedEvent(updated(1, session([sibling])), "runtime-a")
+      const pending = startEnqueue("Remove me")
+      const item = serverItem("accepted", "Remove me", { clientKey: pending.id })
+      const admitted = { ...session([sibling, item]), directory: shownTarget.directory }
+      const store = useMessageQueueStore.getState()
+      store.removeFromQueue(target, pending.id)
+      const afterClick = store.getQueueForTarget(target).map(({ id }) => id)
+      const shownIds = () => store.getQueueForTarget(shownTarget).map(({ id }) => id)
+      await environment.settle()
+      const beforeReceipt = calls.map(({ method, path }) => `${method} ${path}`)
+      applyMessageQueueUpdatedEvent(updated(revision, admitted), "runtime-a")
+      const afterAdmission = shownIds()
+      enqueue.resolve(json({ revision, session: admitted, itemId: item.id }))
+      await pending.queued
+      const afterReply = shownIds()
+      cancel.resolve(json({ revision: revision + 1, session: { ...admitted, items: [sibling] } }))
+      await environment.settle()
+
+      expect(afterClick).toEqual([sibling.id])
+      expect(beforeReceipt).toEqual([
+        "POST /api/message-queue/sessions/session-1/items",
+        `DELETE /api/message-queue/sessions/session-1/enqueues/${pending.id}`,
+      ])
+      expect(afterAdmission).toEqual([sibling.id])
+      expect(afterReply).toEqual([sibling.id])
+      expect(shownIds()).toEqual([sibling.id])
+    })
+  }
+
+  test("a removal whose enqueue reply is lost cancels that enqueue and leaves an identical sibling", async () => {
+    const enqueue = deferredResponse()
+    const existing = serverItem("existing", "Same text")
+    applyMessageQueueUpdatedEvent(updated(1, session([existing])), "runtime-a")
+    respond = (call) => {
+      if (call.method === "GET") return json({ revision: 3, sessions: [session([existing])] })
+      if (call.method === "DELETE") return json({ revision: 3, session: session([existing]) })
+      return enqueue.promise
+    }
+    const pending = startEnqueue("Same text")
+    useMessageQueueStore.getState().removeFromQueue(target, pending.id)
+    enqueue.resolve(new Response("Reply lost", { status: 502 }))
+    // The user removed the row, so the lost reply hands no draft back.
+    await pending.queued
+    await environment.settle()
+
+    expect(calls.slice(0, 2).map(({ method, path }) => `${method} ${path}`)).toEqual([
+      "POST /api/message-queue/sessions/session-1/items",
+      `DELETE /api/message-queue/sessions/session-1/enqueues/${pending.id}`,
+    ])
+    expect(useMessageQueueStore.getState().getQueueForTarget(target).map(({ id }) => id)).toEqual(["existing"])
+  })
+
+  test("a cancel refused because delivery started shows the server's queue again", async () => {
+    const enqueue = deferredResponse()
+    respond = (call) => {
+      if (call.method === "DELETE") return json({ revision: 2 }, 409)
+      if (call.method === "GET") return json({ revision: 3, sessions: [session([serverItem("accepted", "Going out", { clientKey: "x" })], "accepted")] })
+      return enqueue.promise
+    }
+    const pending = startEnqueue("Going out")
+    useMessageQueueStore.getState().removeFromQueue(target, pending.id)
+    await environment.settle()
+    enqueue.resolve(json({ revision: 1, session: session([serverItem("accepted", "Going out", { clientKey: pending.id })]), itemId: "accepted" }))
+    await pending.queued
+    await environment.settle()
+
+    expect(calls.map(({ method }) => method)).toEqual(["POST", "DELETE", "GET"])
+    expect(useMessageQueueStore.getState().sendingIds[key]).toEqual(["accepted"])
+  })
+
+  test("without a cancel route, a removal deletes the item once the reply names it", async () => {
+    const enqueue = deferredResponse()
+    const item = serverItem("accepted", "Remove me")
+    respond = (call) => {
+      if (call.path.includes("/enqueues/")) return new Response("Not found", { status: 404 })
+      if (call.method === "DELETE") return json({ revision: 3, session: session([]) })
+      return enqueue.promise
+    }
+    const pending = startEnqueue("Remove me")
+    useMessageQueueStore.getState().removeFromQueue(target, pending.id)
+    await environment.settle()
+    enqueue.resolve(json({ revision: 2, session: session([item]), itemId: item.id }))
+    await pending.queued
+    await environment.settle()
+
+    expect(calls.map(({ method, path }) => `${method} ${path.replace("/api/message-queue/sessions/session-1", "")}`)).toEqual([
+      "POST /items", `DELETE /enqueues/${pending.id}`, "DELETE /items/accepted",
+    ])
+    expect(useMessageQueueStore.getState().getQueueForTarget(target)).toEqual([])
+  })
+
+  test("a waiting reorder cannot undo a newer drop", async () => {
+    const enqueue = deferredResponse()
+    const first = serverItem("first", "First")
+    const second = serverItem("second", "Second")
+    const item = serverItem("accepted", "Pending")
+    applyMessageQueueUpdatedEvent(updated(1, session([first, second])), "runtime-a")
+    respond = (call) => call.method === "PUT" ? json({ revision: 2, session: session([second, first]) }) : enqueue.promise
+    const pending = startEnqueue("Pending")
+    const store = useMessageQueueStore.getState()
+    store.reorderQueue(target, first.id, pending.id)
+    store.reorderQueue(target, first.id, second.id)
+    await environment.settle()
+    enqueue.resolve(json({ revision: 3, session: session([second, first, item]), itemId: item.id }))
+    await pending.queued
+    await environment.settle()
+
+    expect(calls.map(({ method }) => method)).toEqual(["POST", "PUT"])
+    expect(store.getQueueForTarget(target).map(({ id }) => id)).toEqual(["second", "first", "accepted"])
+  })
+
+  for (const leave of ["composer", "runtime"] as const) {
+    test(leave === "composer" ? "a removal clicked before leaving the composer still cancels the enqueue" : "switching runtimes drops actions waiting for the enqueue reply", async () => {
+      const enqueue = deferredResponse()
+      const existing = serverItem("existing", "Existing")
+      const item = serverItem("accepted", "Pending")
+      applyMessageQueueUpdatedEvent(updated(1, session([existing])), "runtime-a")
+      respond = (call) => call.path.endsWith("/items") ? enqueue.promise : json({ revision: 3, session: session([existing]), item })
+      const pending = startEnqueue("Pending")
+      const store = useMessageQueueStore.getState()
+      const scope = new AbortController()
+      const editing = store.popToInput(target, pending.id, scope.signal)
+      const sending = store.takeForSend(target, pending.id, store.capturePendingQueueItem(target, pending.id, scope.signal))
+      if (leave === "runtime") store.reorderQueue(target, pending.id, existing.id)
+      store.removeFromQueue(target, pending.id)
+      if (leave === "composer") scope.abort()
+      else {
+        store.resetForRuntimeSwitch("runtime-a")
+        activateRuntime("runtime-b")
+        activateRuntime("runtime-a")
+        applyMessageQueueUpdatedEvent(updated(2, session([existing, item])), "runtime-a")
+      }
+      enqueue.resolve(json({ revision: 2, session: session([existing, item]), itemId: item.id }))
+      await pending.queued
+      expect(await editing).toBeNull()
+      expect(await sending).toEqual([])
+      await environment.settle()
+      // The removal was sent when it was clicked; only the actions waiting for the reply are dropped.
+      expect(calls.map(({ method }) => method)).toEqual(["POST", "DELETE"])
+      expect(calls[1]?.path).toBe(`/api/message-queue/sessions/session-1/enqueues/${pending.id}`)
+      if (leave === "composer") expect(store.getQueueForTarget(target).map(({ id }) => id)).toEqual(["existing"])
+    })
+  }
+
+  test("leaving a runtime before its first snapshot retires its optimistic rows", async () => {
+    activateRuntime("runtime-before-hydration")
+    const destination = { ...target, runtimeKey: "runtime-before-hydration" }
+    const enqueue = deferredResponse()
+    respond = () => enqueue.promise
+    const pending = startEnqueue("Pending", destination)
+    const store = useMessageQueueStore.getState()
+    store.resetForRuntimeSwitch(destination.runtimeKey)
+    activateRuntime("runtime-b")
+    activateRuntime(destination.runtimeKey)
+    const shownAfterSwitch = store.getQueueForTarget(destination)
+    enqueue.resolve(json({ revision: 2, session: session([serverItem("accepted", "Pending")]), itemId: "accepted" }))
+    await pending.queued
+
+    expect(shownAfterSwitch).toEqual([])
+    expect(store.getQueueForTarget(destination)).toEqual([])
+  })
 })
 
 // A space's queue lives in that space's own server, which numbers its own revisions: the UI sends
@@ -646,7 +1002,7 @@ describe("a session in an isolated space", () => {
   })
 
   test("its queue requests go to the space, and the space's answer settles the projection", async () => {
-    respond = () => json({ revision: 1, session: spaceSession([serverItem("s1", "later")]) })
+    respond = () => json({ revision: 1, session: spaceSession([serverItem("s1", "later")]), itemId: "s1" })
     await useMessageQueueStore.getState().addToQueue(spaceTarget, { content: "later", sendConfig: { providerID: "p", modelID: "m" } })
     useMessageQueueStore.getState().removeFromQueue(spaceTarget, "s1")
     await environment.settle()

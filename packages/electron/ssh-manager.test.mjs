@@ -7,8 +7,56 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createSettingsRuntime } from '@openchamber/web/server/lib/settings/settings-runtime.js';
 
 import { ElectronSshManager } from './ssh-manager.mjs';
+
+test('an SSH host update preserves a concurrent server settings save', async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-ssh-settings-'));
+  const settingsFilePath = path.join(dir, 'settings.json');
+  const publishing = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const runtime = createSettingsRuntime({
+    fsPromises: {
+      ...fsp,
+      async rename(from, to) {
+        if (to === settingsFilePath) {
+          publishing.resolve();
+          await release.promise;
+        }
+        return fsp.rename(from, to);
+      },
+    },
+    path,
+    crypto,
+    SETTINGS_FILE_PATH: settingsFilePath,
+    sanitizeProjects: () => [],
+    sanitizeSettingsUpdate: (settings) => settings,
+    mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
+    normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
+  });
+  const ssh = new ElectronSshManager({ settingsFilePath });
+  const save = runtime.updateSettingsFromDisk((settings) => ({ ...settings, desktopLanAccessEnabled: true }));
+  let hostUpdate;
+  try {
+    await Promise.race([publishing.promise, save]);
+    hostUpdate = ssh.updateHostUrl('test', 'Test', 'http://localhost:3000');
+    const bypassedLock = await Promise.race([hostUpdate.then(() => true), delay(150, false)]);
+    release.resolve();
+    await Promise.all([save, hostUpdate]);
+    expect(bypassedLock).toBe(false);
+    expect(JSON.parse(await fsp.readFile(settingsFilePath, 'utf8'))).toMatchObject({
+      desktopLanAccessEnabled: true,
+      desktopHosts: [{ id: 'test' }],
+    });
+  } finally {
+    release.resolve();
+    await Promise.allSettled([save, hostUpdate]);
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
 
 const servers = [];
 const tempDirs = [];

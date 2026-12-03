@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll } from 'vitest';
+import { afterAll, inject } from 'vitest';
+
+const runTemp = inject('webTestTemporaryDirectory');
+const temp = fs.mkdtempSync(path.join(runTemp, `suite-${process.pid}-`));
+const tempKeys = process.platform === 'win32' ? ['TMPDIR', 'TMP', 'TEMP'] : ['TMPDIR'];
+const previousTemp = tempKeys.map((key) => process.env[key]);
+for (const key of tempKeys) process.env[key] = temp;
 
 // Every test file starts with its own empty OpenChamber data directory. The
 // server modules resolve `OPENCHAMBER_DATA_DIR` when they load and fall back
@@ -13,5 +19,10 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-test-data-'))
 process.env.OPENCHAMBER_DATA_DIR = dataDir;
 
 afterAll(() => {
-  fs.rmSync(dataDir, { recursive: true, force: true });
+  tempKeys.forEach((key, index) => {
+    const value = previousTemp[index];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  });
+  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });

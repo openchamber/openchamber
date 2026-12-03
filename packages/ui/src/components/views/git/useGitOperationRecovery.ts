@@ -113,6 +113,7 @@ export function useGitOperationRecovery(
     };
     return {
       isCurrent: () => currentScope.current === key && getRuntimeKey() === runtime && revision.current === capturedRevision,
+      sameRuntime: () => getRuntimeKey() === runtime && revision.current === capturedRevision,
       onOperation: (read: GitOperationRead) => {
         if (read.runtimeKey !== runtime) return;
         action = currentEntries.current.get(key) ?? action;

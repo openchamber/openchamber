@@ -114,7 +114,7 @@ export function useSessionRowInteractions({
       && sessionDirectory
       && !getSyncSessionMaterializationStatus(session.id, sessionDirectory).renderable
     ) {
-      void prefetchSessionMessages({ directory: sessionDirectory, sessionID: session.id }).catch(() => undefined);
+      void prefetchSessionMessages({ directory: sessionDirectory, sessionID: session.id }, { opening: true }).catch(() => undefined);
     }
   };
   const hoverPrefetchTarget = !isActive && !selectionModeEnabled && sessionDirectory

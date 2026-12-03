@@ -27,6 +27,49 @@ Uma execução parada ou que falhou pode continuar com **Retomar**. Os agentes q
 
 Agentes de um workflow em execução não podem iniciar um workflow próprio.
 
+## Etapas e perguntas em um script
+
+Quem escreve o script é o agente, e além de `agent()` ele pode usar duas chamadas para execuções que demoram:
+
+- `step(name, fn)` executa um trecho de código comum uma vez e guarda o resultado. Quando a execução continua depois de um reinício ou de **Retomar**, ela recebe o resultado guardado sem rodar o código de novo. Tudo que dá um valor diferente a cada vez, como a hora atual, vai dentro de uma etapa.
+- `ask(question, { choices })` pausa a execução e pergunta a você. Retorna `{ choice, note }`: `choice` é a resposta escolhida, ou `null` se você só escreveu uma nota, e `note` é o que você escreveu. Sem `choices`, você responde com suas palavras, que voltam como `note`.
+
+Um script que pergunta antes de mudar qualquer coisa:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Responder a uma pergunta
+
+Enquanto uma execução espera por você, ela mostra **Precisa da sua resposta**. Onde você responde depende de como ela começou:
+
+- uma execução que o agente propôs em um chat: no card da execução nesse chat
+- uma execução que você iniciou pelo painel Workflows, ou que um gatilho iniciou: na execução dentro do painel **Workflows**
+
+Escolha uma resposta, acrescente uma nota se quiser e selecione **Enviar resposta**. A pergunta também aparece em **Precisa de você** e chega como notificação push se elas estiverem ativadas (veja [Notificações](/pt-br/notifications/)). As duas abrem o lugar onde você responde. No celular, responda na aba **Workflows** da gaveta da direita.
+
+## Execuções continuam depois de um reinício
+
+Uma execução que espera só pelas suas respostas salva onde parou e libera a memória. Ela continua quando você responde, mesmo dias depois.
+
+Se o OpenChamber reiniciar ou atualizar enquanto uma execução trabalha, a execução continua do mesmo ponto assim que o OpenChamber volta. Agentes que já responderam mantêm as respostas, agentes que ainda trabalhavam são retomados, e etapas concluídas não rodam de novo.
+
 ## Iniciar execuções sem aprovação
 
 Em **Ferramenta de workflows**, **Iniciar execuções sem minha aprovação** decide se uma execução iniciada pelo agente espera o seu clique:
@@ -58,6 +101,48 @@ Agentes de workflow não aparecem na barra lateral de sessões, já que uma exec
 Peça ao agente para salvar um workflow que você quer rodar de novo. Ele fica guardado como `.openchamber/workflows/<name>.js` no projeto, então você pode fazer commit dele junto com o resto do repositório.
 
 Rode um workflow salvo em **Workflows salvos**, no seletor de execuções do painel. Ele começa na hora, na sessão aberta ou em uma nova, e o relatório volta para essa sessão. Você também pode pedir ao agente que o rode pelo nome.
+
+## Deixar um workflow salvo iniciar sozinho
+
+Um workflow salvo pode iniciar sozinho em um horário ou quando algo acontece. Peça ao agente para adicionar gatilhos, e ele os escreve no `meta` do script:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Um workflow pode ter até 10 gatilhos destes tipos:
+
+- `{ cron, timezone }`: um horário no formato cron, aqui às 9:00 nos dias úteis. Sem `timezone`, vale o fuso horário do servidor. Um horário que passou enquanto o OpenChamber estava desligado não é recuperado depois.
+- `{ event: 'pr', args: { url } }`: mudanças em um pull request: checks falham ou passam, surge um conflito de merge, alguém comenta ou revisa, ou ele é mesclado ou fechado.
+- um evento que uma [extensão](/pt-br/extensions/) instalada sabe esperar. O agente sabe quais eventos suas extensões oferecem.
+
+### Ativar os gatilhos
+
+Um workflow nunca inicia sozinho até você permitir nesta máquina. Um workflow que veio com o repositório espera por você do mesmo jeito.
+
+1. Abra o painel **Workflows**, abra o seletor de execuções e selecione **Workflows salvos e gatilhos**.
+2. Ative o interruptor ao lado do workflow (a dica dele diz **Iniciar sozinho quando um gatilho disparar**) e selecione **Permitir**.
+
+A linha passa a mostrar cada gatilho com o próximo horário agendado, e o que aconteceu na última vez que um disparou: **Iniciado**, **Pulado** ou **Não iniciou**, com o motivo. Qualquer edição no arquivo desativa o workflow até você ativá-lo de novo, então um script alterado nunca roda antes de você permitir.
+
+### Como funciona uma execução por gatilho
+
+- Fica aberta uma execução por gatilho de cada workflow por vez, a menos que `concurrency` no `meta` permita mais, até 10. Um horário que dispara enquanto uma execução ainda está aberta é pulado. Um evento, por outro lado, espera e começa quando a execução termina. Até 5 eventos esperam, um sexto descarta o mais antigo, e o painel mostra um evento em espera como **Esperando desde** com o motivo. Desativar o interruptor limpa os eventos em espera.
+- Uma execução por gatilho não pertence a nenhuma sessão. Ela fica no seletor de execuções em **Iniciados sozinhos**. O relatório dela não vai para nenhum chat, e nenhuma notificação chega quando ela termina; leia o log e o resultado no painel.
+- Os agentes dela começam com o modelo e o agente padrão do projeto, a menos que o script indique outros. Eles não aparecem na barra lateral de sessões; abra-os pela execução.
+- As perguntas dela esperam na execução dentro do painel Workflows e em **Precisa de você**.
+- O app desktop no macOS, no Windows e nas versões `.deb` e `.rpm` do Linux mantém o servidor rodando depois que você sai (veja [Instalação](/pt-br/install/)), então horários e eventos continuam iniciando execuções com a janela fechada. Nos outros casos, os gatilhos só disparam enquanto o servidor do OpenChamber está rodando.
+
+## Iniciar por um webhook
+
+Um webhook é mais um gatilho: um workflow salvo pode iniciar quando GitHub, GitLab, Linear, Sentry, Stripe ou qualquer outro serviço envia um evento a ele. Peça ao agente para adicionar um gatilho de webhook ao workflow e depois ative o workflow com o interruptor dele em **Workflows salvos e gatilhos**, como acima. A linha passa a mostrar o endereço do workflow. Para GitHub e GitLab, o OpenChamber também cria um segredo: cole o endereço e o segredo no serviço ou clique em **Registrar no GitHub** para um repositório do GitHub. Linear, Sentry e Stripe criam o segredo eles mesmos quando você adiciona o endereço lá; cole-o no painel, porque até lá todo evento é recusado. Enquanto o computador está desligado, os eventos esperam no relay do OpenChamber por até 48 horas e iniciam o workflow quando ele volta. O relay os guarda criptografados para a sua máquina.
+
+Qualquer pessoa que possa criar esses eventos no serviço escreve o texto que os agentes do workflow leem. Mantenha `readOnly: true` no gatilho, a menos que os agentes precisem alterar arquivos: assim eles só podem ler arquivos do projeto. **Entregas recentes** no painel mostra cada entrega e o que aconteceu com ela.
 
 ## Relacionado
 

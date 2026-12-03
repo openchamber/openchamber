@@ -388,6 +388,37 @@ describe('session goal session-read recovery', () => {
     expect(test.calls.filter((call) => call.method === 'POST')).toHaveLength(posts);
   });
 
+  it('pauses the goal of a session archived after its turn, without a continuation', async () => {
+    const test = setup(vi.fn(async () => {}));
+    test.runtime.processPayload(idle());
+    test.runtime.processPayload({ type: 'session.archived', properties: { sessionID: SESSION_ID, directory: '/repo' } });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(test.metadata.openchamber.goal).toMatchObject({ status: 'paused', statusReason: 'paused after archive' });
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+
+  it('pauses instead of continuing when the tick finds the session archived', async () => {
+    const test = setup(vi.fn(async () => {}), { sessionRecord: { time: { created: 1, archived: 2 } } });
+    await test.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(test.metadata.openchamber.goal).toMatchObject({ status: 'paused', statusReason: 'paused after archive' });
+    expect(test.generate).not.toHaveBeenCalled();
+    expect(test.calls.some((call) => call.method === 'POST')).toBe(false);
+  });
+
+  it('continues a goal the user resumes on an archived session', async () => {
+    const test = setup(vi.fn(async () => {}), { sessionRecord: { time: { created: 1, archived: 2 } } });
+    test.metadata.openchamber.goal = activeGoal({ statusReason: 'resumed' });
+    await test.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(test.metadata.openchamber.goal.status).toBe('active');
+    expect(test.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+  });
+
   it('honors an abort while a resumed goal reads the session', async () => {
     const gate = Promise.withResolvers();
     const test = setup(vi.fn().mockImplementationOnce(() => gate.promise).mockResolvedValue(undefined), {

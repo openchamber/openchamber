@@ -37,14 +37,18 @@ export const attachRendererRecovery = (browserWindow, { log, label }) => {
   const policy = createRendererRecoveryPolicy();
   browserWindow.webContents.on('render-process-gone', (_event, details) => {
     const step = policy.nextStep(details.reason);
-    if (step === 'ignore') return;
-
     const payload = {
       label: browserWindow.__ocLabel,
       surface: label,
       reason: details.reason,
       exitCode: details.exitCode,
     };
+    if (step === 'ignore') {
+      if (details.reason !== 'clean-exit') {
+        log.warn('[electron] renderer exited without recovery', payload);
+      }
+      return;
+    }
     if (step === 'stop') {
       log.warn('[electron] renderer keeps crashing after a safe start; no more reloads', payload);
       return;

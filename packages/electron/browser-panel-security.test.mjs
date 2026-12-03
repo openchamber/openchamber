@@ -6,6 +6,7 @@ import {
   browserPanelPermissionAuditDetails,
   browserPanelWindowOpenTarget,
   electronUserAgent,
+  keepCameraFromAppWindows,
   plainChromeUserAgent,
   shouldAllowBrowserPanelCertificateError,
   shouldAllowBrowserPanelPermission,
@@ -17,6 +18,14 @@ test('opens a scripted popup as a window, so a sign-in can post back to its open
     disposition: 'new-window',
     hasPostBody: false,
   }), 'popup');
+});
+
+test('opens a scripted popup in a tab the agent can drive while an agent acts on the page', () => {
+  assert.equal(browserPanelWindowOpenTarget({ url: 'https://example.com/result', disposition: 'new-window', hasPostBody: false, agentActing: true }), 'agent-tab');
+});
+
+test('keeps a form posted into a popup a window while an agent acts, since a tab could only repeat it as a GET', () => {
+  assert.equal(browserPanelWindowOpenTarget({ url: 'https://example.com/submit', disposition: 'new-window', hasPostBody: true, agentActing: true }), 'popup');
 });
 
 test('opens a link meant for a new tab in a panel tab, in front or behind as asked', () => {
@@ -93,6 +102,32 @@ test('keeps device permissions denied and redacts request data from audit logs',
   assert.equal(decision, false);
   assert.deepEqual(auditDetails, { permission: 'media' });
   assert.equal(JSON.stringify(auditDetails).includes(fixture), false);
+});
+
+test('app windows get no camera and keep the microphone and other permissions', () => {
+  const handlers = {};
+  const logged = [];
+  keepCameraFromAppWindows({
+    session: {
+      setPermissionRequestHandler: (handler) => { handlers.request = handler; },
+      setPermissionCheckHandler: (handler) => { handlers.check = handler; },
+    },
+    log: { info: (line) => logged.push(line) },
+  });
+  const request = (permission, details) => {
+    let answer;
+    handlers.request(null, permission, (value) => { answer = value; }, details);
+    return answer;
+  };
+
+  assert.equal(request('media', { mediaTypes: ['video'] }), false);
+  assert.equal(request('media', { mediaTypes: ['audio', 'video'] }), false);
+  assert.equal(request('media', { mediaTypes: ['audio'] }), true);
+  assert.equal(request('notifications', {}), true);
+  assert.equal(handlers.check(null, 'media', 'app://ui', { mediaType: 'video' }), false);
+  assert.equal(handlers.check(null, 'media', 'app://ui', { mediaType: 'audio' }), true);
+  assert.equal(handlers.check(null, 'clipboard-sanitized-write', 'app://ui', {}), true);
+  assert.equal(logged.length, 2);
 });
 
 test('allows untrusted certificate authorities for loopback HTTPS pages', () => {

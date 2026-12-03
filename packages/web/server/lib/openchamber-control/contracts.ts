@@ -47,6 +47,8 @@ export interface ControlInput {
   targetSessionId?: unknown;
   goal?: unknown;
   goalTokenBudget?: unknown;
+  permissionAutoAccept?: unknown;
+  check?: unknown;
   runInWorktree?: unknown;
   cleanupWorktree?: unknown;
   baseBranch?: unknown;
@@ -138,6 +140,8 @@ export interface ControlInput {
   path?: unknown;
   readonly label?: unknown;
   maxBytes?: unknown;
+  folder?: unknown;
+  parentId?: unknown;
 }
 
 export interface ActionContext {

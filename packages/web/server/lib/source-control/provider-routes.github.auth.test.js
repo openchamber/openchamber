@@ -1305,7 +1305,7 @@ describe('gh CLI account consent', () => {
     await expect(getOctokitForAccountId('github.com#cli:9')).resolves.toBeNull();
     expect(usedCliToken(fetch)).toBe(false);
 
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
     await expect(getOctokitForAccountId('github.com#cli:9')).resolves.toMatchObject({ accountId: 'github.com#cli:9', source: 'cli' });
   });
 
@@ -1316,7 +1316,7 @@ describe('gh CLI account consent', () => {
     await expect(getGitHubCliCredential('github.com#cli:9')).resolves.toBeNull();
     expect(usedCliToken(fetch)).toBe(false);
 
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
     await expect(getGitHubCliCredential('github.com#cli:9')).resolves.toMatchObject({
       credentialId: 'github.com#cli:9', credentialRevision: 1, providerUserId: 'github.com#9',
       accessToken: 'cli-token', status: 'valid',
@@ -1330,7 +1330,7 @@ describe('gh CLI account consent', () => {
   it('stops using the gh token after switching back to a saved account', async () => {
     const fetch = stubGitHubUsers();
     const saved = await auth.setGitHubAuth({ accessToken: 'token-a', user: { id: 7, login: 'saved-user' } });
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     const response = await request(makeApp()).post('/api/source-control/github/auth/activate')
       .send({ accountId: saved.accountId }).expect(200);
@@ -1405,7 +1405,7 @@ describe('gh CLI account consent', () => {
     delete process.env.GH_TOKEN;
     delete process.env.GITHUB_TOKEN;
     const fetch = stubGitHubUsers();
-    auth.setGhCliDisabled(true);
+    await auth.setGhCliDisabled(true);
     const cliStatus = async () => (await request(makeApp()).get('/api/source-control/github/auth/status').expect(200)).body.cli;
     try {
       expect(await cliStatus()).toEqual({ available: true, disabled: true, active: false });
@@ -1517,7 +1517,7 @@ describe('gh CLI account consent', () => {
       if (answer === 'network') throw new TypeError('fetch failed');
       return Response.json({ message: 'Bad credentials' }, { status: 401 });
     }));
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     await request(makeApp()).get('/api/source-control/github/auth/status').expect(200);
     expect(await auth.isGhCliActiveForHost('github.com')).toBe(true);
@@ -1531,7 +1531,7 @@ describe('gh CLI account consent', () => {
     stubGitHubUsers();
     const saved = await auth.setGitHubAuth({ accessToken: 'token-a', user: { id: 7, login: 'saved-user' } });
     await auth.markGitHubAuthAccountInvalid(saved.accountId);
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     const response = await request(makeApp()).get('/api/source-control/github/auth/status').expect(200);
 
@@ -1618,7 +1618,7 @@ describe('gh logins on github.com', () => {
 
   it('lists both logins as usable with only one current once the switch is on', async () => {
     await fs.writeFile(path.join(ghConfigDir, 'hosts.yml'), 'github.com:\n  user: cli-user\n  users:\n    cli-user: {}\n    work-user: {}\n');
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     const before = await request(makeApp()).get('/api/source-control/github/auth/status').expect(200);
     expect(cliRows(before.body)).toEqual([

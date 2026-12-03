@@ -1,16 +1,10 @@
 import React from 'react';
 
+import { deepExpansionKey } from '../lib/turns/timelineRows';
+import type { ToggleTurnActivity } from './types';
+
 const TURN_EXPANSION_CACHE_MAX = 4000;
 const turnExpansionCache = new Map<string, boolean>();
-let turnExpansionCacheMode: string | null = null;
-
-const readTurnExpansionCache = (activityRenderMode: string): Map<string, boolean> => {
-    if (turnExpansionCacheMode !== activityRenderMode) {
-        turnExpansionCache.clear();
-        turnExpansionCacheMode = activityRenderMode;
-    }
-    return new Map(turnExpansionCache);
-};
 
 const writeTurnExpansionCache = (turnId: string, expanded: boolean): void => {
     turnExpansionCache.delete(turnId);
@@ -21,21 +15,24 @@ const writeTurnExpansionCache = (turnId: string, expanded: boolean): void => {
     }
 };
 
-export const useTurnExpansion = (activityRenderMode: string) => {
-    const [turnExpansion, setTurnExpansion] = React.useState<Map<string, boolean>>(() => readTurnExpansionCache(activityRenderMode));
+export const useTurnExpansion = () => {
+    const [turnExpansion, setTurnExpansion] = React.useState<Map<string, boolean>>(() => new Map(turnExpansionCache));
 
-    const turnExpansionModeRef = React.useRef(activityRenderMode);
-    React.useEffect(() => {
-        if (turnExpansionModeRef.current === activityRenderMode) return;
-        turnExpansionModeRef.current = activityRenderMode;
-        setTurnExpansion(readTurnExpansionCache(activityRenderMode));
-    }, [activityRenderMode]);
-
-    const toggleTurnActivity = React.useCallback((turnId: string) => {
+    const toggleTurnActivity = React.useCallback<ToggleTurnActivity>((key, options) => {
         setTurnExpansion((previous) => {
-            const expanded = previous.get(turnId) !== true;
-            writeTurnExpansionCache(turnId, expanded);
-            return new Map(previous).set(turnId, expanded);
+            const deepKey = deepExpansionKey(key);
+            const wasDeep = previous.get(key) === true && previous.get(deepKey) === true;
+            const expanded = options?.deep ? !wasDeep : options?.open ?? previous.get(key) !== true;
+            const next = new Map(previous).set(key, expanded);
+            writeTurnExpansionCache(key, expanded);
+            if (expanded && options?.deep) {
+                next.set(deepKey, true);
+                writeTurnExpansionCache(deepKey, true);
+            } else if (!expanded) {
+                next.delete(deepKey);
+                turnExpansionCache.delete(deepKey);
+            }
+            return next;
         });
     }, []);
 

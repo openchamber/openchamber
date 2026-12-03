@@ -8,6 +8,7 @@ import { referencesField } from './references.js';
 import { fetchPullStack } from './pull-stack.js';
 import { graphqlAliasesSchema, hasProperty, retainedEntry, referenceDirectory, livePage, referenceNodeAt } from './contracts.js';
 import { parseReferenceLookup, repoKey } from './reference-links.js';
+import { USER_PEOPLE_QUALIFIERS, searchTextNamesState } from './search-qualifiers.js';
 import type { Octokit, PullRequestQuery, GitHubEnvelope, SummaryRef, AcrossContext, ReferenceRepo, Reference, DetailLineComment, DetailEntry, StatusDictionary, SearchInput, AcrossGroup, AcrossPosition, CommentPermissions, EditableText, ReferenceAssignee, ReferenceDetail, LookupVariables, AcrossPage, AcrossSearchInput } from './contracts.js';
 import { itemAccessOf, pullAccessOf } from './viewer-access.js';
 
@@ -81,7 +82,7 @@ const COMMON_FIELDS = `
   updatedAt
   body
   author { login avatarUrl }
-  labels(first: 6) { nodes { name color } }
+  labels(first: 100) { nodes { name color } }
   comments { totalCount }
   repository { name owner { login } }
 `;
@@ -629,7 +630,6 @@ const searchResultSchema = z.object({ search: searchPageSchema.extend({ issueCou
 const discussionSearchResultSchema = z.object({ search: searchPageSchema.extend({ discussionCount: z.number().int() }) });
 
 const USER_LABEL_QUALIFIERS = /(?:^|\s)labels?:("(?:[^"\\]|\\.)*"|\S+)/gi;
-const USER_PEOPLE_QUALIFIERS = /(?:^|\s)(?:assignee|author|mentions|review-requested|reviewed-by):\S+/i;
 
 export function labelSearchQualifiers(labels: string[] = [], text = '') {
   const named = new Set([...String(text).matchAll(USER_LABEL_QUALIFIERS)]
@@ -646,7 +646,7 @@ export function buildReferenceSearchQuery({ repos, kind, state, people, text, la
   const userText = text.trim();
   const parts = repos.map((entry) => `repo:${entry.owner}/${entry.repo}`);
   if (kind !== 'discussion') parts.push(kind === 'pull' ? 'is:pr' : 'is:issue');
-  if (!/(^|\s)(is:(open|closed|merged|unmerged|answered|unanswered)|state:\S+)/i.test(userText)) {
+  if (!searchTextNamesState(userText)) {
     const shown = kind !== 'pull' && state === 'merged' ? 'closed' : kind !== 'discussion' && state === 'unanswered' ? 'open' : state;
     const stateQualifier = SEARCH_STATES[shown];
     if (stateQualifier) parts.push(stateQualifier);

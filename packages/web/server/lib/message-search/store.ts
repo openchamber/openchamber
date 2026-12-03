@@ -27,7 +27,7 @@ export interface SessionSearchTotals {
   byDirectory: Record<string, number | string>;
 }
 
-const MESSAGE_SEARCH_SCHEMA_VERSION = '4';
+const MESSAGE_SEARCH_SCHEMA_VERSION = '5';
 
 export const MATCH_START = '';
 export const MATCH_END = '';
@@ -188,14 +188,29 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
     }
   })();
   connection.exec('PRAGMA journal_mode = WAL');
-  if (version === '3') {
+  if (version === '3' || version === '4') {
+    const hadReasoning = Number(connection.get("SELECT count(*) AS n FROM messages WHERE role = 'reasoning'")?.n ?? 0) > 0
+      || connection.get("SELECT value FROM meta WHERE key = 'reasoning'")?.value === '1';
+    const freelistBefore = Number(connection.get('PRAGMA freelist_count')?.freelist_count ?? 0);
     connection.transaction(() => {
-      const columns = new Set(connection.all('PRAGMA table_info(sessions)').map((column) => column.name));
-      if (!columns.has('archived_at')) connection.exec('ALTER TABLE sessions ADD COLUMN archived_at INTEGER');
-      if (!columns.has('lifecycle_known')) connection.exec('ALTER TABLE sessions ADD COLUMN lifecycle_known INTEGER NOT NULL DEFAULT 0');
+      if (version === '3') {
+        const columns = new Set(connection.all('PRAGMA table_info(sessions)').map((column) => column.name));
+        if (!columns.has('archived_at')) connection.exec('ALTER TABLE sessions ADD COLUMN archived_at INTEGER');
+        if (!columns.has('lifecycle_known')) connection.exec('ALTER TABLE sessions ADD COLUMN lifecycle_known INTEGER NOT NULL DEFAULT 0');
+      }
       connection.exec(SCHEMA);
-      connection.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['schema', MESSAGE_SEARCH_SCHEMA_VERSION]);
+      connection.run("DELETE FROM messages WHERE role = 'reasoning'");
+      connection.run("DELETE FROM meta WHERE key = 'reasoning'");
     });
+    const freelistAfter = Number(connection.get('PRAGMA freelist_count')?.freelist_count ?? 0);
+    if (hadReasoning || freelistBefore > 0 || freelistAfter > 0) {
+      try {
+        connection.exec('VACUUM');
+      } catch (error) {
+        console.warn('[message-search] VACUUM skipped during schema 5 migration:', error instanceof Error ? error.message : error);
+      }
+    }
+    connection.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['schema', MESSAGE_SEARCH_SCHEMA_VERSION]);
   } else if (version !== MESSAGE_SEARCH_SCHEMA_VERSION) {
     connection.transaction(() => {
       connection.exec(DROP);
@@ -275,20 +290,6 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       connection.run('UPDATE sessions SET synced_updated_at = ? WHERE id = ?', [updatedAt, sessionId]);
     },
 
-    readMeta: (key: string) => connection.get('SELECT value FROM meta WHERE key = ?', [key])?.value ?? null,
-
-    writeMeta: (key: string, value: string) => {
-      connection.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [key, value]);
-    },
-
-    deleteRole: (role: NonNullable<SearchOptions['role']>) => {
-      connection.run('DELETE FROM messages WHERE role = ?', [role]);
-    },
-
-    rereadAssistantRecords: () => {
-      connection.run('UPDATE sessions SET assistant_cursor = NULL, assistant_anchor = NULL, synced_updated_at = NULL');
-    },
-
     sessionIds: () => connection.all('SELECT id FROM sessions').map((row) => row.id),
 
     counts: () => ({
@@ -299,7 +300,7 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
 
     markLifecycleComplete: () => connection.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('lifecycle_complete', '1')"),
 
-    search: ({ match, sessionId = null, directories = [], role = null, includeReasoning = true, lifecycle = 'all', before = null, limit, order = 'desc' }: StoreSearchOptions) => {
+    search: ({ match, sessionId = null, directories = [], role = null, lifecycle = 'all', before = null, limit, order = 'desc' }: StoreSearchOptions) => {
       const where = ['messages_fts MATCH ?'];
       const params: SQLInputValue[] = [match];
       if (sessionId) {
@@ -314,7 +315,6 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
         where.push('m.role = ?');
         params.push(role);
       }
-      if (!includeReasoning) where.push("m.role <> 'reasoning'");
       if (lifecycle === 'active') where.push('s.lifecycle_known = 1 AND s.archived_at IS NULL');
       if (lifecycle === 'archived') where.push('s.lifecycle_known = 1 AND s.archived_at IS NOT NULL');
       if (before) {
@@ -338,7 +338,7 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
       );
     },
 
-    searchSessions: ({ match, directories = [], role = null, includeReasoning = true, lifecycle = 'all', before = null, limit, exclude = [], withTotals = false }: StoreSessionSearchOptions) => {
+    searchSessions: ({ match, directories = [], role = null, lifecycle = 'all', before = null, limit, exclude = [], withTotals = false }: StoreSessionSearchOptions) => {
       const filters = [];
       const filterParams = [];
       if (directories.length > 0) {
@@ -349,7 +349,6 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
         filters.push('m.role = ?');
         filterParams.push(role);
       }
-      if (!includeReasoning) filters.push("m.role <> 'reasoning'");
       if (lifecycle === 'active') filters.push('s.lifecycle_known = 1 AND s.archived_at IS NULL');
       if (lifecycle === 'archived') filters.push('s.lifecycle_known = 1 AND s.archived_at IS NOT NULL');
       const filterSql = filters.length > 0 ? ` AND ${filters.join(' AND ')}` : '';
@@ -381,7 +380,6 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
           messageFilters.push('m.role = ?');
           messageFilterParams.push(role);
         }
-        if (!includeReasoning) messageFilters.push("m.role <> 'reasoning'");
         const messageFilterSql = messageFilters.length > 0 ? ` AND ${messageFilters.join(' AND ')}` : '';
         const rows = connection.all(
           `SELECT m.session_id AS sessionId, count(DISTINCT m.message_id) AS matchCount
@@ -402,7 +400,6 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
           totalsFilters.push('m.role = ?');
           totalsParams.push(role);
         }
-        if (!includeReasoning) totalsFilters.push("m.role <> 'reasoning'");
         const needsSessionFilter = directories.length > 0 || lifecycle !== 'all';
         if (directories.length > 0) {
           totalsFilters.push(`s.directory IN (${directories.map(() => '?').join(', ')})`);
@@ -446,4 +443,12 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
 
     close: () => connection.close(),
   };
+};
+
+export type MessageSearchStore = ReturnType<typeof openMessageSearchStore>;
+export type AsyncMessageSearchStore = {
+  [K in keyof MessageSearchStore]: (...args: Parameters<MessageSearchStore[K]>) => Promise<ReturnType<MessageSearchStore[K]>>;
+};
+export type MessageSearchStoreLike = {
+  [K in keyof MessageSearchStore]: (...args: Parameters<MessageSearchStore[K]>) => ReturnType<MessageSearchStore[K]> | Promise<ReturnType<MessageSearchStore[K]>>;
 };

@@ -71,7 +71,7 @@ const safeEndpointPath = (pathname: string) => {
 const safeDisplayUrl = (value: unknown): value is string => {
   if (!text(value) || value.trim() !== value || value.length > 4096 || /[\0\r\n]/.test(value)) return false;
   if (!value.includes('://')) {
-    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     return Boolean(match && match[1] !== undefined && !/[?#]/.test(value) && !match[1].startsWith('-')
       && safeEndpointPath(`/${match[1]}`));
   }

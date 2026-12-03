@@ -168,15 +168,21 @@ async function scheduleCommand(options: Partial<CliOptions> = {}, action: string
   if (action === 'run') {
     const taskID = assertRequired(options.task, '--task');
     const body = await requestControlAction(port, 'schedule.run', { ...target, taskId: taskID }, options);
+    const skipped = asNonEmptyString(body?.skipped);
     if (isJsonMode(options)) {
-      printJson({ task: body?.task, sessionId: body?.sessionId });
+      printJson(skipped ? { task: body?.task, skipped } : { task: body?.task, sessionId: body?.sessionId });
       return;
     }
     if (isQuietMode(options)) {
-      process.stdout.write(`${body?.sessionId || ''}\n`);
+      process.stdout.write(skipped ? `skipped ${skipped.replace(/\s*\n\s*/g, ' ')}\n` : `${body?.sessionId || ''}\n`);
       return;
     }
     clackIntro('Scheduled Task Run');
+    if (skipped) {
+      logStatus('info', body?.task?.name || taskID, skipped);
+      clackOutro('skipped');
+      return;
+    }
     logStatus('success', body?.task?.name || taskID, `session: ${body?.sessionId || 'unknown'}`);
     clackOutro('started');
     return;

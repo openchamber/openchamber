@@ -13,7 +13,6 @@ const isTransientWindowsFileError = (error, platform) => {
   const code = error?.code;
   return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
 };
-
 export const replaceFileWithRetry = async (source, target, options = {}) => {
   const platform = options.platform ?? process.platform;
   const rename = options.rename ?? fsp.rename;
@@ -33,11 +32,12 @@ export const replaceFileWithRetry = async (source, target, options = {}) => {
 
 export const readJsonObjectForUpdate = async (filePath, options = {}) => {
   const readFile = options.readFile ?? ((target) => fsp.readFile(target, 'utf8'));
+  const parse = options.parse ?? JSON.parse;
   const wait = options.wait ?? sleep;
 
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const parsed = settingsRootSchema.safeParse(JSON.parse(await readFile(filePath)));
+      const parsed = settingsRootSchema.safeParse(parse(await readFile(filePath)));
       if (parsed.success) return parsed.data;
       throw new Error(`${path.basename(filePath)} does not hold a JSON object`);
     } catch (error) {

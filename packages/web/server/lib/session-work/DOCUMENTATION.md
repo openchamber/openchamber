@@ -170,9 +170,11 @@ the session opened or was already open, the user closed it after the message,
 it can never be in work, OpenCode no longer has it, or In work is off. A failed
 metadata read, session read or write is tried again after 2s, 10s and 60s,
 then given up with a warning. A session archived when the message arrived
-waits for OpenCode's `session.unarchived` and is tried again then; sending to
-an archived session restores it right after the send, so this is the usual
-order there. A restore that lands while a try already read the session as
+waits for OpenCode's `session.unarchived` and is tried again then; a prompt,
+command or skill the user sends to an archived session makes OpenChamber
+restore it right after the send, so this is the usual order there. A shell
+command does not restore it (OpenCode stopped unarchiving on input in 2.4.4),
+so its open waits until the user restores the session. A restore that lands while a try already read the session as
 archived triggers the next try at once; a session OpenCode no longer has
 (`SessionNotFoundError`) is not retried. One open is pending per session, the
 newest message's, and a retry never moves the turn counter: the message id is

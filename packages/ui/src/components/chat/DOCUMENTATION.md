@@ -168,6 +168,9 @@ OpenCode access.
   already supplies bounds, and downward-growing lists would feed their changed
   bottom back into measurement. Bounds include visual-viewport panning, with a
   minimum visible height during transient keyboard geometry.
+- Only the expanded `/btw` panel is bounded by the lead digest row
+  (`belowLeadDigest`); autocompletes, the form and permission docks and prompt
+  history search keep the `<main>` top as their bound.
 - Snippet creation always opens its dialog before writing. An unmatched token
   such as `#42` cannot save a snippet through an accidental Enter.
 - Starter fit sums fractional rendered widths without rounding individual chips.
@@ -185,7 +188,12 @@ OpenCode access.
   native activation, so managing a starter cannot run its enclosing row.
 - Draft headings remain shared for one visit to the new-session screen, including
   changes of draft ID. Their index is reactive state, and project-name
-  substitution treats replacement metacharacters literally.
+  substitution treats replacement metacharacters literally. The project name in
+  a draft heading clips only horizontally, at rest and while its width eases,
+  where the browser supports `overflow: clip`: fonts whose letters are taller
+  than the heading's line (Noto Sans SC, Segoe UI) would otherwise lose the
+  tails of p, y and g. Older WebKit (iOS 15) keeps the two-way clip through the
+  `@supports` guard, so a long name never spills over the text after it.
 - File reference ranges parse before single-line suffixes so `:10-20` cannot
   truncate to `:10`. Fenced-output matching requires an extension-bearing path
   and does not recognize backslash-separated Windows paths; inline-code
@@ -203,6 +211,11 @@ OpenCode access.
 - Permission shortcuts run in capture so the composer cannot consume Alt+Enter
   as a newline. The newest pending request owns its column's keys, and Always
   requires save patterns because an unsavable rule behaves like Allow once.
+- A permission card never shows a bare `*` as a folder: OpenCode asks for `*`
+  when it cannot tell which folders a shell command touches, and the card
+  names that in words. A non-shell request raised by a shell call shows the
+  command from the call its `source` names; a subagent's message is read from
+  OpenCode because its parent's view has not loaded it.
 - Form resets compare content, not object identity, so pending-list rebuilds
   cannot discard answers. A fading-out dock retains its mounted runtime key
   and cannot save old answers under a newly selected runtime.

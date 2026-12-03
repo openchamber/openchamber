@@ -259,13 +259,18 @@ describe('checkForUpdates', () => {
     });
   });
 
-  it('still checks for updates in enterprise mode but reports no usage', async () => {
+  it.each([
+    ['enterprise mode', 'OPENCHAMBER_ENTERPRISE_MODE', '1', false],
+    ['DO_NOT_TRACK', 'DO_NOT_TRACK', '1', false],
+    ['DO_NOT_TRACK=true', 'DO_NOT_TRACK', 'true', false],
+    ['DO_NOT_TRACK=0', 'DO_NOT_TRACK', '0', true],
+  ])('still checks for updates under %s and reports usage only when allowed', async (_label, name, value, reports) => {
     fetchMock
       .when('api.openchamber.dev', {
         ok: true,
         json: async () => ({ latestVersion: '1.10.0', updateAvailable: true, releaseNotes: '' }),
       });
-    process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
+    process.env[name] = value;
     try {
       const result = await checkForUpdates({
         appType: 'desktop-electron',
@@ -276,10 +281,10 @@ describe('checkForUpdates', () => {
       });
       expect(result.available).toBe(true);
       const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
-      expect(sent.reportUsage).toBe(false);
-      expect(sent.installId).toBeUndefined();
+      expect(sent.reportUsage).toBe(reports);
+      expect(sent.installId).toBe(reports ? '4f4dfead-9688-4c4f-97d7-4607fbbfc3ab' : undefined);
     } finally {
-      delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
+      delete process.env[name];
     }
   });
 

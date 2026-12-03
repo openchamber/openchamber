@@ -16,3 +16,6 @@ resources/ripgrep/*
 
 # OS-specific
 .DS_Store
+resources/notifier/
+native/notifier/target/
+resources/notifier-macos/

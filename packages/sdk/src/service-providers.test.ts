@@ -409,6 +409,28 @@ describe('notifications provider contract', () => {
     expect(schemas.envelope.safeParse({ ok: false, error: { message: 'channel_not_found', status: 404, code: 'NOT_FOUND' } }).success).toBe(true);
     expect(schemas.outboundRequest.safeParse({ method: 'GET', path: 'https://evil.example/x' }).success).toBe(false);
   });
+
+  test('an item may carry a short list of provider fields, bounded', () => {
+    const schemas = trackerProviderSchemasV1;
+    const summary = {
+      id: 'i-1', identifier: 'PROJ-42', title: 'Broken login', url: 'https://youtrack.example.com/issue/PROJ-42',
+      state: { id: 's-1', name: 'Open', category: 'todo' },
+      fields: [{ id: 'f-1', label: 'Story points', value: '5' }, { id: 'f-2', label: 'Sprint', value: 'Sprint 12' }],
+    };
+    expect(schemas.data['items.list'].safeParse({ items: [summary], cursor: null, hasMore: false }).success).toBe(true);
+    expect(schemas.data['items.get'].safeParse({ item: summary }).success).toBe(true);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [] }], cursor: null, hasMore: false }).success).toBe(true);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'Points', value: '5', color: '#fff' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: '', label: 'Points', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: '   ', label: 'Points', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'a', label: 'Points', value: '5' }, { id: ' a ', label: 'Sprint', value: '12' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: '', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: '   ', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'Points', value: '' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'x'.repeat(129), value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'Points', value: 'x'.repeat(1_025) }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: Array.from({ length: 21 }, (_, index) => ({ id: `f-${index}`, label: 'Field', value: 'v' })) }], cursor: null, hasMore: false }).success).toBe(false);
+  });
 });
 
 describe('tracker provider contract', () => {
@@ -503,6 +525,14 @@ describe('tracker provider contract', () => {
     expect(schemas.data['items.liveSummaries'].safeParse({ items: [{ identifier: 'PROJ-42', title: 'Broken login', state: { name: 'Done', category: 'done' } }] }).success).toBe(true);
     expect(schemas.data['items.liveSummaries'].safeParse({ items: [{ identifier: 'PROJ-42', title: 'Broken login', state: { name: 'Done', category: null } }] }).success).toBe(false);
     expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'p-1', key: 'PROJ', name: 'Project' }] }).success).toBe(true);
+    expect(schemas.data['containers.list'].safeParse({ containers: [
+      { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' },
+      { id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project' } },
+      { id: 's-1', key: null, name: 'Sprint 1', kind: 'sprint', parent: { id: 'b-1', key: null, name: 'Board' } },
+    ] }).success).toBe(true);
+    expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'e-1', key: null, name: 'Epic', kind: 'epic' }] }).success).toBe(false);
+    expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }] }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, container: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }], cursor: null, hasMore: false }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9' } }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: null }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9', body: 'echo' } }).success).toBe(false);

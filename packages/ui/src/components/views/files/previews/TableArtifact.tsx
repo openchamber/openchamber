@@ -27,7 +27,8 @@ import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactSize } from './artifactMeta';
-import { parseDelimitedText, setDelimitedField, shiftDelimitedColumn, shiftDelimitedRow, type TableDelimiter } from './delimitedText';
+import { parseDelimitedText, setDelimitedField, type TableDelimiter } from './delimitedText';
+import { reversalOf, shiftColumnChange, shiftRowChange, stepHistory, type TableEdit, type TableHistoryEntry } from './tableHistory';
 import { columnName } from '@/sync/document-attachments';
 import { markSeen, traceTableRows } from './cellTraces';
 import { chartProgram } from './tableChart';
@@ -890,8 +891,8 @@ export const TableArtifact: React.FC<{
   onContentChange?: (content: string) => void;
 }> = ({ path, content, delimiter, sizeBytes, onContentChange }) => {
   const table = React.useMemo(() => parseDelimitedText(content, delimiter), [content, delimiter]);
-  const undoStack = React.useRef<string[]>([]);
-  const redoStack = React.useRef<string[]>([]);
+  const undoStack = React.useRef<TableHistoryEntry[]>([]);
+  const redoStack = React.useRef<TableHistoryEntry[]>([]);
   const ownChange = React.useRef(false);
   const [changedCells, setChangedCells] = React.useState<ReadonlySet<string>>(() => new Set());
   React.useEffect(() => {
@@ -918,38 +919,34 @@ export const TableArtifact: React.FC<{
     return table.truncated ? padded : [...padded, Array.from({ length: table.columnCount + 1 }, () => '')];
   }, [table, onContentChange]);
   const header = React.useMemo(() => (onContentChange ? [...table.header, ...Array.from({ length: table.columnCount + 1 - table.header.length }, () => '')] : table.header), [table, onContentChange]);
-  const restructure = (next: string) => {
-    undoStack.current.push(latest.current);
+  const pushStep = ({ change: edit, text }: TableEdit) => {
+    undoStack.current.push(reversalOf(edit, latest.current, text));
+    if (undoStack.current.length > MAX_UNDO) undoStack.current.shift();
     redoStack.current = [];
-    change(next);
+    change(text);
+  };
+  const travel = (from: React.RefObject<TableHistoryEntry[]>, to: React.RefObject<TableHistoryEntry[]>) => {
+    const step = stepHistory(from.current, latest.current, delimiter);
+    if (!step) return;
+    to.current.push(step.reversal);
+    change(step.text);
   };
   const rowLabels = React.useMemo(() => rows.map((_, index) => index + 2), [rows]);
+  const inputOf = (row: number, column: number) => (row < 0 ? header[column] : rows[row]?.[column]) ?? '';
   const editing: TableEditing | undefined = onContentChange ? {
     canEdit: () => true,
-    inputOf: (row, column) => (row < 0 ? header[column] : rows[row]?.[column]) ?? '',
+    inputOf,
     commit: (cells) => {
-      undoStack.current.push(latest.current);
-      if (undoStack.current.length > MAX_UNDO) undoStack.current.shift();
-      redoStack.current = [];
-      change(cells.reduce((text, cell) => setDelimitedField(text, delimiter, cell.row + 1, cell.column, cell.input), latest.current));
+      const edits = cells.map((cell) => ({ record: cell.row + 1, column: cell.column, expected: inputOf(cell.row, cell.column), value: cell.input }));
+      pushStep({ change: { kind: 'cells', cells: edits }, text: edits.reduce((text, cell) => setDelimitedField(text, delimiter, cell.record, cell.column, cell.value), latest.current) });
     },
-    undo: () => {
-      const previous = undoStack.current.pop();
-      if (previous === undefined) return;
-      redoStack.current.push(latest.current);
-      change(previous);
-    },
-    redo: () => {
-      const next = redoStack.current.pop();
-      if (next === undefined) return;
-      undoStack.current.push(latest.current);
-      change(next);
-    },
+    undo: () => travel(undoStack, redoStack),
+    redo: () => travel(redoStack, undoStack),
     structure: {
-      insertRow: (row) => restructure(shiftDelimitedRow(latest.current, delimiter, row + 1, 1)),
-      deleteRow: (row) => restructure(shiftDelimitedRow(latest.current, delimiter, row + 1, -1)),
-      insertColumn: (column) => restructure(shiftDelimitedColumn(latest.current, delimiter, column, 1)),
-      deleteColumn: (column) => restructure(shiftDelimitedColumn(latest.current, delimiter, column, -1)),
+      insertRow: (row) => pushStep(shiftRowChange(latest.current, delimiter, row + 1, 1)),
+      deleteRow: (row) => pushStep(shiftRowChange(latest.current, delimiter, row + 1, -1)),
+      insertColumn: (column) => pushStep(shiftColumnChange(latest.current, delimiter, column, 1)),
+      deleteColumn: (column) => pushStep(shiftColumnChange(latest.current, delimiter, column, -1)),
     },
   } : undefined;
   return (

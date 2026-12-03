@@ -2,13 +2,17 @@ import { isCompleteIdentity } from '@/lib/api/git-identity';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useIsContributorWorktree } from '@/hooks/useIsContributorWorktree';
-import { statusToGitCode } from '@/components/views/turnSnapshotDiff';
 
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
-import { ChangesPanel, type ChangesGroupConfig } from '@/components/views/git/ChangesPanel';
+import { ChangesPanel } from '@/components/views/git/ChangesPanel';
+import { isStagedStatusFile, isWorkingStatusFile as isUnstagedStatusFile } from '@/components/views/diffView/diffData';
+import { useMobileChangesReview, useMobileTurnFiles } from './useMobileChangesReview';
+import { UnreviewedFilesToggle } from '@/components/views/UnreviewedFilesToggle';
+import type { WorkingEntry } from '@/components/views/git/workingEntry';
+import type { GitStatus } from '@/lib/api/types';
 import { BranchSelector } from '@/components/views/git/BranchSelector';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
 import { MobileWalkthroughScreen } from './MobileWalkthroughScreen';
@@ -49,7 +53,7 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
-import { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
+import { useProjectRepositories } from '@/hooks/useProjectRepositories';
 import { useBranchComparisonBase } from '@/hooks/useBranchComparisonBase';
 import { useBranchPullRequestRequest } from '@/hooks/useBranchPullRequestRequest';
 import { useMobileChangesCommentNavigation } from '@/hooks/useMobileChangesCommentNavigation';
@@ -68,12 +72,11 @@ import { useReviewFlowStart } from '@/components/session/useReviewFlowStart';
 import { cn } from '@/lib/utils';
 import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
 import { parseDiffFromFile } from '@pierre/diffs';
-import type { GitStatus } from '@/lib/api/types';
 import { GitPathUnavailableError } from '@/lib/api/git-path-diff';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { useI18n } from '@/lib/i18n';
-import { generateCommitMessage, stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from '@/lib/gitApi';
+import { generateCommitMessage } from '@/lib/gitApi';
 import type { GitRemote } from '@/lib/gitApi';
 import { isOfficePreviewFile } from '@/lib/toolHelpers';
 import { isDocumentVersions } from '@/components/views/files/documentVersions';
@@ -88,7 +91,6 @@ import {
 } from '@/stores/useGitStore';
 import { NestedRepoResolutionStates } from '@/components/views/git/NestedRepoResolutionStates';
 import { GitRepositoryUnreadableState } from '@/components/views/git/GitRepositoryUnreadableState';
-import { NestedRepoPicker } from '@/components/views/git/NestedRepoPicker';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { BoundGitNetworkOperationError, GitOperationResultError, runBoundGitNetworkOperation, describeGitSyncOutcome, type GitSyncOutcome } from '@/lib/boundGitNetworkOperation';
 import { useGitOperationRecovery } from '@/components/views/git/useGitOperationRecovery';
@@ -96,7 +98,8 @@ import { GitOperationStatus } from '@/components/views/git/GitOperationStatus';
 import { PendingGitOperationError } from '@/lib/source-control/git-operation-recovery';
 import { useGitPublishChooser } from '@/components/views/git/useGitPublishChooser';
 import { PublishDialog } from '@/components/views/git/PublishDialog';
-import { settleGitFileReverts } from './mobileChangesOperations';
+import { useCommitBox, usePerRepository } from '@/components/views/git/useCommitBox';
+import { useMobileWorkingChanges, type MobileChangesRepository } from './useMobileWorkingChanges';
 import { commitAndSwitchBranch } from './mobileDirtySwitch';
 import { useCommitCelebration } from '@/components/views/git/useCommitCelebration';
 import { LIST_ROUTE, useMobileChangesNavigation, type MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigation';
@@ -108,23 +111,15 @@ import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CL
 import { MobileChangesState, MobileCleanState, MobileDiffDetail, type ComparisonDiff, type MobileDiffData } from './MobileDiffDetail';
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
-type CommitAction = 'commit' | 'commitAndPush' | null;
 
 const LOADING_COMPARISON_DIFF: ComparisonDiff = { status: 'loading' };
 const FULL_CONTEXT_DIFF_LINES = 1_000_000;
 
-const REVERT_PATHS_CONCURRENCY = 2;
-
-const isStagedStatusFile = (file: GitStatus['files'][number]): boolean => {
-  const indexStatus = file.index?.trim();
-  return Boolean(indexStatus && indexStatus !== '?');
-};
-
-const isUnstagedStatusFile = (file: GitStatus['files'][number]): boolean => {
-  const workingStatus = file.working_dir?.trim();
-  const indexStatus = file.index?.trim();
-  return Boolean(workingStatus || indexStatus === '?');
-};
+const NO_FILES: GitStatus['files'] = [];
+const sameSubject = (subject: string): string => subject;
+const COMMIT_LOG_COUNT = 25;
+const NO_REMOTES: GitRemote[] = [];
+const NO_REVERTING_PATHS: ReadonlySet<string> = new Set();
 
 const diffCacheKey = (path: string, staged: boolean): string => staged ? `${path}\u0000staged` : path;
 
@@ -147,7 +142,7 @@ type MobileChangesSurfaceProps = {
 export const MobileChangesSurface: React.FC<MobileChangesSurfaceProps> = (props) => {
   const draftSpace = useDraftSpaceTarget();
   const rootDirectory = normalizePath(panelContentDirectory(draftSpace, useEffectiveDirectory())) ?? '';
-  const discovered = useNestedGitDirectory(rootDirectory || null, { enabled: props.visible ?? true, recheckOnOpen: true });
+  const discovered = useProjectRepositories(rootDirectory || null, { visible: props.visible ?? true });
   const requestedRepository = usePullRequestSelectionStore((state) => (rootDirectory ? state.changesRepositories.get(rootDirectory) : undefined));
   const repository = requestedRepository && discovered.repositoryOptions?.includes(requestedRepository)
     ? { ...discovered, gitDirectory: requestedRepository }
@@ -167,7 +162,7 @@ export const MobileChangesSurface: React.FC<MobileChangesSurfaceProps> = (props)
 
 interface MobileChangesPaneProps extends MobileChangesSurfaceProps {
   rootDirectory: string;
-  repository: ReturnType<typeof useNestedGitDirectory>;
+  repository: MobileChangesRepository;
 }
 
 export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirectory, repository, onClose, initialDiff, initialCommit, visible = true, closing = false, onNavigatedToChat }) => {
@@ -224,11 +219,11 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const fetchStatus = useGitStore((state) => state.fetchStatus);
   const fetchBranches = useGitStore((state) => state.fetchBranches);
   const prefetchDiffs = useGitStore((state) => state.prefetchDiffs);
-  const getDiff = useGitStore((state) => state.getDiff);
+  const beginDiffRead = useGitStore((state) => state.beginDiffRead);
   const setDiff = useGitStore((state) => state.setDiff);
 
   const runtimeKey = useGitStore((state) => state.runtimeKey);
-  const ownerKey = JSON.stringify([runtimeKey, currentDirectory]);
+  const ownerKey = JSON.stringify([runtimeKey, rootDirectory]);
   const {
     navigation, setNavigation, turnFileRequest, setTurnFileRequest, showWorkingList, mode, route,
     modeMenuOpen, setModeMenuOpen, changeMode, setRoute, turnFileStatusReadRef,
@@ -252,30 +247,52 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     setTurnFileRequest(null);
     setNavigation({ ownerKey, mode: 'commit', route: LIST_ROUTE });
   }, [currentDirectory, initialCommit]);
-  const [syncAction, setSyncAction] = React.useState<SyncAction>(null);
-  const [commitAction, setCommitAction] = React.useState<CommitAction>(null);
+  const [syncActionIn, setSyncActionIn] = usePerRepository<Exclude<SyncAction, null>>();
+  const syncAction = syncActionIn(currentDirectory);
   const commitCelebration = useCommitCelebration();
-  const [commitMessage, setCommitMessage] = React.useState('');
-  const [revertingPaths, setRevertingPaths] = React.useState<Set<string>>(new Set());
-  const [isRevertingAll, setIsRevertingAll] = React.useState(false);
-  const [isGeneratingMessage, setIsGeneratingMessage] = React.useState(false);
-  const [generatedHighlights, setGeneratedHighlights] = React.useState<string[]>([]);
   const [visibleChangePaths, setVisibleChangePaths] = React.useState<string[]>([]);
-  const [remotes, setRemotes] = React.useState<GitRemote[]>([]);
+  const [remotesIn, setRemotesIn] = usePerRepository<GitRemote[]>();
   const [diffLoadError, setDiffLoadError] = React.useState<string | null>(null);
   const [unavailablePath, setUnavailablePath] = React.useState<{ key: string; reason: 'nested_repository' | 'untracked_directory' } | null>(null);
+  const repositoryDirectories = React.useMemo(
+    () => [...(rootIsGitRepo && rootDirectory ? [rootDirectory] : []), ...(repositoryOptions ?? [])],
+    [repositoryOptions, rootDirectory, rootIsGitRepo],
+  );
+  const detail = React.useMemo(() => {
+    if (route.type !== 'diff') return null;
+    if (route.repository) return { directory: route.repository, path: route.path };
+    if (!repository.repositoriesKnown) return null;
+    const file = toAbsoluteFilePath(rootDirectory, route.path);
+    const holder = findFileRepository(file, repositoryDirectories) ?? currentDirectory;
+    const inside = file.startsWith(`${holder}/`) ? file.slice(holder.length + 1) : route.path;
+    return { directory: holder, path: route.path.endsWith('/') && !inside.endsWith('/') ? `${inside}/` : inside };
+  }, [currentDirectory, repository.repositoriesKnown, repositoryDirectories, rootDirectory, route]);
+  const detailDirectory = detail?.directory ?? currentDirectory;
+  const detailPath = detail?.path ?? '';
+  const detailFiles = useGitStore((state) => state.directories.get(detailDirectory)?.status?.files ?? NO_FILES);
+  const activateOwned = repository.activate;
+  const activateRepository = React.useCallback((directory: string) => {
+    if (!rootDirectory) return;
+    setTurnFileRequest(null);
+    usePullRequestSelectionStore.getState().clearChangesRepository(rootDirectory);
+    activateOwned?.(directory);
+  }, [activateOwned, rootDirectory, setTurnFileRequest]);
+  const openWorkingDiff = React.useCallback((directory: string, path: string, staged: boolean) => {
+    setRoute({ type: 'diff', repository: directory, path, staged });
+  }, [setRoute]);
+  const working = useMobileWorkingChanges({
+    repository, rootDirectory, activeDirectory: currentDirectory, activeStatus: status, onOpenDiff: openWorkingDiff, onActivate: activateRepository,
+  });
   const [diffRetryNonce, setDiffRetryNonce] = React.useState(0);
   const contributorDestination = useContributorDestinationChooser();
   const publishChooser = useGitPublishChooser({ directory: currentDirectory, branch: status?.current, chooseContributor: contributorDestination.choose });
   const operationRecovery = useGitOperationRecovery(currentDirectory, git, sourceControl);
   const [pendingDirtySwitchBranch, setPendingDirtySwitchBranch] = React.useState<string | null>(null);
   const [conflictDialogOpen, setConflictDialogOpen] = React.useState(false);
-  const [conflictFiles, setConflictFiles] = React.useState<string[]>([]);
-  const [conflictOperation, setConflictOperation] = React.useState<'merge' | 'rebase'>('rebase');
+  const [conflict, setConflict] = React.useState<{ directory: string; files: string[]; operation: 'merge' | 'rebase' }>({ directory: '', files: [], operation: 'rebase' });
 
-  const openConflictDialog = React.useCallback((files: string[], operation: 'merge' | 'rebase') => {
-    setConflictFiles(files);
-    setConflictOperation(operation);
+  const openConflictDialog = React.useCallback((directory: string, files: string[], operation: 'merge' | 'rebase') => {
+    setConflict({ directory, files, operation });
     setConflictDialogOpen(true);
   }, []);
 
@@ -441,18 +458,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       : current);
   }, [comparison.key, ownerKey]);
 
-  const turnFiles = React.useMemo(
-    () => lastTurnDiffs
-      .map((diff) => ({
-        path: diff.file ?? '',
-        status: statusToGitCode(diff.status),
-        insertions: diff.additions ?? 0,
-        deletions: diff.deletions ?? 0,
-      }))
-      .filter((file) => file.path)
-      .sort((a, b) => a.path.localeCompare(b.path)),
-    [lastTurnDiffs],
-  );
+  const { files: turnFiles, data: turnDiffData } = useMobileTurnFiles(lastTurnDiffs);
 
   const listKey = route.type !== 'list'
     ? null
@@ -463,25 +469,6 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         : comparison.key ? `${ownerKey}|${comparison.key}` : null;
   const listReady = route.type === 'list'
     && (mode === 'working' || (mode === 'turn' ? turnDiffSettled : comparisonFiles !== null));
-
-  const turnDiffData = React.useMemo(() => {
-    const map = new Map<string, MobileDiffData>();
-    for (const diff of lastTurnDiffs) {
-      if (!diff.file) continue;
-      if (typeof diff.patch === 'string') {
-        const isBinary = isBinaryPatch(diff.patch);
-        map.set(diff.file, {
-          original: '',
-          modified: '',
-          isBinary,
-          fileDiff: isBinary ? undefined : fileDiffFromPatch(diff.file, diff.patch, { complete: true }),
-        });
-        continue;
-      }
-      map.set(diff.file, { original: diff.before ?? '', modified: diff.after ?? '' });
-    }
-    return map;
-  }, [lastTurnDiffs]);
 
   const changeEntries = React.useMemo(() => {
     const files = status?.files ?? [];
@@ -515,10 +502,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       return;
     }
     if (turnFileRequest.step === 'open' || !repository.repositoriesKnown || !currentDirectory) return;
-    const holder = findFileRepository(file, [
-      ...(rootIsGitRepo && rootDirectory ? [rootDirectory] : []),
-      ...(repositoryOptions ?? []),
-    ]);
+    const holder = findFileRepository(file, repositoryDirectories);
     if (!holder && rootIsGitRepo === false && nestedRepos === null) return showWorkingList();
     if (holder && holder !== currentDirectory) {
       if (turnFileRequest.picked) return showWorkingList();
@@ -540,7 +524,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     const entry = changeEntries.find((candidate) => candidate.path === listed);
     if (entry || turnFileRequest.statusReadFailed || !isFilePathWithinDirectory(file, sessionFolder)) {
       showWorkingList();
-      if (entry) setNavigation({ ownerKey, mode: 'working', route: { type: 'diff', path: entry.path, staged: isStagedStatusFile(entry) && !isUnstagedStatusFile(entry) } });
+      if (entry) setNavigation({ ownerKey, mode: 'working', route: { type: 'diff', repository: currentDirectory, path: entry.path, staged: isStagedStatusFile(entry) && !isUnstagedStatusFile(entry) } });
     } else setTurnFileRequest({ ...turnFileRequest, step: 'open' });
   }, [changeEntries, currentDirectory, currentSessionId, turnDirectory, turnSessionId, git, initialDiff, lastTurnDiffs, mode, nestedRepos, ownerKey, repository.repositoriesKnown, repositoryOptions, rootDirectory, rootIsGitRepo, route.type, selectNestedRepo, showWorkingList, turnDiffSettled, turnFileRequest, visible]);
 
@@ -556,22 +540,15 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     [changeEntries],
   );
 
-  const unstagedChangeEntries = React.useMemo(
-    () => changeEntries.filter(isUnstagedStatusFile),
-    [changeEntries],
-  );
-
-  const effectiveRemotes = remotes;
-
   const selectedDiff = useGitStore(React.useCallback((state) => {
-    if (!currentDirectory || route.type !== 'diff') return null;
-    return state.directories.get(currentDirectory)?.diffCache.get(diffCacheKey(route.path, route.staged)) ?? null;
-  }, [currentDirectory, route]));
+    if (!detail || route.type !== 'diff') return null;
+    return state.directories.get(detail.directory)?.diffCache.get(diffCacheKey(detail.path, route.staged)) ?? null;
+  }, [detail, route]));
 
   const selectedFileEntry = React.useMemo(() => {
     if (route.type !== 'diff') return null;
-    return changeEntries.find((entry) => entry.path === route.path) ?? null;
-  }, [changeEntries, route]);
+    return detailFiles.find((entry) => entry.path === detailPath) ?? null;
+  }, [detailFiles, detailPath, route]);
 
   const refreshStatusAndBranches = React.useCallback(async (showErrors = true) => {
     if (!currentDirectory) return;
@@ -607,10 +584,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       if (!git.checkoutBranch) throw new Error('Branch checkout is unavailable on this runtime');
       const result = await git.checkoutBranch(currentDirectory, normalized);
       toast.success(t('gitView.toast.checkedOut', { name: result.branch || normalized }));
-      await refreshStatusAndBranches();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.toast.checkoutFailed', { name: normalized }));
     }
+    await refreshStatusAndBranches();
   }, [currentDirectory, git, refreshStatusAndBranches, t]);
 
   const handleCheckoutBranch = React.useCallback((branch: string) => {
@@ -636,17 +613,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   }, [currentBranch, currentDirectory, git, refreshStatusAndBranches, t]);
 
   const refreshRemotes = React.useCallback(async () => {
-    if (!currentDirectory) {
-      setRemotes([]);
-      return;
-    }
-    try {
-      const remoteList = await git.getRemotes(currentDirectory);
-      setRemotes(remoteList);
-    } catch {
-      setRemotes([]);
-    }
-  }, [currentDirectory, git]);
+    if (!currentDirectory) return;
+    setRemotesIn(currentDirectory, await git.getRemotes(currentDirectory).catch(() => []));
+  }, [currentDirectory, git, setRemotesIn]);
 
   const refreshAfterGitAction = React.useCallback(async () => {
     if (!currentDirectory) return;
@@ -678,15 +647,22 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     return () => window.clearTimeout(timeoutId);
   }, [changeEntries, currentDirectory, git, mode, prefetchDiffs, stagedChangeEntries, visibleChangePaths, visible]);
 
+  const detailIsDiff = route.type === 'diff';
+  const detailIsStaged = route.type === 'diff' && route.staged;
+  const detailIsKnown = detail !== null;
+  const detailIsCached = selectedDiff !== null;
+  const detailPreviousPath = selectedFileEntry?.previousPath;
+  const detailContentChange = useGitStore((state) => state.directories.get(detailDirectory)?.lastStatusChange ?? 0);
   React.useEffect(() => {
     if (!visible) return;
-    if (route.type !== 'diff') {
+    if (!detailIsDiff) {
       setDiffLoadError(null);
       return;
     }
-    const cacheKey = diffCacheKey(route.path, route.staged);
+    if (!detailIsKnown) return;
+    const cacheKey = diffCacheKey(detailPath, detailIsStaged);
     setUnavailablePath(null);
-    if (!currentDirectory || getDiff(currentDirectory, cacheKey)) {
+    if (!detailDirectory || detailIsCached) {
       setDiffLoadError(null);
       return;
     }
@@ -698,11 +674,11 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       setDiffLoadError('Diff is unavailable on this runtime');
       return;
     }
-    const previousPath = changeEntries.find((entry) => entry.path === route.path)?.previousPath;
-    void git.getGitFileDiff(currentDirectory, { path: route.path, staged: route.staged || undefined, previousPath })
+    const endRead = beginDiffRead(detailDirectory, cacheKey);
+    void git.getGitFileDiff(detailDirectory, { path: detailPath, staged: detailIsStaged || undefined, previousPath: detailPreviousPath })
       .then((response) => {
         if (cancelled) return;
-        setDiff(currentDirectory, cacheKey, {
+        setDiff(detailDirectory, cacheKey, {
           original: response.original ?? '',
           modified: response.modified ?? '',
           isBinary: response.isBinary,
@@ -712,25 +688,29 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       .catch((error) => {
         if (cancelled) return;
         if (error instanceof GitPathUnavailableError && error.reason !== 'path_not_found') {
-          setUnavailablePath({ key: `${currentDirectory}\u0000${route.path}`, reason: error.reason });
+          setUnavailablePath({ key: `${detailDirectory}\u0000${detailPath}`, reason: error.reason });
           return;
         }
         if (error instanceof GitPathUnavailableError) {
-          void fetchStatus(currentDirectory, git, { force: true, silent: true });
+          void fetchStatus(detailDirectory, git, { force: true, silent: true });
         }
         setDiffLoadError(error instanceof Error ? error.message : String(error));
-      });
+      })
+      .finally(endRead);
 
     return () => {
       cancelled = true;
+      endRead();
     };
-  }, [changeEntries, currentDirectory, diffRetryNonce, fetchStatus, getDiff, git, route, setDiff, visible]);
+  }, [beginDiffRead, detailContentChange, detailDirectory, detailIsCached, detailIsDiff, detailIsKnown, detailIsStaged, detailPath, detailPreviousPath, diffRetryNonce, fetchStatus, git, setDiff, visible]);
 
   const handleSyncAction = async (action: Exclude<SyncAction, null>, remote?: GitRemote, forceChoose = false) => {
     if (!currentDirectory) return;
     const recovery = operationRecovery.start();
     if (!recovery) return;
-    setSyncAction(action);
+    const directory = currentDirectory;
+    const named = (message: string) => working.describeResult(directory, message);
+    setSyncActionIn(directory, action);
     const actionLabel = t(action === 'fetch' ? 'gitView.sync.fetch' : action === 'pull' ? 'gitView.sync.pull' : action === 'publish' ? 'gitView.publish.title' : 'gitView.sync.syncChanges');
     let syncOutcome: GitSyncOutcome | null = null;
     try {
@@ -739,222 +719,80 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         syncOutcome = describeGitSyncOutcome(await execute());
       } else if (remote && status) {
         await runBoundGitNetworkOperation({
-          action, directory: currentDirectory, remoteName: remote.name, status, sourceControl, git, onOperation: recovery.onOperation,
+          action, directory, remoteName: remote.name, status, sourceControl, git, onOperation: recovery.onOperation,
         });
       } else {
         throw new BoundGitNetworkOperationError('tracking-required');
       }
 
-      if (!recovery.isCurrent()) return;
+      if (!recovery.sameRuntime()) return;
       if (action === 'fetch' && remote) {
-        toast.success(t('gitView.toast.fetchedFromRemote', { name: remote.name }));
+        toast.success(named(t('gitView.toast.fetchedFromRemote', { name: remote.name })));
       } else if (action === 'pull' && remote) {
-        toast.success(t('gitView.toast.pulledFromRemote', { name: remote.name }));
+        toast.success(named(t('gitView.toast.pulledFromRemote', { name: remote.name })));
       } else if (action === 'sync') {
-        toast.success(syncOutcome?.kind === 'up-to-date'
+        toast.success(named(syncOutcome?.kind === 'up-to-date'
           ? t('gitView.toast.alreadyUpToDate')
           : syncOutcome?.kind === 'pulled'
             ? t('gitView.toast.pulledFromRemote', { name: syncOutcome.remoteName })
             : syncOutcome?.kind === 'pushed'
               ? t('gitView.toast.pushedToUpstream', { name: syncOutcome.remoteName })
-              : t('gitView.toast.syncedChanges'));
+              : t('gitView.toast.syncedChanges')));
       } else if (action === 'publish') {
-        toast.success(t('gitView.publish.succeeded'));
+        toast.success(named(t('gitView.publish.succeeded')));
       }
       await refreshAfterGitAction();
     } catch (error) {
       if (error instanceof GitOperationResultError || error instanceof PendingGitOperationError) {
-        if (recovery.isCurrent()) await refreshAfterGitAction();
+        if (recovery.sameRuntime()) await refreshAfterGitAction();
         if (recovery.isCurrent() && error instanceof GitOperationResultError && error.read.availability === 'available'
           && error.read.operation.state === 'conflicted' && error.read.operation.error.code === 'CONFLICT') {
-          const afterConflict = await git.getGitStatus(currentDirectory).catch(() => null);
+          const afterConflict = await git.getGitStatus(directory).catch(() => null);
           const files = (afterConflict?.files ?? []).filter(isConflictedStatusFile).map((file) => file.path);
-          if (files.length > 0) openConflictDialog(files, 'merge');
+          if (files.length > 0) openConflictDialog(directory, files, 'merge');
         }
         return;
       }
       if (error instanceof BoundGitNetworkOperationError && error.code === 'stale-runtime') return;
       if (error instanceof BoundGitNetworkOperationError && publishChooser.errorMessage(error)) {
-        toast.info(publishChooser.errorMessage(error));
+        toast.info(named(publishChooser.errorMessage(error) ?? ''));
+        await refreshAfterGitAction();
         return;
       }
       await refreshAfterGitAction();
-      toast.error(error instanceof BoundGitNetworkOperationError
+      toast.error(named(error instanceof BoundGitNetworkOperationError
         ? error.code === 'contributor-publish-cancelled-after-update'
           ? t('gitView.toast.contributorPublishCancelledAfterUpdate')
           : error.code === 'contributor-publish-cancelled'
             ? t('gitView.toast.contributorPublishCancelled')
             : t('gitView.toast.syncActionFailed', { action: actionLabel })
-        : error instanceof Error ? gitRequestErrorMessage(error, t) : t('gitView.toast.syncActionFailed', { action: actionLabel }));
+        : error instanceof Error ? gitRequestErrorMessage(error, t) : t('gitView.toast.syncActionFailed', { action: actionLabel })));
     } finally {
       recovery.finish();
-      if (recovery.isCurrent()) setSyncAction(null);
+      setSyncActionIn(directory, null);
     }
   };
 
-  const moveChangePaths = React.useCallback(async (paths: string[], direction: 'stage' | 'unstage') => {
-    if (!currentDirectory || paths.length === 0) return;
-    try {
-      if (direction === 'stage') {
-        if (paths.length > 1) await stageGitFiles(currentDirectory, paths);
-        else await stageGitFile(currentDirectory, paths[0]);
-      } else {
-        if (paths.length > 1) await unstageGitFiles(currentDirectory, paths);
-        else await unstageGitFile(currentDirectory, paths[0]);
-      }
-      await refreshStatusAndBranches(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : direction === 'stage'
-        ? t('gitView.toast.stageFileFailed')
-        : t('gitView.toast.unstageFileFailed'));
-    }
-  }, [currentDirectory, refreshStatusAndBranches, t]);
-
-  const handleViewChangeDiff = React.useCallback((path: string, staged = false) => {
-    setRoute({ type: 'diff', path, staged });
-  }, [setRoute]);
-
-  const handleRevertFile = React.useCallback(async (filePath: string) => {
-    if (!currentDirectory) return;
-    setRevertingPaths((previous) => new Set(previous).add(filePath));
-    try {
-      await git.revertGitFile(currentDirectory, filePath);
-      toast.success(t('gitView.toast.revertedFile', { path: filePath }));
-      await refreshStatusAndBranches(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
-    } finally {
-      setRevertingPaths((previous) => {
-        const next = new Set(previous);
-        next.delete(filePath);
-        return next;
-      });
-    }
-  }, [currentDirectory, git, refreshStatusAndBranches, t]);
-
-  const handleRevertAll = React.useCallback(async (paths: string[]) => {
-    if (!currentDirectory || paths.length === 0 || isRevertingAll) return;
-    const uniquePaths = Array.from(new Set(paths));
-    setIsRevertingAll(true);
-    setRevertingPaths(new Set(uniquePaths));
-    try {
-      const result = await settleGitFileReverts(
-        uniquePaths,
-        (filePath) => git.revertGitFile(currentDirectory, filePath),
-        REVERT_PATHS_CONCURRENCY,
-      );
-      await refreshStatusAndBranches(false);
-      if (result.failures.length === 0) {
-        toast.success(uniquePaths.length === 1
-          ? t('gitView.toast.revertedFilesSingle', { count: uniquePaths.length })
-          : t('gitView.toast.revertedFilesPlural', { count: uniquePaths.length }));
-      } else if (result.failures.length === uniquePaths.length) {
-        toast.error(result.failures[0]?.error?.message ?? t('gitView.toast.revertFailed'));
-      } else {
-        const successCount = uniquePaths.length - result.failures.length;
-        toast.warning(successCount === 1
-          ? t('gitView.toast.revertedSomeSingle', { success: successCount, failed: result.failures.length })
-          : t('gitView.toast.revertedSomePlural', { success: successCount, failed: result.failures.length }));
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.revertFailed'));
-    } finally {
-      setRevertingPaths(new Set());
-      setIsRevertingAll(false);
-    }
-  }, [currentDirectory, git, isRevertingAll, refreshStatusAndBranches, t]);
-
+  const stagedPaths = React.useMemo(() => stagedChangeEntries.map((file) => file.path), [stagedChangeEntries]);
+  const commitBox = useCommitBox({
+    directory: currentDirectory,
+    stagedPaths,
+    logMaxCount: COMMIT_LOG_COUNT,
+    recovery: operationRecovery,
+    publish: publishChooser,
+    celebration: commitCelebration,
+    subjectFor: sameSubject,
+    describeResult: working.describeResult,
+    setPublishing: (directory, publishing) => setSyncActionIn(directory, publishing ? 'publish' : null),
+    onCommitted: () => void refreshRemotes(),
+    onGenerated: () => {},
+  });
+  const { commitMessage, generatedHighlights, setCommitMessage, clearGeneratedHighlights, commitAction } = commitBox;
   const handleInsertHighlights = React.useCallback((highlights: string[]) => {
     const normalized = highlights.map((text) => text.trim()).filter(Boolean);
-    if (normalized.length === 0) {
-      setGeneratedHighlights([]);
-      return;
-    }
-    setCommitMessage((current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim());
-    setGeneratedHighlights([]);
-  }, []);
-
-  const handleGenerateCommitMessage = React.useCallback(async () => {
-    if (!currentDirectory) return;
-    const selectedFilePaths = stagedChangeEntries.map((file) => file.path).sort();
-    if (selectedFilePaths.length === 0) {
-      toast.error(t('gitView.toast.selectFileToDescribe'));
-      return;
-    }
-    setIsGeneratingMessage(true);
-    try {
-      const { message } = await generateCommitMessage(currentDirectory, selectedFilePaths);
-      setCommitMessage(message.subject?.trim() ?? '');
-      setGeneratedHighlights(Array.isArray(message.highlights) ? message.highlights : []);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('gitView.toast.generateCommitMessageFailed'));
-    } finally {
-      setIsGeneratingMessage(false);
-    }
-  }, [currentDirectory, stagedChangeEntries, t]);
-
-  const handleCommit = async (options: { pushAfter?: boolean; origin?: HTMLElement } = {}) => {
-    if (!currentDirectory) return;
-    if (!commitMessage.trim()) {
-      toast.error(t('gitView.toast.enterCommitMessage'));
-      return;
-    }
-    const filesToCommit = stagedChangeEntries.map((file) => file.path).sort();
-    if (filesToCommit.length === 0) {
-      toast.error(t('gitView.toast.selectFileToCommit'));
-      return;
-    }
-
-    setCommitAction(options.pushAfter ? 'commitAndPush' : 'commit');
-    let recovery: ReturnType<typeof operationRecovery.start> = null;
-    let commitOutcome: 'pending' | 'local' | 'published' = 'pending';
-    try {
-      if (!git.createGitCommit) throw new Error('Git commit is unavailable on this runtime');
-      const commit = await git.createGitCommit(currentDirectory, commitMessage.trim(), { files: filesToCommit });
-      commitOutcome = 'local';
-      const deletion = commitCelebration.committed(commit.summary, options);
-      setCommitMessage('');
-      setGeneratedHighlights([]);
-
-      if (options.pushAfter) {
-        recovery = operationRecovery.start();
-        if (!recovery) {
-          toast.warning(t('gitView.publish.commitKept'));
-          await refreshAfterGitAction();
-          return;
-        }
-        const executePush = await publishChooser.prepare('push', { onOperation: recovery.onOperation });
-        setSyncAction('publish');
-        await executePush();
-        commitOutcome = 'published';
-        commitCelebration.pushed({ deletion, origin: options.origin });
-      }
-      await refreshAfterGitAction();
-    } catch (error) {
-      if (options.pushAfter && commitOutcome === 'local') toast.warning(t('gitView.publish.commitKept'));
-      if (error instanceof GitOperationResultError || error instanceof PendingGitOperationError) {
-        await refreshAfterGitAction();
-        return;
-      }
-      if (error instanceof BoundGitNetworkOperationError && error.code === 'stale-runtime') return;
-      if (error instanceof BoundGitNetworkOperationError && publishChooser.errorMessage(error)) {
-        toast.info(publishChooser.errorMessage(error));
-        return;
-      }
-      if (options.pushAfter) await refreshAfterGitAction();
-      toast.error(error instanceof BoundGitNetworkOperationError
-        ? error.code === 'contributor-publish-cancelled-after-update'
-          ? t('gitView.toast.contributorPublishCancelledAfterUpdate')
-          : error.code === 'contributor-publish-cancelled'
-            ? t('gitView.toast.contributorPublishCancelled')
-            : t('gitView.toast.syncActionFailed', { action: t('gitView.sync.syncChanges') })
-        : error instanceof Error ? gitRequestErrorMessage(error, t) : t('gitView.toast.createCommitFailed'));
-    } finally {
-      recovery?.finish();
-      setCommitAction(null);
-      if (options.pushAfter) setSyncAction(null);
-    }
-  };
+    if (normalized.length > 0) setCommitMessage((current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim());
+    clearGeneratedHighlights();
+  }, [clearGeneratedHighlights, setCommitMessage]);
 
   const conflictCount = React.useMemo(
     () => (status?.files ?? []).filter(isConflictedStatusFile).length,
@@ -969,7 +807,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         if (!git.continueMerge) throw new Error('Git continue merge is unavailable on this runtime');
         const result = await git.continueMerge(currentDirectory);
         if (result.conflict) {
-          openConflictDialog(result.conflictFiles ?? [], 'merge');
+          openConflictDialog(currentDirectory, result.conflictFiles ?? [], 'merge');
           toast.error(t('gitView.toast.mergeConflictsDetected'));
         } else {
           toast.success(t('gitView.toast.mergeCompleted'));
@@ -978,7 +816,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         if (!git.continueRebase) throw new Error('Git continue rebase is unavailable on this runtime');
         const result = await git.continueRebase(currentDirectory);
         if (result.conflict) {
-          openConflictDialog(result.conflictFiles ?? [], 'rebase');
+          openConflictDialog(currentDirectory, result.conflictFiles ?? [], 'rebase');
           toast.error(t('gitView.toast.rebaseConflictsDetected'));
         } else {
           toast.success(t('gitView.toast.rebaseStepCompleted'));
@@ -990,68 +828,49 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     }
   }, [currentDirectory, git, mergeInProgress, openConflictDialog, refreshStatusAndBranches, t]);
 
-  const abortOperation = React.useCallback(async (operation: 'merge' | 'rebase') => {
-    if (!currentDirectory) return;
+  const abortOperation = React.useCallback(async (operation: 'merge' | 'rebase', directory = currentDirectory) => {
+    if (!directory) return;
     try {
       if (operation === 'merge') {
         if (!git.abortMerge) throw new Error('Git abort merge is unavailable on this runtime');
-        await git.abortMerge(currentDirectory);
+        await git.abortMerge(directory);
         toast.success(t('gitView.toast.mergeAborted'));
       } else {
         if (!git.abortRebase) throw new Error('Git abort rebase is unavailable on this runtime');
-        await git.abortRebase(currentDirectory);
+        await git.abortRebase(directory);
         toast.success(t('gitView.toast.rebaseAborted'));
       }
-      await refreshStatusAndBranches(false);
+      await Promise.all([fetchStatus(directory, git), fetchBranches(directory, git)]).catch(() => undefined);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.toast.abortOperationFailed'));
     }
-  }, [currentDirectory, git, refreshStatusAndBranches, t]);
+  }, [currentDirectory, fetchBranches, fetchStatus, git, t]);
 
   const handleResolveWithAIFromBanner = React.useCallback(() => {
     const filesWithConflicts = (status?.files ?? []).filter(isConflictedStatusFile).map((file) => file.path);
-    openConflictDialog(filesWithConflicts, mergeInProgress ? 'merge' : 'rebase');
-  }, [mergeInProgress, openConflictDialog, status?.files]);
+    openConflictDialog(currentDirectory, filesWithConflicts, mergeInProgress ? 'merge' : 'rebase');
+  }, [currentDirectory, mergeInProgress, openConflictDialog, status?.files]);
 
-  const changeGroups = React.useMemo<ChangesGroupConfig[]>(() => {
-    const groups: ChangesGroupConfig[] = [];
-
-    if (stagedChangeEntries.length > 0) {
-      groups.push({
-        id: 'staged',
-        title: t('gitView.changes.stagedTitle'),
-        entries: stagedChangeEntries,
-        statsScope: 'staged',
-        actionSymbol: '-',
-        actionAllLabel: t('gitView.changes.unstageAllAria'),
-        getActionLabel: (path: string) => t('gitView.changes.unstageFileAria', { path }),
-        onActionFile: (path: string) => void moveChangePaths([path], 'unstage'),
-        onActionAll: (paths: string[]) => void moveChangePaths(paths, 'unstage'),
-        onViewDiff: (path: string) => handleViewChangeDiff(path, true),
-        onRevertFile: handleRevertFile,
-        showRevertActions: false,
-        accent: true,
-      });
-    }
-
-    if (unstagedChangeEntries.length > 0) {
-      groups.push({
-        id: 'unstaged',
-        title: t('gitView.changes.title'),
-        entries: unstagedChangeEntries,
-        statsScope: 'working',
-        actionSymbol: '+',
-        actionAllLabel: t('gitView.changes.stageAllAria'),
-        getActionLabel: (path: string) => t('gitView.changes.stageFileAria', { path }),
-        onActionFile: (path: string) => void moveChangePaths([path], 'stage'),
-        onActionAll: (paths: string[]) => void moveChangePaths(paths, 'stage'),
-        onViewDiff: (path: string) => handleViewChangeDiff(path, false),
-        onRevertFile: handleRevertFile,
-      });
-    }
-
-    return groups;
-  }, [handleRevertFile, handleViewChangeDiff, moveChangePaths, stagedChangeEntries, t, unstagedChangeEntries]);
+  const comparisonOrder = mode === 'turn' ? turnFiles : comparisonFiles;
+  const { unreviewedOnly, setUnreviewedOnly, shownChangeGroups, isWorkingReviewed, comparisonReviewedPaths,
+    toggleWorkingReview, toggleComparisonReview } = useMobileChangesReview({
+    runtimeKey, mode, groups: working.groups, selectedDiff, setRoute, clearCommentTargets,
+    openWorkingFile: (entry) => working.openDiff(entry.path, entry.section === 'staged', entry.repository),
+    comparison: {
+      files: comparisonOrder, key: comparison.key, activeDiffScope: mode,
+      directory: mode === 'working' ? null : mode === 'turn' ? turnDirectory : currentDirectory,
+      filesReady: mode === 'turn' ? hasTurnData : comparisonFiles !== null,
+      qualifiedBranchBase: branchComparison.base, currentBranch, selectedCommitHash, selectedPr,
+      turnSessionId, turnId: selectedTurn?.turnId, comparisonFiles: comparison.files, lastTurnDiffData: turnDiffData,
+    },
+  });
+  const allReviewed = () => <MobileChangesState message={t('diffView.reviewed.allReviewed')} />;
+  const workingRowsFor = working.rowsFor;
+  const everyFileReviewed = shownChangeGroups.length === 0 && working.groups.length > 0;
+  const workingRows = React.useMemo(() => workingRowsFor(shownChangeGroups, everyFileReviewed ? (
+    <p className="px-4 py-6 text-center typography-meta text-muted-foreground">{t('diffView.reviewed.allReviewed')}</p>
+  ) : null), [everyFileReviewed, shownChangeGroups, t, workingRowsFor]);
+  const detailEntry: WorkingEntry = { repository: detailDirectory, section: route.type === 'diff' && route.staged ? 'staged' : 'unstaged', path: detailPath };
 
   const networkDialogs = (
     <>
@@ -1061,18 +880,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     </>
   );
 
-  const nestedRepoPicker = repositoryOptions ? (
-    <NestedRepoPicker
-      repositories={repositoryOptions}
-      selectedRepository={gitDirectory ?? null}
-      onSelectRepository={(repository) => {
-        if (!rootDirectory) return;
-        setTurnFileRequest(null);
-        usePullRequestSelectionStore.getState().clearChangesRepository(rootDirectory);
-        selectNestedRepo(rootDirectory, repository);
-      }}
-      repositoryRoot={rootDirectory ?? undefined}
-    />
+  const nestedLabel = rootDirectory && detailDirectory.startsWith(`${rootDirectory}/`) ? detailDirectory.slice(rootDirectory.length + 1) : null;
+  const repositoryName = working.headerName ? (
+    <span dir="ltr" data-mobile-changes-repository className="min-w-0 max-w-[40%] shrink truncate typography-ui-label text-muted-foreground">{working.headerName}</span>
   ) : null;
 
   const renderListState = (state: React.ReactNode) => (
@@ -1096,7 +906,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
             {status?.current || currentDirectory || ''}
           </p>
         </div>
-        {nestedRepoPicker}
+        {repositoryName}
       </header>
       <div className="min-h-0 flex-1">{state}</div>
     </div>
@@ -1112,7 +922,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     );
   }
 
-  if (rootIsGitRepo === false && isGitRepo !== true) {
+  if (rootIsGitRepo === false && isGitRepo !== true && !working.lists) {
     if (turnFileRequest && !turnDiffError) return renderListState(<MobileChangesState loading message={t('diffView.state.loadingChanges')} />);
     return renderListState(
       <NestedRepoResolutionStates
@@ -1146,13 +956,17 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   if (route.type === 'diff') {
     return (
       <MobileDiffDetail
-        path={route.path}
+        key={`${detailDirectory}:${route.staged}:${route.path}`}
+        path={detail ? detailPath : route.path}
         previousPath={selectedFileEntry?.previousPath}
         diff={selectedDiff}
         staged={route.staged}
-        fileExists={Boolean(selectedFileEntry)}
-        unavailableReason={unavailablePath?.key === `${currentDirectory}\u0000${route.path}` ? unavailablePath.reason : null}
+        fileExists={!detail || Boolean(selectedFileEntry)}
+        unavailableReason={unavailablePath?.key === `${detailDirectory}\u0000${detailPath}` ? unavailablePath.reason : null}
+        commentLabel={nestedLabel ? `${nestedLabel}/${detailPath}` : undefined}
         error={diffLoadError}
+        isReviewed={isWorkingReviewed(detailEntry)}
+        onToggleReviewed={() => toggleWorkingReview(detailEntry)}
         onBack={() => setRoute({ type: 'list' })}
         onRetry={() => setDiffRetryNonce((value) => value + 1)}
       />
@@ -1162,10 +976,13 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   if (route.type === 'turn') {
     return (
       <MobileDiffDetail
+        key={route.path}
         path={route.path}
         subtitle={navigation.turnId ? t('diffView.scope.earlierTurn') : t('diffView.scope.lastTurn')}
         diff={turnDiffData.get(route.path) ?? null}
         fileExists={turnFiles.some((file) => file.path === route.path)}
+        isReviewed={comparisonReviewedPaths.has(route.path)}
+        onToggleReviewed={() => toggleComparisonReview(route.path)}
         onBack={() => setRoute(LIST_ROUTE)}
       />
     );
@@ -1181,7 +998,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       <MobileWalkthroughScreen
         directory={currentDirectory}
         target={walkthroughTarget}
-        subtitle={[modeLabel, sourceLabel].filter(Boolean).join(' · ')}
+        subtitle={[working.headerName, modeLabel, sourceLabel].filter(Boolean).join(' · ')}
         revision={JSON.stringify([comparisonRevision, mode === 'pr' ? comparison.revision : 0])}
         visible={visible}
         onBack={() => setRoute(LIST_ROUTE)}
@@ -1193,12 +1010,15 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     return (
       <ChangeRequestReviewContext.Provider value={changeRequestReview}>
       <MobileDiffDetail
+        key={activeComparisonPath}
         path={activeComparisonPath}
         previousPath={comparison.files?.find((file) => file.path === activeComparisonPath)?.previousPath}
         subtitle={[modeLabel, sourceLabel].filter(Boolean).join(' · ')}
         commentOrigin={commentOrigin}
         diff={activeFullComparisonDiff ?? (activeComparisonDiff.status === 'ready' ? activeComparisonDiff.diff : null)}
         fileExists={!comparison.files || comparison.files.some((file) => file.path === activeComparisonPath)}
+        isReviewed={comparisonReviewedPaths.has(activeComparisonPath)}
+        onToggleReviewed={comparison.files ? () => toggleComparisonReview(activeComparisonPath) : undefined}
         error={comparison.error ?? (activeComparisonDiff.status === 'error' ? activeComparisonDiff.message : null)}
         targetLine={commentTarget && commentTarget.sourceKey === comparison.key && commentTarget.path === activeComparisonPath
           ? { line: commentTarget.line, side: commentTarget.side, nonce: commentTarget.nonce }
@@ -1250,7 +1070,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         ? t('commitComparison.emptyDiff')
         : t('diffView.branch.empty', { base: sourceLabel ?? '' })} />;
     }
-    return <MobileComparisonFileList files={comparisonFiles} memoryKey={listKey} memoryReady={listReady} onSelect={(path) => {
+    const shownFiles = unreviewedOnly ? comparisonFiles.filter((file) => !comparisonReviewedPaths.has(file.path)) : comparisonFiles;
+    if (shownFiles.length === 0) return allReviewed();
+    return <MobileComparisonFileList files={shownFiles} memoryKey={listKey} memoryReady={listReady} onSelect={(path) => {
       if (comparison.key) setRoute({ type: 'comparison', path, sourceKey: comparison.key });
     }} />;
   };
@@ -1265,7 +1087,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     }
     if ((!hasTurnData || turnFileRequest) && turnSessionId) return <MobileChangesState loading message={t('diffView.state.loadingChanges')} />;
     if (turnFiles.length === 0) return <MobileChangesState message={t('diffView.state.noLastTurnChanges')} />;
-    return <MobileComparisonFileList files={turnFiles} memoryKey={listKey} memoryReady={listReady} onSelect={(path) => setRoute({ type: 'turn', path })} />;
+    const shownFiles = unreviewedOnly ? turnFiles.filter((file) => !comparisonReviewedPaths.has(file.path)) : turnFiles;
+    if (shownFiles.length === 0) return allReviewed();
+    return <MobileComparisonFileList files={shownFiles} memoryKey={listKey} memoryReady={listReady} onSelect={(path) => setRoute({ type: 'turn', path })} />;
   };
 
   return (
@@ -1305,22 +1129,25 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        {nestedRepoPicker}
+        {repositoryName}
+        {(mode === 'working' ? working.groups.length > 0 : Boolean(comparisonOrder?.length)) && (
+          <UnreviewedFilesToggle enabled={unreviewedOnly} onChange={setUnreviewedOnly} />
+        )}
         {visible && mode === 'branch' && (
-          <BranchComparisonSelector mobile key={JSON.stringify([ownerKey, currentBranch])}
+          <BranchComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])}
             branches={branches?.all ?? []} defaultBranches={branches?.defaultBranches} primaryRemote={binding.contexts[0]?.primaryRemote} currentBranch={currentBranch} base={branchComparison.base}
             automatic={branchComparison.source !== 'chosen'}
             onSelect={(base) => { commentJump.leave(); if (currentBranch) setBaseOverride(currentDirectory, currentBranch, base); }}
             onSelectAutomatic={() => { commentJump.leave(); if (currentBranch) clearBaseOverride(currentDirectory, currentBranch); }} />
         )}
         {visible && mode === 'commit' && (
-          <CommitComparisonSelector mobile key={JSON.stringify([ownerKey, currentBranch])}
+          <CommitComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])}
             commits={commitComparison.commits} selectedHash={selectedCommitHash}
             loading={commitComparison.loading} error={commitComparison.error}
             onSelect={(commit) => { commentJump.done(); chooseCommit(commit); }} onRefresh={() => void commitComparison.refresh()} />
         )}
         {visible && mode === 'pr' && <>
-          <PullRequestComparisonSelector mobile key={JSON.stringify([ownerKey, currentBranch])} comparison={prComparison} />
+          <PullRequestComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])} comparison={prComparison} />
           {selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
             onClick={() => void comparison.refresh()}><Icon name="refresh" className="size-4" /></Button>}
         </>}
@@ -1361,7 +1188,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         submitting={reviewFlow.submitting}
         onConfirm={reviewFlow.start}
       />
-      {mode === 'working' && (
+      {mode === 'working' && isGitRepo === true && (
         <div className="flex shrink-0 items-center gap-2 px-3 py-2">
           <div className="min-w-0 flex-1">
             <BranchSelector
@@ -1394,7 +1221,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           />
           <GitPanelSyncActions
             syncAction={operationRecovery.entry?.executing ? syncAction : null}
-            remotes={effectiveRemotes}
+            remotes={remotesIn(currentDirectory) ?? NO_REMOTES}
             onFetch={(remote) => void handleSyncAction('fetch', remote)}
             onPull={(remote) => void handleSyncAction('pull', remote)}
             onSync={(remote) => void handleSyncAction('sync', remote)}
@@ -1433,52 +1260,56 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         <div className="min-h-0 flex-1">{renderTurn()}</div>
       ) : mode !== 'working' ? (
         <div className="min-h-0 flex-1">{renderComparison()}</div>
-      ) : changeEntries.length > 0 ? (
+      ) : working.lists || changeEntries.length > 0 ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-hidden px-2 pt-1">
-            <ChangesPanel
-              groups={changeGroups}
+            {everyFileReviewed && !working.lists ? allReviewed() : <ChangesPanel
+              groups={shownChangeGroups}
+              rowsBefore={workingRows?.before}
+              rowsAfter={workingRows?.after}
+              revertIn={working.revertIn}
               diffStats={status?.diffStats}
-              revertingPaths={revertingPaths}
-              onRevertAll={handleRevertAll}
-              isRevertingAll={isRevertingAll}
+              revertingPaths={NO_REVERTING_PATHS}
+              onRevertAll={unreviewedOnly ? undefined : working.revertAll}
+              isRevertingAll={working.isRevertingAll}
               headerBackgroundClassName="bg-transparent"
               onVisiblePathsChange={setVisibleChangePaths}
               memoryKey={listKey}
               memoryReady={listReady}
-            />
+            />}
           </div>
-          <div data-keyboard-rider="" className="oc-mobile-commit-bar shrink-0 border-t border-edge-muted bg-background px-4 py-3">
+          {isGitRepo === true && <div data-keyboard-rider="" className="oc-mobile-commit-bar shrink-0 border-t border-edge-muted bg-background px-4 py-3">
             <CommitSection
               stagedCount={stagedChangeEntries.length}
               commitMessage={commitMessage}
               onCommitMessageChange={setCommitMessage}
               generatedHighlights={generatedHighlights}
               onInsertHighlights={handleInsertHighlights}
-              onGenerateMessage={handleGenerateCommitMessage}
-              isGeneratingMessage={isGeneratingMessage}
-              onCommit={(origin) => void handleCommit({ pushAfter: false, origin })}
-              onCommitAndPush={(origin) => void handleCommit({ pushAfter: true, origin })}
+              onGenerateMessage={() => void commitBox.generate()}
+              isGeneratingMessage={commitBox.isGeneratingMessage}
+              onCommit={(origin) => void commitBox.commit({ pushAfter: false, origin })}
+              onCommitAndPush={(origin) => void commitBox.commit({ pushAfter: true, origin })}
               commitAction={commitAction}
               networkOperationBlocked={operationRecovery.blocked}
+              repositoryName={working.activeName}
               gitmojiEnabled={false}
               onOpenGitmojiPicker={() => {}}
             />
-          </div>
+          </div>}
         </div>
       ) : (
         <div className="min-h-0 flex-1">
           <MobileCleanState />
         </div>
       )}
-      {currentDirectory && (
+      {conflict.directory && (
         <ConflictDialog
           open={conflictDialogOpen}
           onOpenChange={setConflictDialogOpen}
-          conflictFiles={conflictFiles}
-          directory={currentDirectory}
-          operation={conflictOperation}
-          onAbort={() => void abortOperation(conflictOperation)}
+          conflictFiles={conflict.files}
+          directory={conflict.directory}
+          operation={conflict.operation}
+          onAbort={() => void abortOperation(conflict.operation, conflict.directory)}
           onNavigatedToChat={onNavigatedToChat}
         />
       )}
@@ -1508,7 +1339,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         onRevertAndSwitch={async () => {
           const branch = pendingDirtySwitchBranch;
           if (!branch || !currentDirectory) return;
-          await handleRevertAll((status?.files ?? []).map((file) => file.path));
+          await working.revertAll((status?.files ?? []).map((file) => file.path));
           const fresh = await git.getGitStatus(currentDirectory);
           if (!fresh.isClean && (fresh.files?.length ?? 0) > 0) {
             toast.error(t('gitView.dirtySwitch.revertIncomplete'));
@@ -1521,4 +1352,3 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     </div>
   );
 };
-

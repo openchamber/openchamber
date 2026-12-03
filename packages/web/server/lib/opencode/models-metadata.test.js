@@ -61,8 +61,4 @@ describe('toClientModelsMetadata', () => {
     });
     expect(toClientModelsMetadata(null)).toEqual({});
   });
-
-  it('projects one catalog object once', () => {
-    expect(toClientModelsMetadata(catalog)).toBe(toClientModelsMetadata(catalog));
-  });
 });

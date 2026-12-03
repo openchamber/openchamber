@@ -411,7 +411,12 @@ export function ScheduledTasksView({ layout, onLeave }: {
     }
     setMutatingTaskID(task.id);
     try {
-      const { sessionId, directory, persistError } = await runScheduledTaskNow(projectID, task.id);
+      const { sessionId, directory, persistError, skipped } = await runScheduledTaskNow(projectID, task.id);
+      if (skipped) {
+        await reloadTasks(projectID, { silent: true });
+        toast.info(skipped);
+        return;
+      }
       await Promise.all([
         reloadTasks(projectID, { silent: true }),
         refreshGlobalSessions(),
@@ -623,6 +628,8 @@ export function ScheduledTasksView({ layout, onLeave }: {
                             {meta.spin ? <Spinner className="h-3.5 w-3.5" /> : <Icon name={meta.Icon} className="h-3.5 w-3.5" />}
                             {statusLabel}
                           </span>
+                        ) : status !== 'idle' ? (
+                          <span>{statusLabel}</span>
                         ) : null}
                         {lastAt ? (
                           <>
@@ -646,7 +653,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                 </div>
 
                 {task.state?.lastError ? (
-                  <ScheduledTaskNote message={task.state.lastError} tone={status === 'queued' ? 'warning' : 'error'} dimmed={!task.enabled} />
+                  <ScheduledTaskNote message={task.state.lastError} tone={status === 'queued' ? 'warning' : status === 'skipped' ? 'muted' : 'error'} dimmed={!task.enabled} />
                 ) : null}
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2">

@@ -22,9 +22,32 @@ Você pode executar qualquer tarefa imediatamente com **run now** para verificar
 
 Marque **Executar como objetivo** para que a execução persiga o prompt até concluir em vez de parar após uma resposta — veja [Objetivos de sessão](/session-goals/).
 
+## Executar só quando há algo a fazer
+
+Coloque um comando de shell em **Executar só se**, e a tarefa o executa antes de cada execução. Assim, uma tarefa que só tem trabalho em alguns dias não cria sessão nos dias tranquilos.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Esse comando imprime uma linha para cada issue aberta com o rótulo `bug`, e nada quando não há nenhuma. Com ele, a tarefa só roda enquanto essas issues existirem, e o prompt recebe a lista.
+
+| Resultado do comando | O que acontece |
+|---|---|
+| Código de saída 0 com saída | A tarefa roda. A saída é adicionada ao fim do prompt. |
+| Sem saída, ou código de saída 1 | A execução é pulada. Nenhuma sessão começa, e a tarefa mostra **Ignorado** com o motivo. |
+| Qualquer outro código de saída, mais de 60 segundos ou um comando que não inicia | A execução falha, e a tarefa mostra o erro. |
+
+`grep` e `jq -e` saem com código 1 quando não encontram nada, então funcionam como condição do jeito que são. Um comando que não imprime nada quando dá certo precisa de um `echo`, por exemplo `test -f release-notes.md && echo ready`. Um comando digitado errado ou um login expirado sai com outro código, então aparece como execução que falhou.
+
+- O comando roda na pasta do projeto. Numa tarefa que envia o prompt para uma sessão existente, ele roda na pasta dessa sessão.
+- Ele vê o mesmo ambiente que os outros comandos do app: o `PATH` do seu shell de login, as variáveis de **Configurações → Geral → Variáveis de ambiente** (veja [Variáveis de ambiente](/pt-br/environment/)) e o [ambiente do projeto](/pt-br/projects/#ambiente-do-projeto).
+- **Executar agora** também verifica, então mostra o que a próxima execução agendada faria.
+- Quando o prompt é um comando de barra, o comando só decide se a tarefa roda. A saída dele não é adicionada.
+
 ## Como é o sucesso
 
-Após uma execução, a tarefa mostra quando rodou pela última vez, se teve êxito e um link para a sessão que ela criou. Se uma execução falha, o erro também é mostrado ali.
+Após uma execução, a tarefa mostra quando rodou pela última vez, se teve êxito e um link para a sessão que ela criou. Se uma execução falha, o erro também é mostrado ali. Uma execução que **Executar só se** pulou aparece como **Ignorado**, com o motivo.
 
 ## Tenha em mente
 

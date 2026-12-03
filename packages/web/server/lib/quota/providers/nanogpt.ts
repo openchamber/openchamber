@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -60,7 +61,7 @@ export const isConfigured = (auth: LegacyAuthFile) => {
   return Boolean(entry?.key || entry?.token);
 };
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: NanoGptDependencies = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: NanoGptDependencies = {}) => {
   const auth = await readAuth();
   const entry = asAuthFields(normalizeAuthEntry(getAuthEntry(auth, aliases)));
   const apiKey = entry?.key ?? entry?.token;

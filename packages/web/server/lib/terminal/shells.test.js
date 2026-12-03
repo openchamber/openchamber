@@ -185,6 +185,38 @@ describe('terminal shell resolver', () => {
     await iterator.return();
   });
 
+  it('starts cmd for an Auto login request without probing a later alias', async () => {
+    const cmd = 'C:\\Windows\\cmd.exe';
+    let probes = 0;
+    const resolver = createTerminalShellResolver({
+      platform: 'win32', env: { ComSpec: cmd },
+      path: { delimiter: ';', join: (...parts) => parts.join('\\') },
+      fs: { statSync: () => { throw Object.assign(new Error('denied'), { code: 'EACCES' }); } },
+      buildAugmentedPath: () => 'C:\\WindowsApps',
+      searchPathFor: () => null,
+      isExecutable: (file) => file === cmd,
+      probePowerShell: () => { probes++; return new Promise(() => {}); },
+    });
+
+    const auto = await resolver.resolve('auto', { loginShell: true });
+    const iterator = auto.executables[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toBe(cmd);
+    expect(probes).toBe(0);
+    await iterator.return();
+  });
+
+  it('puts Auto shells with login mode first when login is requested', async () => {
+    const { resolver } = createResolver({
+      env: { OPENCHAMBER_TERMINAL_SHELL: '/bin/sh', SHELL: '/custom/zsh' },
+      executables: ['/bin/sh', '/custom/zsh', '/bin/bash'],
+    });
+
+    const login = await resolver.resolve('auto', { loginShell: true });
+    expect(await Array.fromAsync(login.executables)).toEqual(['/custom/zsh', '/bin/bash', '/bin/sh']);
+    const plain = await resolver.resolve('auto');
+    expect(await Array.fromAsync(plain.executables)).toEqual(['/bin/sh', '/custom/zsh', '/bin/bash']);
+  });
+
   it('uses environment overrides before platform defaults for auto', async () => {
     const { resolver } = createResolver({
       env: { OPENCHAMBER_TERMINAL_SHELL: '/custom/zsh', SHELL: '/bin/bash' },

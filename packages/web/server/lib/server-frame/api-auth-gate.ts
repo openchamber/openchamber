@@ -35,9 +35,14 @@ const isFreePortRouteRequest = (req: Request, pathname: string) => (
   && pathname.replace(/\/$/, '').toLowerCase() === FREE_PORT_PATH
 );
 
+const INBOUND_WEBHOOK_PATH = /^\/api\/hooks\/[A-Za-z0-9_-]{22}$/;
+
+export const isInboundWebhookRequest = (req: Request) => req.method === 'POST' && INBOUND_WEBHOOK_PATH.test(requestPathname(req));
+
 export const isRouteGatedApiRequest = (req: Request) => {
   const pathname = requestPathname(req);
   return (req.method === 'POST' && pathname === NOTIFICATION_EMIT_PATH)
+    || isInboundWebhookRequest(req)
     || isFreePortRouteRequest(req, pathname);
 };
 

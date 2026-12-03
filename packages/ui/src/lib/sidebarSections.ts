@@ -296,3 +296,9 @@ export const createSidebarSectionFromTemplate = (template: SidebarSectionTemplat
     case 'blank': return base;
   }
 };
+
+export const ATTENTION_FOCUS_SECTION_ID = 'focus-attention';
+
+export const attentionFocusSection = (name: string): CustomSidebarSection => ({
+  ...createSidebarSectionFromTemplate('waiting', name), id: ATTENTION_FOCUS_SECTION_ID, hideWhenEmpty: false,
+});

@@ -6,7 +6,6 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
-import { NestedRepoPicker } from './NestedRepoPicker';
 import { BranchComparisonSelector } from './BranchComparisonSelector';
 import { PullRequestListPanel } from './PullRequestListPanel';
 import { isSelectedPullRequest } from './pullRequestSelection';
@@ -21,6 +20,7 @@ import { ChangeScopeSelector } from '../ChangeScopeSelector';
 import { DiffViewOptionsMenu } from '../diffView/DiffViewOptionsMenu';
 import { MultiFileDiffEntry } from '../diffView/MultiFileDiffEntry';
 import { ReviewScopeAccordion, type StackedEntryHandles } from './ReviewScopeAccordion';
+import { ReviewScopeDrillPane } from './ReviewScopeDrillPane';
 import { useStackedLiveRows } from '@/hooks/useStackedLiveRows';
 import { useDiffViewComparisons } from '../diffView/useDiffViewComparisons';
 import { useDiffViewEditor } from '../diffView/useDiffViewEditor';
@@ -34,6 +34,7 @@ import { CommitDrillHeader } from './CommitDrillHeader';
 import { PullRequestDrillHeader } from './PullRequestDrillHeader';
 import { GitSidebarColumn } from './GitSidebarColumn';
 import { FileTree } from '../diffView/DiffFileNavigation';
+import { useDiffReviewedFiles } from '../diffView/useDiffReviewedFiles';
 import { useCommitActions, type CommitConflictResult } from './useCommitActions';
 import { useSelectedTurnDiff } from '@/hooks/useSelectedTurnDiff';
 import { useLastTurnDiff } from '../useLastTurnDiff';
@@ -51,15 +52,16 @@ import { useI18n } from '@/lib/i18n';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
 
 interface UnifiedReviewScopeViewProps {
+  unreviewedOnly?: boolean;
+  onChangeUnreviewedOnly?: (enabled: boolean) => void;
   visible: boolean;
   isWide: boolean;
   rootDirectory: string | undefined;
   effectiveDirectory: string | undefined;
   repositoryOptions?: string[];
-  selectedRepository?: string | null;
-  onSelectRepository?: (repository: string) => void;
+  repositoryName?: string | null;
   activeDiffScope: Exclude<DiffScope, 'working' | 'staged' | 'all'>;
-  onScopeChange: (scope: PendingDiffScope) => void;
+  onScopeChange: (scope: PendingDiffScope, options?: { remember?: boolean }) => void;
   totalWorkingFileCount: number;
   onStartReview?: () => void;
   reviewSubmitting?: boolean;
@@ -80,13 +82,14 @@ const COMMIT_PAGE_SIZE = 50;
 
 
 export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
+  unreviewedOnly = false,
+  onChangeUnreviewedOnly,
   visible,
   isWide,
   rootDirectory,
   effectiveDirectory,
   repositoryOptions,
-  selectedRepository,
-  onSelectRepository,
+  repositoryName,
   activeDiffScope,
   onScopeChange,
   totalWorkingFileCount,
@@ -145,7 +148,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   const commentJump = useCommentJumpComparison({ takeFrom: rootDirectory, visible, scope: activeDiffScope, directory: effectiveDirectory, branch: status?.current ?? null });
   const noopSetScope = React.useCallback<React.Dispatch<React.SetStateAction<DiffScope>>>((next) => {
     const resolved = next instanceof Function ? next(activeDiffScope) : next;
-    if (resolved !== 'all') onScopeChange(resolved);
+    if (resolved !== 'all') onScopeChange(resolved, { remember: false });
   }, [activeDiffScope, onScopeChange]);
 
   const {
@@ -165,7 +168,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     effectiveDirectory,
     binding,
     setActiveDiffScope: noopSetScope,
-    onDiffScopeChange: onScopeChange,
+    onDiffScopeChange: React.useCallback((scope: PendingDiffScope) => onScopeChange(scope, { remember: false }), [onScopeChange]),
     fetchBranches,
     git,
     isGitRepo,
@@ -239,11 +242,6 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     }
   }
 
-  if (isWide && changedFiles.length > 0
-    && !(selectedFilePath && changedFiles.some((f) => f.path === selectedFilePath))) {
-    setSelectedFilePath(changedFiles[0].path);
-  }
-
   const { registerSectionRef, scrollTo, cancel: cancelScrollHold } = useScrollToSection();
   const expandTurnFile = React.useCallback((path: string) => {
     setSelectedFilePath(path);
@@ -253,20 +251,6 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     expandTurnFile(path);
     scrollTo(path);
   }, [expandTurnFile, scrollTo]);
-  useTurnChipNavigation({
-    visible,
-    isTurnScope: activeDiffScope === 'turn',
-    currentSessionId,
-    turnDiffSettled,
-    lastTurnDiffs,
-    rootDirectory,
-    effectiveDirectory,
-    rootIsGitRepo,
-    nestedRepos,
-    repositoryOptions,
-    files,
-    reveal: revealTurnFile,
-  });
 
   const effectiveLayout: 'inline' | 'side-by-side' = diffLayoutPreference === 'side-by-side' ? 'side-by-side' : 'inline';
   const getLayoutForFile = React.useCallback((path: string): 'inline' | 'side-by-side' => {
@@ -283,13 +267,47 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     });
   }, []);
 
+  const { reviewedPaths, toggleReviewed } = useDiffReviewedFiles({
+    runtimeKey: useGitStore((state) => state.runtimeKey), directory: effectiveDirectory, activeDiffScope, changedFiles,
+    filesReady: activeDiffScope === 'turn' ? turnDiffLoaded : comparison.files !== null,
+    qualifiedBranchBase, currentBranch, selectedCommitHash, selectedPr, turnSessionId, turnId, comparisonFiles: comparison.files, lastTurnDiffData,
+    onAutoUnreviewed: React.useCallback((paths: string[]) => setExpandedFiles((prev) => new Set([...prev, ...paths])), []),
+    onReviewedChange: React.useCallback((path: string, reviewed: boolean) => handleToggleFileExpanded(path, !reviewed), [handleToggleFileExpanded]),
+  });
+  const visibleFiles = React.useMemo(
+    () => unreviewedOnly ? changedFiles.filter((file) => !reviewedPaths.has(file.path)) : changedFiles,
+    [changedFiles, reviewedPaths, unreviewedOnly],
+  );
+  if (isWide && visibleFiles.length > 0
+    && !(selectedFilePath && changedFiles.some((file) => file.path === selectedFilePath))) {
+    setSelectedFilePath(visibleFiles[0].path);
+  }
+  const revealRequestedFile = React.useCallback((path: string) => {
+    if (unreviewedOnly && reviewedPaths.has(path)) onChangeUnreviewedOnly?.(false);
+    revealTurnFile(path);
+  }, [onChangeUnreviewedOnly, reviewedPaths, revealTurnFile, unreviewedOnly]);
+  useTurnChipNavigation({
+    visible,
+    isTurnScope: activeDiffScope === 'turn',
+    currentSessionId,
+    turnDiffSettled,
+    lastTurnDiffs,
+    rootDirectory,
+    effectiveDirectory,
+    rootIsGitRepo,
+    nestedRepos,
+    repositoryOptions,
+    files,
+    reveal: revealRequestedFile,
+  });
+
   const handleExpandOrCollapseAll = React.useCallback(() => {
     if (expandedFiles.size > 0) {
       setExpandedFiles(new Set());
     } else {
-      setExpandedFiles(new Set(changedFiles.map((f) => f.path)));
+      setExpandedFiles(new Set(visibleFiles.map((f) => f.path)));
     }
-  }, [changedFiles, expandedFiles.size]);
+  }, [visibleFiles, expandedFiles.size]);
 
   const noopRegisterRef = React.useCallback(() => {}, []);
 
@@ -307,20 +325,20 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
 
   const resolvedWideFilePath = React.useMemo(() => {
     if (selectedFilePath && changedFiles.some((f) => f.path === selectedFilePath)) {
-      return selectedFilePath;
+      return unreviewedOnly && reviewedPaths.has(selectedFilePath) ? null : selectedFilePath;
     }
-    return changedFiles[0]?.path ?? null;
-  }, [changedFiles, selectedFilePath]);
+    return visibleFiles[0]?.path ?? null;
+  }, [changedFiles, reviewedPaths, selectedFilePath, unreviewedOnly, visibleFiles]);
 
-  const { rootRef: findRootRef, diffFind, findReveal, findFocusNonce, findPropsFor, scrollToLocation } = useReviewScopeDiffNavigation({
+  const { rootRef: findRootRef, diffFind, findReveal, findFocusNonce, findPropsFor, scrollToLocation, toggleReviewedAndAdvance } = useReviewScopeDiffNavigation({
     directory: effectiveDirectory ?? undefined,
     git,
     visible,
     filesShown,
     isWide,
     scope: activeDiffScope,
-    changedFiles,
-    currentPath: isWide ? resolvedWideFilePath : selectedFilePath,
+    changedFiles: visibleFiles,
+    currentPath: isWide ? resolvedWideFilePath : selectedFilePath, reviewedPaths, toggleReviewed,
     reveal: expandTurnFile,
     revealStep: revealTurnFile,
     cancelScrollHold,
@@ -344,7 +362,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
       if (origin.kind === 'change-request') setPrDrilled(true);
       if (origin.kind === 'commit') setDrilledCommit(commitDrillKey(origin.hash));
     },
-    revealFile: revealTurnFile,
+    revealFile: revealRequestedFile,
     scrollToLocation,
   });
 
@@ -413,6 +431,8 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         fullContext={isComparison && showsWholeFile(file.path)}
         readOnlyActions
         hunkActionsEnabled={false}
+        isReviewed={reviewedPaths.has(file.path)}
+        onToggleReviewed={toggleReviewedAndAdvance}
         {...findPropsFor(file.path)}
       />
     );
@@ -504,7 +524,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   const renderAccordion = () => (
     <ReviewScopeAccordion
       listKey={JSON.stringify([effectiveDirectory, activeDiffScope, selectedCommitHash])}
-      files={changedFiles}
+    files={visibleFiles}
       expandedFiles={expandedFiles}
       findRevealKey={diffFind.isOpen && findReveal ? findReveal.key : null}
       registerSectionRef={registerSectionRef}
@@ -515,7 +535,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   );
 
   const renderSelectedFile = () => {
-    const selectedFile = changedFiles.find((f) => f.path === resolvedWideFilePath) ?? null;
+    const selectedFile = visibleFiles.find((f) => f.path === resolvedWideFilePath) ?? null;
     return selectedFile ? (
       <ScrollableOverlay outerClassName="flex-1 min-h-0" disableHorizontal preventOverscroll data-diff-virtual-root>
         <div data-diff-virtual-content>{renderEntry(selectedFile, true)}</div>
@@ -525,9 +545,10 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
 
   const renderFileTree = () => (
     <FileTree
-      changedFiles={changedFiles}
+      changedFiles={visibleFiles}
       selectedFile={resolvedWideFilePath}
       onSelectFile={setSelectedFilePath}
+      reviewedPaths={reviewedPaths} onToggleReviewed={toggleReviewed}
     />
   );
 
@@ -605,33 +626,9 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   );
 
   const renderDrillScope = (list: React.ReactNode, header: React.ReactNode, drilled: boolean, selectPrompt: string) => {
-    const emptyOrError = header ? renderDiffEmptyOrError() : null;
-    if (isWide) {
-      return (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          <GitSidebarColumn>
-            {drilled && header ? (
-              <>
-                {header}
-                {emptyOrError ? null : renderFileTree()}
-              </>
-            ) : list}
-          </GitSidebarColumn>
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {header ? (emptyOrError ?? renderSelectedFile()) : renderSelectPrompt(selectPrompt)}
-          </div>
-        </div>
-      );
-    }
-    if (drilled && header) {
-      return (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {header}
-          {emptyOrError ?? renderAccordion()}
-        </div>
-      );
-    }
-    return list;
+    const emptyOrError = header ? renderDiffEmptyOrError()
+      ?? (visibleFiles.length === 0 ? renderSelectPrompt(t('diffView.reviewed.allReviewed')) : null) : null;
+    return <ReviewScopeDrillPane {...{ isWide, list, header, drilled, emptyOrError, renderFileTree, renderSelectedFile, renderAccordion }} selectPrompt={renderSelectPrompt(selectPrompt)} />;
   };
 
   const renderBody = () => {
@@ -645,6 +642,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
 
     const emptyOrError = renderDiffEmptyOrError();
     if (emptyOrError) return emptyOrError;
+    if (visibleFiles.length === 0) return renderSelectPrompt(t('diffView.reviewed.allReviewed'));
 
     if (isWide) {
       return (
@@ -667,13 +665,8 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
       {commitActions.dialogs}
       <ContextPanelHeaderToolbar>
         <div ref={toolbarRef} className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pe-1">
-          {repositoryOptions && onSelectRepository ? (
-            <NestedRepoPicker
-              repositories={repositoryOptions}
-              selectedRepository={selectedRepository ?? null}
-              onSelectRepository={onSelectRepository}
-              repositoryRoot={rootDirectory}
-            />
+          {repositoryName ? (
+            <span dir="ltr" data-git-header-repository="" className="min-w-0 shrink-[100] truncate typography-ui-label text-muted-foreground">{repositoryName}</span>
           ) : null}
           <ChangeScopeSelector
             scope={activeDiffScope}
@@ -759,6 +752,8 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
           ) : null}
 
           <DiffViewOptionsMenu
+            unreviewedOnly={filesShown ? unreviewedOnly : undefined}
+            onChangeUnreviewedOnly={onChangeUnreviewedOnly}
             diffWrapLines={diffWrapLines}
             onToggleWrapLines={() => setDiffWrapLines(!diffWrapLines)}
             diffHideWhitespace={diffHideWhitespace}
@@ -779,7 +774,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         </div>
       </ContextPanelHeaderToolbar>
 
-      <div ref={findRootRef} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={findRootRef} tabIndex={-1} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <GitDiffFindBar find={diffFind} focusNonce={findFocusNonce} />
         {renderBody()}
       </div>

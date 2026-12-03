@@ -9,6 +9,7 @@ import { isNewSetting } from '@/lib/settings/newSettings';
 import { isSettingsAnchorAvailable, type SettingsSearchAvailabilityContext } from '@/lib/settings/search';
 import { cn } from '@/lib/utils';
 import { SettingsInfoHint } from './SettingsInfoHint';
+import { settingsChipClassName } from './settingsChip.styles';
 
 const SETTINGS_TRIGGER_WIDTH_CLASS = 'w-fit max-w-[28ch]';
 
@@ -61,6 +62,11 @@ export const SettingsBadge: React.FC<{ children: React.ReactNode }> = ({ childre
 
 const SettingsAvailabilityContext = React.createContext<SettingsSearchAvailabilityContext | null>(null);
 export const SettingsAvailabilityProvider = SettingsAvailabilityContext.Provider;
+
+export const SettingsAnchorGate: React.FC<{ id: string; children: React.ReactNode }> = ({ id, children }) => {
+  const ctx = React.useContext(SettingsAvailabilityContext);
+  return ctx && isSettingsAnchorAvailable(id, ctx) ? children : null;
+};
 
 export const SettingsNewBadge: React.FC<{ items: readonly (string | undefined)[] }> = ({ items }) => {
   const { t } = useI18n();
@@ -281,7 +287,7 @@ export const SettingsFieldRow: React.FC<SettingsFieldRowProps> = ({
     >
       <div className="min-w-0 @xl:w-56 @xl:shrink-0">
         <div className="flex min-w-0 items-center gap-1.5">
-          <div className={cn('min-w-0 truncate', SETTINGS_FIELD_LABEL_CLASS)}>{label}</div>
+          <div className={cn('min-w-0 oc-truncate', SETTINGS_FIELD_LABEL_CLASS)}>{label}</div>
           <SettingsNewBadge items={[settingsItem]} />
           {labelAccessory}
           {info != null ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
@@ -502,6 +508,7 @@ interface SettingsChipGroupProps<T extends string> {
   onChange: (value: T) => void;
   className?: string;
   'aria-label'?: string;
+  children?: React.ReactNode;
 }
 
 const ChipTooltip: React.FC<{
@@ -560,6 +567,7 @@ export function SettingsChipGroup<T extends string>({
   onChange,
   className,
   'aria-label': ariaLabel,
+  children,
 }: SettingsChipGroupProps<T>) {
   return (
     <div
@@ -580,13 +588,7 @@ export function SettingsChipGroup<T extends string>({
             size="sm"
             disabled={option.disabled}
             aria-pressed={selected}
-            className={cn(
-              'rounded-md !font-normal',
-              selected
-                ? option.selectedClassName
-                  ?? 'oc-raised bg-[var(--surface-background)] text-foreground hover:bg-[var(--surface-background)] dark:bg-[var(--surface-elevated)] dark:hover:bg-[var(--surface-elevated)]'
-                : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
-            )}
+            className={settingsChipClassName(selected, option.selectedClassName)}
             onClick={() => onChange(option.value)}
           >
             {option.label}
@@ -599,6 +601,7 @@ export function SettingsChipGroup<T extends string>({
           </ChipTooltip>
         );
       })}
+      {children}
     </div>
   );
 }

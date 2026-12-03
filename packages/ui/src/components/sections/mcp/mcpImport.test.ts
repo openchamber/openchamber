@@ -88,7 +88,8 @@ describe('parseImportedMcpSnippet', () => {
     const result = parseImportedMcpSnippet(JSON.stringify({ mcp: { servers: { plain: { type: 'remote', url: 'https://x.example/mcp' } } } }));
     if (!result.ok) throw new Error(result.error);
     expect(result.codemode).toBe('default');
-    expect(result.protocol).toBe('legacy');
+    expect(result.protocol).toBe('auto');
+    expect(result.pool).toBe('default');
   });
 
   test('a local v2 server keeps its startup timeout', () => {
@@ -98,6 +99,8 @@ describe('parseImportedMcpSnippet', () => {
           local: {
             type: 'local',
             command: ['npx', '@playwright/mcp'],
+            cwd: '../tools',
+            pool: false,
             timeout: { startup: 8000, execution: 20000 },
           },
         },
@@ -110,6 +113,11 @@ describe('parseImportedMcpSnippet', () => {
     expect(result.timeoutStartup).toBe('8000');
     expect(result.timeoutExecution).toBe('20000');
     expect(result.disabled).toBe(false);
+    expect(result.cwd).toBe('../tools');
+    expect(result.pool).toBe('off');
+    const draft = applyImportedMcpToDraft(result, { name: 'local' });
+    expect(draft.cwd).toBe('../tools');
+    expect(draft.pool).toBe('off');
   });
 
   test('keeps existing mcpServers wrapper support', () => {

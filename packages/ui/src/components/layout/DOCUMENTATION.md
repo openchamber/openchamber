@@ -80,6 +80,9 @@ new-session draft decline it.
 - The running or unread mark sits at the tab's end and takes room only while
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
+- A lead session's tab carries the sidebar's muted lead mark between the
+  project icon and the title, so the working set shows which of its sessions
+  are leads.
 - The session menu opens on right-click only, without changing the active
   tab. It is the sidebar row's session menu (`SessionActionsMenuItems` in
   `components/session/sidebar/sessions/`, through
@@ -181,9 +184,35 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 - Rail modifier badges reset on release, blur or digit consumption. A digit
   stays consumed until the next hold, and the configuration control takes no
   digit or sortable position. Disconnected integrations close their surfaces.
-- The Git rail badge uses the same root and nested repository selection as
-  GitView. A remembered nested repository refreshes independently because the
-  chat keeps only its root warm. Git activity does not leak to other surfaces.
+- The Git rail badge uses the same root and the same repository list as
+  GitView and counts the changed files of every listed repository together
+  (`countChangedFiles`). It reads their statuses only while the badge
+  can show and no surface showing the repositories reads them already; while
+  the Work Status card hides the badge it refreshes only a remembered nested
+  repository, because the chat keeps only its root warm. Git activity does not
+  leak to other surfaces.
+- During a width animation of the sidebar or a context zone, the chat takes
+  its end width on the click (`usePinWidthThroughLayoutAnimation` on the chat's
+  wrapper in `MainLayout`): the transcript re-wraps once, at the start, both
+  when a panel opens and when it closes, and the panel or sidebar finishes its
+  own animation around the settled text. While a closing panel or sidebar
+  slides away, the wider chat runs under the edge that is still moving and is
+  clipped there. The end width is the chat area's live width minus the growth
+  of every animating sibling (its declared width against its rendered width),
+  recomputed whenever a sibling's declared width changes during the animation:
+  a second toggle, an expanded size or the work-status reservation can arrive
+  in a later commit. The pinned wrapper sits against the chat edge that does
+  not move (the end edge when only something before the chat animates, such
+  as the sidebar), so the text is already where it will stay; anchored at the
+  moving edge, a centered column slid past its place and jumped back when the
+  pin released. When the text column is at its maximum width at the start and
+  the chat stays at least that wide, the text cannot re-wrap, so nothing is
+  pinned and the centered column glides with the chat. A width drag clears the
+  pin until the layout settles.
+- Rail items are memoized and each `SortableContext` gets an id array that
+  keeps its identity until the surfaces change. dnd-kit hands a new context to
+  every sortable item when its `items` array is new, which re-rendered every
+  rail item, with its tooltip and context menu, on each panel toggle.
 - Guest badges clear when the visible panel opens, while microphone activity
   remains visible on that panel. Counts stay in accessible labels and tooltips;
   state indicators remain steady and selection remains neutral.
@@ -204,9 +233,14 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   the rail tooltip mounts its all-session cost reader only while open.
 - Raw previews show message-id suffixes because the prefixes are shared. Text
   remains React-escaped, and zero token counts remain visible before streaming.
-- The header leaves context usage to the visible card's Session section when
-  that section shows it, and leaves project/branch metadata to visible Work
-  Status. Each reading appears once; hiding the card restores the header's copy.
+- The header leaves context usage to the inline Work Status card's Session
+  section (the overlay form leaves the chip in place), and leaves project/branch metadata to visible Work Status. Hiding the
+  card or its Session section restores the header's context readout. That
+  readout adds the total cost, subagents included, only when it is above zero:
+  a session without pricing keeps the compact chip (#5975). Its tooltip
+  separates session cost from recursive subagent cost. The live cost
+  subscription stays in a leaf so cost updates do not re-render the header's
+  context controls.
 - Session-tab seeding waits for a complete session list. Multi-run lanes share
   one preview tab. Active-tab reveal leaves room for edge fades so hover
   controls remain readable; physical scroll geometry accounts for negative RTL
@@ -298,6 +332,11 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 
 ## Decisions
 
+### Why the header keeps the cost split in the tooltip
+
+The total fits beside the context percentage. Keeping the session and
+subagent breakdown in the tooltip keeps the header compact.
+
 ### Why lazy surfaces and not eager imports
 
 Git, files, diffs, walkthroughs, settings and guest hosts load on demand because
@@ -311,6 +350,27 @@ Editors, terminals, walkthroughs and extension pages retain undo, sessions,
 reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also
 preserves DOM state where supported, while Electron webviews still reload on moves.
+
+### Why an inactive extension pane is transparent and not hidden
+
+An extension pane is a sandboxed cross-origin frame. Hidden with `display: none`
+or `visibility: hidden`, Chromium treats it as not shown: on desktop the first
+frame after switching back is the empty host surface (a blank flash, #6087),
+and a frame mounted while the window was minimized stayed blank on every later
+switch. `guestPaneVisibility`
+(`guestPaneVisibility.ts`) keeps the inactive pane at `opacity: 0` with
+`pointer-events: none` and `inert`, so it takes no clicks, focus or screen
+reader attention, and Chromium still throttles its frame (no animation frames
+while hidden). Measured in a dark-theme desktop window, switching between an
+extension and Files or Context: 16 blank frames over 8 switch cycles with
+`display: none`, none with `opacity: 0`; `visibility: hidden` passed the plain
+switches but kept the frame mounted while minimized blank. This covers
+extension panes docked in the desktop layout. A browser without native `inert`
+(older WebKit, iPadOS 15) falls back to `display: none`, because
+`pointer-events: none` alone would leave the frame in the focus order and the
+accessibility tree. Built-in tabs are host React views and keep `display: none`;
+the Browser tab keeps `invisible`; hosted mobile and Capacitor hide extension
+panes in `MobileWorkspaceDrawer` with `hidden`.
 
 ### Why conditional measurements and not resize state on every frame
 
@@ -330,6 +390,9 @@ on every pointer frame; interpolated updates would trail the pointer.
 A window overlay supplies the cursor and intercepts embedded pages that would
 swallow pointer events. Window-level release, cancel and blur handlers end the
 gesture because capture alone can fail over iframes or disappear with a handle.
+The file tree column's own width grip ends the same way: the tree ignores the
+pointer while that grip is held, so a release lost to another window would
+otherwise leave the tree dead until reload.
 
 ### Why settled interactivity and not immediate inert toggles
 
@@ -380,6 +443,14 @@ window at the start and after scrolling, next to a clipped tab too. A strip that
 drag through the header. Tab controls keep their no-drag class for the header's
 gesture handler; open dialogs and menus turn the gap regions off like the
 header's.
+
+### Why the lead mark sits before the title and not at the tab's end
+
+The one-line sidebar row puts the flag before the title, and the tab is a
+one-line row, so the mark sits on the same side in both places. It goes after
+the project icon rather than in its slot: the close button takes that slot on
+hover, so a flag there would push the project identity aside or vanish under
+the close button.
 
 ### Why grouped hidden settings and not a visible allowlist
 

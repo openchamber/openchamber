@@ -2,6 +2,7 @@ import { isString } from '../shared/guards.js';
 import { ownedOriginInstance } from './origin-instance.js';
 import type { AuthCredential, AuthUserInput, PublicAuthInstance, createSourceControlAuthStore } from './auth-storage.js';
 import type { AccountEvents, ProviderDescriptor, ProviderSession } from './provider-contract.js';
+import { ownedSshInstance } from './ssh-url.js';
 import type { normalizeSshUrl, parseSshUrl } from './ssh-url.js';
 
 type PatUser = AuthUserInput & { username?: string };
@@ -49,18 +50,6 @@ const required = <T>(value: T | null | undefined): T => {
 const errorWithMessage = (value: unknown): value is PatFailure => value !== null && value !== undefined;
 
 const UNSUPPORTED_METHOD = Object.freeze({ available: false, reason: 'unsupported' });
-
-const ownedSshInstance = ({ host, port, sshPort, knownSshHosts, parseSshUrl }: {
-  host: string; port?: number; sshPort?: number; knownSshHosts?: Array<{ instance: string; sshUrl: string }>; parseSshUrl: PatAccountAuthOptions['parseSshUrl'];
-}) => {
-  if (port !== undefined || sshPort === undefined || !Array.isArray(knownSshHosts) || !(parseSshUrl instanceof Function)) return null;
-  const name = String(host ?? '').toLowerCase().replace(/\.$/, '');
-  for (const entry of knownSshHosts) {
-    const parsed = parseSshUrl(entry?.sshUrl);
-    if (parsed && parsed.host === name && parsed.port === sshPort) return entry.instance;
-  }
-  return null;
-};
 
 const responseError = <Body extends { error: unknown; code?: string; provider?: string }>(status: number, body: Body) => Object.assign(new Error(`${body.error}`), { sourceControlResponse: { status, body } });
 
@@ -422,7 +411,7 @@ export function createPatAccountAuth({
       return connected;
     },
     ownsHost: (input: Parameters<typeof ownedOriginInstance>[0] & { sshPort?: number; knownSshHosts?: Array<{ instance: string; sshUrl: string }> }) => ownedOriginInstance(input)
-      ?? ownedSshInstance({ ...input, parseSshUrl }),
+      ?? ownedSshInstance(input),
   });
 
   return Object.freeze({

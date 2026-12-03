@@ -12,6 +12,7 @@ type StateLook = { icon: IconName; color?: string; labelKey: I18nKey };
 const WORKFLOW_RUN_STATE_LOOK = {
   'awaiting-approval': { icon: 'time', color: 'var(--status-warning)', labelKey: 'chat.workflow.state.awaitingApproval' },
   running: { icon: 'record-circle', color: 'var(--status-info)', labelKey: 'chat.workflow.state.running' },
+  waiting: { icon: 'question', color: 'var(--status-warning)', labelKey: 'chat.workflow.state.waiting' },
   completed: { icon: 'checkbox-circle', color: 'var(--status-success)', labelKey: 'chat.workflow.state.completed' },
   failed: { icon: 'close-circle', color: 'var(--status-error)', labelKey: 'chat.workflow.state.failed' },
   stopped: { icon: 'stop', labelKey: 'chat.workflow.state.stopped' },

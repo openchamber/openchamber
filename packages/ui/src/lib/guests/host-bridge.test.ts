@@ -22,6 +22,7 @@ const toast: GuestMessage = {
 type BridgeEffects = Parameters<typeof answerGuestMessage>[1];
 const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   workspaceRead: overrides.workspaceRead ?? (() => ({ kind: 'projects', state: 'ready', projects: [] })),
+  getProjectIcon: overrides.getProjectIcon ?? (async () => ({ kind: 'symbol', symbol: 'folder', color: null })),
   workspaceSubscribe: overrides.workspaceSubscribe ?? (() => {}),
   workspaceUnsubscribe: overrides.workspaceUnsubscribe ?? (() => {}),
   shellsSubscribe: overrides.shellsSubscribe ?? (() => {}),
@@ -41,7 +42,8 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   attach: overrides.attach ?? (() => {}),
   startSession: overrides.startSession ?? (async () => ({ sessionId: 'ses-1', sent: 'skipped' })),
   prompt: overrides.prompt ?? (async () => ({ ok: true, result: { sent: 'skipped' } })),
-  sessionLink: overrides.sessionLink ?? (async () => ({ ok: true })),
+  sessionLink: overrides.sessionLink ?? (async () => {}),
+  sessionUnlink: overrides.sessionUnlink ?? (async () => {}),
   close: overrides.close ?? (() => {}),
   oauthStart: overrides.oauthStart ?? (async () => true),
   oauthDisconnect: overrides.oauthDisconnect ?? (async () => true),
@@ -62,6 +64,23 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
 });
 
 describe('answerGuestMessage', () => {
+  test('returns the project icon the host resolved and reports a refusal', async () => {
+    const message: GuestMessage = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'project-icon', id: 'icon-1', payload: { projectId: 'proj-1' },
+    };
+    const icon = await answerGuestMessage(message, effects({
+      getProjectIcon: async (projectId) => ({ kind: 'symbol', symbol: projectId === 'proj-1' ? 'code' : 'folder', color: '#123456' }),
+    }));
+    expect(icon).toMatchObject({
+      type: 'result', id: 'icon-1', ok: true,
+      payload: { kind: 'symbol', symbol: 'code', color: '#123456' },
+    });
+
+    const refused = await answerGuestMessage(message, effects({
+      getProjectIcon: async () => { throw new HostRequestError('NOT_FOUND', 'No such project.'); },
+    }));
+    expect(refused).toMatchObject({ type: 'result', id: 'icon-1', ok: false, code: 'NOT_FOUND', error: 'No such project.' });
+  });
   test('publishes status controls through the frame owner and reports unsupported owners', async () => {
     const controls: GuestStatusControl[] = [{ kind: 'button', id: 'refresh', label: 'Refresh' }];
     const seen: GuestStatusControl[][] = [];
@@ -370,7 +389,6 @@ describe('answerGuestMessage', () => {
     }, effects({
       sessionLink: async (issue) => {
         seen.push(issue.id);
-        return { ok: true };
       },
     }));
     expect(seen).toEqual(['!12']);
@@ -388,7 +406,7 @@ describe('answerGuestMessage', () => {
         url: 'https://gitlab.com/acme/app/-/merge_requests/12',
       },
     }, effects({
-      sessionLink: async () => ({ ok: false, code: 'NO_SESSION', message: 'No open session.' }),
+      sessionLink: async () => { throw new HostRequestError('NO_SESSION', 'No open session.'); },
     }));
     expect(missing).toEqual({
       channel: OPENCHAMBER_SDK_CHANNEL,

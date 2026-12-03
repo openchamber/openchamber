@@ -10,6 +10,18 @@ const electronPackagePath = path.resolve(__dirname, '..', 'package.json');
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export const OPENCODE_SERVER_ENTRY = 'serve.mjs';
+const MACOS_PROCESS_PROBE = 'opencode-process-probe';
+
+export const buildMacOSProcessProbe = (directory, arch) => {
+  fs.mkdirSync(directory, { recursive: true });
+  const output = path.join(directory, MACOS_PROCESS_PROBE);
+  const result = spawnSync('cc', [
+    '-arch', arch === 'x64' ? 'x86_64' : arch,
+    '-mmacosx-version-min=13.0', '-O2', '-Wall', '-Wextra', '-Werror',
+    path.join(__dirname, 'opencode-process-probe.c'), '-o', output,
+  ], { stdio: 'inherit' });
+  if (result.status !== 0) throw new Error('Could not build the macOS OpenCode process probe', { cause: result.error });
+};
 
 export const readPinnedOpenCodeServerVersion = () => {
   const pkg = JSON.parse(fs.readFileSync(electronPackagePath, 'utf8'));
@@ -65,6 +77,17 @@ export const verifyOpenCodeServer = (dir, { platform, arch, version, runtime }) 
     if (!fs.existsSync(file)) throw new Error(`Bundled OpenCode server is missing its ${label}: ${file}`);
     const actual = readBinaryArchitecture(file, platform);
     if (actual !== arch) throw new Error(`Bundled OpenCode server ${label} is ${actual}, expected ${arch}: ${file}`);
+  }
+  if (platform === 'darwin') {
+    const probe = path.join(dir, MACOS_PROCESS_PROBE);
+    fs.accessSync(probe, fs.constants.X_OK);
+    if (readBinaryArchitecture(probe, platform) !== arch) throw new Error(`OpenCode process probe has the wrong architecture: ${probe}`);
+    if (process.platform === platform && process.arch === arch) {
+      const result = spawnSync(probe, ['identity', String(process.pid)], { encoding: 'utf8', env: {}, timeout: 3000 });
+      if (result.status !== 0 || !/^L[a-f0-9-]{36}:\d+:\d+\n$/i.test(result.stdout)) {
+        throw new Error(`OpenCode process probe could not identify a same-user process: ${probe}`);
+      }
+    }
   }
   if (platform !== 'win32') {
     const daemon = path.join(dir, 'assets', manifest.persistentPty);

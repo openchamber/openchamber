@@ -36,20 +36,10 @@ export function findUiRenderQuoteRoot(scope: ParentNode, messageId: string, part
     return scope.querySelector(`[data-ui-render-message="${CSS.escape(messageId)}"][data-ui-render-part="${CSS.escape(partId)}"]`);
 }
 
-type StreamPieces = readonly number[] | undefined;
-
-function contextBounds(stream: string, pieces: StreamPieces, start: number, end: number): [number, number] {
-    if (!pieces) return [0, stream.length];
-    let low = 0;
-    for (const base of pieces) if (base <= start) low = base;
-    return [low, pieces.find((base) => base >= end) ?? stream.length];
-}
-
-function hasContextAt(stream: string, anchor: ChatQuoteAnchor, index: number, pieces?: StreamPieces): boolean {
+function hasContextAt(stream: string, anchor: ChatQuoteAnchor, index: number): boolean {
     const end = index + anchor.text.length;
-    const [low, high] = contextBounds(stream, pieces, index, end);
-    const before = stream.slice(Math.max(low, index - anchor.prefix.length), index);
-    const after = stream.slice(end, Math.min(high, end + anchor.suffix.length));
+    const before = stream.slice(Math.max(0, index - anchor.prefix.length), index);
+    const after = stream.slice(end, Math.min(stream.length, end + anchor.suffix.length));
     return anchor.prefix.endsWith(before) && anchor.suffix.startsWith(after);
 }
 
@@ -82,8 +72,6 @@ function streamOffset(root: Element, container: Node, offset: number): number {
     return length;
 }
 
-const isKeptText = (root: Element): boolean => root.closest('[data-message-id]')?.hasAttribute('data-message-hoisted') === true;
-
 function joinStreams(roots: readonly Element[]) {
     const bases: number[] = [];
     let stream = '';
@@ -91,7 +79,7 @@ function joinStreams(roots: readonly Element[]) {
         bases.push(stream.length);
         stream += rootText(root);
     }
-    return { stream, bases, pieces: roots.some(isKeptText) ? bases : undefined };
+    return { stream, bases };
 }
 
 export function captureChatQuoteAnchor(roots: Element | readonly Element[], range: Range): ChatQuoteAnchor | null {
@@ -99,22 +87,20 @@ export function captureChatQuoteAnchor(roots: Element | readonly Element[], rang
     const startIndex = list.findIndex((root) => root.contains(range.startContainer));
     const endIndex = list.findIndex((root) => root.contains(range.endContainer));
     if (startIndex < 0 || endIndex < startIndex) return null;
-    const { stream, bases, pieces } = joinStreams(list);
-    if (pieces && startIndex !== endIndex) return null;
+    const { stream, bases } = joinStreams(list);
     const start = bases[startIndex] + streamOffset(list[startIndex], range.startContainer, range.startOffset);
     const end = bases[endIndex] + streamOffset(list[endIndex], range.endContainer, range.endOffset);
     const text = stream.slice(start, end);
     if (!text.trim()) return null;
-    const [low, high] = contextBounds(stream, pieces, start, end);
     return {
         text,
-        prefix: stream.slice(Math.max(low, start - CHAT_QUOTE_CONTEXT_LENGTH), start),
-        suffix: stream.slice(end, Math.min(high, end + CHAT_QUOTE_CONTEXT_LENGTH)),
+        prefix: stream.slice(Math.max(0, start - CHAT_QUOTE_CONTEXT_LENGTH), start),
+        suffix: stream.slice(end, Math.min(stream.length, end + CHAT_QUOTE_CONTEXT_LENGTH)),
         start,
     };
 }
 
-export function locateChatQuote(stream: string, anchor: ChatQuoteAnchor, pieces?: StreamPieces): number | null {
+export function locateChatQuote(stream: string, anchor: ChatQuoteAnchor): number | null {
     if (!anchor.text) return null;
     const occurrences: number[] = [];
     for (let index = stream.indexOf(anchor.text); index !== -1 && occurrences.length < MAX_OCCURRENCES; index = stream.indexOf(anchor.text, index + 1)) {
@@ -123,7 +109,7 @@ export function locateChatQuote(stream: string, anchor: ChatQuoteAnchor, pieces?
     if (occurrences.length <= 1) return occurrences[0] ?? null;
     if (!anchor.prefix && !anchor.suffix) return null;
 
-    const inContext = occurrences.filter((index) => hasContextAt(stream, anchor, index, pieces));
+    const inContext = occurrences.filter((index) => hasContextAt(stream, anchor, index));
     if (inContext.length === 0) return null;
     return inContext.reduce((best, index) => (
         Math.abs(index - anchor.start) < Math.abs(best - anchor.start) ? index : best
@@ -182,11 +168,11 @@ function locateInPartialStream(stream: string, anchor: ChatQuoteAnchor): { start
 }
 
 export function resolveChatQuoteRanges(roots: readonly Element[], anchor: ChatQuoteAnchor): Range[] | null {
-    const { stream, pieces } = joinStreams(roots);
+    const { stream } = joinStreams(roots);
     let start: number | null;
     let end: number;
-    if (pieces || isWholeMessage(roots)) {
-        start = locateChatQuote(stream, anchor, pieces);
+    if (isWholeMessage(roots)) {
+        start = locateChatQuote(stream, anchor);
         end = (start ?? 0) + anchor.text.length;
     } else {
         const span = locateInPartialStream(stream, anchor);

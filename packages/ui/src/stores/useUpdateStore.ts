@@ -4,6 +4,7 @@ import type { UpdateInfo, UpdateProgress } from '@/lib/desktop';
 import type { IdleDesktopUpdate } from '@/lib/idle-desktop-update';
 import { getDeviceInfo } from '@/lib/device';
 import { useUIStore } from './useUIStore';
+import { useEnterprisePolicyStore } from './useEnterprisePolicyStore';
 import {
   checkForDesktopUpdates,
   downloadDesktopUpdate,
@@ -116,8 +117,9 @@ function detectPlatform(): 'macos' | 'windows' | 'linux' | 'web' | 'android' | '
 }
 
 function mapRuntimeParams(runtime: ClientRuntime): URLSearchParams {
-  const shouldReportUsage = useUIStore.getState().reportUsage;
-  
+  const policy = useEnterprisePolicyStore.getState();
+  const shouldReportUsage = useUIStore.getState().reportUsage && !policy.enterpriseMode && !policy.doNotTrack;
+
   const params = new URLSearchParams({ reportUsage: shouldReportUsage ? 'true' : 'false' });
   params.set('deviceClass', detectDeviceClass());
   params.set('arch', detectArch());

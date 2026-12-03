@@ -34,6 +34,13 @@
     "opencodeBinary": {
       "scope": "instance"
     },
+    "outboundProxyUrl": {
+      "scope": "instance"
+    },
+    "outboundProxySupported": {
+      "scope": "instance",
+      "computed": true
+    },
     "useGlobalOpenCodeService": {
       "scope": "instance"
     },
@@ -150,14 +157,6 @@
       ]
     },
     "messageSearchEnabled": {
-      "scope": "instance",
-      "surfaces": [
-        "web",
-        "desktop",
-        "mobile"
-      ]
-    },
-    "messageSearchReasoningEnabled": {
       "scope": "instance",
       "surfaces": [
         "web",
@@ -444,10 +443,6 @@
     "showReasoningTraces": {
       "scope": "profile"
     },
-    "streamingAutoFollowEnabled": {
-      "scope": "profile",
-      "perSurface": true
-    },
     "collapsibleThinkingBlocks": {
       "scope": "profile"
     },
@@ -666,6 +661,9 @@
     "savePastedImagesAsFiles": {
       "scope": "profile"
     },
+    "keepModelOnAgentSwitch": {
+      "scope": "profile"
+    },
     "followUpBehavior": {
       "scope": "profile"
     },
@@ -820,6 +818,9 @@
       "scope": "profile"
     },
     "sessionWorkEnabled": {
+      "scope": "profile"
+    },
+    "sessionWorkAutoDoneDays": {
       "scope": "profile"
     },
     "sessionReviewOfferEnabled": {
@@ -1044,6 +1045,10 @@
       "scope": "device",
       "local": true
     },
+    "lastGitPanelScope": {
+      "scope": "device",
+      "local": true
+    },
     "workStatusExpandedSections": {
       "scope": "device",
       "local": true
@@ -1150,6 +1155,13 @@
       ]
     },
     "desktopInstallId": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
+    "desktopKeepServerRunning": {
       "scope": "instance",
       "owner": "desktop-shell",
       "surfaces": [

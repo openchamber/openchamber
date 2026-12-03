@@ -105,7 +105,6 @@ export interface TurnGroupingContext {
     earlierAssistantText?: string[];
     isLatestTurn: boolean;
     summaryBody?: string;
-    activityParts?: TurnActivityRecord[];
     headerMessageId?: string;
     hasTools: boolean;
     hasReasoning: boolean;

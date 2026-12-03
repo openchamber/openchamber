@@ -596,10 +596,11 @@ describe('updateDesktopSettings', () => {
     }));
     await syncDesktopSettings();
 
-    // An omitted key is "unset", not "reset to default": the window keeps what
-    // it holds and nothing is written back.
+    // An omitted preference is "unset", not "reset to default": the window keeps
+    // what it holds and nothing is written back. An omitted instance field is
+    // unset on this server, so the window shows the default.
     expect(useUIStore.getState().showReasoningTraces).toBe(false);
-    expect(useUIStore.getState().terminalShell).toBe('fish');
+    expect(useUIStore.getState().terminalShell).toBe('auto');
     expect(useUIStore.getState().favoriteModels).toHaveLength(1);
     expect(useUIStore.getState().toolJsonViewMode).toBe('raw');
     expect(useUIStore.getState().globalDraftStarters).toEqual([{ type: 'command', name: 'runtime-a' }]);
@@ -607,17 +608,20 @@ describe('updateDesktopSettings', () => {
     expect(useMessageQueueStore.getState().followUpBehavior).toBe('steer');
   });
 
-  test('treats settings save responses as partial patches', async () => {
+  test('keeps preferences a settings save response omits and shows the default for omitted instance fields', async () => {
     getWindow();
     localStorage.setItem('selectedThemeId', 'existing-theme');
-    useUIStore.getState().setTerminalShell('fish');
+    useUIStore.getState().setSelectionApprovalText('Keep this');
+    useUIStore.getState().setAgentMemoryToolEnabled(true);
     registerSettingsSave(async () => ({ showReasoningTraces: false }));
 
     await updateDesktopSettings({ showReasoningTraces: false });
 
     expect(useUIStore.getState().showReasoningTraces).toBe(false);
-    expect(useUIStore.getState().terminalShell).toBe('fish');
+    expect(useUIStore.getState().selectionApprovalText).toBe('Keep this');
+    expect(useUIStore.getState().agentMemoryToolEnabled).toBe(false);
     expect(localStorage.getItem('selectedThemeId')).toBe('existing-theme');
+    useUIStore.getState().setSelectionApprovalText('');
   });
 
   test('ignores an invalid JSON view mode in a settings save response', async () => {
@@ -719,12 +723,16 @@ describe('updateDesktopSettings', () => {
       projectSortOrder: 'z-a',
       showChatsSection: false,
     });
+    useUIStore.getState().setAgentMemoryToolEnabled(true);
     registerSettingsApi(async () => ({}), async () => {
       throw new Error('offline');
     });
 
     await syncDesktopSettings();
 
+    // A failed read is not a server without settings: instance fields keep their value too.
+    expect(useUIStore.getState().agentMemoryToolEnabled).toBe(true);
+    useUIStore.getState().setAgentMemoryToolEnabled(false);
     const state = useSessionDisplayStore.getState();
     expect({
       projectDisplayMode: state.projectDisplayMode,

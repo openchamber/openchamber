@@ -3,5 +3,5 @@ import type { SubmitOptions } from './chatInputProps';
 
 export type ComposerSendHandlers = {
     handleSubmitRef: React.RefObject<(options?: SubmitOptions) => Promise<void>>;
-    handleQueueMessageRef: React.RefObject<() => Promise<void>>;
+    handleQueueMessageRef: React.RefObject<(startedInDraft?: string | null) => Promise<void>>;
 };

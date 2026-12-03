@@ -51,7 +51,7 @@ const metadataWrites: Array<{ sessionId: string; metadata: WorktreeMetadata | nu
 const toastSuccesses: string[] = [];
 const toastErrors: Array<{ title: string; description?: string }> = [];
 const toastWarnings: string[] = [];
-const titleWrites: Array<{ directory: string; title: string; by: 'agent' | 'user' }> = [];
+const titleWrites: Array<{ directory: string; title: string; by: 'agent' | 'user'; session?: string }> = [];
 const directoryStates = new Map<string, DirectoryState>();
 const storedMetadata = new Map<string, WorktreeMetadata | null>();
 const originalConsoleWarn = console.warn;
@@ -123,8 +123,8 @@ mock.module('@/components/ui', () => ({
 mock.module('@/lib/gitApi', () => ({
   checkIsGitRepository: (directory: string) => isGitRepositoryImplementation(directory),
   getGitStatus: (directory: string) => getGitStatusImplementation(directory),
-  setGitWorktreeTitle: (directory: string, title: string, by: 'agent' | 'user') => {
-    titleWrites.push({ directory, title, by });
+  setGitWorktreeTitle: (directory: string, title: string, by: 'agent' | 'user', session?: string) => {
+    titleWrites.push({ directory, title, by, session });
     return Promise.resolve({ applied: true, title });
   },
   deleteRemoteBranch: mock(),
@@ -167,6 +167,7 @@ let hostStatusReadGate: ((read: number) => Promise<void>) | null = null;
 const publishedMoves: string[] = [];
 
 mock.module('@/lib/opencode/client', () => ({
+  isOpencodeNotFound: () => false,
   opencodeClient: {
     getSession: async (sessionId: string, via?: string | null, signal?: AbortSignal) => {
       if (sessionReadGate) await sessionReadGate(signal);
@@ -211,6 +212,9 @@ mock.module('@/lib/worktrees/worktreeStatus', () => ({
 }));
 
 mock.module('@/stores/useGlobalSessionsStore', () => ({
+  useGlobalSessionsStore: {
+    getState: () => ({ activeSessions: [], archivedSessions: [], entityById: new Map() }),
+  },
   resolveGlobalSessionDirectory: (session: Session & {
     directory?: string | null;
     project?: { worktree?: string | null } | null;
@@ -237,6 +241,7 @@ const getSessionLiveActivity = (sessionId: string): 'unknown' | 'idle' | 'active
 };
 
 mock.module('@/sync/session-actions', () => ({
+  reconcileExternallyDeletedSession: mock(),
   moveSessionToDirectory: async (session: Session, sourceDirectory: string, destinationDirectory: string, isCurrent?: () => boolean) => {
     moveCalls.push({ sessionId: session.id, sourceDirectory, destinationDirectory });
     const placedDirectory = await moveSessionImplementation(session, sourceDirectory, destinationDirectory);
@@ -967,9 +972,9 @@ describe('moveSessionTreeToExistingWorktree', () => {
     requestSessionTreeMove({ ...makeQuickIntent(), root: { ...makeSession('user'), title: 'My task', metadata: { openchamber: { workTitle: { title: 'My task', by: 'user' } } } } });
     await waitFor(() => toastSuccesses.length === 3);
     expect(titleWrites).toEqual([
-      { directory: '/created-worktree', title: 'Login fix', by: 'agent' },
-      { directory: '/created-worktree', title: 'Generated title', by: 'agent' },
-      { directory: '/created-worktree', title: 'My task', by: 'user' },
+      { directory: '/created-worktree', title: 'Login fix', by: 'agent', session: 'named' },
+      { directory: '/created-worktree', title: 'Generated title', by: 'agent', session: 'plain' },
+      { directory: '/created-worktree', title: 'My task', by: 'user', session: 'user' },
     ]);
   });
 

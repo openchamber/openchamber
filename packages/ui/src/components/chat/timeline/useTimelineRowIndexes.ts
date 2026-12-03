@@ -72,9 +72,11 @@ export const useTimelineRowIndexes = (rows: RenderRow[], allEntries: RenderEntry
             }
             assistantMessages.forEach((message, assistantIndex) => {
                 const messageId = message.info.id;
-                if (!messageIndexes.has(messageId) && fallback !== undefined) messageIndexes.set(messageId, fallback);
+                const ownRow = messageIndexes.has(messageId);
+                if (!ownRow && fallback !== undefined) messageIndexes.set(messageId, fallback);
                 all.set(messageId, turnId);
-                if (assistantIndex < assistantMessages.length - 1) addFoldKey(messageId, turnId);
+                const hiddenTail = !ownRow && foldIndexes.has(turnId);
+                if (assistantIndex < assistantMessages.length - 1 || hiddenTail) addFoldKey(messageId, turnId);
             });
         }
         return {

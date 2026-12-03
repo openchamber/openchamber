@@ -27,11 +27,14 @@ export interface LimitFailure {
 
 export const DEFAULT_EXHAUSTION_MS = 60 * 60_000;
 
-const LIMIT_ERROR_TYPES = new Set([
+export const LIMIT_ERROR_TYPES: ReadonlySet<string> = new Set([
   'provider.quota',
   'provider.free-limit',
   'provider.budget-limit',
   'provider.model-budget-limit',
+  'provider.go-limit',
+  'provider.chatgpt-limit',
+  'provider.chatgpt-workspace-limit',
   'provider.rate-limit',
 ]);
 
@@ -64,7 +67,10 @@ const limitBodySchema = z
       return z.NEVER;
     }
   })
-  .pipe(hintsSchema.extend({ error: hintsSchema.optional().catch(undefined) }));
+  .pipe(hintsSchema.extend({
+    error: hintsSchema.optional().catch(undefined),
+    response: z.object({ error: hintsSchema.optional().catch(undefined) }).optional().catch(undefined),
+  }));
 
 const resetFromHints = (hints: z.output<typeof hintsSchema>, now: number) => {
   const at = hints.resets_at ?? hints.reset_at ?? hints.resetsAt ?? hints.resetAt;
@@ -77,7 +83,8 @@ export const parseLimitResetAt = (error: LimitReport['error'] | null | undefined
   if (error?.retryAfterMs !== undefined && error.retryAfterMs > 0) return now + error.retryAfterMs;
   const body = limitBodySchema.safeParse(error?.body);
   if (!body.success) return null;
-  return resetFromHints(body.data, now) ?? (body.data.error ? resetFromHints(body.data.error, now) : null);
+  const nested = body.data.error ?? body.data.response?.error;
+  return resetFromHints(body.data, now) ?? (nested ? resetFromHints(nested, now) : null);
 };
 
 export const classifyLimitFailure = (report: LimitReport, now: number): LimitFailure | null => {

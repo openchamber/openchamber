@@ -20,6 +20,7 @@ export interface RelayServiceDependencies extends RelaySigningDependencies {
   hostLock?: RelayHostLock | null;
   allowPassiveHost?: boolean;
   onShareState?: (shareId: string) => void;
+  onHookEvent?: () => void;
   logger?: Pick<Console, 'warn'>;
 }
 
@@ -99,6 +100,7 @@ export const createRelayService = ({
   hostLock = null,
   allowPassiveHost = true,
   onShareState = () => {},
+  onHookEvent = () => {},
   logger = console,
 }: RelayServiceDependencies) => {
   const identityRuntime = createRelayIdentityRuntime({ crypto, relayKeyStore });
@@ -215,6 +217,7 @@ export const createRelayService = ({
       getLocalPort,
       logger,
       onShareState,
+      onHookEvent,
       onStatus: (next: RelayServiceStatus) => {
         status = next;
       },

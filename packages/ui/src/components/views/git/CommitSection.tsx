@@ -27,6 +27,7 @@ interface CommitSectionProps {
   gitmojiEnabled: boolean;
   onOpenGitmojiPicker: () => void;
   collapsible?: boolean;
+  repositoryName?: string | null;
 }
 
 export const CommitSection: React.FC<CommitSectionProps> = ({
@@ -45,8 +46,10 @@ export const CommitSection: React.FC<CommitSectionProps> = ({
   gitmojiEnabled,
   onOpenGitmojiPicker,
   collapsible = false,
+  repositoryName = null,
 }) => {
   const { t } = useI18n();
+  const title = repositoryName ? t('gitView.commit.titleInRepository', { name: repositoryName }) : t('gitView.commit.title');
   const hasStagedFiles = stagedCount > 0;
   const canCommit = commitMessage.trim() && hasStagedFiles && commitAction === null && !hasPendingIndexMutation;
   const { isMobile, hasTouchInput } = useDeviceInfo();
@@ -72,7 +75,7 @@ export const CommitSection: React.FC<CommitSectionProps> = ({
   if (isMobile && !formFocused && !hasStagedFiles && !commitMessage.trim() && generatedHighlights.length === 0) {
     return (
       <section className="flex items-baseline gap-2">
-        <h3 className="typography-ui-header font-semibold text-foreground">{t('gitView.commit.title')}</h3>
+        <h3 className="min-w-0 max-w-[70%] shrink-0 truncate typography-ui-header font-semibold text-foreground">{title}</h3>
         <span className="min-w-0 truncate typography-meta text-muted-foreground">{t('gitView.commit.stageFilesHint')}</span>
       </section>
     );
@@ -91,7 +94,7 @@ export const CommitSection: React.FC<CommitSectionProps> = ({
         className="flex w-full items-center gap-2 py-2 text-start text-muted-foreground transition-colors hover:text-foreground"
         aria-expanded={false}
       >
-        <span className="typography-ui-header font-semibold text-foreground">{t('gitView.commit.title')}</span>
+        <span className="min-w-0 shrink truncate typography-ui-header font-semibold text-foreground">{title}</span>
         <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">
           {hasStagedFiles
             ? t('gitView.commit.stagedCountSummary', { count: stagedCount })
@@ -113,7 +116,7 @@ export const CommitSection: React.FC<CommitSectionProps> = ({
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFormFocused(false); }}
     >
       <div className={headerClassName}>
-        <h3 className="typography-ui-header font-semibold text-foreground">{t('gitView.commit.title')}</h3>
+        <h3 className="min-w-0 shrink truncate typography-ui-header font-semibold text-foreground">{title}</h3>
         {!hasStagedFiles ? (
           <span className="min-w-0 flex-1 truncate typography-meta text-muted-foreground">
             {t('gitView.commit.stageFilesHint')}

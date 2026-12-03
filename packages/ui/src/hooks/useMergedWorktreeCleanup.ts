@@ -1,4 +1,5 @@
 import React from 'react';
+import { holdChildrenInDirectory } from '@/sync/session-children-window';
 import { z } from 'zod';
 import { toast } from '@/components/ui';
 import { formatMessage, useI18nStore, type I18nKey } from '@/lib/i18n';
@@ -146,6 +147,7 @@ const createDeps = (): MergedWorktreeCleanupDeps => {
       failures.set(key, { attempts, retryAt: Date.now() + delay });
     },
     getWorktreeSessions: (path) => sessionsInWorktree(useGlobalSessionsStore.getState().activeSessions, path),
+    holdWorktreeSessions: holdChildrenInDirectory,
     readWorktreeUse,
     isCurrentRuntime,
     isWorktreeRemoving,

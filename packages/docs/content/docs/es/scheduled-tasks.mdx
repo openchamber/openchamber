@@ -22,9 +22,32 @@ Puedes ejecutar cualquier tarea de inmediato con **run now** para comprobar que 
 
 Marca **Ejecutar como objetivo** para que la ejecución persiga su prompt hasta completarlo en lugar de detenerse tras una respuesta — consulta [Objetivos de sesión](/session-goals/).
 
+## Ejecutar solo cuando hay algo que hacer
+
+Pon un comando de shell en **Ejecutar solo si** y la tarea lo ejecutará antes de cada ejecución. Así, una tarea que solo tiene trabajo algunos días no inicia ninguna sesión en los días tranquilos.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Este comando imprime una línea por cada issue abierto con la etiqueta `bug`, y nada cuando no hay ninguno. Con él, la tarea solo se ejecuta mientras existan esos issues, y su prompt recibe la lista.
+
+| Resultado del comando | Qué pasa |
+|---|---|
+| Código de salida 0 con salida | La tarea se ejecuta. La salida se añade al final del prompt. |
+| Sin salida, o código de salida 1 | La ejecución se omite. No se inicia ninguna sesión y la tarea muestra **Omitido** con el motivo. |
+| Cualquier otro código de salida, más de 60 segundos o un comando que no arranca | La ejecución falla y la tarea muestra el error. |
+
+`grep` y `jq -e` salen con código 1 cuando no encuentran nada, así que sirven como condición tal cual. Un comando que no imprime nada cuando tiene éxito necesita un `echo`, por ejemplo `test -f release-notes.md && echo ready`. Un comando mal escrito o una sesión caducada salen con otro código, así que aparecen como una ejecución fallida.
+
+- El comando se ejecuta en la carpeta del proyecto. En una tarea que envía su prompt a una sesión existente, se ejecuta en la carpeta de esa sesión.
+- Ve el mismo entorno que los demás comandos de la app: el `PATH` de tu shell de inicio de sesión, las variables de **Configuración → General → Variables de entorno** (consulta [Variables de entorno](/es/environment/)) y el [entorno del proyecto](/es/projects/#entorno-del-proyecto).
+- **Ejecutar ahora** también comprueba el comando, así que muestra lo que haría la próxima ejecución programada.
+- Cuando el prompt es un comando con barra, el comando solo decide si la tarea se ejecuta. Su salida no se añade.
+
 ## Cómo se ve el éxito
 
-Después de una ejecución, la tarea muestra cuándo se ejecutó por última vez, si tuvo éxito y un enlace a la sesión que creó. Si una ejecución falla, el error también se muestra ahí.
+Después de una ejecución, la tarea muestra cuándo se ejecutó por última vez, si tuvo éxito y un enlace a la sesión que creó. Si una ejecución falla, el error también se muestra ahí. Una ejecución que **Ejecutar solo si** omitió aparece como **Omitido** con el motivo.
 
 ## Ten en cuenta
 

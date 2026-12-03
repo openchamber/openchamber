@@ -3,7 +3,7 @@ import type { RepositoryReferenceFilter, RepositoryReferenceKind, RepositorySele
 
 const STORAGE_KEY = 'openchamber.repositoryFilters.v1';
 const MAX_ENTRIES = 500;
-const MAX_LABELS = 20;
+export const MAX_FILTER_LABELS = 20;
 const MAX_LABEL_LENGTH = 256;
 
 export const normalizeLabelFilter = (labels: readonly string[]): string[] => {
@@ -14,7 +14,7 @@ export const normalizeLabelFilter = (labels: readonly string[]): string[] => {
     if (!name || name.length > MAX_LABEL_LENGTH || seen.has(name)) continue;
     seen.add(name);
     kept.push(name);
-    if (kept.length === MAX_LABELS) break;
+    if (kept.length === MAX_FILTER_LABELS) break;
   }
   return kept;
 };

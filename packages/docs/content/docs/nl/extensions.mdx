@@ -35,6 +35,8 @@ SSH-installaties accepteren `git@github.com:owner/extension.git` en `ssh://git@g
 
 De algemene identiteit gebruikt de Git-/SSH-configuratie en SSH-agent van de gebruiker die de gekozen OpenChamber-server draait. Bij een remote-instantie moet de sleutel dus daar beschikbaar zijn. Ontgrendel sleutels met een wachtzin eerst in de SSH-agent van dat serverproces. HTTPS-URL's gebruiken de HTTPS-aanmeldgegevens van Git en schakelen niet automatisch over naar SSH. Git-hostnamen moeten naar openbare adressen verwijzen. Lokale SSH-hostaliassen en doelen op privénetwerken worden niet ondersteund.
 
+Een Git-identiteit waarvan de aanmelding op Account staat, gebruikt dat gekoppelde account voor HTTPS-installaties, updatecontroles en updates. Een privérepository op die host heeft dan geen SSH-sleutel of Git credential helper op de server nodig. Is het account ontkoppeld, dan mislukt de installatie; de eigen Git-inloggegevens van de server worden dan niet gebruikt.
+
 ## Wat mag een extensie doen?
 
 Een paneel tonen en lezen welk project en welke sessie geopend zijn, vereist geen toestemming. Voor handelingen namens u is die wel nodig. U ziet bij installatie de volledige lijst:
@@ -66,7 +68,7 @@ De website toont op een kaart [alle plekken waar een extensie iets kan toevoegen
 
 Een extensie kan ook een schermvullende pagina aanbieden, bijvoorbeeld een takenbord. Open die via de eigen rij in de sectie **Pagina's** van de zijbalk. De rij verschijnt alleen als een ingeschakelde, goedgekeurde extensie een pagina aanbiedt. Een chat selecteren of opnieuw op de rij klikken brengt u terug. Herladen, pauzeren, verwijderen of van server wisselen sluit de pagina ook. Een extensie kan zelf geen schermvullende pagina openen.
 
-Extensies kunnen eigen gegevens op de verbonden OpenChamber-server opslaan, buiten uw projectbestanden. Die gegevens blijven na herladen behouden en worden bij het verwijderen van de extensie gewist. Een bord kan agents in meerdere projecten of worktrees volgen en daarbij eigen taakstatussen gebruiken.
+Extensies kunnen eigen gegevens op de verbonden OpenChamber-server opslaan, buiten uw projectbestanden. Die gegevens blijven na herladen, updates en herinstallaties behouden en worden bij het verwijderen van de extensie gewist. Een bord kan agents in meerdere projecten of worktrees volgen en daarbij eigen taakstatussen gebruiken.
 
 Naast het paneel kan een extensie onderdelen toevoegen op plekken die u al gebruikt:
 

@@ -24,7 +24,7 @@ provider selection and readiness.
 
 ### Why native loading does not promise wrapper constructors
 
-`sherpa-onnx-node` 1.13.8 has JavaScript and JSDoc but no declaration entry.
+`sherpa-onnx-node` has JavaScript and JSDoc but no declaration entry.
 The wrapper and raw addon both expose the native version string. The loader
 returns either module as-is and leaves the constructor fields unchecked.
 The raw addon exports `createOfflineRecognizer` and `createOfflineTts`; it
@@ -36,11 +36,10 @@ would for a non-constructor; TTS throws its own message that tells the pinned
 wrapper's class from the raw addon's missing export. The native recognizer,
 its streams and results are declared by the fields the engine reads and stay
 unchecked, as the TTS engine's are. Kokoro requires a speaker bank and can name
-additional catalog file roles for lexicons. VITS, including Piper, accepts an
-optional espeak-ng data directory. The catalog types file roles as a plain
+additional catalog file roles for lexicons. The catalog types file roles as a plain
 dictionary, so the worker builds the TTS configuration through `ttsConfigOf`,
 which refuses a model type other than VITS or Kokoro and a missing model,
-tokens, espeak or voices file by name; the recognizer refuses a missing role
+tokens or voices file by name; the recognizer refuses a missing role
 the same way instead of passing `undefined` to `path.join`.
 
 The recognizer decodes a whole segment at a time and raises the gain of a
@@ -113,3 +112,31 @@ Unknown Whisper language codes terminate the native process. Cantonese is
 enabled only for the large-v3 turbo export; Qwen3-ASR uses language names.
 The multi-language Kokoro model supports English and Chinese, with default
 speakers 0 and 3 respectively.
+
+### Why the Kokoro front end is ported from sherpa-onnx 1.13.8
+
+sherpa-onnx 2.x reads a Kokoro lexicon on its own but skips every word the
+lexicon lacks, where 1.13.8 read Chinese runs from the lexicon and every other
+run (English, numbers, product names) with espeak-ng. `kokoro-frontend.ts` is
+that 1.13.8 front end on top of `piper-phonemize-node`: the same punctuation
+mapping, the same longest-phrase lexicon match of up to 10 characters, a space
+after every full stop, the same skipping of phonemes and lexicon words the
+model's `tokens.txt` lacks, and the same joining of short runs into the
+sentence before them. A Chinese run breaks between phrases at 400 phonemes and short runs join a
+sentence only while it stays within 400, because sherpa-onnx 2.x cuts a longer
+phoneme sentence wherever it falls. An espeak-ng sentence longer than that is
+cut by sherpa-onnx, as 1.13.8 also cut it mid-word at the model's limit.
+Text with nothing to speak, such as a lone dash, comes back as 0.2 s of
+silence at the model's sample rate, because a WAV without samples fails to play. Measured against 1.13.8 on the same text and speaker, the audio
+of `kokoro-en-v0_19` and `kokoro-multi-lang-v1_1` (English and mixed Chinese)
+matches with a 20 ms envelope correlation of 0.995 to 1.000 and a length
+within 60 samples.
+
+### Why espeak-ng data is unpacked from the asar
+
+espeak-ng opens its data with native file calls, which cannot read inside
+`app.asar`. electron-builder unpacks a package only when it holds a `.node`
+file, and `piper-phonemize-node` keeps its addon in the platform package, so
+its `espeak-ng-data` is listed in `asarUnpack` and the phonemizer initializes
+espeak-ng from the `app.asar.unpacked` path. The packaged-app check requires
+that data unpacked.

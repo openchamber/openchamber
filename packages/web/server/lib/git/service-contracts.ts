@@ -17,6 +17,7 @@ export interface GitOptions {
 export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  input?: string;
 }
 export interface GitCommandResult {
   success: boolean;
@@ -151,6 +152,7 @@ export interface WorktreeCreateResult {
   path: string;
   directoryCreated: boolean;
   bootstrapStatus: WorktreeBootstrapState;
+  branchCreated?: boolean;
   sourceFetchFailed?: boolean;
   sourceFetchReason?: string;
   branchBackup?: string;
@@ -185,6 +187,7 @@ export interface WorktreeBootstrapTask extends WorktreeServerOptions {
 export interface WorktreeRemovalInput {
   directory?: string;
   deleteLocalBranch?: boolean;
+  createdBranch?: string;
   cancelSetup?: boolean;
   teardownCommand?: string | undefined;
   disposeInstance?: ((directory: string) => Promise<void>) | undefined;

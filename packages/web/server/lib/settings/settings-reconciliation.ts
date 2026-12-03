@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isMessageSearchEnabled } from './settings-helpers.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
-import type { SettingsRuntimeDependencies } from './settings-runtime.js';
 import type { PreferenceFields } from './settings-files.js';
 import { SettingsWriteConflict } from './settings-file-state.js';
 import type { SettingsFileChange, createSettingsFileState } from './settings-file-state.js';
@@ -16,27 +15,37 @@ import {
 const MANAGED_PLUGIN_SETTING = /^agent[A-Z]\w*ToolEnabled$/;
 const MANAGED_PLUGIN_SETTINGS_KEYS = new Set(['fallbackModel', 'accountSwitchProviders']);
 
+export interface SettingsChangeHandlers {
+  onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;
+  onMessageSearchEnabledChanged?: (enabled: boolean) => void;
+  onPermissionDefaultModeChanged?: (mode: SettingsDocument[string]) => void;
+  onLastDirectoryChanged?: (directory: SettingsDocument[string]) => void;
+  onOutboundProxyChanged?: (url: SettingsDocument[string]) => void;
+}
+
 export const createRuntimeSettingsApplier = ({
   onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-  onMessageSearchReasoningChanged, onPermissionDefaultModeChanged, onLastDirectoryChanged,
-}: Required<Pick<SettingsRuntimeDependencies,
-  'onManagedPluginSettingsChanged' | 'onMessageSearchEnabledChanged'
-  | 'onMessageSearchReasoningChanged' | 'onPermissionDefaultModeChanged' | 'onLastDirectoryChanged'
->>) => async (previous: SettingsDocument, next: SettingsDocument, changedKeys: string[]) => {
+  onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged,
+}: Required<SettingsChangeHandlers>) => async (previous: SettingsDocument, next: SettingsDocument, changedKeys: string[]) => {
   if (changedKeys.some((key) => MANAGED_PLUGIN_SETTING.test(key) || MANAGED_PLUGIN_SETTINGS_KEYS.has(key))) {
     await Promise.resolve(onManagedPluginSettingsChanged(next)).catch((error) => {
       console.warn('Failed to refresh the managed OpenCode config:', error?.message ?? error);
     });
   }
   if (changedKeys.includes('messageSearchEnabled')) onMessageSearchEnabledChanged(isMessageSearchEnabled(next));
-  if (changedKeys.includes('messageSearchReasoningEnabled')) onMessageSearchReasoningChanged(next.messageSearchReasoningEnabled === true);
   if (changedKeys.includes('permissionDefaultMode') && next.permissionDefaultMode !== previous.permissionDefaultMode) {
     onPermissionDefaultModeChanged(next.permissionDefaultMode);
   }
   if (changedKeys.includes('lastDirectory') && next.lastDirectory !== previous.lastDirectory) onLastDirectoryChanged(next.lastDirectory);
+  if (changedKeys.includes('outboundProxyUrl')) onOutboundProxyChanged(next.outboundProxyUrl);
 };
 
 const SNAPSHOT_ATTEMPTS = 3;
+
+interface ReconciledSettings {
+  changes: SettingsFileChange[];
+  apply: () => Promise<void>;
+}
 
 export const createExternalSettingsReconciler = ({
   settingsFileState, sanitizeSettingsUpdate, writeJsonFileAtomic,
@@ -50,7 +59,7 @@ export const createExternalSettingsReconciler = ({
   preferencesFilePath: string;
 }) => {
   const isPaletteKey = (key: string) => key === 'lightThemeId' || key === 'darkThemeId';
-  const reconcileSnapshot = async ({ source }: SettingsFileChange): Promise<SettingsFileChange[] | null> => {
+  const reconcileSnapshot = async ({ source }: SettingsFileChange): Promise<ReconciledSettings | null> => {
     const instanceResult = await settingsFileState.readForWrite('settings');
     const preferences = await settingsFileState.readForWrite('preferences');
     if (instanceResult.status === 'failed') {
@@ -120,7 +129,7 @@ export const createExternalSettingsReconciler = ({
       ...instancePartOf(settingsFileState.readReported('settings') ?? {}),
       ...flattenPreferences(settingsFileState.readReported('preferences') ?? {}),
     };
-    await applyRuntimeSettings(previous, { ...instancePartOf(instance), ...flattenPreferences(fields) }, [...new Set([...settingsChanges, ...preferenceChanges])]);
+    const next = { ...instancePartOf(instance), ...flattenPreferences(fields) };
     if (changed) settingsFileState.acknowledge(preferencesFilePath, preferencesText, { expectedRevision: preferences.revision ?? 0 });
     if (mirrorChanged) settingsFileState.acknowledge(settingsFilePath, settingsText, { expectedRevision: instanceResult.revision ?? 0 });
     if (instanceResult.status === 'ok') settingsFileState.markReported('settings', instanceResult.revision);
@@ -130,10 +139,13 @@ export const createExternalSettingsReconciler = ({
       { source: 'preferences', changedKeys: preferenceChanges },
     ];
     if (source === 'preferences') announcements.reverse();
-    return announcements.filter((announcement) => announcement.changedKeys.length > 0);
+    return {
+      changes: announcements.filter((announcement) => announcement.changedKeys.length > 0),
+      apply: () => applyRuntimeSettings(previous, next, [...new Set([...settingsChanges, ...preferenceChanges])]),
+    };
   };
 
-  return async (change: SettingsFileChange): Promise<SettingsFileChange[]> => {
+  return async (change: SettingsFileChange): Promise<ReconciledSettings> => {
     for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
       const announcements = await reconcileSnapshot(change);
       if (announcements) return announcements;

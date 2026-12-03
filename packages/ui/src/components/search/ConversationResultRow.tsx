@@ -25,7 +25,7 @@ type Props = {
 
 export const ConversationResultRow: React.FC<Props> = ({ result, leading, age, context, selected = false, mobile = false, trailing, onOpen, onOpenExcerpt, onShowMoreMatches }) => {
   const { t } = useI18n();
-  const authorKey = result.excerpt?.role === 'user' ? 'search.omni.result.byYou' : result.excerpt?.role === 'reasoning' ? 'search.omni.result.inReasoning' : 'search.omni.result.byAgent';
+  const authorKey = result.excerpt?.role === 'user' ? 'search.omni.result.byYou' : 'search.omni.result.byAgent';
   const contextItems = context ? conversationContextItems(context, {
     project: t('search.omni.result.context.project'),
     folder: t('search.omni.result.context.folder'),

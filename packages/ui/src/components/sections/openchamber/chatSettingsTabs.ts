@@ -11,12 +11,11 @@ export const useChatSettingsTabStore = create<{
 }));
 
 const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
-  ['chat.activity-default', 'messages'],
   ['chat.reasoning', 'messages'],
   ['chat.reasoning-traces', 'messages'],
   ['chat.tool-file-icons', 'messages'],
+  ['chat.keep-earlier-replies', 'messages'],
   ['chat.changed-files', 'messages'],
-  ['chat.streaming-auto-follow', 'messages'],
   ['chat.message-appearance', 'messages'],
   ['chat.width', 'messages'],
   ['chat.prompt-navigator', 'messages'],
@@ -32,7 +31,6 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.copy-plain-text', 'messages'],
   ['chat.message-search', 'messages'],
   ['chat.message-search-enabled', 'messages'],
-  ['chat.message-search-reasoning', 'messages'],
   ['chat.composer', 'composer'],
   ['chat.enter-to-send', 'composer'],
   ['chat.mobile-return-key-sends', 'composer'],
@@ -42,6 +40,7 @@ const SEARCH_TARGET_TABS = new Map<string, ChatSettingsTab>([
   ['chat.document-attach', 'composer'],
   ['chat.subagent-read-only-banner', 'composer'],
   ['chat.save-pasted-images', 'composer'],
+  ['chat.keep-model-on-agent-switch', 'composer'],
   ['chat.spellcheck', 'composer'],
   ['chat.input-history-scope', 'composer'],
   ['chat.input-history-limit', 'composer'],

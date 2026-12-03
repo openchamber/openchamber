@@ -92,6 +92,7 @@ jobs:
           bun run prepare:opencode-server
           bun run verify:opencode-server
           bun run prepare:ripgrep
+          bun run build:notifier
 
       - name: Bundle main process
         working-directory: packages/electron

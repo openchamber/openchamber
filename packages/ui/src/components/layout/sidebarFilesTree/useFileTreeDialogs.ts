@@ -1,11 +1,13 @@
 import React from 'react';
 
 import { toast } from '@/components/ui';
+import { createWorkspaceFile } from '@/components/views/files/createWorkspaceFile';
 import { moveWorkspacePath } from '@/components/views/files/moveWorkspacePath';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { getDropTargetLabel, getParentPath, getRootPrefix, normalizePath } from './treePaths';
+import { discardFileDraftsUnder } from '@/lib/fileDrafts';
 
 export type FileTreeDialogType = 'createFile' | 'createFolder' | 'rename' | 'delete';
 export type FileTreeDialogData = { path: string; name?: string; type?: 'file' | 'directory' };
@@ -30,6 +32,7 @@ export const useFileTreeDialogs = ({
   const [dialogData, setDialogData] = React.useState<FileTreeDialogData | null>(null);
   const [dialogInputValue, setDialogInputValue] = React.useState('');
   const [isDialogSubmitting, setIsDialogSubmitting] = React.useState(false);
+  const submittingRef = React.useRef(false);
 
   const handleOpenDialog = React.useCallback((type: FileTreeDialogType, data: FileTreeDialogData) => {
     setActiveDialog(type);
@@ -41,10 +44,14 @@ export const useFileTreeDialogs = ({
 
   const handleDialogSubmit = React.useCallback(async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!dialogData || !activeDialog) return;
+    if (!dialogData || !activeDialog || submittingRef.current) return;
 
+    submittingRef.current = true;
     setIsDialogSubmitting(true);
-    const done = () => setIsDialogSubmitting(false);
+    const done = () => {
+      submittingRef.current = false;
+      setIsDialogSubmitting(false);
+    };
     const closeDialog = () => setActiveDialog(null);
 
     if (activeDialog === 'createFile') {
@@ -62,17 +69,26 @@ export const useFileTreeDialogs = ({
       const parentPath = dialogData.path;
       const prefix = parentPath ? `${parentPath}/` : '';
       const newPath = normalizePath(`${prefix}${dialogInputValue.trim()}`);
+      const newName = newPath.slice(newPath.lastIndexOf('/') + 1);
 
-      await files.writeFile(newPath, '')
-        .then(async (result) => {
-          if (result.success) {
-            toast.success(t('sidebarFilesTree.toast.fileCreated'));
-            await refreshDirectory(parentPath);
-          }
+      try {
+        const result = await createWorkspaceFile(files, newPath);
+        if (result === 'created') {
+          toast.success(t('sidebarFilesTree.toast.fileCreated'));
+          await refreshDirectory(parentPath);
           closeDialog();
-        })
-        .catch(() => toast.error(t('sidebarFilesTree.toast.operationFailed')))
-        .finally(done);
+        } else if (result === 'conflict') {
+          toast.error(t('sidebarFilesTree.toast.nameTaken', { name: newName, folder: getDropTargetLabel(root, getParentPath(newPath)) }));
+        } else if (result === 'unsupported') {
+          toast.error(t('sidebarFilesTree.toast.createNotSupported'));
+        } else {
+          toast.error(t('sidebarFilesTree.toast.operationFailed'));
+        }
+      } catch {
+        toast.error(t('sidebarFilesTree.toast.operationFailed'));
+      } finally {
+        done();
+      }
       return;
     }
 
@@ -152,6 +168,7 @@ export const useFileTreeDialogs = ({
             await refreshDirectory(parentDir);
             if (root) {
               removeOpenPathsByPrefix(root, deletedPath);
+              discardFileDraftsUnder(deletedPath);
             }
             if (selectedPath === deletedPath || (selectedPath && selectedPath.startsWith(deletedPath + '/'))) {
               setSelectedPath(root, null);

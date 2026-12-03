@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { opencodeClient } from "@/lib/opencode/client"
-import type { Session } from "@/lib/opencode/model"
+import type { Model, ModelRef, Provider, Session } from "@/lib/opencode/model"
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from "@/lib/runtime-switch"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { ChildStoreManager } from "./child-store"
@@ -13,6 +13,8 @@ const DIRECTORY = "/repo/agent selection"
 const SESSION_ID = "ses_agent_selection"
 const MODEL = { providerID: "provider", id: "model" }
 const OTHER_MODEL = { providerID: "provider", id: "other-model" }
+const RECORDED_MODEL = { providerID: "disabled", id: "recorded" }
+const BUILT_IN_MODEL = { providerID: "opencode", id: "big-pickle" }
 const session: Session = {
   id: SESSION_ID,
   projectID: "project",
@@ -213,6 +215,154 @@ describe("send agent selection", () => {
       expect(requests).toHaveLength(1)
     })
   }
+})
+
+function catalogModel({ providerID, id, variant }: ModelRef, type: Model["type"] = "chat"): Model {
+  return {
+    type, id, modelID: id, providerID, name: id, enabled: true, status: "active", time: { released: 0 },
+    limit: { context: 8_000, output: 1_000 }, capabilities: { tools: true, input: ["text"], output: ["text"] },
+    cost: [], variants: variant ? [{ id: variant }] : [],
+  }
+}
+
+function catalogProvider(id: string): Provider {
+  return { id, name: id, package: "test", activation: "enabled" }
+}
+
+describe("a shown model when the recorded one is gone (#7826)", () => {
+  let catalogReads = 0
+  let restoreCatalog = () => {}
+  let disabledProviders: string[] | null = []
+
+  const serveCatalog = (models: ModelRef[] | Error, imageModels: ModelRef[] = []) => {
+    const read = spyOn(opencodeClient, "getProvidersForConfig").mockImplementation(async () => {
+      catalogReads += 1
+      if (models instanceof Error) throw models
+      return {
+        providers: [...new Set([...models, ...imageModels].map((model) => model.providerID))].map(catalogProvider),
+        models: [...models.map((model) => catalogModel(model)), ...imageModels.map((model) => catalogModel(model, "image"))],
+      }
+    })
+    restoreCatalog = () => read.mockRestore()
+  }
+  const cacheCatalog = (models: ModelRef[]) => useConfigStore.setState({
+    activeDirectoryKey: DIRECTORY,
+    providers: [...new Set(models.map((model) => model.providerID))].map((id) => ({
+      ...catalogProvider(id),
+      models: models.filter((model) => model.providerID === id).map((model) => catalogModel(model)),
+    })),
+  })
+  const sendShown = (shown: ModelRef = MODEL, shownModelFallback = true) => resolveSendSelection(SESSION_ID, DIRECTORY, {
+    providerID: shown.providerID, modelID: shown.id, variant: shown.variant, keepSessionModel: true, shownModelFallback,
+  })
+  let previousConfig: ReturnType<typeof useConfigStore.getState>
+
+  beforeEach(() => {
+    previousConfig = useConfigStore.getState()
+    catalogReads = 0
+    disabledProviders = []
+    serverModel = RECORDED_MODEL
+    respond = (path) => {
+      if (path === "/api/provider/disabled") {
+        return disabledProviders ? Response.json({ providers: disabledProviders }) : new Response(null, { status: 404 })
+      }
+      return serverResponse()
+    }
+    cacheCatalog([MODEL])
+  })
+
+  afterEach(() => {
+    restoreCatalog()
+    useConfigStore.setState(previousConfig, true)
+  })
+
+  test("sends on the shown model when a fresh catalog no longer lists the recorded one", async () => {
+    serveCatalog([MODEL, OTHER_MODEL])
+
+    expect((await sendShown()).model).toEqual(MODEL)
+  })
+
+  test("a model re-enabled while disconnected stays on after reconnect, though the last catalog lacked it", async () => {
+    serveCatalog([MODEL, RECORDED_MODEL])
+
+    expect((await sendShown()).model).toBeUndefined()
+    expect(catalogReads).toBe(1)
+  })
+
+  test("a failed catalog refresh keeps the recorded model", async () => {
+    serveCatalog(new Error("provider catalog unavailable"))
+
+    expect(await sendShown()).toEqual({ model: undefined, agent: undefined })
+  })
+
+  test("a cached catalog that still lists the recorded model reads nothing more", async () => {
+    cacheCatalog([MODEL, RECORDED_MODEL])
+    serveCatalog([MODEL])
+
+    expect((await sendShown()).model).toBeUndefined()
+    expect(catalogReads).toBe(0)
+  })
+
+  test("a disabled provider with only the built-in model left sends on the shown built-in model", async () => {
+    disabledProviders = [RECORDED_MODEL.providerID]
+    serveCatalog([BUILT_IN_MODEL])
+
+    expect((await sendShown(BUILT_IN_MODEL)).model).toEqual(BUILT_IN_MODEL)
+  })
+
+  for (const [label, disabled] of [["is not disabled", []], ["cannot say what is disabled", null]] as const) {
+    test(`a built-in-only reload leaves a usable recorded model alone when the server ${label}`, async () => {
+      disabledProviders = disabled === null ? null : [...disabled]
+      serveCatalog([BUILT_IN_MODEL])
+
+      expect((await sendShown(BUILT_IN_MODEL)).model).toBeUndefined()
+    })
+  }
+
+  test("an external image model left in a built-in-only reload does not retire a usable recorded model", async () => {
+    serveCatalog([BUILT_IN_MODEL], [{ providerID: "painter", id: "draw" }])
+
+    expect((await sendShown(BUILT_IN_MODEL)).model).toBeUndefined()
+  })
+
+  test("a switch another client made while the catalog was read stays", async () => {
+    serveCatalog([MODEL, OTHER_MODEL])
+    let sessionReads = 0
+    respond = () => {
+      sessionReads += 1
+      if (sessionReads > 1) serverModel = OTHER_MODEL
+      return serverResponse()
+    }
+
+    expect((await sendShown()).model).toBeUndefined()
+    expect(sessionReads).toBe(2)
+  })
+
+  test("keeps the recorded model when the shown model is gone too", async () => {
+    serveCatalog([OTHER_MODEL])
+
+    expect((await sendShown()).model).toBeUndefined()
+  })
+
+  test("drops an effort the shown model does not list", async () => {
+    serveCatalog([MODEL])
+
+    expect((await sendShown({ ...MODEL, variant: "retired-effort" })).model).toEqual(MODEL)
+  })
+
+  test("keeps an effort the shown model lists", async () => {
+    const withEffort = { ...MODEL, variant: "high" }
+    serveCatalog([withEffort])
+
+    expect((await sendShown(withEffort)).model).toEqual(withEffort)
+  })
+
+  test("a send that did not ask for the fallback keeps the recorded model", async () => {
+    serveCatalog([MODEL])
+
+    expect((await sendShown(MODEL, false)).model).toBeUndefined()
+    expect(catalogReads).toBe(0)
+  })
 })
 
 describe("send model selection", () => {

@@ -1,6 +1,6 @@
 {
   "name": "openchamber-monorepo",
-  "version": "2.8.0",
+  "version": "2.8.2",
   "description": "OpenChamber monorepo workspace for web, ui, and desktop runtimes",
   "private": true,
   "type": "module",
@@ -107,7 +107,7 @@
     "verify": "node scripts/verify/run.mjs"
   },
   "dependencies": {
-    "@base-ui/react": "^1.4.0",
+    "@base-ui/react": "^1.9.0",
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.1",
     "@codemirror/lang-cpp": "^6.0.3",
@@ -132,8 +132,8 @@
     "@heroui/theme": "^2.4.23",
     "@lezer/highlight": "^1.2.3",
     "@octokit/rest": "^22.0.1",
-    "@opencode/client": "2.4.1",
-    "@opencode/schema": "2.4.1",
+    "@opencode/client": "2.4.4",
+    "@opencode/schema": "2.4.4",
     "@radix-ui/react-collapsible": "^1.1.12",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-dropdown-menu": "^2.1.16",
@@ -145,7 +145,7 @@
     "@radix-ui/react-tooltip": "^1.2.8",
     "@xenova/transformers": "^2.17.2",
     "@zumer/snapdom": "^2.12.8",
-    "bun-pty": "0.6.0",
+    "bun-pty": "0.6.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -207,9 +207,8 @@
   "patchedDependencies": {
     "@tanstack/virtual-core@3.19.11": "bun-patches/@tanstack+virtual-core+3.19.11.patch",
     "@codemirror/view@6.43.15": "bun-patches/@codemirror%2Fview@6.43.15.patch",
-    "bun-pty@0.6.0": "bun-patches/bun-pty@0.6.0.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
-    "@legendapp/list@3.7.2": "bun-patches/@legendapp%2Flist@3.7.2.patch",
-    "zod@4.6.7": "bun-patches/zod@4.6.7.patch"
+    "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
+    "streamdown@2.7.1": "bun-patches/streamdown@2.7.1.patch"
   }
 }

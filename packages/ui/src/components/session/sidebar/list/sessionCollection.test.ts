@@ -260,6 +260,12 @@ describe('projectSidebarCollection', () => {
     expect(partitionSidebarSessions([promoted], false).chatSessions.map((entry) => entry.id)).toEqual(['fork']);
   });
 
+  test('leaves out the agents of a run that has no session, which open from the run instead', () => {
+    const runAgent = { ...session('run-agent', '/workspace/a'), metadata: { openchamber: { kind: 'workflow-agent', parentID: 'wf_run1', parentKind: 'run' } } };
+    const project = session('project', '/workspace/a');
+    expect(partitionSidebarSessions([runAgent, project], false).projectSessions.map((entry) => entry.id)).toEqual(['project']);
+  });
+
   test('keeps workflow agents in the hierarchy, where their requests count for the parent', () => {
     const parent = { ...session('parent', '/workspace/a'), time: { created: 1, updated: 1 } };
     const subagent = { ...session('subagent', '/workspace/a'), parentID: 'parent', time: { created: 2, updated: 2 } };

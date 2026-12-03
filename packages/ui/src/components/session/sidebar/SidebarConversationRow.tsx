@@ -14,7 +14,7 @@ import { leadWithMatch, splitSnippet, type MessageSearchRole } from '@/lib/messa
 import { useI18n } from '@/lib/i18n';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
-import { useUIStore } from '@/stores/useUIStore';
+import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -24,16 +24,16 @@ export type SidebarSearchPresentation = { query: string; author: OmniAuthor; sea
 
 const subscribeRuntime = (notify: () => void) => subscribeRuntimeEndpointChanged(() => notify());
 
-function SidebarMessageMatches({ result, query, role, reasoningEnabled, mobile, onOpen }: {
-  result: ConversationResult; query: string; role: MessageSearchRole | null; reasoningEnabled: boolean; mobile: boolean; onOpen: (messageId: string, role: MessageSearchRole) => void;
+function SidebarMessageMatches({ result, query, role, mobile, onOpen }: {
+  result: ConversationResult; query: string; role: MessageSearchRole | null; mobile: boolean; onOpen: (messageId: string) => void;
 }): React.ReactNode {
   const { t } = useI18n();
-  const matches = useMessageSearch({ query, enabled: true, limit: 20, sessionId: result.sessionId, lifecycle: 'all', role, includeReasoning: reasoningEnabled });
+  const matches = useMessageSearch({ query, enabled: true, limit: 20, sessionId: result.sessionId, lifecycle: 'all', role });
   return <div data-sidebar-other-matches={result.sessionId} className="ms-3">
-    {'hits' in matches.state ? matches.state.hits.filter((hit) => hit.id !== result.excerpt?.messageId && (!role || hit.role === role) && (reasoningEnabled || hit.role !== 'reasoning')).map((hit) => <button
+    {'hits' in matches.state ? matches.state.hits.filter((hit) => hit.id !== result.excerpt?.messageId && (!role || hit.role === role)).map((hit) => <button
       key={hit.id} data-sidebar-message-match={hit.id} type="button" dir="auto"
       className={`block w-full truncate text-start text-muted-foreground hover:text-foreground ${mobile ? 'min-h-11' : 'py-1'}`}
-      onClick={() => onOpen(hit.id, hit.role)}><MatchHighlight segments={leadWithMatch(splitSnippet(hit.snippet))} /></button>) : null}
+      onClick={() => onOpen(hit.id)}><MatchHighlight segments={leadWithMatch(splitSnippet(hit.snippet))} /></button>) : null}
     {matches.state.status === 'ready' && matches.state.next ? <Button data-sidebar-matches-more variant="link" size="xs" onClick={matches.loadMore} disabled={matches.state.loadingMore}>{t('search.omni.result.loadMore')}</Button> : null}
     {matches.state.status === 'loading' ? <span role="status">{t('search.omni.status.searching')}</span> : matches.state.status === 'error' || (matches.state.status === 'ready' && matches.state.pageError) ? <span role="status">{t('search.omni.status.error')}</span> : null}
     {matches.state.status === 'unavailable' ? <span role="status">{t('search.omni.status.unsupported')}</span> : matches.state.status === 'too-short' ? <span role="status">{t('search.omni.status.tooShort')}</span> : null}
@@ -66,21 +66,21 @@ export function SidebarConversationRow({ result, context, mobile = false, search
   result: ConversationResult; context: ConversationResultContext; mobile?: boolean; search?: SidebarSearchPresentation; onOpened?: () => void;
 }): React.ReactNode {
   const [expandedKey, setExpandedKey] = React.useState<string | null>(null);
-  const selected = useSessionUIStore((state) => state.currentSessionId === result.sessionId);
-  const reasoningEnabled = useUIStore((state) => state.messageSearchReasoningEnabled && state.showReasoningTraces);
+  const isCurrent = useSessionUIStore((state) => state.currentSessionId === result.sessionId);
+  const selected = useUIStore((state) => isCurrent && !isChatCoveredByPage(state));
   const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled);
   const runtimeKey = React.useSyncExternalStore(subscribeRuntime, getRuntimeKey, getRuntimeKey);
   const author = search?.author ?? 'any';
   const query = search?.query ?? '';
-  const role = author === 'any' || (author === 'reasoning' && !reasoningEnabled) ? null : author;
+  const role: MessageSearchRole | null = author === 'user' || author === 'assistant' ? author : null;
   const contentAvailable = messageSearchEnabled && search?.searchIn !== 'titles' && !isVSCodeRuntime();
-  const expansionKey = JSON.stringify([result.sessionId, query, role, reasoningEnabled, search?.searchIn, contentAvailable, runtimeKey]);
+  const expansionKey = JSON.stringify([result.sessionId, query, role, search?.searchIn, contentAvailable, runtimeKey]);
   if (expandedKey !== null && expandedKey !== expansionKey) setExpandedKey(null);
   const showMatches = contentAvailable && Boolean(query.trim()) && expandedKey === expansionKey;
-  const excerptAllowed = contentAvailable && (!result.excerpt || ((!role || result.excerpt.role === role) && (reasoningEnabled || result.excerpt.role !== 'reasoning')));
+  const excerptAllowed = contentAvailable && (!result.excerpt || !role || result.excerpt.role === role);
   const visibleResult = excerptAllowed ? result : { ...result, excerpt: null, moreMatches: 0 };
-  const open = (messageId: string | null, role?: MessageSearchRole): void => {
-    requestReasoningReveal(messageId && role === 'reasoning' ? messageId : null);
+  const open = (messageId: string | null): void => {
+    requestReasoningReveal(null);
     void openSessionLink(result.sessionId, messageId);
     onOpened?.();
   };
@@ -88,8 +88,8 @@ export function SidebarConversationRow({ result, context, mobile = false, search
     <ConversationResultRow result={visibleResult} mobile={mobile} selected={selected}
       leading={<ResultLocationMark context={context} />}
       age={result.updatedAt ? formatSessionCompactDateLabel(result.updatedAt) : undefined}
-      onOpen={() => open(null)} onOpenExcerpt={() => open(result.excerpt?.messageId ?? null, result.excerpt?.role)}
+      onOpen={() => open(null)} onOpenExcerpt={() => open(result.excerpt?.messageId ?? null)}
       onShowMoreMatches={visibleResult.moreMatches > 0 && contentAvailable ? () => setExpandedKey(showMatches ? null : expansionKey) : undefined} />
-    {showMatches ? <SidebarMessageMatches key={expansionKey} result={visibleResult} query={query} role={role} reasoningEnabled={reasoningEnabled} mobile={mobile} onOpen={open} /> : null}
+    {showMatches ? <SidebarMessageMatches key={expansionKey} result={visibleResult} query={query} role={role} mobile={mobile} onOpen={open} /> : null}
   </div>;
 }

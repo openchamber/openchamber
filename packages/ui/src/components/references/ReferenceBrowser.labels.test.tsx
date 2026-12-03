@@ -325,6 +325,23 @@ describe('the labels filter in the filter menu', () => {
     await closeMenu();
   });
 
+  test('a full selection of 20 labels takes no 21st, and says so', async () => {
+    const shown = await show();
+    const names = Array.from({ length: 21 }, (_, index) => `label-${String(index + 1).padStart(2, '0')}`);
+    shown.setHostLabels(names.map((name) => ({ name })));
+    await openFiltered(shown);
+    for (const name of names.slice(0, 20)) await click(labelChoice(name));
+    expect(shown.patches.at(-1)).toEqual({ labels: names.slice(0, 20) });
+    expect(menu()?.textContent).toContain('Up to 20 labels');
+    expect(labelChoice(names[20]!)?.getAttribute('data-disabled')).toBe('true');
+    // A chosen one can still be unpicked, which frees the 21st.
+    await click(labelChoice(names[0]!));
+    expect(shown.patches.at(-1)).toEqual({ labels: names.slice(1, 20) });
+    expect(labelChoice(names[20]!)?.getAttribute('data-disabled')).not.toBe('true');
+    await click(labelChoice('Clear'));
+    await closeMenu();
+  });
+
   test('a failed read keeps the selection and shows the host message', async () => {
     const shown = await show();
     await openFiltered(shown);

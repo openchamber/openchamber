@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { proposedWorkflowRunId } from '@/lib/opencode/tools';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { openWorkflowQuestions } from '@/lib/workflows/model';
 import { useSessionWorkflowRuns } from '@/lib/workflows/store';
 import { useSessionPartsForMessages } from '@/sync/sync-context';
 import type { ChatMessageEntry } from '../lib/turns/types';
@@ -30,7 +32,9 @@ function OwnWorkflowApprovals({ sessionId, messages, liveMessageIds = NO_LIVE_ME
   directory?: string;
 }) {
   const runs = useSessionWorkflowRuns(sessionId);
-  const pending = runs.filter((run) => run.state === 'awaiting-approval');
+  const panel = !isVSCodeRuntime();
+  const pending = runs.filter((run) => run.state === 'awaiting-approval'
+    || (openWorkflowQuestions(run).length > 0 && (run.origin !== 'panel' || !panel)));
   const livePartsByMessageId = useSessionPartsForMessages(pending.length > 0 ? liveMessageIds : NO_LIVE_MESSAGES, directory);
   if (pending.length === 0) return null;
 

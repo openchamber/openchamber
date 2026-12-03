@@ -10,6 +10,81 @@ interface ShellToolInput {
 }
 
 export const PART_SHELLS_HEADER = 'x-openchamber-part-shells';
+const COLD_WINDOW_OPTION = 'cold-window';
+const COLD_HISTORY_PAGE_SIZE = 100;
+const COLD_HISTORY_PROBE_SIZE = COLD_HISTORY_PAGE_SIZE + 1;
+const COLD_HISTORY_MAX_SIZE = 200;
+type MessagePageQuery = { cursor?: unknown; type?: unknown; order?: unknown; limit?: unknown };
+
+const isColdHistoryRecord = <Record>(message: Record) => (
+  isRecord(message) && isString(message.id) && Boolean(message.id) && isString(message.type)
+);
+
+const coldPromptBoundary = (messages: unknown[]) => {
+  let prompts = 0;
+  for (const [index, message] of messages.entries()) {
+    if (!isRecord(message)) continue;
+    if (prompts === 10 && message.type !== 'synthetic') return index;
+    if (message.type === 'user') {
+      prompts += 1;
+    }
+  }
+  return undefined;
+};
+
+const coldHistoryRequested = (keepWhole: ReadonlySet<string>, query: MessagePageQuery) => (
+  query.limit === '200' && query.cursor === undefined && query.type === undefined
+  && (query.order === undefined || query.order === 'desc') && keepWhole.has(COLD_WINDOW_OPTION)
+);
+
+export const coldHistoryContinuation = <Payload>(payload: Payload): string | undefined => {
+  if (!isRecord(payload) || !Array.isArray(payload.data) || payload.data.length !== COLD_HISTORY_PROBE_SIZE
+    || !isRecord(payload.cursor) || !isString(payload.cursor.next) || !payload.cursor.next) return undefined;
+  return coldPromptBoundary(payload.data) === undefined ? payload.cursor.next : undefined;
+};
+
+export async function readMessageShellPage<Result extends { upstream: Response; payload: unknown }>(
+  upstreamPath: string,
+  keepWhole: ReadonlySet<string>,
+  query: MessagePageQuery,
+  read: (path: string) => Promise<Result>,
+) {
+  if (!coldHistoryRequested(keepWhole, query)) return read(upstreamPath);
+  const url = new URL(upstreamPath, 'http://localhost');
+  url.searchParams.set('limit', String(COLD_HISTORY_PROBE_SIZE));
+  const first = await read(`${url.pathname}${url.search}`);
+  const { payload } = first;
+  if (!first.upstream.ok || !isRecord(payload) || !Array.isArray(payload.data) || payload.data.length !== COLD_HISTORY_PROBE_SIZE) return first;
+  const cursor = coldHistoryContinuation(payload);
+  if (!cursor) return first;
+  url.searchParams.set('limit', String(COLD_HISTORY_MAX_SIZE - COLD_HISTORY_PROBE_SIZE));
+  url.searchParams.delete('order');
+  url.searchParams.set('cursor', cursor);
+  const older = await read(`${url.pathname}${url.search}`).catch(() => null);
+  if (!older?.upstream.ok || !isRecord(older.payload) || !Array.isArray(older.payload.data)
+    || older.payload.data.length === 0 || !older.payload.data.every(isColdHistoryRecord)
+    || !isRecord(older.payload.cursor)
+    || (older.payload.cursor.next !== undefined && !isString(older.payload.cursor.next))) return read(upstreamPath);
+  return {
+    ...first,
+    payload: {
+      ...payload,
+      data: [...payload.data, ...older.payload.data],
+      cursor: { previous: isRecord(payload.cursor) ? payload.cursor.previous : undefined, next: older.payload.cursor.next },
+    },
+  };
+}
+
+const trimColdMessagePage = <Payload>(payload: Payload) => {
+  if (!isRecord(payload) || !Array.isArray(payload.data)) return payload;
+  if (payload.data.length <= COLD_HISTORY_PAGE_SIZE || !payload.data.every(isColdHistoryRecord)) return payload;
+  const keep = Math.max(COLD_HISTORY_PAGE_SIZE, coldPromptBoundary(payload.data) ?? payload.data.length);
+  const last: unknown = payload.data[keep - 1];
+  if (keep === payload.data.length || !isRecord(last) || !isString(last.id)) return payload;
+  const next = Buffer.from(JSON.stringify({ id: last.id, order: 'desc', direction: 'next' })).toString('base64url');
+  const cursor = isRecord(payload.cursor) ? { ...payload.cursor, next } : { next };
+  return { ...payload, data: payload.data.slice(0, keep), cursor, openchamberColdWindow: true };
+};
 
 export const CONTENT_SHELL_METADATA_KEY = 'openchamberContentShell';
 
@@ -85,7 +160,9 @@ const shellMessage = <Message>(message: Message, keepWhole: ReadonlySet<string>)
   return { ...kept, content: kept.content.map((part) => shellPart(part, keepWhole)) };
 };
 
-export const shellMessagePage = <Payload>(payload: Payload, keepWhole: ReadonlySet<string>) => {
-  if (!isRecord(payload) || !Array.isArray(payload.data)) return payload;
-  return { ...payload, data: payload.data.map((message) => shellMessage(message, keepWhole)) };
+export const shellMessagePage = <Payload>(payload: Payload, keepWhole: ReadonlySet<string>, query?: MessagePageQuery) => {
+  const window = query && coldHistoryRequested(keepWhole, query)
+    ? trimColdMessagePage(payload) : payload;
+  if (!isRecord(window) || !Array.isArray(window.data)) return window;
+  return { ...window, data: window.data.map((message) => shellMessage(message, keepWhole)) };
 };

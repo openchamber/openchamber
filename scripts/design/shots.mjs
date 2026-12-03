@@ -70,7 +70,7 @@ const GIT_ENV = {
 // The seeded sessions run on this model. OpenCode lists the real providers'
 // models from the catalog it bundles (models.dev fetching is off, so the list
 // is the same on every run); the fixture provider answers for all of them.
-const SEED_MODEL = "anthropic/claude-sonnet-4-5"
+const SEED_MODEL = "anthropic/claude-sonnet-5-5"
 const SERVER_ENV = { OPENCODE_DISABLE_MODELS_FETCH: "1" }
 const projectConfig = (fixturePort) => {
   const provider = { npm: "@ai-sdk/openai-compatible", options: { baseURL: `http://127.0.0.1:${fixturePort}/v1`, apiKey: "unused" } }

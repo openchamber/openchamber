@@ -61,11 +61,12 @@ export interface ProjectNote {
   planId?: string;
 }
 
-interface ProjectContextData {
+export interface ProjectContextData {
   notes: ProjectNote[];
   todos: ProjectTodoItem[];
   plans: ProjectPlanLink[];
   sharedPlansDir: string | null;
+  sharedPlansError: string | null;
   notesTodosStore: ProjectNotesTodosStore | null;
 }
 
@@ -149,6 +150,7 @@ const parseContext = (payload: unknown): ProjectContextData => {
     todos: Array.isArray(record.todos) ? record.todos : [],
     plans: Array.isArray(record.plans) ? record.plans.map(toPlanLink) : [],
     sharedPlansDir: typeof record.sharedPlansDir === 'string' ? record.sharedPlansDir : null,
+    sharedPlansError: typeof record.sharedPlansError === 'string' ? record.sharedPlansError : null,
     notesTodosStore: store !== null && NOTES_TODOS_STORE_TOKEN.test(store) ? store : null,
   };
 };

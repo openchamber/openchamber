@@ -35,6 +35,8 @@ describe('turn telemetry', () => {
     expect(formatTelemetryDuration(2796044)).toBe('46m 36s');
     expect(formatTelemetryDuration(119_600)).toBe('2m 0s');
     expect(formatTelemetryDuration(84600)).toBe('1m 25s');
+    expect(formatTelemetryDuration(3_600_000)).toBe('1h');
+    expect(formatTelemetryDuration(3_930_000)).toBe('1h 5m');
     expect(formatTelemetryTokens(0)).toBe('0');
     expect(formatTelemetryTokens(500)).toBe('500');
     expect(formatTelemetryTokens(1234)).toBe('1.2K');

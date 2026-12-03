@@ -408,7 +408,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
                 <div className="min-w-0 flex-1">
                   <div className="typography-ui-label truncate text-muted-foreground">{agent.name}</div>
                   {agent.description ? (
-                    <div className="typography-micro truncate leading-tight text-muted-foreground">{agent.description}</div>
+                    <div className="typography-micro oc-truncate leading-tight text-muted-foreground">{agent.description}</div>
                   ) : null}
                 </div>
                 <Button
@@ -572,7 +572,7 @@ const AgentListItem: React.FC<AgentListItemProps> = ({
           </div>
 
           {agent.description && (
-            <div className="typography-micro text-muted-foreground truncate leading-tight">
+            <div className="typography-micro text-muted-foreground oc-truncate leading-tight">
               {agent.description}
             </div>
           )}

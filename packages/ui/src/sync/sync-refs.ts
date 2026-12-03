@@ -1,7 +1,9 @@
 
 import type { OpenCodeClient } from "@opencode/client"
 import type { Config } from "@/lib/opencode/model"
+import { normalizePath } from "@/lib/pathNormalization"
 import type { ChildStoreManager } from "./child-store"
+import { getSessionUpdatedAt } from "./live-aggregate"
 import { getSessionMaterializationStatus } from "./materialization"
 import type { State } from "./types"
 
@@ -9,6 +11,7 @@ let _childStores: ChildStoreManager | null = null
 let _directory: string = ""
 let _registerSessionDirectory: ((sessionID: string, directory: string) => void) | null = null
 const configListeners = new Set<(directory: string, config: Config) => void>()
+const configCatalogListeners = new Map<() => void, string | null>()
 let cachedSessionManager: ChildStoreManager | null = null
 let cachedSessionSlices = new Map<string, State["session"]>()
 let cachedSessionsById = new Map<string, State["session"][number]>()
@@ -35,6 +38,32 @@ export function setSyncRefs(
 
 export function registerSessionDirectory(sessionID: string, directory: string) {
   _registerSessionDirectory?.(sessionID, directory)
+}
+
+export function subscribeSyncSessionLists(listener: () => void): () => void {
+  const stores = _childStores
+  if (!stores) return () => {}
+  const watched = new Map<string, () => void>()
+  const attach = () => {
+    for (const [directory, store] of stores.children) {
+      if (watched.has(directory)) continue
+      let sessions = store.getState().session
+      watched.set(directory, store.subscribe((state) => {
+        if (state.session === sessions) return
+        sessions = state.session
+        listener()
+      }))
+    }
+  }
+  attach()
+  const stopRegistry = stores.subscribeRegistry(() => {
+    attach()
+    listener()
+  })
+  return () => {
+    stopRegistry()
+    for (const stop of watched.values()) stop()
+  }
 }
 
 export function getSyncChildStores(): ChildStoreManager {
@@ -66,6 +95,20 @@ export function emitSyncConfigChanged(directory: string, config: Config): void {
   if (!directory) return
   for (const listener of configListeners) {
     listener(directory, config)
+  }
+}
+
+export function subscribeToConfigCatalogInvalidation(directory: string | null | undefined, listener: () => void): () => void {
+  configCatalogListeners.set(listener, normalizePath(directory))
+  return () => { configCatalogListeners.delete(listener) }
+}
+
+export function emitConfigCatalogInvalidated(directories: ReadonlySet<string> | null): void {
+  const invalidated = directories === null
+    ? null
+    : new Set([...directories].flatMap((directory) => normalizePath(directory) ?? []))
+  for (const [listener, directory] of configCatalogListeners) {
+    if (invalidated === null || (directory !== null && invalidated.has(directory))) listener()
   }
 }
 
@@ -104,6 +147,8 @@ export function getAllSyncSessionMap(): ReadonlyMap<string, State["session"][num
     nextSlices.set(directory, sessions)
     for (const session of sessions) {
       if (!session?.id) continue
+      const current = nextSessionsById.get(session.id)
+      if (current && getSessionUpdatedAt(current) > getSessionUpdatedAt(session)) continue
       nextSessionsById.set(session.id, session)
       nextDirectoriesById.set(session.id, directory)
     }

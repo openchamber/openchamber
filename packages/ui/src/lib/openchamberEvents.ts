@@ -1,4 +1,5 @@
 import { getRuntimeUrlResolver } from './runtime-url';
+import { notificationPropertiesSchema } from './notifications/notificationShapes';
 import { runtimeFetch } from './runtime-fetch';
 import { useAuthSessionStore, waitForAuthSession } from './runtime-auth-expiry';
 import { getRuntimeExtraHeadersSync } from './runtime-auth';
@@ -6,6 +7,7 @@ import { isCapacitorApp } from './platform';
 import { isRelayModeActive } from './relay/runtime-tunnel';
 import { subscribeRuntimeEndpointChanged } from './runtime-switch';
 import { isDesktopShell, isVSCodeRuntime } from './desktop';
+import { buildControlStreamQuery, controlStreamSilenceLimitMs } from './controlStreamHeartbeat';
 import { canDriveBrowserPage } from './browser/hostCapability';
 import { parseBrowserControlEvent, type BrowserControlEvent } from './browser/controlEvents';
 import { messageQueueUpdatedEventSchema, type MessageQueueUpdatedEvent } from '@/stores/messageQueueStore';
@@ -21,6 +23,7 @@ import { trackedItemRecordsSchema } from './trackedItems/model';
 import type { SyncEvent } from './opencode/events';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
+import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
 
 type ScheduledTaskRanEvent = {
   type: 'scheduled-task-ran';
@@ -83,17 +86,6 @@ const browserProviderResetSchema = z.object({
   guestName: z.string().min(1),
 });
 type BrowserProviderResetEvent = { type: 'browser-provider-reset' } & z.infer<typeof browserProviderResetSchema>;
-
-type SourceControlProvidersChangedEvent = { type: 'source-control-providers-changed' };
-
-type TrackerProvidersChangedEvent = { type: 'tracker-providers-changed' };
-
-type QuotaProvidersChangedEvent = { type: 'quota-providers-changed' };
-type QuotaCredentialsChangedEvent = { type: 'quota-credentials-changed' };
-
-type GuestsChangedEvent = { type: 'guests-changed' };
-
-type GuestMarksChangedEvent = { type: 'guest-marks-changed' };
 
 type GuestServiceEvent = { type: 'guest-service-event'; guestId: string; topic: string; data: JsonValue };
 
@@ -192,18 +184,6 @@ const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).option
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
 const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
 
-const notificationPropertiesSchema = z.object({
-  title: z.string().optional(),
-  body: z.string().optional(),
-  tag: z.string().optional(),
-  kind: z.string().optional(),
-  sessionId: z.string().optional(),
-  directory: z.string().optional(),
-  requireHidden: z.boolean().optional(),
-  showWhenFocused: z.boolean().optional(),
-  toastOnly: z.boolean().optional(),
-});
-
 type OpenChamberEvent =
   | AppearanceChangedEvent
   | { type: 'terminal-sessions-changed' }
@@ -233,12 +213,7 @@ type OpenChamberEvent =
   | FileOpenRequestEvent
   | PlanOpenRequestEvent
   | BrowserProviderResetEvent
-  | SourceControlProvidersChangedEvent
-  | TrackerProvidersChangedEvent
-  | QuotaProvidersChangedEvent
-  | QuotaCredentialsChangedEvent
-  | GuestsChangedEvent
-  | GuestMarksChangedEvent
+  | SignalEvent
   | GuestServiceEvent
   | LimitFailoverEvent
   | ProjectContextChangedEvent
@@ -265,7 +240,6 @@ const listeners = new Set<Listener>();
 let readyEvent: Extract<OpenChamberEvent, { type: 'event-stream-ready' }> | null = null;
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
-const HEARTBEAT_TIMEOUT_MS = 45_000;
 
 const clearHeartbeatTimer = () => {
   if (!heartbeatTimer) {
@@ -320,7 +294,7 @@ const connectFetchStream = (canControlBrowser: boolean) => {
   void (async () => {
     try {
       const response = await runtimeFetch('/api/openchamber/events', {
-        query: canControlBrowser ? { browser: '1' } : undefined,
+        query: buildControlStreamQuery(canControlBrowser),
         headers: { Accept: 'text/event-stream' },
         credentials: 'include',
         signal: controller.signal,
@@ -381,7 +355,7 @@ const resetHeartbeatTimer = () => {
   heartbeatTimer = setTimeout(() => {
     cleanupSource();
     scheduleReconnect();
-  }, HEARTBEAT_TIMEOUT_MS);
+  }, controlStreamSilenceLimitMs());
 };
 
 const parseEnvelope = (raw: string): { type: string; properties: unknown } | null => {
@@ -410,15 +384,6 @@ const getEventProperties = (properties: unknown): Record<string, unknown> | null
 };
 
 const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
-
-const signalEvents = new Map<string, OpenChamberEvent>([
-  ['openchamber:source-control-providers-changed', { type: 'source-control-providers-changed' }],
-  ['openchamber:tracker-providers-changed', { type: 'tracker-providers-changed' }],
-  ['openchamber:quota-providers-changed', { type: 'quota-providers-changed' }],
-  ['openchamber:quota-credentials-changed', { type: 'quota-credentials-changed' }],
-  ['openchamber:guests-changed', { type: 'guests-changed' }],
-  ['openchamber:guest-marks-changed', { type: 'guest-marks-changed' }],
-]);
 
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
@@ -585,7 +550,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  const signal = signalEvents.get(envelope.type);
+  const signal = signalEventFor(envelope.type);
   if (signal) {
     for (const listener of listeners) listener(signal);
     return;
@@ -742,7 +707,7 @@ const connect = () => {
   if (typeof EventSource !== 'function') return;
   const source = new EventSource(getRuntimeUrlResolver().sse(
     '/api/openchamber/events',
-    canControlBrowser ? { browser: '1' } : undefined,
+    buildControlStreamQuery(canControlBrowser),
   ));
   source.onopen = () => {
     if (eventSource !== source) return;

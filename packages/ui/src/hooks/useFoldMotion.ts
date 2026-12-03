@@ -1,15 +1,14 @@
 import React from 'react';
-import type { LegendListRef } from '@legendapp/list/react';
+import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 
 import { onEachFrame } from '@/lib/timing/onEachFrame';
 import { captureFoldMotion, playFoldMotion, stopFoldMotion, type FoldMotionStart } from '@/components/chat/timeline/foldMotion';
 import { captureRowShift, playRowShift, type RowShiftStart } from '@/components/chat/timeline/rowShift';
 import type { RenderRow, ToggleTurnActivity } from '@/components/chat/timeline/types';
 
-const foldLineKey = (rows: readonly RenderRow[], key: string): string | undefined => {
-    if (key.startsWith('line:') || key.startsWith('group:') || key.startsWith('earlier:')) return key;
-    return rows.find((row) => row.kind === 'turn-fold' && row.entry.turn.turnId === key && row.finalMessageId !== undefined)?.key;
-};
+const foldLineKey = (key: string): string | undefined => (
+    key.startsWith('line:') || key.startsWith('group:') || key.startsWith('earlier:') ? key : undefined
+);
 
 const NO_ROWS: ReadonlySet<string> = new Set();
 
@@ -34,6 +33,17 @@ const selfClosedGroup = (previous: readonly RenderRow[], next: readonly RenderRo
     return closed ? { key: row.key, inside } : undefined;
 };
 
+const settledFold = (previous: readonly RenderRow[], next: readonly RenderRow[]): { key: string; inside: ReadonlySet<string> } | undefined => {
+    const fold = [...next].reverse().find((candidate) => candidate.kind === 'turn-fold');
+    if (!fold || fold.kind !== 'turn-fold' || fold.live) return undefined;
+    const before = previous.find((candidate) => candidate.key === fold.key);
+    if (!before || before.kind !== 'turn-fold' || !before.live) return undefined;
+    const kept = new Set(next.map((row) => row.key));
+    const { turnId } = fold.entry.turn;
+    const inside = new Set(previous.flatMap((row) => (row.kind !== 'ungrouped' && row.entry.turn.turnId === turnId && !kept.has(row.key) ? [row.key] : [])));
+    return inside.size > 0 ? { key: fold.key, inside } : undefined;
+};
+
 const shiftedGroup = (previous: readonly RenderRow[], next: readonly RenderRow[]): { key: string; inside: ReadonlySet<string> } | undefined => {
     const row = [...previous].reverse().find((candidate) => candidate.kind === 'turn-group');
     if (!row || row.kind !== 'turn-group' || row.open) return undefined;
@@ -48,7 +58,7 @@ const shiftedGroup = (previous: readonly RenderRow[], next: readonly RenderRow[]
 };
 
 export const useFoldMotion = (
-    listRef: React.RefObject<LegendListRef | null>,
+    listRef: React.RefObject<TimelineListHandle | null>,
     sessionKey: string,
     rows: readonly RenderRow[],
     expansion: ReadonlyMap<string, boolean>,
@@ -94,18 +104,18 @@ export const useFoldMotion = (
 
     const captureSelfClosing = React.useCallback((previous: readonly RenderRow[], next: readonly RenderRow[]) => {
         const container = listRef.current?.getScrollableNode();
-        const closed = container && !startRef.current ? selfClosedGroup(previous, next) : undefined;
+        const closed = container && !startRef.current ? settledFold(previous, next) ?? selfClosedGroup(previous, next) : undefined;
         if (container && closed) startRef.current = captureFoldMotion(container, closed.key, closed.inside);
         const shifted = container && !startRef.current ? shiftedGroup(previous, next) : undefined;
         const shiftStart = container && shifted ? captureRowShift(container, shifted.inside) : null;
         shiftRef.current = shifted && shiftStart ? { key: shifted.key, start: shiftStart } : null;
     }, [listRef]);
 
-    const toggleWithMotion = React.useCallback<ToggleTurnActivity>((key) => {
+    const toggleWithMotion = React.useCallback<ToggleTurnActivity>((key, options) => {
         const container = listRef.current?.getScrollableNode();
-        const lineKey = foldLineKey(rowsRef.current, key);
+        const lineKey = options?.deep ? undefined : foldLineKey(key);
         startRef.current = container && lineKey ? captureFoldMotion(container, lineKey, expansionRef.current.get(key) === true ? rowsInFold(rowsRef.current, lineKey) : NO_ROWS) : null;
-        toggle(key);
+        toggle(key, options);
     }, [listRef, toggle]);
 
     return { toggle: toggleWithMotion, captureSelfClosing };

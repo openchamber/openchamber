@@ -210,6 +210,16 @@ before touching the filesystem). Rationale: metadata rides every
      stop), with a tick-side safety net. Messages sent while paused leave
      the goal alone; Resume re-arms the loop, and resuming over an aborted
      tail skips the audit and goes straight to a continuation nudge;
+   - archiving pauses the goal the same way (`paused after archive`): OpenCode's
+     `session.archived` event clears the timer, invalidates an in-flight tick
+     and pauses, and a tick that reads `time.archived` on the session record
+     pauses instead of continuing, for an archive whose event arrived while a
+     timer was armed but was not delivered. A running turn is not stopped; it
+     ends and no continuation follows. Resume on an archived session continues
+     the goal, and its continuation restores the session as any message does.
+     An archive made while the server was down is not seen: restart recovery
+     lists only unarchived sessions, so that goal stays active and idle until
+     the next message;
     - terminal checks, cheapest first: assistant turn error → `blocked`;
       `tokensUsed >= tokenBudget` → `budgetLimited`;
       `turnsUsed >= ` the turn limit (Settings → Goal, `sessionGoalMaxAutoTurns`, 1–200, default 20; read on every tick) → `blocked`;
@@ -498,6 +508,14 @@ while the session was busy marks the stop as in flight; a Resume before
 settlement supersedes it, and the late interruption is dropped. Any execution
 started after Resume clears the mark, so a newer Stop always pauses. Matching
 by time instead fails because the event carries only its settlement time.
+
+### Why archiving pauses the goal and does not only skip the archived session
+
+A continuation is an ordinary prompt, and a prompt takes a session out of the
+Archive, so the loop must not prompt an archived session. Skipping it while
+archived was rejected: the goal would stay active, and the first idle event
+after a restore would continue it without the user asking. A pause keeps the
+goal and its counters, shows as paused after a restore, and Resume continues it.
 
 ### Why failed session and activity reads retry before blocking
 

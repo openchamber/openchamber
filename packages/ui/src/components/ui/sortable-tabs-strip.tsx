@@ -654,7 +654,7 @@ export const SortableTabsStrip: React.FC<SortableTabsStripProps> = ({
                           {closeReplacesIcon ? closeInsideTab : null}
                         </span>
                       ) : null}
-                      <span className={cn('truncate leading-[1.2]', item.preview && 'italic')}><TabLabelText item={item} /></span>
+                      <span className={cn('oc-truncate leading-[1.2]', item.preview && 'italic')}><TabLabelText item={item} /></span>
                       {item.accessory}
                     </span>
                   )}

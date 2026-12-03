@@ -13,7 +13,9 @@ import { WalkthroughBlocker } from '@/components/views/walkthrough/WalkthroughBl
 import { WalkthroughStages } from '@/components/views/walkthrough/WalkthroughStages';
 import { WalkthroughStream } from '@/components/views/walkthrough/WalkthroughStream';
 import { WalkthroughToc } from '@/components/views/walkthrough/WalkthroughToc';
+import { UnreviewedFilesToggle } from '@/components/views/UnreviewedFilesToggle';
 import { useWalkthroughReview } from '@/components/views/walkthrough/useWalkthroughReview';
+import { useWalkthroughReviewedFiles } from '@/components/views/walkthrough/useWalkthroughReviewedFiles';
 import { useI18n } from '@/lib/i18n';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
 import { diffCommentOriginFromTarget } from '@/lib/diffCommentOrigin';
@@ -30,8 +32,15 @@ export const MobileWalkthroughScreen: React.FC<{
   const { t } = useI18n();
   const review = useWalkthroughReview({ directory, target, visible, needsSourceSelection: false, revision });
   const { view } = review;
+  const walkthroughState = useWalkthroughReviewedFiles({
+    directory,
+    source: target.source,
+    result: review.entry.result,
+    view,
+  });
   const commentOrigin = React.useMemo(() => diffCommentOriginFromTarget(target), [target]);
   const [optionsOpen, setOptionsOpen] = React.useState(false);
+  const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
   const generatedAt = review.entry.result?.generatedAt ?? null;
   const [readingAt, setReadingAt] = React.useState<string | null>(null);
   const reading = view !== null && readingAt !== null && readingAt === generatedAt;
@@ -55,6 +64,7 @@ export const MobileWalkthroughScreen: React.FC<{
           <h2 className={cn('truncate', MOBILE_HEADER_TITLE_CLASS)}>{t('contextPanel.mode.walkthrough')}</h2>
           <p className="truncate typography-meta text-muted-foreground">{subtitle}</p>
         </div>
+        {view && <UnreviewedFilesToggle compact enabled={unreviewedOnly} onChange={setUnreviewedOnly} />}
         {reading && view ? (
           <>
             <button type="button" className={MOBILE_HEADER_BUTTON_CLASS} aria-label={t('walkthrough.action.previous')} onClick={() => review.step(-1)}>
@@ -97,6 +107,8 @@ export const MobileWalkthroughScreen: React.FC<{
         ) : view && reading ? (
           <WalkthroughStream
             view={view}
+            unreviewedOnly={unreviewedOnly}
+            allFilesReviewed={walkthroughState.totalFileCount > 0 && walkthroughState.reviewedPaths.size === walkthroughState.totalFileCount}
             activeStopId={review.activeStopId}
             scrollToStopId={review.scrollToStopId}
             onActiveStopChange={review.handleActiveStopChange}
@@ -104,12 +116,19 @@ export const MobileWalkthroughScreen: React.FC<{
             renderSideBySide={false}
             wrapLines
             commentOrigin={commentOrigin}
+            reviewedPaths={walkthroughState.reviewedPaths}
+            onToggleFileReviewed={walkthroughState.toggleFileReviewed}
+            collapsedStopIds={walkthroughState.collapsedStopIds}
+            onToggleStopCollapsed={walkthroughState.toggleStopCollapsed}
+            onExpandStop={walkthroughState.expandStop}
           />
         ) : view ? (
           <WalkthroughToc
             view={view}
             activeStopId={review.activeStopId}
             visitedStopIds={review.visitedStopIds}
+            reviewedPaths={walkthroughState.reviewedPaths}
+            totalFileCount={walkthroughState.totalFileCount}
             onSelectStop={openStop}
           />
         ) : (
@@ -118,7 +137,14 @@ export const MobileWalkthroughScreen: React.FC<{
       </div>
 
       <MobileOverlayPanel open={optionsOpen} onClose={() => setOptionsOpen(false)} title={t('walkthrough.options.title')}>
-        <WalkthroughOptions review={review} hasView={view !== null} size="mobile" onActed={() => setOptionsOpen(false)} />
+        <WalkthroughOptions
+          review={review}
+          hasView={view !== null}
+          size="mobile"
+          allStopsCollapsed={walkthroughState.allStopsCollapsed}
+          onToggleAllStopsCollapsed={walkthroughState.toggleAllStopsCollapsed}
+          onActed={() => setOptionsOpen(false)}
+        />
       </MobileOverlayPanel>
     </div>
   );

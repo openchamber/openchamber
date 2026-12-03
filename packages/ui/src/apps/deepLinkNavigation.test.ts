@@ -7,10 +7,40 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { createDeepLinkQueue, notificationTapIntent, openShortcutSession, type NotificationTapData } from './deepLinkNavigation';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
 
-test('a notification names its session and the server that sent it', () => {
+test('a notification names its session, the message it is about, and the server that sent it', () => {
   expect(notificationTapIntent({ serverId: 'srv-b', sessionId: 'ses-b' })).toEqual({ type: 'session', sessionId: 'ses-b', serverId: 'srv-b' });
   expect(notificationTapIntent({ sessionId: 'ses-old' })).toEqual({ type: 'session', sessionId: 'ses-old' });
+  expect(notificationTapIntent({ sessionId: 'ses-b', messageId: 'msg_1' })).toEqual({ type: 'session', sessionId: 'ses-b', messageId: 'msg_1' });
+  expect(notificationTapIntent({ sessionId: 'ses-b', messageId: 'not a message' })).toEqual({ type: 'session', sessionId: 'ses-b' });
   expect(notificationTapIntent({})).toBeNull();
+});
+
+test('a question of a run without a session opens that run, on the server that sent it', () => {
+  expect(notificationTapIntent({ serverId: 'srv-b', url: 'openchamber://workflow-run/wf_1?dir=%2Fwork%2Fapp' })).toEqual({ type: 'workflow-run', runId: 'wf_1', directory: '/work/app', serverId: 'srv-b' });
+  expect(notificationTapIntent({ url: 'openchamber://workflow-run/wf_1' })).toBeNull();
+  expect(notificationTapIntent({ serverId: 'srv-b', sessionId: 'ses_b', url: 'openchamber://session/ses_b?workflowRun=wf_2' })).toEqual({ type: 'session', sessionId: 'ses_b', workflowRunId: 'wf_2', serverId: 'srv-b' });
+});
+
+test('a link outside the sealed url field does not decide what a tap opens', () => {
+  const clear = { sessionId: 'ses-b', deeplink: 'openchamber://tracker-item?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F7' };
+  expect(notificationTapIntent(clear)).toEqual({ type: 'session', sessionId: 'ses-b' });
+});
+
+test('a pull request notification tap opens its pull request on the server that sent it', async () => {
+  const data = { serverId: 'srv-b', url: 'openchamber://tracker-item?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F7&dir=%2Fwork%2Fapp' };
+  const intent = notificationTapIntent(data);
+  expect(intent).toEqual({ type: 'tracker-item', url: 'https://github.com/acme/app/pull/7', directory: '/work/app', serverId: 'srv-b' });
+  const opened: string[] = [];
+  const switchCalls: string[] = [];
+  const queue = createDeepLinkQueue<DeepLinkIntent>((next) => {
+    if (next.type === 'tracker-item') opened.push(next.url);
+    return true;
+  });
+  await queue.setReady(true, async (serverId) => { switchCalls.push(serverId); return 'active'; });
+  if (!intent) throw new Error('no intent');
+  await queue.apply(intent);
+  expect(switchCalls).toEqual(['srv-b']);
+  expect(opened).toEqual(['https://github.com/acme/app/pull/7']);
 });
 
 test('a notification tap switches once, waits for the new runtime, then opens its session', async () => {

@@ -14,3 +14,8 @@ export const ownsSelection = (container: HTMLElement, range: Range): boolean => 
   const messageId = messageIdOf(container);
   return messageId !== null && messageId === messageIdOf(range.endContainer);
 };
+
+export const answerRootOfSelection = (range: Range): HTMLElement | null => {
+  const root = elementOf(range.startContainer)?.closest(QUOTE_ROOT_SELECTOR);
+  return root instanceof HTMLElement && root.hasAttribute('data-message-text-export-root') && ownsSelection(root, range) ? root : null;
+};

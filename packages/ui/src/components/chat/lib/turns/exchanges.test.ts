@@ -51,6 +51,14 @@ describe('which replies a newer one replaces', () => {
         expect(supersededIds([user('u'), answer('a1'), report('r1'), answer('a2', 'error', [])])).toEqual([]);
     });
 
+    test('a reply offering a command nobody started stays, until it is started or the user writes next', () => {
+        const command = [text('a1', 'Run this:\n\n```bash\nkill 42\n```')];
+        const waked = [user('u'), answer('a1', 'stop', command), report('r1'), answer('a2')];
+        expect(supersededIds(waked)).toEqual([]);
+        expect([...planExchanges(entriesOf(waked), false, new Set(['a1\u0000kill 42'])).superseded.keys()]).toEqual(['u']);
+        expect(supersededIds([...waked, user('u2'), answer('a3')])).toEqual(['u']);
+    });
+
     test('what the user writes next starts its own exchange', () => {
         expect(supersededIds([user('u1'), answer('a1'), user('u2'), answer('a2')])).toEqual([]);
     });
@@ -74,7 +82,7 @@ describe('rows of replaced replies', () => {
         const entries = entriesOf(messages);
         const plan = planExchanges(entries, false);
         return [entries, {
-            collapsedActivity: false, showReasoningTraces: true, expandedTurns: new Map(expanded.map((key) => [key, true])),
+            showReasoningTraces: true, expandedTurns: new Map(expanded.map((key) => [key, true])),
             superseded: { plan, folded: new Set(plan.superseded.keys()), unreadSince },
         }];
     };
@@ -129,7 +137,7 @@ test('a closed group leaves no gap in its message and hides its calls, also when
         state: { status: 'completed', input: {}, output: '', metadata: {}, time: { start: 1, end: 2 } },
     });
     const build = (messages: ChatMessageEntry[]) => buildTimelineRows(entriesOf(messages), {
-        collapsedActivity: false, groupedActivity: true, showReasoningTraces: true, expandedTurns: new Map(),
+        showReasoningTraces: true, expandedTurns: new Map(),
     }, []);
     const mixed = build([user('u'), answer('a', 'stop', [text('first', 'Before'), read('r1', 'a'), read('r2', 'a'), text('last', 'After')])]);
     expect(mixed.map((row) => row.key)).toEqual(['turn:u', 'step:a', 'group:r1', 'step:a:last-text:0']);

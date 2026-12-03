@@ -18,6 +18,17 @@ describe('resolveProjectForSessionDirectory', () => {
     expect(resolveProjectForSessionDirectory(roots, new Map(), 'D:/Project')).toBeNull();
   });
 
+  test('matches a project or worktree only at a path segment boundary', () => {
+    const worktrees = new Map([
+      ['/workspace/openchamber', [{ path: '/worktrees/feature', projectDirectory: '/workspace/openchamber', branch: 'feature', label: 'feature' }]],
+    ]);
+    expect(resolveProjectForSessionDirectory(projects, worktrees, '/workspace/openchamber')).toEqual(projects[0]);
+    expect(resolveProjectForSessionDirectory(projects, worktrees, '/workspace/openchamber/packages/ui')).toEqual(projects[0]);
+    expect(resolveProjectForSessionDirectory(projects, worktrees, '/workspace/openchamber-other')).toBeNull();
+    expect(resolveProjectForSessionDirectory(projects, worktrees, '/worktrees/feature/src')).toEqual(projects[0]);
+    expect(resolveProjectForSessionDirectory(projects, worktrees, '/worktrees/feature-2')).toBeNull();
+  });
+
   test('resolves a sibling worktree to its registered project', () => {
     const worktrees = new Map([
       ['/workspace/openchamber', [{

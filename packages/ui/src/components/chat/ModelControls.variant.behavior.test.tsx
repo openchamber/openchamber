@@ -57,7 +57,6 @@ type FolderCatalog = {
   agents: TestAgent[];
   loaded: boolean;
 };
-let folderCatalogs = new Map<string, FolderCatalog>();
 /** Every folder a catalog load was asked for, as `resource:folder`. */
 const catalogLoads: string[] = [];
 /** Models and agents another directory's catalog lists, for the display fallback. */
@@ -75,6 +74,7 @@ const lastSelectedWrites: string[] = [];
 const pendingModelWrites: string[] = [];
 
 type ConfigState = {
+  directoryScoped: Record<string, FolderCatalog>;
   providers: typeof provider[];
   agents: TestAgent[];
   providersLoaded: boolean;
@@ -107,6 +107,7 @@ type ConfigState = {
 };
 
 const useConfigStore = create<ConfigState>((set, get) => ({
+  directoryScoped: {},
   providers: [provider],
   agents: [agent],
   providersLoaded: true,
@@ -329,13 +330,13 @@ mock.module('@/stores/useConfigStore', () => ({
   selectIsModelMissingFromCatalog: () => false,
   selectCatalogLoadedForDirectory: (state: ConfigState, resource: 'models' | 'agents', directory?: string | null) => (directory == null
     ? (resource === 'models' ? state.providersLoaded : state.agentsLoaded)
-    : folderCatalogs.get(directory)?.loaded ?? false),
+    : state.directoryScoped[directory]?.loaded ?? false),
   selectConfigAgentsForDirectory: (state: ConfigState, directory?: string | null) => (directory == null
     ? state.agents
-    : folderCatalogs.get(directory)?.agents ?? []),
+    : state.directoryScoped[directory]?.agents ?? []),
   selectProvidersForDirectory: (state: ConfigState, directory?: string | null) => (directory == null
     ? state.providers
-    : folderCatalogs.get(directory)?.providers ?? []),
+    : state.directoryScoped[directory]?.providers ?? []),
   // The active catalog first, then what other directories' catalogs know.
   selectKnownCatalogModel: (state: ConfigState, providerId: string, modelId: string) =>
     state.providers.find((provider) => provider.id === providerId)?.models.find((entry) => entry.id === modelId)
@@ -1401,6 +1402,57 @@ describe('ModelControls effort restore', () => {
       }
     });
 
+    test('an unsent model pick survives a visit to a new session draft', async () => {
+      withModels();
+      useConfigStore.setState({ selectionSource: 'manual' });
+      useSelectionStore.getState().pickSessionModel(SESSION_ID, PROVIDER_ID, MODEL_ID);
+      setSessionRecord(recordWith(OTHER_MODEL_ID));
+      const { cleanup } = await renderModelControls();
+      try {
+        expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+
+        // Opening a draft applies the defaults, which the config store marks as automatic.
+        await act(async () => {
+          useSessionUIStore.setState({ currentSessionId: null });
+          useConfigStore.setState({ currentModelId: THIRD_MODEL_ID, selectionSource: 'auto' });
+        });
+        await switchSession(SESSION_ID);
+
+        expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+        expect(useSelectionStore.getState().getSessionModelPick(SESSION_ID)).toEqual({ providerId: PROVIDER_ID, modelId: MODEL_ID });
+      } finally {
+        await cleanup();
+      }
+    });
+
+    // The session's agent keeps the pick, so coming back restores it instead of
+    // the model that agent had before.
+    for (const isMobile of [false, true]) {
+      test(`a model pick is saved for the session's agent (mobile: ${isMobile})`, async () => {
+        withModels();
+        useUIStore.setState({ isMobile });
+        const selections = useSelectionStore.getState();
+        const saveAgentModel = spyOn(selections, 'saveAgentModelForSession');
+        // The session and its agent were on another model before this pick.
+        const saved = () => ({ providerId: PROVIDER_ID, modelId: OTHER_MODEL_ID });
+        useSelectionStore.setState({ getSessionModelSelection: saved, getAgentModelForSession: saved });
+        useConfigStore.setState({ currentModelId: OTHER_MODEL_ID });
+        const { dom, cleanup } = await renderModelControls();
+        try {
+          await act(async () => dom.container.querySelector<HTMLButtonElement>('.model-controls__model-trigger')?.click());
+          const modelButton = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button:not(.model-controls__model-trigger)'))
+            .find((button) => button.textContent?.trim() === MODEL_ID);
+          await act(async () => modelButton?.click());
+          expect(useConfigStore.getState().currentModelId).toBe(MODEL_ID);
+          expect(saveAgentModel.mock.calls.at(-1)).toEqual([SESSION_ID, AGENT, PROVIDER_ID, MODEL_ID]);
+        } finally {
+          await cleanup();
+          saveAgentModel.mockRestore();
+          useSelectionStore.setState(selections);
+        }
+      });
+    }
+
     test('[issue-7456] a kept selection that is no pick shows the model the session runs on', async () => {
       withModels();
       // A selection saved here earlier, with no record of which session model this tab followed.
@@ -1609,7 +1661,7 @@ describe('ModelControls in a pinned column', () => {
     useSelectionStore.setState({ savedVariant: undefined, sessionAgentSelections: new Map() });
     useUIStore.setState({ isMobile: false, isModelSelectorOpen: false, lastUsedEfforts: {} });
     useConfigStore.setState({ providers: [provider], agents: [agent], providersLoaded: true, agentsLoaded: true });
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [pinnedProvider], agents: [agent, stockAgent], loaded: true }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [pinnedProvider], agents: [agent, stockAgent], loaded: true } } });
   });
 
   // The main chat's folder lacks `stock` and the pinned model; the pinned
@@ -1640,7 +1692,7 @@ describe('ModelControls in a pinned column', () => {
   test('arrow keys cycle the efforts its own folder gives the model', async () => {
     // Same provider and model id in both folders, with other efforts in the pinned one.
     const pinnedVariantModel = { ...model, variants: { max: {} } };
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [{ ...provider, models: [pinnedVariantModel] }], agents: [agent], loaded: true }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [{ ...provider, models: [pinnedVariantModel] }], agents: [agent], loaded: true } } });
     const { dom, cleanup } = await renderModelControls({
       selection: { agent: AGENT, model: { providerId: PROVIDER_ID, modelId: MODEL_ID }, variant: undefined },
       sessionId: 'ses_pinned',
@@ -1708,7 +1760,7 @@ describe('ModelControls in a pinned column', () => {
   });
 
   test('loads the pinned folder catalog when it has not loaded', async () => {
-    folderCatalogs = new Map([[PINNED_FOLDER, { providers: [], agents: [], loaded: false }]]);
+    useConfigStore.setState({ directoryScoped: { [PINNED_FOLDER]: { providers: [], agents: [], loaded: false } } });
     const { cleanup } = await renderModelControls({ selection: pinnedSelection, sessionId: 'ses_pinned' }, column);
     try {
       expect(catalogLoads).toEqual([`models:${PINNED_FOLDER}`, `agents:${PINNED_FOLDER}`]);

@@ -22,6 +22,18 @@ export const shouldAllowBrowserPanelPermission = ({ permission, requestingUrl, i
 
 export const browserPanelPermissionAuditDetails = ({ permission }) => ({ permission });
 
+const isCameraRequest = (permission, details) => (
+  permission === 'media' && (details?.mediaTypes?.includes('video') === true || details?.mediaType === 'video')
+);
+
+export const keepCameraFromAppWindows = ({ session, log }) => {
+  session.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (isCameraRequest(permission, details)) log.info('[electron] app window denied a camera request');
+    callback(!isCameraRequest(permission, details));
+  });
+  session.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => !isCameraRequest(permission, details));
+};
+
 export const shouldAllowBrowserPanelCertificateError = ({ url, error }) => {
   if (error !== 'net::ERR_CERT_AUTHORITY_INVALID') return false;
 
@@ -42,9 +54,9 @@ const isHttpUrl = (url) => {
   }
 };
 
-export const browserPanelWindowOpenTarget = ({ url, disposition, hasPostBody }) => {
+export const browserPanelWindowOpenTarget = ({ url, disposition, hasPostBody, agentActing = false }) => {
   if (!isHttpUrl(url)) return 'deny';
-  if (disposition === 'new-window') return 'popup';
+  if (disposition === 'new-window') return agentActing && !hasPostBody ? 'agent-tab' : 'popup';
   if (hasPostBody) return 'in-place';
   if (disposition === 'foreground-tab') return 'tab';
   if (disposition === 'background-tab') return 'background-tab';

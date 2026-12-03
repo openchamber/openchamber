@@ -37,6 +37,8 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
 import { markOverviewSessionsDone, removeOverviewWorktree, type OverviewRemoveOutcome, type OverviewWorktreeTarget } from './overviewActions';
 import { useOverviewData, useOverviewReviewRequests, type OverviewData, type OverviewWorktree } from './useOverviewData';
+import { revealPanelQuestion } from '@/lib/workflows/panel';
+import { openQuestionOf, openTriggeredRun, useTriggeredRunsAskingYou } from '@/lib/workflows/triggered';
 
 type Layout = 'page' | 'mobile';
 
@@ -44,8 +46,8 @@ type Layout = 'page' | 'mobile';
 type Mark = { icon: IconName; color: string; tint?: boolean };
 
 const WAITING_MARK = {
-  permission: { icon: 'shield', color: 'var(--status-error)', tint: true },
-  question: { icon: 'question', color: 'var(--status-info)', tint: true },
+  permission: { icon: 'shield', color: 'var(--status-warning)', tint: true },
+  question: { icon: 'question', color: 'var(--status-warning)', tint: true },
   error: { icon: 'error-warning', color: 'var(--status-error)' },
   conflict: { icon: 'git-pull-request', color: 'var(--pr-blocked)' },
   checks: { icon: 'git-pull-request', color: 'var(--pr-blocked)' },
@@ -296,6 +298,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   const { t } = useI18n();
   const data = useOverviewData();
   const reviews = useOverviewReviewRequests();
+  const askingRuns = useTriggeredRunsAskingYou();
   const blockingBySession = useGlobalBlockingRequestsStore((state) => state.bySession);
   const openTrackerItem = useOpenTrackerItem();
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
@@ -346,6 +349,7 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
     const directory = normalizePath(resolveGlobalSessionDirectory(session));
     setCurrentSession(session.id, directory ?? undefined);
     onLeave();
+    revealPanelQuestion(session.id, directory ?? null);
   };
 
   const markDone = (sessions: Session[]) => run(sessions.map((session) => session.id), async () => {
@@ -461,12 +465,12 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
   if (!data.ready) {
     return (
       <div className="flex h-full items-center justify-center text-muted-foreground typography-ui-label">
-        {t('sessions.sidebar.group.empty.loadingSessions')}
+        {data.failed ? t('sessions.sidebar.group.empty.loadFailed') : t('sessions.sidebar.group.empty.loadingSessions')}
       </div>
     );
   }
 
-  const waitingCount = sections.waiting.length;
+  const waitingCount = sections.waiting.length + askingRuns.length;
   const workingCount = sections.working.length + sections.stalled.length;
   const groups = groupByProject(data, sections);
   const groupOpen = (group: ProjectGroup) => groups.length === 1 || openProjects.has(group.label);
@@ -524,6 +528,19 @@ export function OverviewPage({ layout, onLeave }: { layout: Layout; onLeave: () 
           />
         );
       })}
+      {askingRuns.map((run) => (
+        <OverviewRow
+          key={run.id}
+          layout={layout}
+          mark={<RowMark mark={WAITING_MARK.question} label={t('workflows.needsYou.question')} />}
+          strong
+          title={run.name}
+          note={t('workflows.needsYou.question')}
+          sub={openQuestionOf(run)?.question ?? null}
+          actions={<Button size="xs" variant="ghost" onClick={() => { openTriggeredRun(run); onLeave(); }}>{t('overview.action.answer')}</Button>}
+          onOpen={() => { openTriggeredRun(run); onLeave(); }}
+        />
+      ))}
       {reviews.items.length > 0 ? (
         <>
           <OverviewRow

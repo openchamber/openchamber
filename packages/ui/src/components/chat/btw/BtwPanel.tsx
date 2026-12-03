@@ -230,9 +230,10 @@ const BtwFrame: React.FC<{
     collapsed?: boolean;
     headerSpinner?: boolean;
     draftHint?: string;
+    maxHeight?: number;
     children?: React.ReactNode;
-}> = ({ actions, onTitleClick, titleClickLabel, collapsed, headerSpinner, draftHint, children }) => (
-    <ComposerFloatingPanel role="dialog" ariaLabel="btw" compact={collapsed} header={<>
+}> = ({ actions, onTitleClick, titleClickLabel, collapsed, headerSpinner, draftHint, maxHeight, children }) => (
+    <ComposerFloatingPanel role="dialog" ariaLabel="btw" compact={collapsed} maxHeight={maxHeight} header={<>
             {onTitleClick ? (
                 <Tooltip>
                     <TooltipTrigger asChild>
@@ -379,13 +380,10 @@ const BtwExpandedSheet: React.FC<{
     const contentRef = React.useRef<HTMLDivElement | null>(null);
     const handleBodyScroll = useAutoScroll(bodyRef, contentRef, !data.isEmpty);
     const BTW_FRAME_CHROME_PX = 48;
-    const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX);
-    const mobileMaxHeight = availableMaxHeight !== undefined
-        ? Math.max(120, availableMaxHeight - BTW_FRAME_CHROME_PX)
-        : undefined;
+    const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, true);
 
     return (
-        <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false}>
+        <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false} maxHeight={frameMaxHeight}>
             <ChatSurfaceProvider mode="peek">
                 <ChatTranscriptDirectoryContext.Provider value={sessionRef.directory}>
                     <BtwMessages
@@ -394,7 +392,6 @@ const BtwExpandedSheet: React.FC<{
                         bodyRef={bodyRef}
                         contentRef={contentRef}
                         onBodyScroll={handleBodyScroll}
-                        maxHeight={mobileMaxHeight}
                     />
                 </ChatTranscriptDirectoryContext.Provider>
             </ChatSurfaceProvider>
@@ -408,8 +405,7 @@ const BtwMessages: React.FC<{
     bodyRef: React.RefObject<HTMLDivElement | null>;
     contentRef: React.RefObject<HTMLDivElement | null>;
     onBodyScroll: (event: React.UIEvent<HTMLDivElement>) => void;
-    maxHeight?: number;
-}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll, maxHeight }) => {
+}> = ({ sessionRef, data, bodyRef, contentRef, onBodyScroll }) => {
     const { t } = useI18n();
     const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
     useDropSettledFormDrafts({ sessionId: sessionRef.btwSessionId, directory: sessionRef.directory }, data.sessionForms, data.sessionRecoveredQuestions, runtimeKey);
@@ -432,7 +428,6 @@ const BtwMessages: React.FC<{
             data-scroll-shadow="true"
             data-selection-menu-boundary="true"
             outerClassName="max-h-[min(55vh,520px)] min-h-0"
-            outerStyle={maxHeight !== undefined ? { maxHeight } : undefined}
             className="px-3 py-1"
             disableHorizontal
         >

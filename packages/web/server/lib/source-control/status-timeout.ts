@@ -1,11 +1,11 @@
-export const STATUS_RESOLVE_TIMEOUT_MS = 12_000;
+const STATUS_RESOLVE_TIMEOUT_MS = 12_000;
 
-export const withTimeout = async <Value>(promise: Promise<Value>, timeoutMs: number, label: string) => {
+export const withStatusTimeout = async <Value>(promise: Promise<Value>, label: string) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
-      reject(Object.assign(new Error(`${label} timed out after ${timeoutMs}ms`), { code: 'ETIMEDOUT' }));
-    }, timeoutMs);
+      reject(Object.assign(new Error(`${label} timed out after ${STATUS_RESOLVE_TIMEOUT_MS}ms`), { code: 'ETIMEDOUT' }));
+    }, STATUS_RESOLVE_TIMEOUT_MS);
     timer.unref?.();
   });
   try {

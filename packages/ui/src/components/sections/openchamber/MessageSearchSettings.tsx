@@ -18,7 +18,6 @@ import {
 import { useUIStore } from '@/stores/useUIStore';
 
 const STATUS_POLL_MS = 2_000;
-const REASONING_WALK_GRACE_POLLS = 3;
 
 type StatusView =
   | { kind: 'loading' }
@@ -44,27 +43,18 @@ export const MessageSearchSettings: React.FC = () => {
   const { t } = useI18n();
   const enabled = useUIStore((state) => state.messageSearchEnabled);
   const setEnabled = useUIStore((state) => state.setMessageSearchEnabled);
-  const reasoning = useUIStore((state) => state.messageSearchReasoningEnabled);
-  const setReasoning = useUIStore((state) => state.setMessageSearchReasoningEnabled);
   const [view, setView] = React.useState<StatusView>({ kind: 'loading' });
   const [working, setWorking] = React.useState(false);
 
-  const previousReasoningRef = React.useRef(reasoning);
   React.useEffect(() => {
-    const expectWalk = enabled && reasoning && !previousReasoningRef.current;
-    previousReasoningRef.current = reasoning;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let grace = expectWalk ? REASONING_WALK_GRACE_POLLS : 0;
     const poll = () => {
       readMessageSearchStatus(controller.signal)
         .then((status) => {
           if (controller.signal.aborted) return;
           setView({ kind: 'ready', status });
-          if (status.index?.backfill.state === 'running') grace = 0;
-          const waitForWalk = grace > 0;
-          grace -= 1;
-          if (!isSettled(status, enabled) || waitForWalk) timer = setTimeout(poll, STATUS_POLL_MS);
+          if (!isSettled(status, enabled)) timer = setTimeout(poll, STATUS_POLL_MS);
         })
         .catch(() => {
           if (!controller.signal.aborted) setView({ kind: 'error' });
@@ -75,7 +65,7 @@ export const MessageSearchSettings: React.FC = () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [enabled, reasoning]);
+  }, [enabled]);
 
   const handleDelete = React.useCallback(() => {
     setWorking(true);
@@ -126,15 +116,6 @@ export const MessageSearchSettings: React.FC = () => {
         info={t('settings.openchamber.messageSearch.field.enabledInfo')}
       />
       <SettingsInset>
-        <SettingsCheckboxRow
-          settingsItem="chat.message-search-reasoning"
-          checked={enabled && reasoning}
-          onChange={setReasoning}
-          disabled={!enabled || unsupported}
-          label={t('settings.openchamber.messageSearch.field.reasoning')}
-          ariaLabel={t('settings.openchamber.messageSearch.field.reasoning')}
-          info={t('settings.openchamber.messageSearch.field.reasoningInfo')}
-        />
         <SettingsFieldRow label={t('settings.openchamber.messageSearch.field.index')}>
           {enabled ? (
             <Button

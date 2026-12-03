@@ -699,28 +699,23 @@ export const CommandPalette: React.FC = () => {
 
   const messageSearchEnabled = useUIStore((state) => state.messageSearchEnabled);
   const messageSearchSupported = messageSearchEnabled && !isVSCodeRuntime();
-  const reasoningIndexed = useUIStore((state) => state.messageSearchReasoningEnabled);
-  const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
-  const reasoningSearchable = reasoningIndexed && showReasoningTraces;
   const { state: messageSearch, loadMore: loadMoreMessages } = useMessageSearch({
     query: trimmedQuery,
     enabled: isCommandPaletteOpen && messageSearchSupported,
     limit: view === 'messages' ? MESSAGE_PAGE_SIZE : MESSAGE_PREVIEW_LIMIT,
-    includeReasoning: showReasoningTraces,
     lifecycle: 'all',
   });
   const { state: archivedMessageSearch, loadMore: loadMoreArchivedMessages } = useMessageSearch({
     query: trimmedQuery,
     enabled: isCommandPaletteOpen && messageSearchSupported,
     limit: view === 'messages' ? MESSAGE_PAGE_SIZE : MESSAGE_PREVIEW_LIMIT,
-    includeReasoning: showReasoningTraces,
     lifecycle: 'archived',
   });
   const [unavailableStatus, setUnavailableStatus] = React.useState<MessageSearchServerStatus['state'] | null>(null);
   const [runtimeGeneration, setRuntimeGeneration] = React.useState(0);
   React.useEffect(() => subscribeRuntimeEndpointChanged(() => setRuntimeGeneration((generation) => generation + 1)), []);
   const runtimeKey = getRuntimeKey();
-  const unavailableProbeKey = `${runtimeKey}\u0000${runtimeGeneration}\u0000${debouncedQuery}\u0000${showReasoningTraces}`;
+  const unavailableProbeKey = `${runtimeKey}\u0000${runtimeGeneration}\u0000${debouncedQuery}`;
   const unavailableProbeKeyRef = React.useRef(unavailableProbeKey);
   unavailableProbeKeyRef.current = unavailableProbeKey;
   React.useEffect(() => {
@@ -742,7 +737,6 @@ export const CommandPalette: React.FC = () => {
   }, [isCommandPaletteOpen, messageSearch.status, messageSearchSupported, unavailableProbeKey]);
   const messageHits = ('hits' in messageSearch ? messageSearch.hits : []).flatMap((hit) => {
     if (!isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)) return [];
-    if (hit.role === 'reasoning' && !reasoningSearchable) return [];
     if (archivedSessionIds.has(hit.sessionId)) return [{ ...hit, archived: true }];
     if (activeSessionIds.has(hit.sessionId)) return [{ ...hit, archived: false }];
     return [hit];
@@ -754,7 +748,6 @@ export const CommandPalette: React.FC = () => {
     !listedMessageKeys.has(`${hit.role}:${hit.id}`)
     && !activeSessionIds.has(hit.sessionId)
     && isSessionDirectoryAdmitted(hit.directory, projects, worktreesByProject)
-    && (hit.role !== 'reasoning' || reasoningSearchable)
   )) : [];
   const moreArchivedMessages = archivedAnswerUsable && archivedMessageSearch.status === 'ready' && archivedMessageSearch.next !== null;
 
@@ -897,7 +890,7 @@ export const CommandPalette: React.FC = () => {
   const handleOpenMessage = React.useCallback(
     (hit: MessageSearchHit) => {
       close();
-      requestReasoningReveal(hit.role === 'reasoning' ? hit.id : null);
+      requestReasoningReveal(null);
       void openSessionLink(hit.sessionId, hit.id);
     },
     [close],

@@ -19,10 +19,12 @@ export interface EnterprisePolicy {
   relayUrl: string | null;
   jev: { url: string; model: string | null; apiKey: string | null } | null;
   allowNetworkAccess: boolean;
+  allowWebhooks: boolean;
   allowedExtensions: string[];
   allowLocalExtensions: boolean;
   opencodeBinary: string | null;
   hideBuiltinSkillCatalogs: boolean;
+  desktopBackgroundServer: boolean;
 }
 
 export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary'> & { networkAccessBlocked: boolean };
@@ -50,11 +52,13 @@ const policyFileSchema = z.object({
   organization: optionalText,
   relayUrl: optionalText,
   allowNetworkAccess: z.boolean().optional(),
+  allowWebhooks: z.boolean().optional(),
   allowedExtensions: z.array(z.string().trim().min(1)).max(200).optional(),
   allowLocalExtensions: z.boolean().optional(),
   jev: z.object({ url: optionalText, model: optionalText, apiKey: optionalText }).optional(),
   opencodeBinary: optionalText,
   hideBuiltinSkillCatalogs: z.boolean().optional(),
+  desktopBackgroundServer: z.boolean().optional(),
 }).refine((policy) => !policy.jev || policy.jev.url || (!policy.jev.model && !policy.jev.apiKey), {
   message: '"jev" needs a "url"',
   path: ['jev'],
@@ -74,17 +78,19 @@ const parsePolicyFile = (text: string) => {
     const field = issue.path.length > 0 ? `"${issue.path.join('.')}": ` : '';
     throw new Error(`${field}${issue.message}`);
   }
-  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs } = parsed.data;
+  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowWebhooks, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs, desktopBackgroundServer } = parsed.data;
   return {
     enterpriseMode: enterpriseMode === true,
     organization: organization ?? null,
     relayUrl,
     allowNetworkAccess,
+    allowWebhooks,
     allowedExtensions,
     allowLocalExtensions,
     jev: jev?.url ? { url: jev.url, model: jev.model ?? null, apiKey: jev.apiKey ?? null } : undefined,
     opencodeBinary: opencodeBinary ?? null,
     hideBuiltinSkillCatalogs: hideBuiltinSkillCatalogs === true,
+    desktopBackgroundServer,
   };
 };
 
@@ -162,10 +168,12 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
       relayUrl: null,
       jev: null,
       allowNetworkAccess: false,
+      allowWebhooks: false,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: true,
+      desktopBackgroundServer: false,
     };
   }
 
@@ -181,6 +189,8 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
   const relayUrl = fromFile?.relayUrl ?? (fileGoverns ? null : envString(env, 'OPENCHAMBER_RELAY_URL'));
   const allowNetworkAccess = fromFile?.allowNetworkAccess
     ?? (fileGoverns ? false : envFlag(env, 'OPENCHAMBER_ALLOW_NETWORK_ACCESS'));
+  const allowWebhooks = fromFile?.allowWebhooks
+    ?? (fileGoverns ? false : envFlag(env, 'OPENCHAMBER_ALLOW_WEBHOOKS'));
   const allowedExtensions = fromFile?.allowedExtensions
     ?? (fileGoverns ? [] : envList(env, 'OPENCHAMBER_ALLOWED_EXTENSIONS'));
   const allowLocalExtensions = fromFile?.allowLocalExtensions
@@ -194,10 +204,12 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
     relayUrl,
     jev,
     allowNetworkAccess,
+    allowWebhooks,
     allowedExtensions,
     allowLocalExtensions,
     opencodeBinary: fromFile?.opencodeBinary ?? null,
     hideBuiltinSkillCatalogs: fromFile?.hideBuiltinSkillCatalogs === true,
+    desktopBackgroundServer: fromFile?.desktopBackgroundServer !== false,
   };
 };
 
@@ -206,6 +218,11 @@ export const isEnterpriseMode = (options?: EnterprisePolicyOptions) => readEnter
 export const isNetworkAccessBlocked = (options?: EnterprisePolicyOptions) => {
   const policy = readEnterprisePolicy(options);
   return policy.enterpriseMode && !policy.allowNetworkAccess;
+};
+
+export const areWebhooksBlocked = (options?: EnterprisePolicyOptions) => {
+  const policy = readEnterprisePolicy(options);
+  return policy.enterpriseMode && !policy.allowWebhooks;
 };
 
 export const NETWORK_ACCESS_BLOCKED_ERROR = 'Enterprise mode keeps OpenChamber on this machine: it does not listen on a network address. '
@@ -219,7 +236,7 @@ export const publicEnterprisePolicy = (options?: EnterprisePolicyOptions): Publi
 const MCP_INTEGRATION_ID = /^mcp_[0-9a-f]{16}$/;
 const ATTEMPT_ID = /^[A-Za-z0-9_-]+$/;
 
-const routeSegments = (requestPath: string) => {
+export const routeSegments = (requestPath: string) => {
   const [pathOnly = ''] = String(requestPath).split(/[?#;]/, 1);
   const segments = [];
   for (const raw of pathOnly.split(/[\\/]/)) {

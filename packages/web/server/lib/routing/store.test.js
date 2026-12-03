@@ -1,11 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRoutingStore, parseEffectiveConfig, resolveEffectiveConfig, toStoredConfig } from './store.js';
 import { BUILTIN_CATEGORIES } from './defaults.js';
 
-const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'routing-store-'));
+const tempDirs = [];
+const tempDir = async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'routing-store-'));
+  tempDirs.push(directory);
+  return directory;
+};
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
+});
 
 const sampleConfig = (patch = {}) => ({
   enabled: true,

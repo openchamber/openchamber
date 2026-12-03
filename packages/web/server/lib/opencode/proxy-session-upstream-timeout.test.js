@@ -60,6 +60,7 @@ const createRequestDouble = (url = '/api/session', headers = {}) => ({
   headers,
   originalUrl: url,
   url,
+  query: Object.fromEntries(new URL(url, 'http://localhost').searchParams),
   get: (name) => headers[String(name).toLowerCase()],
   on: () => undefined,
   off: () => undefined,

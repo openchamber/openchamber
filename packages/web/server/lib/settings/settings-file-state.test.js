@@ -19,10 +19,14 @@ const fixture = async ({ onChange, readFile = fs.readFile } = {}) => {
     darkThemeId: { value: 'first', updatedAt: 1 },
   } }));
   let reads = 0;
+  let validations = 0;
   const state = createSettingsFileState({
     fsPromises: { ...fs, readFile: (...args) => { reads++; return readFile(...args); } },
     path, settingsFilePath, preferencesFilePath,
-    sanitizeSettingsUpdate: (document) => Object.fromEntries(Object.entries(document).filter(([, value]) => typeof value === 'string')),
+    sanitizeSettingsUpdate: (document) => {
+      validations++;
+      return Object.fromEntries(Object.entries(document).filter(([, value]) => typeof value === 'string'));
+    },
     logger: { warn: () => {} },
   });
   const clock = folderWatchHarness();
@@ -34,10 +38,61 @@ const fixture = async ({ onChange, readFile = fs.readFile } = {}) => {
     await fs.rm(root, { recursive: true, force: true });
   });
   const settle = async () => { await watch.check(); await watch.check(); };
-  return { root, settingsFilePath, preferencesFilePath, state, watch, clock, changes, reads: () => reads, settle };
+  return { root, settingsFilePath, preferencesFilePath, state, watch, clock, changes, reads: () => reads, validations: () => validations, settle };
 };
 
 describe('settings file state', () => {
+  it('does not move aside a valid preference file published after a blank read', async () => {
+    const observedBlank = Promise.withResolvers();
+    const resumeRead = Promise.withResolvers();
+    const { preferencesFilePath, state } = await fixture({
+      async readFile(filePath, ...args) {
+        const text = await fs.readFile(filePath, ...args);
+        if (path.basename(filePath) === 'preferences.json' && text === '\0') {
+          observedBlank.resolve();
+          await resumeRead.promise;
+        }
+        return text;
+      },
+    });
+    await fs.writeFile(preferencesFilePath, '\0');
+    const read = state.read('preferences');
+    try {
+      await observedBlank.promise;
+      const replacement = { version: 1, fields: { darkThemeId: { value: 'replacement', updatedAt: 2 } } };
+      await fs.writeFile(preferencesFilePath, JSON.stringify(replacement));
+      resumeRead.resolve();
+      await expect(read).resolves.toMatchObject({ status: 'ok', document: replacement.fields });
+      expect(JSON.parse(await fs.readFile(preferencesFilePath, 'utf8'))).toEqual(replacement);
+      expect(state.takeSetAsideFiles()).toEqual([]);
+    } finally {
+      resumeRead.resolve();
+      await read;
+    }
+  });
+
+  it('reads settings and preferences saved by an editor that writes a byte order mark', async () => {
+    const { settingsFilePath, preferencesFilePath, state } = await fixture();
+    await fs.writeFile(settingsFilePath, '\uFEFF' + JSON.stringify({ lightThemeId: 'from-notepad' }));
+    await fs.writeFile(preferencesFilePath, '\uFEFF' + JSON.stringify({ version: 1, fields: { darkThemeId: { value: 'from-notepad', updatedAt: 2 } } }));
+    expect(await state.read('settings')).toMatchObject({ status: 'ok', document: { lightThemeId: 'from-notepad' } });
+    expect((await state.read('preferences')).status).toBe('ok');
+  });
+
+  it('validates a settings file once per content and still rejects a changed invalid one', async () => {
+    const { settingsFilePath, state, validations } = await fixture();
+    const first = await state.read('settings');
+    first.document.lightThemeId = 'mutated by a caller';
+    const before = validations();
+    for (let index = 0; index < 5; index++) {
+      const again = await state.read('settings');
+      expect(again).toMatchObject({ status: 'ok', document: { lightThemeId: 'first' } });
+    }
+    expect(validations()).toBe(before);
+    await fs.writeFile(settingsFilePath, '{"lightThemeId":7}');
+    expect((await state.read('settings')).status).toBe('failed');
+  });
+
   it('does not let a late publication acknowledgment replace a newer externally read snapshot', async () => {
     const { state, settingsFilePath, settle, changes } = await fixture();
     const revision = state.getRevision('settings');
@@ -260,5 +315,47 @@ describe('settings file state with the real sanitizer', () => {
       preferences: { version: 1, fields: {} },
     });
     expect((await state.read('settings')).status).toBe('failed');
+  });
+
+  it('still refuses a nonempty usage map that holds only malformed entries', async () => {
+    const original = { version: 1, fields: { usageExpandedFamilies: { value: { claude: 42 }, updatedAt: 1 } } };
+    const state = await legacyFixture({ settings: {}, preferences: original });
+    expect((await state.read('preferences')).status).toBe('failed');
+  });
+
+  it('reads and prepares writes for settings.json and preferences.json holding empty usage and effort maps', async () => {
+    const state = await legacyFixture({
+      settings: {
+        lightThemeId: 'first',
+        usageSelectedModels: {},
+        usageCollapsedFamilies: {},
+        usageExpandedFamilies: {},
+        usageModelGroups: {},
+        recentEfforts: {},
+        lastUsedEfforts: {},
+      },
+      preferences: {
+        version: 1,
+        fields: {
+          usageSelectedModels: { value: {}, updatedAt: 1 },
+          usageCollapsedFamilies: { value: { anthropic: [] }, updatedAt: 1 },
+          usageExpandedFamilies: { value: { claude: [] }, updatedAt: 1 },
+          usageModelGroups: { value: {}, updatedAt: 1 },
+          recentEfforts: { value: {}, updatedAt: 1 },
+          lastUsedEfforts: { value: {}, updatedAt: 1 },
+        },
+      },
+    });
+
+    const settingsRead = await state.read('settings');
+    expect(settingsRead.status).toBe('ok');
+    expect(settingsRead.document.lightThemeId).toBe('first');
+    expect(state.isUnreadable('settings')).toBe(false);
+    expect((await state.readForWrite('settings')).status).toBe('ok');
+
+    const preferencesRead = await state.read('preferences');
+    expect(preferencesRead.status).toBe('ok');
+    expect(state.isUnreadable('preferences')).toBe(false);
+    expect((await state.readForWrite('preferences')).status).toBe('ok');
   });
 });

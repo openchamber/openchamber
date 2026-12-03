@@ -90,6 +90,9 @@ const requireSigned = (filePath) => {
   if (!hasAuthenticodeSignature(filePath)) throw new Error(`Not signed: ${filePath}`);
 };
 
+const NOTIFIER_EXE = 'openchamber-notifier.exe';
+const notifierPath = (unpackedDir) => path.join(unpackedDir, 'resources', 'notifier', NOTIFIER_EXE);
+
 const buildApp = (arch, outDir) => {
   fs.rmSync(outDir, { recursive: true, force: true });
   runPackage(arch, 'collect', outDir, []);
@@ -97,14 +100,19 @@ const buildApp = (arch, outDir) => {
   const actual = readPeArchitecture(path.join(outDir, APP_EXE));
   if (actual !== arch) throw new Error(`${APP_EXE} is ${actual}, expected ${arch}`);
   if (!fs.existsSync(path.join(outDir, UNINSTALLER_EXE))) throw new Error('electron-builder produced no uninstaller');
+  fs.copyFileSync(notifierPath(path.join(ELECTRON_DIR, 'dist', unpackedDirName(arch))), path.join(outDir, NOTIFIER_EXE));
+  const notifierArch = readPeArchitecture(path.join(outDir, NOTIFIER_EXE));
+  if (notifierArch !== arch) throw new Error(`${NOTIFIER_EXE} is ${notifierArch}, expected ${arch}`);
 };
 
 const buildInstaller = (arch, unpackedDir, signedDir) => {
   requireSigned(path.join(signedDir, APP_EXE));
   requireSigned(path.join(signedDir, UNINSTALLER_EXE));
+  requireSigned(path.join(signedDir, NOTIFIER_EXE));
   const actual = readPeArchitecture(path.join(signedDir, APP_EXE));
   if (actual !== arch) throw new Error(`Signed ${APP_EXE} is ${actual}, expected ${arch}`);
   fs.copyFileSync(path.join(signedDir, APP_EXE), path.join(unpackedDir, APP_EXE));
+  fs.copyFileSync(path.join(signedDir, NOTIFIER_EXE), notifierPath(unpackedDir));
   runPackage(arch, 'assemble', signedDir, ['--prepackaged', unpackedDir]);
 };
 

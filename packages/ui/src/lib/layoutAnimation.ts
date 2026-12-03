@@ -1,5 +1,5 @@
 
-export const LAYOUT_ANIMATION_MS = 240;
+export const LAYOUT_ANIMATION_MS = 180;
 export const LAYOUT_ANIMATION_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)';
 
 const ROOT_ATTRIBUTE = 'data-panel-animating';

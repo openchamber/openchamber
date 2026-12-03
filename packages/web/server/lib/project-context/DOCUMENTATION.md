@@ -150,9 +150,9 @@ never fails the list. `knowledge.save` answers a plan saved without the
 section with a `warning`, so the agent adds it in the same turn.
 
 Agents tick steps with their own file tools, which announce nothing, so the
-Plans tab re-reads the list while it is on screen. Listing therefore costs one
-`stat` per plan: a file is read and parsed again only when its modification
-time or size changed. Clients receive the counts, never the text.
+Plans tab re-reads the list while it is on screen. Listing therefore opens and
+checks each plan file once: it is read and parsed again only when its identity,
+modification time or size changed. Clients receive the counts, never the text.
 
 `planSessions` records the session a plan was last sent to with Implement or
 Improve (`PUT .../plans/:planId/session`), so its card leads there. It is a map
@@ -209,7 +209,14 @@ by default, or the `plansDir` the team config (`<repo>/.openchamber/project.json
 see `packages/web/server/lib/projects`) names instead of it (the custom folder
 replaces the default outright; moving files between the two is the user's job). `readContext` appends them after the personal ones,
 each marked `source: "shared"` (personal ones get `source: "personal"`), and
-reports the folder as `sharedPlansDir`. A shared plan is addressed as
+reports the folder as `sharedPlansDir`. When the folder cannot be resolved or
+listed (an unreadable or broken team config, an unreadable folder), the context
+still carries notes, todos and personal plans, leaves out every shared plan,
+and names the reason in `sharedPlansError`; the client keeps the shared plans it
+last had and shows the reason. Failing the whole read instead made a merge
+conflict in the team config take the notes and todos down with it, and made a
+personal plan saved meanwhile report failure after it was written. An
+operation on a shared plan still fails with that reason. A shared plan is addressed as
 `shared:<file>` when no manifest entry claims it; its title is parsed from the
 file on every list, and `readPlan` / `updatePlan` / `deletePlan` work on the
 file directly (an update writes the raw document verbatim, so a plan another
@@ -264,6 +271,19 @@ Clients re-read authoritative context for the visible owner. This is a commit no
 
 ## Invariants
 
+- **Plan files are opened, never followed.** Every read and write of a plan
+  file (`plan-file.ts`) opens it without following a symbolic link and without
+  blocking on a FIFO, then checks the open handle is a regular file; a link or
+  any other kind of file reads as missing, so a plan in a team repository
+  cannot read or overwrite a file outside it. Writes go through that handle
+  (truncate and write) instead of reopening the path. Platforms without
+  `O_NOFOLLOW` compare the handle's identity with an `lstat` taken before.
+- **Plan reads are bounded before buffering.** A plan file is read up to
+  `PLAN_FILE_MAX_BYTES` (four bytes per character of the body limit). Opening a
+  larger plan fails; the list shows its title from that prefix and no progress.
+- **Sharing never lands on an existing name.** A free name is one `lstat` does
+  not find, so a dangling link counts as taken, and the cross-device fallback
+  copies with `COPYFILE_EXCL`.
 - **Plan file identity includes its folder.** Personal and shared plans may
   have the same base name because their files live in separate directories.
 - **Store tokens include a server-run prefix.** A token from an earlier run

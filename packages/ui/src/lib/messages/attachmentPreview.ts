@@ -76,7 +76,7 @@ const attachmentDisplayName = (filename: string | undefined): string => {
     return attachmentBasename(filename);
 };
 
-type AttachmentFile = { mime?: string; url?: string; filename?: string };
+type AttachmentFile = { mime?: string; url?: string; filename?: string; inlineImage?: Blob };
 
 const isFileUrl = (url: string): boolean => url.toLowerCase().startsWith('file://');
 
@@ -87,7 +87,7 @@ export type AttachmentOpenTarget =
 
 const imageGalleryOf = (files: readonly AttachmentFile[]) => files.flatMap((part) => (
     part.url && part.mime?.startsWith('image/') && !isFileUrl(part.url)
-        ? [{ url: part.url, mimeType: part.mime, filename: attachmentDisplayName(part.filename) }]
+        ? [{ url: part.url, blob: part.inlineImage, mimeType: part.mime, filename: attachmentDisplayName(part.filename) }]
         : []
 ));
 
@@ -117,6 +117,7 @@ export const resolveAttachmentOpenTarget = (
                 metadata: { tool: 'image-preview', filename, mime },
                 image: {
                     url: file.url,
+                    blob: file.inlineImage,
                     mimeType: mime,
                     filename,
                     gallery,

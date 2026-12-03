@@ -27,6 +27,49 @@ Een gestopte of mislukte run kunt u voortzetten met **Hervatten**. Agents die al
 
 Agents van een lopende workflow kunnen zelf geen workflow starten.
 
+## Stappen en vragen in een script
+
+De agent schrijft het script, en naast `agent()` kan hij twee aanroepen gebruiken voor runs die lang duren:
+
+- `step(name, fn)` voert een stuk gewone code één keer uit en bewaart het resultaat. Gaat de run verder na een herstart of met **Hervatten**, dan krijgt hij het bewaarde resultaat terug zonder de code opnieuw uit te voeren. Alles wat elke keer een andere waarde geeft, zoals de huidige tijd, hoort in een stap.
+- `ask(question, { choices })` pauzeert de run en stelt u een vraag. Het geeft `{ choice, note }` terug: `choice` is het gekozen antwoord, of `null` als u alleen een notitie schreef, en `note` is wat u schreef. Zonder `choices` antwoordt u in eigen woorden, die terugkomen als `note`.
+
+Een script dat eerst vraagt voordat het iets verandert:
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Een vraag beantwoorden
+
+Zolang een run op u wacht, toont hij **Wacht op je antwoord**. Waar u antwoordt, hangt af van hoe de run begon:
+
+- een run die de agent in een chat voorstelde: op de kaart van de run in die chat
+- een run die u vanuit het Workflows-paneel startte, of een die een trigger startte: bij de run in het paneel **Workflows**
+
+Kies een antwoord, voeg desgewenst een notitie toe en kies **Antwoord versturen**. De vraag verschijnt ook onder **Wacht op jou** en komt binnen als pushmelding als u die hebt aangezet (zie [Meldingen](/nl/notifications/)). Beide openen de plek waar u antwoordt. Op een telefoon antwoordt u op het tabblad **Workflows** van de rechterlade.
+
+## Runs gaan verder na een herstart
+
+Een run die alleen op uw antwoorden wacht, slaat op waar hij was en geeft zijn geheugen vrij. Hij gaat verder zodra u antwoordt, ook dagen later.
+
+Herstart of update OpenChamber terwijl een run bezig is, dan gaat de run verder op hetzelfde punt zodra OpenChamber terug is. Agents die al antwoordden houden hun antwoord, agents die nog bezig waren worden weer opgepakt, en afgeronde stappen draaien niet opnieuw.
+
 ## Runs starten zonder goedkeuring
 
 Onder **Workflowtool** bepaalt **Runs starten zonder mijn goedkeuring** of een run die de agent start op uw klik wacht:
@@ -58,6 +101,48 @@ Workflowagents verschijnen niet in de sessiezijbalk, omdat één run er honderd 
 Vraag de agent een workflow op te slaan die u later opnieuw wilt uitvoeren. Hij wordt bewaard als `.openchamber/workflows/<name>.js` in het project, zodat u hem met de rest van de repository kunt committen.
 
 Voer een opgeslagen workflow uit via **Opgeslagen workflows** in de runkiezer van het paneel. Hij start meteen, in de open sessie of in een nieuwe, en het rapport komt terug in die sessie. U kunt de agent ook vragen hem op naam uit te voeren.
+
+## Een opgeslagen workflow vanzelf laten starten
+
+Een opgeslagen workflow kan vanzelf starten volgens een schema of wanneer er iets gebeurt. Vraag de agent triggers toe te voegen, en hij schrijft ze in de `meta` van het script:
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Een workflow kan tot 10 triggers van deze soorten hebben:
+
+- `{ cron, timezone }`: een schema in cron-formaat, hier om 9:00 op werkdagen. Zonder `timezone` geldt de tijdzone van de server. Een tijdstip dat voorbijging terwijl OpenChamber uit stond, wordt niet ingehaald.
+- `{ event: 'pr', args: { url } }`: wijzigingen in een pull request: checks mislukken of slagen, er ontstaat een mergeconflict, iemand reageert of reviewt, of hij wordt gemerged of gesloten.
+- een gebeurtenis waarop een geïnstalleerde [extensie](/nl/extensions/) kan wachten. De agent weet welke uw extensies aanbieden.
+
+### De triggers aanzetten
+
+Een workflow start nooit vanzelf voordat u dat op deze machine toestaat. Een workflow die met de repository meekwam, wacht net zo op u.
+
+1. Open het paneel **Workflows**, open de runkiezer en kies **Opgeslagen workflows en triggers**.
+2. Zet de schakelaar naast de workflow aan (de tooltip zegt **Vanzelf starten wanneer een trigger afgaat**) en kies **Toestaan**.
+
+De rij toont dan elke trigger met het volgende geplande tijdstip, en wat er gebeurde toen er voor het laatst een afging: **Gestart**, **Overgeslagen** of **Niet gestart**, met de reden. Elke wijziging in het bestand zet de workflow uit tot u hem weer aanzet, zodat een gewijzigd script nooit draait voordat u het hebt toegestaan.
+
+### Hoe een getriggerde run werkt
+
+- Van een workflow staat telkens één getriggerde run open, tenzij `concurrency` in `meta` er meer toestaat, tot 10. Een schema dat afgaat terwijl er nog een run open is, wordt overgeslagen. Een gebeurtenis wacht in plaats daarvan en start als de run klaar is. Er wachten tot 5 gebeurtenissen, een zesde laat de oudste vallen, en het paneel toont een wachtende gebeurtenis als **Wacht sinds** met de reden. De schakelaar uitzetten wist de wachtende gebeurtenissen.
+- Een getriggerde run hoort bij geen enkele sessie. U vindt hem in de runkiezer onder **Vanzelf gestart**. Zijn rapport gaat naar geen enkele chat, en er komt geen melding als hij klaar is; lees het log en het resultaat in het paneel.
+- Zijn agents starten met het standaardmodel en de standaardagent van het project, tenzij het script andere noemt. Ze verschijnen niet in de sessiezijbalk; u opent ze vanuit de run.
+- Zijn vragen wachten bij de run in het Workflows-paneel en onder **Wacht op jou**.
+- De desktop-app op macOS, Windows en in de Linux-builds `.deb` en `.rpm` laat zijn server doorwerken nadat u de app afsluit (zie [Installatie](/nl/install/)), dus schema's en gebeurtenissen starten ook met het venster dicht runs. Elders gaan triggers alleen af zolang de OpenChamber-server draait.
+
+## Starten via een webhook
+
+Een webhook is nog een trigger: een opgeslagen workflow kan starten wanneer GitHub, GitLab, Linear, Sentry, Stripe of een andere dienst hem een gebeurtenis stuurt. Vraag de agent een webhooktrigger aan de workflow toe te voegen en zet de workflow daarna aan met zijn schakelaar in **Opgeslagen workflows en triggers**, net als hierboven. De rij toont dan het adres van de workflow. Voor GitHub en GitLab maakt OpenChamber ook een geheim: plak het adres en het geheim in de dienst, of druk op **Registreren op GitHub** voor een GitHub-repository. Linear, Sentry en Stripe maken het geheim zelf zodra u daar het adres toevoegt; plak het in het paneel, want tot dan wordt elke gebeurtenis geweigerd. Zolang uw computer uit staat, wachten gebeurtenissen tot 48 uur op de OpenChamber-relay en starten ze de workflow wanneer hij terug is. De relay bewaart ze versleuteld voor uw machine.
+
+Wie die gebeurtenissen in de dienst kan maken, schrijft de tekst die de agents van de workflow lezen. Houd `readOnly: true` op de trigger tenzij de agents bestanden moeten wijzigen: dan kunnen ze bestanden in het project alleen lezen. **Recente leveringen** in het paneel toont elke levering en wat ermee gebeurde.
 
 ## Gerelateerd
 

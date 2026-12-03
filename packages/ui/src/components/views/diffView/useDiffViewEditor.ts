@@ -23,21 +23,22 @@ interface DiffViewEditorOptions {
 }
 
 export function useDiffViewEditor({
-    setDiffLayoutForAllFiles, rootDirectory, effectiveDirectory, git, activeDiffStaged, setDiff, files,
+    setDiffLayoutForAllFiles, rootDirectory, effectiveDirectory: defaultDirectory, git, activeDiffStaged, setDiff, files,
     openContextFileAtLine, setComparisonRetryRevision,
 }: DiffViewEditorOptions) {
     const handleHeaderLayoutChange = React.useCallback((mode: DiffViewMode) => {
         setDiffLayoutForAllFiles(mode === 'side-by-side' ? 'side-by-side' : 'inline');
     }, [setDiffLayoutForAllFiles]);
 
-    const [openingEditorFilePath, setOpeningEditorFilePath] = React.useState<string | null>(null);
+    const [opening, setOpening] = React.useState<{ directory: string; path: string } | null>(null);
 
-    const openFileInEditorAtChange = React.useCallback(async (filePath: string, cachedDiffData: DiffData | null) => {
+    const openFileInEditorAtChange = React.useCallback(async (filePath: string, cachedDiffData: DiffData | null, staged: boolean, directory?: string) => {
+        const effectiveDirectory = directory ?? defaultDirectory;
         if (!rootDirectory || !effectiveDirectory || !filePath) {
             return;
         }
 
-        setOpeningEditorFilePath(filePath);
+        setOpening({ directory: effectiveDirectory, path: filePath });
         const runtimeKey = getRuntimeKey();
         try {
             let targetLine: number | null = null;
@@ -52,7 +53,7 @@ export function useDiffViewEditor({
                 try {
                     const patchResponse = await git.getGitDiff(effectiveDirectory, {
                         path: filePath,
-                        staged: activeDiffStaged,
+                        staged,
                         contextLines: 3,
                     });
                     targetLine = getFirstChangedModifiedLineFromPatch(patchResponse.diff);
@@ -63,7 +64,7 @@ export function useDiffViewEditor({
 
             let diffForNavigation = cachedDiffData;
             if ((targetLine === null || !diffForNavigation) && git.getGitFileDiff) {
-                const response = await git.getGitFileDiff(effectiveDirectory, { path: filePath, staged: activeDiffStaged });
+                const response = await git.getGitFileDiff(effectiveDirectory, { path: filePath, staged });
                 const fetchedDiff = {
                     original: response.original ?? '',
                     modified: response.modified ?? '',
@@ -71,7 +72,7 @@ export function useDiffViewEditor({
                     submodule: response.submodule,
                 };
                 diffForNavigation = fetchedDiff;
-                if (!activeDiffStaged) {
+                if (!staged) {
                     setDiff(effectiveDirectory, filePath, fetchedDiff, runtimeKey);
                 }
             }
@@ -95,13 +96,15 @@ export function useDiffViewEditor({
                 1,
             );
         } finally {
-            setOpeningEditorFilePath((current) => (current === filePath ? null : current));
+            setOpening((current) => (current?.path === filePath && current.directory === effectiveDirectory ? null : current));
         }
-    }, [activeDiffStaged, effectiveDirectory, files, git, openContextFileAtLine, rootDirectory, setDiff]);
-    const handleOpenInEditor = React.useCallback((filePath: string, diffData: DiffData | null) => {
-        void openFileInEditorAtChange(filePath, diffData);
-    }, [openFileInEditorAtChange]);
+    }, [defaultDirectory, files, git, openContextFileAtLine, rootDirectory, setDiff]);
+    const handleOpenInEditor = React.useCallback((filePath: string, diffData: DiffData | null, staged: boolean = activeDiffStaged, directory?: string) => {
+        void openFileInEditorAtChange(filePath, diffData, staged, directory);
+    }, [activeDiffStaged, openFileInEditorAtChange]);
     const handleRetryComparisonDiff = React.useCallback(() => setComparisonRetryRevision((revision) => revision + 1), []);
 
-    return { handleHeaderLayoutChange, openingEditorFilePath, handleOpenInEditor, handleRetryComparisonDiff };
+    return {
+        handleHeaderLayoutChange, openingEditorFilePath: opening?.path ?? null, openingEditor: opening, handleOpenInEditor, handleRetryComparisonDiff,
+    };
 }

@@ -6,6 +6,7 @@ import { PassThrough, Writable } from "node:stream"
 import { test } from "node:test"
 
 import { closeStandLog, deleteSavedDrafts, gitIn, parseStandSessions, readStandSessions, resetProject, resetWorktrees } from "./stand.mjs"
+import { runStep } from "./steps.mjs"
 
 const projectAt = (root) => {
   const project = join(root, "project")
@@ -250,6 +251,31 @@ test("reset restores repository configuration changed by a scenario", () => {
     gitIn(project, ["config", "user.name", "Scenario author"])
     resetWorktrees({ root, project, initialGitConfig })
     assert.equal(readFileSync(join(project, ".git/config"), "utf8"), initialGitConfig)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("reset removes the repositories a scenario made inside the project, nested ones too", async () => {
+  const root = mkdtempSync(join(tmpdir(), "verify-worktree-reset-"))
+  try {
+    const project = projectAt(root)
+    const initialCommit = gitIn(project, ["rev-parse", "HEAD"]).trim()
+    const ctx = { stand: { project }, vars: {} }
+    await runStep({ do: "repository.create", path: "api", files: { "src/index.ts": "export const api = 1\n" } }, ctx)
+    await runStep({ do: "repository.create", path: "api/vendor/lib" }, ctx)
+    assert.equal(gitIn(join(project, "api"), ["log", "--format=%s"]).trim(), "Start api")
+    assert.equal(gitIn(join(project, "api"), ["status", "--porcelain"]).trim(), "?? vendor/")
+    assert.equal(gitIn(join(project, "api/vendor/lib"), ["status", "--porcelain"]).trim(), "")
+    assert.equal(gitIn(project, ["rev-parse", "HEAD"]).trim(), initialCommit)
+    for (const path of ["", ".", "..", "../outside"]) {
+      await assert.rejects(runStep({ do: "repository.create", path }, ctx), /inside the project/)
+    }
+    assert.equal(existsSync(join(root, "outside")), false)
+
+    resetWorktrees({ root, project, initialCommit })
+    assert.equal(existsSync(join(project, "api")), false)
+    assert.equal(gitIn(project, ["status", "--porcelain"]).trim(), "")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -59,6 +59,17 @@ function hasTextField(value: ReturnType<OfflineRecognizer['getResult']>): value 
   return typeof value === 'object' && value !== null && 'text' in value;
 }
 
+function replaceC0(text: string, replace: (char: string) => string) {
+  let result = '';
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) >= 0x20) continue;
+    result += text.slice(start, i) + replace(text.charAt(i));
+    start = i + 1;
+  }
+  return result + text.slice(start);
+}
+
 function hasWaveformInput(stream: OfflineStream | null | undefined): stream is OfflineStream {
   return Boolean(stream) && typeof stream?.acceptWaveform === 'function';
 }
@@ -199,7 +210,8 @@ export class SherpaOfflineRecognizerEngine {
       this.recognizer.decode(stream);
       const result = this.recognizer.getResult(stream);
       const text = hasTextField(result) ? result.text : result;
-      return String(text ?? '').trim();
+      const lines = String(text ?? '').replace(/\r\n/g, '\n');
+      return replaceC0(lines, (char) => char === '\t' || char === '\n' || char === '\r' ? ' ' : '').trim();
     } finally {
       freeQuietly(stream);
     }

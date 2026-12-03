@@ -6,21 +6,26 @@ export type ReplyDraftStorage = {
   save: (draft: UiBlockReplyDraft | null) => void;
 };
 
+type DraftState = {
+  values: UiBlockReplyDraft['values'];
+  chosen: ReadonlyMap<string, string | null>;
+  notes: ReadonlyMap<string, string>;
+  fieldNotes: ReadonlyMap<string, string>;
+  note: string;
+};
+
 export function useReplyDraftPersistence(
   draft: ReplyDraftStorage | undefined,
-  values: UiBlockReplyDraft['values'],
-  chosen: ReadonlyMap<string, string | null>,
-  notes: ReadonlyMap<string, string>,
-  note: string,
+  { values, chosen, notes, fieldNotes, note }: DraftState,
   sent: boolean,
   answered: boolean,
 ) {
   React.useLayoutEffect(() => {
     if (!draft) return;
-    if (answered || (!chosen.size && !notes.size && !note && !Object.keys(values).length)) {
+    if (answered || (!chosen.size && !notes.size && !fieldNotes.size && !note && !Object.keys(values).length)) {
       draft.save(null);
     } else if (!sent) {
-      draft.save({ chosen: [...chosen], notes: [...notes], note, values });
+      draft.save({ chosen: [...chosen], notes: [...notes], fieldNotes: [...fieldNotes], note, values });
     }
-  }, [draft, chosen, notes, note, values, sent, answered]);
+  }, [draft, chosen, notes, fieldNotes, note, values, sent, answered]);
 }

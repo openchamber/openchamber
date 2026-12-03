@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import {
   getAuthEntry,
@@ -167,7 +168,7 @@ export const createMiniMaxCodingPlanProvider = ({ providerId, providerName, alia
     return Boolean(entry?.key || entry?.token);
   };
 
-  const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: MiniMaxQuotaOptions = {}) => {
+  const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: MiniMaxQuotaOptions = {}) => {
     const auth = await readAuth();
     const entry = fieldsOf(normalizeAuthEntry(getAuthEntry(auth, aliases)));
     const apiKey = entry?.key ?? entry?.token;

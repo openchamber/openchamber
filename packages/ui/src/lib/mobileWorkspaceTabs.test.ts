@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { orderMobileWorkspaceTabs, shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder, stripMobileWorkspaceTabs, withReceivedPagesTab } from './mobileWorkspaceTabs';
+import { orderMobileWorkspaceTabs, shownMobileWorkspaceTabs, storedMobileWorkspaceTabOrder, stripMobileWorkspaceTabs, withReceivedPagesTab, withWorkflowsTab } from './mobileWorkspaceTabs';
 
 describe('mobile workspace tabs', () => {
   test('the native app adds the browser before Project knowledge, also to an order saved without it', () => {
@@ -57,6 +57,15 @@ describe('mobile workspace tabs', () => {
     expect(storedMobileWorkspaceTabOrder(['notes', 'status', 'changes', 'files', 'terminal'], ['plugin:a', 'plugin:b', 'status', 'changes', 'files', 'terminal', 'notes']))
       .toEqual(['plugin:a', 'plugin:b', 'notes', 'status', 'changes', 'files', 'terminal']);
     expect(storedMobileWorkspaceTabOrder(['notes', 'unknown', 'files'], [])).toEqual(['status', 'changes', 'terminal', 'notes', 'files']);
+  });
+});
+
+describe('the workflows tab', () => {
+  test('sits after Status and the shared pages tab, and first without either', () => {
+    expect(withWorkflowsTab(['changes', 'status', 'files'])).toEqual(['changes', 'status', 'workflows', 'files']);
+    expect(withWorkflowsTab(['status', 'pages', 'changes'])).toEqual(['status', 'pages', 'workflows', 'changes']);
+    expect(withWorkflowsTab(['changes', 'files'])).toEqual(['workflows', 'changes', 'files']);
+    expect(withWorkflowsTab(['workflows', 'status'])).toEqual(['status', 'workflows']);
   });
 });
 

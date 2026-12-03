@@ -23,6 +23,18 @@ export const chooseAutoNestedRepo = (
   return visible ?? null;
 };
 
+export const awaitsAutoNestedRepo = (answer: {
+  root: string | null | undefined;
+  rootIsGitRepo: boolean | null;
+  nestedRepos: readonly string[] | string | null | undefined;
+  nestedRepoSelection: string | null | undefined;
+  staleCleared: ReadonlySet<string> | null | undefined;
+}): boolean => {
+  const { root, rootIsGitRepo, nestedRepos, nestedRepoSelection, staleCleared } = answer;
+  if (!root || rootIsGitRepo !== false || nestedRepoSelection || !Array.isArray(nestedRepos)) return false;
+  return chooseAutoNestedRepo(root, nestedRepos.filter((repository) => !staleCleared?.has(repository))) !== null;
+};
+
 export const findFileRepository = (file: string, repositories: readonly string[]): string | null => {
   let found: string | null = null;
   for (const repository of repositories) {
@@ -37,4 +49,10 @@ const withoutTrailingSeparator = (value: string): string => value.replace(/[\\/]
 export const discoversNestedRepos = (root: string, homeDirectory: string | null | undefined): boolean => {
   if (!homeDirectory) return true;
   return withoutTrailingSeparator(root) !== withoutTrailingSeparator(homeDirectory);
+};
+
+export const repositoryLabel = (repository: string, root: string): string => {
+  if (repository === root) return root.split('/').filter(Boolean).pop() ?? root;
+  const prefix = `${root}/`;
+  return repository.startsWith(prefix) ? repository.slice(prefix.length) : repository;
 };

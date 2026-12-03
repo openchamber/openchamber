@@ -309,6 +309,35 @@ describe('OverlayScrollbar', () => {
     expect(thumb?.style.transform).toBe('translate3d(0, 60px, 0)');
   });
 
+  test('leaves the thumb style alone while a scroll moves it by less than a device pixel', async () => {
+    useUIStore.getState().setAlwaysShowScrollbars(true);
+    await renderScrollbar();
+    const thumb = host.querySelector<HTMLElement>('[data-overlay-scrollbar-thumb="vertical"]');
+    if (!thumb) throw new Error('no vertical thumb');
+    scrollTop = 200;
+    scroller.dispatchEvent(new window.Event('scroll'));
+    await flushFrames();
+    expect(thumb.style.transform).toBe('translate3d(0, 34px, 0)');
+
+    let writes = 0;
+    const styleWrites = new window.MutationObserver((records) => { writes += records.length; });
+    styleWrites.observe(thumb, { attributes: true, attributeFilter: ['style'] });
+    // The thumb travels 0.13px per scrolled pixel here (8px + 200 * 0.13 = 34px).
+    scrollTop = 201;
+    scroller.dispatchEvent(new window.Event('scroll'));
+    await flushFrames();
+    await Promise.resolve();
+    expect(writes).toBe(0);
+
+    scrollTop = 210;
+    scroller.dispatchEvent(new window.Event('scroll'));
+    await flushFrames();
+    await Promise.resolve();
+    styleWrites.disconnect();
+    expect(writes).toBe(1);
+    expect(thumb.style.transform).toBe('translate3d(0, 35px, 0)');
+  });
+
   test('coalesces scroll and resize updates into one animation frame', async () => {
     await renderScrollbar();
 

@@ -12,7 +12,7 @@ import { allowsTopLevelProjects } from './project-path.js';
 import { isProviderUserId, isProviderUsername } from './provider-id.js';
 import { MUTATION_ROUTES } from './mutation-routes.js';
 import { assertMutationContextObject } from './binding-input.js';
-import { STATUS_RESOLVE_TIMEOUT_MS, withTimeout } from './status-timeout.js';
+import { withStatusTimeout } from './status-timeout.js';
 import type { SourceControlJson } from '@openchamber/sdk';
 import type { Query, QueryValue, Request, RequestHandler, Response, Router } from '../shared/http-contracts.js';
 import type { AccountIdentity, ProviderDescriptor, ProviderMutationContext, ProviderReadContext, ReadContextRequest } from './provider-contract.js';
@@ -659,9 +659,8 @@ export function registerProviderRoutes(app: Router, {
       }
       const started = statusCache.begin();
       try {
-        const status = await withTimeout(
+        const status = await withStatusTimeout(
           impl.resources.changeRequestStatus({ session, context: trustedContext, directory, branch, remote, force }),
-          STATUS_RESOLVE_TIMEOUT_MS,
           `${label} change request status`,
         );
         return res.json(statusCache.store(cacheContext, status, started));

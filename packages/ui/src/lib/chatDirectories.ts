@@ -3,6 +3,8 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeCleanup } from '@/lib/runtime-cleanup';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { getSafeStorage } from '@/stores/utils/safeStorage';
+import { z } from 'zod';
 
 export const CHAT_DRAFT_PROJECT_ID = 'openchamber:chats';
 type ChatRoots = { configured: string; legacy: string; canonicalConfigured: string; canonicalLegacy: string };
@@ -26,8 +28,39 @@ function isWithinRoot(directory: string, root: string): boolean {
   return inside && !DOT_SEGMENT.test(directory);
 }
 
+const storedRootsSchema = z.object({
+  configured: z.string().min(1),
+  legacy: z.string().min(1),
+  canonicalConfigured: z.string().min(1),
+  canonicalLegacy: z.string().min(1),
+});
+const storedRootsByRuntime = new Map<string, ChatRoots | null>();
+const storedRootsKey = (runtimeKey: string): string => `oc.chats-roots.v1.${runtimeKey}`;
+
+const readStoredRoots = (runtimeKey: string): ChatRoots | null => {
+  if (storedRootsByRuntime.has(runtimeKey)) return storedRootsByRuntime.get(runtimeKey) ?? null;
+  let roots: ChatRoots | null = null;
+  try {
+    roots = storedRootsSchema.safeParse(JSON.parse(getSafeStorage().getItem(storedRootsKey(runtimeKey)) ?? 'null')).data ?? null;
+  } catch {
+    roots = null;
+  }
+  storedRootsByRuntime.set(runtimeKey, roots);
+  return roots;
+};
+
+const storeRoots = (runtimeKey: string, roots: ChatRoots): void => {
+  storedRootsByRuntime.set(runtimeKey, roots);
+  try {
+    getSafeStorage().setItem(storedRootsKey(runtimeKey), JSON.stringify(roots));
+  } catch {
+    // An unwritable store only costs the next launch its early chats header.
+  }
+};
+
 function cachedRoots(): ChatRoots | undefined {
-  return chatsRootCacheByRuntime.get(getRuntimeKey());
+  const runtimeKey = getRuntimeKey();
+  return chatsRootCacheByRuntime.get(runtimeKey) ?? readStoredRoots(runtimeKey) ?? undefined;
 }
 
 const resolveChatsRoot = (directory: string, roots: ChatRoots): string | null => {
@@ -67,6 +100,10 @@ export function getChatsRoot(): string | null {
   return cachedRoots()?.configured ?? null;
 }
 
+export function hasConfirmedChatsRoot(): boolean {
+  return chatsRootCacheByRuntime.has(getRuntimeKey());
+}
+
 export function subscribeChatsRoot(listener: () => void): () => void {
   chatsRootListeners.add(listener);
   return () => chatsRootListeners.delete(listener);
@@ -87,6 +124,7 @@ async function getChatRoots(): Promise<ChatRoots> {
       canonicalLegacy: normalizePath(canonicalLegacyChatsRoot) ?? legacy,
     };
     chatsRootCacheByRuntime.set(runtimeKey, roots);
+    storeRoots(runtimeKey, roots);
     for (const listener of chatsRootListeners) listener();
     return roots;
   }).catch((error) => {

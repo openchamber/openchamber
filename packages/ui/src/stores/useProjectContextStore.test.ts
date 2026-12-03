@@ -14,8 +14,10 @@ interface NotePayload {
 interface ContextPayload {
   notes: NotePayload[];
   todos: { id: string; text: string; completed: boolean; createdAt: number; planId?: string; dependsOn?: string[] }[];
-  plans: { id: string; file: string; title: string; createdAt: number; pinned: boolean }[];
+  plans: { id: string; file: string; title: string; createdAt: number; pinned: boolean; source?: 'shared' | 'personal' }[];
   notesTodosStore?: 'local' | 'repository';
+  sharedPlansDir?: string | null;
+  sharedPlansError?: string | null;
 }
 
 const emptyPayload = (): ContextPayload => ({ notes: [], todos: [], plans: [] });
@@ -165,7 +167,7 @@ beforeEach(() => {
 
 describe('getEntry', () => {
   test('returns a stable empty entry for an unknown project', () => {
-    expect(entry()).toEqual({ notes: [], todos: [], plans: [], sharedPlansDir: null, notesTodosStore: null, loaded: false, loading: false, error: null });
+    expect(entry()).toEqual({ notes: [], todos: [], plans: [], sharedPlansDir: null, sharedPlansError: null, notesTodosStore: null, loaded: false, loading: false, error: null });
   });
 
   test('returns the empty entry for a project without a path', () => {
@@ -188,6 +190,26 @@ describe('load', () => {
     expect(entry().plans).toHaveLength(1);
     expect(entry().loaded).toBe(true);
     expect(entry().error).toBeNull();
+  });
+
+  test('keeps the repository plans it had while the server cannot read them, and reports why', async () => {
+    const repositoryPlan = planLink({ id: 'shared:team.md', file: 'team.md', source: 'shared' });
+    const personalPlan = planLink({ id: 'p2', file: 'mine.md', source: 'personal' });
+    handlers.fetch = async () => ({ notes: [], todos: [], plans: [personalPlan, repositoryPlan], sharedPlansDir: '/repo/docs/plans' });
+    await store().load(PROJECT);
+
+    handlers.fetch = async () => ({ notes: [note()], todos: [], plans: [personalPlan], sharedPlansDir: null, sharedPlansError: 'project.json is invalid' });
+    await store().load(PROJECT, { force: true });
+    expect(entry().plans.map((plan) => plan.id)).toEqual(['p2', 'shared:team.md']);
+    expect(entry().sharedPlansDir).toBe('/repo/docs/plans');
+    expect(entry().sharedPlansError).toBe('project.json is invalid');
+    expect(entry().notes).toHaveLength(1);
+    expect(entry().error).toBeNull();
+
+    handlers.fetch = async () => ({ notes: [], todos: [], plans: [personalPlan], sharedPlansDir: '/repo/docs/plans' });
+    await store().load(PROJECT, { force: true });
+    expect(entry().plans.map((plan) => plan.id)).toEqual(['p2']);
+    expect(entry().sharedPlansError).toBeNull();
   });
 
   test('does not refetch once loaded', async () => {
@@ -500,6 +522,37 @@ describe('notes', () => {
     expect(await store().saveNoteBody(PROJECT, 'n1', 'after')).toBe(false);
     expect(entry().notes[0].body).toBe('body');
     expect(entry().error).toBe('read only');
+  });
+
+  test('overlapping failed saves of one note restore the text the server holds', async () => {
+    await store().createNote(PROJECT, { body: 'before' });
+    handlers.updateNote = failWith('offline');
+
+    const saves = [store().saveNoteBody(PROJECT, 'n1', 'first'), store().saveNoteBody(PROJECT, 'n1', 'second')];
+    expect(await Promise.all(saves)).toEqual([false, false]);
+
+    expect(entry().notes[0].body).toBe('body');
+  });
+
+  test('a save finishing after a runtime reset leaves the new runtime\'s rollback intact', async () => {
+    await store().createNote(PROJECT, { body: 'before' });
+    const oldSave = deferred<NotePayload | null>();
+    handlers.updateNote = () => oldSave.promise;
+    const stale = store().saveNoteBody(PROJECT, 'n1', 'old typing');
+
+    store().reset();
+    await store().createNote(PROJECT, { body: 'before' });
+    const newSave = deferred<NotePayload | null>();
+    handlers.updateNote = () => newSave.promise;
+    const first = store().saveNoteBody(PROJECT, 'n1', 'first');
+    oldSave.resolve(note({ body: 'old runtime' }));
+    await stale;
+    handlers.updateNote = failWith('offline');
+    const second = store().saveNoteBody(PROJECT, 'n1', 'second');
+    newSave.reject(new Error('offline'));
+
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(entry().notes[0].body).toBe('body');
   });
 
   test('saveNoteBody drops a note the server reports as gone', async () => {

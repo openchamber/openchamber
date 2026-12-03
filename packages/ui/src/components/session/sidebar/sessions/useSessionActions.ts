@@ -6,7 +6,8 @@ import { useUIStore } from '@/stores/useUIStore';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
-import { collectSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
+import { collectSessionSubtreeIds, resolveSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { describeSessionActionError } from './sessionActionError';
 
 type DeleteSessionSource = {
@@ -95,19 +96,19 @@ export const useSessionActions = (args: Args) => {
     const editingId = editingIdRef.current;
     if (!editingId) return;
     const trimmed = (titleOverride ?? editTitleRef.current).trim();
-    if (trimmed) {
-      try {
-        await updateSessionTitle(editingSessionId, trimmed);
-      } catch (error) {
-        console.error('[session-actions] rename failed', error);
-        toast.error(t('sessions.sidebar.session.rename.error', {
-          detail: describeSessionActionError(error instanceof Error ? error : new Error(String(error)), t),
-        }));
-      }
-    }
+    editingIdRef.current = null;
     setEditingId(null);
     setEditingRowKey(null);
     setEditTitle('');
+    if (!trimmed) return;
+    try {
+      await updateSessionTitle(editingSessionId, trimmed);
+    } catch (error) {
+      console.error('[session-actions] rename failed', error);
+      toast.error(t('sessions.sidebar.session.rename.error', {
+        detail: describeSessionActionError(error instanceof Error ? error : new Error(String(error)), t),
+      }));
+    }
   }, [editingSessionId, setEditTitle, setEditingId, setEditingRowKey, t, updateSessionTitle]);
 
   const handleCancelEdit = React.useCallback(() => {
@@ -139,6 +140,14 @@ export const useSessionActions = (args: Args) => {
   const handleDeleteSession = React.useCallback(
     (session: Session, source?: DeleteSessionSource) => {
       const shouldHardDelete = source?.archivedBucket === true || source?.hardDelete === true;
+      if (areChildSessionsWindowed()) {
+        void resolveSessionSubtreeIds(session.id, descendantIds, shouldHardDelete).then((resolved) => {
+          if (!resolved) toast.error(shouldHardDelete ? t('sessions.sidebar.session.delete.error') : t('sessions.sidebar.session.archive.error'));
+          else if (!showDeletionDialog || source?.skipConfirm === true) void executeDeleteSession(session, source, { descendantIds: resolved });
+          else setDeleteSessionConfirm({ session, descendantIds: resolved, archivedBucket: shouldHardDelete });
+        });
+        return;
+      }
       const effectiveDescendantIds = collectSessionSubtreeIds(session.id, descendantIds, shouldHardDelete);
       if (!showDeletionDialog || source?.skipConfirm === true) {
         void executeDeleteSession(session, source, { descendantIds: effectiveDescendantIds });
@@ -150,7 +159,7 @@ export const useSessionActions = (args: Args) => {
         archivedBucket: shouldHardDelete,
       });
     },
-    [descendantIds, executeDeleteSession, setDeleteSessionConfirm, showDeletionDialog],
+    [descendantIds, executeDeleteSession, setDeleteSessionConfirm, showDeletionDialog, t],
   );
 
   const confirmDeleteSession = React.useCallback(async () => {

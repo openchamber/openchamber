@@ -16,8 +16,6 @@ import type { StreamPhase } from '../types';
 import { onRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { loadMarkdownRendererModule } from '../../markdownRendererLoader';
 
-const { TimelineNotice } = await import('../TimelineNotice');
-
 const unavailable = (): never => { throw new Error('Reasoning scrolling must not call runtime APIs'); };
 const runtimeApis: RuntimeAPIs = {
   runtime: { platform: 'web', isDesktop: false, isVSCode: false },
@@ -42,34 +40,6 @@ const TestProviders = ({ children }: { children: React.ReactNode }) => (
 );
 
 type ReasoningPartFixture = Extract<Part, { type: 'reasoning' }>;
-
-describe('compaction model attribution', () => {
-  const message = {
-    id: 'compact', sessionID: 'ses_1', role: 'compaction' as const, time: { created: 1 },
-    status: 'completed' as const, reason: 'auto' as const, summary: 'Summary',
-    model: { providerID: 'summary-provider', id: 'summary-model' },
-  };
-
-  test('shows the recorded model on summary and empty-summary headers', () => {
-    for (const summary of ['Summary', '']) {
-      const html = renderToStaticMarkup(<TestProviders><TimelineNotice message={{ ...message, summary }} /></TestProviders>);
-      const window = new Window();
-      window.document.body.innerHTML = html;
-      expect(window.document.body.textContent).toContain('Conversation compacted');
-      expect(window.document.body.textContent).toContain(' · summary-provider/summary-model');
-    }
-  });
-
-  test('keeps running, failed and older model-less compactions unattributed', () => {
-    for (const status of ['running', 'failed'] as const) {
-      const html = renderToStaticMarkup(<TestProviders><TimelineNotice message={{ ...message, status }} /></TestProviders>);
-      expect(html).not.toContain('summary-provider/summary-model');
-    }
-    const html = renderToStaticMarkup(<TestProviders><TimelineNotice message={{ ...message, model: undefined }} /></TestProviders>);
-    expect(html).toContain('Conversation compacted');
-    expect(html).not.toContain('summary-provider/summary-model');
-  });
-});
 
 /**
  * Mounts a real client root against a happy-dom document so mount/unmount
@@ -268,6 +238,102 @@ describe('ReasoningTimelineBlock', () => {
 
     expect(markup).toContain('Planning accessible icon labels with translations');
     expect(markup).not.toContain('&lt;!-- --&gt;');
+  });
+
+  test('keeps text the renderer shows literally in the header summary', () => {
+    const markup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock
+          text={'Rename snake_case_name and GRPC_METHOD_CONSTANT; match **/*.ts; call `run_task_x`; see [the_text](https://example.com/a_b_c).'}
+          blockId="reasoning-literals"
+        />
+      </TestProviders>,
+    );
+
+    // Intraword underscores are not emphasis, and a lone glob star has no run
+    // to pair with, so identifiers, paths and globs reach the header unchanged.
+    expect(markup).toContain('snake_case_name');
+    expect(markup).toContain('GRPC_METHOD_CONSTANT');
+    expect(markup).toContain('**/*.ts');
+    // Code content stays verbatim; the link keeps only its text.
+    expect(markup).toContain('run_task_x');
+    expect(markup).toContain('the_text');
+    expect(markup).not.toContain('example.com');
+  });
+
+  test('pairs a closing run with the nearest opener, leaving a glob intact', () => {
+    const markup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock text="Match **/*.ts, **then** run." blockId="reasoning-glob-pairing" />
+      </TestProviders>,
+    );
+
+    expect(markup).toContain('title="Match **/*.ts, then run."');
+    expect(markup).toContain('>Match **/*.ts, then run.<');
+  });
+
+  test('unwraps nested emphasis that closes with one shared run', () => {
+    const markup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock text="**Resolve *the path*** first." blockId="reasoning-shared-closer" />
+      </TestProviders>,
+    );
+
+    expect(markup).toContain('title="Resolve the path first."');
+    expect(markup).toContain('>Resolve the path first.<');
+  });
+
+  test('drops emphasis delimiters that pair up as markdown', () => {
+    const markup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock
+          text={'An _italic_ and **bold** and ***both*** word, plus __strong__ text. **Key: *reason* here** and *a **b** c*.'}
+          blockId="reasoning-emphasis"
+        />
+      </TestProviders>,
+    );
+
+    expect(markup).toContain('An italic and bold and both word, plus strong text. Key: reason here and a b c.');
+  });
+
+  test('drops list and quote markers the renderer does not show', () => {
+    const markup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock
+          text={'* first step\n* second step\n- third_item\n1. ordered step\n> quoted line'}
+          blockId="reasoning-list"
+        />
+      </TestProviders>,
+    );
+
+    expect(markup).toContain('first step second step third_item 1. ordered step quoted line');
+  });
+
+  test('keeps fenced and inline code content verbatim', () => {
+    const markup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock
+          text={'```ts\nconst snake_case = __init__; // <!-- keep -->\n```\nThen `a_b` and ``a`b`` stay.'}
+          blockId="reasoning-code"
+        />
+      </TestProviders>,
+    );
+
+    expect(markup).toContain('const snake_case = __init__; // &lt;!-- keep --&gt;');
+    expect(markup).toContain('Then a_b and a`b stay.');
+  });
+
+  test('keeps a private-use sentinel the trace itself contains', () => {
+    const markup = renderToStaticMarkup(
+      <TestProviders>
+        <ReasoningTimelineBlock
+          text={'literal \uE0000\uE000 sentinel and `code_span`'}
+          blockId="reasoning-sentinel"
+        />
+      </TestProviders>,
+    );
+
+    expect(markup).toContain('literal \uE0000\uE000 sentinel and code_span');
   });
 
   test('a long trace is summarized from its start, without the fence a cut left open', () => {

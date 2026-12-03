@@ -70,10 +70,18 @@ export const MCP_CODEMODE_CHOICES: readonly McpCodemodeChoice[] = ['default', 'o
 export const codemodeChoiceOf = (value: boolean | undefined): McpCodemodeChoice =>
   value === undefined ? 'default' : value ? 'on' : 'off';
 
+export type McpPoolChoice = 'default' | 'on' | 'off';
+
+export const MCP_POOL_CHOICES: readonly McpPoolChoice[] = ['default', 'on', 'off'];
+
+export const poolChoiceOf = (value: boolean | undefined): McpPoolChoice =>
+  value === undefined ? 'default' : value ? 'on' : 'off';
+
 interface McpConfigBase {
   environment?: Record<string, string>;
   disabled?: boolean;
   codemode?: boolean;
+  pool?: boolean;
   timeout?: McpTimeout;
   protocol?: McpProtocol;
 }
@@ -104,6 +112,7 @@ export interface McpDraft {
   scope: McpScope;
   type: 'local' | 'remote';
   command: string[];
+  cwd?: string;
   url: string;
   environment: Array<{ key: string; value: string }>;
   headers: Array<{ key: string; value: string }>;
@@ -119,6 +128,7 @@ export interface McpDraft {
   timeoutCatalog: string;
   timeoutExecution: string;
   codemode: McpCodemodeChoice;
+  pool?: McpPoolChoice;
   disabled: boolean;
 }
 
@@ -471,8 +481,12 @@ function buildMcpBody(config: Partial<McpDraft>): Record<string, unknown> {
     body.url = config.url?.trim() ?? '';
   }
 
-  if (config.environment !== undefined) {
+  if (config.environment !== undefined && config.type !== 'remote') {
     body.environment = envArrayToRecord(config.environment) ?? {};
+  }
+
+  if (config.cwd !== undefined && config.type !== 'remote') {
+    body.cwd = trimOptionalString(config.cwd) ?? null;
   }
 
   if (config.headers !== undefined) {
@@ -534,12 +548,16 @@ function buildMcpBody(config: Partial<McpDraft>): Record<string, unknown> {
     body.codemode = config.codemode === 'default' ? null : config.codemode === 'on';
   }
 
+  if (config.pool !== undefined) {
+    body.pool = config.pool === 'default' ? null : config.pool === 'on';
+  }
+
   if (config.disabled !== undefined) {
     body.disabled = config.disabled;
   }
 
   if (config.protocol !== undefined) {
-    body.protocol = config.protocol === 'legacy' ? null : config.protocol;
+    body.protocol = config.protocol === 'auto' ? null : config.protocol;
   }
 
   return body;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { attachSyntheticContext } from '../attachSyntheticContext';
-import { getLiveFinalMessage, getShownPages, getTurnsWithLaterAssistant, hasLiveActivity, uiPageMessageId } from './liveActivity';
+import { getLiveFinalMessage, getShownPages, getTurnsWithLaterAssistant, hasLiveActivity } from './liveActivity';
 import { projectTurnRecords } from './projectTurnRecords';
 import { summarizeLiveActivity } from './liveActivitySummary';
 import type { ChatMessageEntry } from './types';
@@ -165,36 +165,6 @@ describe('live turn boundaries', () => {
 });
 
 describe('live activity report', () => {
-    test('groups exploration and web calls without pretending their counts are file counts', () => {
-        const result = summarizeLiveActivity([assistant('a', [
-            ...['read', 'glob', 'grep', 'skill', 'webfetch', 'websearch'].map((name) => tool(name, name)),
-            tool('shell1', 'shell', { input: { command: 'first && second' } }),
-            tool('shell2', 'shell'),
-            tool('subagent1', 'subagent', { metadata: { sessionID: 'child' } }),
-            tool('subagent2', 'subagent', { metadata: { sessionID: 'child' } }),
-            tool('subagent3', 'subagent', { metadata: { sessionID: 'other-child' } }),
-        ])]);
-        expect(result).toMatchObject({ explored: true, researched: true, commands: 2, subagents: 2, files: 0 });
-    });
-
-    test('does not invent meanings for managed tools, MCP names or unknown aliases', () => {
-        const result = summarizeLiveActivity([assistant('a', [
-            ...['list', 'lsp', 'todowrite', 'plan_exit', 'StructuredOutput', 'openchamber', 'openchamber_web', 'openchamber_memory', 'linear_save_issue', 'mcp.edit'].map((name) => tool(name, name)),
-        ])]);
-        expect(result).toMatchObject({ explored: false, researched: false, commands: 0, subagents: 0, files: 0 });
-    });
-
-    test('counts each command call once, including a confirmed nonzero exit but not a permission refusal', () => {
-        const command = tool('shell', 'shell');
-        const result = summarizeLiveActivity([assistant('a', [
-            command, command,
-            tool('failed', 'shell', { status: 'error', error: 'exit 1', metadata: { exit: 1 } }),
-            tool('denied', 'shell', { status: 'error', error: 'Permission denied' }),
-            tool('running', 'shell', { status: 'running' }),
-        ])]);
-        expect(result.commands).toBe(2);
-    });
-
     test('sums actual call diffs while deduplicating paths and duplicate call records', () => {
         const first = tool('edit1', 'edit', { input: { path: '/project/src/a.ts' }, metadata: { diff } });
         const result = summarizeLiveActivity([assistant('a', [
@@ -303,17 +273,6 @@ describe('live activity report', () => {
 });
 
 describe('getShownPages', () => {
-    test('a rendered page maps to the final row only when the collapsed turn has a final answer', () => {
-        const page = { ...tool('page', 'openchamber_render', { input: { action: 'render.page', parameters: { ui: 'root = Stack([])' } }, metadata: { openchamber: { ok: true } } }), messageID: 'source' };
-        const source = assistant('source', [page], { finish: 'tool-calls' });
-        const answer = assistant('answer', [text('Done')], { finish: 'stop' });
-        const pending = projectTurnRecords([user(), source], { showTurnChangedFiles: false }).turns[0];
-        const complete = projectTurnRecords([user(), source, answer], { showTurnChangedFiles: false }).turns[0];
-        expect(uiPageMessageId(pending, false, 'source', 'page')).toBe('source');
-        expect(uiPageMessageId(complete, false, 'source', 'page')).toBe('answer');
-        expect(uiPageMessageId(complete, true, 'source', 'page')).toBe('source');
-    });
-
     test('keeps text with a UI block in view, except the final answer and code samples', () => {
         const block = text('Overview:\n```openui-lang\nroot = Stack([])\n```');
         const sample = text('```openui-lang literal\nroot = Stack([])\n```');

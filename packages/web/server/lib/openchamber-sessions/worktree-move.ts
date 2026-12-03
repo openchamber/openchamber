@@ -43,8 +43,8 @@ interface WorktreeMoverDependencies {
   createWorktree: (directory: string, input: WorktreeCreateInput, options: {
     bootstrapStore: BootstrapStore;
     hydrateCheckout: (input: { directory: string; parentRemoteName: string }) => ReturnType<HydrateCheckout>;
-  }) => Promise<SessionMoveWorktree>;
-  removeWorktree: (directory: string, input: { directory: string; deleteLocalBranch: boolean; cancelSetup: boolean }, options: { bootstrapStore: BootstrapStore }) => ReturnType<typeof removeWorktreeDefault>;
+  }) => Promise<SessionMoveWorktree & { branchCreated?: boolean }>;
+  removeWorktree: (directory: string, input: { directory: string; deleteLocalBranch: boolean; createdBranch?: string; cancelSetup: boolean }, options: { bootstrapStore: BootstrapStore }) => ReturnType<typeof removeWorktreeDefault>;
   waitForWorktreeReady: (directory: string) => Promise<{ setupStillRunning: boolean }>;
   resolveStartDirectory: (input: { sourceDirectory: string; worktreeRoot: string }) => Promise<StartDirectoryResult>;
   hydrateCheckout: HydrateCheckout;
@@ -149,9 +149,10 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
     await dropStash(source, stash);
   };
 
-  const removeCreatedWorktree = (root: string, worktree: SessionMoveWorktree, deleteLocalBranch: boolean) => removeWorktree(root, {
+  const removeCreatedWorktree = (root: string, worktree: SessionMoveWorktree, ownsBranch: boolean) => removeWorktree(root, {
     directory: worktree.path,
-    deleteLocalBranch,
+    deleteLocalBranch: ownsBranch,
+    createdBranch: worktree.branch,
     cancelSetup: true,
   }, { bootstrapStore }).catch((error) => {
     warn(`Failed to remove worktree ${worktree.path} after a failed session move:`, error);
@@ -184,9 +185,7 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
     const { root } = await resolvePrimaryWorktreeRoot(source);
     let startRef = null;
     let worktreeInput: WorktreeCreateInput;
-    let ownsBranch = true;
     if (existingBranch) {
-      ownsBranch = !(await getBranches(root, { remote: 'local' })).all.includes(existingBranch);
       worktreeInput = { mode: 'existing', name, existingBranch, setUpstream: true };
     } else {
       startRef = asNonEmptyString(input?.startRef) || await resolveDefaultStartRef(root);
@@ -198,6 +197,7 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
     if (setup.createCommand) worktreeInput.createCommand = setup.createCommand;
 
     let worktree: SessionMoveWorktree;
+    let ownsBranch: boolean;
     const waitingKey = JSON.stringify([sessionId, source, root, worktreeInput]);
     const waiting = waitingWorktrees.get(waitingKey);
     waitingWorktrees.delete(waitingKey);
@@ -207,10 +207,12 @@ export const createSessionWorktreeMover = (dependencies: WorktreeMoverDependenci
       ({ worktree, ownsBranch } = waiting);
     } else {
       try {
-        worktree = await createWorktree(root, worktreeInput, {
+        const created = await createWorktree(root, worktreeInput, {
           bootstrapStore,
           hydrateCheckout: ({ directory, parentRemoteName }) => hydrateCheckout({ directory, parentDirectory: root, parentRemoteName }),
         });
+        worktree = created;
+        ownsBranch = created.branchCreated === true;
       } catch (error) {
         throw asControlError(error, 'Failed to create the worktree');
       }

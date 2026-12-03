@@ -130,6 +130,21 @@ describe('message image export', () => {
         expect(root.style.width).toBe('721px');
     });
 
+    test('does not measure display: contents island hosts as boxes', () => {
+        const root = document.createElement('div');
+        root.innerHTML = '<div style="display: contents" data-oc-island=""><table></table></div>';
+        document.body.append(root);
+        const host = root.firstElementChild!;
+        root.getBoundingClientRect = () => new DOMRect(24, 0, 697, 100);
+        host.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+        host.firstElementChild!.getBoundingClientRect = () => new DOMRect(24, 0, 600, 50);
+        try {
+            expect(widenMessageImageExportOverflow(root)).toEqual({ left: 0, right: 0 });
+        } finally {
+            root.remove();
+        }
+    });
+
     test('ignores overflow in the clipped MathML twin of a visible formula', () => {
         const root = document.createElement('div');
         root.innerHTML = '<span style="clip: rect(1px, 1px, 1px, 1px)"><span>MathML</span></span><span>Visible formula</span>';

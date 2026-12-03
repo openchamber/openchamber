@@ -67,13 +67,20 @@ export const areModelChoicesEqual = (left: UserModelChoice | null, right: UserMo
 export const shouldPreserveManualModelOverride = ({
   selectionSource,
   savedSessionModel,
+  sessionModelPick,
   candidate,
 }: {
   selectionSource: 'auto' | 'manual' | undefined
   savedSessionModel: { providerId: string; modelId: string } | null | undefined
+  sessionModelPick?: { providerId: string; modelId: string } | null
   candidate: Pick<UserModelChoice, 'providerID' | 'modelID'> | null | undefined
 }): boolean => {
-  if (selectionSource !== 'manual' || !savedSessionModel?.providerId || !savedSessionModel.modelId) {
+  if (!savedSessionModel?.providerId || !savedSessionModel.modelId) {
+    return false
+  }
+  const pickedSaved = sessionModelPick?.providerId === savedSessionModel.providerId
+    && sessionModelPick.modelId === savedSessionModel.modelId
+  if (selectionSource !== 'manual' && !pickedSaved) {
     return false
   }
   if (!candidate?.providerID || !candidate.modelID) {

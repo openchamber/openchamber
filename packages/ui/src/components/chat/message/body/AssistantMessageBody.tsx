@@ -35,16 +35,49 @@ import { useAssistantRenderedParts } from './useAssistantRenderedParts';
 import { useFooterSheetActions } from './useFooterSheetActions';
 import { useReviewTransferAction } from './useReviewTransferAction';
 import { useSessionProjectRef } from './useSessionProjectRef';
+import { formatMinutesOrHours } from '@/lib/timeFormat';
 
 const formatTurnDuration = (durationMs: number): string => {
     if (durationMs < 60_000) {
         return `${(durationMs / 1000).toFixed(1)}s`;
     }
-    const totalSeconds = Math.round(durationMs / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}m ${seconds}s`;
+    return formatMinutesOrHours(Math.round(durationMs / 1000));
 };
+
+const AssistantErrorText = ({ text, onShowPopup }: {
+    text: string;
+    onShowPopup: MessageBodyProps['onShowPopup'];
+}) => (
+    <LongErrorText text={text}>
+        {(visibleText) => (
+            <SimpleMarkdownRenderer
+                singleTilde={false}
+                content={visibleText}
+                onShowPopup={onShowPopup}
+                className="[&_.markdown-content>*:first-child]:mt-0 [&_.markdown-content>*:last-child]:mb-0"
+                enableFileReferences={false}
+            />
+        )}
+    </LongErrorText>
+);
+
+const AssistantErrorContent = ({ text, responseBody, onShowPopup }: {
+    text: string;
+    responseBody?: string;
+    onShowPopup: MessageBodyProps['onShowPopup'];
+}) => (
+    <FadeInOnReveal>
+        <div className="group/assistant-text relative mt-3 max-w-full break-words rounded-2xl bg-[var(--status-info-background)] px-4 py-3 text-base leading-relaxed">
+            <div className="flex items-center gap-3">
+                <Icon name="information" className="size-4 shrink-0 text-[var(--status-info)]" />
+                <div className="min-w-0 flex-1 break-words">
+                    <AssistantErrorText text={text} onShowPopup={onShowPopup} />
+                </div>
+            </div>
+            {responseBody ? <ErrorResponseDetails body={responseBody} className="mt-1 ps-7" /> : null}
+        </div>
+    </FadeInOnReveal>
+);
 
 export const AssistantMessageBody = React.memo(({
     sessionId,
@@ -204,8 +237,6 @@ export const AssistantMessageBody = React.memo(({
         messageActionButtons,
         answerSelectionKey,
         effectiveStreamPhase,
-        hasStopFinish,
-        isLastAssistantInTurn,
         turnGroupingContext,
         showReasoningTraces,
         expandedTools,
@@ -220,16 +251,16 @@ export const AssistantMessageBody = React.memo(({
     const turnDurationText = React.useMemo(() => {
         if (!isLastAssistantInTurn || !hasStopFinish) return undefined;
         const userCreatedAt = turnGroupingContext?.userMessageCreatedAt;
-        if (typeof userCreatedAt !== 'number' || typeof messageCompletedAt !== 'number') return undefined;
+        if (userCreatedAt === undefined || messageCompletedAt === undefined) return undefined;
         if (messageCompletedAt <= userCreatedAt) return undefined;
         return formatTurnDuration(messageCompletedAt - userCreatedAt);
     }, [isLastAssistantInTurn, hasStopFinish, turnGroupingContext?.userMessageCreatedAt, messageCompletedAt]);
 
     const footerTimestamp = React.useMemo(() => {
         void locale;
-        const timestamp = typeof messageCompletedAt === 'number' && messageCompletedAt > 0
+        const timestamp = messageCompletedAt !== undefined && messageCompletedAt > 0
             ? messageCompletedAt
-            : (typeof messageCreatedAt === 'number' && messageCreatedAt > 0 ? messageCreatedAt : null);
+            : (messageCreatedAt !== undefined && messageCreatedAt > 0 ? messageCreatedAt : null);
         if (timestamp === null) return null;
 
         const formatted = formatTimestampForDisplay(timestamp, timeFormatPreference);
@@ -297,23 +328,12 @@ export const AssistantMessageBody = React.memo(({
             setAskOtherModelsSession={setAskOtherModelsSession}
         />
     );
- 
-      return (
-
-         <div
-              ref={messageContentRef}
-              data-message-text-export-root="true"
-              data-chat-quote-root="true"
-              className={cn(
-                 'relative w-full group/message'
-             )}
-              style={CONTAIN_LAYOUT_STYLE}
-          >
-              <TextSelectionMenu
-                  containerRef={messageContentRef}
-                  readingKey={messageId}
-                  canReadAloud={!isMiniChatSurface && showMessageTTSButtons}
-              />
+    const overlays = <>
+             <TextSelectionMenu
+                 containerRef={messageContentRef}
+                 readingKey={messageId}
+                 canReadAloud={!isMiniChatSurface && showMessageTTSButtons}
+             />
              {canUseProjectPlanActions && isPlanDialogMounted ? (
                  <SaveProjectPlanDialog
                      open={isPlanDialogOpen}
@@ -335,33 +355,44 @@ export const AssistantMessageBody = React.memo(({
                      onConfirm={handleConfirmFork}
                  />
              ) : null}
-              <div>
+    </>;
+    const footer = shouldShowTurnFooter && (
+        <AssistantTurnFooter
+            footerFactsRef={footerFactsRef}
+            footerModelName={footerModelName}
+            footerProviderID={footerProviderID}
+            footerAgentName={footerAgentName}
+            footerEffortLabel={footerEffortLabel}
+            turnDurationText={turnDurationText}
+            footerTimestamp={footerTimestamp}
+            alwaysShowMessageActions={alwaysShowMessageActions}
+            isTouchContext={isTouchContext}
+            actionSheetOpen={actionSheetOpen}
+            setActionSheetOpen={setActionSheetOpen}
+            actionButtons={finalTurnActionButtons}
+            isMiniChatSurface={isMiniChatSurface}
+            isLastAssistantInTurn={isLastAssistantInTurn}
+            hasStopFinish={hasStopFinish}
+            turnGroupingContext={turnGroupingContext}
+            footerSheetActions={footerSheetActions}
+        />
+    );
+    return (
+        <div
+            ref={messageContentRef}
+            data-message-text-export-root="true"
+            data-chat-quote-root="true"
+            className={cn('relative w-full group/message')}
+            style={CONTAIN_LAYOUT_STYLE}
+        >
+            {overlays}
+            <div>
                  <div
                      className="message-content-text leading-relaxed overflow-hidden text-foreground/90 [&_p:last-child]:mb-0 [&_ul:last-child]:mb-0 [&_ol:last-child]:mb-0"
                  >
                     {renderedParts}
                     {showErrorMessage && (
-                        <FadeInOnReveal key="assistant-error">
-                            <div className="group/assistant-text relative mt-3 max-w-full break-words rounded-2xl bg-[var(--status-info-background)] px-4 py-3 text-base leading-relaxed">
-                                <div className="flex items-center gap-3">
-                                    <Icon name="information" className="size-4 shrink-0 text-[var(--status-info)]" />
-                                    <div className="min-w-0 flex-1 break-words">
-                                        <LongErrorText text={errorMessage ?? ''}>
-                                            {(visibleText) => (
-                                                <SimpleMarkdownRenderer
-                                                    singleTilde={false}
-                                                    content={visibleText}
-                                                    onShowPopup={onShowPopup}
-                                                    className="[&_.markdown-content>*:first-child]:mt-0 [&_.markdown-content>*:last-child]:mb-0"
-                                                    enableFileReferences={false}
-                                                />
-                                            )}
-                                        </LongErrorText>
-                                    </div>
-                                </div>
-                                {errorResponseBody ? <ErrorResponseDetails body={errorResponseBody} className="mt-1 ps-7" /> : null}
-                            </div>
-                        </FadeInOnReveal>
+                        <AssistantErrorContent text={errorMessage ?? ''} responseBody={errorResponseBody} onShowPopup={onShowPopup} />
                     )}
                 </div>
                 {isSliceEnd ? <MessageFilesDisplay files={parts} onShowPopup={onShowPopup} /> : null}
@@ -372,27 +403,7 @@ export const AssistantMessageBody = React.memo(({
                         </div>
                     </div>
                 )}
-                {shouldShowTurnFooter && (
-                    <AssistantTurnFooter
-                        footerFactsRef={footerFactsRef}
-                        footerModelName={footerModelName}
-                        footerProviderID={footerProviderID}
-                        footerAgentName={footerAgentName}
-                        footerEffortLabel={footerEffortLabel}
-                        turnDurationText={turnDurationText}
-                        footerTimestamp={footerTimestamp}
-                        alwaysShowMessageActions={alwaysShowMessageActions}
-                        isTouchContext={isTouchContext}
-                        actionSheetOpen={actionSheetOpen}
-                        setActionSheetOpen={setActionSheetOpen}
-                        actionButtons={finalTurnActionButtons}
-                        isMiniChatSurface={isMiniChatSurface}
-                        isLastAssistantInTurn={isLastAssistantInTurn}
-                        hasStopFinish={hasStopFinish}
-                        turnGroupingContext={turnGroupingContext}
-                        footerSheetActions={footerSheetActions}
-                    />
-                )}
+                {footer}
 
 
             </div>

@@ -1,5 +1,7 @@
+import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import type { ConversationMetadata } from '@/lib/search/conversationSearch';
+import { getChildLinkVersion, getIndexedParentId, subscribeChildLinks } from '@/sync/session-children-window';
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { DirectoryOwner } from './sessions/sessionOwnership';
 import { normalizePath } from './utils';
@@ -62,4 +64,29 @@ export function sidebarSearchMetadata(input: {
     const worktree = owner ? input.worktrees.get(project?.normalizedPath ?? owner.projectRoot)?.find((worktree) => normalizePath(worktree.path) === owner.scopeDirectory) : undefined;
     return [{ sessionId: session.id, title: session.title ?? '', directory, archived, updatedAt: session.time?.updated, projectLabel: project?.label ?? project?.normalizedPath.split('/').pop() ?? null, worktreeLabel: worktree?.branch ?? worktree?.name ?? null }];
   });
+}
+
+function excludeChildSearchResults<T extends { sessionId: string }>(
+  results: readonly T[],
+  sessions: readonly Session[],
+): T[] {
+  const childIds = new Set(sessions.flatMap((session) => (session.parentID ? [session.id] : [])));
+  return results.filter((result) => !childIds.has(result.sessionId) && !getIndexedParentId(result.sessionId));
+}
+
+export function useExcludeChildSearchResults<T extends { sessionId: string }>(
+  results: readonly T[],
+  sessions: readonly Session[],
+): T[] {
+  const active = results.length > 0;
+  const linkVersion = React.useSyncExternalStore(
+    React.useCallback((notify: () => void) => (active ? subscribeChildLinks(notify) : () => undefined), [active]),
+    React.useCallback(() => (active ? getChildLinkVersion() : 0), [active]),
+    () => 0,
+  );
+  return React.useMemo(
+    () => (active ? excludeChildSearchResults(results, sessions) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- linkVersion invalidates getIndexedParentId lookups
+    [active, linkVersion, results, sessions],
+  );
 }

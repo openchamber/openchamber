@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // The pre-commit gate for agent work: type-check, lint, dead code, a ratchet
-// over the files the change touches, and a size limit on them.
+// over the files the change touches, and a size limit on them. `--fast` skips
+// dead code, the slow and memory-heavy step, for commits whose full checks run
+// on CI before they land in main.
 //
 // The ratcheted rules (`oxlint.anti-slop.config.ts`) have a backlog older than
 // the rules, so a blanket oxlint run is never clean. The ratchet compares the changed files with their versions at the
@@ -17,7 +19,7 @@
 // The base is where the branch left origin/main, so the comparison covers
 // uncommitted edits and commits not yet in main alike.
 //
-// Usage: bun run check:changed [-- --base <ref>] [-- --ratchet-only]
+// Usage: bun run check:changed [-- --base <ref>] [-- --fast | --ratchet-only]
 // `--ratchet-only` skips workspace type-check, lint and dead code. Server
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
@@ -254,16 +256,17 @@ const main = () => {
   const argv = process.argv.slice(2);
   const base = readBase(argv);
   const ratchetOnly = argv.includes('--ratchet-only');
+  const fast = argv.includes('--fast');
   const files = listChangedFiles(base);
   const renames = listRenames(base);
   const bun = resolveBunExecutable();
-  console.log(`Base ${base.slice(0, 9)}; ${files.length} changed source file(s).`);
+  console.log(`Base ${base.slice(0, 9)}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
 
   const failed = [];
   if (!ratchetOnly) {
     if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
     if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');
-    if (!withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
+    if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
   }
   if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
     failed.push('server TypeScript lint and declaration pairs');
