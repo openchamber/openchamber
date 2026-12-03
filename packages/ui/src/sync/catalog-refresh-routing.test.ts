@@ -3,6 +3,8 @@ import type { Project } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { CatalogKind } from '@/lib/opencode/events';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { recordDirectoryRequest } from '@/lib/directoryRequests';
+import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -42,6 +44,7 @@ beforeEach(() => {
   childStores = new ChildStoreManager();
   childStores.ensureChild('/workspace/project', { bootstrap: false });
   childStores.ensureChild('/workspace/unrelated', { bootstrap: false });
+  recordDirectoryRequest('/workspace/project');
   useProjectsStore.setState({ projects: [{ id: 'ambient', path: '/workspace/ambient' }], activeProjectId: 'ambient' });
   useAgentsStore.setState({ loadAgents: async (directory) => { agentLoads.push(directory); return true; } });
   useConfigStore.setState({ loadAgents: async () => true, activeDirectoryKey: '/workspace/ambient' });
@@ -79,6 +82,7 @@ describe('catalog refresh routing', () => {
       for (const kind of ['config', 'agent', 'provider', 'model', 'plugin', 'skill', 'command'] as const) {
         handleCatalog('/workspace/project', kind);
       }
+      recordDirectoryRequest(settingsDirectory);
       handleCatalog(settingsDirectory, 'config');
       handleCatalog(settingsDirectory, 'config');
       jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
@@ -115,6 +119,67 @@ describe('catalog refresh routing', () => {
       expect(agentLoads).toContain('/workspace/project');
       expect(agentLoads).not.toContain('/workspace/unrelated');
       expect(sdkReads).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a directory this app never opened is not re-read after a catalog event', () => {
+    const config = spyOn(opencodeClient, 'getConfig').mockResolvedValue({});
+    const commands = spyOn(useCommandsStore.getState(), 'loadCommands').mockResolvedValue(true);
+    const providers = spyOn(useConfigStore.getState(), 'loadProviders').mockResolvedValue(undefined);
+    childStores.ensureChild('/workspace/never-opened', { bootstrap: false });
+    jest.useFakeTimers();
+    try {
+      handleEvent('/workspace/never-opened', { type: 'catalog.updated', properties: { kind: 'config' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
+      jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
+      expect(agentLoads).not.toContain('/workspace/never-opened');
+      expect(commands.mock.calls.map(([directory]) => directory)).not.toContain('/workspace/never-opened');
+      expect(providers.mock.calls.map(([options]) => options?.directory)).not.toContain('/workspace/never-opened');
+      expect(config.mock.calls.map(([directory]) => directory)).not.toContain('/workspace/never-opened');
+    } finally {
+      jest.useRealTimers();
+      for (const spy of [config, commands, providers]) spy.mockRestore();
+    }
+  });
+
+  test('a directory opened in this app is re-read after a catalog event', () => {
+    const config = spyOn(opencodeClient, 'getConfig').mockResolvedValue({});
+    jest.useFakeTimers();
+    try {
+      handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind: 'config' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
+      jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
+      expect(agentLoads).toContain('/workspace/project');
+      expect(config.mock.calls.map(([directory]) => directory)).toContain('/workspace/project');
+    } finally {
+      jest.useRealTimers();
+      config.mockRestore();
+    }
+  });
+
+  test('a space whose host project was opened is re-read after its catalog event', () => {
+    const space = '0123456789ab';
+    const spaceDirectory = `/spaces/${space}/project`;
+    const previous = useSpacesStore.getState().spaces;
+    useSpacesStore.setState({ spaces: new Map([[space, { id: space, name: 'quick-falcon', state: 'complete', projectDirectory: '/workspace/project', directory: spaceDirectory }]]) });
+    jest.useFakeTimers();
+    try {
+      handleEvent(spaceDirectory, { type: 'catalog.updated', properties: { kind: 'agent' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
+      jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
+      expect(agentLoads).toContain(spaceDirectory);
+    } finally {
+      jest.useRealTimers();
+      useSpacesStore.setState({ spaces: previous });
+    }
+  });
+
+  test('a directory opened on another server counts as never opened after a switch', () => {
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://runtime-b.test', runtimeKey: 'runtime-b' });
+    jest.useFakeTimers();
+    try {
+      handleEvent('/workspace/project', { type: 'catalog.updated', properties: { kind: 'agent' } }, childStores, createEventRoutingIndex(), getRuntimeKey());
+      jest.advanceTimersByTime(CATALOG_RELOAD_DEBOUNCE_MS);
+      expect(agentLoads).not.toContain('/workspace/project');
     } finally {
       jest.useRealTimers();
     }

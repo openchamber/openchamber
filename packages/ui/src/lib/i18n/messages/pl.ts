@@ -29,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -237,6 +238,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.pl,
   ...sessionCostI18n.pl,
   ...connectionHeartbeatI18n.pl,
+  ...openCodeProxyI18n.pl,
   ...compactionSettingsI18n.pl,
   ...heapSnapshotI18n.pl,
   ...consoleBudgetsI18n.pl,
@@ -1034,11 +1036,13 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'Drzewo pracy',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Ścieżka drzewa pracy niedostępna.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Niezatwierdzone zmiany zostaną odrzucone.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Nie udało się sprawdzić niezatwierdzonych zmian. Zostaną utracone.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Usuń zdalną gałąź',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informacje o zdalnej gałęzi niedostępne',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Usuń lokalną gałąź',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'Usuwanie...',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'Usuń drzewo pracy',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'Usuń mimo to',
   'session.githubIntegration.tabs.pullRequests': 'Pull requesty',
   'session.githubIntegration.validation.branchAlreadyCheckedOut': 'Gałąź jest już wyewidencjonowana w drzewie pracy',
   'session.githubIntegration.validation.failed': 'Walidacja nie powiodła się',
@@ -1122,6 +1126,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': 'Ponowione',
   'chat.revert.toast.restored': 'Przywrócono wszystkie wiadomości',
   'chat.revert.toast.filesUnchanged': 'Czat cofnięty. Pliki nie zostały zmienione.',
+  'chat.revert.toast.failed': 'Nie udało się cofnąć do tej wiadomości',
   'chat.toast.opencodeRestartInterrupted.title': 'Czat został przerwany',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode uruchomił się ponownie podczas generowania odpowiedzi. Wyślij wiadomość, aby kontynuować.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode uruchomił się ponownie podczas generowania odpowiedzi. Czat zostanie wznowiony automatycznie; wyślij wiadomość, jeśli się nie wznowi.',
@@ -2121,6 +2126,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.preview.upstreamUnreachable': 'Serwer deweloperski nie odpowiada.',
   'contextPanel.preview.upstreamUnreachableHint': 'Upewnij się, że serwer deweloperski nadal działa, a następnie ponów próbę.',
   'contextPanel.tab.closeTabAria': 'Zamknij kartę {label}',
+  'contextPanel.tab.menu.openInMainChat': 'Otwórz w głównym czacie',
   'contextPanel.tab.menu.close': 'Zamknij',
   'contextPanel.tab.menu.closeOthers': 'Zamknij pozostałe',
   'contextPanel.tab.menu.closeToLeft': 'Zamknij karty po lewej',
@@ -3576,6 +3582,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.error.restartFailed': 'Nie udało się uruchomić ponownie, aby zainstalować aktualizację.',
   'updateDialog.error.restartUnavailable': 'Instalacja aktualizacji wymaga aplikacji desktopowej OpenChamber.',
   'updateDialog.error.updateFailed': 'Aktualizacja nie powiodła się',
+  'updateDialog.error.installFailed': 'Aktualizacja nie powiodła się. OpenChamber {version} nadal działa.',
   'mobileUpdate.toast.available.title': 'Dostępna aktualizacja OpenChamber',
   'mobileUpdate.toast.available.description': 'Wersja {version} jest gotowa dla Androida.',
   'mobileUpdate.toast.actions.download': 'Pobierz',
@@ -3981,6 +3988,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'Zachować {name}? Drugie uruchomienie zostanie zarchiwizowane, a jego worktree usunięte. Jego pracę można będzie odzyskać.',
   'multirun.overview.keep.done': 'Zachowano {name}',
   'multirun.overview.keep.failed': 'Nie udało się posprzątać pozostałych uruchomień.',
+  'multirun.overview.keep.inUsePlural': 'Zachowano {name}. Worktree ({count}) zostają: wciąż są w nich otwarte czaty.',
+  'multirun.overview.keep.inUseSingle': 'Zachowano {name}. Worktree uruchomienia {other} zostaje: wciąż jest w nim otwarty czat.',
   'multirun.overview.keep.partialPlural': 'Zachowano {name}. Nie udało się posprzątać uruchomień ({count}), pozostawiono je bez zmian.',
   'multirun.overview.keep.partialSingle': 'Zachowano {name}. Jednego uruchomienia nie udało się posprzątać, pozostawiono je bez zmian.',
   'multirun.overview.keep.working': 'Sprzątanie…',

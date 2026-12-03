@@ -4,6 +4,7 @@ import type { createSettingsFileState } from './settings-file-state.js';
 import type { SettingsDocument } from './settings-helpers.js';
 import type fsModule from 'node:fs/promises';
 import type pathModule from 'node:path';
+import { parseJsonFileText } from '../shared/json-values.js';
 
 const LEGACY_PROFILE_BACKUP_FILE_NAME = 'settings.legacy-profile.json';
 
@@ -11,7 +12,7 @@ const isDocument = (value: unknown): value is SettingsDocument => Boolean(value)
 
 const parseDocument = (text: string): SettingsDocument => {
   try {
-    const parsed: unknown = JSON.parse(text);
+    const parsed: unknown = parseJsonFileText(text);
     return isDocument(parsed) ? parsed : {};
   } catch {
     return {};

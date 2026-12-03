@@ -18,7 +18,7 @@ const svgNs = 'http://www.w3.org/2000/svg';
 const fileSize = (file: FilePart) => 'size' in file && typeof file.size === 'number' ? file.size : undefined;
 
 function sameAttachment(previous: FilePart, next: FilePart): boolean {
-    return previous === next || (previous.url === next.url && previous.mime === next.mime && previous.filename === next.filename
+    return previous === next || (previous.url === next.url && previous.inlineImage === next.inlineImage && previous.mime === next.mime && previous.filename === next.filename
         && fileSize(previous) === fileSize(next) && attachmentDiagramPath(previous) === attachmentDiagramPath(next));
 }
 
@@ -45,7 +45,7 @@ function paragraph(className: string, text: string) {
 
 function imageTile(file: FilePart, name: string, size: string, context: NativeContext): Tile {
     const element = el('div', 'relative aspect-video rounded-lg border border-edge-muted bg-muted/10 overflow-hidden group');
-    const thumbnail = mountAssistantFileThumbnail(context.islands, file.url, name);
+    const thumbnail = mountAssistantFileThumbnail(context.islands, file.url, name, file.inlineImage);
     const shade = el('div', 'absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity');
     const caption = el('div', 'absolute bottom-0 inset-s-0 inset-e-0 p-2 text-white opacity-0 group-hover:opacity-100 transition-opacity');
     caption.append(paragraph('text-xs font-medium truncate', name));

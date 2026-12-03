@@ -23,6 +23,7 @@ import { trackedItemRecordsSchema } from './trackedItems/model';
 import type { SyncEvent } from './opencode/events';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
+import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
 
 type ScheduledTaskRanEvent = {
   type: 'scheduled-task-ran';
@@ -85,17 +86,6 @@ const browserProviderResetSchema = z.object({
   guestName: z.string().min(1),
 });
 type BrowserProviderResetEvent = { type: 'browser-provider-reset' } & z.infer<typeof browserProviderResetSchema>;
-
-type SourceControlProvidersChangedEvent = { type: 'source-control-providers-changed' };
-
-type TrackerProvidersChangedEvent = { type: 'tracker-providers-changed' };
-
-type QuotaProvidersChangedEvent = { type: 'quota-providers-changed' };
-type QuotaCredentialsChangedEvent = { type: 'quota-credentials-changed' };
-
-type GuestsChangedEvent = { type: 'guests-changed' };
-
-type GuestMarksChangedEvent = { type: 'guest-marks-changed' };
 
 type GuestServiceEvent = { type: 'guest-service-event'; guestId: string; topic: string; data: JsonValue };
 
@@ -223,12 +213,7 @@ type OpenChamberEvent =
   | FileOpenRequestEvent
   | PlanOpenRequestEvent
   | BrowserProviderResetEvent
-  | SourceControlProvidersChangedEvent
-  | TrackerProvidersChangedEvent
-  | QuotaProvidersChangedEvent
-  | QuotaCredentialsChangedEvent
-  | GuestsChangedEvent
-  | GuestMarksChangedEvent
+  | SignalEvent
   | GuestServiceEvent
   | LimitFailoverEvent
   | ProjectContextChangedEvent
@@ -400,15 +385,6 @@ const getEventProperties = (properties: unknown): Record<string, unknown> | null
 
 const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
 
-const signalEvents = new Map<string, OpenChamberEvent>([
-  ['openchamber:source-control-providers-changed', { type: 'source-control-providers-changed' }],
-  ['openchamber:tracker-providers-changed', { type: 'tracker-providers-changed' }],
-  ['openchamber:quota-providers-changed', { type: 'quota-providers-changed' }],
-  ['openchamber:quota-credentials-changed', { type: 'quota-credentials-changed' }],
-  ['openchamber:guests-changed', { type: 'guests-changed' }],
-  ['openchamber:guest-marks-changed', { type: 'guest-marks-changed' }],
-]);
-
 const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
     for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
@@ -574,7 +550,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  const signal = signalEvents.get(envelope.type);
+  const signal = signalEventFor(envelope.type);
   if (signal) {
     for (const listener of listeners) listener(signal);
     return;

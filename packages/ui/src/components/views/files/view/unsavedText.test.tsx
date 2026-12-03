@@ -1,0 +1,300 @@
+import React, { act } from 'react';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+
+// The editor's own hooks run for real; only the file API, the edge to the server, is replaced.
+const dom = new Window({ url: 'http://localhost' });
+const globals = {
+  window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
+  sessionStorage: dom.sessionStorage, Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node, Event: dom.Event,
+  CustomEvent: dom.CustomEvent, requestAnimationFrame: (callback: (time: number) => void) => { queueMicrotask(() => callback(0)); return 0; },
+  cancelAnimationFrame: () => {}, IS_REACT_ACT_ENVIRONMENT: true,
+  // The app stores ask the server for settings and sessions on import; no server runs here, so they wait.
+  fetch: () => new Promise<Response>(() => {}),
+};
+const originals = new Map<string, PropertyDescriptor | undefined>();
+for (const [name, value] of Object.entries(globals)) {
+  originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+}
+
+const { createRoot } = await import('react-dom/client');
+const { createWebAPIs } = await import('../../../../../../web/src/api/index');
+const { useFilesViewTabsStore } = await import('@/stores/useFilesViewTabsStore');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { closeFilesKeepingDrafts, readFileDraft, useFileDraftsStore } = await import('@/lib/fileDrafts');
+const { useFileTabs } = await import('./useFileTabs');
+const { useFileDocument } = await import('./useFileDocument');
+const { useFileDraft, useFileSaving } = await import('./useFileSaving');
+const { useFileCanvasState } = await import('./useFileCanvas');
+const { useFileDiagram, useFileViewModes } = await import('./useFilePreviewModes');
+const { useFileCloseState, useFileClosing } = await import('./useFileClosing');
+const { useFileOpening } = await import('./useFileOpening');
+const { useFilePreviewModes } = await import('./useFilePreviewModes');
+
+const ROOT = '/repo';
+const A = '/repo/notes/a.txt';
+const B = '/repo/notes/b.txt';
+const D = '/repo/notes/d.drawio';
+
+const disk = new Map<string, string>();
+const writes: Array<[string, string]> = [];
+let failWrites = false;
+let holdWrites = false;
+const heldWrites: Array<() => void> = [];
+const web = createWebAPIs();
+const files = {
+  ...web.files,
+  statFile: undefined,
+  readFile: async (path: string) => ({ path, content: disk.get(path) ?? '' }),
+  writeFile: async (path: string, content: string) => {
+    if (failWrites) return { success: false, path };
+    if (holdWrites) await new Promise<void>((resolve) => heldWrites.push(resolve));
+    writes.push([path, content]);
+    disk.set(path, content);
+    return { success: true, path };
+  },
+};
+
+type Editor = {
+  draft: ReturnType<typeof useFileDraft>;
+  document: ReturnType<typeof useFileDocument>;
+  closing: ReturnType<typeof useFileClosing>;
+  saving: ReturnType<typeof useFileSaving>;
+  previewModes: ReturnType<typeof useFilePreviewModes>;
+};
+let editor: Editor | null = null;
+
+const noop = () => {};
+const Harness = () => {
+  const t = (key: string) => key;
+  const fileScopeRef = React.useRef('scope');
+  const scope = { root: ROOT, fileScopeRef, treeActive: false };
+  const tabs = useFileTabs({ scope });
+  const fileDocument = useFileDocument({ scope });
+  const draft = useFileDraft();
+  const diagram = useFileDiagram();
+  const canvasState = useFileCanvasState();
+  const viewModes = useFileViewModes();
+  const closeState = useFileCloseState();
+  const layout = { setShowMobilePageContent: noop };
+  const fileSaving = useFileSaving({ canvasState, diagram, draft, fileDocument, scope, tabs, files, t });
+  const fileOpening = useFileOpening({
+    canvasState, closeState, diagram, draft,
+    fileDirectory: { loadDirectory: async () => {}, loadedDirsRef: React.useRef(new Set<string>()) },
+    fileDocument, fileSaving, layout, scope, search: { searchQuery: '', setSearchQuery: noop }, tabs, viewModes,
+    isMobile: false, runtime: web.runtime, t, visible: true,
+  });
+  const closing = useFileClosing({
+    canvasState, closeState, draft, fileDocument, fileOpening, fileSaving, layout, scope, tabs,
+    isMobile: false, onCloseFile: undefined, visible: true,
+  });
+  const previewModes = useFilePreviewModes({
+    canvasState, diagram, draft, fileDocument,
+    fileKinds: { canEdit: true, canMountCanvas: false, guestFileEditor: null, isDrawio: tabs.selectedFile?.path === D, isMarkdown: false },
+    fileSaving, markdownPreview: { focusMdPreviewContainer: noop }, scope, tabs, viewModes, files, isMobile: false, t,
+  });
+  editor = { draft, document: fileDocument, closing, saving: fileSaving, previewModes };
+  return null;
+};
+
+const current = (): Editor => {
+  if (!editor) throw new Error('Editor not rendered');
+  return editor;
+};
+const settle = async () => {
+  for (let i = 0; i < 10; i += 1) {
+    await act(async () => { await Promise.resolve(); });
+  }
+};
+// The tree, a tab click and the tab strip all change the shown file in this store, without the editor.
+const show = async (path: string) => {
+  await act(async () => {
+    useFilesViewTabsStore.getState().addOpenPath(ROOT, path);
+    useFilesViewTabsStore.getState().setSelectedPath(ROOT, path);
+  });
+  await settle();
+};
+const type = async (text: string) => {
+  await act(async () => current().saving.editDraft(text));
+};
+
+let root: ReturnType<typeof createRoot>;
+beforeEach(async () => {
+  disk.clear();
+  disk.set(A, 'alpha\n');
+  disk.set(B, 'bravo\n');
+  disk.set(D, '<mxfile>old</mxfile>\n');
+  writes.length = 0;
+  failWrites = false;
+  holdWrites = false;
+  heldWrites.length = 0;
+  editor = null;
+  useFilesViewTabsStore.setState({ byRoot: {} });
+  useFileDraftsStore.setState({ drafts: {}, pendingClose: null });
+  useUIStore.setState({ autoSaveEnabled: false });
+  useFilesViewTabsStore.getState().addOpenPath(ROOT, B);
+  useFilesViewTabsStore.getState().addOpenPath(ROOT, A);
+  useFilesViewTabsStore.getState().setSelectedPath(ROOT, A);
+  root = createRoot(document.createElement('div'));
+  await act(async () => root.render(<Harness />));
+  await settle();
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+});
+
+test('typed text waits in its file when another file is shown, and comes back with it', async () => {
+  expect(current().document.loadedFilePath).toBe(A);
+  await type('alpha\nedited\n');
+
+  await show(B);
+  expect(current().document.loadedFilePath).toBe(B);
+  expect(current().draft.draftContent).toBe('bravo\n');
+
+  await show(A);
+  expect(current().draft.draftContent).toBe('alpha\nedited\n');
+  expect(current().saving.isDirty).toBe(true);
+  expect(writes).toEqual([]);
+  expect(disk.get(A)).toBe('alpha\n');
+});
+
+test('with Auto-save on, leaving a file writes its pending text at once', async () => {
+  await act(async () => useUIStore.setState({ autoSaveEnabled: true }));
+  await type('alpha\nedited\n');
+
+  await show(B);
+
+  expect(writes).toEqual([[A, 'alpha\nedited\n']]);
+  expect(readFileDraft(A)).toBeNull();
+});
+
+test('closing a tab with unsaved text asks; Discard drops the text, Save writes it', async () => {
+  await type('alpha\ndiscarded\n');
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  expect(current().closing.askedDraftClose?.paths).toEqual([A]);
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toContain(A);
+
+  await act(async () => current().closing.discardDraftsAndClose());
+  await settle();
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toEqual([B]);
+  expect(readFileDraft(A)).toBeNull();
+  expect(writes).toEqual([]);
+
+  await show(A);
+  await type('alpha\nsaved\n');
+  await show(B);
+  // Close others from b.txt: only a.txt holds unsaved text, so only it is named.
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  expect(current().closing.askedDraftClose?.paths).toEqual([A]);
+  await act(async () => { await current().closing.saveDraftsAndClose(); });
+  await settle();
+  expect(writes).toEqual([[A, 'alpha\nsaved\n']]);
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toEqual([B]);
+  expect(current().closing.askedDraftClose).toBeNull();
+});
+
+test('with Auto-save on, closing saves and closes without asking, and asks when the save fails', async () => {
+  await act(async () => useUIStore.setState({ autoSaveEnabled: true }));
+  await type('alpha\nedited\n');
+
+  failWrites = true;
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  await settle();
+  expect(current().closing.askedDraftClose?.paths).toEqual([A]);
+  expect(readFileDraft(A)?.draft).toBe('alpha\nedited\n');
+
+  failWrites = false;
+  await act(async () => { await current().closing.saveDraftsAndClose(); });
+  await settle();
+  expect(writes).toEqual([[A, 'alpha\nedited\n']]);
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toEqual([B]);
+
+  await show(A);
+  await type('alpha\nagain\n');
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  await settle();
+  expect(current().closing.askedDraftClose).toBeNull();
+  expect(writes.at(-1)).toEqual([A, 'alpha\nagain\n']);
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toEqual([B]);
+});
+
+test('text typed while a save is still writing is neither overwritten by it nor closed away', async () => {
+  await act(async () => useUIStore.setState({ autoSaveEnabled: true }));
+  holdWrites = true;
+  await type('alpha\nfirst\n');
+  await act(async () => current().saving.saveNow());
+  await settle();
+  await type('alpha\nsecond\n');
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  await settle();
+  await type('alpha\nthird\n');
+
+  holdWrites = false;
+  while (heldWrites.length > 0) {
+    await act(async () => heldWrites.shift()?.());
+    await settle();
+  }
+
+  expect(writes.map(([, content]) => content)).toEqual(['alpha\nfirst\n', 'alpha\nthird\n']);
+  expect(disk.get(A)).toBe('alpha\nthird\n');
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toEqual([B]);
+});
+
+test('text typed after the close-save started keeps the tab open and asks', async () => {
+  holdWrites = true;
+  await type('alpha\nsaved\n');
+  await act(async () => closeFilesKeepingDrafts([A], () => useFilesViewTabsStore.getState().removeOpenPath(ROOT, A)));
+  const pendingSave = current().closing.saveDraftsAndClose();
+  await settle();
+  await type('alpha\nnewer\n');
+  holdWrites = false;
+  await act(async () => heldWrites.shift()?.());
+  await act(async () => { await pendingSave; });
+  await settle();
+
+  expect(disk.get(A)).toBe('alpha\nsaved\n');
+  expect(readFileDraft(A)?.draft).toBe('alpha\nnewer\n');
+  expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.openPaths).toContain(A);
+  expect(current().closing.askedDraftClose?.paths).toEqual([A]);
+});
+
+test('a saved diagram drops the older source text waiting for it, so Auto-save cannot write it back', async () => {
+  await show(D);
+  await type('<mxfile>source edit</mxfile>\n');
+  expect(readFileDraft(D)?.draft).toBe('<mxfile>source edit</mxfile>\n');
+
+  await act(async () => { await current().previewModes.saveDiagramXml(D, '<mxfile>diagram edit</mxfile>\n'); });
+  await settle();
+
+  expect(disk.get(D)).toBe('<mxfile>diagram edit</mxfile>\n');
+  expect(readFileDraft(D)).toBeNull();
+});
+
+test('Discard in the canvas prompt also drops the text waiting for that file', async () => {
+  await type('alpha\nfrom source mode\n');
+  expect(readFileDraft(A)).not.toBeNull();
+
+  await act(async () => current().closing.discardAndContinue());
+  await settle();
+
+  expect(readFileDraft(A)).toBeNull();
+  await show(B);
+  await show(A);
+  expect(current().draft.draftContent).toBe('alpha\n');
+});
+
+test('a tab without unsaved text closes without asking', async () => {
+  let closed = false;
+  closeFilesKeepingDrafts([A, B], () => { closed = true; });
+  expect(closed).toBe(true);
+  expect(useFileDraftsStore.getState().pendingClose).toBeNull();
+});
+
+process.on('exit', () => {
+  for (const [name, descriptor] of originals) {
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    else Reflect.deleteProperty(globalThis, name);
+  }
+});

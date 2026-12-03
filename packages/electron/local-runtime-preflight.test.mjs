@@ -31,6 +31,11 @@ test('the window learns the address the server will take before the server start
   assert.equal(await preflight.choosePort(4000, '127.0.0.1'), 57123);
 });
 
+test('a warm start predicts the port the running server already holds, so the window loads once', async () => {
+  const { preflight } = setup({ busy: [4000] });
+  assert.equal(await preflight.predictOrigin(4000, '127.0.0.1', (port) => `http://127.0.0.1:${port}`, { storedPortServedByUs: true }), 'http://127.0.0.1:4000');
+});
+
 test('requests wait for the server and go through once it answers on the predicted address, whatever else the window reloads for', async () => {
   const { preflight, webRequest, request } = setup();
   await preflight.predictOrigin(4000, '127.0.0.1', (port) => `http://127.0.0.1:${port}`);

@@ -1168,6 +1168,13 @@
         "desktop"
       ]
     },
+    "desktopKeepServerRunning": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
     "desktopLocalPort": {
       "scope": "instance",
       "owner": "desktop-shell",

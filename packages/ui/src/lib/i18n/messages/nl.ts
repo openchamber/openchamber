@@ -28,6 +28,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -236,6 +237,7 @@ export const dict = {
   ...sessionWarmingI18n.nl,
   ...sessionCostI18n.nl,
   ...connectionHeartbeatI18n.nl,
+  ...openCodeProxyI18n.nl,
   ...compactionSettingsI18n.nl,
   ...heapSnapshotI18n.nl,
   ...consoleBudgetsI18n.nl,
@@ -1028,11 +1030,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'Worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktreepad niet beschikbaar.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Niet-gecommitte wijzigingen worden verworpen.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Kon niet controleren op niet-gecommitte wijzigingen. Ze gaan verloren.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Remote branch verwijderen',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informatie over remote branch niet beschikbaar',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Lokale branch verwijderen',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'Verwijderen…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'Worktree verwijderen',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'Toch verwijderen',
   'gitView.branch.branchToMergeInto': 'Branch om in {branch} te mergen',
   'gitView.branch.branchToRebaseOnto': 'Branch om op te rebasen',
   'gitView.branch.create': 'Nieuwe branch maken...',
@@ -1702,6 +1706,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'Beschrijf de wijziging...',
   'contextPanel.browser.annotate.submit': 'Toevoegen',
   'contextPanel.tab.closeTabAria': 'Tabblad {label} sluiten',
+  'contextPanel.tab.menu.openInMainChat': 'Openen in hoofdchat',
   'contextPanel.tab.menu.close': 'Sluiten',
   'contextPanel.tab.menu.closeOthers': 'Andere sluiten',
   'contextPanel.tab.menu.closeToLeft': 'Tabbladen links sluiten',
@@ -2593,6 +2598,7 @@ export const dict = {
   'chat.revert.toast.redo': 'Opnieuw uitgevoerd',
   'chat.revert.toast.restored': 'Alle berichten hersteld',
   'chat.revert.toast.filesUnchanged': 'Chat teruggedraaid. Bestanden zijn niet gewijzigd.',
+  'chat.revert.toast.failed': 'Kan niet terugdraaien naar dat bericht',
   'chat.toast.opencodeRestartInterrupted.title': 'Chat onderbroken',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode is herstart terwijl er nog een antwoord liep. Stuur een bericht om verder te gaan.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode is herstart terwijl er nog een antwoord liep. De chat gaat automatisch verder; stuur een bericht als dat niet gebeurt.',
@@ -3559,6 +3565,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'Update openen',
   'updateDialog.status.updating': 'Bijwerken...',
   'updateDialog.error.updateFailed': 'Kan niet bijwerken',
+  'updateDialog.error.installFailed': 'De update is mislukt. OpenChamber {version} draait nog steeds.',
   'updateDialog.error.takingLonger': 'De update duurt langer dan verwacht. Wacht even en vernieuw, of voer uit: openchamber update',
   'updateDialog.error.signatureRejected': 'De gedownloade update is geweigerd: de codesignatuur komt niet overeen met deze installatie. Meestal betekent dit dat de actieve versie niet is geïnstalleerd vanaf een officieel ondertekende release. Installeer OpenChamber vanaf een officiële release en werk daarna opnieuw bij.',
   'updateDialog.error.updaterDisabled': 'De updater is na een mislukte installatie gestopt. Sluit OpenChamber af, open het opnieuw en probeer de update opnieuw.',
@@ -3976,6 +3983,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '{name} behouden? De andere uitvoering wordt gearchiveerd en de worktree verwijderd. Het werk blijft terug te halen.',
   'multirun.overview.keep.done': '{name} behouden',
   'multirun.overview.keep.failed': 'Kan de andere uitvoeringen niet opruimen.',
+  'multirun.overview.keep.inUsePlural': '{name} behouden. {count} worktrees blijven: daarin zijn nog chats open.',
+  'multirun.overview.keep.inUseSingle': '{name} behouden. De worktree van {other} blijft: daarin is nog een chat open.',
   'multirun.overview.keep.partialPlural': '{name} behouden. {count} uitvoeringen konden niet worden opgeruimd en zijn gelaten zoals ze waren.',
   'multirun.overview.keep.partialSingle': '{name} behouden. Eén uitvoering kon niet worden opgeruimd en is gelaten zoals die was.',
   'multirun.overview.keep.working': 'Opruimen…',

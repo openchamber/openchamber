@@ -505,7 +505,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
 
   const MESSAGE_PAGE_LIMIT = 200;
   const sessionMessages = async (client: ControlClient, sessionID: string, role: string, limit: number | undefined) => {
-    const fetchLimit = limit === undefined ? undefined : Math.max(100, limit * 4);
+    const fetchLimit = limit === undefined ? undefined : Math.min(MESSAGE_PAGE_LIMIT, Math.max(100, limit * 4));
     const collected: MessageRecord[] = [];
     const seenCursors = new Set();
     let cursor;
@@ -723,7 +723,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     const sessionID = asNonEmptyString(input.sessionId);
     const parentSessionID = asNonEmptyString(contextSessionId);
     const ownWork = input.ownWork === true;
-    if (ownWork && action !== 'session.create') throw new OpenChamberControlError('ownWork applies only to session.create', 400);
+    if (ownWork && action !== 'session.create') throw new OpenChamberControlError(`ownWork applies only to session.create${!parentSessionID ? '' : action === 'session.send' && sessionID === parentSessionID ? '. returnResult works only when sending to another session; to prompt your own session, omit both ownWork and returnResult' : `. To get this session's answer back from ${action}, pass returnResult: true with the prompt`}`, 400);
     if (ownWork && !parentSessionID) throw new OpenChamberControlError('ownWork needs a calling session to nest the new session under', 400);
     const returnResult = input.returnResult === true
       || (ownWork && input.returnResult === undefined && input.wait !== true && Boolean(dispatchResults) && Boolean(asNonEmptyString(input.prompt)));

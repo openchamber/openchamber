@@ -81,7 +81,8 @@ describe('PUT /api/config/settings outbound proxy guard', () => {
 
   it('advertises support on a Node server whose proxy API yields a dispatcher', async () => {
     Reflect.deleteProperty(process.versions, 'bun');
-    const key = Symbol.for('undici.globalDispatcher.1');
+    const undici8 = Symbol.for('undici.globalDispatcher.2');
+    const key = undici8 in globalThis ? undici8 : Symbol.for('undici.globalDispatcher.1');
     const installProxy = () => {
       const previous = globalThis[key];
       globalThis[key] = { dispatch: () => true, close: async () => {} };

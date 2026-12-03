@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -680,6 +681,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': '删除规则',
   'settings.agents.page.permissionsEditor.actions.retry': '重试',
   'settings.agents.page.permissionsEditor.state.loadFailed': '无法加载智能体的权限配置。',
+  'settings.agents.page.state.loadFailed': '无法加载智能体的配置。',
   'settings.agents.page.permissionsEditor.toast.saveFailed': '保存权限失败',
   'settings.agents.page.section.toolPermissions': '工具权限',
   'settings.agents.page.field.agentName': '智能体名称',
@@ -1161,8 +1163,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': '经典',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': '红绿灯',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': '登录时启动 OpenChamber',
+  'settings.openchamber.desktopNetwork.field.keepWorking': '退出后继续工作',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': '退出后让 OpenChamber 服务器继续运行',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': '关闭 OpenChamber 后，智能体、计划任务、终端和远程访问会继续运行。',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage 版本不可用',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': '已被管理员关闭',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': '退出并停止服务器',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': '无法更新后台服务器设置',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': '无法重启服务器',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': '登录时启动 OpenChamber',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': '在后台启动应用且不打开窗口。可通过桌面状态图标打开。',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': '登录时只启动 OpenChamber 服务器，让智能体和计划任务在你打开应用之前就开始运行。',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': '在 macOS 菜单栏中显示 OpenChamber',
   'settings.openchamber.desktopNetwork.field.macMenuBar': '在菜单栏中显示 OpenChamber',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': '需要重启应用。关闭后，OpenChamber 不会创建菜单栏项目，也不会运行相关的会话、审批和用量更新。',
@@ -2822,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['zh-CN'],
   ...extensionsSettingsI18n['zh-CN'],
   ...settingsLayoutI18n['zh-CN'],
+  ...desktopServerSettingsI18n["zh-CN"],
   ...mobileAppSettingsI18n['zh-CN'],
   'settings.page.integrations.title': '集成',
   'settings.agents.page.field.steps': '最大步数',

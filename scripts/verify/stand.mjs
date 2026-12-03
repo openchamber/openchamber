@@ -17,6 +17,7 @@ import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 import { guardEnv, guardedCommand, openCodeArmed } from "./guard.mjs"
 import { fetchRipgrep, installRipgrep } from "./ripgrep.mjs"
 import { createStandProcesses, reapStaleStands } from "./processes.mjs"
+import { serviceLaunch, usesServerService } from "./service-stand.mjs"
 
 export const DEFAULT_MODEL = "perf/stream-20000cps"
 const PROJECT_LABEL = "relay-desk"
@@ -440,7 +441,7 @@ export const startStand = async ({ log, logsDir, onStop }) => {
   const bun = resolveBunExecutable()
   const launch = (args, cwd, extraEnv, executable = bun) => {
     const guarded = guardedCommand(executable, args)
-    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv }, label: args.includes("server/index.js") || args.includes("dev:server") ? "API" : "Vite" })
+    const child = processes.launch(guarded.executable, guarded.args, { cwd, env: { ...standEnv(info), ...extraEnv }, label: args.includes("server/index.js") || args.includes("dev:server") || args.some((arg) => arg.endsWith("service.mjs")) ? "API" : "Vite" })
     child.stdout.pipe(logStream, { end: false })
     child.stderr.pipe(logStream, { end: false })
     return child
@@ -448,6 +449,11 @@ export const startStand = async ({ log, logsDir, onStop }) => {
   const webRoot = join(REPO_ROOT, "packages/web")
   const launchApi = () => {
     const env = { OPENCHAMBER_PORT: String(apiPort), OPENCHAMBER_RELAY_HOST: "off" }
+    if (usesServerService()) {
+      execFileSync(bun, [join(REPO_ROOT, "scripts/build-builtin-extensions.mjs")], { cwd: webRoot, env: standEnv(info), stdio: "ignore" })
+      const service = serviceLaunch({ info, baseEnv: standEnv(info) })
+      return launch(service.args, webRoot, { ...env, ...service.env }, service.executable)
+    }
     if (process.platform !== "win32") return launch(["run", "dev:server"], webRoot, env)
     execFileSync(bun, [join(REPO_ROOT, "scripts/build-builtin-extensions.mjs")], { cwd: webRoot, env: standEnv(info), stdio: "ignore" })
     return launch(["server/index.js", "--port", String(apiPort)], webRoot, { ...env, OPENCHAMBER_ALLOW_DEV_ORIGINS: "1" })

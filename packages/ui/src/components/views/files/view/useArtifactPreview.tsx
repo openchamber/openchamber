@@ -19,7 +19,7 @@ import { type useFileFreshness } from './useFileFreshness';
 import { type useFileKinds } from './useFileKinds';
 import { type useFileAssets } from './useFileAssets';
 import { TableArtifact, DataFileArtifact, OfficeArtifact } from './LazyFileArtifacts';
-import { type useFileDraft } from './useFileSaving';
+import { type useFileDraft, type useFileSaving } from './useFileSaving';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileImageNavigation } from './useFileImageNavigation';
 import { type useFileImageFullscreen } from './useFileImageFullscreen';
@@ -29,8 +29,9 @@ import { type useFileViewModes } from './useFilePreviewModes';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
 
-export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes, files, t }: {
-  draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent' | 'setDraftContent'>;
+export function useArtifactPreview({ draft, fileSaving, fileAssets, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes, files, t }: {
+  draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
+  fileSaving: Pick<ReturnType<typeof useFileSaving>, 'editDraft'>;
   fileAssets: Pick<ReturnType<typeof useFileAssets>, 'assetAuthErrorFallback' | 'binaryFileActions' | 'downloadButton' | 'imageSrc' | 'isPdfAssetAuthLoading' | 'loadDataBytes' | 'loadOfficeBytes' | 'maxDataBytes' | 'pdfSrc' | 'rawAsset' | 'saveOfficeBytes' | 'tableDelimiter'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'artifactSize' | 'fileContent' | 'fileContentRevision' | 'fileError' | 'fileLoading'>;
   fileFreshness: Pick<ReturnType<typeof useFileFreshness>, 'reloadSelectedFile'>;
@@ -43,7 +44,8 @@ export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshn
   files: ReturnType<typeof useRuntimeAPIs>['files'];
   t: ReturnType<typeof useI18n>['t'];
 }) {
-  const { draftContent, setDraftContent } = draft;
+  const { draftContent } = draft;
+  const { editDraft } = fileSaving;
   const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, rawAsset, saveOfficeBytes, tableDelimiter } = fileAssets;
   const { artifactSize, fileContent, fileContentRevision, fileError, fileLoading } = fileDocument;
   const { reloadSelectedFile } = fileFreshness;
@@ -142,7 +144,7 @@ export function useArtifactPreview({ draft, fileAssets, fileDocument, fileFreshn
           content={canEdit ? draftContent : fileContent}
           delimiter={tableDelimiter}
           sizeBytes={artifactSize}
-          onContentChange={canEdit ? setDraftContent : undefined}
+          onContentChange={canEdit ? editDraft : undefined}
         />,
       );
     }

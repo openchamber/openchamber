@@ -24,10 +24,18 @@ describe('resolveOutboundProxyEnv', () => {
     expect(resolveOutboundProxyEnv({ NO_PROXY: 'internal.example' })).toBeNull();
   });
 
+  it('lets an empty variable fall back to the other spelling and keeps a bypass-all list', () => {
+    expect(resolveOutboundProxyEnv({ HTTPS_PROXY: '', https_proxy: 'http://proxy:7897' })).toEqual({
+      HTTPS_PROXY: 'http://proxy:7897',
+      NO_PROXY: 'localhost,127.0.0.1,::1,[::1]',
+    });
+    expect(resolveOutboundProxyEnv({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: '*' })).toEqual({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: '*' });
+  });
+
   it('reads either case and always bypasses loopback', () => {
     expect(resolveOutboundProxyEnv({ https_proxy: 'http://proxy:7897', no_proxy: 'corp.example, 127.0.0.1' })).toEqual({
       HTTPS_PROXY: 'http://proxy:7897',
-      NO_PROXY: 'corp.example,127.0.0.1,localhost,::1',
+      NO_PROXY: 'corp.example,127.0.0.1,localhost,::1,[::1]',
     });
   });
 });
@@ -160,9 +168,20 @@ it('lets a Node request on the previous proxy finish its redirect after the prox
     import assert from 'node:assert/strict';
     import { networkInterfaces } from 'node:os';
     import { fetchWithOutboundProxy, setOutboundProxyUrl } from ${JSON.stringify(moduleUrl)};
-    const tunnel = async () => {
-      const proxy = http.createServer();
+    const seen = [];
+    const tunnel = async (name) => {
+      // Node 26 sends plain HTTP to a proxy as a forward request and HTTPS as CONNECT.
+      const proxy = http.createServer((req, res) => {
+        seen.push(name + ' ' + new URL(req.url).pathname);
+        const upstream = http.request(req.url, { method: req.method, headers: req.headers }, (response) => {
+          res.writeHead(response.statusCode, response.headers);
+          response.pipe(res);
+        });
+        upstream.on('error', () => res.destroy());
+        req.pipe(upstream);
+      });
       proxy.on('connect', (req, socket, head) => {
+        seen.push(name);
         const [host, port] = req.url.split(':');
         const upstream = net.connect(Number(port), host, () => {
           socket.write('HTTP/1.1 200 OK\\r\\n\\r\\n');
@@ -190,13 +209,16 @@ it('lets a Node request on the previous proxy finish its redirect after the prox
     for (const key of Object.keys(process.env)) if (/^(https?|all|no)_proxy$/i.test(key)) delete process.env[key];
     const address = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === 'IPv4' && !entry.internal)?.address ?? '127.0.0.2';
     const base = 'http://' + address + ':' + target.address().port;
-    setOutboundProxyUrl(await tunnel());
+    setOutboundProxyUrl(await tunnel('previous'));
     const first = fetchWithOutboundProxy(base + '/start', { signal: AbortSignal.timeout(5000) });
     await redirected;
-    setOutboundProxyUrl(await tunnel());
+    setOutboundProxyUrl(await tunnel('next'));
     const second = await fetchWithOutboundProxy(base + '/end', { signal: AbortSignal.timeout(5000) });
     assert.equal(await second.text(), 'done');
     assert.equal(await (await first).text(), 'done');
+    // Undici 7 tunnels plain HTTP too, so the proxy sees no path there.
+    assert.ok([['next /end', 'previous /end', 'previous /start'], ['next', 'previous', 'previous']]
+      .some((expected) => JSON.stringify(seen.sort()) === JSON.stringify(expected)), JSON.stringify(seen));
     process.exit(0);
   `], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);
@@ -213,9 +235,9 @@ describe('applyOutboundProxyFromEnv', () => {
     const env = { HTTP_PROXY: 'http://proxy:3128' };
     const setGlobalProxyFromEnv = vi.fn();
     expect(applyOutboundProxyFromEnv({ env, httpModule: { setGlobalProxyFromEnv } })).toBe(true);
-    expect(env.NO_PROXY).toBe('localhost,127.0.0.1,::1');
-    expect(env.no_proxy).toBe('localhost,127.0.0.1,::1');
-    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1' });
+    expect(env.NO_PROXY).toBe('localhost,127.0.0.1,::1,[::1]');
+    expect(env.no_proxy).toBe('localhost,127.0.0.1,::1,[::1]');
+    expect(setGlobalProxyFromEnv).toHaveBeenCalledWith({ HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'localhost,127.0.0.1,::1,[::1]' });
   });
 
   it('sends fetch through the proxy and keeps loopback direct in a real Node process', () => {

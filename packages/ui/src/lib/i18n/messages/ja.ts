@@ -29,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -237,6 +238,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ja,
   ...sessionCostI18n.ja,
   ...connectionHeartbeatI18n.ja,
+  ...openCodeProxyI18n.ja,
   ...compactionSettingsI18n.ja,
   ...heapSnapshotI18n.ja,
   ...consoleBudgetsI18n.ja,
@@ -1034,11 +1036,13 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'ワークツリー',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'ワークツリーパスは利用できません。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未コミットの変更は破棄されます。',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '未コミットの変更を確認できませんでした。変更は失われます。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'リモートブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'リモートブランチ情報は利用できません',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'ローカルブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.deleting': '削除中…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'ワークツリーを削除',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'それでも削除',
   'gitView.branch.branchToMergeInto': '{branch}にマージするブランチ',
   'gitView.branch.branchToRebaseOnto': 'リベース先のブランチ',
   'gitView.branch.create': '新しいブランチを作成...',
@@ -1704,6 +1708,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': '変更内容を記述...',
   'contextPanel.browser.annotate.submit': '添付',
   'contextPanel.tab.closeTabAria': '{label}タブを閉じる',
+  'contextPanel.tab.menu.openInMainChat': 'メインチャットで開く',
   'contextPanel.tab.menu.close': '閉じる',
   'contextPanel.tab.menu.closeOthers': '他を閉じる',
   'contextPanel.tab.menu.closeToLeft': '左のタブを閉じる',
@@ -2589,6 +2594,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': 'やり直しました',
   'chat.revert.toast.restored': 'すべてのメッセージを復元しました',
   'chat.revert.toast.filesUnchanged': 'チャットを元に戻しました。ファイルは変更されていません。',
+  'chat.revert.toast.failed': 'このメッセージまで元に戻せませんでした',
   'chat.toast.opencodeRestartInterrupted.title': 'チャットが中断されました',
   'chat.toast.opencodeRestartInterrupted.description': '応答の生成中に OpenCode が再起動しました。続行するにはメッセージを送信してください。',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': '応答の生成中に OpenCode が再起動しました。チャットは自動的に再開されます。再開しない場合はメッセージを送信してください。',
@@ -3555,6 +3561,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': '更新を開く',
   'updateDialog.status.updating': '更新中...',
   'updateDialog.error.updateFailed': '更新に失敗しました',
+  'updateDialog.error.installFailed': '更新に失敗しました。OpenChamber {version} は引き続き実行中です。',
   'updateDialog.error.takingLonger': '更新に予想以上に時間がかかっています。しばらく待ってから更新するか、次を実行: openchamber update',
   'updateDialog.error.signatureRejected': 'ダウンロードした更新は拒否されました。コード署名がこのインストールと一致しません。通常は、実行中のコピーが公式の署名済みリリースからインストールされていないことを意味します。公式リリースから OpenChamber をインストールし直してから、もう一度更新してください。',
   'updateDialog.error.updaterDisabled': 'インストールに失敗したため、アップデーターが停止しました。OpenChamber を終了して開き直し、更新をやり直してください。',
@@ -3976,6 +3983,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '{name} を残しますか？もう1件の実行はアーカイブされ、ワークツリーは削除されます。作業内容は復元できます。',
   'multirun.overview.keep.done': '{name} を残しました',
   'multirun.overview.keep.failed': '他の実行を整理できませんでした。',
+  'multirun.overview.keep.inUsePlural': '{name} を残しました。{count} 件のワークツリーはまだチャットが開いているため残しています。',
+  'multirun.overview.keep.inUseSingle': '{name} を残しました。{other} のワークツリーはまだチャットが開いているため残しています。',
   'multirun.overview.keep.partialPlural': '{name} を残しました。{count} 件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.partialSingle': '{name} を残しました。1件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.working': '整理中…',

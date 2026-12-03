@@ -22,6 +22,7 @@ import { subscribeStreamGap } from "./stream-gap"
 import { reconcileExternallyDeletedSession } from "./session-actions"
 import { setSessionLineageLoaders } from "./session-lineage-loader"
 import { ChildLinkMap, type ChildLink } from "./session-child-links"
+import { collectDirectSubtree } from "./session-children-fallback"
 
 const LINKED_KINDS = new Set(["workflow-agent", "operator-child"])
 
@@ -80,6 +81,20 @@ const createState = (runtimeKey: string): WindowState => ({
 })
 
 let state = createState("")
+let childLinkVersion = 0
+const childLinkListeners = new Set<() => void>()
+
+const notifyChildLinksChanged = (): void => {
+  childLinkVersion += 1
+  for (const listener of childLinkListeners) listener()
+}
+
+export const subscribeChildLinks = (listener: () => void): (() => void) => {
+  childLinkListeners.add(listener)
+  return () => { childLinkListeners.delete(listener) }
+}
+
+export const getChildLinkVersion = (): number => childLinkVersion
 
 const current = (): WindowState => {
   ensureStarted()
@@ -87,6 +102,7 @@ const current = (): WindowState => {
   if (state.runtimeKey !== runtimeKey) {
     state.cancelRetry?.()
     state = createState(runtimeKey)
+    notifyChildLinksChanged()
   }
   return state
 }
@@ -163,6 +179,7 @@ function loadSessionChildLinks(): Promise<boolean> {
       }
       target.retryAttempt = 0
       if (target.gap === gap) target.linksStale = false
+      notifyChildLinksChanged()
       forgetUnlinkedChildren(target)
       void reconcileGoneEvicted(target)
       if (lastSidebarRequest) requestSidebarChildren(lastSidebarRequest)
@@ -191,12 +208,16 @@ export function noteSessionChildEvent(event: SyncEvent): void {
   if (event.type === "session.created") {
     const { info } = event.properties
     touch(target, info.id)
-    if (info.parentID) target.links.apply({ kind: "set", childId: info.id, link: { parentID: info.parentID, directory: info.directory, archived: Boolean(info.time?.archived), linked: metadataParent(info) === info.parentID } })
+    if (info.parentID) {
+      target.links.apply({ kind: "set", childId: info.id, link: { parentID: info.parentID, directory: info.directory, archived: Boolean(info.time?.archived), linked: metadataParent(info) === info.parentID } })
+      notifyChildLinksChanged()
+    }
     return
   }
   if (event.type === "session.deleted") {
     touch(target, event.properties.sessionID)
     target.links.apply({ kind: "remove", childId: event.properties.sessionID })
+    notifyChildLinksChanged()
     return
   }
   if (event.type !== "session.patched") return
@@ -208,9 +229,11 @@ export function noteSessionChildEvent(event: SyncEvent): void {
     if (linkedParent && (!link || link.linked)) {
       const held = heldSession(sessionID)
       target.links.apply({ kind: "link", childId: sessionID, parentID: linkedParent, directory: held?.directory, archived: Boolean(held?.time?.archived) })
+      notifyChildLinksChanged()
     } else if (!linkedParent) {
       target.links.apply({ kind: "unlink", childId: sessionID })
       if (link?.linked) target.windowLoaded.delete(sessionID)
+      notifyChildLinksChanged()
     }
   }
   if (patch.directory !== undefined) target.links.apply({ kind: "move", childId: sessionID, directory: patch.directory })
@@ -233,12 +256,18 @@ const readWindowChildRecord = (target: WindowState, id: string, isCurrent: () =>
   return read
 }
 
-const readRecords = async (ids: readonly string[], isCurrent: () => boolean): Promise<Session[] | null> => {
+const readRecords = async (target: WindowState, ids: readonly string[], isCurrent: () => boolean, startedAt: number): Promise<Session[] | null> => {
   const records: Session[] = []
   for (const id of ids) {
     if (heldSession(id)) continue
-    const record = await runSessionListNetworkTask(() => opencodeClient.getSessionUnscoped(id)).catch(() => null)
+    const record = await runSessionListNetworkTask(() => opencodeClient.getSessionUnscoped(id))
+      .then((found) => found ?? null, (error) => (isOpencodeNotFound(error) ? "gone" as const : null))
     if (!isCurrent() || record === undefined) return null
+    if (record === "gone") {
+      if ((target.touched.get(id) ?? 0) > startedAt) return null
+      target.links.apply({ kind: "remove", childId: id })
+      continue
+    }
     if (record === null) {
       if (getIndexedParentId(id) !== null) return null
       continue
@@ -248,13 +277,17 @@ const readRecords = async (ids: readonly string[], isCurrent: () => boolean): Pr
   return records
 }
 
-const readListedRecords = async (ids: readonly string[], isCurrent: () => boolean): Promise<Session[] | null> => {
+const readListedRecords = async (target: WindowState, ids: readonly string[], isCurrent: () => boolean, startedAt: number): Promise<Session[] | null> => {
   const listed = await listChildPages({ pageSize: FULL_PAGE_SIZE }).catch(() => null)
   if (!listed || !isCurrent()) return null
   const wanted = new Set(ids)
   const records = listed.filter((session) => wanted.has(session.id))
   const found = new Set(records.map((session) => session.id))
-  return ids.every((id) => found.has(id) || getIndexedParentId(id) === null) ? records : null
+  const unresolved = ids.filter((id) => !found.has(id) && getIndexedParentId(id) !== null)
+  if (unresolved.length === 0) return records
+  if (unresolved.length > BY_ID_READ_LIMIT) return null
+  const checked = await readRecords(target, unresolved, isCurrent, startedAt)
+  return checked ? [...records, ...checked] : null
 }
 
 type Reader = { target: WindowState; isCurrent: () => boolean; startedAt: number; gap: number; keep: boolean; refresh?: boolean }
@@ -342,7 +375,9 @@ const loadChildrenOf = async (target: WindowState, parentId: string, keep: boole
   const children = listed.filter((session) => session.parentID === parentId)
   const found = new Set(children.map((session) => session.id))
   const unlisted = missing.filter((id) => !found.has(id))
-  const linked = unlisted.length > BY_ID_READ_LIMIT ? await readListedRecords(unlisted, reader.isCurrent) : await readRecords(unlisted, reader.isCurrent)
+  const linked = unlisted.length > BY_ID_READ_LIMIT
+    ? await readListedRecords(target, unlisted, reader.isCurrent, reader.startedAt)
+    : await readRecords(target, unlisted, reader.isCurrent, reader.startedAt)
   if (!linked || !(await publish(reader, [...children, ...linked]))) return false
   return getIndexedChildIds(parentId).every((id) => heldSession(id) !== undefined)
 }
@@ -355,10 +390,23 @@ const ensureParent = (target: WindowState, parentId: string, keep = false): Prom
   return load
 }
 
+const loadSubtreesDirectly = async (target: WindowState, parentIds: Iterable<string>, keep: boolean): Promise<boolean> => {
+  const reader = { ...startReading(target, keep), refresh: true }
+  const listed = await listChildPages({ pageSize: FULL_PAGE_SIZE }).catch(() => null)
+  if (!listed || !reader.isCurrent()) return false
+  const collected = collectDirectSubtree(listed, parentIds, heldSession, MAX_DEPTH)
+  if (!collected) return false
+  if (collected.toPublish.length > 0 && !(await publish(reader, collected.toPublish))) return false
+  if (keep) for (const child of collected.descendants) target.windowLoaded.delete(child.id)
+  return reader.isCurrent()
+}
+
 const loadSubtrees = async (parentIds: Iterable<string>, keep: boolean): Promise<boolean> => {
   if (!areChildSessionsWindowed()) return true
   const target = current()
-  if ((!target.links.ready || (keep && target.linksStale)) && !(await loadSessionChildLinks())) return false
+  if ((!target.links.ready || (keep && target.linksStale)) && !(await loadSessionChildLinks())) {
+    return keep ? loadSubtreesDirectly(target, parentIds, keep) : false
+  }
   const gap = target.gap
   let level = [...new Set(parentIds)]
   for (let depth = 0; level.length > 0; depth += 1) {
@@ -432,7 +480,7 @@ const probeFirstChild = async (target: WindowState, parentId: string, archived: 
     for (const id of candidates) {
       if (heldSession(id) || target.probeRejected.has(id)) continue
       const reader = startReading(target, false)
-      const records = await readRecords([id], reader.isCurrent)
+      const records = await readRecords(target, [id], reader.isCurrent, reader.startedAt)
       if (!records || superseded()) return
       const [record] = records
       if (!record) continue

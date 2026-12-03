@@ -64,12 +64,15 @@ export const SourceBoardLabels: React.FC<{
 
     const commit = async (labels: string[]) => {
         setBusy(true);
+        const shown = reference.labels.map((label) => label.name);
         try {
             const payload = {
                 ...context,
                 idempotencyKey: newMutationKey(),
                 target: { project: { owner: project.owner, name: project.repo }, number: reference.number },
                 labels,
+                add: labels.filter((name) => !shown.includes(name)),
+                remove: shown.filter((name) => !labels.includes(name)),
             };
             if (reference.kind === 'pull') await sourceControl.changeRequestSetLabels(payload);
             else if (reference.kind === 'discussion') await sourceControl.discussionSetLabels(payload);

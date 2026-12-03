@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { isEnterpriseMode } from './enterprise-mode.js';
 import { isString } from './shared/object-guards.js';
 
-const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1'];
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
-const readVariable = (env: NodeJS.ProcessEnv, name: string) => String(env[name] ?? env[name.toLowerCase()] ?? '').trim();
+const readVariable = (env: NodeJS.ProcessEnv, name: string) => String(env[name]?.trim() || env[name.toLowerCase()]?.trim() || '').trim();
 
 interface ProxyEnv {
   NO_PROXY: string;
@@ -27,6 +27,7 @@ export const outboundProxyUrlSchema = z.string().trim().max(2048).transform((val
 
 const bypassEntries = (env: NodeJS.ProcessEnv) => {
   const entries = readVariable(env, 'NO_PROXY').split(',').map((entry) => entry.trim()).filter(Boolean);
+  if (entries.includes('*')) return ['*'];
   for (const host of LOOPBACK_HOSTS) {
     if (!entries.includes(host)) entries.push(host);
   }
@@ -85,7 +86,7 @@ export const setOutboundProxyUrl = (url: string | undefined) => {
 
 export const configuredOutboundProxy = () => configuredUrl && !isEnterpriseMode() ? configuredUrl : undefined;
 
-const UNDICI_GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.1');
+const UNDICI_GLOBAL_DISPATCHERS = [Symbol.for('undici.globalDispatcher.2'), Symbol.for('undici.globalDispatcher.1')];
 
 interface ScopedDispatcher {
   dispatch: (...args: never[]) => boolean;
@@ -109,8 +110,11 @@ const isDispatcher = (value: unknown): value is ScopedDispatcher => typeof value
   && 'dispatch' in value && typeof value.dispatch === 'function' && 'close' in value && typeof value.close === 'function';
 
 const readGlobalDispatcher = (): ScopedDispatcher | undefined => {
-  const value: unknown = Object.getOwnPropertyDescriptor(globalThis, UNDICI_GLOBAL_DISPATCHER)?.value;
-  return isDispatcher(value) ? value : undefined;
+  for (const key of UNDICI_GLOBAL_DISPATCHERS) {
+    const value: unknown = Object.getOwnPropertyDescriptor(globalThis, key)?.value;
+    if (isDispatcher(value)) return value;
+  }
+  return undefined;
 };
 
 const createScopedDispatcher = (proxyEnv: ProxyEnv) => {

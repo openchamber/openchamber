@@ -18,6 +18,17 @@ Lade die neueste Version von der [Download-Seite](https://openchamber.dev/downlo
 
 Die Desktop-App bringt eine eigene Kopie von [OpenCode](https://opencode.ai) mit (dem KI-Coding-Agenten, auf dem OpenChamber läuft), du musst also nichts weiter installieren.
 
+### Nach dem Beenden
+
+Unter macOS, Windows und in den Linux-Builds `.deb` und `.rpm` läuft der Server als eigener Prozess. Wenn du die App beendest, arbeitet er weiter: Agenten, Zeitpläne, Terminals und Fernzugriff laufen weiter, und die App öffnet sich beim nächsten Mal sofort.
+
+- Damit der Server jedes Mal mit der App stoppt, schalte **Einstellungen → Allgemein → Nach dem Beenden weiterarbeiten** aus. Daneben findest du **Server neu starten**.
+- Um ihn einmalig zu stoppen, wähle **Beenden und Server stoppen** im App-Menü oder im Tray-Menü.
+- Ist zusätzlich **OpenChamber beim Einloggen starten** an, startet beim Anmelden nur der Server, ohne Fenster und ohne Tray-Symbol. macOS zeigt ihn in den Systemeinstellungen bei den Anmeldeobjekten als Hintergrundobjekt.
+- In der Aktivitätsanzeige oder im Task-Manager erscheint er als **OpenChamber Server**, neben **OpenCode** und **OpenChamber Git**.
+
+Das AppImage stoppt den Server, wenn die App beendet wird. Ein Administrator kann den Hintergrundserver für alle abschalten, siehe [Sicherheit](/de/security/).
+
 ## Web + PWA
 
 Die Web-App braucht Node.js 24.14 oder neuer auf dem Rechner, auf dem sie läuft. Sie bringt den passenden [OpenCode](https://opencode.ai)-Server bereits mit, sodass nichts weiter installiert werden muss.

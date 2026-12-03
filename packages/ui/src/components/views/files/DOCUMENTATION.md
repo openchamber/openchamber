@@ -561,7 +561,27 @@ does not hold, so its edge jumps away from the pointer.
 
 A CSV edit replaces one field in the text (`setDelimitedField`, with the same
 separator `resolveDelimiter` gave the table) and goes through
-the editor's draft, so it saves and guards like typing. A workbook edit goes
+the editor's draft, so it saves and guards like typing. CSV undo and redo
+(`tableHistory.ts`) take back only the user's own edits, and these must stay
+true:
+
+- A change on disk reaches the open table as new text with the history kept.
+  The next undo leaves that change in place: while the text is still what the
+  step left, the step's saved text comes back as is, and otherwise the step is
+  made again on the newer text, cell by cell or row by row.
+- A cell that someone else changed since the step keeps their value, and so
+  does every cell of a row whose other cells changed: rows have no identity of
+  their own, so a row that moved on disk would otherwise take another row's
+  value. A row or column that no longer matches what the step removed or added
+  stays. A deleted column comes back only while nothing changed since, because
+  its values could land on rows that moved. A deleted row comes back at its old
+  index, which adds data and never overwrites it. A step with nothing left to
+  undo is dropped and the next one runs.
+- Many cells of one edit are one step, written in one pass over the text
+  (`setDelimitedFields`), so undoing a large paste after a change on disk costs
+  about what the paste did.
+
+A workbook edit goes
 through `workbook/WorkbookSession`, and these must stay true:
 
 - A write changes only the cells it names. The archive keeps every other entry;
@@ -623,6 +643,17 @@ A `.csv` file is not always comma-separated. Spreadsheets in locales that use a 
 `resolveDelimiter` (`previews/tableDelimiter.ts`) reads the first records with each candidate separator, comma, semicolon and tab, and compares only the candidates the file actually uses. Among those it prefers one whose split keeps quotes where RFC 4180 allows them (at the start of a field, closed before the next separator or line end), then the one that holds its column count over the most records it actually splits, then the one that gives the wider table, then the comma. The order matters in every direction: a semicolon export reads as one column under a comma, so the wider table wins that tie; a comma file whose values happen to contain semicolons reads as two ragged columns under a semicolon, so the steadier column count keeps the comma; and a comma file with a quoted header next to a semicolon-laden value would read as wider under the semicolon, but that split puts a quote in the middle of a field, so the comma wins. A separator that never appears does not compete, so a comma file with a missing trailing field is not handed to a semicolon that splits nothing. A file with no separator at all keeps the comma it would have had before, so nothing changes for a one-column file. The parser itself stays forgiving for files no candidate reads cleanly.
 
 A `.tsv` path stays a hard hint for the tab and is not sniffed, because that extension names the separator itself. The separator belongs to the loaded file, not to the draft: `view/useTableDelimiter` reads it once per loaded source (the file revision, plus whether the path is `.tsv`) and hands the same value to the preview, the cell and row edits, and the XLSX export. An edit can write a field that reads differently under another separator (a semicolon file accepts an unquoted comma), so sniffing the draft would move the column boundaries mid-edit; a save and a rename or move of the open file keep the separator, a reload or another file reads it again. The sniffer lives apart from `delimitedText.ts` so the view hooks can hold it without importing the lazily loaded parser.
+
+### Why CSV undo keeps changes and not just snapshots of the text
+
+The table stays mounted when the file changes on disk, so the agent's edits
+arrive in the middle of the user's history. An undo stack of whole-file texts put
+back a copy from before the agent wrote, and autosave then wrote that over the
+agent's change. Clearing the history on a change from disk would be safe but
+would leave the user with no undo while an agent works on the file. So each step
+keeps what it changed (cells with their old and new values, a row's text, a
+column's fields) next to the texts before and after it. The saved text is still
+used when nothing changed since, which keeps plain undo exact to the byte.
 
 ### Large tables
 

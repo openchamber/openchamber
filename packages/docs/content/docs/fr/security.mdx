@@ -117,6 +117,18 @@ OpenChamber est livré avec quelques catalogues de skills publics (Anthropic, Op
 
 Les réglages ne proposent alors que les catalogues ajoutés par les utilisateurs, et OpenChamber ne charge aucun catalogue intégré, même sur demande directe. Il n’y a pas de variable d’environnement pour cela, car un utilisateur peut les définir lui-même.
 
+### Empêcher le serveur de bureau de tourner en arrière-plan
+
+L'app de bureau laisse son serveur tourner après la fermeture, pour que les agents, les tâches planifiées et l'accès à distance continuent. Pour arrêter le serveur à chaque fermeture de l'app, désactivez-le dans le fichier de politique. Cela fonctionne avec ou sans le mode entreprise.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Les réglages affichent alors l'option comme désactivée par l'administrateur, et quitter l'app arrête aussi le serveur. Il n'y a pas de variable d'environnement pour cela, puisqu'un utilisateur peut la définir lui-même.
+
 ### Exemples
 
 Pour placer le fichier de politique sur un Mac, exécutez ceci dans le Terminal en tant qu’administrateur :

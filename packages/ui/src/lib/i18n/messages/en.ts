@@ -28,6 +28,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -236,6 +237,7 @@ export const dict = {
   ...sessionWarmingI18n.en,
   ...sessionCostI18n.en,
   ...connectionHeartbeatI18n.en,
+  ...openCodeProxyI18n.en,
   ...compactionSettingsI18n.en,
   ...heapSnapshotI18n.en,
   ...consoleBudgetsI18n.en,
@@ -1033,11 +1035,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'Worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree path unavailable.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Uncommitted changes will be discarded.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Couldn\'t check for uncommitted changes. They will be lost.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Delete remote branch',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Remote branch info unavailable',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Delete local branch',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'Deleting…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'Delete worktree',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'Delete anyway',
   'gitView.branch.branchToMergeInto': 'Branch to merge into {branch}',
   'gitView.branch.branchToRebaseOnto': 'Branch to rebase onto',
   'gitView.branch.create': 'Create new branch...',
@@ -1707,6 +1711,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'Describe the change...',
   'contextPanel.browser.annotate.submit': 'Attach',
   'contextPanel.tab.closeTabAria': 'Close {label} tab',
+  'contextPanel.tab.menu.openInMainChat': 'Open in main chat',
   'contextPanel.tab.menu.close': 'Close',
   'contextPanel.tab.menu.closeOthers': 'Close others',
   'contextPanel.tab.menu.closeToLeft': 'Close tabs to the left',
@@ -2593,6 +2598,7 @@ export const dict = {
   'chat.revert.toast.redo': 'Redone',
   'chat.revert.toast.restored': 'Restored all messages',
   "chat.revert.toast.filesUnchanged": "Chat reverted. Files weren't changed.",
+  "chat.revert.toast.failed": "Couldn't revert to that message",
   'chat.toast.opencodeRestartInterrupted.title': 'Chat interrupted',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode restarted while a response was still running. Send a message to continue.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode restarted while a response was still running. The chat will resume automatically; send a message if it does not.',
@@ -3559,6 +3565,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'Open update',
   'updateDialog.status.updating': 'Updating...',
   'updateDialog.error.updateFailed': 'Update failed',
+  'updateDialog.error.installFailed': 'Update failed. OpenChamber {version} is still running.',
   'updateDialog.error.takingLonger': 'Update is taking longer than expected. Wait a bit and refresh, or run: openchamber update',
   'updateDialog.error.signatureRejected': 'The downloaded update was rejected: its code signature does not match this installation. This usually means the running copy was not installed from an official signed release. Install OpenChamber from an official release, then update again.',
   'updateDialog.error.updaterDisabled': 'The updater stopped after a failed install. Quit OpenChamber, open it again, and retry the update.',
@@ -3976,6 +3983,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': 'Keep {name}? The other run is archived and its worktree removed. Its work stays recoverable.',
   'multirun.overview.keep.done': 'Kept {name}',
   'multirun.overview.keep.failed': 'Could not clean up the other runs.',
+  'multirun.overview.keep.inUsePlural': 'Kept {name}. {count} worktrees stay: chats are still open in them.',
+  'multirun.overview.keep.inUseSingle': 'Kept {name}. The worktree of {other} stays: a chat is still open in it.',
   'multirun.overview.keep.partialPlural': 'Kept {name}. {count} runs could not be cleaned up and were left as they were.',
   'multirun.overview.keep.partialSingle': 'Kept {name}. One run could not be cleaned up and was left as it was.',
   'multirun.overview.keep.working': 'Cleaning up…',

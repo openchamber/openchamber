@@ -63,6 +63,12 @@ export const runtimeKeyForDeepLinkHost = (rawHostId) => {
   return hostId === LOCAL_HOST_ENTRY_ID ? LOCAL_HOST_ENTRY_ID : `${HOST_RUNTIME_KEY_PREFIX}${hostId}`;
 };
 
+export const deepLinkHostForRuntimeKey = (rawKey) => {
+  const key = readTrimmedString(rawKey);
+  if (key === LOCAL_HOST_ENTRY_ID) return LOCAL_HOST_ENTRY_ID;
+  return key.startsWith(HOST_RUNTIME_KEY_PREFIX) ? key.slice(HOST_RUNTIME_KEY_PREFIX.length) : '';
+};
+
 export const resolveSenderHostId = ({ runtimeKey, hostWindowId }, { hosts, localUrl, localClientToken }) => {
   const reported = readTrimmedString(runtimeKey);
   if (!reported) return readTrimmedString(hostWindowId) || null;
@@ -83,6 +89,17 @@ export const normalizeNotificationInput = (raw) => {
   const input = notificationInput.catch({}).parse(raw);
   const payload = notificationInput.safeParse(input.payload);
   return payload.success ? { ...input, ...payload.data } : input;
+};
+
+export const notificationOpenSessionPayload = (payload) => {
+  const sessionId = readTrimmedString(payload?.sessionId);
+  if (!sessionId) return null;
+  const target = { sessionId, directory: readTrimmedString(payload?.directory) || null };
+  const runtimeKey = readTrimmedString(payload?.runtimeKey);
+  const messageId = readTrimmedString(payload?.messageId);
+  if (runtimeKey) target.runtimeKey = runtimeKey;
+  if (messageId) target.messageId = messageId;
+  return target;
 };
 
 export const stampForwardedNotification = (rawInput, hostWindowId) => {
@@ -113,6 +130,12 @@ export const readTrackerItemTarget = ({ itemUrl, directory, runtimeKey } = {}) =
   if (key) target.runtimeKey = key;
   return target;
 };
+
+export const trackerItemClickArguments = (payload, runtimeKey) => ({
+  itemUrl: payload?.itemUrl,
+  directory: readTrimmedString(payload?.directory) || null,
+  runtimeKey,
+});
 
 export const withWindowRoute = (windowUrl, route) => {
   if (!route) return windowUrl;

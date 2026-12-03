@@ -1,0 +1,156 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import React, { act } from 'react';
+import type { Root } from 'react-dom/client';
+import { Window } from 'happy-dom';
+
+const browser = new Window({ url: 'http://localhost/' });
+Object.assign(globalThis, {
+  window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
+  Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement, Event: browser.Event, CustomEvent: browser.CustomEvent,
+  KeyboardEvent: browser.KeyboardEvent, MouseEvent: browser.MouseEvent, PointerEvent: browser.PointerEvent,
+  ResizeObserver: browser.ResizeObserver, IS_REACT_ACT_ENVIRONMENT: true,
+  requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
+  getComputedStyle: browser.getComputedStyle.bind(browser),
+});
+// The row list draws only what fits its scroller; happy-dom lays out nothing.
+Object.defineProperty(browser.HTMLElement.prototype, 'clientHeight', { get: () => 600 });
+Object.defineProperty(browser.HTMLElement.prototype, 'clientWidth', { get: () => 800 });
+
+// React DOM and the i18n store read the DOM when imported, so it goes in first.
+const { createRoot } = await import('react-dom/client');
+const { I18nProvider } = await import('@/lib/i18n');
+const { TableArtifact } = await import('./TableArtifact');
+
+const PRICES = 'item,price,stock\ntea,2.00,40\ncoffee,3.50,25\nwater,1.50,90\njuice,2.80,12\n';
+
+let root: Root | null = null;
+let container: HTMLElement | null = null;
+
+afterEach(() => {
+  act(() => root?.unmount());
+  root = null;
+  container = null;
+  document.body.replaceChildren();
+});
+
+// The table as the Files view holds it: the draft is the text, an edit replaces
+// it, and a change on disk arrives as new text for the same open table.
+const openTable = async (initial: string) => {
+  let text = initial;
+  let setText: (next: string) => void = () => {};
+  const Host = () => {
+    const [content, setContent] = React.useState(initial);
+    setText = setContent;
+    text = content;
+    return <TableArtifact path="/project/prices.csv" content={content} delimiter="," sizeBytes={null} onContentChange={setContent} />;
+  };
+  container = document.createElement('div');
+  document.body.append(container);
+  await act(async () => {
+    root = createRoot(container!);
+    root.render(<I18nProvider><Host /></I18nProvider>);
+  });
+  const grid = () => container!.querySelector('[role="grid"]')!;
+  const cell = (row: number, column: number) => container!.querySelectorAll('tbody tr')[row]?.querySelectorAll('td')[column + 1];
+  const key = async (target: Element, init: KeyboardEventInit) => {
+    await act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    });
+  };
+  const press = async (row: number, column: number, shiftKey = false) => {
+    const target = cell(row, column);
+    if (!target) throw new Error(`no cell ${row}:${column}`);
+    await act(async () => {
+      target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, shiftKey }));
+    });
+  };
+  return {
+    text: () => text,
+    writeOnDisk: async (next: string) => act(async () => setText(next)),
+    type: async (row: number, column: number, value: string) => {
+      await press(row, column);
+      for (const char of value) {
+        const field = container!.querySelector('textarea');
+        if (!field) {
+          await key(grid(), { key: char });
+          continue;
+        }
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(browser.HTMLTextAreaElement.prototype, 'value')?.set;
+          setter?.call(field, `${field.value}${char}`);
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      }
+      const field = container!.querySelector('textarea');
+      if (field) await key(field, { key: 'Enter' });
+    },
+    clear: async (from: [number, number], to: [number, number]) => {
+      await press(...from);
+      await press(...to, true);
+      await key(grid(), { key: 'Delete' });
+    },
+    undo: async () => key(grid(), { key: 'z', ctrlKey: true }),
+    redo: async () => key(grid(), { key: 'z', ctrlKey: true, shiftKey: true }),
+  };
+};
+
+describe('TableArtifact undo', () => {
+  test('undo takes back only my edit and keeps a later change on disk', async () => {
+    const table = await openTable(PRICES);
+    await table.type(0, 1, '2.20');
+    expect(table.text()).toBe(PRICES.replace('tea,2.00', 'tea,2.20'));
+
+    const onDisk = table.text().replace('water,1.50,90', 'water,1.50,75');
+    await table.writeOnDisk(onDisk);
+    await table.undo();
+    expect(table.text()).toBe(PRICES.replace('water,1.50,90', 'water,1.50,75'));
+
+    await table.redo();
+    expect(table.text()).toBe(onDisk);
+  });
+
+  test('a cell changed on disk after my edit keeps the newer value through undo and redo', async () => {
+    const table = await openTable(PRICES);
+    await table.type(0, 1, '2.20');
+    const onDisk = table.text().replace('tea,2.20', 'tea,2.50').replace('water,1.50,90', 'water,1.50,75');
+    await table.writeOnDisk(onDisk);
+
+    await table.undo();
+    expect(table.text()).toBe(onDisk);
+    await table.redo();
+    expect(table.text()).toBe(onDisk);
+  });
+
+  test('undo and redo without a change on disk restore the exact text, one edit at a time', async () => {
+    const quoted = 'item,note\r\ntea,"green, loose"\r\ncoffee,beans\r\n';
+    const table = await openTable(quoted);
+    await table.type(0, 1, 'x');
+    await table.type(1, 1, 'y');
+    const edited = 'item,note\r\ntea,x\r\ncoffee,y\r\n';
+    expect(table.text()).toBe(edited);
+
+    await table.undo();
+    expect(table.text()).toBe('item,note\r\ntea,x\r\ncoffee,beans\r\n');
+    await table.undo();
+    expect(table.text()).toBe(quoted);
+    await table.undo();
+    expect(table.text()).toBe(quoted);
+    await table.redo();
+    await table.redo();
+    expect(table.text()).toBe(edited);
+  });
+
+  test('clearing many cells is one undo step, and a change on disk inside the block survives it', async () => {
+    const table = await openTable(PRICES);
+    await table.clear([0, 1], [3, 2]);
+    expect(table.text()).toBe('item,price,stock\ntea,,\ncoffee,,\nwater,,\njuice,,\n');
+
+    const onDisk = table.text().replace('water,,', 'water,,75');
+    await table.writeOnDisk(onDisk);
+    await table.undo();
+    expect(table.text()).toBe(PRICES.replace('water,1.50,90', 'water,1.50,75'));
+
+    await table.redo();
+    expect(table.text()).toBe(onDisk);
+  });
+});

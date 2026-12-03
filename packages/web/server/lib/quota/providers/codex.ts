@@ -13,6 +13,7 @@ import {
   formatCredits,
   formatMoney
 } from '../utils/index.js';
+import { codexUnauthorizedMessage } from './codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from './codex-cli.js';
 import { codexCredentialEntry } from './codex-credential.js';
 
@@ -175,7 +176,7 @@ export const fetchQuota = async () => {
 
     const body = asFields(await response.json().catch(unlessTimedOut));
     if (asNonEmptyString(asFields(body?.error)?.type) !== 'rejected_by_access_enforcement') {
-      return failure('Session expired — please re-authenticate with OpenAI');
+      return failure(codexUnauthorizedMessage(entry));
     }
     return await usageFromCodexCli()
       ?? failure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');

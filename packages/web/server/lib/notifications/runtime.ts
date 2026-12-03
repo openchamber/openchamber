@@ -6,6 +6,7 @@ import { isEnterpriseMode } from '../enterprise-mode.js';
 import { genericNotificationTitle, truncateNotificationText } from './message.js';
 import { createPullRequestNotifier } from './pull-request-notice.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
+import { buildSessionDeepLinkUrl, createTargetMetadataReader, createTurnReplies, resolveReplyTarget } from './session-target.js';
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
 import { createPluginPush } from './plugin-push.js';
@@ -130,7 +131,7 @@ export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
   openPushTagsStore?: PushTagsStore | null;
   isAnyInteractiveClientVisible?: () => boolean;
   isAnyUiVisible?: () => boolean;
-  readSessionMetadata?: ((sessionId: string) => Promise<StoredSessionMetadata | undefined>) | null;
+  readSessionMetadata?: ((sessionId: string, options?: { signal?: AbortSignal }) => Promise<StoredSessionMetadata | undefined>) | null;
   getSpacesHost?: () => {
     openCodeFetchFor: (spaceId: string) => TriggerSource['fetchImpl'];
     index: { claimedBy: (sessionId: string) => string | null };
@@ -330,13 +331,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
   };
 
-  const buildSessionDeepLinkUrl = (sessionId: string | undefined) => {
-    if (!sessionId) {
-      return '/';
-    }
-    return `/?session=${encodeURIComponent(sessionId)}`;
-  };
-
   const getSessionParentCacheKey = (sessionId: string, directory: string | undefined, spaceId: string | null) => `${spaceId || ''}\0${directory || ''}\0${sessionId}`;
 
   const getCachedSessionParentId = (sessionId: string, directory: string | undefined, spaceId: string | null) => {
@@ -364,21 +358,17 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
   const ASSISTANT_STEP_CACHE_LIMIT = 500;
   const assistantStepMeta = new Map<string, { agent: string; modelID: string }>();
-  const lastAssistantStepBySession = new Map<string, string>();
+  const turnReplies = createTurnReplies(ASSISTANT_STEP_CACHE_LIMIT);
   const rememberAssistantStep = (info: TriggerInfo | undefined) => {
     if (!info || info.role !== 'assistant') return;
     const id = String(info.id ?? '');
+    if (!id) return;
+    turnReplies.remember(String(info.sessionID ?? ''), id);
     const agent = String(info.agent ?? info.mode ?? '');
     const modelID = String(info.modelID ?? '');
-    if (!id || (!agent && !modelID)) return;
+    if (!agent && !modelID) return;
     assistantStepMeta.delete(id);
     assistantStepMeta.set(id, { agent, modelID });
-    const sessionId = String(info.sessionID ?? '');
-    if (sessionId) {
-      lastAssistantStepBySession.delete(sessionId);
-      lastAssistantStepBySession.set(sessionId, id);
-      keepNewest(lastAssistantStepBySession, ASSISTANT_STEP_CACHE_LIMIT);
-    }
     keepNewest(assistantStepMeta, ASSISTANT_STEP_CACHE_LIMIT);
   };
   const withRememberedStep = (info: TriggerInfo | undefined) => {
@@ -569,6 +559,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       .join(' ');
   };
 
+  const readTargetMetadata = createTargetMetadataReader(readSessionMetadata, fetchSessionRecord);
   const hasActiveSessionGoal = async (sessionId: string, spaceId: string | null) => {
     if (!sessionId || (!spaceId && !readSessionMetadata)) return false;
     try {
@@ -595,6 +586,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
     if (payload.type === 'session.status' && sessionId
       && payload.properties?.status?.type === 'busy' && Number.isFinite(payload.properties?.turnStartedAt)) {
+      turnReplies.forget(sessionId);
       await clearSessionPushNotifications(sessionId, { turnStart: true });
       return;
     }
@@ -614,6 +606,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
 
     if (payload.type === 'session.idle' && payload.properties?.aborted === true) {
+      if (sessionId) turnReplies.forget(sessionId);
       return;
     }
 
@@ -628,7 +621,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         ? message
         : isString(error) ? error : '';
       const info: TriggerInfo = {
-        id: lastAssistantStepBySession.get(sessionId),
+        id: turnReplies.take(sessionId),
         sessionID: sessionId,
         role: 'assistant',
         finish: payload.type === 'session.error' ? 'error' : 'stop',
@@ -648,7 +641,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
 
     if (payload.type === 'message.updated') {
-      rememberAssistantStep(payload.properties?.info);
+      if (payload.properties?.turnEnded !== true) rememberAssistantStep(payload.properties?.info);
       const info = withRememberedStep(payload.properties?.info);
       if (info?.role === 'assistant' && info?.finish === 'stop' && sessionId && payload.properties?.turnEnded === true) {
         payload = { ...payload, properties: { ...payload.properties, info } };
@@ -719,10 +712,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           const variables = await buildTemplateVariables(payload, sessionId, source);
           sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
 
-          const messageId = info?.id;
           let lastMessage = extractLastMessageText(payload);
           if (!lastMessage) {
-            lastMessage = await fetchLastAssistantMessageText(sessionId, messageId, undefined, source);
+            lastMessage = await fetchLastAssistantMessageText(sessionId, info?.id, undefined, source);
           }
 
           variables.last_message = await prepareNotificationLastMessage({
@@ -739,6 +731,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           console.warn('[Notification] Template resolution failed, using defaults:', errorMessage(error) || error);
         }
 
+        const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
         if (!isClaimCurrent(readyTag, claim)) return;
 
         if (settings.nativeNotificationsEnabled) {
@@ -748,6 +741,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             tag: `ready-${sessionId}`,
             kind: 'ready',
             sessionId,
+            messageId: replyTarget,
             directory: notificationDirectory,
             requireHidden: settings.notificationMode !== 'always',
           };
@@ -762,9 +756,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             claim,
             tag: `ready-${sessionId}`,
             data: {
-              url: buildSessionDeepLinkUrl(sessionId),
+              url: buildSessionDeepLinkUrl(sessionId, replyTarget),
               sessionId,
               sessionName,
+              messageId: replyTarget,
               type: 'ready',
             },
           },
@@ -806,10 +801,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         try {
           const variables = await buildTemplateVariables(payload, sessionId, source);
           sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
-          const errorMessageId = info?.id;
           let lastMessage = extractLastMessageText(payload);
           if (!lastMessage) {
-            lastMessage = await fetchLastAssistantMessageText(sessionId, errorMessageId, undefined, source);
+            lastMessage = await fetchLastAssistantMessageText(sessionId, info?.id, undefined, source);
           }
 
           variables.last_message = await prepareNotificationLastMessage({
@@ -830,6 +824,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           console.warn('[Notification] Error template resolution failed, using defaults:', errorMessage(error) || error);
         }
 
+        const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
         if (!isClaimCurrent(errorTag, claim)) return;
 
         if (settings.nativeNotificationsEnabled) {
@@ -839,6 +834,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             tag: `error-${sessionId}`,
             kind: 'error',
             sessionId,
+            messageId: replyTarget,
             directory: notificationDirectory,
             requireHidden: settings.notificationMode !== 'always',
           };
@@ -853,9 +849,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             claim,
             tag: `error-${sessionId}`,
             data: {
-              url: buildSessionDeepLinkUrl(sessionId),
+              url: buildSessionDeepLinkUrl(sessionId, replyTarget),
               sessionId,
               sessionName,
+              messageId: replyTarget,
               type: 'error',
             },
           },
@@ -1259,6 +1256,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   return {
     notifyShareAnswer,
     maybeSendPushForTrigger,
+    forgetTurnReplies: turnReplies.forgetAll,
     setAutoAcceptSession,
     setGetIsWindowFocused,
     setGetIsSessionAutoAccepting,

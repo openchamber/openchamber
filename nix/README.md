@@ -12,6 +12,8 @@ OpenCode uses its upstream Nix dependency recipe and upstream hashes at the revi
 
 When changing the `@opencode/server` version in `packages/electron/package.json` (devDependencies), update the matching OpenCode tag in `flake.nix` and run `nix flake update opencode`.
 
+On Linux the desktop also carries the notification helper the server service runs while no window is open, built from `packages/electron/native/notifier` by `nix/notifier.nix` and exposed as `.#openchamber-notifier`. Its Cargo dependencies come from that crate's `Cargo.lock`.
+
 Validate changes with `nix build .#openchamber .#openchamber-desktop` and `nix run .#openchamber -- --version`. Desktop launch requires a graphical session.
 
 The `nix-eval` workflow evaluates and builds both packages on native runners for all 3 systems. Evaluation may build the bun2nix converter through import-from-derivation, including with `nix flake check --no-build`.

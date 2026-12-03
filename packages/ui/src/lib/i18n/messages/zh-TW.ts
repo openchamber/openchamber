@@ -29,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -237,6 +238,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n['zh-TW'],
   ...sessionCostI18n['zh-TW'],
   ...connectionHeartbeatI18n['zh-TW'],
+  ...openCodeProxyI18n['zh-TW'],
   ...compactionSettingsI18n['zh-TW'],
   ...heapSnapshotI18n['zh-TW'],
   ...consoleBudgetsI18n['zh-TW'],
@@ -1054,11 +1056,13 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'worktree 路徑無法使用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的變更將被捨棄。',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '無法檢查未提交的變更。這些變更將會遺失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '刪除遠端分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '遠端分支資訊無法使用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '刪除本地分支',
   'sessions.sidebar.sessionDialogs.actions.deleting': '刪除中…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': '刪除 worktree',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': '仍要刪除',
   'gitView.branch.branchToMergeInto': '要合併到 {branch} 的分支',
   'gitView.branch.branchToRebaseOnto': '要 Rebase 到其上的分支',
   'gitView.branch.create': '建立新分支...',
@@ -1727,6 +1731,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': '描述所需變更...',
   'contextPanel.browser.annotate.submit': '附加',
   'contextPanel.tab.closeTabAria': '關閉 {label} 分頁',
+  'contextPanel.tab.menu.openInMainChat': '在主對話中開啟',
   'contextPanel.tab.menu.close': '關閉',
   'contextPanel.tab.menu.closeOthers': '關閉其他',
   'contextPanel.tab.menu.closeToLeft': '關閉左側分頁',
@@ -2570,6 +2575,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.restored': '已恢復全部訊息',
   'chat.revert.toast.filesUnchanged': '已收回對話。檔案未變更。',
+  'chat.revert.toast.failed': '無法還原至該訊息',
   'chat.toast.opencodeRestartInterrupted.title': '聊天已中斷',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode 在回覆仍在產生時重新啟動。傳送訊息以繼續。',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode 在回覆仍在產生時重新啟動。聊天將自動恢復；如果未恢復，請傳送一條訊息。',
@@ -3522,6 +3528,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': '開啟更新',
   'updateDialog.status.updating': '更新中...',
   'updateDialog.error.updateFailed': '更新失敗',
+  'updateDialog.error.installFailed': '更新失敗。OpenChamber {version} 仍在執行。',
   'updateDialog.error.takingLonger': '更新耗時超出預期。請稍等後重新整理，或執行：openchamber update',
   'updateDialog.error.signatureRejected': '下載的更新遭到拒絕：其程式碼簽章與目前的安裝不符。這通常表示執行中的副本不是從官方簽章版本安裝的。請從官方版本安裝 OpenChamber，再重新更新。',
   'updateDialog.error.updaterDisabled': '一次安裝失敗後，更新程式已停止。請結束 OpenChamber，重新開啟後再試一次更新。',
@@ -3976,6 +3983,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '保留 {name}？另一次執行將被封存，其 worktree 將被移除。它的工作仍可復原。',
   'multirun.overview.keep.done': '已保留 {name}',
   'multirun.overview.keep.failed': '無法清理其他執行。',
+  'multirun.overview.keep.inUsePlural': '已保留 {name}。{count} 個 worktree 中仍有開啟的對話，因此保留。',
+  'multirun.overview.keep.inUseSingle': '已保留 {name}。{other} 的 worktree 中仍有開啟的對話，因此保留。',
   'multirun.overview.keep.partialPlural': '已保留 {name}。{count} 次執行無法清理，已保持原樣。',
   'multirun.overview.keep.partialSingle': '已保留 {name}。有一次執行無法清理，已保持原樣。',
   'multirun.overview.keep.working': '正在清理…',

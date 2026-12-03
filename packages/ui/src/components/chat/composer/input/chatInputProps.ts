@@ -15,4 +15,5 @@ export type SubmitOptions = {
     pendingQueueItem?: PendingQueueItem & { sendConfig?: QueuedMessageSendConfig };
     delivery?: 'steer';
     presetText?: string;
+    startedInDraft?: string | null;
 };

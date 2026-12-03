@@ -19,6 +19,7 @@ import { SIDEBAR_SESSION_SEARCH_ITEMS } from './search-sidebar-sessions';
 import { SESSION_COST_SEARCH_ITEMS, SESSION_GOAL_SEARCH_ITEMS } from './search-session-limits';
 import { VOICE_SEARCH_ITEMS } from './search-voice';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
+import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -672,14 +673,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.sessionRetention.field.whenSessionsExpire',
     keywords: ['archive', 'delete', 'expire'],
   },
-  {
-    id: 'sessions.desktop-launch-at-login',
-    page: 'general',
-    titleKey: 'settings.openchamber.desktopNetwork.field.launchAtLogin',
-    descriptionKey: 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription',
-    keywords: ['desktop', 'startup', 'login', 'launch', 'background', 'autostart'],
-    isAvailable: (ctx) => ctx.isDesktopLocalOrigin,
-  },
+  ...DESKTOP_APP_SEARCH_ITEMS,
   {
     id: 'sessions.desktop-window-controls-position',
     page: 'appearance',
@@ -694,38 +688,6 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.desktopNetwork.field.windowControlsStyle',
     keywords: ['desktop', 'window', 'controls', 'style', 'traffic', 'lights', 'classic', 'macos', 'titlebar'],
     isAvailable: (ctx) => ctx.isDesktop && (ctx.isWindows || !ctx.isMac),
-  },
-  {
-    id: 'sessions.desktop-mac-menu-bar',
-    page: 'general',
-    titleKey: 'settings.openchamber.desktopNetwork.field.macMenuBar',
-    descriptionKey: 'settings.openchamber.desktopNetwork.field.macMenuBarDescription',
-    keywords: ['desktop', 'menu bar', 'tray', 'status item', 'macos', 'background'],
-    isAvailable: (ctx) => ctx.isDesktopLocalOrigin && ctx.isMac,
-  },
-  {
-    id: 'sessions.desktop-linux-native-frame',
-    page: 'general',
-    titleKey: 'settings.openchamber.desktopNetwork.field.linuxNativeFrame',
-    descriptionKey: 'settings.openchamber.desktopNetwork.field.linuxNativeFrameDescription',
-    keywords: ['desktop', 'linux', 'title bar', 'titlebar', 'window', 'frame', 'decorations', 'gnome', 'kde'],
-    isAvailable: (ctx) => ctx.isDesktopLocalOrigin && ctx.isLinux,
-  },
-  {
-    id: 'sessions.desktop-minimize-to-tray',
-    page: 'general',
-    titleKey: 'settings.openchamber.desktopNetwork.field.minimizeToTray',
-    descriptionKey: 'settings.openchamber.desktopNetwork.field.minimizeToTrayDescription',
-    keywords: ['desktop', 'tray', 'system tray', 'minimize', 'close', 'background', 'windows', 'linux'],
-    isAvailable: (ctx) => ctx.isDesktopLocalOrigin && (ctx.isWindows || ctx.isLinux),
-  },
-  {
-    id: 'sessions.desktop-keep-awake',
-    page: 'general',
-    titleKey: 'settings.openchamber.desktopNetwork.field.keepAwake',
-    descriptionKey: 'settings.openchamber.desktopNetwork.field.keepAwakeDescription',
-    keywords: ['desktop', 'sleep', 'awake', 'server', 'mobile', 'phone'],
-    isAvailable: (ctx) => ctx.isDesktopLocalOrigin,
   },
   {
     id: 'sessions.desktop-mini-chat-global-shortcut',

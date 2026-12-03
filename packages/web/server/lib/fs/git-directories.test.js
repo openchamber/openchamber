@@ -3,7 +3,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { spawnGit } from '../git-process/index.js';
 import { findGitDirectories } from './git-directories.js';
+import { readIgnoredFoldersWithin } from './search.js';
 
 // Real repositories: the shape of a linked worktree's and a submodule's `.git` file is git's, not ours.
 const git = (cwd, ...args) => execFileSync('git', [
@@ -20,7 +22,12 @@ const initRepository = async (directory) => {
 };
 
 const discover = async (rootPath) => {
-  const { repositories, complete } = await findGitDirectories({ rootPath, fsPromises: fs, path });
+  const { repositories, complete } = await findGitDirectories({
+    rootPath,
+    fsPromises: fs,
+    path,
+    readIgnoredFolders: readIgnoredFoldersWithin(spawnGit, 'git', 0),
+  });
   return { repositories: repositories.map((repository) => path.relative(rootPath, repository).split(path.sep).join('/')), complete };
 };
 
@@ -85,5 +92,27 @@ describe('repository discovery and linked worktrees', () => {
     git(root, 'worktree', 'add', '-q', path.join(folder, 'feature'));
 
     expect(await discover(folder)).toEqual({ repositories: ['feature'], complete: true });
+  });
+
+  it('hides a repository in a folder its enclosing repository ignores', async () => {
+    await fs.writeFile(path.join(root, '.gitignore'), '/tmp/\n/shortcut\n');
+    await initRepository(path.join(root, 'tmp', 'fixture', 'project'));
+    await initRepository(path.join(scratch, 'outside', 'clone'));
+    await fs.symlink(path.join(scratch, 'outside'), path.join(root, 'shortcut'));
+    await initRepository(path.join(root, 'lib'));
+    await fs.writeFile(path.join(root, 'lib', '.gitignore'), 'cache/\n');
+    await initRepository(path.join(root, 'lib', 'cache', 'clone'));
+    await initRepository(path.join(root, 'lib', 'plugins', 'one'));
+
+    expect(await discover(root)).toEqual({ repositories: ['lib', 'lib/plugins/one'], complete: true });
+  });
+
+  it('keeps every repository when the project folder is no repository', async () => {
+    const folder = path.join(scratch, 'folder');
+    await fs.mkdir(folder);
+    await fs.writeFile(path.join(folder, '.gitignore'), 'tmp/\n');
+    await initRepository(path.join(folder, 'tmp', 'project'));
+
+    expect(await discover(folder)).toEqual({ repositories: ['tmp/project'], complete: true });
   });
 });

@@ -23,6 +23,7 @@ export interface EnterprisePolicy {
   allowLocalExtensions: boolean;
   opencodeBinary: string | null;
   hideBuiltinSkillCatalogs: boolean;
+  desktopBackgroundServer: boolean;
 }
 
 export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary'> & { networkAccessBlocked: boolean };
@@ -55,6 +56,7 @@ const policyFileSchema = z.object({
   jev: z.object({ url: optionalText, model: optionalText, apiKey: optionalText }).optional(),
   opencodeBinary: optionalText,
   hideBuiltinSkillCatalogs: z.boolean().optional(),
+  desktopBackgroundServer: z.boolean().optional(),
 }).refine((policy) => !policy.jev || policy.jev.url || (!policy.jev.model && !policy.jev.apiKey), {
   message: '"jev" needs a "url"',
   path: ['jev'],
@@ -74,7 +76,7 @@ const parsePolicyFile = (text: string) => {
     const field = issue.path.length > 0 ? `"${issue.path.join('.')}": ` : '';
     throw new Error(`${field}${issue.message}`);
   }
-  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs } = parsed.data;
+  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs, desktopBackgroundServer } = parsed.data;
   return {
     enterpriseMode: enterpriseMode === true,
     organization: organization ?? null,
@@ -85,6 +87,7 @@ const parsePolicyFile = (text: string) => {
     jev: jev?.url ? { url: jev.url, model: jev.model ?? null, apiKey: jev.apiKey ?? null } : undefined,
     opencodeBinary: opencodeBinary ?? null,
     hideBuiltinSkillCatalogs: hideBuiltinSkillCatalogs === true,
+    desktopBackgroundServer,
   };
 };
 
@@ -166,6 +169,7 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
       allowLocalExtensions: false,
       opencodeBinary: null,
       hideBuiltinSkillCatalogs: true,
+      desktopBackgroundServer: false,
     };
   }
 
@@ -198,6 +202,7 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
     allowLocalExtensions,
     opencodeBinary: fromFile?.opencodeBinary ?? null,
     hideBuiltinSkillCatalogs: fromFile?.hideBuiltinSkillCatalogs === true,
+    desktopBackgroundServer: fromFile?.desktopBackgroundServer !== false,
   };
 };
 

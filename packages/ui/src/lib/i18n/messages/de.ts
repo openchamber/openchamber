@@ -28,6 +28,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -236,6 +237,7 @@ export const dict = {
   ...sessionWarmingI18n.de,
   ...sessionCostI18n.de,
   ...connectionHeartbeatI18n.de,
+  ...openCodeProxyI18n.de,
   ...compactionSettingsI18n.de,
   ...heapSnapshotI18n.de,
   ...consoleBudgetsI18n.de,
@@ -939,11 +941,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'Worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree-Pfad nicht verfügbar.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Nicht committete Änderungen werden verworfen.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Nicht committete Änderungen konnten nicht geprüft werden. Sie gehen verloren.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Entfernten Branch löschen',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informationen zum entfernten Branch nicht verfügbar',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Lokalen Branch löschen',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'Wird gelöscht…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'Worktree löschen',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'Trotzdem löschen',
   'gitView.branch.branchToMergeInto': 'Branch zum Mergen in {branch}',
   'gitView.branch.branchToRebaseOnto': 'Branch zum Rebase auf',
   'gitView.branch.create': 'Neuen Branch erstellen...',
@@ -1447,6 +1451,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'Änderung beschreiben...',
   'contextPanel.browser.annotate.submit': 'Anhängen',
   'contextPanel.tab.closeTabAria': '{label}-Registerkarte schließen',
+  'contextPanel.tab.menu.openInMainChat': 'Im Hauptchat öffnen',
   'contextPanel.tab.menu.close': 'Schließen',
   'contextPanel.tab.menu.closeOthers': 'Andere schließen',
   'contextPanel.tab.menu.closeToLeft': 'Tabs links daneben schließen',
@@ -2323,6 +2328,7 @@ export const dict = {
   'chat.revert.toast.redo': 'Wiederholt',
   'chat.revert.toast.restored': 'Alle Nachrichten wiederhergestellt',
   'chat.revert.toast.filesUnchanged': 'Chat zurückgesetzt. Dateien wurden nicht geändert.',
+  'chat.revert.toast.failed': 'Zurücksetzen auf diese Nachricht fehlgeschlagen',
   'chat.toast.opencodeRestartInterrupted.title': 'Chat unterbrochen',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode wurde neu gestartet, während noch eine Antwort lief. Senden Sie eine Nachricht, um fortzufahren.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode wurde neu gestartet, während noch eine Antwort lief. Der Chat wird automatisch fortgesetzt; senden Sie eine Nachricht, falls nicht.',
@@ -3263,6 +3269,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'Update öffnen',
   'updateDialog.status.updating': 'Aktualisierung läuft...',
   'updateDialog.error.updateFailed': 'Aktualisierung fehlgeschlagen',
+  'updateDialog.error.installFailed': 'Die Aktualisierung ist fehlgeschlagen. OpenChamber {version} läuft weiterhin.',
   'updateDialog.error.takingLonger': 'Die Aktualisierung dauert länger als erwartet. Warten Sie einen Moment und aktualisieren Sie die Seite oder führen Sie folgenden Befehl aus: openchamber update',
   'updateDialog.error.signatureRejected': 'Das heruntergeladene Update wurde abgelehnt: Seine Codesignatur passt nicht zu dieser Installation. Meist bedeutet das, dass die laufende Kopie nicht aus einer offiziellen signierten Version stammt. Installieren Sie OpenChamber aus einer offiziellen Version und aktualisieren Sie erneut.',
   'updateDialog.error.updaterDisabled': 'Der Updater wurde nach einer fehlgeschlagenen Installation gestoppt. Beenden Sie OpenChamber, öffnen Sie es erneut und versuchen Sie das Update noch einmal.',
@@ -3974,6 +3981,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '{name} behalten? Der andere Lauf wird archiviert und sein Worktree entfernt. Seine Arbeit bleibt wiederherstellbar.',
   'multirun.overview.keep.done': '{name} behalten',
   'multirun.overview.keep.failed': 'Die anderen Läufe konnten nicht aufgeräumt werden.',
+  'multirun.overview.keep.inUsePlural': '{name} behalten. {count} Worktrees bleiben: Darin sind noch Chats offen.',
+  'multirun.overview.keep.inUseSingle': '{name} behalten. Der Worktree von {other} bleibt: Darin ist noch ein Chat offen.',
   'multirun.overview.keep.partialPlural': '{name} behalten. {count} Läufe konnten nicht aufgeräumt werden und bleiben unverändert.',
   'multirun.overview.keep.partialSingle': '{name} behalten. Ein Lauf konnte nicht aufgeräumt werden und bleibt unverändert.',
   'multirun.overview.keep.working': 'Wird aufgeräumt…',

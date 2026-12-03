@@ -117,6 +117,18 @@ OpenChamber ma kilka publicznych katalogów skilli (Anthropic, OpenAI, Cursor, M
 
 Ustawienia pokażą wtedy tylko katalogi dodane przez użytkowników, a OpenChamber nie wczyta wbudowanego nawet na bezpośrednie żądanie. Nie ma do tego zmiennej środowiskowej, bo użytkownik może je ustawić sam.
 
+### Wyłączenie działania serwera desktopowego w tle
+
+Aplikacja desktopowa zostawia działający serwer po zamknięciu, żeby agenci, zaplanowane zadania i dostęp zdalny pracowały dalej. Aby serwer kończył pracę razem z aplikacją, wyłącz to w pliku zasad. Działa to z trybem enterprise i bez niego.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Ustawienia pokazują wtedy tę opcję jako wyłączoną przez administratora, a zamknięcie aplikacji zatrzymuje też serwer. Nie ma do tego zmiennej środowiskowej, bo użytkownik może ją ustawić sam.
+
 ### Przykłady
 
 Aby umieścić plik polityki na Macu, uruchom w Terminalu jako administrator:

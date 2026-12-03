@@ -15,7 +15,7 @@ import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mu
 import type { SourceControlBranchWrites } from './source-control-branch-writes';
 export { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from './source-control-errors';
 export type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
-export type { FilesAPI } from './files-api';
+export type { FilesAPI, FileTextEncoding, TextFileReadResult } from './files-api';
 import type {
   ChangeRequest,
   ChangeRequestContext,
@@ -1085,7 +1085,7 @@ export interface GitAPI {
   getGitRangeDiff?(directory: string, options: GetGitRangeDiffOptions): Promise<GitDiffResponse>;
   getGitRangeFiles?(directory: string, options: GetGitRangeFilesOptions): Promise<GitRangeFileEntry[]>;
   getBranchBase?(directory: string, branch: string): Promise<GitBranchBaseResponse>;
-  revertGitFile(directory: string, filePath: string, options?: { scope?: 'all' | 'working' }): Promise<void>;
+  revertGitFile(directory: string, filePath: string, options?: { scope?: 'all' | 'working' | 'unstaged' }): Promise<void>;
   stageGitFile(directory: string, filePath: string): Promise<void>;
   stageGitFiles?(directory: string, filePaths: string[]): Promise<void>;
   unstageGitFile(directory: string, filePath: string): Promise<void>;

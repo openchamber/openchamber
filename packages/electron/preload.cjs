@@ -48,6 +48,7 @@ if (clientToken && isLocalPage) {
 
 if (currentOrigin === 'openchamber-ui://app') {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_READ_RUNTIME_CONFIG__', () => ipcRenderer.sendSync('openchamber:read-runtime-config'));
+  contextBridge.exposeInMainWorld('__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__', () => ipcRenderer.sendSync('openchamber:take-boot-session-status'));
   contextBridge.exposeInMainWorld('__OPENCHAMBER_STARTUP_CONTENT_READY__', () => ipcRenderer.send('openchamber:startup-content-ready'));
 }
 

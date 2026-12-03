@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -680,6 +681,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': '규칙 삭제',
   'settings.agents.page.permissionsEditor.actions.retry': '다시 시도',
   'settings.agents.page.permissionsEditor.state.loadFailed': '에이전트 권한 설정을 불러오지 못했습니다.',
+  'settings.agents.page.state.loadFailed': '에이전트 설정을 불러오지 못했습니다.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': '권한 저장에 실패했습니다',
   'settings.agents.page.section.toolPermissions': '도구 권한',
   'settings.agents.page.field.agentName': '에이전트 이름',
@@ -1161,8 +1163,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': '클래식',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': '트래픽 라이트',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': '로그인 시 OpenChamber 시작',
+  'settings.openchamber.desktopNetwork.field.keepWorking': '종료 후에도 계속 작동',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': '종료 후에도 OpenChamber 서버를 계속 실행',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'OpenChamber를 닫아도 에이전트, 예약 작업, 터미널, 원격 접속이 계속 실행됩니다.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage 빌드에서는 사용할 수 없습니다',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': '관리자가 끈 기능입니다',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': '종료하고 서버 중지',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': '백그라운드 서버 설정을 업데이트하지 못했습니다',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': '서버를 다시 시작하지 못했습니다',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': '로그인 시 OpenChamber 시작',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': '창을 열지 않고 백그라운드에서 앱을 시작합니다. 데스크톱 상태 아이콘으로 열 수 있습니다.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': '로그인할 때 OpenChamber 서버만 시작해, 앱을 열기 전부터 에이전트와 예약 작업이 실행되게 합니다.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'macOS 메뉴 막대에 OpenChamber 표시',
   'settings.openchamber.desktopNetwork.field.macMenuBar': '메뉴 막대에 OpenChamber 표시',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': '앱을 다시 시작해야 합니다. 끄면 OpenChamber가 메뉴 막대 항목을 만들지 않으며 세션, 승인 및 사용량 업데이트도 실행하지 않습니다.',
@@ -2822,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ko,
   ...extensionsSettingsI18n.ko,
   ...settingsLayoutI18n.ko,
+  ...desktopServerSettingsI18n.ko,
   ...mobileAppSettingsI18n.ko,
   'settings.page.integrations.title': '통합',
   'settings.agents.page.field.steps': '최대 단계 수',

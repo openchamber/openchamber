@@ -112,7 +112,7 @@ export function useMobileWorkingChanges(options: {
     setRevertingPaths((previous) => withPaths(previous, directory, [path]));
     void (async () => {
       try {
-        await git.revertGitFile(directory, path);
+        await git.revertGitFile(directory, path, { scope: 'unstaged' });
         toast.success(describeResult(directory, t('gitView.toast.revertedFile', { path })));
         await refresh(directory);
       } catch (error) {

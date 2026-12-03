@@ -71,6 +71,14 @@ describe('settings file state', () => {
     }
   });
 
+  it('reads settings and preferences saved by an editor that writes a byte order mark', async () => {
+    const { settingsFilePath, preferencesFilePath, state } = await fixture();
+    await fs.writeFile(settingsFilePath, '\uFEFF' + JSON.stringify({ lightThemeId: 'from-notepad' }));
+    await fs.writeFile(preferencesFilePath, '\uFEFF' + JSON.stringify({ version: 1, fields: { darkThemeId: { value: 'from-notepad', updatedAt: 2 } } }));
+    expect(await state.read('settings')).toMatchObject({ status: 'ok', document: { lightThemeId: 'from-notepad' } });
+    expect((await state.read('preferences')).status).toBe('ok');
+  });
+
   it('validates a settings file once per content and still rejects a changed invalid one', async () => {
     const { settingsFilePath, state, validations } = await fixture();
     const first = await state.read('settings');

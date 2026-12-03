@@ -402,8 +402,12 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                                                             className="h-5 w-5 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                                                             onClick={async (e) => {
                                                                 e.stopPropagation();
-                                                                await revertToMessage(currentSessionId, message.info.id);
-                                                                onOpenChange(false);
+                                                                try {
+                                                                    await revertToMessage(currentSessionId, message.info.id);
+                                                                    onOpenChange(false);
+                                                                } catch {
+                                                                    return;
+                                                                }
                                                             }}
                                                         >
                                                             <Icon name="arrow-go-back" className="h-4 w-4" />

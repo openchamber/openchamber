@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { findReusableHostWindowIndex, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, notificationOpenSessionPayload, readTrackerItemTarget, resolveForwardedNotificationRuntimeKey, resolveHostEntryForRuntimeKey, resolveSenderHostId, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 
 test('local runtime key resolves to a local host entry', () => {
   assert.deepEqual(resolveHostEntryForRuntimeKey('local', {
@@ -238,6 +238,8 @@ test('a deep link host id resolves like a notification runtime key', () => {
   assert.equal(runtimeKeyForDeepLinkHost('url:https://a.example.com'), 'host:url:https://a.example.com');
   assert.equal(runtimeKeyForDeepLinkHost(''), '');
   assert.equal(runtimeKeyForDeepLinkHost(null), '');
+  for (const hostId of ['host-a', 'local']) assert.equal(runtimeKeyForDeepLinkHost(deepLinkHostForRuntimeKey(runtimeKeyForDeepLinkHost(hostId))), runtimeKeyForDeepLinkHost(hostId));
+  assert.equal(deepLinkHostForRuntimeKey('url:https://a.example.com'), '');
 });
 
 test('a flat forwarded payload is stamped the same way', () => {
@@ -245,6 +247,22 @@ test('a flat forwarded payload is stamped the same way', () => {
   assert.equal(stamped.runtimeKey, 'host:x');
 });
 
+test('a notification click opens the reply it announced', () => {
+  assert.deepEqual(notificationOpenSessionPayload({
+    sessionId: 'ses_1',
+    directory: '/work/project',
+    runtimeKey: 'local',
+    messageId: 'msg_1',
+  }), { sessionId: 'ses_1', directory: '/work/project', runtimeKey: 'local', messageId: 'msg_1' });
+});
+
+test('a notification without a session opens nothing', () => {
+  assert.equal(notificationOpenSessionPayload({ title: 'Ready', body: 'Done' }), null);
+  assert.deepEqual(notificationOpenSessionPayload({ sessionId: 'ses_1', directory: '  ', messageId: '' }), {
+    sessionId: 'ses_1',
+    directory: null,
+  });
+});
 test('a forwarded pull request notification keeps the address and folder its click opens', () => {
   const stamped = stampForwardedNotification({ payload: {
     title: 'Merged', kind: 'pull-request', itemUrl: 'https://github.com/acme/app/pull/7', directory: '/work/app',

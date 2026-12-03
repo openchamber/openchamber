@@ -244,6 +244,21 @@ describe("projectUserParts", () => {
     expect(parts).toEqual([])
   })
 
+  test("inline prompt images keep their bytes without putting base64 in history", async () => {
+    for (const source of [
+      { type: "inline" },
+      { type: "uri", uri: "data:application/octet-stream;BASE64,AQID" },
+    ] as const) {
+      const [image] = projectUserParts({
+        text: "",
+        files: [{ name: "shot.png", mime: "image/png", data: "AQID", source }],
+      }, { sessionID: "s", messageID: "m", created: 1 })
+      expect(image).toMatchObject({ url: `inline-image:${partIds.userFile("m", 0)}` })
+      if (image.type !== "file" || !image.inlineImage) throw new Error("Missing image Blob")
+      expect([...new Uint8Array(await image.inlineImage.arrayBuffer())]).toEqual([1, 2, 3])
+    }
+  })
+
   test("skills attached to a stored prompt stay on the message without their text", () => {
     const attached = projectMessage({
       id: "msg_u", type: "user", time: { created: 1 }, text: "Follow $demo",

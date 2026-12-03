@@ -159,7 +159,7 @@ const redactDisplayEndpoint = (value: JsonValue | undefined) => {
 const isSafeDisplayEndpoint = (value: unknown): value is string => {
   if (!isString(value) || value.length > 4096 || /[\0\r\n]/.test(value)) return false;
   if (!value.includes('://')) {
-    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     return Boolean(match && !/[?#]/.test(value) && !occupied(match[1]).startsWith('-')
       && occupied(match[1]).split('/').every((part) => part && part !== '.' && part !== '..'));
   }

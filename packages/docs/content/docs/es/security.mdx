@@ -117,6 +117,18 @@ OpenChamber incluye algunos catálogos públicos de skills (Anthropic, OpenAI, C
 
 Así Ajustes solo ofrece los catálogos que la gente añade por su cuenta, y OpenChamber no carga uno incluido aunque se le pida directamente. No hay variable de entorno para esto, porque un usuario puede definirlas.
 
+### Evitar que el servidor de escritorio siga en segundo plano
+
+La app de escritorio deja su servidor en marcha cuando se cierra, para que los agentes, las tareas programadas y el acceso remoto sigan funcionando. Para que el servidor se detenga al salir de la app, desactívalo en el archivo de políticas. Funciona con o sin el modo empresa.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Los ajustes muestran entonces la opción como desactivada por el administrador, y al salir de la app también se detiene el servidor. No hay variable de entorno para esto, porque un usuario puede definirla por su cuenta.
+
 ### Ejemplos
 
 Para poner el archivo de políticas en un Mac, ejecuta en Terminal como administrador:
