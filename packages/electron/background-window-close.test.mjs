@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { createBackgroundWindowClose, resolveClosingRuntime } from './background-window-close.mjs';
+import { createBackgroundWindowClose, resolveClosingRuntime, targetForWindowReopen } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 
 test('closing flushes the renderer once and keeps the app alive before destroying the window', async () => {
@@ -45,6 +45,20 @@ test('close uses the live host instead of the window creation endpoint', () => {
     requestHeaders: { 'X-Host': 'new' },
     relayHostId: '',
     explicitRuntime: true,
+  });
+});
+
+test('reopening refreshes the stored direct host credentials', () => {
+  const runtime = { runtimeKey: 'host:switched', apiBaseUrl: 'https://old.example', clientToken: 'fixture-revoked' };
+  const context = { hosts: [{ id: 'switched', url: 'https://new.example', clientToken: 'fixture-current' }] };
+  expect(targetForWindowReopen({ url: 'https://old.example/index.html?section=chat', runtime }, context)).toEqual({
+    url: 'https://new.example/index.html?section=chat',
+    runtime: {
+      runtimeKey: 'host:switched',
+      apiBaseUrl: 'https://new.example',
+      clientToken: 'fixture-current',
+      requestHeaders: {},
+    },
   });
 });
 

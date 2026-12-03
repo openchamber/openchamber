@@ -26,23 +26,31 @@ export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, r
       if (isRemovedHost(previousMain?.runtime?.runtimeKey, configuredHosts)) previousMain = null;
     },
     deferAction: (action) => { deferredActions.push(action); },
-    takeActions: () => deferredActions.splice(0),
-    close(event, window, isMain, runtime = window.__ocRuntimeConfig, hideRelayWindow) {
+    takeActions(predicate = () => true) {
+      const taken = [];
+      for (let index = deferredActions.length - 1; index >= 0; index--) {
+        if (predicate(deferredActions[index])) taken.unshift(...deferredActions.splice(index, 1));
+      }
+      return taken;
+    },
+    close(event, window, { isMain = false, runtime = null, hideRelayWindow, keepApp = true } = {}) {
       event.preventDefault();
-      if (runtime?.relayHostId) {
+      if (keepApp && runtime?.relayHostId) {
         persistGeometry(window, true);
         return hideRelayWindow();
       }
       if (closing.has(window)) return;
-      restoreNormalBounds(window);
-      persistGeometry(window, true);
+      if (keepApp) {
+        restoreNormalBounds(window);
+        persistGeometry(window, true);
+      }
       const contents = window.webContents;
       const storage = contents.session;
       const runtimeKey = window.__ocRuntimeKey || runtime?.runtimeKey;
       if (isMain) previousMain = configuredHosts && isRemovedHost(runtimeKey, configuredHosts) ? null : {
         url: contents.getURL(), runtime: { ...runtime, runtimeKey, explicitRuntime: true },
       };
-      const ready = onBackgroundClose?.({ runtime, runtimeKey, storage });
+      const ready = keepApp && onBackgroundClose?.({ runtime, runtimeKey, storage });
       let timeout;
       closing.set(window, Promise.race([
         Promise.allSettled([contents.executeJavaScript(FLUSH_WINDOW_STATE), ready]),
@@ -53,8 +61,10 @@ export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, r
         try {
           storage.flushStorageData();
         } finally {
-          keepingApp = true;
-          window.__ocBackgroundClosing = true;
+          if (keepApp) {
+            keepingApp = true;
+            window.__ocBackgroundClosing = true;
+          }
           window.destroy();
         }
       }).catch(() => undefined));
@@ -63,7 +73,7 @@ export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, r
 };
 
 export const requiresDesktopTrayListener = (action) => (
-  ['respond-permission', 'mark-all-read', 'new-session', 'new-mini-chat'].includes(action.type)
+  ['respond-permission', 'mark-all-read', 'new-session', 'new-mini-chat', 'main-window-handoff'].includes(action.type)
 );
 
 export const isLastVisibleMacWindow = (platform, window, windows, isBrowserPanelPopup) => (
@@ -82,6 +92,24 @@ export function resolveClosingRuntime(window, context) {
     return { apiBaseUrl, clientToken: host.clientToken || '', requestHeaders: host.requestHeaders || {}, relayHostId, explicitRuntime: true };
   }
   return fallback;
+}
+
+export function targetForWindowReopen(previous, context) {
+  const { url, runtime } = previous;
+  const host = resolveHostEntryForRuntimeKey(runtime?.runtimeKey, context);
+  if (!host) return previous;
+  const nextRuntime = { ...runtime, apiBaseUrl: host.apiUrl || host.url, clientToken: host.clientToken || '', requestHeaders: host.requestHeaders || {} };
+  const previousPage = URL.parse(url);
+  const previousApi = URL.parse(runtime.apiBaseUrl);
+  const hostPage = URL.parse(host.url);
+  if (!hostPage || !previousPage || previousPage.origin !== previousApi?.origin || hostPage.origin === previousPage.origin) {
+    return { url, runtime: nextRuntime };
+  }
+  previousPage.protocol = hostPage.protocol;
+  previousPage.host = hostPage.host;
+  previousPage.username = hostPage.username;
+  previousPage.password = hostPage.password;
+  return { url: previousPage.href, runtime: nextRuntime };
 }
 
 export const isRemovedHost = (key, hosts) => (

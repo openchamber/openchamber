@@ -37,7 +37,7 @@ import { createBackgroundServer, createServerServiceCommands } from './server-se
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
 import { createNativeNotifier, createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
 import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
-import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, requiresDesktopTrayListener, retainWindowRuntimes, updateWindowRuntime } from './background-window-close.mjs';
+import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, requiresDesktopTrayListener, retainWindowRuntimes, targetForWindowReopen, updateWindowRuntime } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
@@ -1886,7 +1886,7 @@ const flushPendingDeepLinks = ({ includeSessions }) => {
 
 const mainWindowSessionLinkGate = createSessionLinkGate({
   fallbackMs: PENDING_SESSION_LINK_FALLBACK_MS,
-  onFallback: () => flushPendingDeepLinks({ includeSessions: true }),
+  onFallback: () => { flushPendingDeepLinks({ includeSessions: true }); flushMainWindowHandoffs(); },
 });
 
 const isMainWindowReadyForDeepLink = () =>
@@ -2275,7 +2275,7 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
     }),
   }));
   browserWindow.__ocLabel = label || nextWindowLabel();
-  browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders, runtimeKey: runtimeConfig.runtimeKey || (label === 'main' && state.bootOutcome?.hostId ? `host:${state.bootOutcome.hostId}` : '') };
+  browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders, runtimeKey: runtimeConfig.runtimeKey || (label === 'main' && !isLocalRuntimeUrl(desktopApiBaseUrl) && state.bootOutcome?.hostId ? `host:${state.bootOutcome.hostId}` : '') };
   browserWindow.__ocInitScript = buildInitScript(desktopLocalOrigin, state.bootOutcome, desktopApiBaseUrl, desktopClientToken, desktopRequestHeaders);
   browserWindow.__ocTitleBarOverlayEnabled = titleBarOverlayEnabled;
   browserWindow.on('app-command', (event, command) => {
@@ -2330,8 +2330,10 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
   browserWindow.on('close', (event) => {
     if (!state.quitRequested && (shouldHideMainWindowToTray(browserWindow) || shouldHideMainWindowToQuake(browserWindow)
       || isLastVisibleMacWindow(process.platform, browserWindow, BrowserWindow.getAllWindows(), isBrowserPanelPopup))) {
-      return backgroundWindowClose.close(event, browserWindow, browserWindow === state.mainWindow, browserWindow.__ocEffectiveRuntime || browserWindow.__ocRuntimeConfig, () =>
-        shouldHideMainWindowToQuake(browserWindow) ? hideQuakeWindow(browserWindow, { restoreFullScreen: false }) : hideWindow(browserWindow, process.platform, { restoreFullScreen: false }));
+      return backgroundWindowClose.close(event, browserWindow, {
+        isMain: browserWindow === state.mainWindow, runtime: browserWindow.__ocEffectiveRuntime || browserWindow.__ocRuntimeConfig,
+        hideRelayWindow: () => shouldHideMainWindowToQuake(browserWindow) ? hideQuakeWindow(browserWindow, { restoreFullScreen: false }) : hideWindow(browserWindow, process.platform, { restoreFullScreen: false }),
+      });
     }
     debounceWindowStatePersist(browserWindow, true);
   });
@@ -2533,7 +2535,10 @@ const openMainWindow = async () => {
   }
 
   const previous = backgroundWindowClose.keepsApp() ? backgroundWindowClose.previousMain() : null;
-  if (previous?.url) return activateMainWindow(previous.url, state.localOrigin, state.bootOutcome, previous.runtime);
+  if (previous?.url) {
+    const { url, runtime } = targetForWindowReopen(previous, hostRoutingContext());
+    return activateMainWindow(url, state.localOrigin, state.bootOutcome, runtime);
+  }
   const config = readDesktopHostsConfig();
   const localUiUrl = shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : (state.localOrigin || state.sidecarUrl);
   const host = config.defaultHostId && config.defaultHostId !== LOCAL_HOST_ID
@@ -2728,6 +2733,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
     };
   const sessionWindowKey = mode === 'session' && sessionId ? miniChatSessionWindowKey(effectiveRuntimeConfig, sessionId) : '';
   if (mode === 'session' && sessionId) {
+    await backgroundWindowClose.waitForClose(state.miniChatWindowsBySession.get(sessionWindowKey));
     const existing = state.miniChatWindowsBySession.get(sessionWindowKey);
     if (existing && !existing.isDestroyed()) {
       if (existing.isMinimized()) existing.restore();
@@ -2787,6 +2793,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
     state.miniChatWindowsBySession.set(sessionWindowKey, browserWindow);
   }
 
+  browserWindow.on('close', (event) => { if (!state.quitRequested) backgroundWindowClose.close(event, browserWindow, { keepApp: false }); });
   browserWindow.on('closed', () => {
     if (browserWindow.__ocMiniChatSessionId) {
       const existing = state.miniChatWindowsBySession.get(browserWindow.__ocMiniChatSessionId);
@@ -4546,6 +4553,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     case 'desktop_take_pending_session_links':
       if (!browserWindow || !state.mainWindow || browserWindow.id !== state.mainWindow.id) return [];
       mainWindowSessionLinkGate.documentAsked();
+      flushMainWindowHandoffs();
       return takePendingSessionDeepLinks();
 
     case 'desktop_open_host_session': {
@@ -4571,27 +4579,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       return workflowRunClicks.take(browserWindow);
 
     case 'desktop_focus_main_window': {
-      const sessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
-      const directory = typeof args.directory === 'string' ? args.directory.trim() : '';
-      const mode = typeof args.mode === 'string' ? args.mode.trim() : '';
-      const projectId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
-      const hasMainWindow = state.mainWindow && !state.mainWindow.isDestroyed();
-
-      if (!hasMainWindow) {
-        if (sessionId) pendingDeepLinks.push({ type: 'session', value: sessionId });
-        await openMainWindow();
-        return { focused: true };
-      }
-
-      if (state.mainWindow.isMinimized()) state.mainWindow.restore();
-      showWindow(state.mainWindow);
-      state.mainWindow.focus();
-      if (sessionId) {
-        emitToWindow(state.mainWindow, 'openchamber:open-session', { sessionId, directory });
-      } else if (mode === 'draft') {
-        emitToWindow(state.mainWindow, 'openchamber:open-draft-session', { directory, projectId });
-      }
-      return { focused: true };
+      const target = await focusMainWindowWithSession(readTrimmedString(args.sessionId), readTrimmedString(args.directory), readTrimmedString(args.mode), readTrimmedString(args.projectId));
+      return { focused: Boolean(target) };
     }
 
     case 'desktop_close_current_window':
@@ -5182,18 +5171,24 @@ const revealMainWindow = async () => {
   return target;
 };
 
-const focusMainWindowWithSession = async (sessionId, directory) => {
-  if (state.mainWindow && !state.mainWindow.isDestroyed()) {
-    if (state.mainWindow.isMinimized()) state.mainWindow.restore();
-    showWindow(state.mainWindow);
-    state.mainWindow.focus();
-    if (sessionId) {
-      emitToWindow(state.mainWindow, 'openchamber:open-session', { sessionId, directory: directory || '' });
-    }
-    return;
+const flushMainWindowHandoffs = () => {
+  if (!isMainWindowReadyForDeepLink()) return;
+  for (const action of backgroundWindowClose.takeActions((action) => action.type === 'main-window-handoff')) {
+    emitToWindow(state.mainWindow, action.event, action.payload);
   }
-  if (sessionId) pendingDeepLinks.push({ type: 'session', value: sessionId });
-  await openMainWindow();
+};
+
+const focusMainWindowWithSession = (sessionId, directory, mode, projectId) => {
+  const event = sessionId ? 'openchamber:open-session' : mode === 'draft' ? 'openchamber:open-draft-session' : null;
+  if (event) {
+    const payload = sessionId ? { sessionId, directory } : { directory, projectId };
+    if (mainWindowTrayActionsReady && !backgroundWindowClose.isClosing(state.mainWindow)) {
+      emitToWindow(state.mainWindow, event, payload);
+    } else {
+      backgroundWindowClose.deferAction({ type: 'main-window-handoff', event, payload });
+    }
+  }
+  return revealMainWindow();
 };
 
 const dispatchTrayAction = async (action) => {
@@ -5203,6 +5198,7 @@ const dispatchTrayAction = async (action) => {
     await revealMainWindow();
     return;
   }
+  if (action.type === 'main-window-handoff') return emitToWindow(state.mainWindow, action.event, action.payload);
 
   if (action.type === 'menu-opened') {
     const target = state.mainWindow;
@@ -5257,7 +5253,7 @@ const dispatchTrayAction = async (action) => {
 
   if (action.type === 'focus-session') {
     const surface = resolveTraySurface();
-    if (surface && surface.__ocMiniChat === true && action.sessionId) {
+    if (surface && surface.__ocMiniChat === true && !backgroundWindowClose.isClosing(surface) && action.sessionId) {
       if (surface.isMinimized()) surface.restore();
       showWindow(surface);
       surface.focus();

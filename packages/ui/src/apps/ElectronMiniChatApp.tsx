@@ -256,10 +256,12 @@ const MiniChatPresencePublisher: React.FC = () => {
     const interval = window.setInterval(() => postPresence(true), 5_000);
     const handleBeforeUnload = () => postPresence(false);
     window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('openchamber:flush-persisted-state', handleBeforeUnload);
 
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('openchamber:flush-persisted-state', handleBeforeUnload);
       postPresence(false);
       channel.close();
     };
