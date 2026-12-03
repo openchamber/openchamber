@@ -309,6 +309,19 @@ describe('reading and writing through an extension tracker', () => {
     expect(h.calls.at(-1).request).toMatchObject({ method: 'filters.list', input: {}, session: { instance: INSTANCE, account: { id: 'u-1', login: 'mona' } } });
   });
 
+  it('refuses a read bound to an account that is no longer current', async () => {
+    const h = await harness();
+    await connect(h);
+    h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-2', login: 'bob' } } });
+    await connect(h, { token: 'secret-2' });
+    const sent = h.calls.length;
+    await expect(h.tracker.filters({ account: 'u-1' })).rejects.toMatchObject({ status: 409, code: 'ACCOUNT_MISMATCH' });
+    await expect(h.tracker.list({ savedFilter: 'f-1', account: 'u-1' })).rejects.toMatchObject({ status: 409, code: 'ACCOUNT_MISMATCH' });
+    expect(h.calls).toHaveLength(sent);
+    await h.tracker.filters({ account: 'u-2' });
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'filters.list', session: { account: { id: 'u-2', login: 'bob' } } });
+  });
+
   it('a provider with long fields pages under the response limit, and the list route returns both pages with their fields', async () => {
     const h = await harness();
     await connect(h);

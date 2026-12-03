@@ -86,16 +86,17 @@ const search = (): HTMLInputElement => {
   return input;
 };
 
-/** Fires the controlled search input's change, even where react-dom's delegated events are unavailable. */
 const typeSearch = async (input: HTMLInputElement, value: string) => {
-  const key = Object.keys(input).find((name) => name.startsWith('__reactProps$'));
-  // SAFETY: React stores the element's current props under that own key; the cast only reads its onChange.
-  const props = key
-    ? (input as HTMLInputElement & Record<string, { onChange?: (event: { target: { value: string } }) => void }>)[key]
-    : undefined;
-  if (!props?.onChange) throw new Error('Missing search change handler');
-  await act(async () => { props.onChange?.({ target: { value } }); });
+  const setValue = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, 'value')?.set;
+  await act(async () => {
+    setValue?.call(input, value);
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
 };
+
+const press = (input: HTMLInputElement, key: string, init: KeyboardEventInit = {}) => act(async () => {
+  input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+});
 
 describe('the saved-filter group', () => {
   test('keeps All reachable before any name has loaded', async () => {
@@ -136,26 +137,39 @@ describe('the saved-filter group', () => {
 
 describe('the saved-filter group on desktop', () => {
   const menu = () => document.querySelector('[role="menu"]');
-  const savedRows = () => [...(menu()?.querySelectorAll<HTMLElement>('[data-saved-filter-list] [role="option"]') ?? [])];
+  const input = () => {
+    const field = menu()?.querySelector<HTMLInputElement>('input[role="combobox"]');
+    if (!field) throw new Error('Missing saved-filter search');
+    return field;
+  };
+  const savedRows = () => [...(menu()?.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]') ?? [])];
 
   test('mounts only the rows near the viewport and keeps All reachable', async () => {
     const names = Array.from({ length: 40 }, (_, index) => `Queue ${index + 1}`);
     await openMenu(savedGroup(names, () => undefined));
     expect(savedRows().length > 0).toBe(true);
-    expect(savedRows().length < names.length).toBe(true);
+    expect(savedRows().length < names.length + 1).toBe(true);
     expect(menu()?.textContent).toContain('All');
+  });
+
+  test('labels its search as the group and wires the listbox to the active option', async () => {
+    const names = Array.from({ length: 40 }, (_, index) => `Queue ${index + 1}`);
+    await openMenu(savedGroup(names, () => undefined));
+    const field = input();
+    expect(field.getAttribute('aria-label')).toBe('Saved filters');
+    const listbox = menu()?.querySelector('[role="listbox"]');
+    expect(field.getAttribute('aria-controls')).toBe(listbox?.getAttribute('id') ?? '');
+    expect(field.getAttribute('aria-activedescendant')).toBe(savedRows()[0]?.getAttribute('id') ?? '');
   });
 
   test('searches the names, keeps All reachable and chooses a row', async () => {
     const chosen: string[] = [];
     const names = Array.from({ length: 40 }, (_, index) => `Queue ${index + 1}`);
     await openMenu(savedGroup(names, (value) => chosen.push(value)));
-    const input = menu()?.querySelector<HTMLInputElement>('input');
-    if (!input) throw new Error('Missing saved-filter search');
-    await typeSearch(input, 'Queue 17');
-    expect(savedRows().map((row) => row.textContent?.trim())).toEqual(['Queue 17']);
+    await typeSearch(input(), 'Queue 17');
+    expect(savedRows().map((row) => row.textContent?.trim())).toEqual(['All', 'Queue 17']);
     expect(menu()?.textContent).toContain('All');
-    const row = savedRows()[0];
+    const row = savedRows()[1];
     if (!row) throw new Error('Missing saved filter row');
     await act(async () => { row.click(); });
     expect(chosen).toEqual(['f-17']);
@@ -165,10 +179,56 @@ describe('the saved-filter group on desktop', () => {
   test('chooses All even before any name has loaded', async () => {
     const chosen: string[] = [];
     await openMenu(savedGroup([], (value) => chosen.push(value)));
-    const all = [...(menu()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
-      .find((row) => row.textContent?.trim() === 'All');
+    const all = savedRows().find((row) => row.textContent?.trim() === 'All');
     if (!all) throw new Error('Missing All');
     await act(async () => { all.click(); });
     expect(chosen).toEqual(['']);
+  });
+
+  test('arrow keys reach past the first virtual window and Enter picks that row', async () => {
+    const chosen: string[] = [];
+    const names = Array.from({ length: 40 }, (_, index) => `Queue ${index + 1}`);
+    await openMenu(savedGroup(names, (value) => chosen.push(value)));
+    const field = input();
+    for (let step = 0; step < 30; step += 1) await press(field, 'ArrowDown');
+    await press(field, 'Enter');
+    expect(chosen).toEqual(['f-30']);
+  });
+
+  test('Control+P and Control+N reach past the first virtual window too', async () => {
+    const chosen: string[] = [];
+    const names = Array.from({ length: 40 }, (_, index) => `Queue ${index + 1}`);
+    await openMenu(savedGroup(names, (value) => chosen.push(value)));
+    const field = input();
+    for (let step = 0; step < 30; step += 1) await press(field, 'n', { ctrlKey: true });
+    await press(field, 'p', { ctrlKey: true });
+    await press(field, 'Enter');
+    expect(chosen).toEqual(['f-29']);
+  });
+
+  test('All stays reachable by keyboard and the exact whitespace-wrapped ID is chosen', async () => {
+    const chosen: string[] = [];
+    const group: ReferenceFilterGroup = {
+      ...savedGroup([], (value) => chosen.push(value)),
+      options: [
+        { value: '', label: 'All' },
+        { value: 'f-1', label: 'Plain queue' },
+        { value: ' f-1 ', label: 'Spaced queue' },
+      ],
+    };
+    await openMenu(group);
+    const field = input();
+    const ids = savedRows().map((row) => row.getAttribute('id'));
+    expect(new Set(ids).size).toBe(ids.length);
+    await press(field, 'ArrowUp');
+    await press(field, 'Enter');
+    expect(chosen).toEqual(['']);
+
+    await openMenu(group);
+    const spaced = input();
+    await press(spaced, 'ArrowDown');
+    await press(spaced, 'ArrowDown');
+    await press(spaced, 'Enter');
+    expect(chosen).toEqual(['', ' f-1 ']);
   });
 });

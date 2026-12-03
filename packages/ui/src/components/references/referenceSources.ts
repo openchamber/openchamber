@@ -53,7 +53,7 @@ import {
 import { reconcileLabelWrites, useLabelWrites } from './labelWrites';
 import { fetchListBackedReferenceDetail, fetchListBackedReferencePage } from './listBackedReferences';
 import { isNewerThanRead, useLivePullStatuses, useLiveReferences, useLiveTrackerItems, type LivePullStatus } from './liveReferences';
-import { createListCache, createValueCache, useCachedList, useCachedValue, useReferenceRevalidation, type CachedValue, type ListPage, type PageRead, type ReadStamp } from './referenceCache';
+import { createListCache, createValueCache, revalidateReferences, useCachedList, useCachedValue, useReferenceRevalidation, type CachedValue, type ListPage, type PageRead, type ReadStamp } from './referenceCache';
 import type { TrackerReferenceFilter } from './referencePickerItems';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
 
@@ -355,11 +355,11 @@ export function useTrackerSavedFilters(options: { enabled: boolean; provider: st
     const key = enabled && trackers && provider ? JSON.stringify([getRuntimeKey(), provider, account]) : null;
     const fetch = React.useCallback(async (): Promise<TrackerSavedFilterRead> => {
         if (!trackers || !provider) return UNREAD_SAVED_FILTERS;
-        const result = await trackers.savedFilters(provider);
+        const result = await trackers.savedFilters(provider, account || null);
         return result.connected === false
             ? { filters: NO_SAVED_FILTERS, settled: true, connected: false }
             : { filters: result.filters, settled: true, connected: true };
-    }, [provider, trackers]);
+    }, [account, provider, trackers]);
     const cached = useCachedValue(trackerSavedFilterLists, key, fetch);
     const settled = cached.status === 'ready';
     const read = settled ? cached.value : UNREAD_SAVED_FILTERS;
@@ -367,6 +367,16 @@ export function useTrackerSavedFilters(options: { enabled: boolean; provider: st
         () => (settled ? { filters: read.filters, settled, connected: read.connected } : UNREAD_SAVED_FILTERS),
         [read.connected, read.filters, settled],
     );
+}
+
+export function refreshTrackerSavedFilters(): void {
+    trackerSavedFilterLists.clear();
+    revalidateReferences();
+}
+
+export async function refreshTrackerBoard(trackers: TrackerAPI | null | undefined, provider: string): Promise<void> {
+    refreshTrackerSavedFilters();
+    await trackers?.refreshListReads(provider).catch(() => undefined);
 }
 
 export function useTrackerReferenceList(options: {
@@ -395,10 +405,11 @@ export function useTrackerReferenceList(options: {
             priority: priority === 'all' ? undefined : priority,
             containerId,
             savedFilter: saved || undefined,
+            account: account || null,
         });
         if (result.connected === false) return { kind: 'unavailable', reason: 'disconnected' };
         return { kind: 'page', items: result.items, cursor: result.cursor, hasMore: result.hasMore };
-    }, [containerId, people, priority, provider, saved, state, text, trackers]);
+    }, [account, containerId, people, priority, provider, saved, state, text, trackers]);
     const list = useCachedList(trackerLists, key, fetchPage);
     const live = useLiveTrackerItems(list.items, list.pageReads);
     return { ...list, items: live.items, followed: live.followed };

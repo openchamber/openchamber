@@ -245,12 +245,15 @@ export function createExtensionTracker({
     return { ...account, revision, credential: renewed };
   };
 
-  const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K]) => {
+  const forwardAs = async <K extends TrackerProviderMethod>(method: K, input: TrackerProviderInputs[K], expectedAccount: string | null = null) => {
     requireLive();
     const stored = await accounts.read(id);
     const current = currentAccount(stored);
     const account = current ? await freshAccount(stored, current) : null;
     if (!account || !stored) return null;
+    if (expectedAccount !== null && account.id !== expectedAccount) {
+      throw routeError(409, 'ACCOUNT_MISMATCH', 'The tracker account changed while this read was in flight. Read again.');
+    }
     try {
       return await forward(method, {
         instance: stored.instance,
@@ -524,10 +527,10 @@ export function createExtensionTracker({
       completeAuthorization,
     }),
 
-    list: async ({ query, cursor, state, people, priority, containerId, savedFilter }: TrackerListOptions = {}) => {
+    list: async ({ query, cursor, state, people, priority, containerId, savedFilter, account: expectedAccount = null }: TrackerListOptions = {}) => {
       const direct = directIdentifierOf(query);
       if (direct) {
-        const data = await forwardAs('items.get', { id: direct.identifier });
+        const data = await forwardAs('items.get', { id: direct.identifier }, expectedAccount);
         if (data === null) return connected(null);
         if (data.item) return connected({ items: [withProvider(summaryOf(data.item))], cursor: null, hasMore: false });
         if (direct.linked) return connected({ items: [], cursor: null, hasMore: false });
@@ -541,7 +544,7 @@ export function createExtensionTracker({
         containerId: containerId ?? null,
       };
       if (savedFilter) listInput.savedFilter = savedFilter;
-      const data = await forwardAs('items.list', json(listInput));
+      const data = await forwardAs('items.list', json(listInput), expectedAccount);
       return connected(data && { items: data.items.map((item) => withProvider(item)), cursor: data.cursor, hasMore: data.hasMore });
     },
     get: async (itemId: string) => {
@@ -549,7 +552,7 @@ export function createExtensionTracker({
       return connected(data && { item: withProvider(data.item) });
     },
     states: async (containerId: string) => connected(await forwardAs('states.list', { containerId })),
-    filters: async () => connected(await forwardAs('filters.list', {})),
+    filters: async ({ account = null }: { account?: string | null } = {}) => connected(await forwardAs('filters.list', {}, account)),
     updateState: async ({ id: itemId, stateId }: { id: string; stateId: string }) => {
       const data = await forwardAs('items.updateState', { id: itemId, stateId });
       return connected(data && { item: withProvider(data.item) });

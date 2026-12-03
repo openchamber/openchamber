@@ -158,7 +158,7 @@ describe('tracker routes', () => {
   it('lists items with defaults and checks filters against the descriptor', async () => {
     await request(app).get('/api/tracker/fake/items/list').expect(200);
     expect(tracker.list).toHaveBeenLastCalledWith({
-      query: undefined, cursor: undefined, state: 'open', people: 'any', priority: 'all', containerId: null, savedFilter: null,
+      query: undefined, cursor: undefined, state: 'open', people: 'any', priority: 'all', containerId: null, savedFilter: null, account: null,
     });
 
     await request(app)
@@ -166,7 +166,7 @@ describe('tracker routes', () => {
       .query({ query: 'login', cursor: 'c1', state: 'inReview', people: 'me', priority: 'high', containerId: 'team-1', savedFilter: 'f-1' })
       .expect(200);
     expect(tracker.list).toHaveBeenLastCalledWith({
-      query: 'login', cursor: 'c1', state: 'inReview', people: 'me', priority: 'high', containerId: 'team-1', savedFilter: 'f-1',
+      query: 'login', cursor: 'c1', state: 'inReview', people: 'me', priority: 'high', containerId: 'team-1', savedFilter: 'f-1', account: null,
     });
 
     // The provider's saved-filter id is opaque: the route keeps its surrounding whitespace.
@@ -196,6 +196,15 @@ describe('tracker routes', () => {
     expect(tracker.filters).toHaveBeenCalledTimes(1);
     tracker.filters.mockResolvedValueOnce({ connected: false });
     expect((await request(app).get('/api/tracker/fake/filters').expect(200)).body).toEqual({ connected: false });
+  });
+
+  it('carries the expected account to saved filters and scoped lists, and bounds it', async () => {
+    await request(app).get('/api/tracker/fake/filters?account=u-1').expect(200);
+    expect(tracker.filters).toHaveBeenLastCalledWith({ account: 'u-1' });
+    await request(app).get('/api/tracker/fake/items/list?savedFilter=f-1&account=u-1').expect(200);
+    expect(tracker.list).toHaveBeenLastCalledWith(expect.objectContaining({ savedFilter: 'f-1', account: 'u-1' }));
+    await request(app).get(`/api/tracker/fake/filters?account=${'a'.repeat(1_025)}`).expect(400);
+    await request(app).get(`/api/tracker/fake/items/list?savedFilter=f-1&account=${'a'.repeat(1_025)}`).expect(400);
   });
 
   it('answers 200 { connected: false } when disconnected', async () => {

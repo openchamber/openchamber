@@ -154,9 +154,11 @@ export const statesResultSchema: z.ZodType<TrackerStatesResult> = z.union([
   z.object({ connected: z.literal(true), states: listOf(workflowStateSchema) }),
 ]);
 
+const savedFilterSchema = z.object({ id: opaqueText, name: z.string().min(1).max(256) }).strict();
+
 export const savedFiltersResultSchema: z.ZodType<TrackerSavedFiltersResult> = z.union([
   disconnected,
-  z.object({ connected: z.literal(true), filters: listOf(z.object({ id: opaqueText, name: text })) }),
+  z.object({ connected: z.literal(true), filters: z.array(savedFilterSchema).max(100) }),
 ]);
 
 const accountSchema: z.ZodType<TrackerAccount> = z.object({

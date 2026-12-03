@@ -118,6 +118,7 @@ export const createWebTrackerAPI = ({
     set('priority', options?.priority);
     set('containerId', options?.containerId);
     setOpaque('savedFilter', options?.savedFilter);
+    setOpaque('account', options?.account);
     const query = params.toString();
     return query ? `?${query}` : '';
   };
@@ -199,9 +200,10 @@ export const createWebTrackerAPI = ({
       return call(provider, `/states?${new URLSearchParams({ containerId }).toString()}`, GET, statesResultSchema, 'Failed to load workflow states');
     },
 
-    async savedFilters(provider): Promise<TrackerSavedFiltersResult> {
+    async savedFilters(provider, account): Promise<TrackerSavedFiltersResult> {
       if (await onLegacyWire()) return legacy.savedFilters(provider);
-      return call(provider, '/filters', GET, savedFiltersResultSchema, 'Failed to load tracker filters');
+      const query = account ? `?${new URLSearchParams({ account }).toString()}` : '';
+      return call(provider, `/filters${query}`, GET, savedFiltersResultSchema, 'Failed to load tracker filters');
     },
 
     async updateState(provider, input: TrackerStateUpdateInput): Promise<TrackerItemResult> {

@@ -28,7 +28,7 @@ const isPriorityFilter = (value: string): value is TrackerPriorityFilter => PRIO
 const isSessionStatusKind = (value: string): value is TrackerSessionStatusKind => SESSION_STATUS_KINDS.has(value);
 
 const invalid = (message: string) => new TrackerRouteError(400, 'INVALID', message);
-const BOUNDS = Object.freeze({ token: 4_096, username: 256, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256, savedFilter: 1_024 });
+const BOUNDS = Object.freeze({ token: 4_096, username: 256, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256, savedFilter: 1_024, account: 1_024 });
 const hasStringLength = (value: unknown): value is { length?: unknown } => isString(value);
 const bounded = <T>(value: T, max: number, name: string) => {
   if (hasStringLength(value) && Number(value.length) > max) throw invalid(`${name} is too long`);
@@ -65,6 +65,8 @@ function readListOptions(req: Request, descriptor: TrackerDescriptor) {
   const savedFilter = opaqueQueryValue(req, 'savedFilter') || null;
   if (savedFilter !== null && savedFilter.length > BOUNDS.savedFilter) throw invalid('saved filter id is too long');
   if (savedFilter !== null && !descriptor.capabilities.filters.saved) throw invalid('This tracker has no saved filters');
+  const account = opaqueQueryValue(req, 'account') || null;
+  if (account !== null && account.length > BOUNDS.account) throw invalid('account id is too long');
   return {
     query: queryValue(req, 'query') || undefined,
     cursor: queryValue(req, 'cursor') || undefined,
@@ -73,6 +75,7 @@ function readListOptions(req: Request, descriptor: TrackerDescriptor) {
     priority,
     containerId: queryValue(req, 'containerId') || null,
     savedFilter,
+    account,
   };
 }
 
@@ -203,7 +206,10 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
   }, (descriptor) => descriptor.capabilities.stateUpdate));
 
   const hasFilters = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is FiltersTracker => descriptor.capabilities.filters.saved && Boolean(tracker.filters);
-  app.get('/api/tracker/:provider/filters', handle('load saved filters', ({ tracker }) => tracker.filters(), hasFilters));
+  app.get('/api/tracker/:provider/filters', handle('load saved filters', ({ req, tracker }) => {
+    const account = bounded(opaqueQueryValue(req, 'account') || null, BOUNDS.account, 'account');
+    return tracker.filters({ account });
+  }, hasFilters));
 
   const hasMapping = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is MappingTracker => descriptor.capabilities.projectMapping && Boolean(tracker.mapping);
   app.get('/api/tracker/:provider/mapping', handle('load project mapping', ({ tracker }) => tracker.mapping.get(), hasMapping));

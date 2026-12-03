@@ -27,10 +27,15 @@ export function useVirtualRows({ count, rowHeight, itemKey, overscan = 6 }: Virt
     const measureElement = React.useCallback((element: HTMLDivElement | null) => {
         if (element) virtualizer.measureElement(element);
     }, [virtualizer]);
+    const scrollToIndex = React.useCallback((index: number) => {
+        if (!scrollElement) return;
+        virtualizer.scrollToIndex(index, { align: 'auto' });
+    }, [scrollElement, virtualizer]);
     return {
         listRef,
         virtualItems: virtualizer.getVirtualItems(),
         totalSize: virtualizer.getTotalSize(),
         measureElement,
+        scrollToIndex,
     };
 }

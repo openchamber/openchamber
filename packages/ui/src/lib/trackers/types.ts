@@ -63,6 +63,7 @@ export type TrackerListOptions = {
   priority?: TrackerPriorityFilter;
   containerId?: string | null;
   savedFilter?: string | null;
+  account?: string | null;
 };
 
 export type TrackerAccount = {
@@ -180,7 +181,7 @@ export interface TrackerAPI {
   refreshItemReads(provider: TrackerProviderId, identifier: string): Promise<void>;
   get(provider: TrackerProviderId, id: string): Promise<TrackerItemResult>;
   states(provider: TrackerProviderId, containerId: string): Promise<TrackerStatesResult>;
-  savedFilters(provider: TrackerProviderId): Promise<TrackerSavedFiltersResult>;
+  savedFilters(provider: TrackerProviderId, account?: string | null): Promise<TrackerSavedFiltersResult>;
   updateState(provider: TrackerProviderId, input: TrackerStateUpdateInput): Promise<TrackerItemResult>;
   mappingGet(provider: TrackerProviderId): Promise<TrackerMappingResult>;
   mappingSet(provider: TrackerProviderId, mapping: TrackerMappingWrite): Promise<TrackerMappingResult>;

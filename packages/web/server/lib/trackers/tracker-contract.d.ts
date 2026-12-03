@@ -50,6 +50,7 @@ export type TrackerListOptions = {
   priority?: TrackerPriorityFilter;
   containerId?: string | null;
   savedFilter?: string | null;
+  account?: string | null;
 };
 
 export type TrackerAccount = {
@@ -145,7 +146,7 @@ export interface TrackerImplementation {
   list(options: TrackerListOptions): Promise<Connected<{ items: TrackerItemSummary[]; cursor: string | null; hasMore: boolean }>>;
   get(id: string): Promise<Connected<{ item: TrackerItem | null }>>;
   states(containerId: string): Promise<Connected<{ states: TrackerWorkflowState[] }>>;
-  filters?(): Promise<Connected<{ filters: TrackerSavedFilter[] }>>;
+  filters?(input?: { account?: string | null }): Promise<Connected<{ filters: TrackerSavedFilter[] }>>;
   updateState(input: { id: string; stateId: string }): Promise<Connected<{ item: TrackerItem | null }>>;
   liveSummaries(identifiers: string[]): Promise<Connected<{ items: TrackerLiveSummaryWire[] }>>;
   matchUrl(url: string): string | null;

@@ -131,8 +131,8 @@ describe('web trackers: the neutral routes', () => {
   it('names the tracker in every path and sends the list filters as asked', async () => {
     trackerServer(() => Response.json({ connected: true, items: [neutralItem, { id: 'broken' }], cursor: 'c2', hasMore: true }));
     const api = createWebTrackerAPI({ fetch: fetchMock });
-    const result = await api.list('linear', { query: ' login ', state: 'in-progress', people: 'me', priority: 'high', containerId: 'team-eng', savedFilter: 'f-1' });
-    expect(lastPath()).toBe('/api/tracker/linear/items/list?query=login&state=in-progress&people=me&priority=high&containerId=team-eng&savedFilter=f-1');
+    const result = await api.list('linear', { query: ' login ', state: 'in-progress', people: 'me', priority: 'high', containerId: 'team-eng', savedFilter: 'f-1', account: 'acct-1' });
+    expect(lastPath()).toBe('/api/tracker/linear/items/list?query=login&state=in-progress&people=me&priority=high&containerId=team-eng&savedFilter=f-1&account=acct-1');
     // One malformed item is dropped, never the list; label colours read as `#rrggbb`.
     expect(result).toEqual({
       connected: true,
@@ -143,13 +143,14 @@ describe('web trackers: the neutral routes', () => {
   });
 
   it('keeps a saved filter id opaque from the provider answer to the next request', async () => {
-    trackerServer((path) => Response.json(path.endsWith('/filters')
+    trackerServer((path) => Response.json(path.includes('/filters')
       ? { connected: true, filters: [{ id: '  f-1  ', name: 'My queue' }] }
       : { connected: true, items: [], cursor: null, hasMore: false }));
     const api = createWebTrackerAPI({ fetch: fetchMock });
-    await expect(api.savedFilters('linear')).resolves.toEqual({ connected: true, filters: [{ id: '  f-1  ', name: 'My queue' }] });
-    await api.list('linear', { savedFilter: '  f-1  ' });
-    expect(lastPath()).toBe('/api/tracker/linear/items/list?savedFilter=++f-1++');
+    await expect(api.savedFilters('linear', 'acct-1')).resolves.toEqual({ connected: true, filters: [{ id: '  f-1  ', name: 'My queue' }] });
+    expect(lastPath()).toBe('/api/tracker/linear/filters?account=acct-1');
+    await api.list('linear', { savedFilter: '  f-1  ', account: 'acct-1' });
+    expect(lastPath()).toBe('/api/tracker/linear/items/list?savedFilter=++f-1++&account=acct-1');
   });
 
   it('reads an item with its comments and children', async () => {
@@ -185,12 +186,24 @@ describe('web trackers: the neutral routes', () => {
     await expect(api.mappingGet('linear')).rejects.toThrow('does not support');
   });
 
-  it('reads the saved filters the provider lists, dropping the malformed ones', async () => {
-    trackerServer(() => Response.json({ connected: true, filters: [{ id: 'f-1', name: 'My queue' }, { id: 'f-2', name: '  ' }, { id: '', name: 'No id' }] }));
-    await expect(createWebTrackerAPI({ fetch: fetchMock }).savedFilters('linear')).resolves.toEqual({
-      connected: true,
-      filters: [{ id: 'f-1', name: 'My queue' }],
-    });
+  it('fails the saved-filter read when the provider answer is partial or malformed', async () => {
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    trackerServer(() => Response.json({ connected: true, filters: [{ id: 'f-1', name: 'My queue' }] }));
+    await expect(api.savedFilters('linear')).resolves.toEqual({ connected: true, filters: [{ id: 'f-1', name: 'My queue' }] });
+
+    const spaced = ' '.repeat(256);
+    trackerServer(() => Response.json({ connected: true, filters: [{ id: 'f-2', name: spaced }] }));
+    await expect(api.savedFilters('linear')).resolves.toEqual({ connected: true, filters: [{ id: 'f-2', name: spaced }] });
+
+    for (const answer of [
+      { connected: true, filters: [{ id: 'f-1', name: 'My queue' }, { id: 'f-2' }] },
+      { connected: true, filters: 'not a list' },
+      { connected: true, filters: [{ id: 'f-1', name: 'My queue', jql: 'project = X' }] },
+      { connected: true, filters: Array.from({ length: 101 }, (_, index) => ({ id: `f-${index}`, name: `Filter ${index}` })) },
+    ]) {
+      trackerServer(() => Response.json(answer));
+      await expect(api.savedFilters('linear')).rejects.toThrow('Failed to load tracker filters: unreadable answer');
+    }
     expect(lastPath()).toBe('/api/tracker/linear/filters');
   });
 

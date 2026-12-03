@@ -6,14 +6,20 @@ import {
     type TrackerReferenceFilter,
 } from '@/components/references/referencePickerItems';
 import {
-    rememberedTrackerFilter,
-    rememberTrackerFilter,
+    rememberedSavedFilter,
+    rememberedTrackerScope,
+    rememberSavedFilter,
+    rememberTrackerScope,
+    trackerFilterAccountKey,
+    trackerFilterProviderKey,
     withoutMissingSavedFilter,
 } from '@/components/references/trackerFilterMemory';
 import type { TrackerSavedFilter, TrackerDescriptor } from '@/lib/trackers/types';
 
 type TrackerReferenceFilterScope = {
-    ownerKey: string | null;
+    runtimeKey: string;
+    provider: string;
+    account: string | null;
     descriptor: TrackerDescriptor;
     savedFilters: readonly TrackerSavedFilter[];
     savedFiltersSettled: boolean;
@@ -26,33 +32,41 @@ type TrackerReferenceFilterSelection = {
 };
 
 export function useTrackerReferenceFilter({
-    ownerKey,
+    runtimeKey,
+    provider,
+    account,
     descriptor,
     savedFilters,
     savedFiltersSettled,
     savedFiltersConnected,
 }: TrackerReferenceFilterScope): TrackerReferenceFilterSelection {
+    const providerKey = trackerFilterProviderKey(runtimeKey, provider);
+    const accountKey = account ? trackerFilterAccountKey(runtimeKey, provider, account) : null;
     const [chosen, setChosen] = React.useState<{ key: string; filter: TrackerReferenceFilter } | null>(null);
-    const remembered = (chosen && chosen.key === ownerKey ? chosen.filter : undefined)
-        ?? (ownerKey ? rememberedTrackerFilter(ownerKey) : undefined)
+    const scope = (chosen && chosen.key === providerKey ? chosen.filter : undefined)
+        ?? rememberedTrackerScope(providerKey)
         ?? DEFAULT_TRACKER_FILTER;
+    const remembered = {
+        ...scope,
+        saved: accountKey ? rememberedSavedFilter(accountKey) ?? '' : '',
+    };
     const filter = React.useMemo(
         () => normalizedTrackerFilter(remembered, descriptor, savedFilters, savedFiltersSettled, savedFiltersConnected),
         [remembered, descriptor, savedFilters, savedFiltersConnected, savedFiltersSettled],
     );
     React.useEffect(() => {
-        if (!ownerKey || !savedFiltersSettled) return;
-        const kept = withoutMissingSavedFilter(ownerKey, savedFilters, savedFiltersConnected);
-        if (!kept) return;
-        setChosen((state) => (state && state.key === ownerKey && state.filter.saved !== kept.saved
-            ? { key: ownerKey, filter: { ...state.filter, saved: kept.saved } }
+        if (!accountKey || !savedFiltersSettled) return;
+        const kept = withoutMissingSavedFilter(accountKey, savedFilters, savedFiltersConnected);
+        if (kept === undefined) return;
+        setChosen((state) => (state && state.key === providerKey && state.filter.saved !== kept
+            ? { key: providerKey, filter: { ...state.filter, saved: kept } }
             : state));
-    }, [ownerKey, savedFilters, savedFiltersConnected, savedFiltersSettled]);
+    }, [accountKey, providerKey, savedFilters, savedFiltersConnected, savedFiltersSettled]);
     const select = React.useCallback((patch: Partial<TrackerReferenceFilter>) => {
-        if (!ownerKey) return;
         const next = { ...filter, ...patch };
-        rememberTrackerFilter(ownerKey, next);
-        setChosen({ key: ownerKey, filter: next });
-    }, [filter, ownerKey]);
+        rememberTrackerScope(providerKey, next);
+        if (accountKey) rememberSavedFilter(accountKey, next.saved);
+        setChosen({ key: providerKey, filter: next });
+    }, [filter, providerKey, accountKey]);
     return { filter, select };
 }

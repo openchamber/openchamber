@@ -43,8 +43,18 @@ const flush = async () => {
 const renders: ReferenceBrowser[] = [];
 const current = (): ReferenceBrowser | undefined => renders.at(-1);
 
-type SavedFilterFetch = () => Promise<{ connected: boolean; filters: { id: string; name: string }[] }>;
+type SavedFilterFetch = (provider?: string, account?: string | null) => Promise<{ connected: boolean; filters: { id: string; name: string }[] }>;
 const readySavedFilters: SavedFilterFetch = async () => ({ connected: true, filters: SAVED });
+
+const setAccount = async (account: string) => {
+  const { useTrackerAuthStore } = await import('@/stores/useTrackerAuthStore');
+  await act(async () => {
+    useTrackerAuthStore.setState({
+      entries: { [PROVIDER]: { status: { connected: true, account: { id: account, name: 'Mona', current: true }, accounts: [] }, isLoading: false, hasChecked: true } },
+    });
+  });
+  await flush();
+};
 
 const show = async (
   capabilities = { saved: true, people: true, priority: true },
@@ -164,12 +174,33 @@ describe('tracker saved filters', () => {
     expect(current()?.trackerFilter.saved).toBe('f-1');
   });
 
+  test('a switch during an in-flight saved-filter read keeps each answer on its own account', async () => {
+    const calls: (string | null | undefined)[] = [];
+    const settle = new Map<string, (value: { connected: boolean; filters: { id: string; name: string }[] }) => void>();
+    const savedFilters: SavedFilterFetch = (_provider, account) => {
+      calls.push(account);
+      return new Promise((resolve) => { settle.set(String(account), resolve); });
+    };
+    await show(undefined, savedFilters, 'switch-a');
+    expect(calls).toEqual(['switch-a']);
+
+    await setAccount('switch-b');
+    expect(calls).toContain('switch-b');
+
+    await act(async () => { settle.get('switch-a')?.({ connected: true, filters: [{ id: 'a-only', name: 'A only' }] }); });
+    await flush();
+    expect(current()?.savedFilters).toEqual([]);
+
+    await act(async () => { settle.get('switch-b')?.({ connected: true, filters: SAVED }); });
+    await flush();
+    expect(current()?.savedFilters).toEqual(SAVED);
+  });
+
   const seed = async (account: string, saved: string) => {
-    const { rememberTrackerFilter, trackerFilterOwnerKey } = await import('./trackerFilterMemory');
+    const { rememberSavedFilter, trackerFilterAccountKey } = await import('./trackerFilterMemory');
     const { getRuntimeKey } = await import('@/lib/runtime-switch');
-    const { DEFAULT_TRACKER_FILTER } = await import('./referencePickerItems');
-    const key = trackerFilterOwnerKey(getRuntimeKey(), PROVIDER, account);
-    rememberTrackerFilter(key, { ...DEFAULT_TRACKER_FILTER, saved });
+    const key = trackerFilterAccountKey(getRuntimeKey(), PROVIDER, account);
+    rememberSavedFilter(key, saved);
     return key;
   };
 
@@ -207,7 +238,49 @@ describe('tracker saved filters', () => {
     const reads = await show(undefined, readySavedFilters, 'removed-1');
     expect(current()?.trackerFilter.saved).toBe('');
     expect(reads.at(-1)?.savedFilter).toBeUndefined();
-    const { rememberedTrackerFilter } = await import('./trackerFilterMemory');
-    expect(rememberedTrackerFilter(key)?.saved).toBe('');
+    const { rememberedSavedFilter } = await import('./trackerFilterMemory');
+    expect(rememberedSavedFilter(key)).toBe('');
+  });
+
+  test('a refresh that removes the chosen filter clears it once, and a later refresh keeps it cleared', async () => {
+    let listed = SAVED;
+    await show(undefined, async () => ({ connected: true, filters: listed }), 'refresh-1');
+    await act(async () => { current()?.selectTrackerFilter({ saved: 'f-1' }); });
+    await flush();
+    expect(current()?.trackerFilter.saved).toBe('f-1');
+
+    const { refreshTrackerSavedFilters } = await import('./referenceSources');
+    listed = [SAVED[1]];
+    await act(async () => { refreshTrackerSavedFilters(); });
+    await flush();
+    expect(current()?.trackerFilter.saved).toBe('');
+
+    listed = SAVED;
+    await act(async () => { refreshTrackerSavedFilters(); });
+    await flush();
+    expect(current()?.trackerFilter.saved).toBe('');
+  });
+
+  test('keeps Status, People and Priority across accounts; only the saved filter follows the account', async () => {
+    await show(undefined, readySavedFilters, 'scope-acct-a');
+    await act(async () => { current()?.selectTrackerFilter({ state: 'all', people: 'me', priority: 'high', saved: 'f-1' }); });
+    await flush();
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show(undefined, readySavedFilters, 'scope-acct-b');
+    expect(current()?.trackerFilter).toEqual({ state: 'all', people: 'me', priority: 'high', saved: '' });
+  });
+
+  test('keeps the remembered scope on a tracker without saved filters, Linear included', async () => {
+    await show({ saved: false, people: true, priority: true }, readySavedFilters, 'plain-acct-a');
+    await act(async () => { current()?.selectTrackerFilter({ state: 'done', people: 'created', priority: 'low' }); });
+    await flush();
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    const reads = await show({ saved: false, people: true, priority: true }, readySavedFilters, 'plain-acct-b');
+    expect(current()?.trackerFilter).toEqual({ state: 'done', people: 'created', priority: 'low', saved: '' });
+    expect(reads.every((options) => options.savedFilter === undefined)).toBe(true);
   });
 });

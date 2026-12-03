@@ -620,7 +620,7 @@ OpenChamber posts `POST /tracker` (`TRACKER_PROVIDER_PATH`) with the service bea
 ```json
 { "v": 1, "requestId": "…", "method": "items.list", "provider": "ext-youtrack",
   "session": { "instance": "https://youtrack.example.com", "handle": "…", "account": { "id": "u-1", "login": "mona" } },
-  "input": { "query": "login", "state": "todo", "people": "me", "priority": "all", "containerId": null, "savedFilter": null } }
+  "input": { "query": "login", "state": "todo", "people": "me", "priority": "all", "containerId": null } }
 ```
 
 | Method | Deadline | `input` | Answer `data` |

@@ -44,8 +44,6 @@ import { useTrackerDescriptor } from '@/lib/trackers/registry';
 import { useTrackerSourceStatus } from '@/lib/trackers/sources';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
-import { trackerFilterOwnerKey } from './trackerFilterMemory';
-
 let lastRepositoryKind: RepositoryReferenceKind = 'issue';
 const lastRepositoryFilter = new Map<RepositoryReferenceKind, RepositoryReferenceFilter>();
 
@@ -97,13 +95,14 @@ export function useReferenceBrowser({
     const trackerDescriptor = useTrackerDescriptor(tracker);
     const trackerStatus = useTrackerSourceStatus(tracker);
     const trackerAccount = useTrackerAccountId(tracker);
-    const trackerFilterKey = tracker ? trackerFilterOwnerKey(getRuntimeKey(), tracker, trackerAccount) : null;
     const { filters: trackerSavedFilters, settled: savedFiltersSettled, connected: savedFiltersConnected } = useTrackerSavedFilters({
         enabled: tracker !== null && trackerStatus === 'ready' && trackerDescriptor.capabilities.filters.saved,
         provider: tracker,
     });
     const { filter: trackerFilter, select: chooseTrackerFilter } = useTrackerReferenceFilter({
-        ownerKey: trackerFilterKey,
+        runtimeKey: getRuntimeKey(),
+        provider: tracker ?? '',
+        account: trackerAccount,
         descriptor: trackerDescriptor,
         savedFilters: trackerSavedFilters,
         savedFiltersSettled,
