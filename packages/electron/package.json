@@ -161,7 +161,8 @@
         "NSCalendarsFullAccessUsageDescription": "Lets commands that you or an agent run in OpenChamber use your calendars.",
         "NSCalendarsWriteOnlyAccessUsageDescription": "Lets commands that you or an agent run in OpenChamber add events to your calendars.",
         "NSRemindersUsageDescription": "Lets commands that you or an agent run in OpenChamber use your reminders.",
-        "NSRemindersFullAccessUsageDescription": "Lets commands that you or an agent run in OpenChamber use your reminders."
+        "NSRemindersFullAccessUsageDescription": "Lets commands that you or an agent run in OpenChamber use your reminders.",
+        "NSCameraUsageDescription": "Lets commands that you or an agent run in OpenChamber use your camera."
       },
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
