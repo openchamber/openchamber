@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -8,7 +9,7 @@ import { SERVICE_MARKS_MAX, SERVICE_MARK_RATE_MAX } from '@openchamber/sdk';
 
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { createGuestMarks } from './marks.js';
-import { createProviderAccounts } from './provider-accounts.js';
+import { createProviderAccounts, registerProviderAccountRoutes } from './provider-accounts.js';
 import { createServiceHostApi } from './service-host-api.js';
 
 const row = (overrides = {}) => ({
@@ -222,6 +223,97 @@ describe('provider account host calls', () => {
     expect(await switched).toMatchObject({ body: { result: { status: 'activated' } } });
     // Decided before the confirmation, the report would have blamed the new account and switched back.
     expect(await decision).toEqual({ action: 'retry' });
+  });
+
+  const credentialRoute = (providerAccounts) => {
+    let handler;
+    registerProviderAccountRoutes({ use: (mount, run) => { expect(mount).toBe('/api'); handler = run; } }, providerAccounts);
+    const request = (path, { destroyed = false } = {}) => {
+      const res = Object.assign(new EventEmitter(), { destroyed });
+      const passed = vi.fn();
+      const answer = new Promise((resolve) => {
+        const finish = (body) => { resolve({ status: res.statusCode ?? 200, body }); res.emit('close'); return res; };
+        res.status = (code) => { res.statusCode = code; return res; };
+        res.json = finish;
+        res.end = () => finish(undefined);
+      });
+      const done = handler({ method: 'POST', url: path }, res, passed);
+      return { answer, leave: () => res.emit('close'), done, passed };
+    };
+    return Object.assign((credentialID, options) => request(`/credential/${credentialID}/activate`, options), { request });
+  };
+  const posts = (upstream) => upstream.mock.calls.filter(([url, init]) => new Request(url, init).method === 'POST');
+
+  test('a Settings switch waits for a failover switch to settle, then writes the account the user picked', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { providerAccounts, failover, pluginActivates, upstream } = setup();
+      const decision = await failover.decide(quotaReport(primary.id));
+      expect(decision).toMatchObject({ action: 'activate-credential', credentialID: spare.id });
+      const switching = credentialRoute(providerAccounts)(primary.id);
+      await vi.advanceTimersByTimeAsync(1_000);
+      // Written now, the plugin's write would undo it a moment later.
+      expect(upstream).not.toHaveBeenCalled();
+      pluginActivates(spare.id);
+      failover.settle(decision.ticket, true);
+      expect(await switching.answer).toEqual({ status: 204, body: undefined });
+      expect(await providerAccounts.list()).toEqual([storedState(primary.id)]);
+      expect(failover.noteAccountSwitch.mock.calls).toEqual([[primary.id]]);
+      // The session that hit the limit on the old account gets one retry on the user's pick.
+      expect(await failover.decide({ ...quotaReport(primary.id), sessionID: 'ses_2' })).toEqual({ action: 'retry' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a Settings switch whose client left, while it waited or before the handler ran, writes nothing', async () => {
+    const { providerAccounts, failover, upstream } = setup();
+    const activate = credentialRoute(providerAccounts);
+    const decision = await failover.decide(quotaReport(primary.id));
+    const waiting = activate(spare.id);
+    waiting.leave();
+    // Gone during authentication: its close event fired before the handler listened.
+    const early = activate(spare.id, { destroyed: true });
+    failover.settle(decision.ticket, false);
+    await Promise.all([waiting.done, early.done]);
+    expect(posts(upstream)).toEqual([]);
+  });
+
+  test('every spelling of the activation path OpenCode accepts joins the queue', async () => {
+    const { providerAccounts, upstream } = setup();
+    const { request } = credentialRoute(providerAccounts);
+    // Paths below the authenticated /api mount, as the proxy forwards them after its rewrites.
+    for (const path of ['//credential//cred_gone//activate/', '/Credential/cred_gone/Activate', '/%63redential/cred_gone/%61ctivate', '/credential/cred_gone/activate;foo?x=1']) {
+      expect(await request(path).answer).toMatchObject({ status: 404 });
+    }
+    for (const path of ['/credential/cred_gone', '/credential/cred_gone/activate/x', '/credential/activate', '/api/credential/cred_gone/activate']) {
+      const forwarded = request(path);
+      await forwarded.done;
+      expect(forwarded.passed).toHaveBeenCalled();
+    }
+    expect(posts(upstream)).toEqual([]);
+  });
+
+  test('the credential activation route answers missing, already active and switched accounts', async () => {
+    const { providerAccounts, failover, upstream } = setup();
+    const activate = credentialRoute(providerAccounts);
+    expect(await activate('cred_gone').answer).toMatchObject({ status: 404 });
+    expect(await activate(primary.id).answer).toEqual({ status: 204, body: undefined });
+    expect(posts(upstream)).toEqual([]);
+    expect(await activate(spare.id).answer).toEqual({ status: 204, body: undefined });
+    expect(failover.noteAccountSwitch.mock.calls).toEqual([[spare.id]]);
+  });
+
+  test('the credential activation route answers a failed switch without OpenCode text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { providerAccounts } = setup(approved, { onActivate: () => { throw Object.assign(new Error('sk-leaked'), { name: 'sk-leaked' }); } });
+      const answer = await credentialRoute(providerAccounts)(spare.id).answer;
+      expect(answer.status).toBe(502);
+      expect(JSON.stringify([answer, warn.mock.calls])).not.toContain('sk-leaked');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test('a 204 from OpenCode does not confirm that the target is active', async () => {

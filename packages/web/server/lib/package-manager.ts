@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from './outbound-proxy.js';
 import { spawnSync } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -9,9 +10,8 @@ import { fetchUpdateNotes } from './changelog/update-notes.js';
 import { compareVersions } from './version-order.js';
 import { isUsageReportingAllowed } from './usage-reporting.js';
 import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
-
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
-import type { JsonObject, JsonValue } from './shared/json-values.js';
+import { parseJsonFileText, type JsonObject, type JsonValue } from './shared/json-values.js';
 
 type VersionValue = JsonValue | undefined;
 type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
@@ -143,7 +143,7 @@ const CANARY_ANDROID_APK_RE = /^OpenChamber-(\d+\.\d+\.\d+-canary\.\d+\.\d+)-\d+
 
 async function fetchCanaryAndroidApk() {
   try {
-    const response = await fetch(`${GITHUB_RELEASES_API_URL}/tags/canary`, {
+    const response = await fetchWithOutboundProxy(`${GITHUB_RELEASES_API_URL}/tags/canary`, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'openchamber-update-check',
@@ -164,7 +164,7 @@ async function fetchCanaryAndroidApk() {
     }
     if (!newest) return { newest: null };
     const mirrorUrl = `${CANARY_MIRROR_URL}${newest.name}`;
-    const mirrored = await fetch(mirrorUrl, { method: 'HEAD', signal: AbortSignal.timeout(3000) }).then((head) => head.ok, () => false);
+    const mirrored = await fetchWithOutboundProxy(mirrorUrl, { method: 'HEAD', signal: AbortSignal.timeout(3000) }).then((head) => head.ok, () => false);
     return { newest: { version: newest.version, url: mirrored ? mirrorUrl : newest.url } };
   } catch {
     return null;
@@ -192,7 +192,7 @@ async function checkForUpdatesFromApi(currentVersion: VersionValue, options: Upd
       reportUsage,
     };
 
-    const response = await fetch(UPDATE_CHECK_URL, {
+    const response = await fetchWithOutboundProxy(UPDATE_CHECK_URL, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -717,7 +717,7 @@ function getSettingsFilePath() {
 
 export function readUpdateChannel(currentVersion = getCurrentVersion()) {
   try {
-    const settings: JsonValue = JSON.parse(fs.readFileSync(getSettingsFilePath(), 'utf8'));
+    const settings: JsonValue = parseJsonFileText(fs.readFileSync(getSettingsFilePath(), 'utf8'));
     if (hasJsonFields(settings) && isText(settings.serverUpdateChannel) && UPDATE_CHANNELS.has(settings.serverUpdateChannel)) return settings.serverUpdateChannel;
   } catch {
     void 0;
@@ -728,7 +728,7 @@ export function readUpdateChannel(currentVersion = getCurrentVersion()) {
 async function fetchDistTags() {
   try {
     const request = resolveNpmRegistryRequest(PACKAGE_NAME);
-    const response = await fetch(request.url, {
+    const response = await fetchWithOutboundProxy(request.url, {
       headers: { Accept: 'application/json', ...request.headers },
       signal: AbortSignal.timeout(10000),
     });
@@ -749,7 +749,7 @@ export async function fetchRequiredOpenCodeVersion(version: VersionValue) {
   if (!target) return null;
   try {
     const request = resolveNpmRegistryRequest(PACKAGE_NAME, target);
-    const response = await fetch(request.url, {
+    const response = await fetchWithOutboundProxy(request.url, {
       headers: { Accept: 'application/json', ...request.headers },
       signal: AbortSignal.timeout(10000),
     });
@@ -768,7 +768,7 @@ async function getLatestVersion() {
 }
 
 async function fetchChangelogNotes(fromVersion: VersionValue, toVersion: VersionValue) {
-  return (await fetchUpdateNotes<VersionValue>(fromVersion, toVersion, compareVersions)) ?? undefined;
+  return (await fetchUpdateNotes<VersionValue>(fromVersion, toVersion, compareVersions, { fetch: fetchWithOutboundProxy })) ?? undefined;
 }
 
 async function checkChannelForUpdates(channel: string, currentVersion: VersionValue, options: UpdateCheckOptions) {

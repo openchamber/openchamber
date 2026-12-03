@@ -17,6 +17,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - The desktop window on its own local server never asks for the UI password: the password guards the server against browsers and other devices on the network, and the main process that starts the server already holds it. Remote hosts, the web and mobile keep the password and wait for it before showing cached data.
 - An optional server capability never hardcodes a nonstandard endpoint, unless the maintainer names the path; the speech-server voice list is the one exception (#6482).
 - A custom speech server's voices are read from `<base URL>/audio/voices` only, the path Kokoro-FastAPI, Speaches and LocalAI share; other servers keep the text field, and Custom… takes any voice. No speaker choice for now (#6482).
+- The desktop server runs as its own process and keeps working after the app quits, by default and with no idle shutdown: defining idle while background jobs wake each other is a trap. Quitting never asks about it, not even the first time: the app just quits and the server follows the setting. Users stop it with Quit and Stop Server or Settings; administrators turn background off with `desktopBackgroundServer: false` in the policy file. Start at login starts only the server. Native notifications come from a separate notifier, on macOS for every notification. A user-started update restarts the server even while an agent works (decided in the server-process plan).
 
 ## Platform scope
 
@@ -85,6 +86,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A tool for one user's niche, such as a worktree scratchpad, is an extension.
 - Extension contributions are declared independently of each other (#6313).
 - Quota cards for third-party services are extensions.
+- A theme editor is not built into core: it is an extension, Theme Studio, built in-house ([#3712](https://github.com/openchamber/openchamber/issues/3712)). A PR that adds a theme editor to core closes with a pointer to it ([#7816](https://github.com/openchamber/openchamber/pull/7816)).
 - An extension's part of OpenChamber's own screens, such as its options on its Settings page, is declared by the extension (fields, switches, tabs) and drawn by the host with its own controls. No extra iframes there ([#7125](https://github.com/openchamber/openchamber/issues/7125)).
 - A host capability over providers covers all of them; the extension filters to the ones it wants. No per-provider lists in the manifest for reading or switching accounts ([#7303](https://github.com/openchamber/openchamber/issues/7303)).
 - Extensions do not write the user's model preferences, such as the order of favorites ([#6745](https://github.com/openchamber/openchamber/issues/6745)).

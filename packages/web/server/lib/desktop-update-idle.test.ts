@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { collectDesktopUpdateIdle, createDesktopUpdateActiveSessionReadiness, type DesktopUpdateIdleParts } from './desktop-update-idle-status.js';
+import { collectDesktopUpdateIdle, countDesktopWorkingSessions, createDesktopUpdateActiveSessionReadiness, type DesktopUpdateIdleParts } from './desktop-update-idle-status.js';
 
 const quiet = (live = false) => ({ load: async () => undefined, hasLiveWork: () => live });
 
@@ -26,17 +26,21 @@ describe('desktop update active-session reconciliation', () => {
     let connected = true;
     let statuses: Record<string, { type: string }> | null = null;
     const adopted: string[][] = [];
+    let announced = 0;
     const readiness = createDesktopUpdateActiveSessionReadiness({
       readStatuses: async () => statuses,
       isConnected: () => connected,
       adoptRunning: (ids) => { adopted.push(ids); },
+      onReconciled: () => { announced += 1; },
     });
     await readiness.connect();
     expect(readiness.isReady()).toBe(false);
+    expect(announced).toBe(0);
     statuses = { running: { type: 'busy' } };
     expect(await readiness.ensureReady()).toBe(true);
     expect(readiness.isReady()).toBe(true);
     expect(adopted).toEqual([['running']]);
+    expect(announced).toBe(1);
     readiness.disconnect();
     expect(readiness.isReady()).toBe(false);
     connected = false;
@@ -44,15 +48,39 @@ describe('desktop update active-session reconciliation', () => {
     expect(readiness.isReady()).toBe(false);
   });
 
+  it('reads again by itself after a failed read while the connection stays up', async () => {
+    vi.useFakeTimers();
+    try {
+      let statuses: Record<string, { type: string }> | null = null;
+      let announced = 0;
+      const readiness = createDesktopUpdateActiveSessionReadiness({
+        readStatuses: async () => statuses,
+        isConnected: () => true,
+        adoptRunning: () => {},
+        onReconciled: () => { announced += 1; },
+      });
+      await readiness.connect();
+      expect(readiness.isReady()).toBe(false);
+      statuses = { running: { type: 'busy' } };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(readiness.isReady()).toBe(true);
+      expect(announced).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('rejects a stale reconnect read even when it finishes after the newer connection', async () => {
     let finishOld!: (value: Record<string, { type: string }>) => void;
     const oldRead = new Promise<Record<string, { type: string }>>((resolve) => { finishOld = resolve; });
     let reads = 0;
     const adopted: string[][] = [];
+    let announced = 0;
     const readiness = createDesktopUpdateActiveSessionReadiness({
       readStatuses: () => ++reads === 1 ? oldRead : Promise.resolve({ recent: { type: 'busy' } }),
       isConnected: () => true,
       adoptRunning: (ids) => { adopted.push(ids); },
+      onReconciled: () => { announced += 1; },
     });
     const stale = readiness.connect();
     readiness.disconnect();
@@ -62,6 +90,7 @@ describe('desktop update active-session reconciliation', () => {
     await stale;
     expect(readiness.isReady()).toBe(true);
     expect(adopted).toEqual([['recent']]);
+    expect(announced).toBe(1);
   });
 });
 
@@ -147,5 +176,24 @@ describe('collectDesktopUpdateIdle', () => {
       },
     }));
     expect(queued).toEqual({ state: 'busy' });
+  });
+});
+
+describe('working sessions a desktop rebuild would interrupt', () => {
+  it('counts sessions that run or wait on the user, and says unknown when it cannot tell', async () => {
+    const sessionRuntime = {
+      getSessionStateSnapshot: () => ({ a: { status: 'busy' }, b: { status: 'idle' }, c: { status: 'retry' }, d: { status: 'idle' } }),
+      getSessionActivitySnapshot: () => ({ b: { type: 'idle' } }),
+      getPendingBlockingRequestsSnapshot: () => ({ d: { permissions: [{}], forms: [], pages: [] } }),
+    };
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime })).toBe(3);
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime: owners().sessionRuntime })).toBe(0);
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => false, sessionRuntime })).toBeNull();
+    const unclear = { ...sessionRuntime, getSessionStateSnapshot: () => ({ e: { status: 'compacting' } }) };
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime: unclear })).toBeNull();
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => { throw new Error('down'); }, sessionRuntime })).toBeNull();
+    const imaging = { kind: 'image', sessionID: 'b', command: undefined, startedAt: 0 };
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime, readBackgroundJobs: async () => [imaging, { ...imaging, sessionID: 'a' }] })).toBe(4);
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime, readBackgroundJobs: async () => null })).toBeNull();
   });
 });

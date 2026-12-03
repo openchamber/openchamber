@@ -94,6 +94,8 @@ Desativa o relatório de uso anônimo quando tem qualquer valor diferente de `0`
 
 Envia por um proxy as requisições de saída do próprio OpenChamber, como limites de uso e catálogos de skills. Nomes em minúsculas também funcionam. Hosts em `NO_PROXY` se conectam diretamente, e `localhost`, `127.0.0.1` e `::1` sempre se conectam, então os retornos de login e o servidor local do OpenCode continuam funcionando.
 
+**Configurações > Geral > Proxy de saída** se aplica às consultas de cota e uso do OpenChamber, aos metadados de models.dev, aos catálogos de skills (incluindo o Git com a identidade do sistema) e à busca de atualizações do servidor. Informe uma URL de proxy HTTP ou HTTPS sem credenciais ou caminho. As novas requisições passam a usá-la imediatamente e falham se o proxy estiver indisponível. Limpe o campo e salve para voltar ao ambiente de inicialização. A opção fica oculta no aplicativo móvel, na interface web móvel e no VS Code.
+
 ## Servidor OpenCode
 
 ### `OPENCODE_HOST`

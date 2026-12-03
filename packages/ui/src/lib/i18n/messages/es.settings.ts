@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -680,6 +681,7 @@ export const settingsDict = {
   "settings.agents.page.permissionsEditor.actions.removeRuleAria": "Eliminar regla",
   "settings.agents.page.permissionsEditor.actions.retry": "Reintentar",
   "settings.agents.page.permissionsEditor.state.loadFailed": "No se pudo cargar la config de permisos del agente.",
+  "settings.agents.page.state.loadFailed": "No se pudo cargar la config del agente.",
   "settings.agents.page.permissionsEditor.toast.saveFailed": "No se pudieron guardar los permisos",
   "settings.agents.page.section.toolPermissions": "Permisos de herramientas",
   "settings.agents.page.field.agentName": "Nombre del agente",
@@ -1161,8 +1163,17 @@ export const settingsDict = {
   "settings.openchamber.desktopNetwork.option.windowControlsClassic": "Clásico",
   "settings.openchamber.desktopNetwork.option.windowControlsTrafficLights": "Semáforo",
   "settings.openchamber.desktopNetwork.field.launchAtLoginAria": "Iniciar OpenChamber al iniciar sesión",
+  "settings.openchamber.desktopNetwork.field.keepWorking": "Seguir trabajando al salir",
+  "settings.openchamber.desktopNetwork.field.keepWorkingAria": "Mantener el servidor de OpenChamber en marcha al salir",
+  "settings.openchamber.desktopNetwork.field.keepWorkingDescription": "Los agentes, las tareas programadas, las terminales y el acceso remoto siguen funcionando cuando OpenChamber está cerrado.",
+  "settings.openchamber.desktopNetwork.field.keepWorkingAppImage": "No disponible en compilaciones AppImage",
+  "settings.openchamber.desktopNetwork.field.keepWorkingPolicy": "Desactivado por tu administrador",
+  "settings.openchamber.desktopNetwork.actions.quitAndStopServer": "Salir y detener el servidor",
+  "settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed": "No se pudo actualizar el ajuste del servidor en segundo plano",
+  "settings.openchamber.desktopNetwork.error.restartServerFailed": "No se pudo reiniciar el servidor",
   "settings.openchamber.desktopNetwork.field.launchAtLogin": "Iniciar OpenChamber al iniciar sesión",
   "settings.openchamber.desktopNetwork.field.launchAtLoginDescription": "Inicia la app en segundo plano sin abrir una ventana. Usa el icono de estado del escritorio para abrirla.",
+  "settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription": "Al iniciar sesión arranca solo el servidor de OpenChamber, para que los agentes y las tareas programadas funcionen antes de abrir la app.",
   "settings.openchamber.desktopNetwork.field.macMenuBarAria": "Mostrar OpenChamber en la barra de menús de macOS",
   "settings.openchamber.desktopNetwork.field.macMenuBar": "Mostrar OpenChamber en la barra de menús",
   "settings.openchamber.desktopNetwork.field.macMenuBarDescription": "Requiere reiniciar la aplicación. Al desactivarlo, OpenChamber no crea el elemento de la barra de menús ni ejecuta sus actualizaciones de sesiones, aprobaciones y uso.",
@@ -2822,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.es,
   ...extensionsSettingsI18n.es,
   ...settingsLayoutI18n.es,
+  ...desktopServerSettingsI18n.es,
   ...mobileAppSettingsI18n.es,
   'settings.page.integrations.title': 'Integraciones',
   'settings.agents.page.field.steps': 'Pasos máximos',

@@ -53,13 +53,44 @@ functions.
   text or draw.io edits and failed reads leave it pending. Text that becomes
   binary takes the full reload path so binary guards run before rendering.
 - Known binaries never load as UTF-8 because a later autosave could corrupt
-  them. Enterprise mode shows draw.io XML because its external frame would
+  them. A text file the server reads in `unknown` encoding (`X-File-Encoding`)
+  opens read-only with a notice, in the source editor and in a guest file
+  editor alike, for the same reason: its unreadable characters would be saved
+  as replacement characters. Every save sends the encoding the file was read
+  in, so the server refuses one that no longer matches the disk. Enterprise mode shows
+  draw.io XML because its external frame would
   receive document contents.
 - Virtualized code-preview keys include worker readiness and row height. The
   worker becoming ready or metrics changing must remount the file because Pierre
   reads those inputs at mount; pending highlights cannot stay on the main thread.
+- Unsaved text belongs to its file, not to the editor. Every change that makes
+  the editor's text differ from the loaded content goes through `editDraft`,
+  which mirrors it into `lib/fileDrafts`; a successful save removes it, and a
+  load restores it over the content it read. Showing another file, from the
+  tree, a tab, or a line jump, never asks and never drops text. The file's
+  context-panel tab shows a dot while text waits.
+- A rename or move carries the text to the new path (`lib/fileDrafts` follows
+  `filePathMoves`), and deleting a file or folder drops the text inside it.
+- Only a closed tab drops its text, so every user close path goes through
+  `closeFilesKeepingDrafts`: the tab strip's close button, its Close others /
+  left / right / all menu, the close shortcut and the editor's own close. A
+  programmatic close (`closeContextPanelTabs`) discards the text with the tab,
+  unless another project's panel still has that file open. A preview tab
+  holding text is pinned instead of being replaced.
+- With Auto-save on, loading another file first writes the text waiting in the
+  others, each draft tried once, and a close writes the text and closes
+  without asking through the saver the editor registers
+  (`useFileDraftAutoSaver`). The prompt appears only when that write fails.
+- Writes to one file run one after another through `queueFileWrite`, the
+  editor's own save included, and a queued draft write reads the newest text
+  when its turn comes, so an older write never lands after a newer one. A
+  close closes only when none of its files still holds text after its writes;
+  text typed during the write keeps the tab and asks.
 - The unsaved-change prompt stays modal without a separate Cancel action.
-  Guarded save or discard permits one navigation without reopening the prompt.
+  For a close it names the files whose text would be lost. Canvas edits live in
+  the canvas frame and cannot wait in a store, so a switch away from an edited
+  canvas still asks first; guarded save or discard permits one navigation
+  without reopening the prompt.
 - Hooks run unconditionally in the order shown in `FilesView`, including mode
   defaults before pending navigation.
 - State, refs, effect dependencies, editor keys and lazy preview lifetimes
@@ -71,6 +102,30 @@ functions.
   read or write. Moving an operation does not change its authority.
 
 ## Decisions
+
+### Why unsaved text waits per file and does not prompt on a switch
+
+The tree, the tab strip and line jumps change the shown file through the tab
+stores, without asking the editor, so a prompt in the editor's own select
+handler never ran for them and their switch silently replaced the text. Keeping
+the text per file in a store makes every switch safe without routing each
+entry point through the editor. A close still asks, because there the text
+would have no tab left to come back to.
+
+### Why waiting text wins over a file changed on disk
+
+When a file changes on disk while its text waits, coming back shows the waiting
+text over the new content, and saving writes it over that change. This matches
+an open file with unsaved text, where the freshness poll also leaves the text
+alone. With Auto-save on the window is short, because leaving the file writes
+the text at once.
+
+### Why waiting text lives in memory only
+
+`lib/fileDrafts` is not persisted: a page reload or app restart drops text that
+was never saved, as it always did for the open file. Persisting file contents
+to local storage would keep source text in the browser profile and needs its
+own decision.
 
 ### Why render functions preserve the element tree
 

@@ -115,6 +115,7 @@ const startInside = async ({ password = TOKEN } = {}) => {
     res.setHeader('clear-site-data', '"*"');
     res.setHeader('refresh', '0; url=/api/session');
     res.setHeader('x-next-cursor', 'abc');
+    res.setHeader('x-file-encoding', 'windows-1252');
     res.json({ ok: true });
   });
   app.get('/api/untyped', (_req, res) => {
@@ -675,6 +676,7 @@ describe('space dispatcher', () => {
     expect(wiped.headers.get('clear-site-data')).toBeNull();
     expect(wiped.headers.get('refresh')).toBeNull();
     expect(wiped.headers.get('x-next-cursor')).toBe('abc');
+    expect(wiped.headers.get('x-file-encoding')).toBe('windows-1252');
     expect(wiped.headers.get('content-type')).toContain('application/json');
 
     const untyped = await fetch(host.url(`/api/spaces/${ID}/untyped`));

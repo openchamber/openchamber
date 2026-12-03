@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { watch } from 'node:fs';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ test('concurrent callers await one complete environment and later calls reuse it
     execute: (file, args, options) => {
       calls++;
       assert.equal(file, '/bin/zsh');
-      assert.deepEqual(args, ['-il', '-c', 'echo __OPENCHAMBER_ENV__; env -0']);
+      assert.deepEqual(args, ['-il', '-c', 'echo __OPENCHAMBER_ENV__; env -0 && echo __OPENCHAMBER_ENV_END__']);
       assert.equal(options.timeout, 5000);
       assert.equal(options.windowsHide, true);
       return new Promise(resolve => { complete = resolve; });
@@ -127,10 +128,17 @@ test('a quit during the Windows environment read ends startup', async () => {
   await assert.rejects(load(), { name: 'AbortError' });
 });
 
+// A script lists each process it leaves behind in `$0.jobs`.
+const readJobs = async shell => (await readFile(shell + '.jobs', 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
+
 const withShell = async (t, script) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'oc-shell-env-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const shell = path.join(directory, 'shell');
+  t.after(async () => {
+    // SIGKILL: a job started under `trap "" TERM` ignores SIGTERM.
+    for (const pid of await readJobs(shell)) try { process.kill(pid, 'SIGKILL'); } catch {}
+    await rm(directory, { recursive: true, force: true });
+  });
   await writeFile(shell, '#!/bin/sh\n' + script, { mode: 0o700 });
   return shell;
 };
@@ -155,14 +163,44 @@ test('real slow shell leaves the event loop responsive and stdin closed', { skip
   assert.deepEqual(await pending, { READY: 'yes' });
 });
 
-test('real probe timeout kills the attempt and falls back', { skip: process.platform === 'win32' }, async t => {
-  const shell = await withShell(t, 'if [ "$1" = "-il" ]; then printf "%s" "$$" > "$0.pid"; exec /bin/sleep 10; fi\nprintf "FALLBACK=yes\\0"\n');
+// The `-il` attempt ignores SIGTERM the way an interactive shell does.
+test('real probe timeout kills the attempt and falls back', { skip: process.platform === 'win32', timeout: 4_000 }, async t => {
+  const shell = await withShell(t, 'if [ "$1" = "-il" ]; then trap "" TERM; printf "%s" "$$" > "$0.pid"; /bin/sleep 6 & echo "$!" >> "$0.jobs"; wait; fi\nprintf "FALLBACK=yes\\0"\n');
   await warmExec(shell, ['-l', '-c', 'env -0']);
   const load = createShellEnvironmentLoader({ env: { SHELL: shell }, timeoutMs: 100 });
   assert.deepEqual(await load(), { FALLBACK: 'yes' });
   const pid = Number(await readFile(shell + '.pid', 'utf8').catch(() => ''));
   assert.ok(pid, 'the timed-out probe must have started');
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+// Stands in for a watcher started from a login profile: the job inherits stdout
+// and keeps it open after the shell exits. Once `$0.go` exists it prints five
+// lines, the way a chatty watcher does, and then creates `$0.done`; a job
+// killed by a closed pipe never gets there. The wait for `go` ends on its own
+// after about 30 s. The script runs the probe's real command, so the end
+// marker comes from the code under test.
+const withBackgroundJob = (t, beforeCommand) => withShell(t, `(n=0; while [ ! -e "$0.go" ] && [ $n -lt 600 ]; do n=$((n+1)); /bin/sleep 0.05; done; [ -e "$0.go" ] || exit; i=0; while [ $i -lt 5 ]; do i=$((i+1)); echo tick; /bin/sleep 0.05; done; : > "$0.done") &\necho "$!" >> "$0.jobs"\n${beforeCommand}\nexport PROBE_READY=yes\nexec /bin/sh -c "$3"\n`);
+
+test('a background job from the profile does not hold the probe open and keeps writing', { skip: process.platform === 'win32', timeout: 4_000 }, async t => {
+  const shell = await withBackgroundJob(t, '');
+  const load = createShellEnvironmentLoader({ env: { SHELL: shell } });
+  assert.equal((await load())?.PROBE_READY, 'yes');
+  const finished = new Promise(resolve => {
+    const watcher = watch(path.dirname(shell), (_event, name) => {
+      if (name === path.basename(shell) + '.done') resolve();
+    });
+    t.after(() => watcher.close());
+  });
+  await writeFile(shell + '.go', '');
+  await finished;
+});
+
+test('a slow profile with a background job still ends at the deadline', { skip: process.platform === 'win32', timeout: 4_000 }, async t => {
+  const shell = await withBackgroundJob(t, 'if [ "$1" = "-il" ]; then exec /bin/sleep 10; fi');
+  await warmExec(shell, ['-l', '-c', 'true']);
+  const load = createShellEnvironmentLoader({ env: { SHELL: shell }, timeoutMs: 300 });
+  assert.equal((await load())?.PROBE_READY, 'yes');
 });
 
 test('real probe failure falls back without accepting partial output', { skip: process.platform === 'win32' }, async t => {

@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -712,6 +713,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'إزالة القاعدة',
   'settings.agents.page.permissionsEditor.actions.retry': 'إعادة المحاولة',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'تعذّر تحميل إعدادات أذونات الوكيل.',
+  'settings.agents.page.state.loadFailed': 'تعذّر تحميل إعدادات الوكيل.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'تعذّر حفظ الأذونات',
   'settings.agents.page.section.toolPermissions': 'أذونات الأدوات',
   'settings.agents.page.field.agentName': 'اسم الوكيل',
@@ -1193,8 +1195,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': 'كلاسيكي',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': 'إشارات المرور',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'تشغيل OpenChamber عند تسجيل الدخول',
+  'settings.openchamber.desktopNetwork.field.keepWorking': 'مواصلة العمل بعد الإنهاء',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': 'إبقاء خادم OpenChamber قيد التشغيل بعد الإنهاء',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'يستمر الوكلاء والمهام المجدولة والطرفيات والوصول عن بُعد في العمل عند إغلاق OpenChamber.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'غير متاح لإصدارات AppImage',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'أوقفه المسؤول',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'إنهاء وإيقاف الخادم',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'تعذّر تحديث إعداد الخادم في الخلفية',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'تعذّرت إعادة تشغيل الخادم',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'تشغيل OpenChamber عند تسجيل دخولك',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'يشغّل التطبيق في الخلفية دون فتح نافذة. استخدم أيقونة الحالة على سطح المكتب لفتحه.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'يشغّل خادم OpenChamber فقط عند تسجيل الدخول، لتعمل الوكلاء والمهام المجدولة قبل أن تفتح التطبيق.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'إظهار OpenChamber في شريط قوائم macOS',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'إظهار OpenChamber في شريط القوائم',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'يتطلب إعادة تشغيل التطبيق. عند إيقافه، لا ينشئ OpenChamber عنصر شريط القوائم ولا يشغّل تحديثات الجلسات والموافقات والاستخدام الخاصة به.',
@@ -2867,6 +2878,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ar,
   ...extensionsSettingsI18n.ar,
   ...settingsLayoutI18n.ar,
+  ...desktopServerSettingsI18n.ar,
   ...mobileAppSettingsI18n.ar,
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "البحث في سجل المطالبات",
 } as const;

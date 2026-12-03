@@ -50,6 +50,8 @@ On touch screens `mobile.css` gives every `.flex.flex-col` `min-height: 0`. With
 
 A bounded hold avoids a skeleton flash between conversations while an uncached session loads. It ends when the target is renderable or the hold expires, and applies only when a previous session is visible and the target is not a newly materialized draft.
 
+The skeleton and the load-error card show for a session with no rows whether or not the agent is running. The history read is independent of the turn, and a busy session whose transcript has not loaded otherwise renders an empty body with no way to retry (#7337). Once a busy session has live rows, a failed history read leaves them on screen; the error card replaces rows only while the session is idle.
+
 ### Why close search during render and not in a passive effect
 
 Search results belong to the session that opened them. Synchronous closure prevents a commit from focusing an old hit under a new session ID and producing a false missing-message notice.

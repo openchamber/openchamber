@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -713,6 +714,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'ルールを削除',
   'settings.agents.page.permissionsEditor.actions.retry': '再試行',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'エージェントの権限設定を読み込めませんでした。',
+  'settings.agents.page.state.loadFailed': 'エージェントの設定を読み込めませんでした。',
   'settings.agents.page.permissionsEditor.toast.saveFailed': '権限の保存に失敗しました',
   'settings.agents.page.section.toolPermissions': 'ツール権限',
   'settings.agents.page.field.agentName': 'Agent 名',
@@ -1194,8 +1196,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': 'クラシック',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': 'トラフィックライト',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'ログイン時に OpenChamber を起動',
+  'settings.openchamber.desktopNetwork.field.keepWorking': '終了後も動作を続ける',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': '終了後も OpenChamber サーバーを動かし続ける',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'OpenChamber を閉じても、エージェント、スケジュール、ターミナル、リモートアクセスは動き続けます。',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage 版では利用できません',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': '管理者によって無効にされています',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': '終了してサーバーを停止',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'バックグラウンドサーバーの設定を更新できませんでした',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'サーバーを再起動できませんでした',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'ログイン時に OpenChamber を起動',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'ウィンドウを開かずにバックグラウンドでアプリを起動します。デスクトップのステータスアイコンから開けます。',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'ログイン時に OpenChamber サーバーだけを起動し、アプリを開く前からエージェントとスケジュールが動くようにします。',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'macOS のメニューバーに OpenChamber を表示',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'メニューバーに OpenChamber を表示',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'アプリの再起動が必要です。オフにすると、OpenChamber はメニューバー項目を作成せず、セッション、承認、使用量の更新も実行しません。',
@@ -2822,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ja,
   ...extensionsSettingsI18n.ja,
   ...settingsLayoutI18n.ja,
+  ...desktopServerSettingsI18n.ja,
   ...mobileAppSettingsI18n.ja,
   'settings.page.integrations.title': '連携',
   'settings.agents.page.field.steps': '最大ステップ数',

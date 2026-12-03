@@ -233,9 +233,14 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   the rail tooltip mounts its all-session cost reader only while open.
 - Raw previews show message-id suffixes because the prefixes are shared. Text
   remains React-escaped, and zero token counts remain visible before streaming.
-- The header leaves context usage to the visible card's Session section when
-  that section shows it, and leaves project/branch metadata to visible Work
-  Status. Each reading appears once; hiding the card restores the header's copy.
+- The header leaves context usage to the inline Work Status card's Session
+  section (the overlay form leaves the chip in place), and leaves project/branch metadata to visible Work Status. Hiding the
+  card or its Session section restores the header's context readout. That
+  readout adds the total cost, subagents included, only when it is above zero:
+  a session without pricing keeps the compact chip (#5975). Its tooltip
+  separates session cost from recursive subagent cost. The live cost
+  subscription stays in a leaf so cost updates do not re-render the header's
+  context controls.
 - Session-tab seeding waits for a complete session list. Multi-run lanes share
   one preview tab. Active-tab reveal leaves room for edge fades so hover
   controls remain readable; physical scroll geometry accounts for negative RTL
@@ -327,6 +332,11 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
 
 ## Decisions
 
+### Why the header keeps the cost split in the tooltip
+
+The total fits beside the context percentage. Keeping the session and
+subagent breakdown in the tooltip keeps the header compact.
+
 ### Why lazy surfaces and not eager imports
 
 Git, files, diffs, walkthroughs, settings and guest hosts load on demand because
@@ -340,6 +350,27 @@ Editors, terminals, walkthroughs and extension pages retain undo, sessions,
 reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also
 preserves DOM state where supported, while Electron webviews still reload on moves.
+
+### Why an inactive extension pane is transparent and not hidden
+
+An extension pane is a sandboxed cross-origin frame. Hidden with `display: none`
+or `visibility: hidden`, Chromium treats it as not shown: on desktop the first
+frame after switching back is the empty host surface (a blank flash, #6087),
+and a frame mounted while the window was minimized stayed blank on every later
+switch. `guestPaneVisibility`
+(`guestPaneVisibility.ts`) keeps the inactive pane at `opacity: 0` with
+`pointer-events: none` and `inert`, so it takes no clicks, focus or screen
+reader attention, and Chromium still throttles its frame (no animation frames
+while hidden). Measured in a dark-theme desktop window, switching between an
+extension and Files or Context: 16 blank frames over 8 switch cycles with
+`display: none`, none with `opacity: 0`; `visibility: hidden` passed the plain
+switches but kept the frame mounted while minimized blank. This covers
+extension panes docked in the desktop layout. A browser without native `inert`
+(older WebKit, iPadOS 15) falls back to `display: none`, because
+`pointer-events: none` alone would leave the frame in the focus order and the
+accessibility tree. Built-in tabs are host React views and keep `display: none`;
+the Browser tab keeps `invisible`; hosted mobile and Capacitor hide extension
+panes in `MobileWorkspaceDrawer` with `hidden`.
 
 ### Why conditional measurements and not resize state on every frame
 

@@ -40,6 +40,7 @@ import {
   isLegacyCommandFrontmatter,
   toMcpEntity,
   readStoredProviderEntry,
+  toProviderEntity,
   toPluginEntity,
   fromPluginEntity,
   readPluginList,
@@ -2684,14 +2685,7 @@ export const upsertProviderConfig = (
   options: { hasStoredAuth?: boolean } = {},
 ) => {
   const layers = readConfigLayers(workingDirectory);
-  const validated = validateCustomProviderConfig(providerId, config, { ...options, layers });
-  if (!validated.ok) {
-    const error = new Error(validated.error) as Error & { statusCode?: number };
-    error.statusCode = 400;
-    throw error;
-  }
-
-  let targetPath: string | null | undefined = getUserProviderPath(layers, validated.value.providerId);
+  let targetPath: string | null | undefined = getUserProviderPath(layers, providerId);
 
   if (scope === 'project') {
     if (!workingDirectory) {
@@ -2708,8 +2702,14 @@ export const upsertProviderConfig = (
   }
 
   const targetConfig = getConfigForPath(layers, targetPath) as Record<string, unknown>;
-  const existing = readSectionEntry(targetConfig, 'providers', validated.value.providerId).value;
-  const mergedConfig = mergeCustomProviderConfig(existing, validated.value.config);
+  const stored = readSectionEntry(targetConfig, 'providers', providerId);
+  const validated = validateCustomProviderConfig(providerId, config, { ...options, layers, storedPackage: toProviderEntity(stored.value).package });
+  if (!validated.ok) {
+    const error = new Error(validated.error) as Error & { statusCode?: number };
+    error.statusCode = 400;
+    throw error;
+  }
+  const mergedConfig = mergeCustomProviderConfig(stored, validated.value.config);
   writeSectionEntry(targetConfig, 'providers', validated.value.providerId, mergedConfig);
 
   if (Array.isArray(targetConfig.disabled_providers)) {

@@ -5,6 +5,7 @@ import { readOpenCodeInfo } from './compatibility.js';
 import { waitForManagedPortRelease } from './network-runtime.js';
 import type { ManagedProcessCandidate, ManagedProcessRecovery, ManagedProcessRegistry } from './managed-process-registry.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLifecycleDependencies } from './lifecycle.js';
+import { MANAGED_PROXY_KEYS, sameProxyValue } from './managed-proxy-env.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 interface AdoptionTarget {
@@ -26,7 +27,8 @@ export const managedLaunchFingerprint = async (binary: string, args: string[]) =
     const stat = await fs.stat(mountedPath(file) && APPIMAGE ? APPIMAGE : file, { bigint: true });
     return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   }));
-  return createHash('sha256').update(JSON.stringify([normalize(binary), args.map(normalize), files])).digest('hex');
+  const launchArgs = args.filter((arg) => !arg.startsWith('--title='));
+  return createHash('sha256').update(JSON.stringify([normalize(binary), launchArgs.map(normalize), files])).digest('hex');
 };
 
 export const managedUserEnvironmentKeyList = 'OPENCHAMBER_MANAGED_USER_ENV_KEYS';
@@ -56,7 +58,7 @@ const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target:
 
   const expected = { ...target.env, ...target.launch.env };
   const launchKeys = [env[managedUserEnvironmentKeyList], expected[managedUserEnvironmentKeyList]].flatMap(value => value ? value.split(',') : []);
-  for (const name of new Set([...launchKeys, ...Object.keys(target.launch.env ?? {})])) {
+  for (const name of new Set([...launchKeys, ...Object.keys(target.launch.env ?? {}), ...MANAGED_PROXY_KEYS])) {
     if (name === 'OPENCODE_PASSWORD' || name === 'OPENCODE_SERVER_PASSWORD') continue;
     const oldValue = env[name];
     const previous = target.previousDirectory;
@@ -64,7 +66,7 @@ const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target:
     const normalized = name === 'OPENCODE_CONFIG' || name === 'OPENCODE_CONFIG_CONTENT'
       ? oldValue?.replaceAll(`${previous}/`, `${current}/`)
       : oldValue;
-    if (normalized !== expected[name]) return null;
+    if (MANAGED_PROXY_KEYS.includes(name) ? !sameProxyValue(normalized, expected[name]) : normalized !== expected[name]) return null;
   }
   if (expected.OPENCHAMBER_AGENT_TOOL_URL && !/^[A-Za-z0-9_-]{43}$/.test(env.OPENCHAMBER_AGENT_TOOL_TOKEN ?? '')) return null;
 

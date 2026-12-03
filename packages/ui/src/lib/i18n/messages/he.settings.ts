@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -712,6 +713,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'הסר כלל',
   'settings.agents.page.permissionsEditor.actions.retry': 'נסה שוב',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'לא ניתן היה לטעון את הגדרות ההרשאה של הסוכן.',
+  'settings.agents.page.state.loadFailed': 'לא ניתן היה לטעון את הגדרות הסוכן.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'שמירת ההרשאות נכשלה',
   'settings.agents.page.section.toolPermissions': 'הרשאות כלים',
   'settings.agents.page.field.agentName': 'שם הסוכן',
@@ -1193,8 +1195,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': 'קלאסי',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': 'רמזור',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'הפעל את OpenChamber בכניסה למערכת',
+  'settings.openchamber.desktopNetwork.field.keepWorking': 'להמשיך לעבוד אחרי היציאה',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': 'להשאיר את שרת OpenChamber פועל אחרי היציאה',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'סוכנים, משימות מתוזמנות, מסופים וגישה מרחוק ממשיכים לפעול כש-OpenChamber סגור.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'לא זמין בגרסאות AppImage',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'הושבת על ידי המנהל שלך',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'יציאה ועצירת השרת',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'עדכון הגדרת השרת ברקע נכשל',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'הפעלת השרת מחדש נכשלה',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'הפעל את OpenChamber בכניסה למערכת',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'מפעיל את האפליקציה ברקע בלי לפתוח חלון. אפשר לפתוח אותה דרך סמל הסטטוס בשולחן העבודה.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'בכניסה למערכת מופעל רק שרת OpenChamber, כדי שסוכנים ומשימות מתוזמנות ירוצו עוד לפני שתפתחו את האפליקציה.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'הצג את OpenChamber בשורת התפריטים של macOS',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'הצג את OpenChamber בשורת התפריטים',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'נדרשת הפעלה מחדש של האפליקציה. כשהאפשרות כבויה, OpenChamber לא יוצר את הפריט בשורת התפריטים ולא מריץ את עדכוני ההפעלות, האישורים והשימוש שלו.',
@@ -2867,6 +2878,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.he,
   ...extensionsSettingsI18n.he,
   ...settingsLayoutI18n.he,
+  ...desktopServerSettingsI18n.he,
   ...mobileAppSettingsI18n.he,
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "חיפוש בהיסטוריית ההנחיות",
 } as const;

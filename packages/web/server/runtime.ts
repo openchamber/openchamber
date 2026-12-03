@@ -59,6 +59,7 @@ import { createFsSearchRuntime as createFsSearchRuntimeFactory } from './lib/fs/
 import { createOpenCodeLifecycleRuntime, type OpenCodeLifecycleState } from './lib/opencode/lifecycle.js';
 import { createWebManagedProcessRegistry, protectedManagedInstanceIds } from './lib/opencode/managed-process-registry.js';
 import { readWarmupDirectories } from './lib/opencode/default-directory.js';
+import { activeOpenCodeProxy } from './lib/opencode/managed-proxy-env.js';
 import { createOpenCodeEnvRuntime, type OpenCodeEnvState } from './lib/opencode/env-runtime.js';
 import { providedLoginShellEnvSnapshot } from './lib/opencode/login-shell-env.js';
 import { resolveOpenCodeEnvConfig, resolveProxyRequestTimeoutMs } from './lib/opencode/env-config.js';
@@ -99,7 +100,7 @@ import { configureProjectStartCommandSource, openCodeProjectStartCommandSource }
 import { createOpenCodeWatcherRuntime } from './lib/opencode/watcher.js';
 import { createTurnStartReader } from './lib/opencode/turn-start.js';
 import { createSessionActivityProbe } from './lib/opencode/session-activity.js';
-import { collectDesktopUpdateIdle, createDesktopUpdateActiveSessionReadiness } from './lib/desktop-update-idle-status.js';
+import { createDesktopUpdateActiveSessionReadiness, createDesktopWorkReaders } from './lib/desktop-update-idle-status.js';
 import { createSessionAssistRuntime } from './lib/session-assist/runtime.js';
 import { createSessionGoalRuntime } from './lib/session-goal/runtime.js';
 import { createGoalPersistence } from './lib/session-goal/interruption.js';
@@ -173,7 +174,7 @@ import { createExtensionSessionEvents } from './lib/guests/session-events.js';
 import { createGuestAgentContext } from './lib/guests/agent-context.js';
 import { createGuestInstructions } from './lib/guests/instructions.js';
 import { registerServiceHostApi } from './lib/guests/service-host-api.js';
-import { createProviderAccounts } from './lib/guests/provider-accounts.js';
+import { createProviderAccounts, registerProviderAccountRoutes } from './lib/guests/provider-accounts.js';
 import { createServiceLifetime } from './lib/guests/service-lifetime.js';
 import { extensionsPersistPath } from './lib/guests/persist.js';
 import { createGuestSurfaceRuntime } from './lib/guests/surface.js';
@@ -205,6 +206,7 @@ import { readOpenCodeServiceEnv } from './lib/environment/opencode-service-env.j
 import { OPENCODE_CONFIG_DIR } from './lib/opencode/config-files.js';
 import { createWorktreeBootstrapStore } from './lib/git/worktree-bootstrap-storage.js';
 import { createRemoteClientAuthRuntime } from './lib/client-auth/remote-clients.js';
+import { applyDesktopHostOptions, createDesktopHostControls, type DesktopHostOptions } from './lib/desktop-host/options.js';
 import { createClientPushAccess } from './lib/notifications/client-push-access.js';
 import { createClientPairingRuntime } from './lib/client-auth/pairing.js';
 import { attachRealtimeProxy } from './lib/realtime-proxy.js';
@@ -242,14 +244,14 @@ import { createFileOpenRequester } from './lib/openchamber-control/file-open.js'
 import { createSavedSecrets, createSecretFiles } from './lib/openchamber-control/secret-request.js';
 import { applyConnectAttemptTimeout } from './lib/network-defaults.js';
 import { applyOutboundProxyFromEnv } from './lib/outbound-proxy.js';
+import { applyOutboundProxyAtStartup, applyOutboundProxySetting } from './lib/outbound-proxy-runtime.js';
 import { applySystemCertificates } from './lib/system-ca.js';
 import { readOpenCodeLoad } from './lib/diagnostics/opencode-load.js';
 import type { Request, Response } from './lib/shared/http-contracts.js';
-import type { StreamSocket } from './lib/event-stream/contracts.js';
+import type { ForwardEventPayload, StreamSocket } from './lib/event-stream/contracts.js';
 import type { ScheduledTaskEventClient } from './lib/scheduled-tasks/routes.js';
 import { isBoolean, isRecord, isString } from './lib/shared/object-guards.js';
 import type { JsonValue } from './lib/shared/json-values.js';
-import type { ForwardEventPayload } from './lib/event-stream/contracts.js';
 import type { TranslatedEvent } from './lib/event-stream/translate-v2.js';
 import type { MemoryChangedEvent } from './lib/agent-memory/contracts.js';
 import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
@@ -257,7 +259,6 @@ import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/
 type BootstrapResult = ReturnType<ReturnType<typeof createBootstrapRuntime>['setupBaseRoutes']>;
 type StartupPipelineInput = Parameters<ReturnType<typeof createStartupPipelineRuntime>['run']>[0];
 type StartupPipelineResult = Awaited<ReturnType<ReturnType<typeof createStartupPipelineRuntime>['run']>>;
-type BootstrapInput = Parameters<ReturnType<typeof createBootstrapRuntime>['setupBaseRoutes']>[1];
 
 interface ScheduledTaskRanProperties {
   projectId: string;
@@ -277,7 +278,7 @@ interface SessionCreatedProperties {
   title?: string;
 }
 
-interface WebUiServerOptions {
+interface WebUiServerOptions extends DesktopHostOptions {
   port?: number | undefined;
   host?: string | undefined;
   uiPassword?: string | null | undefined;
@@ -291,10 +292,6 @@ interface WebUiServerOptions {
   attachSignals?: boolean | undefined;
   exitOnShutdown?: boolean | undefined;
   onTunnelReady?: StartupPipelineInput['onTunnelReady'] | undefined;
-  onDesktopNotification?: Parameters<ReturnType<typeof createNotificationEmitterRuntime>['setOnDesktopNotification']>[0] | undefined;
-  getIsWindowFocused?: Parameters<ReturnType<typeof createNotificationTriggerRuntime>['setGetIsWindowFocused']>[0] | undefined;
-  getDesktopRuntimeConfig?: Parameters<typeof attachRealtimeProxy>[0]['getDesktopRuntimeConfig'] | undefined;
-  desktopUpdater?: BootstrapInput['desktopUpdater'] | undefined;
   builtInExtensionsDir?: string | undefined;
 }
 
@@ -579,6 +576,7 @@ const settingsRuntime = createSettingsRuntime({
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
   onManagedPluginSettingsChanged: () => managedConfigRuntime?.refreshManagedConfigFile(),
   onMessageSearchEnabledChanged: (enabled) => messageSearchRuntime.setEnabled(enabled),
+  onOutboundProxyChanged: applyOutboundProxySetting,
   onPermissionDefaultModeChanged: (mode) => {
     void spacesHost?.journey.changePermissionDefault(mode).catch((error) => {
       console.warn(`[spaces] the default permission mode did not reach the running spaces: ${error?.code ?? error?.message ?? error}`);
@@ -1474,6 +1472,7 @@ const desktopUpdateSessions = createDesktopUpdateActiveSessionReadiness({
   readStatuses: () => createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchActiveSessionStatuses(),
   isConnected: () => globalMessageStreamHub.isConnected(),
   adoptRunning: (ids, readAt) => sessionRuntime.adoptRunningSessions(ids.filter((id) => !quietCompaction.isQuiet(id)), readAt),
+  onReconciled: () => broadcastOpenChamberUiEvent({ type: 'openchamber:session-statuses-ready', properties: {} }),
 });
 const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   waitForOpenCodePort: (...args) => waitForOpenCodePort(...args),
@@ -1483,7 +1482,7 @@ const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   onWirePayload: (payload, { spaceId }) => {
     if (!spaceId) { chatDirectoryCleanupRuntime.observeWirePayload(payload); sessionIndexRuntime.observeWirePayload(payload); }
   },
-  onDisconnect: () => { desktopUpdateSessions.disconnect(); chatDirectoryCleanupRuntime.onDisconnected(); },
+  onDisconnect: () => { desktopUpdateSessions.disconnect(); chatDirectoryCleanupRuntime.onDisconnected(); notificationTriggerRuntime.forgetTurnReplies(); },
   onPayload: (payload, { spaceId }) => {
     if (!spaceId) void chatDirectoryCleanupRuntime.processPayload(payload);
     maybeCacheSessionInfoFromEvent(payload, { spaceId });
@@ -1601,6 +1600,7 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   hiddenSessions,
   openCodeTrust,
   mcpOAuthSignIn,
+  registerAccountActivation: (app) => registerProviderAccountRoutes(app, providerAccounts),
   readWorktreeBootstrapStatus: (directory) => getWorktreeBootstrapGateStatus(directory, { bootstrapStore: worktreeBootstrapStore }),
   chatsRoot: OPENCHAMBER_CHATS_DIR,
   getSessionDirectoryCanonicalizer,
@@ -2134,8 +2134,7 @@ onGuestServiceEnded((guestId) => {
 });
 
 const providerAccounts = createProviderAccounts({
-  buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  buildOpenCodeUrl, getOpenCodeAuthHeaders,
   getDefaultDirectory: () => openCodeLifecycleRuntime.getDefaultOpenCodeDirectory(),
   getAccountWrites: () => limitFailoverRuntime,
 });
@@ -2368,7 +2367,7 @@ const gracefulShutdown: typeof gracefulShutdownRuntime.gracefulShutdown = (...ar
 
 async function main(options: WebUiServerOptions = {}) {
   beginGuestServiceHost({ registryDir: guestServiceRegistryDir(OPENCHAMBER_DATA_DIR) });
-  applyOutboundProxyFromEnv();
+  await applyOutboundProxyAtStartup(readSettingsFromDiskMigrated);
   const port = isNumber(options.port) && Number.isFinite(options.port) && options.port >= 0 ? Math.trunc(options.port) : DEFAULT_PORT;
   const host = isString(options.host) && options.host.length > 0 ? options.host : undefined;
   const effectiveBindHost = host
@@ -2543,21 +2542,7 @@ async function main(options: WebUiServerOptions = {}) {
   if (isBoolean(options.exitOnShutdown)) {
     exitOnShutdown = options.exitOnShutdown;
   }
-  if (isCallback(options.onDesktopNotification)) {
-    notificationEmitterRuntime.setOnDesktopNotification(options.onDesktopNotification);
-  }
-  if (isCallback(options.getIsWindowFocused)) {
-    notificationTriggerRuntime.setGetIsWindowFocused(options.getIsWindowFocused);
-  }
-  const getDesktopRuntimeConfig = isCallback(options.getDesktopRuntimeConfig)
-    ? options.getDesktopRuntimeConfig
-    : null;
-  const desktopUpdater = options.desktopUpdater
-    && isCallback(options.desktopUpdater.check)
-    && isCallback(options.desktopUpdater.install)
-    && isCallback(options.desktopUpdater.restart)
-    ? options.desktopUpdater
-    : null;
+  const { getDesktopRuntimeConfig, desktopUpdater } = applyDesktopHostOptions(options, { notificationEmitter: notificationEmitterRuntime, notificationTrigger: notificationTriggerRuntime });
 
   console.log(`Starting OpenChamber on port ${port === 0 ? 'auto' : port}`);
 
@@ -2678,6 +2663,7 @@ async function main(options: WebUiServerOptions = {}) {
         isOpenCodeReady,
         lastOpenCodeError,
         lastOpenCodeLaunchDiagnostics,
+        openCodeProxy: isExternalOpenCode ? null : activeOpenCodeProxy(),
         lastOpenCodeHealthFailure,
         lastManagedOpenCodeProcess,
         lastOpenCodeRestartDiagnostics,
@@ -2746,6 +2732,7 @@ async function main(options: WebUiServerOptions = {}) {
     writeSseEvent,
     pluginNotificationEmitter,
     sessionRuntime,
+    isSessionStatusComplete: () => globalMessageStreamHub.isConnected() && desktopUpdateSessions.isReady(),
     setPushInitialized,
     fs,
     os,
@@ -3095,11 +3082,11 @@ async function main(options: WebUiServerOptions = {}) {
     getPort: () => tunnelRuntimeContext.getActivePort(),
     getOpenCodePort: () => openCodePort,
     getTunnelUrl: () => tunnelService.getPublicUrl(),
-    getQuitRiskStatus: () => ({
-      tunnel: { active: Boolean(tunnelService.getPublicUrl()) },
-      scheduledTasks: scheduledTasksRuntime.getStatus(),
+    ...createDesktopHostControls({
+      isTunnelActive: () => Boolean(tunnelService.getPublicUrl()),
+      getScheduledTasksStatus: () => scheduledTasksRuntime.getStatus(),
+      ...createDesktopWorkReaders({ canReadSessions: () => isOpenCodeReady && !isRestartingOpenCode && globalMessageStreamHub.isConnected() ? desktopUpdateSessions.ensureReady() : false, sessionRuntime, readBackgroundJobs: () => createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchAllRunningBackgroundJobs(), terminalRuntime, messageQueueRuntime, scheduledTasksRuntime, workflowRuntime, sessionGoalRuntime, sessionAssistRuntime, autoReviewRuntime }),
     }),
-    getUpdateIdleStatus: () => collectDesktopUpdateIdle({ canReadSessions: () => isOpenCodeReady && !isRestartingOpenCode && globalMessageStreamHub.isConnected() ? desktopUpdateSessions.ensureReady() : false, sessionRuntime, readBackgroundJobs: () => createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchAllRunningBackgroundJobs(), terminalRuntime, messageQueueRuntime, scheduledTasksRuntime, workflowRuntime, sessionGoalRuntime, sessionAssistRuntime, autoReviewRuntime }),
     isReady: () => isOpenCodeReady,
     getManagedOpenCodePreflight: () => openCodeLifecycleRuntime.getManagedOpenCodePreflight(),
     restartOpenCode: () => restartOpenCode(),

@@ -29,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -237,6 +238,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ko,
   ...sessionCostI18n.ko,
   ...connectionHeartbeatI18n.ko,
+  ...openCodeProxyI18n.ko,
   ...compactionSettingsI18n.ko,
   ...heapSnapshotI18n.ko,
   ...consoleBudgetsI18n.ko,
@@ -1033,11 +1035,13 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.label': '워크트리',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': '워크트리 경로를 사용할 수 없습니다.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '커밋하지 않은 변경 사항은 버려집니다.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '커밋되지 않은 변경 사항을 확인할 수 없습니다. 변경 사항이 손실됩니다.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '리모트 브랜치 삭제',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '리모트 브랜치 정보를 사용할 수 없음',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '로컬 브랜치 삭제',
   'sessions.sidebar.sessionDialogs.actions.deleting': '삭제 중…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': '워크트리 삭제',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': '그래도 삭제',
   'gitView.branch.branchToMergeInto': '병합 대상 브랜치',
   'gitView.branch.branchToRebaseOnto': '리베이스 대상 브랜치',
   'gitView.branch.create': '새 브랜치 생성...',
@@ -1754,6 +1758,7 @@ export const dict: Record<I18nKey, string> = {
   'terminalView.preview.open': '미리보기',
   'terminalView.preview.openTitle': '미리보기 패널 열기',
   'contextPanel.tab.closeTabAria': '{label} 탭 닫기',
+  'contextPanel.tab.menu.openInMainChat': '메인 채팅에서 열기',
   'contextPanel.tab.menu.close': '닫기',
   'contextPanel.tab.menu.closeOthers': '다른 탭 닫기',
   'contextPanel.tab.menu.closeToLeft': '왼쪽 탭 닫기',
@@ -2592,6 +2597,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': '다시 실행',
   'chat.revert.toast.restored': '모든 메시지 복원됨',
   'chat.revert.toast.filesUnchanged': '채팅을 되돌렸습니다. 파일은 변경되지 않았습니다.',
+  'chat.revert.toast.failed': '해당 메시지로 되돌리지 못했습니다',
   'chat.toast.opencodeRestartInterrupted.title': '채팅이 중단되었습니다',
   'chat.toast.opencodeRestartInterrupted.description': '응답이 진행 중인 동안 OpenCode가 다시 시작되었습니다. 계속하려면 메시지를 보내세요.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': '응답이 진행 중인 동안 OpenCode가 다시 시작되었습니다. 채팅은 자동으로 이어집니다. 이어지지 않으면 메시지를 보내세요.',
@@ -3558,6 +3564,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': '업데이트 열기',
   'updateDialog.status.updating': '업데이트 중…',
   'updateDialog.error.updateFailed': '업데이트 실패',
+  'updateDialog.error.installFailed': '업데이트에 실패했습니다. OpenChamber {version}이(가) 계속 실행 중입니다.',
   'updateDialog.error.takingLonger': '업데이트가 예상보다 오래 걸립니다. 잠시 기다린 뒤 새로고침하거나 `openchamber update`를 실행하세요.',
   'updateDialog.error.signatureRejected': '다운로드한 업데이트가 거부되었습니다. 코드 서명이 이 설치본과 일치하지 않습니다. 보통 실행 중인 복사본이 공식 서명 릴리스에서 설치되지 않았다는 뜻입니다. 공식 릴리스에서 OpenChamber를 설치한 뒤 다시 업데이트하세요.',
   'updateDialog.error.updaterDisabled': '설치에 실패하여 업데이터가 중지되었습니다. OpenChamber를 종료했다가 다시 열고 업데이트를 재시도하세요.',
@@ -3975,6 +3982,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '{name}을(를) 남길까요? 다른 실행은 보관되고 워크트리는 제거됩니다. 작업 내용은 복구할 수 있습니다.',
   'multirun.overview.keep.done': '{name}을(를) 남겼습니다',
   'multirun.overview.keep.failed': '다른 실행을 정리하지 못했습니다.',
+  'multirun.overview.keep.inUsePlural': '{name}을(를) 남겼습니다. 워크트리 {count}개에는 아직 열린 채팅이 있어 그대로 둡니다.',
+  'multirun.overview.keep.inUseSingle': '{name}을(를) 남겼습니다. {other}의 워크트리에는 아직 열린 채팅이 있어 그대로 둡니다.',
   'multirun.overview.keep.partialPlural': '{name}을(를) 남겼습니다. 실행 {count}개는 정리하지 못해 그대로 두었습니다.',
   'multirun.overview.keep.partialSingle': '{name}을(를) 남겼습니다. 실행 하나는 정리하지 못해 그대로 두었습니다.',
   'multirun.overview.keep.working': '정리하는 중…',

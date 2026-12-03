@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -712,6 +713,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Remove rule',
   'settings.agents.page.permissionsEditor.actions.retry': 'Retry',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Could not load the agent permission config.',
+  'settings.agents.page.state.loadFailed': 'Could not load the agent config.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Failed to save permissions',
   'settings.agents.page.section.toolPermissions': 'Tool permissions',
   'settings.agents.page.field.agentName': 'Agent name',
@@ -1193,8 +1195,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': 'Classic',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': 'Traffic lights',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'Start OpenChamber at login',
+  'settings.openchamber.desktopNetwork.field.keepWorking': 'Keep working after you quit',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': 'Keep the OpenChamber server running after you quit',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Agents, schedules, terminals and remote access keep running when OpenChamber is closed.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Not available for AppImage builds',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Turned off by your administrator',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Quit and stop server',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Failed to update the background server setting',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Failed to restart the server',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Start OpenChamber when you log in',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Starts the app in the background without opening a window. Use the desktop status icon to open it.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Starts only the OpenChamber server when you log in, so agents and schedules run before you open the app.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'Show OpenChamber in the macOS menu bar',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'Show OpenChamber in the menu bar',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Requires an app restart. When off, OpenChamber does not create the menu bar item or run its session, approval, and usage updates.',
@@ -2812,6 +2823,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.en,
   ...extensionsSettingsI18n.en,
   ...settingsLayoutI18n.en,
+  ...desktopServerSettingsI18n.en,
   ...mobileAppSettingsI18n.en,
   'settings.page.integrations.title': 'Integrations',
   'settings.agents.page.field.steps': 'Max steps',

@@ -311,6 +311,20 @@ describe('searchGitHubReferences', () => {
     expect(queries).toHaveLength(2);
     expect(queries[1].query).toContain('ReferenceLookup');
   });
+
+  it('shows every label of an item with eight, so the label editor starts from all of them', async () => {
+    const names = ['bug', 'checkout', 'payments', 'regression', 'priority: high', 'needs-repro', 'customer-reported', 'release-blocker'];
+    // Like GitHub, the stand-in answers at most as many labels as the query asks for.
+    const octokit = { graphql: async (query) => {
+      const asked = Number(query.match(/labels\(first: (\d+)\)/)[1]);
+      const item = { __typename: 'Issue', ...common(12), labels: { nodes: names.slice(0, asked).map((name) => ({ name, color: 'ededed' })) }, state: 'OPEN', stateReason: null };
+      return { search: { issueCount: 1, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [item] } };
+    } };
+
+    const page = await searchGitHubReferences({ octokit, repos: [origin], kind: 'issue', state: 'open', people: 'any', text: '', cursor: null });
+
+    expect(page.items[0].labels.map((label) => label.name)).toEqual(names);
+  });
 });
 
 

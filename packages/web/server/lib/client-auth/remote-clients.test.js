@@ -5,7 +5,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRemoteClientAuthRuntime } from './remote-clients.js';
 import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
-import { issueDesktopLocalClientToken } from './desktop-local-token.js';
+import { createDesktopLocalClientToken, trustDesktopLocalClientToken } from './desktop-local-token.js';
+
+const issueDesktopLocalClientToken = () => {
+  const token = createDesktopLocalClientToken();
+  trustDesktopLocalClientToken(token);
+  return token;
+};
 
 // What the server does with every request before any handler sees it.
 const received = (headers) => {
@@ -244,6 +250,7 @@ describe('the desktop window token', () => {
       expect(await runtime.authenticateBearerToken(token)).toBeNull();
       issueDesktopLocalClientToken();
       expect(await runtime.authenticateBearerToken(token, fromPeer('127.0.0.1'))).toBeNull();
+      expect(() => trustDesktopLocalClientToken('oc_client_desktop_short')).toThrow();
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

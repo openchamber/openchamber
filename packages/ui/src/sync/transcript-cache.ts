@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { Message, Part } from "@/lib/opencode/model"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
+import { compactHistoryPart, historyPartImageBytes } from "@/lib/opencode/history-image"
 
 
 export type CachedTranscriptRecord = { info: Message; parts: Part[] }
@@ -95,7 +96,10 @@ export const readCachedTranscript = async (runtimeKey: string, sessionID: string
       deleteKey(database, key)
       return null
     }
-    return parsed.data.records
+    return parsed.data.records.map(({ info, parts }) => ({
+      info,
+      parts: parts.map(compactHistoryPart),
+    }))
   } catch {
     return null
   }
@@ -160,7 +164,9 @@ type ServerPage = { session: readonly Message[]; partsByMessageID: ReadonlyMap<s
 const sameRecord = (cached: unknown, server: unknown): boolean => JSON.stringify(cached) === JSON.stringify(server)
 
 const confirmParts = (parts: readonly Part[], server: readonly Part[] | undefined): boolean => {
-  if (!server || parts.length !== server.length || !parts.every((candidate, index) => sameRecord(candidate, server[index]))) return false
+  if (!server || parts.length !== server.length || !parts.every((candidate, index) => (
+    historyPartImageBytes(candidate) === 0 && sameRecord(candidate, server[index])
+  ))) return false
   for (const candidate of parts) cachedObjects.delete(candidate)
   return true
 }

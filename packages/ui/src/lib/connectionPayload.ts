@@ -1,4 +1,8 @@
+import { compressP256PublicJwk, decompressP256PublicJwk } from './p256Point';
+
 const MAX_PAIRING_PAYLOAD_LENGTH = 16_384;
+const MAX_DATE_MS = 8_640_000_000_000_000;
+const DEFAULT_RELAY_URL = 'wss://relay.openchamber.dev/ws';
 
 type PairingDirectCandidate = {
   type: 'lan' | 'tunnel';
@@ -172,6 +176,29 @@ export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPaylo
   candidates: input.candidates,
 });
 
+const encodeCompactValue = (value: string): string => (
+  encodeURIComponent(value).replace(/%3A/gi, ':').replace(/%2F/gi, '/').replace(/%7E/gi, '~').replace(/%21/gi, '!')
+);
+
+const encodeDirectCandidate = (url: string, priority: number | undefined): string => (
+  priority === undefined ? url : `${priority}!${url}`
+);
+
+const PRIORITY_PATTERN = /^-?\d+(?:\.\d+)?$/;
+
+const encodeRelayCandidate = (candidate: PairingRelayCandidate): string | null => {
+  if (candidate.serverId.includes('~') || candidate.grant?.includes('~')) return null;
+  const parts = [
+    candidate.serverId,
+    compressP256PublicJwk(candidate.hostEncPubJwk),
+    candidate.priority === undefined ? '' : String(candidate.priority),
+    candidate.grant ?? '',
+    candidate.relayUrl === DEFAULT_RELAY_URL ? '' : candidate.relayUrl,
+  ];
+  while (parts.length > 2 && !parts[parts.length - 1]) parts.pop();
+  return parts.join('~');
+};
+
 export const encodePairingConnectionPayload = (payload: PairingConnectionPayload): string => {
   const normalized = normalizePairingPayload(payload);
   if (!normalized) throw new Error('Invalid pairing connection payload');
@@ -181,9 +208,107 @@ export const encodePairingConnectionPayload = (payload: PairingConnectionPayload
   return `openchamber://connect?${params.toString()}`;
 };
 
+export const encodeCompactPairingConnectionPayload = (payload: PairingConnectionPayload): string => {
+  const normalized = normalizePairingPayload(payload);
+  if (!normalized) throw new Error('Invalid pairing connection payload');
+  const entries: Array<[string, string]> = [
+    ['v', '3'],
+    ['i', normalized.pairingId],
+    ['s', normalized.secret],
+  ];
+  if (normalized.label) entries.push(['n', normalized.label]);
+  if (normalized.fingerprint) entries.push(['f', normalized.fingerprint]);
+  if (normalized.expiresAt) {
+    const ms = Date.parse(normalized.expiresAt);
+    if (Number.isFinite(ms)) entries.push(['e', Math.floor(ms).toString(36)]);
+  }
+  for (const candidate of normalized.candidates) {
+    if (candidate.type === 'lan') entries.push(['l', encodeDirectCandidate(candidate.url, candidate.priority)]);
+    else if (candidate.type === 'tunnel') entries.push(['t', encodeDirectCandidate(candidate.url, candidate.priority)]);
+    else if (candidate.type === 'relay') {
+      const encodedRelay = encodeRelayCandidate(candidate);
+      if (encodedRelay === null) return encodePairingConnectionPayload(normalized);
+      entries.push(['r', encodedRelay]);
+    }
+  }
+  return `openchamber://connect?${entries.map(([k, v]) => `${k}=${encodeCompactValue(v)}`).join('&')}`;
+};
+
 const stripTransferNoise = (value: string): string => value.replace(/[\s\p{Cc}\p{Cf}]+/gu, '');
 
 const trimTransferNoise = (value: string): string => value.replace(/^[\s\p{Cc}\p{Cf}]+|[\s\p{Cc}\p{Cf}]+$/gu, '');
+
+const parseDirectCandidate = (type: 'lan' | 'tunnel', raw: string): PairingDirectCandidate | null => {
+  const cleaned = stripTransferNoise(raw);
+  const bang = cleaned.indexOf('!');
+  const hasPriority = bang > 0 && PRIORITY_PATTERN.test(cleaned.slice(0, bang));
+  const priority = hasPriority ? Number(cleaned.slice(0, bang)) : undefined;
+  const url = normalizeHttpUrl(hasPriority ? cleaned.slice(bang + 1) : cleaned);
+  if (!url) return null;
+  return priority === undefined ? { type, url } : { type, url, priority };
+};
+
+const parseRelayCandidate = (raw: string): PairingRelayCandidate | null => {
+  const parts = stripTransferNoise(raw).split('~');
+  if (parts.length < 2) return null;
+  const [serverId, encodedKey, rawPriority = '', grant = ''] = parts;
+  const rawRelayUrl = parts.length > 4 ? parts.slice(4).join('~') : '';
+  if (!serverId || !encodedKey) return null;
+  const relayUrl = normalizeWsUrl(rawRelayUrl || DEFAULT_RELAY_URL);
+  const hostEncPubJwk = decompressP256PublicJwk(encodedKey);
+  if (!relayUrl || !hostEncPubJwk) return null;
+  const priority = rawPriority ? (PRIORITY_PATTERN.test(rawPriority) ? Number(rawPriority) : Number.NaN) : undefined;
+  if (priority !== undefined && !Number.isFinite(priority)) return null;
+  const candidate: PairingRelayCandidate = { type: 'relay', relayUrl, serverId, hostEncPubJwk };
+  if (grant) candidate.grant = grant;
+  if (priority !== undefined) candidate.priority = priority;
+  return candidate;
+};
+
+const parseCompactEntries = (entries: Iterable<[string, string]>): PairingConnectionPayload | null => {
+  let pairingId = '';
+  let secret = '';
+  let label: string | undefined;
+  let fingerprint: string | undefined;
+  let expiresAt: string | undefined;
+  const candidates: PairingEndpointCandidate[] = [];
+
+  const seenSingletons = new Set<string>();
+  for (const [key, rawValue] of entries) {
+    if (key === 'v' || key === 'i' || key === 's' || key === 'n' || key === 'f' || key === 'e') {
+      if (seenSingletons.has(key)) return null;
+      seenSingletons.add(key);
+    }
+    if (key === 'v') continue;
+    if (key === 'i') pairingId = stripTransferNoise(rawValue);
+    else if (key === 's') secret = stripTransferNoise(rawValue);
+    else if (key === 'n') label = trimTransferNoise(rawValue) || undefined;
+    else if (key === 'f') fingerprint = stripTransferNoise(rawValue) || undefined;
+    else if (key === 'e') {
+      const cleaned = stripTransferNoise(rawValue);
+      if (!/^[0-9a-z]+$/i.test(cleaned)) return null;
+      const ms = Number.parseInt(cleaned, 36);
+      if (!Number.isFinite(ms) || ms <= 0 || ms > MAX_DATE_MS) return null;
+      expiresAt = new Date(ms).toISOString();
+    } else if (key === 'l' || key === 't') {
+      const candidate = parseDirectCandidate(key === 'l' ? 'lan' : 'tunnel', rawValue);
+      if (!candidate) return null;
+      candidates.push(candidate);
+    } else if (key === 'r') {
+      const candidate = parseRelayCandidate(rawValue);
+      if (!candidate) return null;
+      candidates.push(candidate);
+    } else {
+      return null;
+    }
+  }
+
+  const raw: PairingConnectionPayload = { v: 2, pairingId, secret, candidates };
+  if (label) raw.label = label;
+  if (fingerprint) raw.fingerprint = fingerprint;
+  if (expiresAt) raw.expiresAt = expiresAt;
+  return normalizePairingPayload(raw);
+};
 
 export const parsePairingConnectionPayload = (value: string): PairingConnectionPayload | null => {
   const trimmed = trimTransferNoise(value);
@@ -191,12 +316,22 @@ export const parsePairingConnectionPayload = (value: string): PairingConnectionP
   try {
     const url = new URL(trimmed);
     if (url.protocol !== 'openchamber:' || url.hostname !== 'connect') return null;
-    if (url.searchParams.get('v') !== '2') return null;
+    const version = stripTransferNoise(url.searchParams.get('v') || '');
+    if (version === '3') return parseCompactEntries(url.searchParams.entries());
+    if (version !== '2') return null;
     const encoded = stripTransferNoise(url.searchParams.get('p') || '');
     if (!encoded || encoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
     const decoded = base64UrlDecode(encoded);
     if (!decoded || decoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
     return normalizePairingPayload(JSON.parse(decoded) as unknown);
+  } catch {
+    return null;
+  }
+};
+
+const safeDecodeParam = (value: string): string | null => {
+  try {
+    return decodeURIComponent(value.replace(/\+/g, '%20'));
   } catch {
     return null;
   }
@@ -209,13 +344,24 @@ export const parsePairingConnectionPayloadString = (value: string): PairingConne
   if (question === -1 || !/^openchamber:\/\/connect\/?$/i.test(trimmed.slice(0, question))) return null;
   let version: string | null = null;
   let encoded: string | null = null;
+  const rawEntries: Array<[string, string]> = [];
   for (const part of trimmed.slice(question + 1).split('&')) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
     const key = part.slice(0, eq);
-    const value_ = part.slice(eq + 1);
-    if (key === 'v') version = value_;
-    else if (key === 'p') encoded = stripTransferNoise(value_);
+    const raw = part.slice(eq + 1);
+    rawEntries.push([key, raw]);
+    if (key === 'v') version = stripTransferNoise(raw);
+    else if (key === 'p') encoded = stripTransferNoise(raw);
+  }
+  if (version === '3') {
+    const decodedEntries: Array<[string, string]> = [];
+    for (const [key, raw] of rawEntries) {
+      const decoded = safeDecodeParam(raw);
+      if (decoded === null) return null;
+      decodedEntries.push([key.replace(/[\r\n\t]+/g, ''), decoded]);
+    }
+    return parseCompactEntries(decodedEntries);
   }
   if (version !== '2' || !encoded || encoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
   const decoded = base64UrlDecode(encoded);

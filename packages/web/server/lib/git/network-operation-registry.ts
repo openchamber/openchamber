@@ -181,7 +181,7 @@ const isBoundedString = (value: unknown, max: number): value is string => isStri
 export const isSafeDisplayEndpoint = (value: unknown): value is string => {
   if (!isBoundedString(value, 4096)) return false;
   if (!value.includes('://')) {
-    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     return Boolean(match && !/[?#]/.test(value) && !occupied(match[1]).startsWith('-')
       && occupied(match[1]).split('/').every((part) => part && part !== '.' && part !== '..'));
   }

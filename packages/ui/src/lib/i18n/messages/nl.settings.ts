@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -713,6 +714,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Regel verwijderen',
   'settings.agents.page.permissionsEditor.actions.retry': 'Opnieuw proberen',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Kan de toestemmingsconfiguratie van de agent niet laden.',
+  'settings.agents.page.state.loadFailed': 'Kan de configuratie van de agent niet laden.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Kan de toestemmingen niet opslaan',
   'settings.agents.page.section.toolPermissions': 'Toestemmingen voor tools',
   'settings.agents.page.field.agentName': 'Agentnaam',
@@ -1194,8 +1196,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': 'Klassiek',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': 'Verkeerslichten',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'OpenChamber starten bij aanmelden',
+  'settings.openchamber.desktopNetwork.field.keepWorking': 'Blijven werken na het stoppen',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': 'De OpenChamber-server laten draaien na het stoppen',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Agents, planningen, terminals en externe toegang blijven draaien als OpenChamber gesloten is.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Niet beschikbaar voor AppImage-builds',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Uitgezet door je beheerder',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Stoppen en server stoppen',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'De instelling voor de achtergrondserver kon niet worden bijgewerkt',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'De server kon niet worden herstart',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'OpenChamber starten bij aanmelden',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Start de app op de achtergrond zonder een venster te openen. Open de app via het statuspictogram in de systeembalk.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Start bij het inloggen alleen de OpenChamber-server, zodat agents en planningen al draaien voordat je de app opent.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'OpenChamber tonen in de macOS-menubalk',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'OpenChamber tonen in de menubalk',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Vereist een herstart van de app. Zolang dit uit staat, maakt OpenChamber geen menubalkitem aan en voert het geen sessie-, goedkeurings- en gebruiksupdates uit.',
@@ -2812,6 +2823,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.nl,
   ...extensionsSettingsI18n.nl,
   ...settingsLayoutI18n.nl,
+  ...desktopServerSettingsI18n.nl,
   ...mobileAppSettingsI18n.nl,
   'settings.page.integrations.title': 'Integraties',
   'settings.agents.page.field.steps': 'Max. stappen',

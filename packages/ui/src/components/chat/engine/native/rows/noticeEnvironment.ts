@@ -33,7 +33,7 @@ export function useNoticeEnvironment() {
     return useMemo(() => ({
         session: (id: string) => byId.get(id), surface, mobile,
         open: (id: string) => { void openSessionLink(id, null); },
-        revert: (session: string, message: string) => { void useSessionUIStore.getState().revertToMessage(session, message); },
+        revert: (session: string, message: string) => { void useSessionUIStore.getState().revertToMessage(session, message).catch(() => undefined); },
         fork: (session: string, message: string) => { void useSessionUIStore.getState().forkFromMessage(session, message); },
     }), [byId, surface, mobile]);
 }

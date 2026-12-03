@@ -11,7 +11,7 @@ const readLinuxProcessIdentity = (pid: number) => {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
     const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
     const start = fields[19];
-    return start ? { id: `${boot}:${start}`, exited: fields[0] === 'Z' } : null;
+    return start ? { id: `${boot}:${start}`, exited: fields[0] === 'Z' || fields[0] === 'X' } : null;
   } catch {
     return null;
   }

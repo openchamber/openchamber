@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -680,6 +681,7 @@ export const settingsDict = {
   "settings.agents.page.permissionsEditor.actions.removeRuleAria": "Видалити правило",
   "settings.agents.page.permissionsEditor.actions.retry": "Повторити",
   "settings.agents.page.permissionsEditor.state.loadFailed": "Не вдалося завантажити конфіг дозволів агента.",
+  "settings.agents.page.state.loadFailed": "Не вдалося завантажити конфіг агента.",
   "settings.agents.page.permissionsEditor.toast.saveFailed": "Не вдалося зберегти дозволи",
   "settings.agents.page.section.toolPermissions": "Дозволи інструмента",
   "settings.agents.page.field.agentName": "Ім'я агента",
@@ -1161,8 +1163,17 @@ export const settingsDict = {
   "settings.openchamber.desktopNetwork.option.windowControlsClassic": "Класичний",
   "settings.openchamber.desktopNetwork.option.windowControlsTrafficLights": "Світлофор",
   "settings.openchamber.desktopNetwork.field.launchAtLoginAria": "Запускати OpenChamber під час входу в систему",
+  "settings.openchamber.desktopNetwork.field.keepWorking": "Працювати далі після виходу",
+  "settings.openchamber.desktopNetwork.field.keepWorkingAria": "Залишати сервер OpenChamber запущеним після виходу",
+  "settings.openchamber.desktopNetwork.field.keepWorkingDescription": "Агенти, розклади, термінали й віддалений доступ працюють далі, коли OpenChamber закрито.",
+  "settings.openchamber.desktopNetwork.field.keepWorkingAppImage": "Недоступно для збірок AppImage",
+  "settings.openchamber.desktopNetwork.field.keepWorkingPolicy": "Вимкнено вашим адміністратором",
+  "settings.openchamber.desktopNetwork.actions.quitAndStopServer": "Вийти й зупинити сервер",
+  "settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed": "Не вдалося змінити налаштування фонового сервера",
+  "settings.openchamber.desktopNetwork.error.restartServerFailed": "Не вдалося перезапустити сервер",
   "settings.openchamber.desktopNetwork.field.launchAtLogin": "Запускати OpenChamber під час входу в систему",
   "settings.openchamber.desktopNetwork.field.launchAtLoginDescription": "Запускає застосунок у фоні без відкриття вікна. Відкрийте його через піктограму стану на робочому столі.",
+  "settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription": "Під час входу запускає лише сервер OpenChamber, щоб агенти й розклади працювали ще до того, як ви відкриєте застосунок.",
   "settings.openchamber.desktopNetwork.field.macMenuBarAria": "Показувати OpenChamber у смузі меню macOS",
   "settings.openchamber.desktopNetwork.field.macMenuBar": "Показувати OpenChamber у смузі меню",
   "settings.openchamber.desktopNetwork.field.macMenuBarDescription": "Потребує перезапуску застосунку. Якщо вимкнено, OpenChamber не створює елемент смуги меню та не запускає пов’язані оновлення сесій, запитів на підтвердження й використання.",
@@ -2822,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.uk,
   ...extensionsSettingsI18n.uk,
   ...settingsLayoutI18n.uk,
+  ...desktopServerSettingsI18n.uk,
   ...mobileAppSettingsI18n.uk,
   'settings.page.integrations.title': 'Інтеграції',
   'settings.agents.page.field.steps': 'Максимум кроків',

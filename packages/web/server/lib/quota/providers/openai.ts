@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import {
   getAuthEntry,
@@ -42,7 +43,7 @@ export const fetchQuota = async (): Promise<OpenAiQuotaResult> => {
   }
 
   try {
-    const response = await fetch('https://chatgpt.com/backend-api/wham/usage', {
+    const response = await fetchWithOutboundProxy('https://chatgpt.com/backend-api/wham/usage', {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${accessToken}`,

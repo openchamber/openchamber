@@ -29,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -942,11 +943,13 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'شجرة العمل',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'مسار شجرة العمل غير متاح.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'سيتم تجاهل التغييرات غير المودعة.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'تعذّر التحقق من التغييرات غير المودعة. ستُفقد.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'حذف الفرع البعيد',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'معلومات الفرع البعيد غير متاحة',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'حذف الفرع المحلي',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'جارٍ الحذف…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'حذف شجرة العمل',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'الحذف على أي حال',
   'gitView.branch.branchToMergeInto': 'الفرع المراد دمجه في {branch}',
   'gitView.branch.branchToRebaseOnto': 'الفرع المراد إعادة التأسيس عليه',
   'gitView.branch.create': 'إنشاء فرع جديد…',
@@ -1615,6 +1618,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': 'صف التغيير…',
   'contextPanel.browser.annotate.submit': 'إرفاق',
   'contextPanel.tab.closeTabAria': 'إغلاق علامة التبويب {label}',
+  'contextPanel.tab.menu.openInMainChat': 'فتح في المحادثة الرئيسية',
   'contextPanel.tab.menu.close': 'إغلاق',
   'contextPanel.tab.menu.closeOthers': 'إغلاق الأخرى',
   'contextPanel.tab.menu.closeToLeft': 'إغلاق علامات التبويب إلى اليسار',
@@ -2479,6 +2483,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.redo': 'تمت الإعادة',
   'chat.revert.toast.restored': 'تمت استعادة كل الرسائل',
   'chat.revert.toast.filesUnchanged': 'تم التراجع في المحادثة. لم تتغير الملفات.',
+  'chat.revert.toast.failed': 'تعذر التراجع إلى تلك الرسالة',
   'chat.toast.opencodeRestartInterrupted.title': 'انقطعت المحادثة',
   'chat.toast.opencodeRestartInterrupted.description': 'أُعيد تشغيل OpenCode بينما كان الرد لا يزال قيد التنفيذ. أرسل رسالة للمتابعة.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'أُعيد تشغيل OpenCode بينما كان الرد لا يزال قيد التنفيذ. ستستأنف المحادثة تلقائيًا؛ أرسل رسالة إذا لم تفعل.',
@@ -3448,6 +3453,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': 'فتح التحديث',
   'updateDialog.status.updating': 'جارٍ التحديث…',
   'updateDialog.error.updateFailed': 'تعذّر التحديث',
+  'updateDialog.error.installFailed': 'فشل التحديث. لا يزال OpenChamber {version} قيد التشغيل.',
   'updateDialog.error.takingLonger': 'يستغرق التحديث وقتًا أطول من المتوقع. انتظر قليلًا ثم حدّث الصفحة، أو شغّل: openchamber update',
   'updateDialog.error.signatureRejected': 'رُفض التحديث الذي تم تنزيله: توقيع الشيفرة لا يطابق هذا التثبيت. يعني هذا عادةً أن النسخة العاملة لم تُثبَّت من إصدار رسمي موقّع. ثبّت OpenChamber من إصدار رسمي ثم حدّث مجددًا.',
   'updateDialog.error.updaterDisabled': 'توقف المحدّث بعد فشل التثبيت. أغلق OpenChamber وافتحه مجددًا، ثم أعد محاولة التحديث.',
@@ -3860,6 +3866,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'هل تريد الاحتفاظ بـ {name}؟ ستتم أرشفة التشغيل الآخر وإزالة شجرة العمل الخاصة به. يبقى عمله قابلاً للاسترداد.',
   'multirun.overview.keep.done': 'تم الاحتفاظ بـ {name}',
   'multirun.overview.keep.failed': 'تعذّر تنظيف عمليات التشغيل الأخرى.',
+  'multirun.overview.keep.inUsePlural': 'تم الاحتفاظ بـ {name}. ستبقى {count} من أشجار العمل لأن محادثات ما زالت مفتوحة فيها.',
+  'multirun.overview.keep.inUseSingle': 'تم الاحتفاظ بـ {name}. ستبقى شجرة العمل الخاصة بـ {other} لأن محادثة ما زالت مفتوحة فيها.',
   'multirun.overview.keep.partialPlural': 'تم الاحتفاظ بـ {name}. تعذّر تنظيف {count} من عمليات التشغيل وتُركت كما هي.',
   'multirun.overview.keep.partialSingle': 'تم الاحتفاظ بـ {name}. تعذّر تنظيف تشغيل واحد وتُرك كما هو.',
   'multirun.overview.keep.working': 'جارٍ التنظيف…',
@@ -4013,6 +4021,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n.ar,
   ...sessionCostI18n.ar,
   ...connectionHeartbeatI18n.ar,
+  ...openCodeProxyI18n.ar,
   ...compactionSettingsI18n.ar,
   ...heapSnapshotI18n.ar,
   ...consoleBudgetsI18n.ar,

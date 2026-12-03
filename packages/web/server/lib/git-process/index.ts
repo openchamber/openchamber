@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
+import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
 const IDLE_STOP_MS = 60_000;
 
@@ -405,7 +406,7 @@ const killOrphan = (pid: number | undefined, detached: boolean) => {
 };
 
 export const startHelperProcess = () => {
-  const helper = spawnInServer(process.execPath, ['-e', HELPER_PROGRAM], {
+  const helper = spawnInServer(titledExecutable(PROCESS_TITLES.git), [...processTitleArgs(PROCESS_TITLES.git), '-e', HELPER_PROGRAM], {
     cwd: os.tmpdir(),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],

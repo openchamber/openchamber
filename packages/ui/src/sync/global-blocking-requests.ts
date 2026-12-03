@@ -298,6 +298,7 @@ export const readHostBlockingRequestsSnapshot = async (
     if (!snapshot || !pageSnapshotObservers.has(observe)) return null;
     if (!snapshot.pending) return snapshot;
     const pending = snapshot.pending;
+    const complete = snapshot.complete !== false;
     const state = useGlobalBlockingRequestsStore.getState();
     const reducer = new Reducer(state);
     const sessionIds = new Set([...state.bySession.keys(), ...Object.keys(pending), ...changes.keys()]);
@@ -307,7 +308,8 @@ export const readHostBlockingRequestsSnapshot = async (
       const directory = current?.directory ?? resolveDirectory(sessionId);
       if (!directory || isSpaceDirectory(directory)) continue;
       const entry = pending[sessionId];
-      const pagesById = new Map((entry?.pages ?? EMPTY).map(page => [page.id, page]));
+      const known = complete ? entry?.pages ?? EMPTY : [...current?.pages ?? EMPTY, ...entry?.pages ?? EMPTY];
+      const pagesById = new Map(known.map(page => [page.id, page]));
       for (const [id, page] of changes.get(sessionId) ?? []) {
         if (page) pagesById.set(id, page);
         else pagesById.delete(id);
@@ -321,7 +323,7 @@ export const readHostBlockingRequestsSnapshot = async (
       reducer.write(sessionId, { directory: normalizeDirectory(directory), permissions, forms, pages });
     }
     reducer.publish();
-    hostPendingSnapshotObserved = true;
+    if (complete) hostPendingSnapshotObserved = true;
     return snapshot;
   } finally {
     pageSnapshotObservers.delete(observe);

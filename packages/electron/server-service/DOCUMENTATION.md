@@ -1,0 +1,255 @@
+# Desktop server service
+
+## Ownership
+
+The desktop app's OpenChamber server as its own long-lived process. Packaged
+builds start it instead of running the server in the Electron main process,
+except the AppImage, whose mount point goes away when the app quits.
+Development builds keep the server in main. `OPENCHAMBER_DESKTOP_SERVICE=1`
+turns the service on anywhere and `=0` off, for diagnostics; with `0` main
+first stops a service still running for the profile, so the two never open the
+same data. The AppImage does the same with a service a `.deb` or `.rpm` install
+left running for the profile. A registered macOS login agent, or a service
+already answering for the profile, puts any other build in service mode
+(`isServerServiceEnabled`, `serverServiceSwitch` in `desktop.mjs`). If the old
+service will not stop, main fails to start rather than open the data beside it.
+
+On Linux the app's own update stops the service before it installs the
+package. apt or dnf can replace or remove the files without the app, so the
+package scripts stop the services running from `/opt/<product>/`
+(`resources/linux/after-install.tpl`, `after-remove.tpl`); each starts again
+when its user opens the app. A window still open on the old version does not
+bring the server back from the replaced files: when `app.asar` on disk is no
+longer the file main started from (its inode, read through `original-fs`, since
+Electron keeps reading the archive it opened), recovery relaunches the whole app
+instead. Development builds skip this check.
+An old service that holds the profile's endpoint but fails the handshake stops
+startup with an error rather than counting as absent. On Windows the installer
+finds the named processes by their path under the install folder.
+
+- `service.mjs` is the process. It runs under the app's own executable with
+  `ELECTRON_RUN_AS_NODE=1`, applies the desktop's V8 flags and idle heap trim,
+  takes the profile's control endpoint, then starts `startWebUiServer` with the
+  port, LAN binding and password it reads from the settings itself
+  (`../local-server-config.mjs`), so it can start without a window.
+- `protocol.mjs` is the control channel both sides speak: the endpoint, the
+  framing, the handshake and the request helpers.
+- `control-server.mjs` is the service's end; `client.mjs` and `desktop.mjs` are
+  main's end. `desktop.mjs` starts the process, hands it the window token, mirrors
+  window focus and the runtime config into it, and brings it back when it goes
+  away.
+- `launch.mjs` is the contract between main and a service it starts: what main
+  puts in the environment and what the service takes out of it again.
+- `background.mjs` decides whether the server outlives the app, and serves the
+  Settings commands. `locales.mjs` holds its native strings.
+
+The server's HTTP API, its auth and everything behind it stay in
+`packages/web`. Windows, menus, the tray, dialogs, notifications while a window
+is open, the updater and SSH stay in main.
+
+## Invariants
+
+- One service per Electron profile (`userData`). The control endpoint is the
+  lock: whoever binds it is the service; a second starter that finds it
+  answering exits. A stale Unix socket is removed only under the bind lock, and
+  the bind lock is taken over only from an owner that no longer runs.
+- Nothing talks on the channel before both sides proved they hold the key the
+  service wrote for this start (`run/server.key`, 0600). The key is written only
+  after the endpoint is bound, so a losing starter never replaces it.
+- Main mints the window's bearer token and hands it to every service it
+  attaches to. The window keeps one token and one address across a service
+  restart; main holds the window's requests to that address while the service
+  is gone and releases them only after a service of this profile answered on it.
+- `oc-dev`'s Rebuild desktop app reads the running service before it replaces
+  the app (`probe.mjs`). It connects as an observer, and only to a service
+  whose challenge says it takes observers: the control server leaves an
+  observer out of the windows it routes to, runs no attach or detach hooks,
+  and closes it on shutdown like a window. An older service gets no hello at
+  all. The probe reads `buildId` and asks `getWorkingSessions`: the number of
+  sessions working, waiting on the user or running a background job (jobs
+  read first, sessions after), and whether a relaunched app would keep this
+  service (Keep working on and the launch settings unchanged, the
+  `launchKey` main compares). A server that answers nothing about its work is
+  "unknown", never "idle"; only a socket nobody listens on means "no server".
+  It asks before installing when the new build replaces the server (another
+  `buildId` from `build-id.mjs`, the one main and the login agent use) or the
+  relaunch would not keep it, and that number is not 0.
+- Main reuses a running service only when it is the same build and reads the
+  same settings file (`buildId`, `launchKey`); otherwise it stops it and starts
+  its own. A service that is stopping is waited out, never reused.
+- The build is the server code, not the app: `buildId` is the app version, the
+  hash of `service.mjs` and the hash `bundle-main.mjs` writes to
+  `dist-bundle/server-build.json` over the web server build, the emitted SDK,
+  the bundled OpenCode and `bun.lock` (whichever of them the build has; Nix
+  writes it too). The packaged window's UI comes from the app's own
+  resources, so a rebuild that changed only the UI keeps the running server and
+  its sessions, and one that changed the server replaces it even at the same
+  version. Without that file (a development checkout) only `service.mjs` counts.
+  Both parts follow only what the service runs, so a rebuild of unchanged code
+  gives the same id: `service.mjs` is bundled on its own (built with the other
+  entries, Bun kept in it every export of a shared module any entry used, so a
+  change to `main.mjs` moved it), and the server hash is taken over the web
+  server as tsc built it, before `bundle-web-server.mjs` bundles it in place
+  (`server-build-view.mjs` leaves out the chunks a previous run left and reads
+  the entry's runtime import one way). The bundle's chunk names follow the
+  checkout path and its split follows what main imports, so hashing after it
+  moved the id between worktrees and on main-only changes; the bundler script
+  itself is hashed instead. The hash also skips type declarations, source maps
+  and `.tsbuildinfo`, which tsc emits differently from identical sources (a
+  Nix build's stack traces map through those maps; a rebuild that moves only
+  them keeps the running server and its older line numbers). The skip is a list of build metadata, not a list of runtime files:
+  a runtime file type nobody listed must move the id, since missing a server
+  change leaves the app on old server code without a word.
+- Secrets never go on the command line. The login shell snapshot goes in a 0600
+  file the service reads and deletes. The service removes every launch variable
+  and `ELECTRON_RUN_AS_NODE` from its own environment before it starts children.
+- On Linux the service closes, first thing, the descriptors main handed down
+  (`inherited-descriptors.mjs`). libuv starts children with fork and exec there
+  and closes nothing, so the service would otherwise keep about 45 of
+  Electron's descriptors (Local Storage and GPU cache files, sockets, the
+  debugging port) open after main exits and hand them on to OpenCode. Right
+  before the spawn main lists its descriptors without `O_CLOEXEC` in
+  `OPENCHAMBER_SERVICE_INHERITED_FDS`; the service closes exactly those numbers
+  and drops the variable. Matching by object instead is wrong: Electron opens
+  `app.asar` without `O_CLOEXEC` in both processes, and closing the service's
+  own copy kills its module loading. macOS and Windows children inherit
+  nothing by default.
+- A service without an attached main stops after the grace period
+  (`OPENCHAMBER_SERVICE_LEASE_GRACE_MS`, 10 s), unless the background setting,
+  the policy and the platform allow it to keep running; it checks them when the
+  timer fires, so a change applies without a restart.
+- Quit detaches from the service only when it is to keep running. Quit and Stop
+  Server, an update install (asked for or on quit), an AppImage run, and the
+  policy key `desktopBackgroundServer: false` stop it. Stopping has one 25 s
+  deadline, inside the 35 s the quit path gives a server, then kills the
+  service's process group and hands the OpenCode process to the existing
+  fallback.
+- The window gets a complete running-session snapshot only from a service that
+  already ran (`complete: true`), once, through
+  `openchamber:take-boot-session-status`, which only the main window's packaged
+  frame may call while its API is the local server. The page never waits for
+  it: main sends `openchamber:boot-session-status-ready` once it holds the
+  snapshot, and the UI takes it then or on any change of a directory's session
+  list, marks each running session busy as soon as some list knows it, for up
+  to 15 seconds and only while the snapshot is at most ten seconds old, and
+  after the global list loads checks those sessions against the server's
+  active list. A fresh or incomplete snapshot is never shown as idle.
+- On a warm start (the service's control endpoint answers within 300 ms) main
+  attaches at once instead of waiting for the first page to load; that wait
+  only keeps a cold server start from competing with the page.
+
+## Decisions
+
+### Why the app's own executable as Node and not a bundled Node or Bun
+
+It ships nothing new, runs the asar archive as is, and measured the lowest
+total memory of the separate-process options (study on the Linux VM). Node and
+Bun cannot resolve modules inside `app.asar` without a physical copy.
+
+### Why the control endpoint is the lock and not a PID or lock file
+
+A bound socket or named pipe disappears with its process, so the lock cannot go
+stale the way a PID file does, and the same connection proves the owner is alive
+and answers. PID checks alone mistake a reused PID for the owner.
+
+### Why main mints the token and not the service
+
+The window may load before the service answers, with the token already in its
+runtime config. A token main owns survives a service restart, so the window
+keeps working without a new token; the service only has to be told it again.
+
+### Why the page does not wait for the boot snapshot
+
+Holding the page until main had attached to the service (up to 1.5 s) and the
+window's first requests until it took the snapshot made the row show running
+in its first frame, but measured on the packaged Linux build it bought nothing:
+over five warm starts each, the first painted frame came at 725 ms (median)
+with the wait and 692 ms without, and the session row appeared already running
+in the same frame in both, at 1521 and 1644 ms, with no idle-running-idle
+flicker. With a session open (three starts each through its deep link) the
+waits cost time: the row came at 1510 ms with them and 1351 without, the first
+transcript message at 1898 and 1736. The row comes from the server's answer, which arrives after the
+snapshot either way, so the snapshot lands before the row without delaying the
+page. An instant start from cache wins over the first frame; a snapshot riding
+on the runtime config or the init script arrived empty, since the page reads
+those before main reaches the service.
+
+### Why every long-lived process gets its own name
+
+Five rows called OpenChamber in a task manager tell nobody which one holds the
+memory. Node's `--title` names the service `OpenChamber Server`, bundled OpenCode
+`OpenCode`, and the server's helpers `OpenChamber Git`, `OpenChamber Files` and
+`OpenChamber Extension <id>` (`packages/web/server/lib/process-title.ts`). On
+Linux that sets the process name (`comm`, cut at 15 bytes) and the command line
+`ps` shows; the command line then no longer names the script, and nothing in
+OpenChamber identifies its processes by command line. Under Bun the flag is left
+out. Windows and macOS name a process after its executable. On Windows the
+installer hard-links `OpenChamber Server.exe`, `OpenCode.exe`, `OpenChamber
+Git.exe`, `OpenChamber Files.exe` and `OpenChamber Extension.exe` to
+`OpenChamber.exe` (`resources/installer.nsh`; the same signed file, no extra
+disk), and `titledExecutable` starts each process from its link when it exists.
+Extensions share one name there. The installer finds running processes by
+their path under the install folder, so it stops these before replacing files.
+On macOS each starts from the app's own helper stub (`<Product> Helper.app`)
+with `--title`: libuv then checks the process in with LaunchServices under that
+name as a background element, which is what Activity Monitor shows, and the stub
+is already signed and notarized with the app. Separate helper bundles with
+their own executables do not work: the stub finds Electron's framework only
+when its executable name ends in ` Helper` or ` Helper (...)`, and otherwise
+traps at start.
+
+### Why login on macOS is a launchd agent and how it finds its profile
+
+"Start at login" with the server kept running registers
+`Contents/Library/LaunchAgents/<appId>.server.plist` through `SMAppService`
+(`setLoginItemSettings({ type: 'agentService' })`, `login-agent.mjs`).
+`after-pack.cjs` writes the plist; it runs the helper stub with
+`ELECTRON_RUN_AS_NODE`, `--title=OpenChamber Server` and a one-line bootstrap
+that imports `dist-bundle/agent.mjs` from the bundle it runs in. The agent only
+starts the server at login, the way the app login item starts the app on the
+other systems: it spawns the server detached, as main does, and exits. There is
+no `KeepAlive` and `AbandonProcessGroup` is set, so launchd never owns the
+server. Owned by launchd, a server main started or restarted ran unsupervised,
+one the agent started came back after Quit and Stop Server or an update killed
+it, and unregistering the agent (turning "keep running" or "start at login"
+off) terminated the server under an open window. The agent exits without a
+server when its settings or enterprise policy no longer keep the server running
+without the app; a server it starts beside a running one exits on its own. It
+applies the login shell environment before reading the policy, as main does.
+
+"Start at login" stays one choice with two registrations: the agent while the
+server keeps running after quit, the app login item otherwise. Main moves
+whichever is on to the one that applies at startup and whenever "keep running"
+changes (`reconcileMacLoginItems`), so Settings reads what actually starts and
+never both; the switch reads on while either is registered and turning it off
+clears both. Main reconciles after it imports the login shell environment, so
+it reads the settings the shell's data directory points at. A registered agent,
+or a server already answering for the profile, also puts main into service
+mode, so an app opened without the flag attaches instead of starting a second
+server. Main checks every server it attaches to, also the one it finds
+after starting its own, and replaces one from another build or launch.
+
+The agent cannot take its profile from the app name: every packaged build is
+named OpenChamber, so a test build's agent would start the real profile. Main
+writes the launch on every service start to
+`~/Library/Application Support/<bundle id>/server-agent.json`, with the
+profile, settings and logs paths and the data-location variables it runs with
+(`OPENCHAMBER_DATA_DIR`, `XDG_*`, `OPENCHAMBER_RELAY_HOST`), never secrets. The
+agent reads its bundle id from `Contents/Info.plist`, so it finds only its own
+app's launch, and rebases bundle paths to the bundle it runs from, so an updated
+or moved app starts its own files. It reads the login shell environment itself,
+as main does.
+
+### Why measured in PSS
+
+Linux RSS counts the Electron framework's shared pages once per process, which
+made the second process look about 100 MiB heavier than it is. On the packaged
+Linux build at 60 s idle, the app as a whole read 665 to 668 MiB of PSS with the
+server in main and 698 to 701 MiB with the service: main fell from 165 to 113
+MiB and the service read 95 to 97 MiB.
+
+On macOS the same measure is `footprint` (what Activity Monitor shows as
+Memory). On the packaged arm64 build with a window open, 60 s idle, the app as
+a whole read 478 MiB with the server in main and 482 MiB with the service in one
+run, 525 against 471 in another, the GPU helper alone moving by 47 MiB between
+them: main fell from about 120 to 73 MiB and the service read 84 MiB.

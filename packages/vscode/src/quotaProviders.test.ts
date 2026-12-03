@@ -1404,6 +1404,33 @@ describe('Codex quota provider (VS Code parity)', () => {
     assert.equal(expired.error, 'Session expired \u2014 please re-authenticate with OpenAI');
   });
 
+  // Usage is read-only: renewing here would race OpenCode's own refresh for the rotating refresh token.
+  test('reports an expired stored login without trying to renew it', async () => {
+    const expiredLogin: CredentialEntry = {
+      id: 'cred_openai',
+      integrationID: 'openai',
+      label: 'default',
+      active: true,
+      value: { type: 'oauth', methodID: 'chatgpt', access: 'test-token', refresh: 'test-refresh', expires: Date.now() - 60_000 },
+    };
+    configureOpenCodeCredentials({ list: async () => [expiredLogin] });
+    const requested: string[] = [];
+    globalThis.fetch = async (url) => {
+      requested.push(String(url));
+      return new Response('unauthorized', { status: 401 });
+    };
+
+    try {
+      const result = await fetchQuotaForProvider('codex');
+
+      assert.equal(result.ok, false);
+      assert.equal(result.error, 'OpenAI access token expired. Send a Codex message to renew it, or sign in again.');
+      assert.deepEqual(requested, ['https://chatgpt.com/backend-api/wham/usage']);
+    } finally {
+      configureOpenCodeCredentials({ list: async () => baseCredentialList() });
+    }
+  });
+
   describe('through the Codex CLI sign-in', () => {
     const REFUSED = { error: { type: 'rejected_by_access_enforcement', code: 'no_matching_rule' } };
     const CLI_USAGE = { email: 'cli@example.com', rate_limit: { primary_window: { used_percent: 42, limit_window_seconds: 18000 } } };

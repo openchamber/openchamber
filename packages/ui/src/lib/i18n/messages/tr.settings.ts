@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -685,6 +686,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Kuralı kaldır',
   'settings.agents.page.permissionsEditor.actions.retry': 'Yeniden dene',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Agent izin yapılandırması yüklenemedi.',
+  'settings.agents.page.state.loadFailed': 'Agent yapılandırması yüklenemedi.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'İzinler kaydedilemedi',
   'settings.agents.page.section.toolPermissions': 'Araç İzinleri',
   'settings.agents.page.field.agentName': 'Agent adı',
@@ -1166,8 +1168,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsClassic': 'Klasik',
   'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights': 'Trafik ışıkları',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'OpenChamber\'ı oturum açılışında başlat',
+  'settings.openchamber.desktopNetwork.field.keepWorking': 'Çıktıktan sonra çalışmaya devam et',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': 'Çıktıktan sonra OpenChamber sunucusunu çalışır durumda tut',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'OpenChamber kapalıyken ajanlar, zamanlanmış görevler, terminaller ve uzaktan erişim çalışmaya devam eder.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage sürümlerinde kullanılamaz',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Yöneticiniz tarafından kapatıldı',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Çık ve sunucuyu durdur',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Arka plan sunucusu ayarı güncellenemedi',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Sunucu yeniden başlatılamadı',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Oturum açtığınızda OpenChamber\'ı başlat',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Uygulamayı pencere açmadan arka planda başlatır. Açmak için masaüstü durum simgesini kullanın.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Oturum açtığınızda yalnızca OpenChamber sunucusunu başlatır; böylece ajanlar ve zamanlanmış görevler uygulamayı açmadan önce çalışır.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'OpenChamber\'ı macOS menü çubuğunda göster',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'OpenChamber\'ı menü çubuğunda göster',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Uygulamanın yeniden başlatılmasını gerektirir. Kapalıyken OpenChamber, menü çubuğu öğesini oluşturmaz ve session, onay ile kullanım güncellemelerini çalıştırmaz.',
@@ -2857,6 +2868,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.tr,
   ...extensionsSettingsI18n.tr,
   ...settingsLayoutI18n.tr,
+  ...desktopServerSettingsI18n.tr,
   ...mobileAppSettingsI18n.tr,
   'settings.magicPrompts.page.block.codeFusionInstructions': 'Kod fusion talimatları',
   'settings.openchamber.desktopNetwork.field.linuxNativeFrame': 'Sistem başlık çubuğunu kullan',

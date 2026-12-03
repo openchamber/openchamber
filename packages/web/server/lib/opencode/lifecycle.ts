@@ -1,6 +1,7 @@
 import { readOpenCodeInfo, readExternalOpenCodeVersion, isSupportedOpenCodeVersion, requireOpenCodeV2, UnsupportedOpenCodeVersionError } from './compatibility.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { createDefaultDirectory } from './default-directory.js';
+import { createStartRetrySchedule } from './start-retry.js';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv } from '../inherited-env.js';
 import { assignInjectedEnv } from '../injected-env.js';
 import type { ManagedProcessRegistry } from './managed-process-registry.js';
@@ -19,8 +20,11 @@ import type { ChildProcess } from 'node:child_process';
 import type { Application } from '../shared/http-contracts.js';
 import type { DiagnosticJournal } from '../diagnostics/contracts.js';
 import type { EnvironmentVariables, ProcessEnvironment } from '../environment/variables.js';
+import type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
+import { dropOverriddenProxyVariables, managedOpenCodeSpawnEnv, setActiveOpenCodeProxy } from './managed-proxy-env.js';
 
 export type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
+export type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics } from './launch-contract.js';
 
 export interface ManagedOpenCodeProcess {
   url: string | null | undefined;
@@ -37,20 +41,6 @@ export interface ManagedOpenCodeProcessSnapshot {
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
   stderrTail: string;
-}
-
-export interface OpenCodeLaunchDiagnostics {
-  launchedAt: string;
-  sourceBinary: string;
-  binary: string;
-  args: string[];
-  cwd: string;
-  hostname: string;
-  port: number;
-  wrapperType: string | null;
-  pathEntryCount: number;
-  hasShellEnv: boolean;
-  shellEnvKeysCount: number;
 }
 
 export interface OpenCodeHealthFailureSnapshot extends OpenCodeHealthFailure {
@@ -88,13 +78,6 @@ export interface OpenCodeLifecycleState {
   healthCheckInterval: ReturnType<typeof setInterval> | null;
   expressApp: Application | null;
   useWslForOpencode: boolean;
-}
-
-export interface ManagedOpenCodeLaunchSpec {
-  binary: string;
-  args: string[];
-  wrapperType?: string | null;
-  env?: ProcessEnvironment;
 }
 
 export interface OpenCodeLifecycleDependencies {
@@ -184,7 +167,6 @@ const HEALTH_CHECK_MAX_CONSECUTIVE_FAILURES = parsePositiveInt(
 );
 const HEALTH_CHECK_INTERVAL_OVERRIDE_MS = parsePositiveInt(process.env.OPENCHAMBER_OPENCODE_HEALTH_INTERVAL_MS, 0);
 const HEALTH_CHECK_RESULT_CACHE_MS = parsePositiveInt(process.env.OPENCHAMBER_OPENCODE_HEALTH_CACHE_MS, 750);
-const BOOTSTRAP_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
 const EXTERNAL_READINESS_RECHECK_MS = 5_000;
 const OPENCODE_HEALTH_PATH = '/api/info';
 const OPENCODE_REQUIRED_MAJOR_VERSION = 2;
@@ -413,6 +395,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const closeManagedOpenCodeChild = async (child: ChildProcess) => {
     const pid = child?.pid;
+    setActiveOpenCodeProxy(null);
     try {
       await terminateChildProcess(child);
     } finally {
@@ -446,6 +429,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     }
 
     const launchSpec = resolveManagedOpenCodeLaunchSpec(sourceBinary);
+    const spawnEnv = managedOpenCodeSpawnEnv(processEnv, launchSpec);
+    managedProcessEnv = spawnEnv.env;
+    setActiveOpenCodeProxy(spawnEnv.proxy);
     const binary = launchSpec?.binary || sourceBinary;
     const launchWrapperType = launchSpec?.binary && launchSpec.wrapperType || null;
     const prefixArgs = launchSpec?.binary && Array.isArray(launchSpec.args) ? launchSpec.args : [];
@@ -466,6 +452,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       pathEntryCount,
       hasShellEnv: shellEnvKeysCount > 0,
       shellEnvKeysCount,
+      proxy: spawnEnv.proxy,
     };
     console.log('[OpenCode] Launching managed server', state.lastOpenCodeLaunchDiagnostics);
 
@@ -473,7 +460,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
     const child = spawn(binary, args, {
       cwd,
-      env: launchSpec?.env ? { ...processEnv, ...launchSpec.env } : processEnv,
+      env: spawnEnv.env,
       detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: [stdinLease ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -729,7 +716,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const START_OPEN_CODE_MAX_ATTEMPTS = 2;
 
   const lastBootstrapError: LifecycleFailure = { cause: null };
-  let bootstrapRetryCount = 0;
+  const startRetry = createStartRetrySchedule({ canRestart: (cause) => !isBinaryRejected(cause) && !bootstrapRetryRun && !state.openCodeProcess && !state.isExternalOpenCode && !state.isShuttingDown, restart: () => void restartOpenCode('start-retry').catch(() => {}) });
   let bootstrapRetryRun: Promise<void> | null = null;
   let bootstrapRun: Promise<void> | null = null;
   let externalReadinessTimer: ReturnType<typeof setInterval> | null = null;
@@ -760,7 +747,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       : {};
     const managedOpenCodeEnv = await getManagedOpenCodeEnv();
     const userEnvironment = getUserEnvironment();
-    const inheritedEnv = overlayEnvironment({ ...shellEnv, ...process.env, PATH: envPath }, userEnvironment);
+    const inheritedEnv = overlayEnvironment(dropOverriddenProxyVariables({ ...shellEnv, ...process.env, PATH: envPath }, userEnvironment), userEnvironment);
     const processEnv = stripAppImageLauncherEnv(stripAppImageArgv0Leak(prepareManagedOpenCodeEnv(assignInjectedEnv(
       { ...inheritedEnv },
       {
@@ -877,15 +864,18 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     }
   };
 
+  let adoptedProxy: ReturnType<typeof managedOpenCodeSpawnEnv>['proxy'] | null = null;
   const recoverOpenCodeAtStartup = async (allowAdoption: boolean) => {
     if (managedProcessRegistry?.supportsRecovery) return recoverManagedOpenCode({
       registry: managedProcessRegistry, adoption: managedAdoption, env, state, allowAdoption, diagnosticJournal,
       serveArgs: managedServeArgs, setOpenCodePort, setDetectedOpenCodeApiPrefix, syncToHmrState,
-      publishEnvironment: (childEnv) => { managedProcessEnv = childEnv; },
+      publishEnvironment: (childEnv) => { managedProcessEnv = childEnv; setActiveOpenCodeProxy(adoptedProxy); },
       prepareTarget: async () => {
         const { launch, version } = await prepareManagedLaunch();
         const { processEnv } = await prepareManagedEnvironment();
-        return { launch, version, env: processEnv };
+        const spawnEnv = managedOpenCodeSpawnEnv(processEnv, launch);
+        adoptedProxy = spawnEnv.proxy;
+        return { launch, version, env: spawnEnv.env };
       },
     });
     try {
@@ -1050,11 +1040,13 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       syncToHmrState();
       state.openCodeApiPrefixDetected = true;
       state.openCodeApiPrefix = '';
+      startRetry.restartFailed(error);
       throw error;
     } finally {
       state.currentRestartPromise = null;
       state.isRestartingOpenCode = false;
     }
+    startRetry.reset();
     if (whileStoppedError.cause) throw whileStoppedError.cause;
     return result;
   };
@@ -1325,7 +1317,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       },
     );
     if (!bootstrapError.cause) {
-      bootstrapRetryCount = 0;
+      startRetry.reset();
       void warmOpenCodeDirectories();
     }
   };
@@ -1337,6 +1329,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const runBootstrapRetry = async (bootstrap: () => Promise<void>, onAlreadyRunning: () => void) => {
     while (state.currentRestartPromise) await state.currentRestartPromise.catch(() => {});
+    startRetry.bootstrapRetryStarted();
     if (state.isShuttingDown) return;
     if (state.openCodeProcess) {
       lastBootstrapError.cause = null;
@@ -1361,11 +1354,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     ) {
       return false;
     }
-    const delayMs = BOOTSTRAP_RETRY_DELAYS_MS[Math.min(bootstrapRetryCount, BOOTSTRAP_RETRY_DELAYS_MS.length - 1)];
-    bootstrapRetryCount += 1;
-    console.log(`Retrying OpenCode startup in ${Number(delayMs) / 1000}s...`);
-    setTimeout(() => void runBootstrapRetry(bootstrap, onAlreadyRunning), delayMs).unref?.();
-    return true;
+    return startRetry.bootstrapFailed(() => void runBootstrapRetry(bootstrap, onAlreadyRunning));
   };
 
   const defaultDirectory = createDefaultDirectory({ getWarmupDirectories: () => getWarmupDirectories(), noProjectDirectory, now });

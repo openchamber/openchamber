@@ -96,7 +96,9 @@ export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.op
   + " session.create starts a new session, session.send gives a task to an existing one (session.list finds it by title)."
   + " A session the user wants for themselves, to follow and talk to, is theirs: create it without ownWork. A session you start"
   + " to get part of the work done and collect its answer, also when the user told you to hand that work off, takes"
-  + " ownWork: true: it nests under you, the user does not talk to it, and its answer comes back to you. Smaller pieces"
+  + " ownWork: true: it nests under you, the user does not talk to it, and its answer comes back to you."
+  + " Nesting and ownership come only from session.create with ownWork: true. To get back the answer to a turn you"
+  + " give through session.send or session.fork, pass returnResult: true with the prompt. Smaller pieces"
   + " of your own task go to your subagent tool.";
 
 export const WAKE_REPLY_GUIDANCE = "When a background result or another session wakes you, the chat folds your earlier replies to the same user message into one line each."

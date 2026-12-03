@@ -117,6 +117,18 @@ OpenChamber ma kilka publicznych katalogów skilli (Anthropic, OpenAI, Cursor, M
 
 Ustawienia pokażą wtedy tylko katalogi dodane przez użytkowników, a OpenChamber nie wczyta wbudowanego nawet na bezpośrednie żądanie. Nie ma do tego zmiennej środowiskowej, bo użytkownik może je ustawić sam.
 
+### Wyłączenie działania serwera desktopowego w tle
+
+Aplikacja desktopowa zostawia działający serwer po zamknięciu, żeby agenci, zaplanowane zadania i dostęp zdalny pracowały dalej. Aby serwer kończył pracę razem z aplikacją, wyłącz to w pliku zasad. Działa to z trybem enterprise i bez niego.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Ustawienia pokazują wtedy tę opcję jako wyłączoną przez administratora, a zamknięcie aplikacji zatrzymuje też serwer. Nie ma do tego zmiennej środowiskowej, bo użytkownik może ją ustawić sam.
+
 ### Przykłady
 
 Aby umieścić plik polityki na Macu, uruchom w Terminalu jako administrator:
@@ -165,6 +177,7 @@ environment:
 
 ### Co się zmienia
 
+- Ustawienie proxy wychodzącego jest niedostępne. Serwer używa proxy z konfiguracji środowiska uruchomieniowego.
 - Dostawcy modeli pochodzą wyłącznie z Twojej konfiguracji OpenCode. Podłączanie dostawcy, logowanie się do niego, dodawanie klucza i tworzenie własnego dostawcy są w OpenChamber wyłączone; usuwanie i przełączanie istniejących kont działa dalej. To zamyka tylko drogę przez aplikację; właściwą blokadą jest polityka OpenCode opisana niżej. Logowanie do serwera MCP z Twojej konfiguracji OpenCode działa dalej, bo łączy z tym serwerem, a nie z dostawcą modeli.
 - [Dostawcy klasyfikacji (Jev)](/pl/classification-providers/) pozostają wyłączeni, łącznie z własnym endpointem wpisanym przez kogoś w Ustawieniach. Siatka bezpieczeństwa i Auto nie są oferowane, a sesje w toku nie dostają wskazówki „wygląda na skończoną”. Aby korzystać z Jev przez własną infrastrukturę, przypnij endpoint kluczem `jev` w pliku polityki albo zmienną `OPENCHAMBER_JEV_URL` (plus `OPENCHAMBER_JEV_MODEL` i, jeśli jest potrzebny, `OPENCHAMBER_JEV_API_KEY`). Staje się on domyślny, nadal można go wyłączyć, a niczego innego nie da się wybrać.
 - Odczytywanie na głos przez OpenAI jest wyłączone. Własny serwer syntezy mowy lub transkrypcji musi działać na tej samej maszynie. Lokalne głosy i lokalne modele dyktowania działają dalej.

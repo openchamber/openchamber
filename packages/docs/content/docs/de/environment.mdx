@@ -94,6 +94,8 @@ Schaltet den anonymen Nutzungsbericht ab, wenn sie einen anderen Wert als `0` od
 
 Leitet die eigenen ausgehenden Anfragen von OpenChamber, etwa Nutzungslimits und Skill-Kataloge, über einen Proxy. Kleingeschriebene Namen funktionieren ebenfalls. Hosts in `NO_PROXY` verbinden sich direkt, `localhost`, `127.0.0.1` und `::1` immer, sodass Anmelde-Callbacks und der lokale OpenCode-Server weiter funktionieren.
 
+**Einstellungen > Allgemein > Ausgehender Proxy** gilt für Kontingent- und Verbrauchsabfragen von OpenChamber, Metadaten von models.dev, Skill-Kataloge (einschließlich Git mit der Systemidentität) und die Update-Suche des Servers. Geben Sie eine HTTP- oder HTTPS-Proxy-URL ohne Zugangsdaten oder Pfad ein. Neue Anfragen verwenden sie sofort und schlagen fehl, wenn der Proxy nicht erreichbar ist. Leeren Sie das Feld und speichern Sie, um wieder die Startumgebung zu verwenden. Die Einstellung ist in der Mobil-App, der mobilen Weboberfläche und in VS Code ausgeblendet.
+
 ## OpenCode-Server
 
 ### `OPENCODE_HOST`

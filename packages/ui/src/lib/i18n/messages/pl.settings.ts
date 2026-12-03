@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -165,6 +166,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Usuń regułę',
   'settings.agents.page.permissionsEditor.actions.retry': 'Ponów',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Nie udało się wczytać konfiguracji uprawnień agenta.',
+  'settings.agents.page.state.loadFailed': 'Nie udało się wczytać konfiguracji agenta.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Nie udało się zapisać uprawnień',
   'settings.agents.page.section.toolPermissions': 'Uprawnienia do narzędzi',
   'settings.agents.page.subtitle.edit': 'Edytuj ustawienia agenta',
@@ -866,7 +868,16 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.allowLanAccessDescription': 'Restartuje aplikację, aby telefony, tablety i inne komputery w Twojej sieci Wi-Fi mogły ją otworzyć.',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Uruchamiaj OpenChamber przy logowaniu',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'Uruchamiaj OpenChamber przy logowaniu',
+  'settings.openchamber.desktopNetwork.field.keepWorking': 'Pracuj dalej po zamknięciu',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': 'Pozostaw serwer OpenChamber uruchomiony po zamknięciu',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Agenci, zaplanowane zadania, terminale i dostęp zdalny działają dalej, gdy OpenChamber jest zamknięty.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Niedostępne w wersjach AppImage',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Wyłączone przez administratora',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Zakończ i zatrzymaj serwer',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Nie udało się zmienić ustawienia serwera w tle',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Nie udało się ponownie uruchomić serwera',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Uruchamia aplikację w tle bez otwierania okna. Otworzysz ją z ikony stanu na pulpicie.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Przy logowaniu uruchamia tylko serwer OpenChamber, żeby agenci i zaplanowane zadania działały, zanim otworzysz aplikację.',
   'settings.openchamber.desktopNetwork.field.macMenuBarAria': 'Pokazuj OpenChamber na pasku menu macOS',
   'settings.openchamber.desktopNetwork.field.macMenuBar': 'Pokazuj OpenChamber na pasku menu',
   'settings.openchamber.desktopNetwork.field.macMenuBarDescription': 'Wymaga ponownego uruchomienia aplikacji. Po wyłączeniu OpenChamber nie tworzy elementu paska menu ani nie uruchamia aktualizacji sesji, zatwierdzeń i użycia.',
@@ -2815,6 +2826,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.pl,
   ...extensionsSettingsI18n.pl,
   ...settingsLayoutI18n.pl,
+  ...desktopServerSettingsI18n.pl,
   ...mobileAppSettingsI18n.pl,
   'settings.page.integrations.title': 'Integracje',
   'settings.appearance.language.select': 'Select language',

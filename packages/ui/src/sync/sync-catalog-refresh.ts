@@ -7,6 +7,8 @@ import { spaceFoldersOfProject } from "./space-catalog-sync"
 import { markConfigCatalogStale } from "@/stores/useConfigStore"
 import { refreshStoresForCatalogKinds } from "@/stores/catalogRefresh"
 import { getRuntimeKey } from "@/lib/runtime-switch"
+import { wasDirectoryRequested } from "@/lib/directoryRequests"
+import { spaceProjectDirectoryOf } from "@/lib/spaces/spaces-store"
 
 type CatalogRuntime = { key: string; sdk: ReturnType<typeof opencodeClient.getSdkClient> }
 
@@ -48,6 +50,12 @@ async function reloadCatalog(
 
 const CATALOG_RELOAD_DEBOUNCE_MS = 250
 
+const wasOpened = (directory: string): boolean => {
+  if (wasDirectoryRequested(directory)) return true
+  const hostProject = spaceProjectDirectoryOf(directory)
+  return hostProject !== null && wasDirectoryRequested(hostProject)
+}
+
 const pendingCatalogReloads = new Map<CatalogKind, Set<string>>()
 
 const pendingCatalogCurrentKinds = new Set<CatalogKind>()
@@ -78,7 +86,9 @@ export function scheduleCatalogReload(
     catalogReloadTimer = null
     const scheduledRuntime = pendingCatalogRuntime
     pendingCatalogRuntime = null
-    const reloads = [...pendingCatalogReloads.entries()]
+    const reloads = [...pendingCatalogReloads.entries()].map(([kind, directories]) => (
+      [kind, new Set([...directories].filter(wasOpened))] as const
+    ))
     const currentKinds = new Set(pendingCatalogCurrentKinds)
     pendingCatalogReloads.clear()
     pendingCatalogCurrentKinds.clear()

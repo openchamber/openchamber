@@ -29,12 +29,23 @@ import { applyDevDockIdentity, applyDockBadge } from './dev-dock-identity.mjs';
 import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
+import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
+import { createQuitRisk } from './quit-risk.mjs';
+import { createDesktopServerService, isServerServiceEnabled, resolveNotifierPath, serverServiceSwitch, serviceAnswers, resolveServiceEntry, serviceBuildId, stopRunningService } from './server-service/desktop.mjs';
+import { createBackgroundServer, createServerServiceCommands } from './server-service/background.mjs';
+import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
+import { createNativeNotifier, createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
+import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
+import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
+import { serverServiceLabel } from './server-service/locales.mjs';
+import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
 import { parseExternalUrl } from './external-url-policy.mjs';
 import { createBrowserPanelDriver } from './browser-panel-driver.mjs';
 import {
+  APP_USER_MODEL_ID,
   BACKGROUND_START_ARG,
   DEEP_LINK_PROTOCOL,
   MIN_WINDOW_HEIGHT,
@@ -85,7 +96,7 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 import { COMMANDS_SAFE_FOR_REMOTE, isSplashColor, parseTrayLocale, redactHostsConfigForRemote } from './remote-page-policy.mjs';
 import { connectDefaultSshInstanceAtStartup, resolveDefaultSshInstanceId } from './startup-ssh.mjs';
-import { findReusableHostWindowIndex, normalizeNotificationInput, readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute } from './notification-host-routing.mjs';
+import { findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString, trackerItemClickArguments, resolveHostEntryForRuntimeKey, resolveWindowHostId, runtimeKeyForDeepLinkHost, stampForwardedNotification, windowRouteEvent, withWindowRoute, deepLinkHostForRuntimeKey } from './notification-host-routing.mjs';
 import { createTrackerItemClicks } from './notification-tracker-item.mjs';
 import { isPackagedUiRuntimeRequest } from './packaged-ui-routing.mjs';
 import { openWindowProjectInSshEditor } from './ssh-editor-url.mjs';
@@ -155,14 +166,12 @@ import { createRelayDevTunnelBridge } from './relay-dev-tunnel.mjs';
 import { parsePairingDeepLink } from './pairing-deep-link.mjs';
 import { attachRendererRecovery, takeSafeStart } from './renderer-recovery.mjs';
 import { initializeMainProcessLog } from './main-process-log.mjs';
-import { mintOutsideFileGrant } from '@openchamber/web/server/lib/fs/routes.js';
 import { openWindowsFolder } from '@openchamber/web/server/lib/fs/windows-shell-open.js';
 import { fetchUpdateNotes } from '@openchamber/web/server/lib/changelog/update-notes.js';
 import { compareVersions } from '@openchamber/web/server/lib/version-order.js';
 import { applyConnectAttemptTimeout } from '@openchamber/web/server/lib/network-defaults.js';
 import { isNetworkAccessBlocked } from '@openchamber/web/server/lib/enterprise-mode.js';
-import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
-import { issueDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
+import { createDesktopLocalClientToken } from '@openchamber/web/server/lib/client-auth/desktop-local-token.js';
 import { createLocalRuntimePreflight, desktopManagedProcessRegistryId } from './local-runtime-preflight.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -263,9 +272,6 @@ const readAppMetadata = () => {
 const APP_METADATA = readAppMetadata();
 const APP_VERSION = APP_METADATA.version;
 
-const DEFAULT_DESKTOP_PORT = 57123;
-const LOOPBACK_BIND_HOST = '127.0.0.1';
-const LAN_BIND_HOST = '0.0.0.0';
 const MINI_CHAT_WINDOW_WIDTH = 520;
 const MINI_CHAT_WINDOW_HEIGHT = 760;
 const MINI_CHAT_MIN_WINDOW_WIDTH = 360;
@@ -282,7 +288,6 @@ const INSTALLED_APPS_CACHE_TTL_SECS = 60 * 60 * 24;
 const INSTALLED_APPS_CACHE_FILE = 'discovered-apps.json';
 const INSTALLED_APPS_CACHE_VERSION = 3;
 const LINUX_DESKTOP_ENTRIES_CACHE_TTL_MS = 30_000;
-const OPENCODE_SHUTDOWN_GRACE_MS = 100;
 const { autoUpdater } = updaterPkg;
 
 const state = {
@@ -370,35 +375,19 @@ const shouldHideMainWindowToTray = (browserWindow) => {
   return readSettingsRoot().desktopMinimizeToTrayEnabled === true;
 };
 
-const quitRisk = {
-  hasActiveTunnel: false,
-  hasRunningScheduledTasks: false,
-  hasEnabledScheduledTasks: false,
-  runningScheduledTasksCount: 0,
-  enabledScheduledTasksCount: 0,
+const quitRisk = createQuitRisk({ getServerHandle: () => state.serverHandle, getServerUrl: () => state.sidecarUrl });
+const macLoginAgent = process.platform === 'darwin' && app.isPackaged ? createMacLoginAgent({ app, mainExecutable: process.execPath }) : { available: false };
+let macAgentAtStart = null;
+let attachedToRunningService = false;
+const serverServiceEnabled = () => {
+  if (serverServiceSwitch() === 'off') return false;
+  return attachedToRunningService || isServerServiceEnabled({ packaged: app.isPackaged }) || (macAgentAtStart ??= macLoginAgent.available && macLoginAgent.enabled());
 };
-
-const shouldRequireQuitConfirmation = () =>
-  quitRisk.hasActiveTunnel
-  || quitRisk.hasRunningScheduledTasks
-  || quitRisk.hasEnabledScheduledTasks;
-
-const quitConfirmationMessage = () => {
-  const reasons = [];
-  if (quitRisk.hasActiveTunnel) {
-    reasons.push('an active tunnel');
-  }
-  if (quitRisk.runningScheduledTasksCount > 0) {
-    reasons.push(`${quitRisk.runningScheduledTasksCount} running scheduled task${quitRisk.runningScheduledTasksCount === 1 ? '' : 's'}`);
-  }
-  if (quitRisk.enabledScheduledTasksCount > 0) {
-    reasons.push(`${quitRisk.enabledScheduledTasksCount} enabled scheduled task${quitRisk.enabledScheduledTasksCount === 1 ? '' : 's'}`);
-  }
-  if (reasons.length === 0) {
-    return 'Background processes (sidecar, SSH sessions) will be stopped.';
-  }
-  return `OpenChamber detected ${reasons.join(', ')}. Quitting now will stop sidecar/background processes and may interrupt pending work.`;
-};
+const backgroundServer = createBackgroundServer({ isServiceEnabled: serverServiceEnabled, readSettingsRoot, mutateSettingsRoot: (mutator) => mutateSettingsRoot(mutator) });
+const quitAndStopServer = () => void requestQuitWithConfirmation({ stopServer: true });
+const serverServiceCommands = createServerServiceCommands({ background: backgroundServer, getHandle: () => state.serverHandle, quitAndStopServer, onKeepRunningChanged: () => reconcileMacLoginItem() });
+const usesMacLoginAgent = () => macLoginAgent.available && serverServiceEnabled() && backgroundServer.keepsRunning();
+const reconcileMacLoginItem = () => reconcileMacLoginItems({ app, agent: macLoginAgent, wantsAgent: usesMacLoginAgent(), backgroundArg: BACKGROUND_START_ARG, log });
 
 const shutdownBackgroundServices = () => {
   if (!state.backgroundShutdownPromise) {
@@ -519,13 +508,15 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   if (state.quitInProgress) return;
   state.quitInProgress = true;
   log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit });
+  const installAfterQuit = !relaunch && installOnQuit && state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
+  if (installAfterQuit) state.stopServerOnQuit = true;
 
   try {
     await prepareForQuit();
   } catch (error) {
     log.warn('[electron] background shutdown failed:', error);
   } finally {
-    if (!relaunch && installOnQuit && tryInstallUpdateOnQuit({
+    if (installAfterQuit && tryInstallUpdateOnQuit({
       app, autoUpdater, state, log, readAutoUpdateEnabled: isDesktopAutoUpdateEnabled, isLinuxPackageInstall,
       onFallbackExit: () => app.exit(0),
     })) {
@@ -542,11 +533,17 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   });
 }
 
-const requestQuitWithConfirmation = async () => {
-  await refreshQuitRiskFlags();
+const requestQuitWithConfirmation = async ({ stopServer = false } = {}) => {
+  const proceed = () => {
+    if (stopServer) state.stopServerOnQuit = true;
+    return performConfirmedQuit();
+  };
+  const installsUpdate = state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
+  if (!stopServer && !installsUpdate && keepsServerAfterQuit()) return proceed();
+  await quitRisk.refresh();
 
-  if (!shouldRequireQuitConfirmation()) {
-    performConfirmedQuit();
+  if (!quitRisk.requiresConfirmation()) {
+    proceed();
     return;
   }
 
@@ -570,69 +567,18 @@ const requestQuitWithConfirmation = async () => {
       type: 'warning',
       title: 'Quit OpenChamber?',
       message: 'Quit OpenChamber?',
-      detail: quitConfirmationMessage(),
+      detail: quitRisk.message(),
       buttons: ['Quit', 'Cancel'],
       defaultId: 1,
       cancelId: 1,
     });
     state.quitConfirmationPending = false;
     if (result.response === 0) {
-      performConfirmedQuit();
+      proceed();
     }
   } catch (error) {
     state.quitConfirmationPending = false;
     log.warn('[electron] quit confirmation dialog failed:', error);
-  }
-};
-
-const refreshQuitRiskFlags = async () => {
-  if (state.serverHandle && typeof state.serverHandle.getQuitRiskStatus === 'function') {
-    try {
-      const status = await state.serverHandle.getQuitRiskStatus();
-      const scheduled = status?.scheduledTasks;
-      if (scheduled && typeof scheduled === 'object') {
-        const enabledCount = Number(scheduled.enabledScheduledTasksCount ?? 0);
-        const runningCount = Number(scheduled.runningScheduledTasksCount ?? 0);
-        quitRisk.enabledScheduledTasksCount = Number.isFinite(enabledCount) ? enabledCount : 0;
-        quitRisk.runningScheduledTasksCount = Number.isFinite(runningCount) ? runningCount : 0;
-        quitRisk.hasEnabledScheduledTasks = Boolean(scheduled.hasEnabledScheduledTasks) || quitRisk.enabledScheduledTasksCount > 0;
-        quitRisk.hasRunningScheduledTasks = Boolean(scheduled.hasRunningScheduledTasks) || quitRisk.runningScheduledTasksCount > 0;
-      }
-      quitRisk.hasActiveTunnel = Boolean(status?.tunnel?.active);
-      return;
-    } catch {
-    }
-  }
-
-  const base = typeof state.sidecarUrl === 'string' ? state.sidecarUrl.trim().replace(/\/$/, '') : '';
-  if (!base) return;
-
-  const scheduledUrl = `${base}/api/openchamber/scheduled-tasks/status`;
-  const tunnelUrl = `${base}/api/openchamber/tunnel/status`;
-
-  const fetchJson = async (url) => {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
-      if (!response.ok) return null;
-      return await response.json();
-    } catch {
-      return null;
-    }
-  };
-
-  const [scheduled, tunnel] = await Promise.all([fetchJson(scheduledUrl), fetchJson(tunnelUrl)]);
-
-  if (scheduled && typeof scheduled === 'object') {
-    const enabledCount = Number(scheduled.enabledScheduledTasksCount ?? 0);
-    const runningCount = Number(scheduled.runningScheduledTasksCount ?? 0);
-    quitRisk.enabledScheduledTasksCount = Number.isFinite(enabledCount) ? enabledCount : 0;
-    quitRisk.runningScheduledTasksCount = Number.isFinite(runningCount) ? runningCount : 0;
-    quitRisk.hasEnabledScheduledTasks = Boolean(scheduled.hasEnabledScheduledTasks) || quitRisk.enabledScheduledTasksCount > 0;
-    quitRisk.hasRunningScheduledTasks = Boolean(scheduled.hasRunningScheduledTasks) || quitRisk.runningScheduledTasksCount > 0;
-  }
-
-  if (tunnel && typeof tunnel === 'object') {
-    quitRisk.hasActiveTunnel = Boolean(tunnel.active);
   }
 };
 
@@ -849,33 +795,6 @@ const waitForHealth = async (url, timeoutMs = 20_000, initialPollMs = 250, maxPo
   return false;
 };
 
-const pickUnusedPort = async (host = '127.0.0.1') => {
-  const net = await import('node:net');
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.listen(0, host, () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-    server.on('error', reject);
-  });
-};
-
-const isPortFree = async (port, host = '127.0.0.1') => {
-  if (!Number.isFinite(port) || port <= 0) return false;
-  const net = await import('node:net');
-  return await new Promise((resolve) => {
-    const test = net.createServer();
-    const done = (value) => {
-      try { test.close(); } catch {}
-      resolve(value);
-    };
-    test.once('error', () => done(false));
-    test.listen(port, host, () => done(true));
-  });
-};
-
 const detectLanIPv4Address = async () => {
   const ip = await new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
@@ -911,7 +830,7 @@ const detectLanIPv4Address = async () => {
 };
 
 const buildLocalUrl = (port) => `http://127.0.0.1:${port}`;
-const localPreflight = createLocalRuntimePreflight({ getWebRequest: () => session.defaultSession.webRequest, issueToken: issueDesktopLocalClientToken, isPortFree, pickUnusedPort, defaultPort: DEFAULT_DESKTOP_PORT, ipcMain, isMainWindowSender: (sender) => state.mainWindow?.webContents === sender });
+const localPreflight = createLocalRuntimePreflight({ getWebRequest: () => session.defaultSession.webRequest, issueToken: createDesktopLocalClientToken, isPortFree, pickUnusedPort, defaultPort: DEFAULT_DESKTOP_PORT, ipcMain, isMainWindowSender: (sender) => state.mainWindow?.webContents === sender });
 
 const resourceRoot = () => isDev ? path.join(__dirname, 'resources') : process.resourcesPath;
 const resolveWebDistDir = () => path.join(resourceRoot(), 'web-dist');
@@ -1212,8 +1131,15 @@ const activeNotifications = new Set();
 const nativeNotificationClaims = new Map();
 const NATIVE_NOTIFICATION_DEDUPE_TTL_MS = 5000;
 const deliveredNotificationIdsBySession = new Map();
+const macNotifier = process.platform === 'darwin' && app.isPackaged
+  ? createNativeNotifier({ binary: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }), appId: '', log }) : null;
+const notificationClicks = createNotificationClicks({ protocol: DEEP_LINK_PROTOCOL });
+const sessionsWithHelperNotifications = new Set();
+let resolveServerHandle = () => {};
+const serverHandleReady = new Promise((resolve) => { resolveServerHandle = resolve; });
 
 const clearSessionNotifications = (sessionId) => {
+  if (sessionsWithHelperNotifications.delete(sessionId)) macNotifier.removeSessions([sessionId]);
   const ids = deliveredNotificationIdsBySession.get(sessionId);
   if (!ids) return;
   deliveredNotificationIdsBySession.delete(sessionId);
@@ -1272,13 +1198,33 @@ const maybeShowNativeNotification = (rawInput) => {
   const sessionId = typeof payload.sessionId === 'string' && payload.sessionId.trim()
     ? payload.sessionId.trim()
     : null;
-  const directory = typeof payload.directory === 'string' && payload.directory.trim()
-    ? payload.directory.trim()
-    : null;
   const runtimeKey = readTrimmedString(payload.runtimeKey) || null;
 
   const notificationId = globalThis.crypto.randomUUID();
-  const notification = new Notification({
+  let notification = null;
+  const release = () => { activeNotifications.delete(notification); };
+  const onClick = () => {
+    if (!sessionId && trackerItemClicks.openFromNotification(trackerItemClickArguments(payload, runtimeKey), release)) return;
+    const receivingKey = readTrimmedString(primaryEventWindow()?.__ocRuntimeKey);
+    if (!runtimeKey || !receivingKey || runtimeKey === receivingKey) {
+      focusForegroundWindow();
+    } else if (process.platform === 'darwin') {
+      app.focus({ steal: true });
+    }
+    const sessionTarget = notificationOpenSessionPayload(payload);
+    if (sessionTarget) emitToPrimaryWindow('openchamber:open-session', sessionTarget);
+    release();
+  };
+
+  if (macNotifier?.available) {
+    const tag = readTrimmedString(payload.tag) || null;
+    const url = notificationClicks.link(notificationId, onClick, { sessionId: sessionId ?? '', hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) });
+    macNotifier.show({ title, body, sessionId, tag, id: notificationId, url, sound: 'Glass' });
+    if (sessionId) sessionsWithHelperNotifications.add(sessionId);
+    return;
+  }
+
+  notification = new Notification({
     id: notificationId,
     title,
     body,
@@ -1292,23 +1238,7 @@ const maybeShowNativeNotification = (rawInput) => {
   }
 
   activeNotifications.add(notification);
-  const release = () => { activeNotifications.delete(notification); };
-
-  notification.on('click', () => {
-    if (!sessionId && trackerItemClicks.openFromNotification({ itemUrl: payload.itemUrl, directory, runtimeKey }, release)) return;
-    const receivingKey = readTrimmedString(primaryEventWindow()?.__ocRuntimeKey);
-    if (!runtimeKey || !receivingKey || runtimeKey === receivingKey) {
-      focusForegroundWindow();
-    } else if (process.platform === 'darwin') {
-      app.focus({ steal: true });
-    }
-    if (sessionId) {
-      const openSessionPayload = { sessionId, directory };
-      if (runtimeKey) openSessionPayload.runtimeKey = runtimeKey;
-      emitToPrimaryWindow('openchamber:open-session', openSessionPayload);
-    }
-    release();
-  });
+  notification.on('click', onClick);
   notification.on('close', release);
   notification.on('failed', release);
 
@@ -1320,30 +1250,13 @@ const mapUpdaterProgressEvent = (payload) => ({
   data: payload.data,
 });
 
-import { pathLooksUserConfigured, mergePathValues } from '@openchamber/web/server/lib/opencode/path-utils.js';
+import { applyLoginShellEnvironment } from './login-shell-environment.mjs';
 import { provideLoginShellEnvSnapshot } from '@openchamber/web/server/lib/opencode/login-shell-env.js';
 
 const inheritUserShellEnv = async () => {
   const shellEnv = await startShellEnvironmentProbe();
   provideLoginShellEnvSnapshot(shellEnv);
-  if (!shellEnv) return;
-
-  const homeDir = os.homedir();
-  const currentPath = process.env.PATH || '';
-  const delimiter = process.platform === 'win32' ? ';' : ':';
-  const currentPathLooksUserConfigured = pathLooksUserConfigured(currentPath, homeDir, delimiter);
-
-  for (const [key, value] of Object.entries(shellEnv)) {
-    if (key === 'PATH' || key === 'ARGV0') continue;
-    if (typeof process.env[key] === 'undefined') {
-      process.env[key] = value;
-    }
-  }
-
-  const shellPath = typeof shellEnv.PATH === 'string' ? shellEnv.PATH : '';
-  if ((process.platform === 'win32' || !currentPathLooksUserConfigured) && shellPath) {
-    process.env.PATH = mergePathValues(shellPath, currentPath, delimiter);
-  }
+  applyLoginShellEnvironment(process.env, shellEnv);
 };
 
 const shouldSkipLocalServer = async () => {
@@ -1351,196 +1264,165 @@ const shouldSkipLocalServer = async () => {
   return process.env.OPENCHAMBER_SKIP_LOCAL_SERVER === '1';
 };
 
+const localDesktopUpdater = {
+  check: async () => {
+    const updateInfo = await handleInvoke(null, 'desktop_check_for_updates');
+    return isLinuxPackageInstall() ? { ...updateInfo, installBlocked: 'desktop-host' } : updateInfo;
+  },
+  install: async () => {
+    const updateInfo = await handleInvoke(null, 'desktop_check_for_updates');
+    if (!updateInfo.available) return updateInfo;
+    if (isLinuxPackageInstall()) return { ...updateInfo, installBlocked: 'desktop-host' };
+    await handleInvoke(null, 'desktop_download_and_install_update');
+    return updateInfo;
+  },
+  restart: () => handleInvoke(null, 'desktop_restart'),
+};
+const localRuntimeConfig = () => ({ apiBaseUrl: state.apiBaseUrl || '', requestHeaders: sanitizeRuntimeRequestHeaders(state.requestHeaders || {}) });
+const showLocalNotification = (payload) => maybeShowNativeNotification({ ...payload, runtimeKey: 'local' });
+const localServerPaths = () => ({
+  distDir: resolveWebDistDir(),
+  registryId: desktopManagedProcessRegistryId(app),
+  opencodeCwd: resolveManagedOpenCodeCwd({ env: process.env, homedir: () => os.homedir() }),
+  builtInExtensionsDir: app.isPackaged
+    ? path.join(app.getAppPath().endsWith('.asar') ? `${app.getAppPath()}.unpacked` : app.getAppPath(), 'node_modules/@openchamber/web/build/server/built-in-extensions')
+    : undefined,
+});
+
+const startEmbeddedServer = async (config) => {
+  const paths = localServerPaths();
+  const chosenPort = await localPreflight.choosePort(config.storedPort, config.bindHost);
+  applyLocalServerEnv(process.env, config, paths);
+  const { startWebUiServer } = await import('@openchamber/web/server/index.js');
+  const handle = await startWebUiServer({
+    port: chosenPort,
+    host: config.bindHost,
+    uiPassword: config.uiPassword,
+    desktopClientToken: localPreflight.ownToken(),
+    attachSignals: false,
+    exitOnShutdown: false,
+    apiOnly: false,
+    builtInExtensionsDir: paths.builtInExtensionsDir,
+    onDesktopNotification: showLocalNotification,
+    getIsWindowFocused: isAnyWindowFocused,
+    getDesktopRuntimeConfig: localRuntimeConfig,
+    desktopUpdater: localDesktopUpdater,
+  });
+  await mutateSettingsRoot((root) => {
+    root.desktopLocalPort = handle.getPort();
+  }).catch((error) => log.warn('[electron] could not save the local server port:', error));
+  return handle;
+};
+
+const startServerService = async (serverConfig) => {
+  const entryPath = resolveServiceEntry(__dirname);
+  const service = createDesktopServerService({
+    app,
+    BrowserWindow,
+    webRequest: session.defaultSession.webRequest,
+    launch: {
+      ...localServerPaths(),
+      entryPath,
+      userDataDir: app.getPath('userData'),
+      settingsPath: settingsFilePath(),
+      appVersion: APP_VERSION,
+      buildId: serviceBuildId(APP_VERSION, entryPath),
+      packaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      loginShellEnv: await startShellEnvironmentProbe().catch(() => null),
+      keepRunning: false,
+      serverConfig,
+      notifierPath: resolveNotifierPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }),
+      appId: process.platform === 'win32' ? APP_USER_MODEL_ID : 'OpenChamber',
+    },
+    logsDir: app.getPath('logs'),
+    clientToken: localPreflight.ownToken(),
+    getRuntimeConfig: localRuntimeConfig,
+    onNotification: showLocalNotification,
+    onSessionsNotifiedWithoutMain: (sessionIds) => {
+      if (macNotifier?.available) for (const sessionId of sessionIds) sessionsWithHelperNotifications.add(sessionId);
+    },
+    updater: localDesktopUpdater,
+    onPortChanged: () => void handleInvoke(null, 'desktop_restart'),
+    onInstallChanged: () => void performConfirmedQuit({ relaunch: true, installOnQuit: false }),
+    onGaveUp: () => log.warn('[service] the OpenChamber server could not be restarted'),
+    log,
+  });
+  state.startingServer = service.handle;
+  const { bootStatusSnapshot } = await service.start().finally(() => {
+    state.startingServer = null;
+  });
+  state.bootStatusSnapshot = bootStatusSnapshot;
+  state.pushServerHostState = service.pushHostState;
+  return service.handle;
+};
+
+const takeBootStatusSnapshot = () => {
+  const snapshot = state.bootStatusSnapshot ?? null;
+  state.bootStatusSnapshot = null;
+  return snapshot;
+};
+
 const spawnLocalServer = async () => {
   const serverStartedAt = performance.now();
   recordElectronStartupPerformance('electron.server.start');
   await inheritUserShellEnv();
-  await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 }).then(() => { if (state.quitInProgress) throw new Error('quit before the local server started'); });
+  if (!(await state.warmServiceProbe)) await localPreflight.afterStartupContent(state.earlyNavigation?.loaded, { afterLoadMs: 400, capMs: 1500 });
+  if (state.quitInProgress) throw new Error('quit before the local server started');
   const settings = readSettingsRoot();
-  const storedPort = Number.isFinite(settings.desktopLocalPort) ? settings.desktopLocalPort : null;
-  const lanAccessEnabled = settings.desktopLanAccessEnabled === true;
   setDesktopKeepAwakeActive(settings.desktopKeepAwakeEnabled === true);
-  const desktopUiPassword = typeof settings.desktopUiPassword === 'string' ? settings.desktopUiPassword.trim() : '';
-  const lanAccessBlockedByEnterprise = lanAccessEnabled && isNetworkAccessBlocked();
-  const lanAccessBlockedByMissingPassword = lanAccessEnabled && !lanAccessBlockedByEnterprise && !desktopUiPassword;
-  const effectiveLanAccessEnabled = lanAccessEnabled && !lanAccessBlockedByEnterprise && !lanAccessBlockedByMissingPassword;
-  const bindHost = effectiveLanAccessEnabled ? LAN_BIND_HOST : LOOPBACK_BIND_HOST;
-  if (lanAccessBlockedByEnterprise) {
-    log.warn('[desktop] LAN access is turned off by enterprise mode; starting on loopback only.');
-  } else if (lanAccessBlockedByMissingPassword) {
-    log.warn('[desktop] LAN access was requested without a desktop UI password; starting on loopback only.');
-  }
+  const config = resolveLocalServerConfig(settings, { isNetworkAccessBlocked });
+  const warning = lanBlockedWarning(config.lanBlockedReason);
+  if (warning) log.warn(warning);
 
   localPreflight.markServerOwned();
-  const chosenPort = await localPreflight.choosePort(storedPort, bindHost);
-
-  if (!lanAccessBlockedByEnterprise && !lanAccessBlockedByMissingPassword) {
-    delete process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON;
+  const appImageKeepsServerInMain = process.platform === 'linux' && Boolean(process.env.APPIMAGE) && serverServiceSwitch() !== 'on';
+  if (serverServiceSwitch() === 'off' || appImageKeepsServerInMain) {
+    await stopRunningService({ userDataDir: app.getPath('userData'), log });
+  } else if (!serverServiceEnabled() && await serviceAnswers(app.getPath('userData'))) {
+    attachedToRunningService = true;
+    applyApplicationMenu();
   }
-  if (!desktopUiPassword) {
-    delete process.env.OPENCHAMBER_UI_PASSWORD;
-  }
-  assignInjectedEnv(process.env, {
-    OPENCHAMBER_HOST: bindHost,
-    OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: effectiveLanAccessEnabled ? 'true' : 'false',
-    OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON: lanAccessBlockedByEnterprise
-      ? 'enterprise-mode'
-      : lanAccessBlockedByMissingPassword ? 'missing-password' : undefined,
-    OPENCHAMBER_DIST_DIR: resolveWebDistDir(),
-    OPENCHAMBER_RUNTIME: 'desktop',
-    OPENCHAMBER_DESKTOP_REGISTRY_ID: desktopManagedProcessRegistryId(app),
-    OPENCHAMBER_OPENCODE_CWD: resolveManagedOpenCodeCwd({
-      env: process.env,
-      homedir: () => os.homedir(),
-    }),
-    OPENCHAMBER_DESKTOP_NOTIFY: 'true',
-    OPENCHAMBER_UI_PASSWORD: desktopUiPassword || undefined,
-    OPENCHAMBER_SKIP_API_COMPRESSION: process.env.OPENCHAMBER_SKIP_API_COMPRESSION || 'true',
-    NO_PROXY: process.env.NO_PROXY || 'localhost,127.0.0.1',
-    no_proxy: process.env.no_proxy || 'localhost,127.0.0.1',
-  });
-
-  const { startWebUiServer } = await import('@openchamber/web/server/index.js');
-
-  const handle = await startWebUiServer({
-    port: chosenPort,
-    host: bindHost,
-    uiPassword: desktopUiPassword || null,
-    attachSignals: false,
-    exitOnShutdown: false,
-    apiOnly: false,
-    builtInExtensionsDir: app.isPackaged
-      ? path.join(app.getAppPath().endsWith('.asar') ? `${app.getAppPath()}.unpacked` : app.getAppPath(), 'node_modules/@openchamber/web/build/server/built-in-extensions')
-      : undefined,
-    onDesktopNotification: (payload) => maybeShowNativeNotification({ ...payload, runtimeKey: 'local' }),
-    getIsWindowFocused: isAnyWindowFocused,
-    getDesktopRuntimeConfig: () => ({
-      apiBaseUrl: state.apiBaseUrl || '',
-      requestHeaders: sanitizeRuntimeRequestHeaders(state.requestHeaders || {}),
-    }),
-    desktopUpdater: {
-      check: async () => {
-        const updateInfo = await handleInvoke(null, 'desktop_check_for_updates');
-        return isLinuxPackageInstall() ? { ...updateInfo, installBlocked: 'desktop-host' } : updateInfo;
-      },
-      install: async () => {
-        const updateInfo = await handleInvoke(null, 'desktop_check_for_updates');
-        if (!updateInfo.available) return updateInfo;
-        if (isLinuxPackageInstall()) return { ...updateInfo, installBlocked: 'desktop-host' };
-        await handleInvoke(null, 'desktop_download_and_install_update');
-        return updateInfo;
-      },
-      restart: () => handleInvoke(null, 'desktop_restart'),
-    },
-  });
-
-  const port = handle.getPort();
-  const url = buildLocalUrl(port);
-
+  const handle = serverServiceEnabled() ? await startServerService(config) : await startEmbeddedServer(config);
+  reconcileMacLoginItem();
+  const url = buildLocalUrl(handle.getPort());
   state.serverHandle = handle;
+  resolveServerHandle(handle);
   state.sidecarUrl = url;
+  if (state.bootStatusSnapshot) emitToWindow(state.mainWindow, 'openchamber:boot-session-status-ready');
   recordElectronStartupPerformance('electron.server.ready', {
     durationMs: performance.now() - serverStartedAt,
   });
-
-  await mutateSettingsRoot((root) => {
-    root.desktopLocalPort = port;
-  }).catch((error) => log.warn('[electron] could not save the local server port:', error));
-
   return url;
 };
 
-const launchDetachedOpenCodeKiller = (processInfo) => {
-  if (!processInfo?.managed) return;
-  const pid = Number(processInfo.pid);
-  const port = Number(processInfo.port);
-  const hasPid = Number.isFinite(pid) && pid > 0;
-  const hasPort = Number.isFinite(port) && port > 0;
-  if (!hasPid && !hasPort) return;
-  const normalizedPid = hasPid ? String(Math.trunc(pid)) : '0';
-  const normalizedPort = Number.isFinite(port) && port > 0 ? String(Math.trunc(port)) : '0';
+const keepsServerAfterQuit = () => backgroundServer.keepsRunning() && !state.stopServerOnQuit && !state.updateInstallPending;
 
-  if (process.platform === 'win32') {
-    if (!hasPid) return;
-    const script = `
-$ErrorActionPreference = 'SilentlyContinue'
-$targetPid = ${normalizedPid}
-$graceMs = ${Math.max(0, Math.trunc(OPENCODE_SHUTDOWN_GRACE_MS))}
-function Stop-ProcessTree([int]$processId, [bool]$force) {
-  if ($processId -le 0) { return }
-  $children = Get-CimInstance Win32_Process -Filter "ParentProcessId=$processId"
-  foreach ($child in $children) {
-    Stop-ProcessTree ([int]$child.ProcessId) $force
-  }
-  if ($force) {
-    Stop-Process -Id $processId -Force
-  } else {
-    Stop-Process -Id $processId
-  }
-}
-Stop-ProcessTree $targetPid $false
-Start-Sleep -Milliseconds $graceMs
-Stop-ProcessTree $targetPid $true
-`;
-    const encodedScript = Buffer.from(script, 'utf16le').toString('base64');
-    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const child = spawn(powershell, [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-WindowStyle',
-      'Hidden',
-      '-EncodedCommand',
-      encodedScript,
-    ], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    child.unref();
-    return;
-  }
-
-  if (hasPid) {
-    try {
-      process.kill(-pid, 'SIGTERM');
-    } catch {
-    }
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-    }
-  }
-
-  const script = [
-    'pid="$1"',
-    'port="$2"',
-    'grace="$3"',
-    'if [ "$pid" -gt 0 ] 2>/dev/null; then kill -TERM "$pid" 2>/dev/null; kill -TERM "-$pid" 2>/dev/null; fi',
-    'sleep "$grace"',
-    'if [ "$pid" -gt 0 ] 2>/dev/null; then kill -KILL "-$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null; fi',
-    'if [ "$port" -gt 0 ] 2>/dev/null && command -v lsof >/dev/null 2>&1; then for target in $(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null; lsof -ti ":$port" 2>/dev/null); do [ "$target" = "$$" ] || kill -KILL "$target" 2>/dev/null; done; fi',
-  ].join('; ');
-  const child = spawn('/bin/sh', ['-c', script, 'openchamber-opencode-killer', normalizedPid, normalizedPort, String(OPENCODE_SHUTDOWN_GRACE_MS / 1000)], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  child.unref();
-};
+const STARTING_SERVER_STOP_LIMIT_MS = 15_000;
 
 const killSidecar = async () => {
   const handle = state.serverHandle;
   state.serverHandle = null;
   state.sidecarUrl = null;
+  const starting = state.startingServer;
+  const stopAsked = state.stopServerOnQuit || state.updateInstallPending;
+  if (!handle && serverServiceEnabled() && (stopAsked || (!keepsServerAfterQuit() && process.env.OPENCHAMBER_SKIP_LOCAL_SERVER !== '1'))) {
+    const stopping = starting ? starting.stop() : stopRunningService({ userDataDir: app.getPath('userData'), log });
+    await Promise.race([stopping, new Promise((resolve) => setTimeout(resolve, STARTING_SERVER_STOP_LIMIT_MS))])
+      .catch((error) => log.warn('[service] could not stop the starting server:', error?.message || error));
+  }
   if (!handle) return;
+  if (handle.detach && keepsServerAfterQuit()) return handle.detach();
 
   await stopEmbeddedServer(handle, {
     launchFallback: launchDetachedOpenCodeKiller,
     warn: (error) => log.warn('[electron] embedded server shutdown failed:', error),
   });
+};
+
+const mintLocalOutsideFileGrant = async (filePath) => {
+  if (!state.serverHandle) throw new Error('The local server is not running');
+  return state.serverHandle.mintOutsideFileGrant(filePath, ['stat', 'read', 'raw']);
 };
 
 const buildInitScript = (localOrigin, bootOutcome, apiBaseUrl = '', clientToken = '', requestHeaders = {}) => {
@@ -1838,6 +1720,27 @@ const readDeepLinkQueryParam = (raw, name) => {
   }
 };
 
+const openNotificationLink = async ({ value: id, raw }) => {
+  const sessionId = readDeepLinkQueryParam(raw, 'session');
+  const mainWindowWaits = Boolean(state.mainWindow && !state.mainWindow.isDestroyed())
+    && !(isMainWindowReadyForDeepLink() && mainWindowSessionLinkGate.isListening());
+  const waitForWindow = Boolean(sessionId) && (!primaryEventWindow() || mainWindowWaits);
+  if (!waitForWindow && notificationClicks.click(id)) return;
+  if (sessionId) {
+    const sessionLink = new URL(`${DEEP_LINK_PROTOCOL}://session/${encodeURIComponent(sessionId)}`);
+    for (const name of ['host', 'message']) {
+      const value = readDeepLinkQueryParam(raw, name);
+      if (value) sessionLink.searchParams.set(name, value);
+    }
+    handleDeepLinks([sessionLink.href]);
+    return;
+  }
+  const handle = await Promise.race([serverHandleReady, new Promise((resolve) => setTimeout(resolve, 30_000, null))]);
+  const target = await handle?.takeNotificationClick?.(id);
+  if (target && trackerItemClicks.openFromNotification({ itemUrl: target.itemUrl, directory: target.directory, runtimeKey: LOCAL_HOST_ID }, () => {})) return;
+  focusForegroundWindow();
+};
+
 const pendingHostActions = [];
 
 const queueHostAction = (action) => {
@@ -1952,6 +1855,10 @@ const dispatchDeepLink = (link) => {
     emitToPrimaryWindow('openchamber:open-session', sessionDeepLinkTarget(link));
     return;
   }
+  if (link.type === NOTIFICATION_LINK_TYPE) {
+    void openNotificationLink(link);
+    return;
+  }
   if (link.type === 'extensions') {
     const url = extensionInstallUrl(link);
     if (!url) {
@@ -1996,6 +1903,10 @@ const handleDeepLinks = (urls) => {
   for (const raw of urls) {
     const parsed = parseDeepLink(raw);
     if (!parsed) continue;
+    if (parsed.type === NOTIFICATION_LINK_TYPE) {
+      dispatchDeepLink(parsed);
+      continue;
+    }
     if (isMainWindowReadyForDeepLink() && ((parsed.type !== 'session' && parsed.type !== 'extensions') || mainWindowSessionLinkGate.isListening())) {
       dispatchDeepLink(parsed);
     } else {
@@ -2546,7 +2457,9 @@ const startEarlyMainNavigation = (url) => {
   loaded.catch(() => {});
   const early = { window: mainWindow, url, loaded, initScript: null };
   state.earlyNavigation = early;
-  void localPreflight.predictOrigin(readSettingsRoot().desktopLocalPort, LOOPBACK_BIND_HOST, buildLocalUrl).then((origin) => {
+  const serviceRuns = serverServiceEnabled() ? serviceAnswers(app.getPath('userData')) : Promise.resolve(false);
+  state.warmServiceProbe = serviceRuns;
+  void serviceRuns.then((storedPortServedByUs) => localPreflight.predictOrigin(readSettingsRoot().desktopLocalPort, LOOPBACK_BIND_HOST, buildLocalUrl, { storedPortServedByUs })).then((origin) => {
     if (state.earlyNavigation !== early || mainWindow.isDestroyed()) return;
     const bootOutcome = computeBootOutcome({ envTargetUrl: null, probe: null, config: readDesktopHostsConfig(), localAvailable: true });
     applyMainRuntimeConfig(url, origin, bootOutcome, { apiBaseUrl: origin, clientToken: localPreflight.ownToken(), requestHeaders: {} });
@@ -2584,6 +2497,7 @@ const applyMainRuntimeConfig = (url, localOrigin, bootOutcome, runtimeConfig) =>
   const rendererRuntimeConfig = buildRendererRuntimeConfig(url, { apiBaseUrl: state.apiBaseUrl || '', clientToken: state.clientToken || '', requestHeaders: state.requestHeaders || {} });
   const { apiBaseUrl, clientToken, requestHeaders } = rendererRuntimeConfig;
   state.initScript = buildInitScript(localOrigin, state.bootOutcome, apiBaseUrl, clientToken, requestHeaders);
+  void state.pushServerHostState?.();
   syncMainWindowInitScript(state.initScript);
   const mainWindow = state.mainWindow;
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -2623,6 +2537,7 @@ const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig =
 };
 
 const openMainWindow = async () => {
+  state.mainWindowRequested = true;
   if (!state.startupResolved) {
     await initialStartup.promise;
     if (state.mainWindow && !state.mainWindow.isDestroyed()) return state.mainWindow;
@@ -3613,6 +3528,7 @@ const trayLocaleRouter = createTrayLocaleRouter((locale) => state.trayController
 const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), log });
 
 const handleInvoke = async (browserWindow, command, args = {}) => {
+  if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
   if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
   switch (command) {
@@ -3686,6 +3602,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         return { supported: true, enabled: await readLinuxAutostartEnabled() };
       }
       if (process.platform !== 'darwin' && process.platform !== 'win32') return { supported: false, enabled: false };
+      if (macLoginAgent.available && macLoginAgent.enabled()) return { supported: true, enabled: true };
       const settings = app.getLoginItemSettings(getLoginItemOptions());
       return { supported: true, enabled: settings.openAtLogin === true };
     }
@@ -3701,6 +3618,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       }
       if (process.platform !== 'darwin' && process.platform !== 'win32') return { supported: false, enabled: false };
       const enabled = args.enabled === true;
+      if (enabled && usesMacLoginAgent() && macLoginAgent.set(true)) return { supported: true, enabled: true };
+      if (macLoginAgent.available && macLoginAgent.enabled()) macLoginAgent.set(false);
       const settingsArgs = {
         openAtLogin: enabled,
         ...(process.platform === 'win32' ? getLoginItemOptions() : { args: enabled ? [BACKGROUND_START_ARG] : [] }),
@@ -4815,6 +4734,7 @@ const buildMacMenu = (locale = 'en') => {
         roleItem('hideOthers', 'hideOthers'),
         { type: 'separator' },
         roleItem('quit', 'quit'),
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4916,6 +4836,7 @@ const buildAutoHiddenMenu = (locale = 'en') => {
         { label: t('commandPalette'), accelerator: 'Ctrl+P', click: () => dispatchAction('command-palette') },
         { type: 'separator' },
         roleItem('quit', 'quit'),
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -4929,6 +4850,7 @@ const buildAutoHiddenMenu = (locale = 'en') => {
         { label: t('addWorkspace'), click: () => dispatchAction('change-workspace') },
         { type: 'separator' },
         roleItem('quit', 'quit'),
+        { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverServiceEnabled(), click: quitAndStopServer },
       ],
     },
     {
@@ -5095,6 +5017,12 @@ ipcMain.on('openchamber:take-safe-start', (event) => {
   event.returnValue = takeSafeStart(event.sender);
 });
 
+ipcMain.on('openchamber:take-boot-session-status', (event) => {
+  const senderWindow = BrowserWindow.fromWebContents(event.sender);
+  const ownWindow = isRuntimeConfigFrame(event.senderFrame) && senderWindow === state.mainWindow;
+  event.returnValue = ownWindow && sameOrigin(senderWindow.__ocRuntimeConfig?.apiBaseUrl || state.apiBaseUrl, state.sidecarUrl) ? takeBootStatusSnapshot() : null;
+});
+
 ipcMain.on('openchamber:read-runtime-config', (event) => {
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
   const windowConfig = senderWindow?.__ocRuntimeConfig;
@@ -5104,6 +5032,7 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
     clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
+    serverService: serverServiceEnabled(),
   } : null;
 });
 
@@ -5138,7 +5067,7 @@ ipcMain.handle('openchamber:dialog:open', async (event, options) => {
   const grantFilePath = async (filePath) => {
     if (options?.directory) return { path: filePath };
     try {
-      const grant = await mintOutsideFileGrant(filePath, { scopes: ['stat', 'read', 'raw'], fsPromises: fsp, path });
+      const grant = await mintLocalOutsideFileGrant(filePath);
       return { path: grant.path, outsideFileGrant: grant.outsideFileGrant, expiresAt: grant.expiresAt };
     } catch (error) {
       log.warn(`[ipc] failed to mint outside file grant: ${error?.message || error}`);
@@ -5166,7 +5095,7 @@ ipcMain.handle('openchamber:file:grant-existing', async (event, filePath) => {
     throw new Error('Path is required');
   }
 
-  const grant = await mintOutsideFileGrant(targetPath, { scopes: ['stat', 'read', 'raw'], fsPromises: fsp, path });
+  const grant = await mintLocalOutsideFileGrant(targetPath);
   return {
     path: grant.path,
     outsideFileGrant: grant.outsideFileGrant,
@@ -5231,7 +5160,7 @@ const setupTray = () => {
   }
   try {
     state.trayController = createTrayController({
-      ...assets, locale: readPreferredLocale(),
+      ...assets, locale: readPreferredLocale(), serverService: serverServiceEnabled,
       onAction: (action) => { void dispatchTrayAction(action); },
     });
     if (!state.trayFocusListener) {
@@ -5288,6 +5217,7 @@ const dispatchTrayAction = async (action) => {
     app.quit();
     return;
   }
+  if (action.type === 'quit-and-stop-server') return quitAndStopServer();
 
   if (action.type === 'hide-main-window') {
     const target = (state.mainWindow && !state.mainWindow.isDestroyed())
@@ -5460,6 +5390,7 @@ const scheduleCompileCacheSettle = () => {
 };
 
 app.whenReady().then(async () => {
+  requestPermissionWhilePresent({ app, focusedWindow: () => BrowserWindow.getFocusedWindow(), request: createPermissionRequest({ notifier: macNotifier, isEnabled: () => readSettingsRoot().nativeNotificationsEnabled === true, log }) });
   if (wasEarlyWindowClosed()) return;
   const loginItemSettings = readLoginItemSettings();
   const isBackgroundStart = shouldStartInBackground(loginItemSettings);
@@ -5484,6 +5415,7 @@ app.whenReady().then(async () => {
     void applyDevDockIdentity({ app, electronDir: __dirname, log });
   }
   setupTray();
+  if (process.platform === 'win32' && app.isPackaged) void resolveStartMenuShortcutPath({ appDataDir: app.getPath('appData'), productName: app.getName() }).then((shortcutPath) => ensureToastActivatorShortcut({ shell, shortcutPath, appUserModelId: APP_USER_MODEL_ID, log }));
   applyDesktopMiniChatGlobalShortcut();
   applyDesktopQuakeModeShortcut();
 
@@ -5534,6 +5466,10 @@ app.whenReady().then(async () => {
     log.info('[electron] started in background without window');
     initialStartup.resolve();
     replayDeferredAppEvents();
+    if (state.serverHandle?.detach && keepsServerAfterQuit() && !state.mainWindowRequested && BrowserWindow.getAllWindows().length === 0) {
+      log.info('[electron] started at login: the server keeps running and the app exits');
+      return void performConfirmedQuit({ installOnQuit: false });
+    }
     scheduleCompileCacheSettle();
     return;
   }
@@ -5551,7 +5487,7 @@ app.whenReady().then(async () => {
   scheduleCompileCacheSettle();
 
 }).catch((error) => {
-  if (state.quitInProgress) return;
+  if (state.quitInProgress || state.updateInstallPending || state.installingUpdate) return;
   log.error('[electron] startup failed:', error);
   app.exit(1);
 });

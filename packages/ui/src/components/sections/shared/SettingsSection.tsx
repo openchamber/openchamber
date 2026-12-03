@@ -63,6 +63,11 @@ export const SettingsBadge: React.FC<{ children: React.ReactNode }> = ({ childre
 const SettingsAvailabilityContext = React.createContext<SettingsSearchAvailabilityContext | null>(null);
 export const SettingsAvailabilityProvider = SettingsAvailabilityContext.Provider;
 
+export const SettingsAnchorGate: React.FC<{ id: string; children: React.ReactNode }> = ({ id, children }) => {
+  const ctx = React.useContext(SettingsAvailabilityContext);
+  return ctx && isSettingsAnchorAvailable(id, ctx) ? children : null;
+};
+
 export const SettingsNewBadge: React.FC<{ items: readonly (string | undefined)[] }> = ({ items }) => {
   const { t } = useI18n();
   const ctx = React.useContext(SettingsAvailabilityContext);

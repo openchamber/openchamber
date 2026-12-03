@@ -54,6 +54,9 @@ turn projection and scroll-follow policy.
   neighbouring visible turns continuous. Linked-item display parts preserve
   their context identity and stay client-only; their backing data stays outside
   the ordinary file shape. Provider descriptor changes refresh chip labels.
+  File range deduplication compares against code comments when a message has
+  them. Hashing every attachment URL, even against an empty set, flattened
+  large inline image strings in V8 during session switches.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.
@@ -84,6 +87,9 @@ turn projection and scroll-follow policy.
   The viewer does not fetch arbitrary remote or runtime asset URLs, and VS Code
   offers no download. Export geometry and runtime save contracts are documented
   in [message parts](parts/DOCUMENTATION.md#turn-footer-copy-and-image).
+- Inline prompt image tiles and their full-size previews give `StatusImage`
+  the image Blob. Each mounted image owns its object URL. The stable part
+  identity is used for navigation and gallery selection, never for fetching.
 
 ## Decisions
 

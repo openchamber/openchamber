@@ -196,7 +196,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
       'realtime.sse.v1',
       'realtime.websocket.global-events.v1',
       'terminal.websocket.v1',
-      'api.message-part-shells.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
+      'api.message-part-shells.v1', 'api.cold-message-window.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
     ],
   };
 

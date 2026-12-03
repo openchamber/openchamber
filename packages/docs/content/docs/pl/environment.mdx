@@ -96,6 +96,8 @@ Wyłącza anonimowy raport z użytkowania, gdy ma dowolną wartość inną niż 
 
 Kieruje przez proxy własne żądania wychodzące OpenChamber, takie jak limity użycia i katalogi skilli. Nazwy pisane małymi literami też działają. Hosty z `NO_PROXY` łączą się bezpośrednio, a `localhost`, `127.0.0.1` i `::1` zawsze, więc wywołania zwrotne logowania i lokalny serwer OpenCode działają dalej.
 
+**Ustawienia > Ogólne > Proxy wychodzące** dotyczy zapytań OpenChamber o limity i użycie, metadanych models.dev, katalogów skilli (w tym Git z tożsamością systemową) i sprawdzania aktualizacji serwera. Podaj adres HTTP lub HTTPS proxy bez danych logowania ani ścieżki. Nowe żądania od razu używają proxy i kończą się błędem, jeśli jest niedostępne. Wyczyść pole i zapisz, aby wrócić do środowiska startowego. Opcja jest ukryta w aplikacji mobilnej, mobilnym interfejsie WWW i VS Code.
+
 ## Serwer OpenCode
 
 ### `OPENCODE_HOST`
