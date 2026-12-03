@@ -31,6 +31,7 @@ const install = (paths, extra = {}) => spawnSync('/bin/sh', ['-c', installElectr
   waitForPid: 999999,
   lock: paths.lock,
   logFile: '/tmp/rebuild-install.log',
+  stateFile: path.join(paths.dir, 'install.state'),
   openCommand: JSON.stringify(paths.opener),
   notifyCommand: `echo >> ${JSON.stringify(path.join(paths.dir, 'notices'))}`,
   ...extra,
@@ -141,6 +142,7 @@ test('an app started from a terminal is found and stopped too', { skip: !hasComp
 
 test('an install that stopped before the new app opened gives the previous app back first', { skip: process.platform !== 'darwin' }, (t) => {
   const paths = stand(t);
+  fs.writeFileSync(path.join(paths.dir, 'install.state'), 'swapping\n');
   fs.cpSync(paths.installed, `${paths.installed}.previous`, { recursive: true });
   fs.writeFileSync(path.join(paths.installed, 'version'), 'unconfirmed');
   const result = install({ ...paths, built: path.join(paths.dir, 'missing', 'OpenChamber.app') });
@@ -166,9 +168,9 @@ test('a previous copy an earlier cleanup left half deleted never replaces the wo
   const result = install(paths);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
-  assert.match(result.stdout, /removing an incomplete previous copy/);
+  assert.match(result.stdout, /removing the copy an earlier install left/);
   assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
-  assert.equal(fs.existsSync(`${paths.installed}.discard`), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(paths.installed)).filter((name) => name.includes('.discard')), []);
 });
 
 test('a rejected first install that cannot be removed is reported where it is and not opened', { skip: process.platform !== 'darwin' }, (t) => {
@@ -182,4 +184,17 @@ test('a rejected first install that cannot be removed is reported where it is an
   assert.notEqual(result.status, 0);
   assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /could not be removed/);
   assert.doesNotMatch(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /not installed\./);
+});
+
+test('a finished install whose cleanup failed is not undone by the next run', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.cpSync(paths.installed, `${paths.installed}.previous`, { recursive: true });
+  fs.writeFileSync(path.join(paths.installed, 'version'), 'installed');
+  fs.writeFileSync(path.join(paths.dir, 'install.state'), 'done\n');
+  fs.mkdirSync(path.join(`${paths.installed}.discard-123`, 'stuck'), { recursive: true });
+  const result = install({ ...paths, built: path.join(paths.dir, 'missing', 'OpenChamber.app') });
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'installed');
+  assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(paths.installed)).filter((name) => name.includes('.discard')), []);
 });

@@ -3,11 +3,12 @@ const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 const NOTIFIER = 'Contents/Helpers/OpenChamber Notifications.app/Contents/MacOS/OpenChamber Notifications';
 const TAKE_LOCK = `perl -MFcntl=:flock -e 'open(my $lock, ">&=", 9) or exit 2; flock($lock, LOCK_EX | LOCK_NB) or exit 1'`;
 
-export const installElectronScript = ({ built, installed, waitForPid, lock, logFile, openCommand = 'open', notifyCommand = null }) => {
+export const installElectronScript = ({ built, installed, waitForPid, lock, logFile, stateFile, openCommand = 'open', notifyCommand = null }) => {
   const app = quote(installed);
   const fresh = quote(`${installed}.new`);
   const previous = quote(`${installed}.previous`);
-  const discard = quote(`${installed}.discard`);
+  const discard = `${quote(`${installed}.discard-`)}$$`;
+  const state = quote(stateFile);
   const executableIn = (bundle) => quote(`${bundle}/Contents/MacOS/${installed.split('/').pop().replace(/\.app$/, '')}`);
   const executable = executableIn(installed);
   const seeLog = ` Details: ${logFile}`;
@@ -24,7 +25,7 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, logF
   return [
     `say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }`,
     `reopen() { if [ -d ${app}/Contents ]; then ${openCommand} ${app} 9>&- || say 'could not reopen the installed app'; fi; }`,
-    `restore() { [ -x ${executableIn(`${installed}.previous`)} ] || return 1; rm -rf ${app} && mv ${previous} ${app} && [ -x ${executableIn(installed)} ]; }`,
+    `restore() { [ -x ${executableIn(`${installed}.previous`)} ] || return 1; rm -rf ${app} && mv ${previous} ${app} && [ -x ${executableIn(installed)} ] && echo idle > ${state}; }`,
     `say 'install started: ${built.replaceAll("'", '')}'`,
     `while kill -0 ${waitForPid} 2>/dev/null; do sleep 0.2; done`,
     `exec 9>>${quote(lock)}`,
@@ -34,15 +35,18 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, logF
     `for i in $(seq 1 120); do [ -z "$(app_pids)" ] && break; sleep 1; done`,
     `if [ -n "$(app_pids)" ]; then ${failBeforeQuit(`OpenChamber did not quit within 2 minutes, so the new build was not installed. Quit it, then run Rebuild desktop app again.${seeLog}`)}; fi`,
     `if pgrep -x ShipIt >/dev/null; then ${failBeforeQuit(`An OpenChamber update is installing, so the new build was not installed. Run Rebuild desktop app again after it finishes.${seeLog}`)}; fi`,
-    `if [ -x ${executableIn(`${installed}.previous`)} ]; then say 'an earlier install stopped before the new app opened: putting the previous app back'; restore || ${failAfterQuit(`An earlier install left OpenChamber at ${installed}.previous and it could not be moved back. Move it back to ${installed}, then run Rebuild desktop app again.`)}; elif [ -e ${previous} ]; then say 'removing an incomplete previous copy'; mv ${previous} ${discard} || ${failAfterQuit(`An incomplete copy of OpenChamber at ${installed}.previous could not be removed. Delete it, then run Rebuild desktop app again.`)}; fi`,
-    `rm -rf ${fresh} ${discard}`,
+    `if { [ "$(cat ${state} 2>/dev/null)" = swapping ] || [ ! -e ${app} ]; } && [ -x ${executableIn(`${installed}.previous`)} ]; then say 'an earlier install stopped before the new app opened: putting the previous app back'; restore || ${failAfterQuit(`An earlier install left OpenChamber at ${installed}.previous and it could not be moved back. Move it back to ${installed}, then run Rebuild desktop app again.`)}; elif [ -e ${previous} ]; then say 'removing the copy an earlier install left'; mv ${previous} ${discard} || ${failAfterQuit(`A copy of OpenChamber an earlier install left at ${installed}.previous could not be removed. Delete it, then run Rebuild desktop app again.`)}; fi`,
+    `echo idle > ${state}`,
+    `rm -rf ${fresh} ${quote(installed)}.discard-*`,
     `if [ -e ${fresh} ]; then ${failAfterQuit(`A leftover of an earlier install could not be removed (${installed}.new). Remove it, then run Rebuild desktop app again.`)}; fi`,
     `say 'copying the new build'`,
     `ditto ${quote(built)} ${fresh} || { rm -rf ${fresh}; ${failAfterQuit('Copying the new build failed; the installed app is unchanged and open again.')}; }`,
+    `echo swapping > ${state}`,
     `if [ -e ${app} ]; then mv ${app} ${previous} || ${failAfterQuit('Could not move the installed app aside; it is unchanged and open again.')}; fi`,
     `mv ${fresh} ${app} || { ${putBack('Installing the new build failed')}; }`,
     `${openCommand} ${app} 9>&- || { ${putBack('The new build did not open')}; }`,
-    `if [ -e ${previous} ] && ! { mv ${previous} ${discard} && rm -rf ${discard}; }; then say 'could not remove the previous app'; ${notify(`The new build is installed, but the previous copy is still at ${installed}.previous or .discard. Delete it when convenient.`)}; fi`,
+    `echo done > ${state}`,
+    `if [ -e ${previous} ] && ! { mv ${previous} ${discard} && rm -rf ${discard}; }; then say 'could not remove the previous app'; ${notify(`The new build is installed, but a copy of the previous app is still next to it in ${installed.split('/').slice(0, -1).join('/')}. Delete it when convenient.`)}; fi`,
     `say 'installed and opened'`,
   ].join('\n');
 };

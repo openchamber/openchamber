@@ -667,6 +667,7 @@ async function installElectronApp(options) {
     waitForPid: process.pid,
     lock: path.join(os.tmpdir(), 'oc-dev-install-electron.flock'),
     logFile: INSTALL_LOG,
+    stateFile: path.join(path.dirname(INSTALL_LOG), 'rebuild-install.state'),
   });
   mkdirSync(path.dirname(INSTALL_LOG), { recursive: true });
   const logFd = openSync(INSTALL_LOG, 'a');
