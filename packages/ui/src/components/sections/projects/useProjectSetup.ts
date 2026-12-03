@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import {
   fetchProjectSetup,
   updateProjectSetup,
@@ -23,16 +24,17 @@ export type ProjectSetupState = {
 export const useProjectSetup = (projectRef: ProjectRef): ProjectSetupState => {
   const [load, setLoad] = React.useState<ProjectSetupLoad>({ state: 'loading' });
   const requestRef = React.useRef(0);
+  const shownProject = useLatestRef(projectRef);
 
   const reload = React.useCallback(async () => {
     const request = ++requestRef.current;
     try {
-      const setup = await fetchProjectSetup(projectRef);
+      const setup = await fetchProjectSetup(shownProject.current);
       if (request === requestRef.current) setLoad({ state: 'ready', setup });
     } catch {
       if (request === requestRef.current) setLoad({ state: 'failed' });
     }
-  }, [projectRef]);
+  }, [shownProject]);
 
   React.useEffect(() => {
     setLoad({ state: 'loading' });
@@ -40,7 +42,7 @@ export const useProjectSetup = (projectRef: ProjectRef): ProjectSetupState => {
     return () => {
       requestRef.current += 1;
     };
-  }, [reload]);
+  }, [projectRef, reload]);
 
   const write = React.useMemo<ProjectSetupWriters>(() => {
     const notifyActions = (ok: boolean): boolean => {
