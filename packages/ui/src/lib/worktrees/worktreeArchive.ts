@@ -119,6 +119,25 @@ export async function archiveWorktreeWork(input: {
   if (partial) throw partial;
 }
 
+export async function archiveWorktreeOfArchivedChats(input: {
+  project: ProjectRef;
+  worktree: WorktreeMetadata;
+  sessionIds: string[];
+  title?: string;
+}): Promise<void> {
+  markWorktreeRemoving(input.worktree.path);
+  try {
+    const teardownCommand = await resolveWorktreeTeardownCommand(input.project, input.worktree);
+    if (teardownCommand) {
+      await git.worktree.teardown(normalizePath(input.project.path) ?? input.project.path, { directory: input.worktree.path, teardownCommand });
+    }
+    await archiveProjectWorktree(input.project, input.worktree, { id: newArchiveId(), sessionIds: input.sessionIds, title: input.title });
+  } finally {
+    clearWorktreeRemoval(input.worktree.path);
+    void loadWorktreeArchives(input.project.path).catch(() => undefined);
+  }
+}
+
 export const archivedWorktreeLabel = (archive: GitWorktreeArchive): string => (
   archive.title || archive.branch || archive.path.split('/').filter(Boolean).pop() || archive.path
 );
