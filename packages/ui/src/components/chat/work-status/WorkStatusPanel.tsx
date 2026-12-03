@@ -163,7 +163,7 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
             onClick={() => setSectionsDialogOpen(true)}
             className="absolute inset-e-2 top-2 z-10 inline-flex h-6 items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground"
           >
-            <Icon name="list-settings" className="size-[13px]" />
+            <Icon name="list-settings" className="size-[0.8125rem]" />
           </button>
         </TooltipTrigger>
         <TooltipContent side="bottom" sideOffset={6}>{t('chat.workStatus.sections.open')}</TooltipContent>

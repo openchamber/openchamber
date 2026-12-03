@@ -22,7 +22,7 @@ export function SessionAiRenameMenuItem({ sessionID, directory, open, Item }: {
           className="w-full"
         >
           <span className="me-1 inline-flex size-3.5 shrink-0 items-center justify-center">
-            <Icon name={pending ? 'loader-4' : 'ai-generate-2'} className={pending ? 'size-3.5 animate-spin' : 'size-[13px]'} />
+            <Icon name={pending ? 'loader-4' : 'ai-generate-2'} className={pending ? 'size-3.5 animate-spin' : 'size-[0.8125rem]'} />
           </span>
           {t('sessions.aiRename.action')}
         </Item>

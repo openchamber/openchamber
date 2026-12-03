@@ -310,7 +310,7 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
                                 <span
                                   key={`${ref.kind}:${ref.name}`}
                                   className={cn(
-                                    'inline-flex max-w-full truncate rounded px-1.5 py-0.5 font-mono text-[11px] leading-none',
+                                    'inline-flex max-w-full truncate rounded px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none',
                                     ref.kind === 'head'
                                       ? 'bg-[var(--status-info-background)] text-[var(--status-info)]'
                                       : 'oc-tile-inset text-muted-foreground',

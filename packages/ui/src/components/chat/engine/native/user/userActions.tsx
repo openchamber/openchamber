@@ -20,7 +20,7 @@ import { UserActionOverlay, type UserAction } from './UserActionOverlay';
 import type { UserMessageInput } from './userMessage';
 
 const BUTTON_CLASS = 'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring';
-const ROW_CLASS = 'flex items-center justify-end gap-1.5 [&_button]:!h-[26px] [&_button]:!w-[26px] [&_svg]:!size-[13px]';
+const ROW_CLASS = 'flex items-center justify-end gap-1.5 [&_button]:!size-[1.625rem] [&_svg]:!size-[0.8125rem]';
 const HOVER_CLASS = 'pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-hover/user-actions:pointer-events-auto group-hover/user-actions:opacity-100 group-hover/user-shell:pointer-events-auto group-hover/user-shell:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100';
 
 type ActionInput = {
