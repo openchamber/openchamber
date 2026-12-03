@@ -1,13 +1,15 @@
 ---
 title: İş akışları
-description: Bir agent'ın büyük bir görevi arka planda çalışan birçok agent'a dağıtmasına izin verin.
+description: Bütün bir süreci birçok agent üzerinden yürüten, yanıtlarınızı bekleyen ve kendiliğinden başlayabilen betikler.
 ---
 
 # İş akışları
 
-Bir iş akışı büyük bir görevi birçok küçük parçaya böler ve her parçaya kendi agent'ını verir. Oturumunuzdaki agent, hangi agent'ların başlatılacağını ve her birine ne sorulacağını belirten kısa bir betik yazar. OpenChamber betiği arka planda çalıştırır; agent'lar çalışırken oturumunuz serbest kalır. Çalıştırma bittiğinde raporu oturuma geri gelir.
+İş akışı, bütün bir süreci birçok agent üzerinden yürüten bir betiktir. Hangi agent'ların başlayacağına karar verir, onları paralel ya da aşama aşama çalıştırır, bir agent'ın döndürdüğünü bir sonrakine aktarır, model kullanmadan düz kod adımları çalıştırır ve size bir şey sormak için durabilir: bkz. [Betikte adımlar ve sorular](#betikte-adımlar-ve-sorular). Kaydedilmiş bir iş akışı projenizde, `.openchamber/workflows/` içinde bir dosyadır ve ne zaman gerekirse yeniden çalışır. Tek seferlik bir iş için oturumunuzdaki agent anında bir tane de yazabilir. Çalıştırma arka planda işler, böylece oturumunuz serbest kalır; bir oturumdan başlatılan çalıştırma bittiğinde raporunu o oturuma gönderir.
 
-İş akışları birbirine benzeyen, bağımsız birçok parçadan oluşan işlere uyar: değişen her dosyanın incelenmesi, her API rotasının denetlenmesi, çok sayıda dosyaya yayılan bir geçiş ya da her kaynağın ayrı ayrı kontrol edildiği bir araştırma. Tek bir özellik ya da birkaç adımlık bir iş tek oturumda daha hızlı biter.
+Bir çalıştırma yanıtınızı günlerce, OpenChamber yeniden başlasa bile bekleyebilir ve siz masaüstünden ya da telefondan yanıt verdiğiniz anda kaldığı yerden devam eder. Kaydedilmiş bir iş akışı kendiliğinden de başlayabilir: bir zamanlamayla, bir pull request'in birleştirilmesi ya da kontrollerinin başarısız olması gibi bir olayla veya bir webhook ile. Webhook, GitHub, Sentry ya da Linear gibi başka bir servisin orada bir şey olduğunda iş akışını başlatmasını sağlar ve o olayın verisini iş akışına aktarır. Bkz. [Kaydedilmiş bir iş akışının kendiliğinden başlaması](#kaydedilmiş-bir-iş-akışının-kendiliğinden-başlaması) ve [Webhook ile başlatma](#webhook-ile-başlatma).
+
+İş akışları birbirine benzeyen birçok parçadan oluşan işlere, örneğin değişen her dosyanın incelenmesine, ortasında sizin kararınızı gerektiren çok adımlı süreçlere ve tekrar eden işlere uyar. Tek bir özellik ya da birkaç adımlık bir iş tek oturumda daha hızlı biter.
 
 ## Açma
 

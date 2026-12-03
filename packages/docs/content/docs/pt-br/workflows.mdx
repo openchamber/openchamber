@@ -1,13 +1,15 @@
 ---
 title: Workflows
-description: Permita que um agente distribua uma tarefa grande entre muitos agentes que rodam em segundo plano.
+description: Scripts que conduzem um processo inteiro por muitos agentes, esperam suas respostas e podem iniciar sozinhos.
 ---
 
 # Workflows
 
-Um workflow divide uma tarefa grande em muitas partes pequenas e entrega cada parte a um agente próprio. O agente da sua sessão escreve um script curto que diz quais agentes iniciar e o que perguntar a cada um. O OpenChamber roda o script em segundo plano, então sua sessão fica livre enquanto os agentes trabalham. Quando a execução termina, o relatório volta para a sessão.
+Um workflow é um script que conduz um processo inteiro por muitos agentes. Ele decide quais agentes iniciar, roda esses agentes em paralelo ou em fases, passa para o próximo o que um agente devolveu, executa etapas de código simples sem modelo e pode parar para perguntar algo a você: veja [Etapas e perguntas em um script](#etapas-e-perguntas-em-um-script). Um workflow salvo é um arquivo no seu projeto, em `.openchamber/workflows/`, e roda de novo sempre que você precisar. Para uma tarefa avulsa, o agente da sua sessão também pode escrever um na hora. Uma execução trabalha em segundo plano, então sua sessão fica livre, e uma execução iniciada a partir de uma sessão manda o relatório para ela quando termina.
 
-Workflows servem para trabalhos com muitas partes parecidas e independentes: a revisão de cada arquivo alterado, a auditoria de cada rota da API, uma migração em muitos arquivos ou uma pesquisa em que cada fonte é verificada separadamente. Uma única funcionalidade ou poucos passos saem mais rápido em uma só sessão.
+Uma execução pode esperar sua resposta por dias, inclusive depois de um reinício do OpenChamber, e continua do mesmo ponto assim que você responde no desktop ou no celular. Um workflow salvo também pode iniciar sozinho: em um horário agendado, em um evento, como um pull request mesclado ou checagens que falharam, ou por um webhook. Um webhook permite que outro serviço, como GitHub, Sentry ou Linear, inicie o workflow quando algo acontece lá, e passa os dados desse evento para ele. Veja [Deixar um workflow salvo iniciar sozinho](#deixar-um-workflow-salvo-iniciar-sozinho) e [Iniciar por um webhook](#iniciar-por-um-webhook).
+
+Workflows servem para trabalhos com muitas partes parecidas, como a revisão de cada arquivo alterado, para processos de várias etapas com uma decisão sua no meio e para tarefas que se repetem. Uma única funcionalidade ou poucos passos saem mais rápido em uma só sessão.
 
 ## Ativar
 
