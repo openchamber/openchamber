@@ -248,6 +248,15 @@ gap.
   `experimental.skill.file`, and a prompt that attaches one can fail with
   `SkillLoadError` (502). OpenCode caches a read body per digest for the life
   of the process, so testing a failing read needs a fresh OpenCode.
+- **Input no longer unarchives a session** (2.4.4, #67365): prompt, command,
+  skill and shell leave `time.archived` as it is. OpenChamber restores a
+  session itself after a user's prompt, command or skill
+  (`sync/user-message-resume.ts`, the `/api/openchamber/sessions/:id/send`
+  route); shell, the goal loop, queued auto-sends and guest prompts leave it
+  archived.
+- **Message `tokens` are context-sized** (2.4.4, #67833): the `contextTokens`
+  field is gone, and `tokens` already describes the context window, so summing
+  them gives the context size directly.
 - **Tool results carry no structured output on the wire.** The UI reads
   `content` text and `metadata`; a tool's `output` schema change (2.3.0 made
   edit/write strings and patch `{}`) does not reach it.
@@ -334,7 +343,7 @@ Two pieces of the staged server keep outbound requests on HTTP/1.1 and move
 with `@opencode/core`:
 
 - `packages/web/package.json` pins `undici` exactly to the version
-  `@opencode/core` pins (8.12.3 for 2.4.3). Set it to the new core's pin, so
+  `@opencode/core` pins (8.12.3 for 2.4.4). Set it to the new core's pin, so
   `bun.lock` keeps a single `undici` 8 copy. `opencode-server/http1-fetch.mjs`
   branches on the runtime's undici major (`process.versions.undici`), so a new
   major needs those branches checked too.
