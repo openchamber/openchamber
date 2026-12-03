@@ -1637,7 +1637,7 @@ export class GhosttyTerminalSurface {
   };
 
   private readonly onMouseDown = (event: MouseEvent) => {
-    if (event.button === 0) event.preventDefault();
+    if (event.button === 0 || event.button === 1) event.preventDefault();
     if (event.timeStamp - this.lastTouchPointerAt < TOUCH_MOUSE_COMPAT_WINDOW_MS) return;
     this.focus();
   };
