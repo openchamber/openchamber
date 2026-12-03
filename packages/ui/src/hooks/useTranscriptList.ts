@@ -1,3 +1,4 @@
+import { connectCodeActionBlur } from '@/components/chat/engine/native/markdown/codeActionBlur';
 import React from 'react';
 
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
@@ -133,6 +134,7 @@ export const useTranscriptList = ({
             reportData();
         }
         engine.connect();
+        const disconnectBlur = connectCodeActionBlur(scroller);
         const connected = engine;
         hub.setRowHolder((anchor) => {
             const key = connected.rowKeyOfNode(anchor);
@@ -140,6 +142,7 @@ export const useTranscriptList = ({
         });
         registerList?.(listRef.current);
         return () => {
+            disconnectBlur();
             hub.setRowHolder(null);
             engine.disconnect();
             registerList?.(null);

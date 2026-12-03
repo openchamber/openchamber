@@ -384,6 +384,13 @@ on an M5 without the skip, and 27-36% less at 4x CPU throttle (frames over
 20 ms 47 -> 18). A built row that does not change costs nothing off screen, so
 the list keeps at most six viewports of them and skips nothing.
 
+### Why only nearby code actions blur on Electron
+
+The code toolbar's backdrop filter promotes it to a compositor layer even
+while its row is outside the scroller. The native code actions share an
+observer per transcript and drop the filter beyond a 192 px margin. New
+toolbars start with blur, and row disposal unobserves their elements.
+
 ### Why the list reports geometry with the touch correction included
 
 On touch, a correction the list owes while the reader's finger scrolls is
