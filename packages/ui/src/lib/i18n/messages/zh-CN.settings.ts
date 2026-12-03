@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1167,10 +1168,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': '关闭 OpenChamber 后，智能体、计划任务、终端和远程访问会继续运行。',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage 版本不可用',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': '已被管理员关闭',
-  'settings.openchamber.desktopNetwork.field.serverRunning': '服务器自 {time} 起运行 · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': '服务器自 {time} 起运行 · {memory} · 工作中的会话：{count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': '退出并停止服务器',
-  'settings.openchamber.desktopNetwork.actions.restartServer': '重启服务器',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': '无法更新后台服务器设置',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': '无法重启服务器',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': '登录时启动 OpenChamber',
@@ -2835,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['zh-CN'],
   ...extensionsSettingsI18n['zh-CN'],
   ...settingsLayoutI18n['zh-CN'],
+  ...desktopServerSettingsI18n["zh-CN"],
   ...mobileAppSettingsI18n['zh-CN'],
   'settings.page.integrations.title': '集成',
   'settings.agents.page.field.steps': '最大步数',

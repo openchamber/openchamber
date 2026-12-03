@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1200,10 +1201,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'OpenChamber を閉じても、エージェント、スケジュール、ターミナル、リモートアクセスは動き続けます。',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage 版では利用できません',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': '管理者によって無効にされています',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'サーバー稼働中（{time} から）· {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'サーバー稼働中（{time} から）· {memory} · 作業中のセッション: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': '終了してサーバーを停止',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'サーバーを再起動',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'バックグラウンドサーバーの設定を更新できませんでした',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'サーバーを再起動できませんでした',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'ログイン時に OpenChamber を起動',
@@ -2835,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ja,
   ...extensionsSettingsI18n.ja,
   ...settingsLayoutI18n.ja,
+  ...desktopServerSettingsI18n.ja,
   ...mobileAppSettingsI18n.ja,
   'settings.page.integrations.title': '連携',
   'settings.agents.page.field.steps': '最大ステップ数',

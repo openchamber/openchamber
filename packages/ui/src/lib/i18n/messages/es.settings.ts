@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1167,10 +1168,7 @@ export const settingsDict = {
   "settings.openchamber.desktopNetwork.field.keepWorkingDescription": "Los agentes, las tareas programadas, las terminales y el acceso remoto siguen funcionando cuando OpenChamber está cerrado.",
   "settings.openchamber.desktopNetwork.field.keepWorkingAppImage": "No disponible en compilaciones AppImage",
   "settings.openchamber.desktopNetwork.field.keepWorkingPolicy": "Desactivado por tu administrador",
-  "settings.openchamber.desktopNetwork.field.serverRunning": "Servidor en marcha desde las {time} · {memory}",
-  "settings.openchamber.desktopNetwork.field.serverRunningWorking": "Servidor en marcha desde las {time} · {memory} · sesiones activas: {count}",
   "settings.openchamber.desktopNetwork.actions.quitAndStopServer": "Salir y detener el servidor",
-  "settings.openchamber.desktopNetwork.actions.restartServer": "Reiniciar el servidor",
   "settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed": "No se pudo actualizar el ajuste del servidor en segundo plano",
   "settings.openchamber.desktopNetwork.error.restartServerFailed": "No se pudo reiniciar el servidor",
   "settings.openchamber.desktopNetwork.field.launchAtLogin": "Iniciar OpenChamber al iniciar sesión",
@@ -2835,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.es,
   ...extensionsSettingsI18n.es,
   ...settingsLayoutI18n.es,
+  ...desktopServerSettingsI18n.es,
   ...mobileAppSettingsI18n.es,
   'settings.page.integrations.title': 'Integraciones',
   'settings.agents.page.field.steps': 'Pasos máximos',

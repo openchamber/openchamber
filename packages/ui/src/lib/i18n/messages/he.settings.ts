@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1199,10 +1200,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'סוכנים, משימות מתוזמנות, מסופים וגישה מרחוק ממשיכים לפעול כש-OpenChamber סגור.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'לא זמין בגרסאות AppImage',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'הושבת על ידי המנהל שלך',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'השרת פועל מאז {time} · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'השרת פועל מאז {time} · {memory} · סשנים בעבודה: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'יציאה ועצירת השרת',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'הפעלה מחדש של השרת',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'עדכון הגדרת השרת ברקע נכשל',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'הפעלת השרת מחדש נכשלה',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'הפעל את OpenChamber בכניסה למערכת',
@@ -2880,6 +2878,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.he,
   ...extensionsSettingsI18n.he,
   ...settingsLayoutI18n.he,
+  ...desktopServerSettingsI18n.he,
   ...mobileAppSettingsI18n.he,
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "חיפוש בהיסטוריית ההנחיות",
 } as const;

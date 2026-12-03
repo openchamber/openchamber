@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1200,10 +1201,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Agents, planningen, terminals en externe toegang blijven draaien als OpenChamber gesloten is.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Niet beschikbaar voor AppImage-builds',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Uitgezet door je beheerder',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'Server draait sinds {time} · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'Server draait sinds {time} · {memory} · actieve sessies: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Stoppen en server stoppen',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'Server herstarten',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'De instelling voor de achtergrondserver kon niet worden bijgewerkt',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'De server kon niet worden herstart',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'OpenChamber starten bij aanmelden',
@@ -2825,6 +2823,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.nl,
   ...extensionsSettingsI18n.nl,
   ...settingsLayoutI18n.nl,
+  ...desktopServerSettingsI18n.nl,
   ...mobileAppSettingsI18n.nl,
   'settings.page.integrations.title': 'Integraties',
   'settings.agents.page.field.steps': 'Max. stappen',

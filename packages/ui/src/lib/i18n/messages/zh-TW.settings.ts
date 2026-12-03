@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -2641,10 +2642,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': '關閉 OpenChamber 後，代理程式、排程、終端機與遠端存取會繼續執行。',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage 版本無法使用',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': '已由管理員關閉',
-  'settings.openchamber.desktopNetwork.field.serverRunning': '伺服器自 {time} 起執行中 · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': '伺服器自 {time} 起執行中 · {memory} · 執行中的工作階段：{count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': '退出並停止伺服器',
-  'settings.openchamber.desktopNetwork.actions.restartServer': '重新啟動伺服器',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': '無法更新背景伺服器設定',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': '無法重新啟動伺服器',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': '在背景啟動應用程式，不開啟視窗。可透過桌面狀態圖示開啟。',
@@ -2835,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['zh-TW'],
   ...extensionsSettingsI18n['zh-TW'],
   ...settingsLayoutI18n['zh-TW'],
+  ...desktopServerSettingsI18n["zh-TW"],
   ...mobileAppSettingsI18n['zh-TW'],
   'settings.page.integrations.title': '整合',
   'settings.agents.page.field.steps': '最大步數',

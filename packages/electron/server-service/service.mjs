@@ -135,7 +135,7 @@ const handlers = {
     sessionsNotifiedWithoutMain.clear();
     return sessionIds;
   },
-  getServiceStatus: () => ({ pid: process.pid, startedAt, memoryBytes: process.memoryUsage().rss }),
+  getServiceStatus: () => ({ pid: process.pid, startedAt }),
   shutdown: () => {
     setImmediate(() => void stop('requested by the desktop app'));
     return true;

@@ -8,7 +8,6 @@ const serverServiceStatusSchema = z.object({
   blockedReason: z.enum(['unsupported', 'appimage', 'policy']).nullable(),
   running: z.boolean(),
   startedAt: z.number().nullable(),
-  memoryBytes: z.number().nullable(),
 });
 
 export type DesktopServerServiceStatus = z.infer<typeof serverServiceStatusSchema>;

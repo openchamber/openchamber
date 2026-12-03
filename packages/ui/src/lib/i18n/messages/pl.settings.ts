@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -872,10 +873,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Agenci, zaplanowane zadania, terminale i dostęp zdalny działają dalej, gdy OpenChamber jest zamknięty.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Niedostępne w wersjach AppImage',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Wyłączone przez administratora',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'Serwer działa od {time} · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'Serwer działa od {time} · {memory} · aktywne sesje: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Zakończ i zatrzymaj serwer',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'Uruchom serwer ponownie',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Nie udało się zmienić ustawienia serwera w tle',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Nie udało się ponownie uruchomić serwera',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Uruchamia aplikację w tle bez otwierania okna. Otworzysz ją z ikony stanu na pulpicie.',
@@ -2828,6 +2826,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.pl,
   ...extensionsSettingsI18n.pl,
   ...settingsLayoutI18n.pl,
+  ...desktopServerSettingsI18n.pl,
   ...mobileAppSettingsI18n.pl,
   'settings.page.integrations.title': 'Integracje',
   'settings.appearance.language.select': 'Select language',

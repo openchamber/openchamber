@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1199,10 +1200,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Agents, schedules, terminals and remote access keep running when OpenChamber is closed.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Not available for AppImage builds',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Turned off by your administrator',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'Server running since {time} · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'Server running since {time} · {memory} · sessions working: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Quit and stop server',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'Restart server',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Failed to update the background server setting',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Failed to restart the server',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Start OpenChamber when you log in',
@@ -2825,6 +2823,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.en,
   ...extensionsSettingsI18n.en,
   ...settingsLayoutI18n.en,
+  ...desktopServerSettingsI18n.en,
   ...mobileAppSettingsI18n.en,
   'settings.page.integrations.title': 'Integrations',
   'settings.agents.page.field.steps': 'Max steps',

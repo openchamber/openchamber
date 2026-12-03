@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1199,10 +1200,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'يستمر الوكلاء والمهام المجدولة والطرفيات والوصول عن بُعد في العمل عند إغلاق OpenChamber.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'غير متاح لإصدارات AppImage',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'أوقفه المسؤول',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'الخادم يعمل منذ {time} · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'الخادم يعمل منذ {time} · {memory} · الجلسات العاملة: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'إنهاء وإيقاف الخادم',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'إعادة تشغيل الخادم',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'تعذّر تحديث إعداد الخادم في الخلفية',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'تعذّرت إعادة تشغيل الخادم',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'تشغيل OpenChamber عند تسجيل دخولك',
@@ -2880,6 +2878,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ar,
   ...extensionsSettingsI18n.ar,
   ...settingsLayoutI18n.ar,
+  ...desktopServerSettingsI18n.ar,
   ...mobileAppSettingsI18n.ar,
   'settings.openchamber.keyboardShortcuts.action.search_prompt_history.label': "البحث في سجل المطالبات",
 } as const;

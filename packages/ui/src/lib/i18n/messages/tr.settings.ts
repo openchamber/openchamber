@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1172,10 +1173,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'OpenChamber kapalıyken ajanlar, zamanlanmış görevler, terminaller ve uzaktan erişim çalışmaya devam eder.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage sürümlerinde kullanılamaz',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Yöneticiniz tarafından kapatıldı',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'Sunucu {time} saatinden beri çalışıyor · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'Sunucu {time} saatinden beri çalışıyor · {memory} · çalışan oturumlar: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Çık ve sunucuyu durdur',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'Sunucuyu yeniden başlat',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Arka plan sunucusu ayarı güncellenemedi',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Sunucu yeniden başlatılamadı',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Oturum açtığınızda OpenChamber\'ı başlat',
@@ -2870,6 +2868,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.tr,
   ...extensionsSettingsI18n.tr,
   ...settingsLayoutI18n.tr,
+  ...desktopServerSettingsI18n.tr,
   ...mobileAppSettingsI18n.tr,
   'settings.magicPrompts.page.block.codeFusionInstructions': 'Kod fusion talimatları',
   'settings.openchamber.desktopNetwork.field.linuxNativeFrame': 'Sistem başlık çubuğunu kullan',

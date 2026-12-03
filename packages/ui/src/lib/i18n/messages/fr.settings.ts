@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1070,10 +1071,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Les agents, les tâches planifiées, les terminaux et l\'accès à distance continuent quand OpenChamber est fermé.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Indisponible pour les builds AppImage',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Désactivé par votre administrateur',
-  'settings.openchamber.desktopNetwork.field.serverRunning': 'Serveur actif depuis {time} · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': 'Serveur actif depuis {time} · {memory} · sessions en cours : {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Quitter et arrêter le serveur',
-  'settings.openchamber.desktopNetwork.actions.restartServer': 'Redémarrer le serveur',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Impossible de mettre à jour le réglage du serveur en arrière-plan',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Impossible de redémarrer le serveur',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'Démarrez OpenChamber lorsque vous vous connectez',
@@ -2835,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.fr,
   ...extensionsSettingsI18n.fr,
   ...settingsLayoutI18n.fr,
+  ...desktopServerSettingsI18n.fr,
   ...mobileAppSettingsI18n.fr,
   'settings.page.integrations.title': 'Intégrations',
   'settings.agents.page.field.steps': 'Étapes max',

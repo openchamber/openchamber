@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1167,10 +1168,7 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'OpenChamber를 닫아도 에이전트, 예약 작업, 터미널, 원격 접속이 계속 실행됩니다.',
   'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'AppImage 빌드에서는 사용할 수 없습니다',
   'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': '관리자가 끈 기능입니다',
-  'settings.openchamber.desktopNetwork.field.serverRunning': '{time}부터 서버 실행 중 · {memory}',
-  'settings.openchamber.desktopNetwork.field.serverRunningWorking': '{time}부터 서버 실행 중 · {memory} · 작업 중인 세션: {count}',
   'settings.openchamber.desktopNetwork.actions.quitAndStopServer': '종료하고 서버 중지',
-  'settings.openchamber.desktopNetwork.actions.restartServer': '서버 다시 시작',
   'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': '백그라운드 서버 설정을 업데이트하지 못했습니다',
   'settings.openchamber.desktopNetwork.error.restartServerFailed': '서버를 다시 시작하지 못했습니다',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': '로그인 시 OpenChamber 시작',
@@ -2835,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.ko,
   ...extensionsSettingsI18n.ko,
   ...settingsLayoutI18n.ko,
+  ...desktopServerSettingsI18n.ko,
   ...mobileAppSettingsI18n.ko,
   'settings.page.integrations.title': '통합',
   'settings.agents.page.field.steps': '최대 단계 수',

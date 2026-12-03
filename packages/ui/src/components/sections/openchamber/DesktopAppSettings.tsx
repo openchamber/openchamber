@@ -23,12 +23,13 @@ import {
   SettingsSection,
   SettingsCheckboxRow,
   SettingsFieldRow,
+  SETTINGS_HELPER_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { useUIStore } from '@/stores/useUIStore';
 
 import { DesktopQuakeModeSettings } from './DesktopQuakeModeSettings';
-import { DesktopServerSettings } from './DesktopServerSettings';
+import { DesktopServerSection } from './DesktopServerSettings';
 import { saveDesktopRestartDrafts, useDesktopRestartDrafts } from './desktopRestartDrafts';
 import { ShortcutRecordingDialog } from './ShortcutRecordingDialog';
 import { useDesktopQuakeMode } from './useDesktopQuakeMode';
@@ -39,7 +40,8 @@ const SettingsErrorLine: React.FC<{ message: string | null }> = ({ message }) =>
 
 export const DesktopAppSettings: React.FC = () => {
   const { t } = useI18n();
-  const serverService = useDesktopServerService(isDesktopServerServiceActive());
+  const serverSectionShown = isDesktopServerServiceActive();
+  const serverService = useDesktopServerService(serverSectionShown);
   const loginStartsOnlyServer = serverService.status?.keepRunning === true && serverService.status.blockedReason === null;
   const isLocalDesktop = isDesktopShell() && isDesktopLocalOriginActive();
   const isMacDesktop = isLocalDesktop
@@ -175,7 +177,6 @@ export const DesktopAppSettings: React.FC = () => {
   const restartDraftsDirty = draftMacMenuBarEnabled !== savedMacMenuBarEnabled
     || draftLinuxNativeFrame !== savedLinuxNativeFrame;
   const setRestartDraft = useDesktopRestartDrafts((state) => state.setDraft);
-  const hasPendingRestart = useDesktopRestartDrafts((state) => Boolean(state.patches.app || state.patches.network));
   const restartBlocked = useDesktopRestartDrafts((state) => Boolean(state.blocked.network));
 
   React.useEffect(() => {
@@ -282,111 +283,118 @@ export const DesktopAppSettings: React.FC = () => {
     }
   }, [draftLinuxNativeFrame, draftMacMenuBarEnabled, t]);
 
-  const hasAppSettings = isDesktopServerServiceActive() || launchAtLoginSupported || isMacDesktop || isLinuxDesktop || minimizeToTraySupported || keepAwakeSupported || dockBadgeSupported;
+  const launchAtLoginRow = launchAtLoginSupported ? (
+    <SettingsCheckboxRow
+      settingsItem="sessions.desktop-launch-at-login"
+      checked={launchAtLoginEnabled}
+      onChange={(checked) => {
+        if (checked === launchAtLoginEnabled) return;
+        void handleLaunchAtLoginToggle();
+      }}
+      disabled={isSavingLaunchAtLogin}
+      label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
+      info={t(loginStartsOnlyServer ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
+      ariaLabel={t('settings.openchamber.desktopNetwork.field.launchAtLoginAria')}
+    />
+  ) : null;
 
-  if (!hasAppSettings) {
-    return null;
-  }
+  const restartPending = (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      <span className={SETTINGS_HELPER_CLASS}>{t('settings.desktopApp.restartPending')}</span>
+      <Button
+        type="button"
+        size="xs"
+        onClick={handleSaveAndRestart}
+        disabled={isSaving || restartBlocked}
+        className="!font-normal"
+      >
+        {isSaving ? t('settings.common.actions.saving') : t('settings.desktopApp.restartNow')}
+      </Button>
+    </div>
+  );
+
+  const hasDesktopAppRows = (!serverSectionShown && launchAtLoginSupported) || isMacDesktop || isLinuxDesktop || minimizeToTraySupported || keepAwakeSupported || dockBadgeSupported;
 
   return (
-    <SettingsSection title={t('settings.layout.general.desktopApp.title')} contentClassName="space-y-3">
-      <div className={SETTINGS_OPTION_STACK_CLASS}>
-        <DesktopServerSettings onError={setAppError} service={serverService} />
-        {launchAtLoginSupported ? (
-          <SettingsCheckboxRow
-            settingsItem="sessions.desktop-launch-at-login"
-            checked={launchAtLoginEnabled}
-            onChange={(checked) => {
-              if (checked === launchAtLoginEnabled) return;
-              void handleLaunchAtLoginToggle();
-            }}
-            disabled={isSavingLaunchAtLogin}
-            label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
-            info={t(loginStartsOnlyServer ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
-            ariaLabel={t('settings.openchamber.desktopNetwork.field.launchAtLoginAria')}
-          />
-        ) : null}
+    <>
+      {serverSectionShown ? <DesktopServerSection service={serverService} launchAtLogin={launchAtLoginRow} /> : null}
+      {hasDesktopAppRows ? (
+        <SettingsSection title={t('settings.layout.general.desktopApp.title')} contentClassName="space-y-3">
+          <div className={SETTINGS_OPTION_STACK_CLASS}>
+            {serverSectionShown ? null : launchAtLoginRow}
 
-        {minimizeToTraySupported ? (
-          <SettingsCheckboxRow
-            settingsItem="sessions.desktop-minimize-to-tray"
-            checked={minimizeToTrayEnabled}
-            onChange={(checked) => {
-              if (checked === minimizeToTrayEnabled) return;
-              void handleMinimizeToTrayToggle();
-            }}
-            disabled={isSavingMinimizeToTray}
-            label={t('settings.openchamber.desktopNetwork.field.minimizeToTray')}
-            info={t('settings.openchamber.desktopNetwork.field.minimizeToTrayDescription')}
-            ariaLabel={t('settings.openchamber.desktopNetwork.field.minimizeToTrayAria')}
-          />
-        ) : null}
+            {minimizeToTraySupported ? (
+              <SettingsCheckboxRow
+                settingsItem="sessions.desktop-minimize-to-tray"
+                checked={minimizeToTrayEnabled}
+                onChange={(checked) => {
+                  if (checked === minimizeToTrayEnabled) return;
+                  void handleMinimizeToTrayToggle();
+                }}
+                disabled={isSavingMinimizeToTray}
+                label={t('settings.openchamber.desktopNetwork.field.minimizeToTray')}
+                info={t('settings.openchamber.desktopNetwork.field.minimizeToTrayDescription')}
+                ariaLabel={t('settings.openchamber.desktopNetwork.field.minimizeToTrayAria')}
+              />
+            ) : null}
 
-        {keepAwakeSupported ? (
-          <SettingsCheckboxRow
-            settingsItem="sessions.desktop-keep-awake"
-            checked={keepAwakeEnabled}
-            onChange={(checked) => {
-              if (checked === keepAwakeEnabled) return;
-              void handleKeepAwakeToggle();
-            }}
-            disabled={isSavingKeepAwake}
-            label={t('settings.openchamber.desktopNetwork.field.keepAwake')}
-            info={t('settings.openchamber.desktopNetwork.field.keepAwakeDescription')}
-            ariaLabel={t('settings.openchamber.desktopNetwork.field.keepAwakeAria')}
-          />
-        ) : null}
+            {keepAwakeSupported ? (
+              <SettingsCheckboxRow
+                settingsItem="sessions.desktop-keep-awake"
+                checked={keepAwakeEnabled}
+                onChange={(checked) => {
+                  if (checked === keepAwakeEnabled) return;
+                  void handleKeepAwakeToggle();
+                }}
+                disabled={isSavingKeepAwake}
+                label={t('settings.openchamber.desktopNetwork.field.keepAwake')}
+                info={t('settings.openchamber.desktopNetwork.field.keepAwakeDescription')}
+                ariaLabel={t('settings.openchamber.desktopNetwork.field.keepAwakeAria')}
+              />
+            ) : null}
 
-        {dockBadgeSupported ? (
-          <SettingsCheckboxRow
-            settingsItem="appearance.dock-badge"
-            checked={dockBadgeEnabled}
-            onChange={setDockBadgeEnabled}
-            label={t('settings.openchamber.visual.field.dockBadge')}
-            info={t('settings.openchamber.visual.field.dockBadgeHint')}
-            ariaLabel={t('settings.openchamber.visual.field.dockBadge')}
-          />
-        ) : null}
+            {dockBadgeSupported ? (
+              <SettingsCheckboxRow
+                settingsItem="appearance.dock-badge"
+                checked={dockBadgeEnabled}
+                onChange={setDockBadgeEnabled}
+                label={t('settings.openchamber.visual.field.dockBadge')}
+                info={t('settings.openchamber.visual.field.dockBadgeHint')}
+                ariaLabel={t('settings.openchamber.visual.field.dockBadge')}
+              />
+            ) : null}
 
-        {isMacDesktop ? (
-          <SettingsCheckboxRow
-            settingsItem="sessions.desktop-mac-menu-bar"
-            checked={draftMacMenuBarEnabled}
-            onChange={setDraftMacMenuBarEnabled}
-            disabled={isLoading || isSaving}
-            label={t('settings.openchamber.desktopNetwork.field.macMenuBar')}
-            info={t('settings.openchamber.desktopNetwork.field.macMenuBarDescription')}
-            ariaLabel={t('settings.openchamber.desktopNetwork.field.macMenuBarAria')}
-          />
-        ) : null}
+            {isMacDesktop ? (
+              <SettingsCheckboxRow
+                settingsItem="sessions.desktop-mac-menu-bar"
+                checked={draftMacMenuBarEnabled}
+                onChange={setDraftMacMenuBarEnabled}
+                disabled={isLoading || isSaving}
+                label={t('settings.openchamber.desktopNetwork.field.macMenuBar')}
+                info={t('settings.openchamber.desktopNetwork.field.macMenuBarDescription')}
+                ariaLabel={t('settings.openchamber.desktopNetwork.field.macMenuBarAria')}
+                footer={draftMacMenuBarEnabled !== savedMacMenuBarEnabled ? restartPending : undefined}
+              />
+            ) : null}
 
-        {isLinuxDesktop ? (
-          <SettingsCheckboxRow
-            settingsItem="sessions.desktop-linux-native-frame"
-            checked={draftLinuxNativeFrame}
-            onChange={setDraftLinuxNativeFrame}
-            disabled={isLoading || isSaving}
-            label={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
-            info={t('settings.openchamber.desktopNetwork.field.linuxNativeFrameDescription')}
-            ariaLabel={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
-          />
-        ) : null}
-      </div>
+            {isLinuxDesktop ? (
+              <SettingsCheckboxRow
+                settingsItem="sessions.desktop-linux-native-frame"
+                checked={draftLinuxNativeFrame}
+                onChange={setDraftLinuxNativeFrame}
+                disabled={isLoading || isSaving}
+                label={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
+                info={t('settings.openchamber.desktopNetwork.field.linuxNativeFrameDescription')}
+                ariaLabel={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
+                footer={draftLinuxNativeFrame !== savedLinuxNativeFrame ? restartPending : undefined}
+              />
+            ) : null}
+          </div>
 
-      <SettingsErrorLine message={appError} />
-
-      {isMacDesktop || isLinuxDesktop ? (
-        <Button
-          type="button"
-          size="xs"
-          onClick={handleSaveAndRestart}
-          disabled={isLoading || isSaving || !hasPendingRestart || restartBlocked}
-          className="!font-normal"
-        >
-          {isSaving ? t('settings.common.actions.saving') : t('settings.openchamber.desktopNetwork.actions.saveAndRestart')}
-        </Button>
+          <SettingsErrorLine message={appError} />
+        </SettingsSection>
       ) : null}
-    </SettingsSection>
+    </>
   );
 };
 

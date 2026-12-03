@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1167,10 +1168,7 @@ export const settingsDict = {
   "settings.openchamber.desktopNetwork.field.keepWorkingDescription": "Агенти, розклади, термінали й віддалений доступ працюють далі, коли OpenChamber закрито.",
   "settings.openchamber.desktopNetwork.field.keepWorkingAppImage": "Недоступно для збірок AppImage",
   "settings.openchamber.desktopNetwork.field.keepWorkingPolicy": "Вимкнено вашим адміністратором",
-  "settings.openchamber.desktopNetwork.field.serverRunning": "Сервер працює з {time} · {memory}",
-  "settings.openchamber.desktopNetwork.field.serverRunningWorking": "Сервер працює з {time} · {memory} · сесій у роботі: {count}",
   "settings.openchamber.desktopNetwork.actions.quitAndStopServer": "Вийти й зупинити сервер",
-  "settings.openchamber.desktopNetwork.actions.restartServer": "Перезапустити сервер",
   "settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed": "Не вдалося змінити налаштування фонового сервера",
   "settings.openchamber.desktopNetwork.error.restartServerFailed": "Не вдалося перезапустити сервер",
   "settings.openchamber.desktopNetwork.field.launchAtLogin": "Запускати OpenChamber під час входу в систему",
@@ -2835,6 +2833,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.uk,
   ...extensionsSettingsI18n.uk,
   ...settingsLayoutI18n.uk,
+  ...desktopServerSettingsI18n.uk,
   ...mobileAppSettingsI18n.uk,
   'settings.page.integrations.title': 'Інтеграції',
   'settings.agents.page.field.steps': 'Максимум кроків',

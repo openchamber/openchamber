@@ -32,7 +32,6 @@ export const createServerServiceCommands = ({ background, getHandle, quitAndStop
         blockedReason: background.blockedReason(),
         running: Boolean(status),
         startedAt: status?.startedAt ?? null,
-        memoryBytes: status?.memoryBytes ?? null,
       };
     }
     case 'desktop_server_set_keep_running':
