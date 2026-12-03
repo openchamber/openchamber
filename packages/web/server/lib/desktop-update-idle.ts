@@ -10,6 +10,11 @@ export type SessionStateReader = {
 };
 
 export function readSessionActivity(runtime: SessionStateReader): State {
+  const working = countWorkingSessions(runtime);
+  return working === null ? 'unknown' : working > 0 ? 'busy' : 'idle';
+}
+
+export function countWorkingSessions(runtime: SessionStateReader): number | null {
   const sessions = runtime.getSessionStateSnapshot();
   const active = new Set<string>();
   for (const [id, phase] of Object.entries(runtime.getSessionActivitySnapshot())) {
@@ -20,7 +25,7 @@ export function readSessionActivity(runtime: SessionStateReader): State {
   }
   for (const [id, { status }] of Object.entries(sessions)) {
     if (status === 'busy' || status === 'retry') active.add(id);
-    else if (status !== 'idle' && !active.has(id)) return 'unknown';
+    else if (status !== 'idle' && !active.has(id)) return null;
   }
-  return active.size ? 'busy' : 'idle';
+  return active.size;
 }

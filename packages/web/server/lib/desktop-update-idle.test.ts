@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { collectDesktopUpdateIdle, createDesktopUpdateActiveSessionReadiness, type DesktopUpdateIdleParts } from './desktop-update-idle-status.js';
+import { collectDesktopUpdateIdle, countDesktopWorkingSessions, createDesktopUpdateActiveSessionReadiness, type DesktopUpdateIdleParts } from './desktop-update-idle-status.js';
 
 const quiet = (live = false) => ({ load: async () => undefined, hasLiveWork: () => live });
 
@@ -176,5 +176,21 @@ describe('collectDesktopUpdateIdle', () => {
       },
     }));
     expect(queued).toEqual({ state: 'busy' });
+  });
+});
+
+describe('working sessions a desktop rebuild would interrupt', () => {
+  it('counts sessions that run or wait on the user, and says unknown when it cannot tell', async () => {
+    const sessionRuntime = {
+      getSessionStateSnapshot: () => ({ a: { status: 'busy' }, b: { status: 'idle' }, c: { status: 'retry' }, d: { status: 'idle' } }),
+      getSessionActivitySnapshot: () => ({ b: { type: 'idle' } }),
+      getPendingBlockingRequestsSnapshot: () => ({ d: { permissions: [{}], forms: [], pages: [] } }),
+    };
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime })).toBe(3);
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime: owners().sessionRuntime })).toBe(0);
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => false, sessionRuntime })).toBeNull();
+    const unclear = { ...sessionRuntime, getSessionStateSnapshot: () => ({ e: { status: 'compacting' } }) };
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime: unclear })).toBeNull();
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => { throw new Error('down'); }, sessionRuntime })).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import type { SessionActivityProbe } from './opencode/session-activity.js';
-import { readSessionActivity, type SessionStateReader, type DesktopUpdateIdle } from './desktop-update-idle.js';
+import { countWorkingSessions, readSessionActivity, type SessionStateReader, type DesktopUpdateIdle } from './desktop-update-idle.js';
 
 type DesktopUpdateTerminal = { status: string; mode?: string | null };
 
@@ -135,3 +135,16 @@ export const collectDesktopUpdateIdle = async (parts: DesktopUpdateIdleParts): P
     return unreadable;
   }
 };
+
+export const countDesktopWorkingSessions = async ({ canReadSessions, sessionRuntime }: Pick<DesktopUpdateIdleParts, 'canReadSessions' | 'sessionRuntime'>): Promise<number | null> => {
+  try {
+    return await canReadSessions() ? countWorkingSessions(sessionRuntime) : null;
+  } catch {
+    return null;
+  }
+};
+
+export const createDesktopWorkReaders = (parts: DesktopUpdateIdleParts) => ({
+  collectUpdateIdle: () => collectDesktopUpdateIdle(parts),
+  countWorkingSessions: () => countDesktopWorkingSessions(parts),
+});

@@ -33,6 +33,9 @@ import { RELEASE_PACKAGE_FILES } from './bump-version.mjs';
 import { pointSdkAtArchive } from './lib/sdk-override.mjs';
 import { installedWebCli, installedWebCliProbe } from './lib/installed-web-cli.mjs';
 import { installElectronScript } from './lib/install-electron-script.mjs';
+import { rebuildServerVerdict, rebuildServerWarning, waitForIdleServer } from './lib/rebuild-server-guard.mjs';
+import { serviceBuildId } from '../packages/electron/server-service/build-id.mjs';
+import { probeRunningService } from '../packages/electron/server-service/probe.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,6 +64,8 @@ Actions:
   prepare-opencode-server          Bundle the OpenCode server for Electron
   build-electron-app               Build Electron app artifacts
   install-electron-app             macOS: build the app and replace /Applications/OpenChamber.app
+                                   (asks first when the server restarts with sessions running;
+                                   --now skips the question, without a terminal it waits for them)
   start-vscode-extension           Build + launch VS Code extension host
   install-vscode-extension-local   Build, package, and install local VSIX
   create-release                   Validate and bump release version
@@ -105,6 +110,9 @@ function parseArgs(argv) {
       case '-a':
       case '--action':
         options.action = readValue();
+        break;
+      case '--now':
+        options.now = true;
         break;
       case '--deployment-mode':
         options.deploymentMode = readValue();
@@ -595,7 +603,48 @@ const INSTALLED_APP = '/Applications/OpenChamber.app';
  * step here: the new app keeps it when the server code is unchanged (a UI-only
  * change) and replaces it when the code differs (`server-build.json`).
  */
-function installElectronApp() {
+const INSTALLED_USER_DATA = path.join(os.homedir(), 'Library', 'Application Support', 'OpenChamber');
+
+/**
+ * A new build whose server code differs restarts the running server, which
+ * interrupts the sessions working in it. Ask first, or wait for them without
+ * a terminal to ask in. Returns false when the install should not happen.
+ */
+async function confirmServerReplacement(options) {
+  if (options.now) return true;
+  const electronDir = path.join(repoRoot, 'packages/electron');
+  const { version } = JSON.parse(readFileSync(path.join(electronDir, 'package.json'), 'utf8'));
+  const newBuildId = serviceBuildId(version, path.join(electronDir, 'dist-bundle', 'service.mjs'));
+  const probe = () => probeRunningService({ userDataDir: INSTALLED_USER_DATA });
+  const verdict = rebuildServerVerdict({ running: await probe(), newBuildId });
+  if (verdict.kind === 'install') return true;
+  const waitForSessions = () => waitForIdleServer({
+    probe,
+    newBuildId,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    onStill: (count) => log.step(count === null ? 'Waiting: OpenChamber cannot tell right now whether sessions are running.' : `Waiting for ${count} running session${count === 1 ? '' : 's'} to finish.`),
+  });
+  log.warn(rebuildServerWarning(verdict.workingSessions));
+  if (!isTty) {
+    if (verdict.workingSessions === null) throw new Error('Cannot tell whether sessions are running and there is no terminal to ask in. Run it from a terminal, or add --now to install anyway.');
+    log.info('No terminal to ask in: installing once no session is running (Ctrl+C or --now to change that).');
+    await waitForSessions();
+    return true;
+  }
+  const choice = await select({
+    message: 'Install the new build now?',
+    options: [
+      { value: 'now', label: 'Install now', hint: 'running sessions are interrupted' },
+      ...(verdict.workingSessions === null ? [] : [{ value: 'wait', label: 'Wait until no session is running, then install' }]),
+      { value: 'cancel', label: 'Cancel', hint: 'the build stays in packages/electron/dist' },
+    ],
+  });
+  if (isCancel(choice) || choice === 'cancel') return false;
+  if (choice === 'wait') await waitForSessions();
+  return true;
+}
+
+async function installElectronApp(options) {
   if (!isMac) throw new Error('install-electron-app replaces /Applications/OpenChamber.app and runs on macOS only.');
   prepareOpenCodeServer();
   run('bun', ['run', 'electron:build', '--', '--dir'], { env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
@@ -606,6 +655,11 @@ function installElectronApp() {
     .filter((candidate) => existsSync(candidate))
     .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
   if (!built) throw new Error(`No OpenChamber.app under ${distDir}`);
+  log.success(`Built ${built}`);
+  if (!await confirmServerReplacement(options)) {
+    log.info('Not installed. Run Rebuild desktop app again when the sessions are done.');
+    return;
+  }
   const script = installElectronScript({
     built,
     installed: INSTALLED_APP,
@@ -614,7 +668,6 @@ function installElectronApp() {
   });
   const helper = spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' });
   helper.unref();
-  log.success(`Built ${built}`);
   log.info('OpenChamber quits now, the new build replaces /Applications/OpenChamber.app and opens. The background server restarts only if its code changed.');
 }
 
@@ -733,7 +786,7 @@ async function main() {
       buildElectronApp();
       break;
     case 'install-electron-app':
-      installElectronApp();
+      await installElectronApp(options);
       break;
     case 'start-vscode-extension':
       startVsCodeExtension();

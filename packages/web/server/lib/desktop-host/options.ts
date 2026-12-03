@@ -34,13 +34,15 @@ export const applyDesktopHostOptions = (
   };
 };
 
-export const createDesktopHostControls = <ScheduledTasksStatus>({ isTunnelActive, getScheduledTasksStatus, collectUpdateIdle }: {
+export const createDesktopHostControls = <ScheduledTasksStatus>({ isTunnelActive, getScheduledTasksStatus, collectUpdateIdle, countWorkingSessions }: {
   isTunnelActive: () => boolean;
   getScheduledTasksStatus: () => ScheduledTasksStatus;
   collectUpdateIdle: () => Promise<DesktopUpdateIdle>;
+  countWorkingSessions: () => Promise<number | null>;
 }) => ({
   getQuitRiskStatus: () => ({ tunnel: { active: isTunnelActive() }, scheduledTasks: getScheduledTasksStatus() }),
   getUpdateIdleStatus: collectUpdateIdle,
+  getWorkingSessions: countWorkingSessions,
   trustDesktopClientToken: (token: string) => trustDesktopLocalClientToken(token),
   mintOutsideFileGrant: (filePath: string, scopes: string[]) => mintOutsideFileGrant(filePath, { scopes }),
 });

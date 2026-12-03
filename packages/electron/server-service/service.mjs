@@ -123,6 +123,7 @@ const handlers = {
   mintOutsideFileGrant: ({ filePath, scopes }) => requireHandle().mintOutsideFileGrant(filePath, scopes),
   getQuitRiskStatus: () => requireHandle().getQuitRiskStatus(),
   getUpdateIdleStatus: () => (handle ? handle.getUpdateIdleStatus() : { state: 'unknown' }),
+  getWorkingSessions: async () => ({ count: handle ? await handle.getWorkingSessions() : null }),
   getManagedOpenCodePreflight: () => (handle ? handle.getManagedOpenCodePreflight() : false),
   getOpenCodeProcessInfo: () => handle?.getOpenCodeProcessInfo() ?? null,
   takeNotificationClick: ({ id }) => {
