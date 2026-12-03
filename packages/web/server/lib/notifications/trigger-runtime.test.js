@@ -475,7 +475,6 @@ describe('phone text for permissions and questions', () => {
       sendPushToAllUiSessions: vi.fn(async () => undefined),
       sendApnsToAllUiSessions,
       isAnyInteractiveClientVisible: () => false,
-      getIsSessionAutoAccepting: async () => false,
     });
     return { runtime, sendApnsToAllUiSessions, emitDesktopNotification };
   };
@@ -503,6 +502,17 @@ describe('phone text for permissions and questions', () => {
       { title: 'Fix login redirect loop', body: 'Wants permission: webfetch: https://example.com' },
     ]);
     expect(emitDesktopNotification.mock.calls[0][0].body).toBe('bash: git push origin bohdan/dev');
+  });
+
+  it('names the command, and not the safety net\'s line, for a request the safety net held', async () => {
+    vi.useFakeTimers();
+    const { runtime, emitDesktopNotification } = makeAskRuntime();
+    const held = permissionAsked('per_held', 'shell', ['git push --force origin main']);
+    held.properties.message = 'Held by safety net · git_history';
+    await runtime.maybeSendPushForTrigger(held);
+    await vi.advanceTimersByTimeAsync(600);
+    vi.useRealTimers();
+    expect(emitDesktopNotification.mock.calls[0][0].body).toBe('shell: git push --force origin main');
   });
 
   it('puts the question on the phone', async () => {
@@ -762,7 +772,7 @@ describe('notifications for a chat of an isolated space', () => {
     return new Response(null, { status: 404 });
   });
 
-  const makeSpaceRuntime = ({ settings = {}, inside = insideAnswers(), isAutoAnswered = vi.fn(async () => false) } = {}) => {
+  const makeSpaceRuntime = ({ settings = {}, inside = insideAnswers() } = {}) => {
     const hostFetch = vi.fn(async () => new Response(null, { status: 404 }));
     vi.stubGlobal('fetch', hostFetch);
     const readSettingsFromDisk = async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, notifyOnQuestion: true, ...settings });
@@ -794,8 +804,7 @@ describe('notifications for a chat of an isolated space', () => {
       getOpenCodeAuthHeaders: () => ({}),
       getSpacesHost: () => ({ openCodeFetchFor: (spaceId) => (spaceId === SPACE ? inside : null) }),
     });
-    runtime.setGetIsSessionAutoAccepting(isAutoAnswered);
-    return { runtime, hostFetch, inside, emitDesktopNotification, sendApnsToAllUiSessions, isAutoAnswered, readSessionMetadata };
+    return { runtime, hostFetch, inside, emitDesktopNotification, sendApnsToAllUiSessions, readSessionMetadata };
   };
 
   afterEach(() => {
@@ -853,10 +862,10 @@ describe('notifications for a chat of an isolated space', () => {
     expect(emitDesktopNotification).not.toHaveBeenCalled();
   });
 
-  it('asks neither the host\'s OpenCode nor its permission policy about a space\'s request', async () => {
+  it('asks the host\'s OpenCode nothing about a space\'s request', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { runtime, hostFetch, isAutoAnswered, emitDesktopNotification, sendApnsToAllUiSessions } = makeSpaceRuntime();
+    const { runtime, hostFetch, emitDesktopNotification, sendApnsToAllUiSessions } = makeSpaceRuntime();
 
     await runtime.maybeSendPushForTrigger({
       type: 'permission.asked',
@@ -866,7 +875,6 @@ describe('notifications for a chat of an isolated space', () => {
 
     expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
     expect(sendApnsToAllUiSessions.mock.calls[0][0]).toMatchObject({ body: '2+2 answer' });
-    expect(isAutoAnswered).not.toHaveBeenCalled();
     expect(hostFetch).not.toHaveBeenCalled();
   });
 
@@ -890,7 +898,6 @@ describe('clearing a pushed notification once its cause is handled', () => {
     desktopVisible = false,
     buildTemplateVariables = async () => ({ session_name: 'Login fix' }),
     openPushTagsStore = null,
-    getIsSessionAutoAccepting = async () => false,
     spaceFetchFor,
     spaceIdForSession,
   } = {}) => {
@@ -912,7 +919,6 @@ describe('clearing a pushed notification once its cause is handled', () => {
       clearApnsNotifications,
       openPushTagsStore,
       isAnyInteractiveClientVisible: typeof desktopVisible === 'function' ? desktopVisible : () => desktopVisible,
-      getIsSessionAutoAccepting,
       getSpacesHost: spaceFetchFor ? () => ({
         openCodeFetchFor: spaceFetchFor,
         index: { claimedBy: spaceIdForSession ?? (() => null) },
@@ -1277,19 +1283,6 @@ describe('clearing a pushed notification once its cause is handled', () => {
     await runtime.maybeSendPushForTrigger(permissionAsked('per_1'));
     await vi.advanceTimersByTimeAsync(100);
     await runtime.clearSessionPushNotifications('ses_1');
-    await vi.advanceTimersByTimeAsync(600);
-    expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
-  });
-
-  it('sends no permission replied to while the auto-accept policy was looked up', async () => {
-    vi.useFakeTimers();
-    let answer;
-    const lookup = new Promise((resolve) => { answer = resolve; });
-    const { runtime, sendApnsToAllUiSessions } = makeClearRuntime({ getIsSessionAutoAccepting: () => lookup });
-    const asked = runtime.maybeSendPushForTrigger(permissionAsked('per_1'));
-    await runtime.maybeSendPushForTrigger({ type: 'permission.replied', properties: { sessionID: 'ses_1', requestID: 'per_1' } });
-    answer(false);
-    await asked;
     await vi.advanceTimersByTimeAsync(600);
     expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
   });

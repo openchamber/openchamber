@@ -1,11 +1,26 @@
 import { z } from "zod";
 import type { Session } from "@/lib/opencode/model";
+import type { SessionMetadataRecord } from "@/lib/sessionReviewMetadata";
 
 const permissionModeSchema = z.enum(["ask", "safety", "auto"]);
 
 export type PermissionMode = z.infer<typeof permissionModeSchema>;
 
 export type PermissionModeMap = Record<string, PermissionMode>;
+
+const metadataModeSchema = z.object({ permissions: z.object({ mode: permissionModeSchema }) });
+
+export const sessionPermissionModeOf = (metadata: unknown): PermissionMode | null =>
+  metadataModeSchema.safeParse(metadata).data?.permissions.mode ?? null;
+
+const linkedParentSchema = z.object({ openchamber: z.object({ parentID: z.string().min(1) }) });
+
+export const linkedParentOf = (metadata: unknown): string | null => linkedParentSchema.safeParse(metadata).data?.openchamber.parentID ?? null;
+
+export const withSessionPermissionMode = (metadata: SessionMetadataRecord, mode: PermissionMode): SessionMetadataRecord => ({
+  ...metadata,
+  permissions: { mode },
+});
 
 export const displayedPermissionMode = (mode: PermissionMode, safetyAvailable: boolean): PermissionMode =>
   mode === "safety" && !safetyAvailable ? "ask" : mode;

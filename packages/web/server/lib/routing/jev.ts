@@ -21,13 +21,6 @@ export interface JevRequest {
   state: unknown;
   questions: Record<string, JevQuestion>;
 }
-export interface RoutingPermission {
-  id?: JsonValue | undefined;
-  sessionID?: JsonValue | undefined;
-  action?: JsonValue | undefined;
-  resources?: JsonValue | readonly JsonValue[] | undefined;
-  metadata?: JsonValue | undefined;
-}
 interface JevClientOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
@@ -49,12 +42,6 @@ export interface PermissionState {
   patterns?: JsonValue | readonly JsonValue[] | undefined;
   metadata?: JsonValue | undefined;
 }
-
-export const permissionStateOf = (permission: RoutingPermission): PermissionState => ({
-  type: permission.action,
-  patterns: permission.resources,
-  metadata: permission.metadata,
-});
 
 export const buildPermissionRequest = (permission: PermissionState): JevRequest => ({
   state: { permission },

@@ -621,70 +621,7 @@ describe('auto sessions', () => {
   });
 });
 
-describe('evaluatePermission', () => {
-  // The v2 shape permission auto-accept hands over: `action` and `resources`.
-  const permission = { id: 'p1', sessionID: 's1', action: 'bash', resources: ['git push --force'], metadata: { command: 'git push --force origin main' } };
-
-  it('tells Jev what the request does and to what, with string instructions and boolean criteria (#6028)', async () => {
-    const { runtime, jev } = makeRuntime({ answers: { ask: { noul: 0.1 }, kind: { choice: 'read_only' } } });
-    await runtime.evaluatePermission(permission, '/repo');
-    const request = jev.ask.mock.calls[0][0];
-    expect(request.state.permission).toEqual({
-      type: 'bash',
-      patterns: ['git push --force'],
-      metadata: { command: 'git push --force origin main' },
-    });
-    expect(request.questions.ask).toEqual({
-      type: 'noul',
-      instructions: expect.any(String),
-      criteria: {
-        true: expect.any(String),
-        false: expect.any(String),
-      },
-    });
-  });
-
-  it('holds a risky permission and remembers the decision', async () => {
-    const { runtime, jev, events } = makeRuntime({ answers: { ask: { noul: 0.9 }, kind: { choice: 'git_history' } } });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'hold', score: 0.9, kind: 'git_history' });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'hold', score: 0.9, kind: 'git_history' });
-    expect(jev.ask).toHaveBeenCalledTimes(1);
-    expect(events.filter((e) => e.type === 'openchamber:routing.permission-held')).toHaveLength(1);
-    expect(runtime.heldPermissions()).toEqual([{ permissionId: 'p1', score: 0.9, kind: 'git_history' }]);
-    runtime.forgetPermission('p1');
-    expect(runtime.heldPermissions()).toEqual([]);
-  });
-
-  it('accepts a safe permission', async () => {
-    const { runtime } = makeRuntime({ answers: { ask: { noul: 0.1 }, kind: { choice: 'read_only' } } });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'accept', score: 0.1, kind: 'read_only' });
-  });
-
-  it('holds when Jev is unreachable, tells the UI why, and asks again next time', async () => {
-    const { runtime, events, jev } = makeRuntime({ askError: Object.assign(new Error('Jev timed out after 4000ms'), { code: 'timeout' }) });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'hold', skipped: 'Jev timed out after 4000ms' });
-    expect(events.at(-1)).toMatchObject({ type: 'openchamber:routing.safety-skipped', properties: { permissionId: 'p1', error: 'Jev timed out after 4000ms' } });
-    await runtime.evaluatePermission(permission, '/repo');
-    expect(jev.ask).toHaveBeenCalledTimes(2);
-    expect(runtime.heldPermissions()).toEqual([]);
-  });
-
-  it('holds quietly without asking when no classification provider is usable', async () => {
-    const { runtime, jev, events } = makeRuntime({ token: null, zenPromotionActive: false, answers: {} });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toEqual({ action: 'hold', unavailable: true });
-    expect(jev.ask).not.toHaveBeenCalled();
-    expect(events).toEqual([]);
-  });
-
-  it('works whether or not Auto routing is on', async () => {
-    const config = readyConfig();
-    config.enabled = false;
-    config.safetyNet.enabled = false;
-    const { runtime, jev } = makeRuntime({ config, answers: { ask: { noul: 0.9 } } });
-    expect(await runtime.evaluatePermission(permission, '/repo')).toMatchObject({ action: 'hold', score: 0.9 });
-    expect(jev.ask).toHaveBeenCalledTimes(1);
-  });
-
+describe('legacySafetyNetEnabled', () => {
   it('reads the old global safety-net switch for the policy conversion', async () => {
     expect(await makeRuntime({ answers: {} }).runtime.legacySafetyNetEnabled()).toBe(true);
     const off = readyConfig();
@@ -902,7 +839,7 @@ describe('classifier pick', () => {
     expect(store.writeGeminiKey).not.toHaveBeenCalled();
     expect(store.writeClassifierSource).not.toHaveBeenCalled();
     expect(await runtime.classifierEndpoint()).toBeNull();
-    expect(await runtime.evaluatePermission({ id: 'p1', action: 'bash', resources: [] })).toMatchObject({ action: 'hold', unavailable: true });
+    expect(await runtime.evaluateHookPermission({ sessionID: 's1', action: 'shell', resources: ['ls'], effect: 'allow' })).toMatchObject({ effect: 'ask', reason: 'unavailable' });
     expect(jev.ask).not.toHaveBeenCalled();
     await runtime.clearGeminiKey();
     expect(store.clearGeminiKey).toHaveBeenCalledTimes(1);

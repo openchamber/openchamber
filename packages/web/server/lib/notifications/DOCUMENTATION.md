@@ -45,8 +45,8 @@ This module provides notification message preparation utilities for the web serv
   - `POST /api/sessions/:id/view` and `POST /api/sessions/:id/message-sent`: reset the native push badge and clear the session's pushed notifications (*Clearing handled notifications*). Whether a session is unread is OpenCode's own `time.viewed`.
 
 The retired single-session status read and `POST /api/notifications/auto-accept`
-answer 410 locally. Clients read `/api/sessions/status` and change policy
-through `/api/permission-auto-accept/sessions/:sessionId`.
+answer 410 locally. Clients read `/api/sessions/status`; a chat's permission
+mode lives in its OpenCode session metadata (`../permission-auto-accept/`).
 
 ### Trigger runtime API (runtime.js)
 
@@ -385,9 +385,9 @@ Only a full `session.created` record with no parent proves that a session has no
 
 An execution can drain steering input after a step ends with `stop`, so only its terminal idle announces readiness; an aborted idle announces nothing. The start and end of an assistant step contribute different metadata, which the runtime joins by message id and retains for the idle event's agent, model and reply text.
 
-### Why permission suppression runs before dispatch and not only on replies
+### Why every permission request notifies
 
-An auto-accepted permission's reply can take longer than the debounce, so the server mirrors the session and ancestor auto-accept state before dispatch and still lets the authoritative safety policy hold a request for the user. A reply without a request id clears the session debounce to avoid a stale alert. Permissions share custom question templates but retain permission-specific defaults when a field is empty.
+OpenCode's permission hook settles Safety and Auto before a request exists, so every `permission.asked` waits for the user and is announced after the debounce unless a reply arrives first. A reply without a request id clears the session debounce to avoid a stale alert. Permissions share custom question templates but retain permission-specific defaults when a field is empty.
 
 ### Why goal and review loops announce settlement and not each turn
 

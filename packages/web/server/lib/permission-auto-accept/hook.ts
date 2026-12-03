@@ -32,7 +32,8 @@ const permissionModeOf = async (ctx, sessionID) => {
     const info = response?.data ?? response
     const mode = info?.metadata?.permissions?.mode
     if (PERMISSION_MODES.has(mode)) return mode
-    current = typeof info?.parentID === "string" ? info.parentID : null
+    const linked = info?.metadata?.openchamber?.parentID
+    current = typeof info?.parentID === "string" ? info.parentID : typeof linked === "string" ? linked : null
   }
   return null
 }

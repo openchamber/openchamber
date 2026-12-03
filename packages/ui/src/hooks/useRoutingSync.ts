@@ -31,8 +31,6 @@ export const useRoutingSync = (): void => {
         store.applyAvailability(event);
       } else if (event.type === 'routing-decision') {
         store.recordDecision(event.decision);
-      } else if (event.type === 'routing-permission-held') {
-        store.holdPermission({ permissionId: event.permissionId, score: event.score, kind: event.kind });
       } else if (event.type === 'routing-safety-skipped') {
         toast.warning(tRef.current('routing.toast.safetySkipped'), { description: event.error });
       }

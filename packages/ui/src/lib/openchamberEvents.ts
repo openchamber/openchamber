@@ -129,16 +129,7 @@ const routingDecisionSchema = z.object({
   error: z.string().optional(),
 });
 
-const routingPermissionHeldSchema = z.object({
-  permissionId: z.string().min(1),
-  sessionId: z.string().min(1),
-  directory: z.string().nullable().default(null),
-  score: z.number(),
-  kind: z.string().nullable(),
-});
-
 const routingSafetySkippedSchema = z.object({
-  permissionId: z.string().min(1),
   sessionId: z.string().min(1),
   directory: z.string().nullable().default(null),
   error: z.string(),
@@ -146,11 +137,8 @@ const routingSafetySkippedSchema = z.object({
 
 type RoutingUpdatedEvent = { type: 'routing-updated' } & z.infer<typeof routingUpdatedSchema>;
 type RoutingDecisionEvent = { type: 'routing-decision'; decision: z.infer<typeof routingDecisionSchema> };
-type RoutingPermissionHeldEvent = { type: 'routing-permission-held' } & z.infer<typeof routingPermissionHeldSchema>;
 type RoutingSafetySkippedEvent = { type: 'routing-safety-skipped' } & z.infer<typeof routingSafetySkippedSchema>;
 
-export type PermissionPolicySyncEvent = Extract<SyncEvent, { type: 'openchamber.permission-auto-accept' | 'openchamber.permission-left-for-user' }>;
-type PermissionPolicyEvent = { type: 'permission-policy'; event: PermissionPolicySyncEvent };
 
 const CONTROL_STREAM_SYNC_TYPES = new Set([
   'openchamber:page-waiting',
@@ -193,19 +181,16 @@ type OpenChamberEvent =
   | { type: 'source-control-activity'; directory: string }
   | RoutingUpdatedEvent
   | RoutingDecisionEvent
-  | RoutingPermissionHeldEvent
   | RoutingSafetySkippedEvent
   | MessageQueueUpdatedEvent
   | AutoReviewUpdatedEvent
   | PrWatchUpdatedEvent
   | ExtensionWaitsUpdatedEvent
   | LaterPagesUpdatedEvent
-  | PermissionPolicyEvent
   | ControlStreamSyncEnvelope
   | { type: 'session-warming'; snapshot: SessionWarmingSnapshot }
   | { type: 'session-todos'; event: SessionTodosEvent }
   | { type: 'space-queue-stream'; spaceId: string }
-  | { type: 'space-permission-stream'; spaceId: string }
   | ScheduledTaskRanEvent
   | SessionCreatedEvent
   | WorktreeChangedEvent
@@ -460,16 +445,6 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:permission-auto-accept.updated' || envelope.type === 'openchamber:permission-auto-accept.left-for-user') {
-    const classified = classifyStreamPayload(envelope, undefined);
-    if (classified.kind !== 'events') return;
-    for (const { event } of classified.events) {
-      if (event.type !== 'openchamber.permission-auto-accept' && event.type !== 'openchamber.permission-left-for-user') continue;
-      for (const listener of listeners) listener({ type: 'permission-policy', event });
-    }
-    return;
-  }
-
   if (CONTROL_STREAM_SYNC_TYPES.has(envelope.type)) {
     const classified = classifyStreamPayload(envelope, undefined);
     if (classified.kind !== 'events') return;
@@ -498,12 +473,6 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     return;
   }
 
-  if (envelope.type === 'openchamber:space-permission-stream') {
-    const parsed = spaceStreamConnectedSchema.safeParse(envelope.properties);
-    if (parsed.success) for (const listener of listeners) listener({ type: 'space-permission-stream', spaceId: parsed.data.spaceId });
-    return;
-  }
-
   if (envelope.type === 'openchamber:heartbeat') {
     return;
   }
@@ -517,12 +486,6 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:routing.decision') {
     const parsed = routingDecisionSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'routing-decision', decision: parsed.data });
-    return;
-  }
-
-  if (envelope.type === 'openchamber:routing.permission-held') {
-    const parsed = routingPermissionHeldSchema.safeParse(envelope.properties);
-    if (parsed.success) for (const listener of listeners) listener({ type: 'routing-permission-held', ...parsed.data });
     return;
   }
 

@@ -20,6 +20,7 @@ import { ComposerActionButtons } from './ComposerActionButtons';
 import { ComposerAttachmentControls, type ComposerTrackerPicker } from './ComposerAttachmentControls';
 import { PermissionAutoAcceptButton } from './PermissionAutoAcceptButton';
 import type { PermissionMode } from '@/stores/utils/permissionAutoAccept';
+import type { PermissionModesLock } from '@/stores/usePermissionHookStore';
 import type { BtwSelection } from '@/stores/useBtwStore';
 
 const MemoModelControls = React.memo(ModelControls);
@@ -46,6 +47,7 @@ interface ComposerFooterProps {
     hasContent: boolean;
     permissionMode: PermissionMode;
     isPermissionAutoAcceptInteractive: boolean;
+    permissionModesLock: PermissionModesLock | null;
     dictationActive: boolean;
 
     onOpenSettings?: () => void;
@@ -113,6 +115,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
         hasContent,
         permissionMode,
         isPermissionAutoAcceptInteractive,
+        permissionModesLock,
         dictationActive,
         onOpenSettings,
         onPickLocalFiles,
@@ -186,6 +189,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 footerIconButtonClass={footerIconButtonClass}
                                 iconSizeClass={iconSizeClass}
                                 isInteractive={isPermissionAutoAcceptInteractive}
+                                modesLock={permissionModesLock}
                                 permissionMode={permissionMode}
                                 handlePermissionModeCycle={onCyclePermissionMode}
                             />
@@ -254,6 +258,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             footerIconButtonClass={footerIconButtonClass}
                             iconSizeClass={iconSizeClass}
                             isInteractive={isPermissionAutoAcceptInteractive}
+                                modesLock={permissionModesLock}
                             permissionMode={permissionMode}
                             handlePermissionModeCycle={onCyclePermissionMode}
                             withTooltip

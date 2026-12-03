@@ -154,7 +154,6 @@ export const createExtensionSessionEvents = ({
   fetchImpl = (...args) => fetch(...args),
   fetchLastAssistantMessageText,
   readSessionMetadata = null,
-  isSessionAutoAccepting = async () => false,
   isInAutoReview = () => false,
   now = Date.now,
   timers = { setTimeout, clearTimeout },
@@ -543,21 +542,12 @@ export const createExtensionSessionEvents = ({
     addAsk(sessionId, askKey);
     if (!admitted) return;
     if (deliveredPermissions.has(key) || permissionTimers.has(key)) return;
-    const projectDirectory = directoryOf(payload, directory);
-    if (await isSessionAutoAccepting(sessionId, projectDirectory, requestId)) {
-      markPermissionDelivered(key);
-      return;
-    }
     if (stopped || permissionTimers.has(key) || !hasAsk(sessionId, askKey)) return;
     const timer = timers.setTimeout(() => {
       permissionTimers.delete(key);
       prepareInOrder(async (admitted) => {
         if (!admitted) return;
         if (!hasAsk(sessionId, askKey) || deliveredPermissions.has(key)) return;
-        if (await isSessionAutoAccepting(sessionId, projectDirectory, requestId)) {
-          markPermissionDelivered(key);
-          return;
-        }
         const subscribers = await subscribersFor('permission-asked');
         markPermissionDelivered(key);
         if (subscribers.length === 0) return;

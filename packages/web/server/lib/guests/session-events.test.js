@@ -33,7 +33,7 @@ const reader = (overrides = {}) => subscriber({
 const idle = (sessionID = 'ses_1', extra = {}) => ({ type: 'session.idle', id: 'evt_idle', created: 1_000, properties: { sessionID, directory: '/repo', ...extra } });
 
 /** The fakes one runtime needs: a catalog, a service proxy, OpenCode reads and manual timers. */
-const harness = ({ catalog = [subscriber()], sessions = {}, active = {}, metadata = {}, reply = 'Done.', autoAccept = async () => false, inAutoReview = () => false, answer, beforeFetch = async () => {}, metadataRead } = {}) => {
+const harness = ({ catalog = [subscriber()], sessions = {}, active = {}, metadata = {}, reply = 'Done.', inAutoReview = () => false, answer, beforeFetch = async () => {}, metadataRead } = {}) => {
   const calls = [];
   const warnings = [];
   const fetched = [];
@@ -65,7 +65,6 @@ const harness = ({ catalog = [subscriber()], sessions = {}, active = {}, metadat
     fetchImpl,
     fetchLastAssistantMessageText: async () => reply,
     readSessionMetadata: (sessionId) => metadataRead ? metadataRead(sessionId) : metadata[sessionId] ?? null,
-    isSessionAutoAccepting: autoAccept,
     isInAutoReview: inAutoReview,
     now: () => time,
     timers: {
@@ -291,7 +290,7 @@ describe('permission-asked', () => {
     expect(h.calls).toHaveLength(1);
   });
 
-  test('a reply before the debounce, or an auto-answered request, announces nothing', async () => {
+  test('a reply before the debounce announces nothing', async () => {
     const h = harness();
     h.runtime.processPayload(asked('perm_1'));
     await settle();
@@ -306,19 +305,6 @@ describe('permission-asked', () => {
     await settle();
     expect(h.calls).toHaveLength(0);
 
-    const auto = harness({ autoAccept: async () => true });
-    auto.runtime.processPayload(asked('perm_3'));
-    await settle();
-    expect(auto.timers).toHaveLength(0);
-    // Auto-accept decided only after the ask: checked again when the timer fires.
-    let accepting = false;
-    const late = harness({ autoAccept: async () => accepting });
-    late.runtime.processPayload(asked('perm_4'));
-    await settle();
-    accepting = true;
-    late.fireTimers();
-    await settle();
-    expect(late.calls).toHaveLength(0);
   });
 });
 

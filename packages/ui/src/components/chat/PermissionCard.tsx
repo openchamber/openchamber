@@ -2,7 +2,7 @@ import React from 'react';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
-import { useRoutingStore } from '@/stores/useRoutingStore';
+import { safetyHoldOf } from '@/lib/permissionSafetyHold';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from "@/components/icon/Icon";
@@ -88,7 +88,7 @@ const useSourceShellCommand = (permission: PermissionRequest): string | undefine
 
 export const PermissionRequestContent: React.FC<{ permission: PermissionRequest }> = ({ permission }) => {
   const { t } = useI18n();
-  const held = useRoutingStore((state) => state.held[permission.id] ?? null);
+  const held = safetyHoldOf(permission.message);
   const toolName = permission.action || 'unknown';
   const tool = toolName.toLowerCase();
   const isBashTool = isShellAction(toolName);
@@ -334,7 +334,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
       ) : null}
 
       <div className="px-2 py-2">
-        {permission.message ? (
+        {permission.message && !held ? (
           <div dir="auto" className="typography-meta text-foreground/80 mb-2 whitespace-pre-wrap break-words">
             {permission.message}
           </div>

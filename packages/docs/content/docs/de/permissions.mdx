@@ -5,7 +5,7 @@ description: Leg pro Sitzung fest, wie viel der Agent ohne Rückfrage tun darf.
 
 # Berechtigungen und Sicherheitsnetz
 
-Jede Aktion des Agenten (einen Befehl ausführen, eine Datei bearbeiten, ein MCP-Tool aufrufen, eine Seite abrufen) läuft zuerst durch seine Berechtigungsregeln. Die Berechtigungsmodi von OpenChamber entscheiden, was passiert, wenn eine Regel „ask“ sagt.
+Jede Aktion des Agenten (einen Befehl ausführen, eine Datei bearbeiten, ein MCP-Tool aufrufen, eine Seite abrufen) läuft zuerst durch seine Berechtigungsregeln. Die Berechtigungsmodi von OpenChamber entscheiden, was danach passiert: wer antwortet, wenn eine Regel „ask“ sagt, und im Sicherheitsnetz, welche erlaubten Aktionen trotzdem auf dich warten.
 
 ## Allow, ask und deny
 
@@ -17,38 +17,49 @@ Berechtigungsregeln leben in OpenCode. Jede Regel gibt einer Aktion eines von dr
 
 Ab Werk ist das meiste erlaubt. OpenCode fragt nur, bevor der Agent Ordner außerhalb des Projekts anfasst oder `.env`-Dateien liest. Mit eigenen Regeln kannst du zum Beispiel vor jedem Shell-Befehl fragen lassen. Das Regelformat steht in der [OpenCode-Dokumentation zu Berechtigungen](https://opencode.ai/v2/docs/permissions/), und die Berechtigungen eines Agenten siehst du in OpenChamber unter **Einstellungen → Agenten**.
 
-Berechtigungsmodi ändern nur, wer auf „ask“ antwortet. Ein „deny“ heben sie nie auf, und „allow“ fragt gar nicht erst.
+Kein Modus hebt ein „deny“ auf. In „Jedes Mal fragen“ und „Alles akzeptieren“ fragt ein „allow“ nie. Das Sicherheitsnetz prüft auch erlaubte Aktionen, wie unten beschrieben.
 
 ## Die drei Modi
 
-| Modus | Wer auf „ask“ antwortet |
+| Modus | Was passiert |
 | --- | --- |
-| **Jedes Mal fragen** | Du. Jede Anfrage wartet auf deine Antwort. |
-| **Sicherheitsnetz** | Jev lässt Routineaktionen durch und hält riskante für dich zurück. |
-| **Alles akzeptieren** | OpenChamber, immer mit Ja. Jede Anfrage wird sofort erlaubt, ohne Prüfung. |
+| **Jedes Mal fragen** | Jedes „ask“ wartet auf deine Antwort. Erlaubte Aktionen laufen. |
+| **Sicherheitsnetz** | Jev sieht sich jeden Befehl, jede Dateiänderung, jeden Web-Abruf und jeden MCP-Aufruf an, egal was die Regeln dazu sagen, lässt Routineaktionen durch und hält riskante für dich zurück. |
+| **Alles akzeptieren** | Jedes „ask“ wird sofort erlaubt, ohne Prüfung, und es erscheint keine Karte. |
 
 **Alles akzeptieren** braucht nichts weiter: Der Modus behandelt jedes „ask“ einfach als erlaubt. Nutze ihn, wenn du der Aufgabe vertraust und keine Unterbrechungen willst.
 
 ## Modi wechseln
 
-- **Für eine Sitzung:** Klicke auf den Schild-Button im Eingabefeld. Jeder Klick schaltet zum nächsten Modus.
+- **Für eine Sitzung:** Klicke auf den Schild-Button im Eingabefeld. Jeder Klick schaltet zum nächsten Modus, und die Änderung gilt ab der nächsten Aktion des Agenten, auch mitten in einem Zug.
 - **Für neue Sitzungen:** Wähle den Standard unter **Einstellungen → Sitzungen → Berechtigungen**. Bestehende Sitzungen behalten ihren Modus.
 
-Subagenten folgen der Sitzung, die sie gestartet hat.
+Subagenten folgen der Sitzung, die sie gestartet hat, auch wenn du den Modus änderst, während sie arbeiten. Ein Fork behält den Modus der Sitzung, aus der er stammt.
 
 ## Das Sicherheitsnetz
 
-In diesem Modus fragt OpenChamber [Jev](/de/classification-providers/) zu jeder Anfrage: Ist das Routine, oder solltest du entscheiden? Lesen, Bauen, Tests ausführen, Projektdateien bearbeiten und normale Commits gehen durch. Git-Verlauf umschreiben, Daten löschen, das System ändern, deployen, irgendwo etwas veröffentlichen oder Dateien nach außen schicken warten auf dich, genauso wie alles, was unklar ist.
+In diesem Modus fragt OpenChamber [Jev](/de/classification-providers/) zu jedem Shell-Befehl, jeder Dateiänderung, jedem Web-Abruf und jedem MCP-Aufruf: Ist das Routine, oder solltest du entscheiden? Das passiert auch dann, wenn deine Regeln die Aktion erlauben, das Sicherheitsnetz funktioniert also ganz ohne Berechtigungsregeln. Andere Aktionen werden nur geprüft, wenn eine Regel „ask“ sagt. Jev sieht den ganzen Befehl so, wie der Agent ihn geschrieben hat. Lesen, Bauen, Tests ausführen, Projektdateien bearbeiten und normale Commits gehen durch. Git-Verlauf umschreiben, Daten löschen, das System ändern, deployen, irgendwo etwas veröffentlichen oder Dateien nach außen schicken warten auf dich, genauso wie alles, was unklar ist.
 
 Eine zurückgehaltene Anfrage zeigt die übliche Berechtigungskarte mit einer zusätzlichen Zeile, **Das Sicherheitsnetz hat diese Aktion angehalten, damit Sie entscheiden**, und der Art der Aktion. Antwortet Jev nicht innerhalb von vier Sekunden, wartet die Aktion ebenfalls auf dich. Das Sicherheitsnetz erlaubt nie etwas, nur weil die Prüfung fehlgeschlagen ist.
+
+Zwei Dinge gelten in diesem Modus immer:
+
+- **Das Mergen eines Pull- oder Merge-Requests wartet immer auf dich**, egal was Jev sagen würde.
+- **„Immer erlauben“ auf einer Karte schaltet das Sicherheitsnetz nicht ab.** Nach „Immer: git push *“ wird ein späteres `git push --force` trotzdem geprüft und zeigt seine Karte. In „Jedes Mal fragen“ wirkt die gespeicherte Regel wie bisher.
 
 Das Sicherheitsnetz braucht einen [Klassifizierungsanbieter](/de/classification-providers/). Ohne ihn überspringt der Schild-Button diesen Modus, und in den Einstellungen ist er deaktiviert.
 
 ## Läuft weiter, während du weg bist
 
-Der Modus lebt im OpenChamber-Server. Er beantwortet Anfragen also weiter, nachdem du den Tab geschlossen oder das Handy gesperrt hast, und übersteht Neustarts.
+Der Modus ist in OpenCode an der Sitzung gespeichert und wird dort angewendet, bevor eine Anfrage entsteht. Er wirkt also weiter, nachdem du den Tab geschlossen oder das Handy gesperrt hast, und übersteht Neustarts. Das Sicherheitsnetz selbst läuft im OpenChamber-Server: Ist der Server nicht erreichbar, wartet die Aktion auf dich.
+
+## Ein selbst gestartetes OpenCode
+
+Wenn sich OpenChamber mit einem OpenCode verbindet, das du selbst startest, brauchen „Sicherheitsnetz“ und „Alles akzeptieren“ das OpenChamber-Plugin in diesem OpenCode: Füge es unter **Einstellungen → Allgemein → OpenCode-Server** hinzu. Ohne das Plugin bleibt der Schild auf „Jedes Mal fragen“, und sein Tooltip sagt das. Bei einem OpenCode auf einem anderen Computer bleibt der Schild ebenfalls auf „Jedes Mal fragen“.
 
 > VS Code hat kein Sicherheitsnetz. Die Erweiterung bietet „Jedes Mal fragen“ und „Alles akzeptieren“ und beantwortet Anfragen nur, solange ein OpenChamber-Panel offen ist.
+
+> In einem isolierten Bereich gibt es keinen Klassifizierungsanbieter: Eine Sitzung im Modus „Sicherheitsnetz“ fragt dort wie bei „Jedes Mal fragen“.
 
 ## Verwandt
 

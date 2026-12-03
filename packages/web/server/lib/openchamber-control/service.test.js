@@ -1009,20 +1009,6 @@ describe('OpenChamber control service', () => {
       expect(listed.sessions.map((session) => session.status.type)).toEqual(['waiting', 'busy', 'idle']);
     });
 
-    it('does not count a permission the server answers by itself', async () => {
-      const readPendingRequests = () => ({ ses_1: { permissions: [{ id: 'per_1', directory: '/repo' }], forms: [], pages: [] } });
-      const isPermissionAutoAnswered = vi.fn(async () => true);
-      const { service, client } = createService({ readPendingRequests, isPermissionAutoAnswered });
-      client.session.active.mockResolvedValue({ ses_1: { type: 'running' } });
-      await expect(service.execute('session.status', { sessionId: 'ses_1', directory: '/repo' }))
-        .resolves.toMatchObject({ sessionStatus: { type: 'busy' } });
-      expect(isPermissionAutoAnswered).toHaveBeenCalledWith('ses_1', '/repo', 'per_1');
-
-      isPermissionAutoAnswered.mockResolvedValue(false);
-      await expect(service.execute('session.status', { sessionId: 'ses_1', directory: '/repo' }))
-        .resolves.toMatchObject({ sessionStatus: { type: 'waiting' } });
-    });
-
     it('reads idle when a request outlived its stopped turn', async () => {
       const { service } = createService({ readPendingRequests: pendingFor('ses_1') });
       await expect(service.execute('session.status', { sessionId: 'ses_1', directory: '/repo' }))

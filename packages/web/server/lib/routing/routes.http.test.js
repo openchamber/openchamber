@@ -24,7 +24,6 @@ const createApp = ({ routeSend, autoSessions = new Set() } = {}) => {
       return {};
     }),
     describe: async () => ({ available: true, autoReady: true, tokenPresent: true, jevSource: 'typesafe', config: null, builtins: [] }),
-    heldPermissions: () => [],
     updateConfig: vi.fn(async () => ({ available: true })),
     setToken: vi.fn(async () => ({ available: true, tokenPresent: true })),
     clearToken: vi.fn(async () => ({ available: true, tokenPresent: false })),
@@ -244,7 +243,7 @@ describe('routing routes', () => {
   it('serves state, saves config and manages the token', async () => {
     const { app, runtime } = createApp();
     const state = await request(app).get('/api/routing').expect(200);
-    expect(state.body).toMatchObject({ available: true, autoReady: true, heldPermissions: [] });
+    expect(state.body).toMatchObject({ available: true, autoReady: true });
     await request(app).put('/api/routing').send({ config: { enabled: true } }).expect(200);
     expect(runtime.updateConfig).toHaveBeenCalledWith({ enabled: true });
     await request(app).put('/api/routing/token').send({ token: 'ts-key' }).expect(200);
