@@ -72,7 +72,11 @@ its optional runtime behavior; passing `undefined` preserves the existing timeou
 
 `{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, follow?, targetIdleId?, held?, watching?, outgoing? }` in
 `<data-dir>/dispatch-results.json`, written atomically through a serialized
-write chain, owner-readable only. `register` resolves once the entry is on
+write chain, owner-readable only. A file lock serializes writers across server
+processes. Each write updates only the entries changed by that operation and
+compares their previous values with the current file. A conflict restores the
+authoritative entries so the next delivery attempt starts from the saved cursor,
+hold, watch or outgoing message. `register` resolves once the entry is on
 disk, so a restart right after the tool answers still delivers; when the write
 fails it rejects and drops the entry, and the tool tells the agent no result is
 coming. A failed write leaves the chain running for the next one. A missing file
@@ -191,6 +195,19 @@ that is refused and the tool says no result is coming. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.
+
+### Why writers merge entry changes under a lock
+
+The same data directory can be opened by two servers during development or a
+service replacement. Writing one server's full in-memory snapshot can move an
+unrelated follower's cursor backward or forget an outgoing message ID that the
+parent already accepted. Registration and eviction also use that snapshot, and
+a server that finds an existing follower uses its cursor. When concurrent
+registrations are promoted, the oldest pending registration wins unless a
+registration is already following or has an in-flight message. The lock
+covers the local read, compare and atomic write only. Requests to OpenCode
+stay outside it. Once a server has persisted a message ID, retries reuse
+that same ID.
 
 ## Held answers
 
