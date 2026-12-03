@@ -155,8 +155,8 @@ import { reconcileAppImageDesktopEntry } from './linux-desktop-entry.mjs';
 import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-utils.mjs';
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
 import {
-  applyBrowserPanelUserAgent, keepCameraFromAppWindows,
-  browserPanelPermissionAuditDetails,
+  applyBrowserPanelUserAgent,
+  browserPanelPermissionAuditDetails, keepCameraFromAppWindows,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
 import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction } from './browser-panel-navigation.mjs';
