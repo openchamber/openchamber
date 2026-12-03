@@ -13,8 +13,10 @@ const stand = (t) => {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const built = path.join(dir, 'build', 'OpenChamber.app');
   const installed = path.join(dir, 'Applications', 'OpenChamber.app');
-  fs.mkdirSync(path.join(built, 'Contents'), { recursive: true });
-  fs.mkdirSync(path.join(installed, 'Contents'), { recursive: true });
+  for (const bundle of [built, installed]) {
+    fs.mkdirSync(path.join(bundle, 'Contents', 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(bundle, 'Contents', 'MacOS', 'OpenChamber'), '#!/bin/sh\n', { mode: 0o755 });
+  }
   fs.writeFileSync(path.join(built, 'version'), 'new');
   fs.writeFileSync(path.join(installed, 'version'), 'old');
   const opened = path.join(dir, 'opened');
@@ -156,4 +158,28 @@ test('a first install whose app does not open leaves nothing installed and says 
   assert.notEqual(result.status, 0);
   assert.equal(fs.existsSync(paths.installed), false);
   assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /not installed/);
+});
+
+test('a previous copy an earlier cleanup left half deleted never replaces the working app', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.mkdirSync(path.join(`${paths.installed}.previous`, 'Contents', 'Resources'), { recursive: true });
+  const result = install(paths);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
+  assert.match(result.stdout, /removing an incomplete previous copy/);
+  assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
+  assert.equal(fs.existsSync(`${paths.installed}.discard`), false);
+});
+
+test('a rejected first install that cannot be removed is reported where it is and not opened', { skip: process.platform !== 'darwin' }, (t) => {
+  let unlock = () => {};
+  t.after(() => unlock());
+  const paths = stand(t);
+  unlock = () => fs.chmodSync(path.join(paths.installed, 'Contents'), 0o755);
+  fs.rmSync(paths.installed, { recursive: true });
+  fs.writeFileSync(paths.opener, `#!/bin/sh\nchmod 555 ${JSON.stringify(paths.installed)}/Contents\nexit 1\n`, { mode: 0o755 });
+  const result = install(paths);
+  assert.notEqual(result.status, 0);
+  assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /could not be removed/);
+  assert.doesNotMatch(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /not installed\./);
 });
