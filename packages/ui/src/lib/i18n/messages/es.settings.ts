@@ -1961,7 +1961,7 @@ export const settingsDict = {
   "settings.mcp.page.header.configureNewServer": "Configurar un nuevo servidor MCP",
   "settings.mcp.page.header.transport": "{type} transporte",
   "settings.mcp.page.transport.local": "Local · stdio",
-  "settings.mcp.page.transport.remote": "Remoto · SSE",
+  "settings.mcp.page.transport.remote": "Remoto · HTTP",
   "settings.mcp.page.status.label.connected": "Conectado",
   "settings.mcp.page.status.label.failed": "Fallido",
   "settings.mcp.page.status.label.needsAuth": "Necesita autenticación",

@@ -1961,7 +1961,7 @@ export const settingsDict = {
   "settings.mcp.page.header.configureNewServer": "Налаштувати новий сервер MCP",
   "settings.mcp.page.header.transport": "Транспорт: {type}",
   "settings.mcp.page.transport.local": "Локальний · stdio",
-  "settings.mcp.page.transport.remote": "Віддалений · SSE",
+  "settings.mcp.page.transport.remote": "Віддалений · HTTP",
   "settings.mcp.page.status.label.connected": "Підключено",
   "settings.mcp.page.status.label.failed": "Не вдалося",
   "settings.mcp.page.status.label.needsAuth": "Потрібна авторизація",

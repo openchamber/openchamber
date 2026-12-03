@@ -1830,7 +1830,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': '設定新的 MCP 伺服器',
   'settings.mcp.page.header.transport': '{type} 傳輸',
   'settings.mcp.page.transport.local': '本機 · stdio',
-  'settings.mcp.page.transport.remote': '遠端 · SSE',
+  'settings.mcp.page.transport.remote': '遠端 · HTTP',
   'settings.mcp.page.status.label.connected': '已連線',
   'settings.mcp.page.status.label.failed': '失敗',
   'settings.mcp.page.status.label.needsAuth': '需要授權',
