@@ -53,7 +53,8 @@ export const workflowRunSchema = z.object({
   id: z.string().min(1),
   version: z.number().optional(),
   origin: z.literal('panel').optional(),
-  trigger: z.object({ key: z.string(), index: z.number(), kind: z.enum(['cron', 'event']) }).optional().catch(undefined),
+  trigger: z.object({ key: z.string(), index: z.number(), kind: z.enum(['cron', 'event', 'webhook']) }).optional().catch(undefined),
+  savedName: z.string().optional().catch(undefined),
   parentSessionId: z.string().min(1).nullable(),
   directory: z.string(),
   name: z.string(),
@@ -119,7 +120,8 @@ export const workflowRunDetailSchema = z.object({
   script: z.string(),
   args: z.json().optional(),
   result: workflowAnswerSchema.optional(),
-});
+  saved: z.object({ name: z.string(), path: z.string(), status: z.enum(['same', 'changed', 'missing']) }).nullish().catch(undefined),
+}).transform((detail) => ({ ...detail, argsTree: detail.args === undefined ? undefined : jsonNodeSchema.parse(detail.args) }));
 
 export type WorkflowRunDetail = z.infer<typeof workflowRunDetailSchema>;
 

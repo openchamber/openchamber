@@ -612,7 +612,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
                 pendingChangesCommit={pendingChangesCommit}
                 onOpenPlan={setOpenPlan}
                 onOpenReceivedPage={setOpenReceivedPage}
-                variant={workspaceAsPanel ? 'panel' : 'drawer'}
+                variant={workspaceAsPanel ? 'panel' : 'drawer'} covered={workspaceAsPanel ? workspaceDisplaced : Boolean(openPlan || openReceivedPage || guestPage || activeSurface)}
               />
             </ErrorBoundary>
           </div>

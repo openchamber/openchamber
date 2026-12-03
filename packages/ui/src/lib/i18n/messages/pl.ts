@@ -75,6 +75,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
 import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
@@ -284,6 +285,7 @@ export const dict: Record<I18nKey, string> = {
   ...chatExchangeI18n['pl'],
   ...integrateConflictI18n['pl'],
   ...workflowsI18n['pl'],
+  ...workflowsPanelI18n['pl'],
   ...workflowWebhooksI18n['pl'],
   ...subagentsI18n['pl'],
   ...sessionReferencesI18n['pl'],

@@ -44,7 +44,7 @@ import { startZoneDragGesture } from './zoneDrag';
 import { ZoneSurfaceDragContext } from './zoneSurfaceDragContext';
 import { useZoneHostsStore } from './zoneHosts';
 import { useRightSlotStore } from './rightSlot';
-import { useOpenUntilSettled, useOpenWhenSettled } from './useOpenUntilSettled';
+import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { isZoneDisplaced } from './zoneFitWatch';
 import { isZoneExposed } from './zoneInteractiveContext';

@@ -299,6 +299,7 @@ const uiStorePersistOptions = {
     contextEditorVisible: state.contextEditorVisible,
     contextEditorTreeWidth: state.contextEditorTreeWidth,
     gitSidebarWidth: state.gitSidebarWidth,
+    workflowsSidebarWidth: state.workflowsSidebarWidth,
     contextZoneSizes: state.contextZoneSizes,
     contextZoneExpandedChatSizes: state.contextZoneExpandedChatSizes,
     workStatusExpandedSections: state.workStatusExpandedSections,

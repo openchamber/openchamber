@@ -3,6 +3,9 @@ import vm from 'node:vm';
 import { parseProgram } from 'psychoscript';
 
 import { isPlainObject, isString } from '../shared/guards.js';
+import type { JsonValue } from '../shared/json-values.js';
+import { WorkflowArgsError, readArgsMeta } from './args.js';
+import type { WorkflowArgsSpec } from './args.js';
 import { workflowProgram } from './sandbox.js';
 import { WorkflowTriggerError, readTriggerMeta } from './triggers/meta.js';
 import type { WorkflowTriggerMeta } from './triggers/meta.js';
@@ -19,10 +22,10 @@ type WorkflowText = Pick<string, 'length' | 'trim' | 'startsWith' | 'indexOf' | 
 };
 
 const isWorkflowString = (value: unknown): value is WorkflowText => isString(value);
-const isMetaObject = (value: unknown): value is { name?: unknown; description?: unknown; phases?: unknown; triggers?: unknown; concurrency?: unknown } => isPlainObject(value);
+const isMetaObject = (value: unknown): value is { name?: unknown; description?: unknown; phases?: unknown; args?: JsonValue; triggers?: unknown; concurrency?: unknown } => isPlainObject(value);
 
 export interface WorkflowScript {
-  meta: { name: string; description: string; phases: string[] } & WorkflowTriggerMeta;
+  meta: { name: string; description: string; phases: string[]; args: WorkflowArgsSpec | null } & WorkflowTriggerMeta;
   body: string;
 }
 
@@ -104,7 +107,14 @@ const readMeta = (literal: string) => {
     if (error instanceof WorkflowTriggerError) throw new WorkflowScriptError(error.message);
     throw error;
   }
-  return { name, description, phases: phases.map((phase) => phase.trim()), ...triggers };
+  let args: WorkflowArgsSpec | null;
+  try {
+    args = readArgsMeta(value.args);
+  } catch (error) {
+    if (error instanceof WorkflowArgsError) throw new WorkflowScriptError(error.message);
+    throw error;
+  }
+  return { name, description, phases: phases.map((phase) => phase.trim()), args, ...triggers };
 };
 
 export const parseWorkflowScript = (source: string): WorkflowScript => {

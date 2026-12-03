@@ -32,6 +32,7 @@ export const summarizeRun = (run: WorkflowRun) => ({
   version: run.version,
   origin: run.origin,
   trigger: run.trigger,
+  savedName: run.savedName,
   parentSessionId: run.parentSessionId,
   directory: run.directory,
   name: run.name,

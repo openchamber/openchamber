@@ -15,6 +15,14 @@ export const useOpenWhenSettled = (isOpen: boolean): boolean => {
 };
 
 export const useOpenUntilSettled = (isOpen: boolean): boolean => {
-  const settledOpen = useOpenWhenSettled(isOpen);
-  return isOpen || settledOpen;
+  const isOpenRef = React.useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const [held, setHeld] = React.useState(isOpen);
+  if (isOpen && !held) setHeld(true);
+  const release = React.useCallback(() => setHeld(isOpenRef.current), []);
+  React.useLayoutEffect(() => {
+    if (!isOpen) runWhenLayoutSettled(release);
+  }, [isOpen, release]);
+  React.useEffect(() => () => cancelWhenLayoutSettled(release), [release]);
+  return isOpen || held;
 };

@@ -160,8 +160,8 @@ test('opening a run brings the panel back to its question view, even on the run 
         <WorkflowsPanel directory={directory} />
     </ParityProviders>));
     const viewButton = (label: string) => host.querySelector<HTMLButtonElement>(`nav button[aria-label="${label}"]`);
-    await act(async () => viewButton('Log')?.click());
-    expect(viewButton('Log')?.getAttribute('aria-current')).toBe('page');
+    await act(async () => viewButton('Script')?.click());
+    expect(viewButton('Script')?.getAttribute('aria-current')).toBe('page');
     await act(async () => openWorkflowRunInPanel(directory, sessionId, 'asking'));
-    expect(viewButton('Agents')?.getAttribute('aria-current')).toBe('page');
+    expect(viewButton('Progress')?.getAttribute('aria-current')).toBe('page');
 });

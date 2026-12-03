@@ -174,6 +174,7 @@ export const createWorkflowTriggers = ({
       args: { trigger: webhook ? await webhookPayloads.expand(payload) : payload },
       trigger: { key: entry.key, index, kind },
       note: noteOf(kind, payload),
+      savedName: entry.name,
     };
     if (webhook) {
       start.argsLimit = WEBHOOK_ARGS_LIMIT;

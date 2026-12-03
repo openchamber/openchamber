@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { workflowArgsSpecSchema, type WorkflowArgs } from './args';
 import {
   workflowAgentDetailSchema,
   workflowRunDetailSchema,
@@ -44,6 +45,8 @@ const savedWorkflowListSchema = z.object({
     name: z.string().min(1),
     description: z.string().optional(),
     error: z.string().optional(),
+    phases: z.array(z.string()).optional().catch(undefined),
+    args: workflowArgsSpecSchema.nullable().optional().catch(null),
     triggers: z.array(savedTriggerSchema).optional().catch(undefined),
     approval: z.enum(['off', 'on', 'outdated']).optional().catch(undefined),
     fingerprint: z.string().optional().catch(undefined),
@@ -124,7 +127,7 @@ export async function setSavedWorkflowTriggers(input: { directory: string; name:
 
 const startedSchema = z.object({ runId: z.string().min(1), sessionId: z.string().min(1) });
 
-export async function startSavedWorkflow(input: { directory: string; scriptDirectory: string; sessionId: string | null; name: string }): Promise<z.infer<typeof startedSchema>> {
+export async function startSavedWorkflow(input: { directory: string; scriptDirectory: string; sessionId: string | null; name: string; args?: WorkflowArgs | undefined }): Promise<z.infer<typeof startedSchema>> {
   const response = await runtimeFetch('/api/openchamber/workflows/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -134,8 +137,20 @@ export async function startSavedWorkflow(input: { directory: string; scriptDirec
   return startedSchema.parse(await response.json());
 }
 
-export async function fetchWorkflowRunDetail(runId: string): Promise<WorkflowRunDetail> {
-  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}`);
+const rerunSchema = z.object({ runId: z.string().min(1), sessionId: z.string().min(1).nullable() });
+
+export async function rerunWorkflowRun(runId: string, input: { scriptDirectory: string | null; args?: WorkflowArgs | undefined }): Promise<z.infer<typeof rerunSchema>> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}/rerun`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scriptDirectory: input.scriptDirectory ?? undefined, args: input.args }),
+  });
+  if (!response.ok) throw await failure(response, 'Could not run the workflow again');
+  return rerunSchema.parse(await response.json());
+}
+
+export async function fetchWorkflowRunDetail(runId: string, scriptDirectory?: string | null): Promise<WorkflowRunDetail> {
+  const response = await runtimeFetch(`/api/openchamber/workflows/${encodeURIComponent(runId)}`, scriptDirectory ? { query: { scriptDirectory } } : undefined);
   if (!response.ok) throw await failure(response, 'Could not read the workflow run');
   return workflowRunDetailSchema.parse(await response.json());
 }

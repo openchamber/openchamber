@@ -128,6 +128,7 @@ export interface UIStore {
   contextEditorVisible: boolean;
   contextEditorTreeWidth: number;
   gitSidebarWidth: number;
+  workflowsSidebarWidth: number;
   contextZoneSizes: Partial<Record<ContextZone, number>>;
   contextZoneExpandedChatSizes: Partial<Record<ContextZone, number>>;
   workStatusExpandedSections: Record<string, boolean>;
@@ -363,6 +364,7 @@ export interface UIStore {
   toggleContextEditor: () => void;
   setContextEditorTreeWidth: (width: number) => void;
   setGitSidebarWidth: (width: number) => void;
+  setWorkflowsSidebarWidth: (width: number) => void;
   openContextSurface: (directory: string, mode: ContextPanelMode) => void;
   openContextPanelTab: (directory: string, tab: ContextPanelTabDescriptor, options?: { reveal?: boolean; recordReturn?: boolean }) => void;
   openTrackerItem: (directory: string, item: { url: string; key: string; label: string; targetDirectory: string | null }) => string | null;

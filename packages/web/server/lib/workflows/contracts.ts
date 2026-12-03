@@ -79,6 +79,10 @@ export interface ProposeOptions {
   note?: string;
   argsLimit?: number;
   readOnly?: boolean;
+  savedName?: string;
+  ownerless?: boolean;
+  argsMode?: 'check' | 'defaults';
+  fromTrigger?: boolean;
 }
 
 export interface TriggeredStart {
@@ -87,6 +91,7 @@ export interface TriggeredStart {
   args: { trigger: TriggerDetails };
   trigger: RunTrigger;
   note: string;
+  savedName: string;
   argsLimit?: number;
   readOnly?: boolean;
 }

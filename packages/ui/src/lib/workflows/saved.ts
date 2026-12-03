@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { useUIStore } from '@/stores/useUIStore';
 import { selectWorkflowsShown } from '@/lib/workflows/availability';
 import { everyDelay } from '@/lib/timing/everyDelay';
+import { useDirectorySync } from '@/sync/sync-context';
 import { fetchSavedWorkflows, type SavedWorkflow } from './api';
 
 interface SavedWorkflowsState {
@@ -44,4 +45,14 @@ export const useSavedWorkflowsRefresh = (directory: string | null, triggeredRuns
     void load(directory);
     return everyDelay(SAVED_REFRESH_MS, () => void load(directory));
   }, [directory, load, triggeredRuns]);
+};
+
+export const useReloadSavedAfterSession = (sessionId: string | null, savedDirectory: string | null) => {
+  const status = useDirectorySync((state) => (sessionId ? state.session_status[sessionId]?.type ?? 'idle' : 'idle'), savedDirectory ?? undefined);
+  const previous = React.useRef(status);
+  React.useEffect(() => {
+    const was = previous.current;
+    previous.current = status;
+    if (savedDirectory && was !== 'idle' && status === 'idle') void useSavedWorkflowsStore.getState().load(savedDirectory);
+  }, [savedDirectory, status]);
 };

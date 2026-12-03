@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { asNonEmptyString, isString } from '../shared/guards.js';
+import { asNonEmptyString, isPlainObject, isString } from '../shared/guards.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
@@ -8,6 +8,9 @@ import { createAgentRunner } from './engine/agent-runner.js';
 import { createExecutionEngine, fileCarried } from './engine/execution.js';
 import { createWorkflowQuestions } from './engine/questions.js';
 import { reportText, summarizeRun, truncate } from './engine/report.js';
+import { WorkflowArgsError, applyWorkflowArgs } from './args.js';
+import type { WorkflowArgsSpec } from './args.js';
+import type { JsonValue } from '../shared/json-values.js';
 import { validateJsonSchema, parseJsonAnswer } from './json-schema.js';
 import { readWorkflowProcessStart } from './process-owner.js';
 import { createSavedWorkflows } from './saved.js';
@@ -153,7 +156,7 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  const readArgs = (raw: WorkflowInput['args'], limit = MAX_ARGS_LENGTH): WorkflowRun['args'] => {
+  const readArgs = (raw: WorkflowInput['args'], limit = MAX_ARGS_LENGTH): JsonValue | undefined => {
     if (raw === undefined) return undefined;
     let value = raw;
     if (isString(raw) && /^\s*[[{]/.test(String(raw))) {
@@ -167,6 +170,16 @@ export const createWorkflowRuntime = ({
     if (serialized === undefined) throw new OpenChamberControlError('args must be JSON', 400);
     if (serialized.length > limit) throw new OpenChamberControlError(`args is ${serialized.length} characters as JSON; the limit is ${limit}`, 400);
     return JSON.parse(serialized);
+  };
+
+  const fitArgs = (spec: WorkflowArgsSpec | null, args: JsonValue | undefined, mode: 'check' | 'defaults'): JsonValue | undefined => {
+    if (!spec) return args;
+    try {
+      return applyWorkflowArgs(spec, args, mode);
+    } catch (error) {
+      if (error instanceof WorkflowArgsError) throw new OpenChamberControlError(error.message, 400);
+      throw error;
+    }
   };
 
   const uncommittedReports = new WeakSet<NonNullable<WorkflowRun['report']>>();
@@ -299,9 +312,9 @@ export const createWorkflowRuntime = ({
     };
   };
 
-  const propose = async (input: WorkflowInput, { sessionId, directory, scriptDirectory = directory }: WorkflowScope, { approved = false, origin, trigger, note = 'Started without approval: OpenChamber settings let agents start workflow runs', argsLimit, readOnly }: ProposeOptions = {}) => {
+  const propose = async (input: WorkflowInput, { sessionId, directory, scriptDirectory = directory }: WorkflowScope, { approved = false, origin, trigger, note = 'Started without approval: OpenChamber settings let agents start workflow runs', argsLimit, readOnly, savedName = asNonEmptyString(input.name) ?? undefined, ownerless = false, fromTrigger = Boolean(trigger), argsMode = fromTrigger ? 'defaults' : 'check' }: ProposeOptions = {}) => {
     await assertEnabled();
-    if (!sessionId && !trigger) throw new OpenChamberControlError('workflow.run needs the calling session', 400);
+    if (!sessionId && !trigger && !ownerless) throw new OpenChamberControlError('workflow.run needs the calling session', 400);
     if (!directory) throw new OpenChamberControlError('workflow.run needs the session directory', 400);
     if (sessionId && [...active.values()].some((execution) => execution.sessions.has(sessionId))) {
       throw new OpenChamberControlError('An agent of a workflow cannot start another workflow; do your piece of the work and answer', 403);
@@ -317,7 +330,7 @@ export const createWorkflowRuntime = ({
       description: parsed.meta.description,
       phases: plannedPhases(parsed),
       script,
-      args: readArgs(input.args, argsLimit),
+      args: fitArgs(parsed.meta.args, readArgs(input.args, argsLimit), argsMode),
       state: 'awaiting-approval',
       attempt: 0,
       agentsStarted: 0,
@@ -331,6 +344,9 @@ export const createWorkflowRuntime = ({
     if (origin) run.origin = origin;
     if (trigger) run.trigger = trigger;
     if (readOnly) run.readOnly = true;
+    if (savedName) run.savedName = savedName;
+    else run.inline = true;
+    if (fromTrigger) run.fromTrigger = true;
     if (approved) {
       log(run, note, false);
       await engine.admit(run, { attempt: true });
@@ -414,9 +430,27 @@ export const createWorkflowRuntime = ({
     return { runId: run.id, removed: true };
   };
 
-  const detail = async ({ runId }: RunInput) => {
+  const readSavedSource = async (run: WorkflowRun, directory: string) => {
+    if (run.inline) return null;
+    const name = run.savedName ?? run.name;
+    try {
+      return { name, current: await saved.read(directory, name) };
+    } catch (error) {
+      if (!(error instanceof OpenChamberControlError) || error.statusCode !== 404) throw error;
+      return run.savedName ? { name, current: null } : null;
+    }
+  };
+
+  const detail = async ({ runId, scriptDirectory }: RunInput & { scriptDirectory?: string | undefined }) => {
     const run = await requireRun(runId);
-    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result };
+    const directory = scriptDirectory ?? run.directory;
+    const source = await readSavedSource(run, directory).catch(() => undefined);
+    const savedFile = source && {
+      name: source.name,
+      path: path.relative(directory, saved.pathOf(directory, source.name)),
+      status: source.current === null ? 'missing' : source.current.trim() === run.script.trim() ? 'same' : 'changed',
+    };
+    return { runId: run.id, logs: run.logs, script: run.script, args: run.args, result: run.result, saved: savedFile };
   };
 
   const agentDetail = async ({ runId, key }: RunInput & { key: string }) => {
@@ -461,13 +495,38 @@ export const createWorkflowRuntime = ({
     return { runId: proposed.runId, sessionId: owner };
   };
 
-  const startTriggered = async ({ directory, script, args, trigger, note, argsLimit, readOnly }: TriggeredStart) => {
+  const startTriggered = async ({ directory, script, args, trigger, note, savedName, argsLimit, readOnly }: TriggeredStart) => {
     await assertEnabled();
-    const options: ProposeOptions = { approved: true, origin: 'panel', trigger, note };
+    const options: ProposeOptions = { approved: true, origin: 'panel', trigger, note, savedName };
     if (argsLimit) options.argsLimit = argsLimit;
     if (readOnly) options.readOnly = readOnly;
     const started = await propose({ script, args }, { sessionId: null, directory }, options);
     return { runId: started.runId };
+  };
+
+  const rerun = async ({ runId, scriptDirectory, args }: RunInput & { scriptDirectory?: string | undefined; args?: unknown }) => {
+    await assertEnabled();
+    const run = await requireRun(runId);
+    if (run.state === 'running' || run.state === 'waiting' || run.state === 'awaiting-approval') {
+      throw new OpenChamberControlError('The run is still open; stop it before running it again', 409);
+    }
+    const source = await readSavedSource(run, scriptDirectory ?? run.directory);
+    const carriesTrigger = Boolean(run.trigger || run.fromTrigger);
+    const storedTrigger = carriesTrigger && isPlainObject(run.args) ? run.args.trigger : undefined;
+    const nextArgs = args === undefined ? run.args : (storedTrigger !== undefined && isPlainObject(args) ? { ...args, trigger: storedTrigger } : args);
+    const options: ProposeOptions = { approved: true, origin: 'panel', note: `Started again from run ${run.id}`, ownerless: !run.parentSessionId };
+    if (source) options.savedName = source.name;
+    if (run.readOnly) options.readOnly = true;
+    if (carriesTrigger) {
+      options.fromTrigger = true;
+      options.argsLimit = Math.max(MAX_ARGS_LENGTH, JSON.stringify(nextArgs ?? null).length);
+    }
+    const started = await propose(
+      { script: source?.current ?? run.script, args: nextArgs },
+      { sessionId: run.parentSessionId, directory: run.directory, scriptDirectory: scriptDirectory ?? run.directory },
+      options,
+    );
+    return { runId: started.runId, sessionId: run.parentSessionId };
   };
 
   const openTriggeredRuns = async (key: string) => (await store.list())
@@ -493,7 +552,7 @@ export const createWorkflowRuntime = ({
     if (!directory) return { workflows: [] };
     const workflows = (await saved.list(directory)).map((file) => ('error' in file
       ? { name: file.name, error: file.error }
-      : { name: file.name, description: file.parsed.meta.description, triggers: file.parsed.meta.triggers, concurrency: file.parsed.meta.concurrency }));
+      : { name: file.name, description: file.parsed.meta.description, phases: plannedPhases(file.parsed), args: file.parsed.meta.args, triggers: file.parsed.meta.triggers, concurrency: file.parsed.meta.concurrency }));
     return { workflows };
   };
 
@@ -616,5 +675,5 @@ export const createWorkflowRuntime = ({
     }
   };
 
-  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, remove, list, listByDirectory, listSaved, startSaved, startTriggered, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
+  return { executeAction, approve, decline, stop, resume, answer: answerQuestion, remove, list, listByDirectory, listSaved, startSaved, startTriggered, rerun, openTriggeredRuns, saved, detail, agentDetail, start, deliverPending, resumeInterrupted, hasLiveRun: () => active.size > 0, shutdown: engine.shutdown };
 };

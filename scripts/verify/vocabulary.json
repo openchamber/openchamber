@@ -151,6 +151,8 @@
   "settings.checkboxOff": {"selector": "[data-settings-item=\"{item}\"] [role=\"checkbox\"][aria-checked=\"false\"]", "means": "That checkbox cleared."},
   "workflow.card": {"selector": "[data-component=\"workflow-run\"]", "means": "A workflow run's card in the chat; pair it with its state's text (Waiting for you, Running, Stopped, Not run)."},
   "workflow.button": {"selector": "[data-component=\"workflow-run\"] button", "means": "A button on a workflow run's card; pair it with its text (Run workflow, Don't run, Stop)."},
+  "workflows.panel": {"selector": "[data-right-slot] [data-workflows-panel]", "means": "The Workflows panel's content in the right zone, mounted or not on screen."},
+  "workflows.panelButton": {"selector": "[data-right-slot] [data-workflows-panel] button", "means": "A button inside the Workflows panel in the right zone; pair it with its text (Turn on workflows, New workflow)."},
   "sidebar.settings": {"selector": "button[aria-label=\"Settings\"]", "means": "The gear at the bottom of the left sidebar that opens Settings."},
   "sidebar.anyRowInScope": {"selector": "[data-session-row][data-session-scope=\"{scope}\"]", "means": "Any session row under a sidebar section (activity:work is In work); pair it with text."},
   "sidebar.working": {"selector": "[data-session-row=\"{session}\"] [data-session-activity-indicator]:not([data-session-activity-indicator=\"unread\"])", "means": "The live activity mark on a session row, including work its children keep running."},

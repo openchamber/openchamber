@@ -25,6 +25,23 @@ const setup = async (rename = fs.rename) => {
   return { store, reload, file: (id) => path.join(dataDir, 'workflow-runs', `${id}.json`) };
 };
 
+describe('workflow run retention', () => {
+  it('keeps at most the bound of finished runs per workflow, dropping only that workflow\'s oldest reported ones', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workflow-store-'));
+    directories.push(dataDir);
+    const store = createWorkflowRunStore({ fsPromises: fs, path, dataDir, finishedPerWorkflow: 2 });
+    const done = (id, endedAt, fields = {}) => ({ ...run(id), state: 'completed', createdAt: endedAt, endedAt, ...fields });
+    await store.save(done('wf_saved001', 1, { savedName: 'audit', name: 'renamed-meta' }));
+    await store.save(done('wf_unread01', 2, { savedName: 'audit', report: { messageId: 'm', delivered: false, resume: true } }));
+    await store.save({ ...run('wf_running1'), savedName: 'audit', state: 'running', createdAt: 3 });
+    await store.save(done('wf_other001', 4, { name: 'other' }));
+    await store.save(done('wf_saved002', 5, { savedName: 'audit' }));
+    await store.save(done('wf_saved003', 6, { savedName: 'audit' }));
+    const ids = (await store.list()).map((item) => item.id).sort();
+    expect(ids).toEqual(['wf_other001', 'wf_running1', 'wf_saved003', 'wf_unread01']);
+  });
+});
+
 describe('workflow run store durability', () => {
   it('rejects failed A, commits queued B in order, and never publishes a failed first write', async () => {
     let release;

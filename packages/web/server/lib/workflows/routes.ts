@@ -14,6 +14,8 @@ const listQuerySchema = z.union([
   z.object({ directory: z.union([z.string().trim().min(1), z.array(z.string().trim().min(1)).min(1).max(100)]) }),
 ]);
 const directoryQuerySchema = z.object({ directory: z.string().trim().min(1) });
+const detailQuerySchema = z.object({ scriptDirectory: z.string().trim().min(1).optional() });
+const rerunBodySchema = z.object({ scriptDirectory: z.string().trim().min(1).optional(), args: z.json().optional() });
 const answerBodySchema = z.object({
   key: z.string().trim().min(1).max(200),
   choice: z.string().nullish(),
@@ -166,8 +168,10 @@ export const registerWorkflowRoutes = (app: Application, runtime: WorkflowServic
   });
 
   app.get<unknown, { runId: string }>('/api/openchamber/workflows/:runId', async (req, res) => {
+    const query = detailQuerySchema.safeParse(req.query);
+    if (!query.success) return res.status(400).json({ error: 'scriptDirectory, when given, is a folder' });
     try {
-      return res.json(await runtime.detail({ runId: req.params.runId }));
+      return res.json(await runtime.detail({ runId: req.params.runId, scriptDirectory: query.data.scriptDirectory }));
     } catch (error) {
       const controlError = asControlError(error, 'Could not read the workflow run');
       return res.status(controlError.statusCode).json({ error: controlError.message });
@@ -199,6 +203,17 @@ export const registerWorkflowRoutes = (app: Application, runtime: WorkflowServic
       return res.json(await runtime.answer({ runId: req.params.runId, ...body.data }));
     } catch (error) {
       const controlError = asControlError(error, 'Could not answer the question');
+      return res.status(controlError.statusCode).json({ error: controlError.message });
+    }
+  });
+
+  app.post<unknown, { runId: string }>('/api/openchamber/workflows/:runId/rerun', express.json({ limit: '64kb' }), async (req, res) => {
+    const body = rerunBodySchema.safeParse(req.body ?? {});
+    if (!body.success) return res.status(400).json({ error: 'scriptDirectory is a folder and args is JSON' });
+    try {
+      return res.json(await runtime.rerun({ runId: req.params.runId, scriptDirectory: body.data.scriptDirectory, args: body.data.args }));
+    } catch (error) {
+      const controlError = asControlError(error, 'Could not run the workflow again');
       return res.status(controlError.statusCode).json({ error: controlError.message });
     }
   });

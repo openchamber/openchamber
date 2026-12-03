@@ -1045,6 +1045,10 @@
       "scope": "device",
       "local": true
     },
+    "workflowsSidebarWidth": {
+      "scope": "device",
+      "local": true
+    },
     "lastGitPanelScope": {
       "scope": "device",
       "local": true

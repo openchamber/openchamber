@@ -84,6 +84,15 @@ describe('useOpenUntilSettled', () => {
     expect(last()).toBe(false);
   });
 
+  test('a close during the opening animation stays shown until the closing ends', async () => {
+    await render(false);
+    await render(true);
+    await render(false);
+    expect(last()).toBe(true);
+    await settle();
+    expect(last()).toBe(false);
+  });
+
   test('a reopen during the closing animation never hides', async () => {
     await render(true);
     await render(false);

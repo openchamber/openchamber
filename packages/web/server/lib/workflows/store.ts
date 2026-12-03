@@ -6,7 +6,7 @@ import { isString } from '../shared/guards.js';
 
 const DIRECTORY_NAME = 'workflow-runs';
 const FILE_VERSION = 2;
-const MAX_RUNS = 100;
+const MAX_FINISHED_PER_WORKFLOW = 500;
 
 const RUN_ID_PATTERN = /^wf_[A-Za-z0-9]{8,40}$/;
 
@@ -106,6 +106,9 @@ const currentRunSchema = z.object({
   origin: z.literal('panel').optional(),
   trigger: z.object({ key: z.string().min(1), index: z.number().int().nonnegative(), kind: z.enum(['cron', 'event', 'webhook']) }).optional(),
   readOnly: z.literal(true).optional(),
+  savedName: z.string().min(1).optional(),
+  inline: z.literal(true).optional(),
+  fromTrigger: z.literal(true).optional(),
 });
 
 export type WorkflowRun = z.infer<typeof currentRunSchema>;
@@ -138,6 +141,7 @@ interface WorkflowRunStoreOptions {
   dataDir: string;
   now?: () => number;
   lighten?: ((run: WorkflowRun) => WorkflowRun) | null;
+  finishedPerWorkflow?: number;
 }
 
 const hasCode = (value: unknown): value is { code: unknown } => value !== null
@@ -147,7 +151,9 @@ export const isWorkflowRunId = (value: string) => isString(value) && RUN_ID_PATT
 
 const isFinished = (run: WorkflowRun) => run.state !== 'running' && run.state !== 'awaiting-approval' && run.state !== 'waiting';
 
-export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.now, lighten = null }: WorkflowRunStoreOptions): WorkflowRunStore => {
+const workflowOfRun = (run: Pick<WorkflowRun, 'savedName' | 'name'>) => run.savedName ?? run.name;
+
+export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.now, lighten = null, finishedPerWorkflow = MAX_FINISHED_PER_WORKFLOW }: WorkflowRunStoreOptions): WorkflowRunStore => {
   const directory = path.join(dataDir, DIRECTORY_NAME);
   const runs = new Map<string, WorkflowRun>();
   const lightRuns = new WeakSet<WorkflowRun>();
@@ -202,11 +208,15 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     await fsPromises.rename(temporary, target);
   };
 
-  const prune = async (savedId: string) => {
-    const finished = [...runs.values()]
-      .filter((run) => isFinished(run) && run.id !== savedId && (!run.report || run.report.delivered))
+  const prune = async (saved: WorkflowRun) => {
+    const workflow = workflowOfRun(saved);
+    const finished = [...runs.values()].filter((run) => isFinished(run) && workflowOfRun(run) === workflow);
+    const excess = finished.length - finishedPerWorkflow;
+    if (excess <= 0) return;
+    const droppable = finished
+      .filter((run) => run.id !== saved.id && (!run.report || run.report.delivered))
       .sort((left, right) => (left.endedAt ?? left.createdAt) - (right.endedAt ?? right.createdAt));
-    for (const run of finished.slice(0, Math.max(0, runs.size - MAX_RUNS))) {
+    for (const run of droppable.slice(0, excess)) {
       runs.delete(run.id);
       await fsPromises.rm(fileFor(run.id), { force: true }).catch(() => undefined);
       await fsPromises.rm(stateFileFor(run.id), { force: true }).catch(() => undefined);
@@ -219,7 +229,7 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
     const writing = writeChain.then(async () => {
       await writeRun(snapshot);
       runs.set(snapshot.id, held(run));
-      await prune(snapshot.id).catch((error) => {
+      await prune(snapshot).catch((error) => {
         console.warn('[workflows] failed to prune runs:', error?.message ?? error);
       });
     });

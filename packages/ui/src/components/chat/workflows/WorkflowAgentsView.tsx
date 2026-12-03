@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { SubagentActivityText } from '@/components/chat/work-status/SubagentLive';
 import { formatCost } from '@/components/chat/work-status/subagentCost';
 import { formatTelemetryDuration, formatTelemetryTokens } from '@/components/chat/work-status/telemetry';
 import { useOpenChildSession } from '@/components/chat/work-status/useOpenChildSession';
@@ -84,7 +85,7 @@ const PhaseStrip: React.FC<{ run: WorkflowRun; groups: PhaseGroup[] }> = ({ run,
   );
 };
 
-const AgentDetails: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onOpenSession: (() => void) | null }> = ({ run, agent, onOpenSession }) => {
+export const AgentDetails: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onOpenSession: (() => void) | null; inset?: boolean }> = ({ run, agent, onOpenSession, inset = true }) => {
   const { t } = useI18n();
   const [detail, setDetail] = React.useState<WorkflowAgentDetail | null>(null);
   const [failed, setFailed] = React.useState(false);
@@ -100,7 +101,7 @@ const AgentDetails: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onOpenSes
   }, [agent.key, agent.state, run.id]);
 
   return (
-    <div className="oc-tile mb-1.5 ms-5 flex flex-col gap-2 rounded-lg px-3 py-2.5">
+    <div className={cn('flex flex-col gap-2', inset && 'oc-tile mb-1.5 ms-5 rounded-lg px-3 py-2.5')}>
       {agent.error ? <p className="typography-meta" style={{ color: agent.state === 'failed' ? 'var(--status-error)' : undefined }}>{agent.error}</p> : null}
       {failed ? <p className="typography-meta text-muted-foreground">{t('workflows.panel.agent.loadFailed')}</p> : null}
       {!detail && !failed ? <p className="typography-meta text-muted-foreground">{t('workflows.panel.agent.loading')}<BusyDots /></p> : null}
@@ -154,29 +155,43 @@ const AgentDetails: React.FC<{ run: WorkflowRun; agent: WorkflowAgent; onOpenSes
   );
 };
 
+type ActivityPlacement = 'inline' | 'below' | 'none';
+
 const AgentRow: React.FC<{
   run: WorkflowRun;
   agent: WorkflowAgent;
   showModel: boolean;
   columns: SpendColumns;
   open: boolean;
+  selected: boolean;
+  activity: ActivityPlacement;
   onToggle: () => void;
   onOpenSession: (() => void) | null;
-}> = ({ run, agent, showModel, columns, open, onToggle, onOpenSession }) => {
+}> = ({ run, agent, showModel, columns, open, selected, activity, onToggle, onOpenSession }) => {
   const { t } = useI18n();
   const look = workflowAgentLook(agent.state);
   const tokens = workflowAgentTokens(agent);
+  const live = agent.state === 'running' && agent.sessionId ? agent.sessionId : null;
   return (
     <>
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
+        aria-current={selected ? 'true' : undefined}
         title={agent.label}
-        className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md text-start typography-meta text-foreground/80 hover:text-foreground"
+        className={cn(
+          'flex h-7 w-full min-w-0 items-center gap-2 rounded-md text-start typography-meta',
+          selected ? '-mx-1.5 w-[calc(100%+0.75rem)] bg-interactive-selection px-1.5 text-interactive-selection-foreground' : 'text-foreground/80 hover:text-foreground',
+        )}
       >
         <Icon name={look.icon} className="size-3.5 shrink-0" style={look.color ? { color: look.color } : undefined} aria-label={t(look.labelKey)} />
-        <span className="min-w-0 flex-1 truncate" dir="auto">{agent.label}</span>
+        <span className={cn('min-w-0 truncate', !(live && activity === 'inline') && 'flex-1')} dir="auto">{agent.label}</span>
+        {live && activity === 'inline' ? (
+          <span className="min-w-0 flex-1 truncate typography-micro text-muted-foreground" dir="auto">
+            <SubagentActivityText childId={live} directory={run.directory} identity="" />
+          </span>
+        ) : null}
         {agent.replayed ? <span className="shrink-0 typography-micro text-muted-foreground">{t('chat.workflow.agent.reused')}</span> : null}
         {showModel && agent.model ? (
           <span className="oc-tile-inset max-w-[9rem] shrink-0 truncate rounded-full px-1.5 typography-micro text-muted-foreground" title={agent.model} dir="ltr">
@@ -195,6 +210,11 @@ const AgentRow: React.FC<{
           </span>
         ) : null}
       </button>
+      {live && activity === 'below' ? (
+        <div className="-mt-1 truncate ps-5.5 typography-micro text-muted-foreground" dir="auto">
+          <SubagentActivityText childId={live} directory={run.directory} identity="" />
+        </div>
+      ) : null}
       {open ? <AgentDetails run={run} agent={agent} onOpenSession={onOpenSession} /> : null}
     </>
   );
@@ -278,11 +298,43 @@ const phaseModel = (agents: WorkflowAgent[]): string | null => {
   return models.size === 1 && only ? shortModel(only) : null;
 };
 
-export const WorkflowAgentsView: React.FC<{ run: WorkflowRun; directory: string | null }> = ({ run, directory }) => {
+const lastScriptLine = (run: WorkflowRun): string | null => {
+  for (let index = run.logs.length - 1; index >= 0; index -= 1) {
+    const message = run.logs[index]?.message;
+    if (message) return message;
+  }
+  return null;
+};
+
+const RunStatusLine: React.FC<{ run: WorkflowRun }> = ({ run }) => {
+  const { t } = useI18n();
+  if (run.state !== 'running' && run.state !== 'waiting') return null;
+  const line = lastScriptLine(run);
+  if (!run.currentPhase && !line) return null;
+  return (
+    <div className="mb-2 flex min-w-0 items-center gap-1.5 typography-micro text-muted-foreground">
+      <Icon name="record-circle" className="size-3 shrink-0" style={{ color: 'var(--status-info)' }} />
+      {run.currentPhase ? <span className="shrink-0 text-foreground" dir="auto">{run.currentPhase}</span> : null}
+      {run.currentPhase && line ? <span aria-hidden>·</span> : null}
+      {line ? <span className="min-w-0 truncate" dir="auto" title={line}>{t('workflows.panel.progress.script', { message: line })}</span> : null}
+    </div>
+  );
+};
+
+type AgentsViewProps = {
+  run: WorkflowRun;
+  directory: string | null;
+  selectedAgent?: string | null;
+  onSelectAgent?: ((key: string) => void) | null;
+  activity?: ActivityPlacement;
+  initialOpenAgent?: string | null;
+};
+
+export const WorkflowAgentsView: React.FC<AgentsViewProps> = ({ run, directory, selectedAgent = null, onSelectAgent = null, activity = 'none', initialOpenAgent = null }) => {
   const { t } = useI18n();
   const groups = React.useMemo(() => groupWorkflowAgentsByPhase(run), [run]);
   const openChildSession = useOpenChildSession(directory);
-  const [openAgents, setOpenAgents] = React.useState<ReadonlySet<string>>(() => new Set());
+  const [openAgents, setOpenAgents] = React.useState<ReadonlySet<string>>(() => new Set(initialOpenAgent ? [initialOpenAgent] : []));
   const [toggledPhases, setToggledPhases] = React.useState<ReadonlySet<string>>(() => new Set());
   const totals = workflowRunTotals(run);
   const columns: SpendColumns = { tokens: totals.measured > 0, cost: totals.cost > 0 };
@@ -299,6 +351,7 @@ export const WorkflowAgentsView: React.FC<{ run: WorkflowRun; directory: string 
     <div className="flex h-full min-h-0 flex-col">
       <ScrollableOverlay outerClassName="min-h-0 flex-1" className="px-3 py-3" disableHorizontal>
         <WorkflowQuestionBlock run={run} />
+        <RunStatusLine run={run} />
         <PhaseStrip run={run} groups={groups} />
         {groups.map((group) => {
           if (group.agents.length === 0 && group.steps.length === 0 && group.questions.length === 0) return null;
@@ -341,8 +394,10 @@ export const WorkflowAgentsView: React.FC<{ run: WorkflowRun; directory: string 
                     agent={agent}
                     showModel={model === null}
                     columns={columns}
-                    open={openAgents.has(agent.key)}
-                    onToggle={() => flip(setOpenAgents, agent.key)}
+                    open={!onSelectAgent && openAgents.has(agent.key)}
+                    selected={selectedAgent === agent.key}
+                    activity={activity}
+                    onToggle={() => (onSelectAgent ? onSelectAgent(agent.key) : flip(setOpenAgents, agent.key))}
                     onOpenSession={sessionId ? () => openChildSession(sessionId, agent.label) : null}
                   />
                 );

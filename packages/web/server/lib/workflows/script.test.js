@@ -7,7 +7,7 @@ const script = (body, meta = "{ name: 'audit-routes', description: 'Audit every 
 describe('parseWorkflowScript', () => {
   it('splits meta from the body', () => {
     const parsed = parseWorkflowScript(script("phase('Find')\nconst files = await agent('List files')\nreturn files"));
-    expect(parsed.meta).toEqual({ name: 'audit-routes', description: 'Audit every route', phases: ['Find', 'Audit'], triggers: [], concurrency: 1 });
+    expect(parsed.meta).toEqual({ name: 'audit-routes', description: 'Audit every route', phases: ['Find', 'Audit'], args: null, triggers: [], concurrency: 1 });
     expect(parsed.body).toContain("const files = await agent('List files')");
   });
 
@@ -44,6 +44,26 @@ describe('parseWorkflowScript', () => {
     ['an unknown field', "{ cron: '0 9 * * *', every: 5 }", /meta.triggers\[0\]: Unrecognized key: "every"/],
   ])('refuses a trigger with %s', (_, trigger, message) => {
     expect(() => parseWorkflowScript(script('return 1', `{ name: 'x', description: 'd', triggers: [${trigger}] }`))).toThrow(message);
+  });
+
+  it('reads declared args', () => {
+    const parsed = parseWorkflowScript(script('return 1', "{ name: 'x', description: 'd', args: { prs: { type: 'array', items: 'number', required: true, description: 'Pull requests' }, mode: { type: 'string', enum: ['apply', 'report'], default: 'report' } } }"));
+    expect(parsed.meta.args).toEqual({
+      prs: { type: 'array', items: 'number', required: true, description: 'Pull requests' },
+      mode: { type: 'string', enum: ['apply', 'report'], default: 'report' },
+    });
+  });
+
+  it.each([
+    ['a list', "['prs']", /meta.args maps each argument name/],
+    ['an unknown type', "{ prs: { type: 'list' } }", /meta.args.prs.type/],
+    ['a bad name', "{ 'two words': { type: 'string' } }", /an argument name is letters/],
+    ['items on a string', "{ mode: { type: 'string', items: 'number' } }", /items is only for an 'array'/],
+    ['enum on a boolean', "{ on: { type: 'boolean', enum: ['yes'] } }", /enum is for/],
+    ['a default of the wrong type', "{ count: { type: 'integer', default: 1.5 } }", /default does not fit its type: args.count must be an integer/],
+    ['a default outside the enum', "{ mode: { type: 'string', enum: ['a'], default: 'b' } }", /must be one of "a"/],
+  ])('refuses args declared as %s', (_, args, message) => {
+    expect(() => parseWorkflowScript(script('return 1', `{ name: 'x', description: 'd', args: ${args} }`))).toThrow(message);
   });
 
   it('refuses a concurrency outside 1 to 10', () => {

@@ -2,15 +2,13 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
-import { Button } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { getCurrentIntlLocale } from '@/lib/i18n/intl';
 import { isWebhookTrigger, setSavedWorkflowTriggers, type SavedWorkflow, type SavedWorkflowTrigger } from '@/lib/workflows/api';
-import type { WorkflowRun } from '@/lib/workflows/model';
-import { useSavedWorkflowsRefresh, useSavedWorkflowsStore } from '@/lib/workflows/saved';
+import { useSavedWorkflowsStore } from '@/lib/workflows/saved';
 import { SavedWorkflowWebhook, WebhookTriggerLine, WebhookWarning } from './SavedWorkflowWebhook';
 
 const formatNext = (at: number) => new Intl.DateTimeFormat(getCurrentIntlLocale(), { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(at);
@@ -66,7 +64,7 @@ const LastFire: React.FC<{ fire: NonNullable<SavedWorkflow['lastFire']> }> = ({ 
   );
 };
 
-const SavedWorkflowRow: React.FC<{ directory: string; workflow: SavedWorkflow; onRunSaved: (name: string) => void }> = ({ directory, workflow, onRunSaved }) => {
+export const SavedWorkflowTriggers: React.FC<{ directory: string; workflow: SavedWorkflow }> = ({ directory, workflow }) => {
   const { t } = useI18n();
   const { confirm, dialog } = useConfirmDialog();
   const load = useSavedWorkflowsStore((state) => state.load);
@@ -95,58 +93,33 @@ const SavedWorkflowRow: React.FC<{ directory: string; workflow: SavedWorkflow; o
     }
   };
 
+  if (triggers.length === 0) {
+    return <p className="typography-meta text-muted-foreground" dir="auto">{t('workflows.panel.savedPage.noTriggers')}</p>;
+  }
   return (
-    <li className="oc-tile flex min-w-0 flex-col gap-1 rounded-lg px-3 py-2">
+    <div className="flex min-w-0 flex-col gap-1">
       {dialog}
       <div className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 flex-1 truncate typography-meta text-foreground" dir="auto">{workflow.name}</span>
-        {triggers.length > 0 && !workflow.error ? (
-          <ButtonTooltip label={t('workflows.panel.triggers.switch')} className="shrink-0">
-            <Switch
-              size="sm"
-              checked={on}
-              loading={pending}
-              disabled={pending}
-              onCheckedChange={(checked) => void toggle(checked)}
-              aria-label={t('workflows.panel.triggers.switchAria', { name: workflow.name })}
-            />
-          </ButtonTooltip>
-        ) : null}
-        <ButtonTooltip label={t('workflows.panel.saved.runAria', { name: workflow.name })} className="shrink-0">
-          <Button type="button" size="xs" variant="outline" disabled={Boolean(workflow.error)} onClick={() => onRunSaved(workflow.name)} aria-label={t('workflows.panel.saved.runAria', { name: workflow.name })}>
-            <Icon name="play" className="size-3.5" />
-            {t('workflows.panel.saved.confirmAction')}
-          </Button>
+        <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground">{t('workflows.panel.savedPage.selfStart')}</span>
+        <span className="shrink-0 typography-micro text-muted-foreground">{t(on ? 'workflows.panel.savedPage.on' : 'workflows.panel.savedPage.off')}</span>
+        <ButtonTooltip label={t('workflows.panel.triggers.switch')} className="shrink-0">
+          <Switch
+            size="sm"
+            checked={on}
+            loading={pending}
+            disabled={pending || Boolean(workflow.error)}
+            onCheckedChange={(checked) => void toggle(checked)}
+            aria-label={t('workflows.panel.triggers.switchAria', { name: workflow.name })}
+          />
         </ButtonTooltip>
       </div>
-      {workflow.description || workflow.error ? (
-        <div className="truncate typography-micro text-muted-foreground" dir="auto" title={workflow.error ?? workflow.description}>{workflow.error ?? workflow.description}</div>
-      ) : null}
       {webhookTrigger && !workflow.error ? <WebhookWarning trigger={webhookTrigger} /> : null}
       {triggers.map((trigger, index) => <TriggerLine key={index} trigger={trigger} />)}
       {workflow.approval === 'outdated' ? (
         <div className="typography-micro" style={{ color: 'var(--status-warning)' }} dir="auto">{t('workflows.panel.triggers.outdated')}</div>
       ) : null}
       {workflow.lastFire ? <LastFire fire={workflow.lastFire} /> : null}
-      {webhookTrigger && !workflow.error ? <SavedWorkflowWebhook directory={directory} name={workflow.name} trigger={webhookTrigger} webhook={workflow.webhook} /> : null}
-    </li>
-  );
-};
-
-export const SavedWorkflowsList: React.FC<{
-  directory: string | null;
-  saved: SavedWorkflow[];
-  runs: WorkflowRun[];
-  onRunSaved: (name: string) => void;
-}> = ({ directory, saved, runs, onRunSaved }) => {
-  const { t } = useI18n();
-  useSavedWorkflowsRefresh(directory, runs.filter((run) => run.trigger).map((run) => `${run.id}:${run.state}`).join(','));
-  if (!directory || saved.length === 0) {
-    return <p className="px-1 typography-meta text-muted-foreground">{t('workflows.panel.saved.empty')}</p>;
-  }
-  return (
-    <ul className="flex flex-col gap-1.5">
-      {saved.map((workflow) => <SavedWorkflowRow key={workflow.name} directory={directory} workflow={workflow} onRunSaved={onRunSaved} />)}
-    </ul>
+      {webhookTrigger && !workflow.error ? <div className="mt-1"><SavedWorkflowWebhook directory={directory} name={workflow.name} trigger={webhookTrigger} webhook={workflow.webhook} /></div> : null}
+    </div>
   );
 };

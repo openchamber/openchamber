@@ -74,6 +74,7 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
 import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
@@ -4069,6 +4070,7 @@ export const dict = {
   ...chatExchangeI18n['he'],
   ...integrateConflictI18n['he'],
   ...workflowsI18n['he'],
+  ...workflowsPanelI18n['he'],
   ...workflowWebhooksI18n['he'],
   ...subagentsI18n['he'],
   ...sessionReferencesI18n['he'],

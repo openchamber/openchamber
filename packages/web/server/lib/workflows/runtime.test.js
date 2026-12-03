@@ -96,10 +96,10 @@ const fakeAgentSessions = ({ answer = (prompt) => `done: ${prompt}`, hang = [], 
 };
 
 const setup = async (agentSessions, options = {}) => {
-  const { storeFs = fs, ...runtimeOptions } = options;
+  const { storeFs = fs, finishedPerWorkflow, ...runtimeOptions } = options;
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-workflows-'));
   directories.push(dataDir);
-  const store = createWorkflowRunStore({ fsPromises: storeFs, path, dataDir });
+  const store = createWorkflowRunStore({ fsPromises: storeFs, path, dataDir, finishedPerWorkflow });
   const events = [];
   const runtime = createWorkflowRuntime({
     store,
@@ -345,13 +345,9 @@ describe('workflow durability checkpoints', () => {
     const disk = diskFault();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const agents = fakeAgentSessions();
-    const { runtime, act, store, dataDir } = await setup(agents, { storeFs: disk.fs });
+    const { runtime, act, store, dataDir } = await setup(agents, { storeFs: disk.fs, finishedPerWorkflow: 0 });
     const { runId } = await act('workflow.run', { script: script("return agent('work')") });
-    // Only this run will end. The other 99 are open, so none can be pruned.
-    for (let index = 0; index < 99; index += 1) {
-      await act('workflow.run', { script: script('return 1') });
-    }
-    expect(await store.list()).toHaveLength(100);
+    expect(await store.list()).toHaveLength(1);
     const file = path.join(dataDir, 'workflow-runs', `${runId}.json`);
     let durableSnapshot;
     let terminalReport;
@@ -852,7 +848,7 @@ describe('workflow runtime', () => {
     const agents = fakeAgentSessions();
     const { runtime, act, dataDir } = await setup(agents);
     await act('workflow.save', { script: script("return agent('x')") });
-    expect(await runtime.listSaved({ directory: dataDir })).toEqual({ workflows: [{ name: 'test-flow', description: 'A test', triggers: [], concurrency: 1 }] });
+    expect(await runtime.listSaved({ directory: dataDir })).toEqual({ workflows: [{ name: 'test-flow', description: 'A test', phases: ['Work'], args: null, triggers: [], concurrency: 1 }] });
 
     const here = await runtime.startSaved({ directory: dataDir, sessionId: 'ses_parent', name: 'test-flow' });
     const fresh = await runtime.startSaved({ directory: dataDir, sessionId: null, name: 'test-flow' });
@@ -863,6 +859,76 @@ describe('workflow runtime', () => {
     expect(runs.map((run) => [run.parentSessionId, run.state]).sort()).toEqual([['ses_new_test-flow', 'completed'], ['ses_parent', 'completed']]);
     // Started by the user's click, yet the session's own run: its report wakes it.
     expect(agents.reports.every((report) => report.body.resume === true)).toBe(true);
+  });
+
+  it("checks a saved workflow's declared args, fills their defaults, and runs it again from the current file", async () => {
+    const agents = fakeAgentSessions();
+    const { runtime, store, act, dataDir } = await setup(agents);
+    const declared = (body) => `export const meta = { name: 'test-flow', description: 'A test', phases: ['Work'], args: { prs: { type: 'array', items: 'number', required: true }, dryRun: { type: 'boolean', default: false } } }\n${body}`;
+    await act('workflow.save', { script: declared("return agent('prs ' + args.prs.join(',') + ' dry ' + args.dryRun)") });
+    const start = (args) => runtime.startSaved({ directory: dataDir, sessionId: 'ses_parent', name: 'test-flow', args });
+    await expect(start(undefined)).rejects.toThrow('args.prs is required');
+    await expect(start({ prs: ['7931'] })).rejects.toThrow('args.prs must be a list of number values');
+    await expect(start({ prs: [1], extra: true })).rejects.toThrow('args.extra is not declared in meta.args');
+
+    const first = await start({ prs: [7931, 8008] });
+    await waitFor(() => agents.reports.length === 1);
+    expect(await store.get(first.runId)).toMatchObject({ savedName: 'test-flow', args: { prs: [7931, 8008], dryRun: false }, result: 'done: prs 7931,8008 dry false' });
+    expect((await runtime.detail({ runId: first.runId })).saved).toEqual({ name: 'test-flow', path: path.join('.openchamber', 'workflows', 'test-flow.js'), status: 'same' });
+
+    await act('workflow.save', { script: declared("return agent('v2 ' + args.prs.join(','))"), overwrite: true });
+    expect((await runtime.detail({ runId: first.runId })).saved.status).toBe('changed');
+    const again = await runtime.rerun({ runId: first.runId });
+    expect(again.sessionId).toBe('ses_parent');
+    await waitFor(() => agents.reports.length === 2);
+    expect(await store.get(again.runId)).toMatchObject({ savedName: 'test-flow', args: { prs: [7931, 8008], dryRun: false }, result: 'done: v2 7931,8008' });
+
+    const changed = await runtime.rerun({ runId: first.runId, args: { prs: [1] } });
+    await waitFor(() => agents.reports.length === 3);
+    expect((await store.get(changed.runId)).result).toBe('done: v2 1');
+    await expect(runtime.rerun({ runId: first.runId, args: { prs: 'all' } })).rejects.toThrow('args.prs must be a list');
+  });
+
+  it('runs a script that was never saved again with its own args, and a triggered run again without a session', async () => {
+    const agents = fakeAgentSessions();
+    const { runtime, store, act, dataDir } = await setup(agents);
+    const proposed = await act('workflow.run', { script: script("return agent('x ' + args.x)"), args: { x: 1 } });
+    await expect(runtime.rerun({ runId: proposed.runId })).rejects.toThrow('stop it before running it again');
+    await runtime.approve({ runId: proposed.runId });
+    await waitFor(() => agents.reports.length === 1);
+    expect((await runtime.detail({ runId: proposed.runId })).saved).toBeNull();
+    const again = await runtime.rerun({ runId: proposed.runId });
+    await waitFor(() => agents.reports.length === 2);
+    expect(await store.get(again.runId)).toMatchObject({ parentSessionId: 'ses_parent', result: 'done: x 1' });
+    await act('workflow.save', { script: script("return agent('saved file')") });
+    const inline = await runtime.rerun({ runId: again.runId });
+    await waitFor(() => agents.reports.length === 3);
+    expect((await store.get(inline.runId)).result).toBe('done: x 1');
+
+    const { runId } = await runtime.startTriggered({
+      directory: dataDir,
+      script: script("return agent('hook ' + args.trigger.event)"),
+      args: { trigger: { kind: 'webhook', event: 'pull_request' } },
+      trigger: { key: 'hook', index: 0, kind: 'webhook' },
+      note: 'Started by a github webhook',
+      savedName: 'hook-flow',
+      readOnly: true,
+    });
+    await waitFor(async () => (await store.get(runId))?.state === 'completed');
+    const rerun = await runtime.rerun({ runId });
+    expect(rerun.sessionId).toBeNull();
+    const second = await waitFor(async () => {
+      const current = await store.get(rerun.runId);
+      return current?.state === 'completed' ? current : null;
+    });
+    expect(second).toMatchObject({ parentSessionId: null, readOnly: true, result: 'done: hook pull_request' });
+    expect(second.trigger).toBeUndefined();
+    const third = await runtime.rerun({ runId: rerun.runId, args: { ignored: true } });
+    const replayed = await waitFor(async () => {
+      const current = await store.get(third.runId);
+      return current?.state === 'completed' ? current : null;
+    });
+    expect(replayed).toMatchObject({ fromTrigger: true, readOnly: true, result: 'done: hook pull_request', args: { ignored: true, trigger: { kind: 'webhook', event: 'pull_request' } } });
   });
 
   it('refuses the answer tool to a session that is not a workflow agent asked for one', async () => {

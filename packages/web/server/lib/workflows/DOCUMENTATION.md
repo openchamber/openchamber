@@ -53,6 +53,8 @@ card and the Workflows panel open them.
   schema answer also gets an allow for `openchamber_workflow_answer`. Also
   posts the report as a synthetic message.
 - `json-schema.ts`: the small part of JSON Schema `agent({ schema })` checks.
+- `args.ts`: `meta.args`, the arguments a saved workflow asks for before each
+  run, and the check every run's args goes through (*Declared args* below).
 - `saved.ts`: saved workflows, `.openchamber/workflows/<name>.js` in a folder:
   reading one by name, listing a folder's, and the approval fingerprint
   (`savedFingerprint`, a hash of the whole file).
@@ -96,8 +98,13 @@ card and the Workflows panel open them.
   saved workflow: in the given session, or a new one made for it, started at
   once since the click is the approval, reported back and waking that session
   like a run its agent proposed; `scriptDirectory` names the project folder a
-  saved workflow is read from when the session is in a worktree), `GET /api/openchamber/workflows/:runId` (the last 200 log lines, the
-  script, args and result), `GET /api/openchamber/workflows/:runId/agents/:key`
+  saved workflow is read from when the session is in a worktree; `args`
+  must fit the workflow's `meta.args`), `GET /api/openchamber/workflows/:runId` (the last 200 log lines, the
+  script, args and result, and with `?scriptDirectory=` whether the saved file
+  the run came from is the `same`, `changed` or `missing`),
+  `POST /api/openchamber/workflows/:runId/rerun` (`{ scriptDirectory?, args? }`:
+  run a finished run again, *Run again* below; registered before the action
+  route), `GET /api/openchamber/workflows/:runId/agents/:key`
   (one agent's prompt and full answer),
   `POST /api/openchamber/workflows/:runId/{approve,decline,stop,resume}`,
   `POST /api/openchamber/workflows/:runId/answer` (`{ key, choice, note }`,
@@ -160,6 +167,41 @@ full answer by key or session id; the agent can only reach runs its own
 session proposed. `workflow.save` writes a script to
 `.openchamber/workflows/<name>.js` in the session's directory, and
 `workflow.run` with `name` runs it.
+
+## Declared args
+
+A saved workflow that needs input on each run declares it in `meta.args`: a
+map of argument names (letters, digits, underscores, at most 20) to
+`{ type, description?, required?, default?, enum?, items? }`, `type` one of
+`string`, `text`, `number`, `integer`, `boolean`, `array` (`items` `string`,
+`number` or `integer`). `parseWorkflowScript` refuses a declaration it cannot
+draw as a form field, an `enum` or `items` on a type that has none, and a
+default that does not fit its own type, so `workflow.check` and
+`workflow.save` catch them. The saved list reports `args` and `phases`, and
+the Workflows panel draws the form from them.
+
+Every run of a script with `meta.args` goes through `applyWorkflowArgs`
+before it is stored: a key the declaration does not name, a missing required
+argument and a wrong type are refused with the argument's name, and each
+missing argument gets its default, so the script reads the args the run
+records. A run that carries a trigger (and a triggered run started again)
+only gets the defaults beside `args.trigger`, since no person filled the
+form.
+
+## Run again
+
+`rerun` starts a finished run (not running, waiting or awaiting approval)
+again at once; the click is the approval, as with a saved workflow. The script
+is the saved file as it is now when the run came from one (`savedName`, set
+when a run is started by name or by a trigger; a run from an older server
+counts as saved when a file of its name exists), else the run's own script, and
+the same when the file is gone. Its args are the run's own unless the request
+brings new ones, checked against the current declaration. The new run keeps
+the old run's owner: the session it reported to, or no session for a run that
+started on its own, in which case it is an ownerless run (`ownerless`), not a
+triggered one, so it neither counts against `meta.concurrency` nor drains the
+trigger's queue. It keeps `readOnly` from a webhook run, and the args limit of
+the run it copies.
 
 ## Triggers
 
@@ -499,9 +541,12 @@ delivery-id header of a `generic` sender.
 - The tool is never behind Code Mode: the chat draws the run's card from the
   tool's own call, which an `execute` script would hide.
 - The run files are owner-readable only; a file that does not parse is moved
-  aside and the rest load. At most 100 runs are kept; finished ones are pruned
-  by oldest end, never an open one, the one just saved, or one whose report
-  has not gone out.
+  aside and the rest load. Each workflow keeps at most 500 finished runs: a
+  saved workflow's runs count by `savedName`, and each unsaved script's runs
+  by its own name. When a save pushes a workflow past that, its oldest finished
+  runs are dropped, by end time; another workflow's runs, a running, waiting or
+  awaiting run, the one just saved, and one whose report has not gone out are
+  never dropped.
 - An agent waits for its session's idle event and falls back to a poll when an
   event is missed, such as across a reconnect of the event hub. An unknown
   status is never taken as the turn being over.
@@ -557,6 +602,29 @@ delivery-id header of a `generic` sender.
   stringified, so a string that looks like an object or array is parsed.
 
 ## Decisions
+
+### Why args are declared in meta and checked on the server
+
+The panel needs to know what to ask before a run, and an agent calling
+`workflow.run` by name needs the same check, so the declaration lives in the
+script and the server applies it to every run. The form only shapes input; a
+client that skips it still gets refused with the argument's name. JSON Schema
+was the alternative: it describes more than a form can draw, and the
+declaration needs only flat fields.
+
+### Why retention is per workflow
+
+A single cap over all runs let a busy workflow (a webhook on every pull
+request) push a rarely run one out of history entirely. Counting per workflow
+keeps every workflow's recent history, and 500 finished runs of one workflow
+is far past what the panel's history shows at once. Light runs cost about 50 KB
+of the server's heap each.
+
+### Why Run again reads the current file
+
+A saved workflow is edited in place, and a run of the old text is rarely what
+the user wants after a fix. The run keeps its own script for its Script view,
+and the panel says before the click whether the file changed since.
 
 ### Why the mailbox and not a tunnel by default
 

@@ -313,7 +313,7 @@ export const ContextPanelRail: React.FC = () => {
   const guestListening = useGuestListeningStore((state) => state.captureCountByGuest);
   const clearGuestBadge = useGuestBadgeStore((state) => state.clearBadge);
   const tabs = panelState?.tabs ?? EMPTY_TABS;
-  const workflowsShown = useWorkflowsSurfaceShown(tabs, effectiveDirectory || null);
+  const workflowsShown = useWorkflowsSurfaceShown(effectiveDirectory || null);
   const receivedPagesShown = hasReceivedPages(useReceivedPages());
   const subagentsShown = useSubagentsSurfaceShown();
   const shownModes = React.useMemo(
