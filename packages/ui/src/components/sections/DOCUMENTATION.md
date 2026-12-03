@@ -44,7 +44,14 @@ save promise settles, while the user is already editing the next version.
 Commands compare incoming values with both the saved baseline and the normalized
 submitted snapshot. Successful saves keep that normalized baseline for late
 echoes. Agents and MCP preserve dirty drafts and their baseline during refreshes
-of the same entity; successful saves advance that baseline. Skills and plugins
+of the same entity; successful saves advance that baseline. An agent's form fills
+from a read of its stored entry. Until that first read lands the page writes none
+of those fields, and the read then keeps every field the user changed meanwhile
+and saves them. A variant follows a model the user picked, since picking one
+resets the variant. When the description, prompt or variant field still has
+focus, that save waits for its blur: the save trims the text, and the store
+refresh after the write would put the trimmed text under the cursor. Permissions
+have their own read and save right away. Skills and plugins
 preserve dirty drafts while updating their server baseline. A failed write leaves
 the form dirty for retry. Superseded skill detail reads are ignored.
 Behavior only normalizes the submitted prompt if the user has not changed it.

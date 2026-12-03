@@ -140,10 +140,14 @@ export const AgentsPage: React.FC = () => {
   const selectionKey = JSON.stringify([selectedAgentName, settingsDirectory, isNewAgent]);
   const selectionRef = React.useRef(selectionKey);
   selectionRef.current = selectionKey;
-  const hydratedSelectionRef = React.useRef<string | null>(null);
   const currentFields = { description, mode, model, variant, steps, temperature, topP, system, color };
   const currentFieldsRef = React.useRef(currentFields);
   currentFieldsRef.current = currentFields;
+  const hydrationRef = React.useRef<{ key: string; shown: typeof currentFields | null } | null>(null);
+  const requestSaveRef = React.useRef(() => {});
+  const descriptionFieldRef = React.useRef<HTMLTextAreaElement>(null);
+  const systemFieldRef = React.useRef<HTMLTextAreaElement>(null);
+  const variantFieldRef = React.useRef<HTMLInputElement>(null);
 
   const variantOptions = React.useMemo(() => getVariantOptionsForModel(providers, model), [model, providers]);
   const hasVariantOptions = variantOptions.length > 0;
@@ -155,7 +159,7 @@ export const AgentsPage: React.FC = () => {
 
   React.useEffect(() => {
     if (!isNewAgent || !agentDraft) return;
-    hydratedSelectionRef.current = null;
+    hydrationRef.current = null;
     const parsedModel = parseModelSelection(agentDraft.model);
     const draftNameValue = agentDraft.name || '';
     const draftScopeValue = agentDraft.scope || 'user';
@@ -200,6 +204,10 @@ export const AgentsPage: React.FC = () => {
 
   React.useEffect(() => {
     if (isNewAgent || !selectedAgentName) return;
+    if (hydrationRef.current?.key !== selectionKey) {
+      hydrationRef.current = { key: selectionKey, shown: currentFieldsRef.current };
+      savedRef.current = null;
+    }
     let cancelled = false;
     void (async () => {
       const envelope = await fetchAgentEntity(selectedAgentName, settingsDirectory);
@@ -232,19 +240,23 @@ export const AgentsPage: React.FC = () => {
         current.color !== saved.color
       );
       setStoredAt({ legacy: envelope.legacy === true, path: envelope.path, source: envelope.source });
-      if (hydratedSelectionRef.current === selectionKey && dirty) return;
-      hydratedSelectionRef.current = selectionKey;
+      const shown = hydrationRef.current?.shown;
+      if (!shown && dirty) return;
+      hydrationRef.current = { key: selectionKey, shown: null };
 
-      setDescription(next.description);
-      setMode(next.mode);
-      setModel(next.model);
-      setVariant(next.variant);
-      setSteps(next.steps);
-      setTemperature(next.temperature);
-      setTopP(next.topP);
-      setSystem(next.system);
-      setColor(next.color);
+      const pick = <K extends keyof typeof current>(field: K) => (shown && current[field] !== shown[field] ? current[field] : next[field]);
+      setDescription(pick('description'));
+      setMode(pick('mode'));
+      setModel(pick('model'));
+      setVariant(shown && current.model !== shown.model ? current.variant : pick('variant'));
+      setSteps(pick('steps'));
+      setTemperature(pick('temperature'));
+      setTopP(pick('topP'));
+      setSystem(pick('system'));
+      setColor(pick('color'));
       savedRef.current = next;
+      const editingText = [descriptionFieldRef.current, systemFieldRef.current, variantFieldRef.current].some((field) => field !== null && field === document.activeElement);
+      if (shown && !editingText && JSON.stringify(current) !== JSON.stringify(shown)) requestSaveRef.current();
     })();
     return () => {
       cancelled = true;
@@ -296,11 +308,12 @@ export const AgentsPage: React.FC = () => {
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     const saved = savedRef.current;
     const agentName = selectedAgentName?.trim();
-    if (isNewAgent || !saved || !agentName) return AUTOSAVE_UNCHANGED;
+    if (isNewAgent || !agentName) return AUTOSAVE_UNCHANGED;
 
     const permissionsResult = permissionsSaveRef.current
       ? await permissionsSaveRef.current()
       : AUTOSAVE_UNCHANGED;
+    if (!saved) return permissionsResult;
 
     const unchanged =
       description === saved.description &&
@@ -361,6 +374,7 @@ export const AgentsPage: React.FC = () => {
 
   const autosave = useAutosave(save);
   const { requestSave } = autosave;
+  requestSaveRef.current = requestSave;
 
   const handleCreate = async () => {
     const agentName = draftName.trim().replace(/\s+/g, '-');
@@ -470,6 +484,7 @@ export const AgentsPage: React.FC = () => {
           controlClassName="w-full max-w-none"
         >
           <Textarea
+            ref={descriptionFieldRef}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder={runtimeDescription || t('settings.agents.page.field.descriptionPlaceholder')}
@@ -576,6 +591,7 @@ export const AgentsPage: React.FC = () => {
           ) : (
             <>
               <Input
+                ref={variantFieldRef}
                 value={variant}
                 onChange={(event) => setVariant(event.target.value)}
                 placeholder={t('settings.agents.page.field.variantPlaceholder')}
@@ -735,6 +751,7 @@ export const AgentsPage: React.FC = () => {
         settingsItem="agents.system-prompt"
       >
         <Textarea
+          ref={systemFieldRef}
           value={system}
           onChange={(e) => setSystem(e.target.value)}
           placeholder={runtimeSystem || t('settings.agents.page.field.systemPromptPlaceholder')}
