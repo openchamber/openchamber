@@ -533,10 +533,9 @@ const attachStand = (info) => {
     const path = String(directory).replaceAll("\\", "/")
     return path === info.root || path.startsWith(`${info.root}/`)
   }
-  const cli = (args, timeoutMs = 120_000, { anyDirectory = false } = {}) => {
+  const cli = (args, timeoutMs = 120_000) => {
     try {
-      const scope = anyDirectory ? [] : ["--dir", info.project]
-      const guarded = guardedCommand(resolveBunExecutable(), [join(REPO_ROOT, "packages/web/bin/cli.js"), "session", ...args, ...scope, "--port", String(info.apiPort), "--json"])
+      const guarded = guardedCommand(resolveBunExecutable(), [join(REPO_ROOT, "packages/web/bin/cli.js"), "session", ...args, "--dir", info.project, "--port", String(info.apiPort), "--json"])
       return JSON.parse(execFileSync(guarded.executable, guarded.args, {
         encoding: "utf8",
         timeout: timeoutMs,
@@ -553,12 +552,12 @@ const attachStand = (info) => {
     const done = new Promise((resolveDone) => child.once("exit", resolveDone).once("error", resolveDone))
     return { done, stop: () => { if (child.exitCode === null) child.kill("SIGTERM") } }
   }
-  // The raw global list includes archived and child sessions. Housekeeping on
-  // Windows uses this read directly: the CLI's 4 s control timeout is too short
-  // for a restarted server. Scenario actions still run through the CLI.
+  // The raw global list includes archived and child sessions. Housekeeping
+  // reads it directly: the CLI's 4 s control timeout is too short for a
+  // restarted server or a starved CI runner. Scenario actions still run
+  // through the CLI.
   const reset = async () => {
-    const roots = process.platform === "win32" ? [] : cli(["list", "--all", "--limit", "1000"], 120_000, { anyDirectory: true }).sessions ?? []
-    const sessions = [...new Map([...roots, ...await readStandSessions(info.apiUrl)].map((session) => [session.id, session])).values()]
+    const sessions = await readStandSessions(info.apiUrl)
     const foreign = sessions.filter((session) => !insideStand(session.directory))
     if (foreign.length) throw new Error(`The server on ${info.apiUrl} holds sessions outside ${info.root} (${foreign[0].directory}); it is not this stand, so nothing was deleted.`)
     for (const session of sessions) {
