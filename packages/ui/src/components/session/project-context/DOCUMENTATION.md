@@ -511,6 +511,15 @@ matched the old project would silently hide everything in the new one.
 - **An external note change is adopted only while the open note is untouched** since
   its last save. "Add to notes" from a chat selection must reach an open panel,
   but must never overwrite what the user is typing.
+- **A failed save leaves the typed text in the open note.** The store puts the
+  old body back, and the editor does not adopt it: it takes no body while a save
+  is open, and afterwards counts the draft as unsaved, so the next edit, blur or
+  leaving the note sends it again. Saves are told apart by attempt, not body:
+  only a failure of the latest send marks the draft unsaved, so a failed earlier
+  send of the same text does not. There is no timed retry. If that last send
+  fails too, the text goes with the closed note. The store rolls the list back
+  to the body the server last confirmed, once no later save of that note is open,
+  so an earlier unsaved body never stays on the card.
 - **A save echo leaves the open draft's whitespace intact.** The store trims
   note bodies for persistence, so the editor compares the stored body with the
   trimmed last-saved draft before treating it as an external change.

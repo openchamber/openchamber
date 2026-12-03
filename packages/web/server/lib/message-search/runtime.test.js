@@ -27,12 +27,12 @@ describe('message search runtime', () => {
   let dataDir;
   let hub;
   const indexFile = () => path.join(dataDir, 'message-search.sqlite');
-  const create = (enabled, reasoning = false) => createMessageSearchRuntime({
+  const create = (enabled) => createMessageSearchRuntime({
     dataDir,
     buildOpenCodeUrl: () => 'http://127.0.0.1:1/',
     getOpenCodeAuthHeaders: () => ({}),
     globalEventHub: hub,
-    readSettings: async () => ({ enabled, reasoning }),
+    readSettings: async () => ({ enabled }),
     logger: { warn: () => {} },
   });
 
@@ -50,21 +50,21 @@ describe('message search runtime', () => {
     expect(status).toEqual({ state: 'off', sizeBytes: 0, index: null });
     expect(fs.existsSync(indexFile())).toBe(false);
     expect(hub.listeners).toEqual({ event: 0, status: 0 });
-    expect(runtime.search({ query: 'anything', limit: 5 })).toBeNull();
+    expect(await runtime.search({ query: 'anything', limit: 5 })).toBeNull();
   });
 
   it('starts from the saved setting and follows it afterwards, keeping the file when switched off', async () => {
     const runtime = create(true);
     expect((await runtime.status()).state).toBe('on');
     expect(hub.listeners).toEqual({ event: 1, status: 1 });
-    expect(runtime.search({ query: 'anything', limit: 5 })).toMatchObject({ status: 'ok', hits: [] });
+    expect(await runtime.search({ query: 'anything', limit: 5 })).toMatchObject({ status: 'ok', hits: [] });
 
     await runtime.setEnabled(false);
     const off = await runtime.status();
     expect(off.state).toBe('off');
     expect(off.sizeBytes).toBeGreaterThan(0);
     expect(hub.listeners).toEqual({ event: 0, status: 0 });
-    expect(runtime.search({ query: 'anything', limit: 5 })).toBeNull();
+    expect(await runtime.search({ query: 'anything', limit: 5 })).toBeNull();
 
     await runtime.setEnabled(true);
     expect((await runtime.status()).state).toBe('on');

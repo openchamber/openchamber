@@ -26,42 +26,16 @@ export const getRowBottom = (
     return top + Math.max(1, height);
 };
 
-export const resolveRealContentEndOffset = ({
-    state,
-    headerSize = 0,
-    footerSize = 0,
-}: {
-    readonly state: TimelineListMeasurementState;
-    readonly headerSize?: number;
-    readonly footerSize?: number;
-}): number | null => {
-    const lastIndex = state.data.length - 1;
-    if (lastIndex < 0) return null;
-    const lastBottom = getRowBottom(state, lastIndex);
-    if (lastBottom === null) return null;
-    return Math.max(0, Math.max(0, headerSize) + lastBottom + Math.max(0, footerSize) - state.scrollLength);
-};
-
 export const TIMELINE_FOLLOW_REARM_THRESHOLD_PX = 40;
 
-export const resolveTimelineIsAtEnd = (
-    state: {
-        readonly contentLength?: number;
-        readonly scroll?: number;
-        readonly scrollLength?: number;
-        readonly isNearEnd?: boolean;
-        readonly isAtEnd?: boolean;
-    } | undefined,
-): boolean | undefined => {
-    if (!state) return undefined;
-    const { contentLength, scroll, scrollLength } = state;
-    if (
-        contentLength !== undefined
-        && scroll !== undefined
-        && scrollLength !== undefined
-        && Number.isFinite(contentLength)
-    ) {
-        return contentLength - (scroll + scrollLength) <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
-    }
-    return state.isNearEnd ?? state.isAtEnd;
+export const resolveTimelineIsAtEnd = (state: {
+    readonly contentLength: number;
+    readonly scroll: number;
+    readonly scrollLength: number;
+}): boolean => state.contentLength - (state.scroll + state.scrollLength) <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
+
+export const lastRowBelowView = (state: TimelineListMeasurementState, overlay: number): boolean => {
+    const lastIndex = state.data.length - 1;
+    const lastBottom = lastIndex >= 0 ? getRowBottom(state, lastIndex) : null;
+    return lastBottom !== null && lastBottom - (state.scroll + state.scrollLength - overlay) > TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
 };

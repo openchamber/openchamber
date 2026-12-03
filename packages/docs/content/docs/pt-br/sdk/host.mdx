@@ -48,7 +48,7 @@ Tokens de acesso nunca aparecem aqui nem no resultado de um `request`.
 | --- | --- |
 | `toast({ kind, message })` | mostra um aviso no app. `kind` é `info`, `success` ou `error`. |
 | `openUrl(url)` | abre uma URL no navegador do usuário |
-| `openSurface(surfaceId)` | leva o app para aquela tela. No celular, seu painel abre como a aba dele na área de trabalho quando o manifesto define `panel.mobile`, e a chamada é rejeitada com `UNSUPPORTED` caso contrário. |
+| `openSurface(surfaceId, options?)` | abre um painel. Em `openSurface("notes", { tab: "todos" })`, `tab` seleciona `notes`, `todos` ou `plans` no conhecimento do projeto. `openSurface("plugin:<id>", { item })` usa o ID da extensão no manifesto e entrega um `GuestItem` ao próprio painel por meio de `onItem`. As duas opções funcionam mesmo se o painel já estiver aberto ou em outra janela. No celular, o painel da extensão exige `panel.mobile` no manifesto. Versões anteriores do host ignoram `options`. Se sua extensão depende de `{ tab }` ou `{ item }`, defina `2.8.3`, a primeira versão depois da 2.8.2 com destinos, como mínimo de `engines.openchamber` no manifesto; assim a 2.8.2 recusa a extensão. Compile o painel receptor com o SDK da primeira versão compatível ou de uma versão mais recente para que ele possa confirmar o recebimento. No celular, a chamada muda para a aba do destino. Se essa troca remover o quadro que chamou, como uma seção do Status do trabalho, o destino abre mesmo assim, mas quem chamou não consegue mais receber o resultado. |
 | `writeClipboard(text)` | copia texto. De 1 a 32000 caracteres. |
 | `compose({ text, mode? })` | coloca texto na caixa de chat sem enviar. `mode` é `append` (padrão) ou `replace`. De 1 a 16000 caracteres após remover espaços. |
 | `attach({ ... })` | coloca um chip na caixa de chat, no mesmo lugar onde caem os itens do GitHub e do Linear. Só um chip por vez. |
@@ -157,7 +157,7 @@ Sem `send`, `prompt` substitui o texto da caixa de chat. Com `send: true` ele en
 
 `tool` é aquilo com que a sessão trabalha enquanto `activity` é `running`: a chamada de ferramenta em andamento ou a última que terminou enquanto o agente pensa no resultado. Campos: `name` como o OpenCode a chama (`read`, `edit`, `bash`) e `target`, o arquivo ou a pasta que a chamada nomeia, relativo ao `directory` da sessão (só o nome quando fica fora dele), ou `null` quando não nomeia nenhum. O texto de um comando de shell nunca aparece aqui. `context` mostra o quanto a janela de contexto estava cheia após o último passo da sessão: `tokens` que ela continha e `limit`, a janela do modelo, ou `null` quando o host não a conhece. `tool` é `null` enquanto a sessão não está rodando; `context` é `null` antes de o host ver um passo e após uma compactação até o próximo passo. Hosts mais antigos omitem os dois.
 
-`host.storage.get(key)`, `set(key, value)`, `delete(key)` e `keys()` guardam JSON próprio no servidor conectado sem outra permissão. Chave ausente retorna `undefined`; null salvo continua null. Chaves têm 1 a 128 caracteres, cada valor até 64 KiB UTF-8, o total até 2 MiB e 2.000 chaves. Inclua o ID do projeto na chave para dados por projeto. Escritas são serializadas e atômicas; falhas preservam os dados. Desinstalar remove o armazenamento.
+`host.storage.get(key)`, `set(key, value)`, `delete(key)` e `keys()` guardam JSON próprio no servidor conectado sem outra permissão. Chave ausente retorna `undefined`; null salvo continua null. Chaves têm 1 a 128 caracteres, cada valor até 64 KiB UTF-8, o total até 2 MiB e 2.000 chaves. Inclua o ID do projeto na chave para dados por projeto. Escritas são serializadas e atômicas; falhas preservam os dados. Atualizar ou reinstalar mantém o armazenamento; desinstalar o remove.
 
 ## request
 
@@ -281,6 +281,14 @@ await host.setMark({ sessionId }, null);
 Definir um destino de novo substitui a marca dele, e `null` a remove. Uma linha desenha no máximo duas marcas, uma por extensão, e lista todas na dica dela. Em uma linha de uma só linha de texto, os botões da linha cobrem as marcas enquanto o ponteiro está sobre ela, então um clique alcança uma marca nas linhas de duas linhas de texto e em telas sensíveis ao toque.
 
 Uma marca vive enquanto o processo do seu serviço viver, então declare `service.keepRunning` e defina as marcas de novo quando o serviço iniciar. Um serviço mantém até 200 marcas e as altera até 60 vezes por minuto. As marcas precisam de uma versão do OpenChamber mais nova que a 2.7.0: uma mais antiga ignora a chave e recusa a chamada.
+
+## Contas de provedores
+
+Declare `contributes.providerAccounts: true` ao lado de `contributes.service`. O usuário aprova essa permissão separadamente. No modo empresarial, a política de extensões do administrador também se aplica.
+
+`host.providerAccounts.list()` retorna `{ id, name, accounts }` para cada provedor de modelos conectado que tem contas salvas. Cada conta contém `{ id, label, plan, active }`. `plan` vem apenas de um campo que o OpenCode documenta para a conta, e `null` significa que não há um plano confiável. Hoje o OpenCode não documenta nenhum, então espere `null`. O serviço não recebe chaves nem tokens e não precisa do papel `opencode`.
+
+`host.providerAccounts.activate({ providerId, accountId, expectedActiveAccountId })` troca a conta ativa em toda a instância do OpenCode e retorna `{ status, provider }`. `activated` confirma que a conta solicitada está ativa. Se o valor opcional `expectedActiveAccountId` não corresponder mais, `stale` retorna o estado atual do provedor sem trocar de conta. Atualize as opções antes de pedir que o usuário tente de novo. Se a chamada falhar com `PROVIDER_ACCOUNTS_UNAVAILABLE`, liste as contas de novo antes de tentar: o OpenCode pode já ter aplicado a troca.
 
 ## Linhas no menu @
 

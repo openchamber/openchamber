@@ -64,9 +64,15 @@ describe('update command', () => {
       serviceInstance: found = serviceInstance,
       findInstance = (running) => (running.includes(found) ? found : null),
       restart = () => {},
+      installResult = { success: true, exitCode: 0 },
+      serveCommand: providedServeCommand,
     }) {
       const calls = [];
-      const serveCommand = vi.fn();
+      const servedNodeBinaries = [];
+      const serveCommand = providedServeCommand ?? vi.fn(async () => {
+        servedNodeBinaries.push(process.env.OPENCHAMBER_NODE_BINARY);
+        return 1;
+      });
       const updateCommand = createUpdateCommand({
         packageManagerPath: '/fake/package-manager.js',
         serveCommand,
@@ -87,7 +93,7 @@ describe('update command', () => {
           detectPackageManager: vi.fn(() => 'pnpm'),
           executeUpdate: vi.fn(() => {
             calls.push('install');
-            return { success: true, exitCode: 0 };
+            return installResult;
           }),
           getCurrentVersion: vi.fn(() => '1.0.0'),
         })),
@@ -97,7 +103,7 @@ describe('update command', () => {
         process.stdout.write = vi.fn(() => true);
         try {
           const error = await updateCommand({ json: true }).then(() => null, (failure) => failure);
-          return { calls, serveCommand, error };
+          return { calls, serveCommand, error, servedNodeBinaries };
         } finally {
           process.stdout.write = originalWrite;
         }
@@ -190,6 +196,67 @@ describe('update command', () => {
       expect(calls).toEqual(['install']);
       expect(serveCommand).toHaveBeenCalledTimes(1);
       expect(serveCommand.mock.calls[0][0]).toMatchObject({ port: 1, explicitPort: true });
+    });
+
+    it('starts a daemon instance again with the launch settings it was started with', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-update-instance-'));
+      const instanceFilePath = path.join(dir, 'openchamber-1.json');
+      fs.writeFileSync(instanceFilePath, JSON.stringify({ port: 1, launchMode: 'daemon', apiOnly: true, launchEnv: { OPENCHAMBER_NODE_BINARY: '/opt/node22/bin/node' } }));
+      try {
+        const previous = process.env.OPENCHAMBER_NODE_BINARY;
+        process.env.OPENCHAMBER_NODE_BINARY = '/from/the/updating/shell';
+        const { serveCommand, error, servedNodeBinaries } = await runUpdate({
+          serviceVersionReached: true,
+          instances: [{ pid: 999999, port: 1, pidFilePath: '/fake/pid', instanceFilePath, launchMode: 'daemon' }],
+          serviceInstance: null,
+        });
+        expect(error).toBeNull();
+        expect(serveCommand.mock.calls[0][0]).toMatchObject({ port: 1, apiOnly: true });
+        expect(servedNodeBinaries).toEqual(['/opt/node22/bin/node']);
+        expect(process.env.OPENCHAMBER_NODE_BINARY).toBe('/from/the/updating/shell');
+        if (previous === undefined) delete process.env.OPENCHAMBER_NODE_BINARY;
+        else process.env.OPENCHAMBER_NODE_BINARY = previous;
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('brings the stopped instances back on the installed version when the install fails', async () => {
+      const daemon = {
+        pid: 999999,
+        port: 1,
+        pidFilePath: '/fake/pid',
+        instanceFilePath: '/fake/instance',
+        launchMode: 'daemon',
+      };
+      const { calls, serveCommand, error } = await runUpdate({
+        serviceVersionReached: true,
+        instances: [daemon, serviceInstance],
+        installResult: { success: false, exitCode: 1, error: 'Package manager exited with code 1' },
+      });
+
+      expect(error?.message).toBe('Package manager exited with code 1. OpenChamber 1.0.0 is still running.');
+      expect(serveCommand).toHaveBeenCalledTimes(1);
+      expect(serveCommand.mock.calls[0][0]).toMatchObject({ port: 1, explicitPort: true });
+      // The service was never stopped, so it is not restarted either.
+      expect(calls).toEqual(['install']);
+    });
+
+    it('keeps the install failure in the message when an instance does not start again', async () => {
+      const daemon = (port) => ({ pid: 999999, port, pidFilePath: '/fake/pid', instanceFilePath: '/fake/instance', launchMode: 'daemon' });
+      const serveCommand = vi.fn(async ({ port }) => {
+        if (port === 1) throw new Error('Port 1 is already in use');
+      });
+      const { error } = await runUpdate({
+        serviceVersionReached: true,
+        instances: [daemon(1), daemon(2)],
+        serviceInstance: null,
+        serveCommand,
+        installResult: { success: false, exitCode: 1, error: 'Package manager exited with code 1' },
+      });
+
+      expect(error?.message).toBe('Package manager exited with code 1. OpenChamber 1.0.0 is still installed, but did not start again on port 1. Run openchamber serve to start it.');
+      expect(serveCommand).toHaveBeenCalledTimes(2);
     });
 
     it('starts a foreground instance itself when no service owns it', async () => {

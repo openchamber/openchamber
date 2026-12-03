@@ -161,6 +161,7 @@ export class Page {
   }
 
   async point(target, timeoutMs, onCovered) {
+    const allowedCover = JSON.stringify(target.allowCover ?? null)
     const locate = `(() => {
       const element = ${this.query(target)}[${target.index ?? 0}]
       if (!element) return null
@@ -171,7 +172,8 @@ export class Page {
       const hit = element.getRootNode().elementFromPoint?.(x, y) ?? document.elementFromPoint(x, y)
       const same = globalThis.__verifyPointTarget?.deref() === element
       globalThis.__verifyPointTarget = new WeakRef(element)
-      return { x, y, same, hits: Boolean(hit && (element === hit || element.contains(hit) || hit.contains(element))) }
+      const cover = ${allowedCover}
+      return { x, y, same, hits: Boolean(hit && (element === hit || element.contains(hit) || hit.contains(element) || (cover && hit.matches(cover)))) }
     })()`
     const deadline = Date.now() + timeoutMs
     let previous = null
@@ -194,7 +196,7 @@ export class Page {
   }
 
   // A point another element still covers when the wait ends comes back
-  // unused: pressing there would act on whatever lies on top.
+  // unused unless the click explicitly allows that cover to receive the press.
   async hover(target, timeoutMs, modifiers = [], onCovered) {
     const point = await this.point(target, timeoutMs, onCovered)
     if (!point?.hits) return point
@@ -340,6 +342,9 @@ export class Page {
     const text = isChar && !(mask & (MODIFIERS.meta | MODIFIERS.ctrl)) ? key : key === "Enter" && !(mask & ~MODIFIERS.shift) ? "\r" : undefined
     const down = { type: text ? "keyDown" : "rawKeyDown", ...base }
     if (text) down.text = text
+    // On macOS Cmd+V reaches the page as a bare key event: Chrome runs the
+    // paste only when the event names the editing command.
+    if (MOD === "meta" && key.toLowerCase() === "v" && mask === MODIFIERS.meta) down.commands = ["paste"]
     await this.client.send("Input.dispatchKeyEvent", down)
     await this.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...base })
   }

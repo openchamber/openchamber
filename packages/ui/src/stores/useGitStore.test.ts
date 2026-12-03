@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { GitStatus } from '@/lib/api/types';
 import { useGitStore } from './useGitStore';
+import { selectNestedRepos, selectNestedReposCompleteness } from './nestedRepoDiscovery';
+import type { GitDirectoriesListing } from '@/lib/gitDirectories';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getDeferredSafeStorage, getSafeStorage } from '@/stores/utils/safeStorage';
 import { notifyGitStatusInvalidated } from '@/lib/gitStatusInvalidation';
@@ -10,13 +12,13 @@ import { clearWorktreeBootstrapState, markWorktreeBootstrapPending } from '@/lib
 // The real transport has no server in tests and fails as a generic error.
 // Tests that exercise other failure modes swap this implementation; the
 // default keeps every pre-existing expectation (generic failure → null).
-const listGitDirectoriesControl: { impl: (root: string) => Promise<string[]> } = {
+const listGitDirectoriesControl: { impl: (root: string) => Promise<GitDirectoriesListing> } = {
   impl: async () => {
     throw new Error('network unavailable');
   },
 };
 class TestGitDirectoriesUnsupportedError extends Error {}
-mock.module('@/lib/gitApiHttp', () => ({
+mock.module('@/lib/gitDirectories', () => ({
   GitDirectoriesUnsupportedError: TestGitDirectoriesUnsupportedError,
   listGitDirectories: (root: string) => listGitDirectoriesControl.impl(root),
 }));
@@ -54,6 +56,7 @@ const createDirectoryState = (status: GitStatus): DirectoryGitState => ({
   isGitRepo: true,
   repoUnreadable: null,
   status,
+  linesOwed: false,
   branches: null,
   log: null,
   identity: null,
@@ -93,6 +96,81 @@ describe('useGitStore', () => {
   beforeEach(() => {
     clearWorktreeBootstrapState('/repo');
     useGitStore.getState().resetForRuntimeSwitch(getRuntimeKey());
+  });
+
+  test('a light read keeps what only a full read knows about a branch without upstream', async () => {
+    const full: GitStatus = { ...createStatus({ staged: {}, working: {} }), current: 'feature', ahead: 4, aheadBase: 'origin/main' };
+    const light = (current: string): GitStatus => ({ ...createStatus(), current, ahead: 0, aheadBase: null });
+    let answer = full;
+    const git = createGitApi(async () => answer);
+    const read = async (options?: { mode: 'light' }) => {
+      await useGitStore.getState().fetchStatus('/repo', git, { force: true, ...options });
+      return useGitStore.getState().getDirectoryState('/repo')?.status;
+    };
+
+    const fromFull = await read();
+    expect(fromFull).toMatchObject({ ahead: 4, aheadBase: 'origin/main' });
+
+    // The same branch, read light: the server reports no commits ahead because
+    // it did not count them.
+    answer = light('feature');
+    expect(await read({ mode: 'light' })).toBe(fromFull);
+
+    // Another branch: the count belonged to `feature`.
+    answer = light('other');
+    expect(await read({ mode: 'light' })).toMatchObject({ current: 'other', ahead: 0, aheadBase: null });
+
+    // A branch with an upstream is counted in a light read too.
+    answer = full;
+    await read();
+    answer = { ...light('feature'), tracking: 'origin/feature', ahead: 1 };
+    expect(await read({ mode: 'light' })).toMatchObject({ tracking: 'origin/feature', ahead: 1, aheadBase: null });
+
+    // A detached HEAD is called `HEAD` at every commit, so its count is never kept.
+    answer = { ...full, current: 'HEAD', ahead: 2 };
+    await read();
+    answer = light('HEAD');
+    expect(await read({ mode: 'light' })).toMatchObject({ current: 'HEAD', ahead: 0, aheadBase: null });
+  });
+
+  test('a full read that carries no line counts still updates a branch without upstream', async () => {
+    const uncounted = (ahead: number): GitStatus => ({ ...createStatus(), current: 'feature', ahead, aheadBase: 'origin/main' });
+    let answer = uncounted(4);
+    const git = createGitApi(async () => answer);
+    const read = async () => {
+      await useGitStore.getState().fetchStatus('/repo', git, { force: true });
+      return useGitStore.getState().getDirectoryState('/repo');
+    };
+
+    expect((await read())?.status).toMatchObject({ ahead: 4 });
+    answer = uncounted(5);
+    expect(await read()).toMatchObject({ status: { ahead: 5 }, linesOwed: false });
+  });
+
+  test('the first line counts of a repository read light before are no change to its files, and later counts are', async () => {
+    const files: GitStatus['files'] = [{ path: 'src/a.ts', index: ' ', working_dir: 'M' }];
+    const counted = (insertions: number): GitStatus => createStatus({ staged: {}, working: { 'src/a.ts': { insertions, deletions: 0 } } }, files);
+    let answer = createStatus(undefined, files);
+    const git = createGitApi(async () => answer);
+    const read = async (options?: { mode: 'light' }) => {
+      await useGitStore.getState().fetchStatus('/repo', git, { force: true, ...options });
+      return useGitStore.getState().getDirectoryState('/repo');
+    };
+    const cached = () => useGitStore.getState().getDiff('/repo', 'src/a.ts') !== null;
+
+    expect(await read({ mode: 'light' })).toMatchObject({ linesOwed: true });
+    useGitStore.getState().setDiff('/repo', 'src/a.ts', { original: 'a\n', modified: 'b\n', submodule: null });
+    const before = useGitStore.getState().getDirectoryState('/repo')?.lastStatusChange;
+
+    answer = counted(1);
+    const first = await read();
+    expect(first).toMatchObject({ linesOwed: false, status: { diffStats: { working: { 'src/a.ts': { insertions: 1 } } } } });
+    expect(first?.lastStatusChange).toBe(before);
+    expect(cached()).toBe(true);
+
+    answer = counted(2);
+    await read();
+    expect(cached()).toBe(false);
   });
 
   test('recheckRepository re-probes a directory whose non-repository answer is still fresh', async () => {
@@ -973,7 +1051,7 @@ describe('useGitStore nested repository discovery', () => {
 
   test('runtime switch does not leak selections or discovery across runtimes', () => {
     useGitStore.getState().selectNestedRepo('/root-a', '/root-a/one');
-    useGitStore.setState({ nestedReposByRoot: new Map([['/root-a', ['/root-a/one']]]) });
+    useGitStore.setState({ nestedReposByRoot: new Map([['/root-a', { repositories: ['/root-a/one'], completeness: 'complete' as const }]]) });
 
     useGitStore.getState().resetForRuntimeSwitch('runtime-b');
 
@@ -982,12 +1060,20 @@ describe('useGitStore nested repository discovery', () => {
   });
 
   test('discards an in-flight discovery result when the runtime switches', async () => {
+    // The old runtime answers with a list after the switch: neither the list
+    // nor its completeness may land in the new runtime's state.
+    const answer = createDeferred<GitDirectoriesListing>();
+    listGitDirectoriesControl.impl = () => answer.promise;
     const stale = useGitStore.getState().ensureNestedRepos('/root-a');
     useGitStore.getState().resetForRuntimeSwitch('runtime-b');
+    answer.resolve({ repositories: ['/root-a/one'], completeness: 'incomplete' });
     await stale;
 
     // The old runtime's late completion must not repopulate the cleared map.
     expect(useGitStore.getState().nestedReposByRoot.has('/root-a')).toBe(false);
+    listGitDirectoriesControl.impl = async () => {
+      throw new Error('network unavailable');
+    };
 
     // Discovery started under the new runtime still commits normally.
     await useGitStore.getState().ensureNestedRepos('/root-a');
@@ -1010,16 +1096,47 @@ describe('useGitStore nested repository discovery', () => {
     expect(useGitStore.getState().nestedReposByRoot.get('/root-a')).toBe('unsupported');
   });
 
-  test('unsupported does not clobber a previous successful discovery', async () => {
-    listGitDirectoriesControl.impl = async () => ['/root-a/one'];
-    await useGitStore.getState().ensureNestedRepos('/root-a');
+  test('stores the list together with whether the walk was complete', async () => {
+    for (const completeness of ['complete', 'incomplete', 'unknown'] as const) {
+      listGitDirectoriesControl.impl = async () => ({ repositories: ['/root-a/one'], completeness });
+      await useGitStore.getState().ensureNestedRepos('/root-a', { force: true });
 
+      const state = useGitStore.getState();
+      expect(selectNestedRepos(state, '/root-a')).toEqual(['/root-a/one']);
+      expect(selectNestedReposCompleteness(state, '/root-a')).toBe(completeness);
+    }
+  });
+
+  test('a failed or unsupported discovery has no completeness', async () => {
+    await useGitStore.getState().ensureNestedRepos('/root-a');
     listGitDirectoriesControl.impl = async () => {
       throw new TestGitDirectoriesUnsupportedError();
     };
-    await useGitStore.getState().ensureNestedRepos('/root-a', { force: true });
+    await useGitStore.getState().ensureNestedRepos('/root-b');
 
-    expect(useGitStore.getState().nestedReposByRoot.get('/root-a')).toEqual(['/root-a/one']);
+    const state = useGitStore.getState();
+    expect(selectNestedRepos(state, '/root-a')).toBeNull();
+    expect(selectNestedRepos(state, '/root-b')).toBe('unsupported');
+    for (const root of ['/root-a', '/root-b', '/never-asked']) {
+      expect(selectNestedReposCompleteness(state, root)).toBeNull();
+    }
+  });
+
+  test('a forced refresh that fails keeps the previous list and its completeness', async () => {
+    const previous = { repositories: ['/root-a/one'], completeness: 'incomplete' as const };
+    listGitDirectoriesControl.impl = async () => previous;
+    await useGitStore.getState().ensureNestedRepos('/root-a');
+
+    for (const failure of [new Error('network unavailable'), new TestGitDirectoriesUnsupportedError()]) {
+      listGitDirectoriesControl.impl = async () => {
+        throw failure;
+      };
+      await useGitStore.getState().ensureNestedRepos('/root-a', { force: true });
+
+      const state = useGitStore.getState();
+      expect(selectNestedRepos(state, '/root-a')).toEqual(previous.repositories);
+      expect(selectNestedReposCompleteness(state, '/root-a')).toBe('incomplete');
+    }
   });
 
   test('dedupes concurrent discovery runs for the same root', async () => {

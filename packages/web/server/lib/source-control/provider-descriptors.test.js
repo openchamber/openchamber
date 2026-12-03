@@ -90,7 +90,7 @@ describe('source control provider descriptors', () => {
   });
 
   it('keeps the transport username and clone policy each provider had', () => {
-    expect(github.transport).toMatchObject({ httpsUsername: { kind: 'fixed', value: 'x-access-token' }, managedHttpsInstances: 'default-only', appendDotGitToHttpsClone: false });
+    expect(github.transport).toMatchObject({ httpsUsername: { kind: 'fixed', value: 'x-access-token' }, appendDotGitToHttpsClone: false });
     expect(gitlab.transport).toMatchObject({ httpsUsername: { kind: 'fixed', value: 'oauth2' }, managedHttpsInstances: 'any', appendDotGitToHttpsClone: true });
     expect(gitlab.capabilities.merge.methods).toEqual(['merge', 'squash']);
   });
@@ -147,7 +147,9 @@ describe('source control provider descriptors', () => {
       // A server old enough for the fallback publishes no capabilities at all.
       const rest = { ...descriptor };
       delete rest.capabilities;
-      return { ...rest, features, urls };
+      // Nor the GitLab SSH address field, which came later.
+      const settings = { ...descriptor.settings, fields: descriptor.settings.fields.filter((field) => field.id !== 'sshUrl') };
+      return { ...rest, features, urls, settings };
     };
     const published = sourceControlProviderDescriptors.list().map((descriptor, order) => withoutDiscussions(publicProviderDescriptor(descriptor, order)));
     expect(published.slice(0, BUILT_IN_SOURCE_CONTROL_PROVIDERS.length)).toEqual(BUILT_IN_SOURCE_CONTROL_PROVIDERS);

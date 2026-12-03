@@ -430,11 +430,6 @@ export const createSessionRuntime = <Client>({
     return result;
   };
 
-  const getSessionState = (sessionId: string) => {
-    if (!sessionId) return null;
-    return sessionStates.get(sessionId) || null;
-  };
-
   const getSessionActivitySnapshot = () => {
     const result: Record<string, { type: ActivityPhase }> = {};
     for (const [sessionId, data] of sessionActivityPhases) {
@@ -702,7 +697,6 @@ export const createSessionRuntime = <Client>({
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot: () => Object.fromEntries(contextReadings),
     trackWaitingPage,
-    getSessionState,
     resetAllSessionActivityToIdle,
     interruptBusySessionsAfterRestart,
     dispose,

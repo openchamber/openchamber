@@ -4,7 +4,7 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
-import { openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
+import { listNestedRepositories, openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { useSourceControlProviderRegistry } from '@/lib/source-control/providers/registry';
 import { commitShaOfUrl } from '@/lib/source-control/repositoryLinks';
@@ -41,6 +41,7 @@ export function useOpenChatLink(directory: string) {
       directory,
       git,
       currentBranch: (folder) => readCurrentBranch(git, folder),
+      nestedRepositories: listNestedRepositories,
       supported: true,
     }).then((result) => {
       if (!result.ok) openElsewhere(url);

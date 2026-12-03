@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { asNonEmptyString, toNumber, toTimestamp } from '../utils/transformers.js';
 import { formatMoney } from '../utils/formatters.js';
 import { numericUsageWindow, propertySource, readField } from './fields.js';
@@ -24,7 +25,7 @@ export const fetchCursorSummaryWindow = async (accessToken: string) => {
   const userId = parts.length > 1 ? parts[1] : parts[0];
   if (!userId) return null;
 
-  const response = await fetch('https://cursor.com/api/usage-summary', {
+  const response = await fetchWithOutboundProxy('https://cursor.com/api/usage-summary', {
     redirect: 'error',
     headers: {
       Cookie: `WorkosCursorSessionToken=${encodeURIComponent(userId)}%3A%3A${encodeURIComponent(accessToken)}`,

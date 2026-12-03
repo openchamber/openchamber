@@ -11,6 +11,25 @@ import { registerTtsRoutes, speechVoiceHeaderValue } from './routes.js';
 import { normalizeCustomOpenAIBaseURL } from './base-url.js';
 import { updateVoiceKeys } from './voice-keys.js';
 import { configureOpenCodeCredentials, openCodeCredentialSource } from '../opencode/auth.js';
+import { createDictationService } from '../dictation/service.js';
+
+const transcribe = async (baseUrl, keyProvider) => {
+  const service = createDictationService({ modelsDir: path.join(process.env.OPENCHAMBER_DATA_DIR, 'dictation-models') });
+  const { session, error } = await service.createSttSession({
+    provider: 'openai-compatible',
+    openaiCompatible: { baseUrl, keyProvider, model: 'whisper-1' },
+  });
+  if (!session) throw new Error(error);
+  try {
+    session.appendPcm16(Buffer.alloc(3200));
+    const result = once(session, 'transcript');
+    session.commit();
+    const [{ transcript }] = await result;
+    return transcript;
+  } finally {
+    session.close();
+  }
+};
 
 const createApp = (sayTTSCapability = null) => {
   const app = express();
@@ -118,69 +137,13 @@ describe('tts routes', () => {
       expect(status.body).toMatchObject({ available: false, enterpriseMode: true });
       const speak = await request(app).post('/api/tts/speak').send({ text: 'The migration is done', apiKey: 'sk-test' });
       expect(speak.status).toBe(403);
-      expect((await request(app).post('/api/voice/token').send({})).status).toBe(403);
     } finally {
       delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
     }
   });
 
-  it('returns local note fallback while model summarization is retired', async () => {
-    const response = await request(createApp())
-      .post('/api/text/summarize')
-      .send({
-        text: 'First sentence. Second sentence with the useful insight.',
-        threshold: 0,
-        maxLength: 100,
-        mode: 'note',
-      });
-
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({
-      summary: 'First sentence.',
-      summarized: false,
-      reason: 'Model summarization provider unavailable',
-    });
-  });
-
-  it('keeps notification fallback behavior without calling zen', async () => {
-    const response = await request(createApp())
-      .post('/api/text/summarize')
-      .send({
-        text: 'Notification text that should fall back cleanly.',
-        threshold: 0,
-        maxLength: 100,
-        mode: 'notification',
-      });
-
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({
-      summary: 'Notification text that should fall back cleanly.',
-      summarized: false,
-      reason: 'Model summarization provider unavailable',
-    });
-  });
-
-  it('uses the default summary limits for limits that are not numbers', async () => {
-    const response = await request(createApp())
-      .post('/api/text/summarize')
-      .send({ text: 'A short sentence.', threshold: '5', maxLength: null });
-
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({
-      summary: 'A short sentence.',
-      summarized: false,
-      reason: 'Text under threshold',
-    });
-
-    const numeric = await request(createApp())
-      .post('/api/text/summarize')
-      .send({ text: 'A short sentence.', threshold: 5 });
-    expect(numeric.body.reason).toBe('Model summarization provider unavailable');
-
-    const note = await request(createApp())
-      .post('/api/text/summarize')
-      .send({ text: 'A short sentence.', maxLength: null, mode: 'note' });
-    expect(note.body.summary).not.toBe('');
+  it.each(['/api/voice/token', '/api/text/summarize', '/api/stt/transcribe'])('refuses the retired %s route', async (route) => {
+    expect((await request(createApp()).post(route)).status).toBe(410);
   });
 
   it.runIf(process.platform === 'darwin')('never hands the say voice or rate to a shell', async () => {
@@ -224,47 +187,6 @@ describe('tts routes', () => {
       expect(response.status).toBe(200);
       expect(Buffer.from(response.body)).toEqual(Buffer.from('custom-path'));
       expect(seenUrl).toBe('/v1/custom/speech');
-    } finally {
-      upstream.close();
-      upstream.closeAllConnections();
-    }
-  });
-
-  it('rejects a custom transcription endpoint path on the stt route', async () => {
-    const response = await request(createApp())
-      .post('/api/stt/transcribe')
-      .set('Content-Type', 'audio/wav')
-      .set('X-Base-URL', 'http://127.0.0.1:9/v1')
-      .set('X-Endpoint-Path', '/speech_to_text?trace=1')
-      .send(Buffer.from('audio'));
-
-    expect(response.status).toBe(400);
-    expect(response.body.error).toMatch(/query or fragment/i);
-  });
-
-  it('forwards the custom transcription endpoint path to the upstream server', async () => {
-    let seenUrl;
-    const upstream = createServer((upstreamRequest, upstreamResponse) => {
-      seenUrl = upstreamRequest.url;
-      upstreamResponse.writeHead(200, { 'Content-Type': 'application/json' });
-      upstreamResponse.end(JSON.stringify({ text: 'custom path transcript' }));
-    });
-    upstream.listen(0, '127.0.0.1');
-    await once(upstream, 'listening');
-
-    try {
-      const baseURL = `http://127.0.0.1:${upstream.address().port}/v1`;
-      const response = await request(createApp())
-        .post('/api/stt/transcribe')
-        .set('Content-Type', 'audio/wav')
-        .set('X-Base-URL', baseURL)
-        .set('X-Model', 'whisper-1')
-        .set('X-Endpoint-Path', '/speech_to_text')
-        .send(Buffer.from('audio'));
-
-      expect(response.status).toBe(200);
-      expect(response.body).toEqual({ transcript: 'custom path transcript' });
-      expect(seenUrl).toBe('/v1/speech_to_text');
     } finally {
       upstream.close();
       upstream.closeAllConnections();
@@ -346,13 +268,7 @@ describe('tts routes', () => {
       const upstream = await startUpstream(redirectTo(`${target.origin}/v1/audio/transcriptions`));
       updateVoiceKeys({ stt: 'sk-stt' });
 
-      const response = await request(createApp())
-        .post('/api/stt/transcribe')
-        .set('Content-Type', 'audio/wav')
-        .set('X-Base-URL', upstream.baseURL)
-        .send(Buffer.from('audio'));
-
-      expect(response.status).toBe(500);
+      await expect(transcribe(upstream.baseURL)).rejects.toThrow();
       expect(upstream.seen).toEqual([{ url: '/v1/audio/transcriptions', authorization: 'Bearer sk-stt' }]);
       expect(target.seen).toHaveLength(0);
     });
@@ -821,10 +737,6 @@ describe('OpenCode provider keys on the custom server', () => {
 
   const speak = (baseURL, extra = {}) => request(createApp()).post('/api/tts/speak').send({ text: 'Hello', baseURL, ...extra });
   const voices = (baseURL, extra = {}) => request(createApp()).post('/api/tts/voices').send({ baseURL, ...extra });
-  const transcribe = (baseURL, keyProvider) => {
-    const call = request(createApp()).post('/api/stt/transcribe').set('Content-Type', 'audio/wav').set('X-Base-URL', baseURL);
-    return (keyProvider === undefined ? call : call.set('X-Key-Provider', keyProvider)).send(Buffer.from('audio'));
-  };
   const keyProviders = (baseURL) => request(createApp()).get('/api/voice/key-providers').query(baseURL === undefined ? {} : { baseURL });
   const approve = (body) => request(createApp()).post('/api/tts/voices/approval').send(body);
   const lastAuthorization = (upstream) => upstream.seen.at(-1).authorization;
@@ -849,13 +761,15 @@ describe('OpenCode provider keys on the custom server', () => {
   it('preselects the provider whose base URL has the voice server origin, and sends its key only after the user approved that server, speech, voice list and transcription alike', async () => {
     const upstream = await startUpstream();
     configureProviders({ gateway: 'sk-gateway-madeup' }, { gateway: `${upstream.origin}/v1/chat` });
-    const calls = [() => speak(upstream.baseURL), () => voices(upstream.baseURL), () => transcribe(upstream.baseURL)];
+    const calls = [() => speak(upstream.baseURL), () => voices(upstream.baseURL)];
 
     expect((await keyProviders(upstream.baseURL)).body.providers).toEqual([{ id: 'gateway', name: 'Name of gateway', keyId: expect.any(String), matches: true, approved: false }]);
     for (const call of calls) {
       expect((await call()).status).toBe(200);
       expect(lastAuthorization(upstream)).toBe('Bearer not-required');
     }
+    expect(await transcribe(upstream.baseURL)).toBe('hello');
+    expect(lastAuthorization(upstream)).toBe('Bearer not-required');
     expect((await keyProviders(upstream.baseURL)).body.providers[0]).toMatchObject({ approved: false });
 
     await allow(upstream.baseURL, 'gateway');
@@ -865,7 +779,7 @@ describe('OpenCode provider keys on the custom server', () => {
     expect(lastAuthorization(upstream)).toBe('Bearer sk-gateway-madeup');
     expect((await voices(upstream.baseURL)).body).toEqual({ voices: ['af_sky'] });
     expect(lastAuthorization(upstream)).toBe('Bearer sk-gateway-madeup');
-    expect((await transcribe(upstream.baseURL)).body).toEqual({ transcript: 'hello' });
+    expect(await transcribe(upstream.baseURL)).toBe('hello');
     expect(lastAuthorization(upstream)).toBe('Bearer sk-gateway-madeup');
   });
 
@@ -948,7 +862,7 @@ describe('OpenCode provider keys on the custom server', () => {
 
     expect((await speak(upstream.baseURL, { keyProvider })).status).toBe(200);
     expect((await voices(upstream.baseURL, { keyProvider })).status).toBe(200);
-    expect((await transcribe(upstream.baseURL, keyProvider)).status).toBe(200);
+    expect(await transcribe(upstream.baseURL, keyProvider)).toBe('hello');
     expect([listProviders.mock.calls.length, list.mock.calls.length, listEnvironmentKeys.mock.calls.length]).toEqual([0, 0, 0]);
     if (choice !== 'a typed key') expect(upstream.seen.map(({ authorization }) => authorization)).toEqual(Array(3).fill('Bearer not-required'));
 
@@ -1291,13 +1205,12 @@ describe('OpenCode provider keys on the custom server', () => {
       await allow(upstream.baseURL, 'gateway');
 
       const speech = await speak(upstream.baseURL);
-      const transcript = await transcribe(upstream.baseURL);
+      const error = await transcribe(upstream.baseURL).catch((error) => error.message);
 
       expect(speech.status).toBe(500);
-      expect(transcript.status).toBe(500);
       expect(speech.body.error).toBe('Speech failed: the server answered 401');
-      expect(transcript.body.error).toBe('Transcription failed: the server answered 401');
-      expect(`${speech.text}${transcript.text}${logged()}`).not.toContain(KEY);
+      expect(error).toBe('Transcription failed: the server answered 401');
+      expect(`${speech.text}${error}${logged()}`).not.toContain(KEY);
     });
 
     it('returns upstream errors for a typed key even when a provider is approved', async () => {
@@ -1313,12 +1226,10 @@ describe('OpenCode provider keys on the custom server', () => {
       updateVoiceKeys({ openaiCompatible: 'sk-typed-tts', stt: 'sk-typed-stt' });
 
       const speech = await speak(upstream.baseURL, { keyProvider: 'gateway' });
-      const transcript = await transcribe(upstream.baseURL, 'gateway');
 
       expect(speech.status).toBe(500);
-      expect(transcript.status).toBe(500);
       expect(speech.body.error).toContain(message);
-      expect(transcript.body.error).toContain(message);
+      await expect(transcribe(upstream.baseURL, 'gateway')).rejects.toThrow(message);
       expect(upstream.seen.map(({ authorization }) => authorization)).toEqual(['Bearer sk-typed-tts', 'Bearer sk-typed-stt']);
     });
 
@@ -1343,7 +1254,7 @@ describe('OpenCode provider keys on the custom server', () => {
 
       expect(speech.body).toEqual(audio);
       expect(list.body).toEqual({ voices: ['sky'], keyId: expect.any(String) });
-      expect(transcript.body).toEqual({ transcript: 'hello world' });
+      expect(transcript).toBe('hello world');
       expect(upstream.seen.map(({ authorization }) => authorization)).toEqual(['Bearer sk', 'Bearer sk', 'Bearer hello']);
     });
 
@@ -1406,14 +1317,13 @@ describe('OpenCode provider keys on the custom server', () => {
       configureProviders({ gateway: KEY }, { gateway: upstream.baseURL });
       await allow(upstream.baseURL, 'gateway');
 
-      const transcript = await transcribe(upstream.baseURL);
+      const error = await transcribe(upstream.baseURL).catch((error) => error.message);
       const list = await voices(upstream.baseURL);
 
-      expect(transcript.status).toBe(500);
-      expect(transcript.body.error).toBe("Transcription failed: the server's answer was not accepted");
+      expect(error).toBe("Transcription failed: the server's answer was not accepted");
       expect(list.status).toBe(502);
       expect(list.body).toEqual({ code: 'upstream_error' });
-      expect(`${transcript.text}${list.text}${logged()}`).not.toContain(KEY);
+      expect(`${error}${list.text}${logged()}`).not.toContain(KEY);
     });
 
     it('gives the browser a speech type of its own choosing, whatever header the voice server sends', async () => {
@@ -1486,14 +1396,13 @@ describe('OpenCode provider keys on the custom server', () => {
       configureProviders({ gateway: KEY }, { gateway: upstream.baseURL });
       await allow(upstream.baseURL, 'gateway');
 
-      const transcript = await transcribe(upstream.baseURL);
+      const error = await transcribe(upstream.baseURL).catch((error) => error.message);
 
-      expect(transcript.status).toBe(500);
-      expect(transcript.body.error).toBe("Transcription failed: the server's answer was not accepted");
-      expect(`${transcript.text}${logged()}`).not.toContain(KEY);
+      expect(error).toBe("Transcription failed: the server's answer was not accepted");
+      expect(`${error}${logged()}`).not.toContain(KEY);
     });
 
-    it('keeps the words of a keyed transcript out of the server log, and logs those of a call without a key as before', async () => {
+    it('keeps the words of transcripts out of the server log', async () => {
       const reply = (url, response) => {
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.end(JSON.stringify({ text: 'quiet words spoken aloud' }));
@@ -1505,14 +1414,14 @@ describe('OpenCode provider keys on the custom server', () => {
       configureProviders({ gateway: KEY }, { gateway: keyed.baseURL });
       await allow(keyed.baseURL, 'gateway');
 
-      expect((await transcribe(keyed.baseURL)).body).toEqual({ transcript: 'quiet words spoken aloud' });
+      expect(await transcribe(keyed.baseURL)).toBe('quiet words spoken aloud');
       expect(lastAuthorization(keyed)).toBe(`Bearer ${KEY}`);
       expect(logged()).not.toContain('quiet words');
 
       vi.mocked(console.log).mockClear();
-      expect((await transcribe(plain.baseURL)).body).toEqual({ transcript: 'quiet words spoken aloud' });
+      expect(await transcribe(plain.baseURL)).toBe('quiet words spoken aloud');
       expect(lastAuthorization(plain)).toBe('Bearer not-required');
-      expect(logged()).toContain('quiet words');
+      expect(logged()).not.toContain('quiet words');
     });
 
     it('lets the same answers through for a call without a key', async () => {
@@ -1522,7 +1431,7 @@ describe('OpenCode provider keys on the custom server', () => {
         return true;
       });
 
-      expect((await transcribe(upstream.baseURL)).body).toEqual({ transcript: 'my key is not-required' });
+      expect(await transcribe(upstream.baseURL)).toBe('my key is not-required');
     });
   });
 });

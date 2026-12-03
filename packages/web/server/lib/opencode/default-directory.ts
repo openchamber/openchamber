@@ -2,8 +2,61 @@ import { constants as fsConstants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 
 import { directoryReachability } from '../directory-reachability/index.js';
+import { isString } from '../shared/object-guards.js';
+import { inspectRestoreTarget, type RestoreTargetContext, type RestoreTargetVerdict } from '../projects/restorable-workspace.js';
 
 const REFRESH_COOLDOWN_MS = 5000;
+
+export const readWarmupDirectories = async ({ readSettings, isTrusted, updateSettings, resolveDirectory, refuseDirectory, chatRoots }: {
+  readSettings: () => Promise<{
+    lastDirectory?: unknown;
+    projects?: Array<{ path?: string; lastOpenedAt?: number } | null>;
+  } | null>;
+  isTrusted: (directory: string) => Promise<boolean>;
+  updateSettings: (resolveChanges: (current: { lastDirectory?: unknown }) => { lastDirectory?: string }) => Promise<object>;
+} & Omit<RestoreTargetContext, 'keptRoots'> & { chatRoots: string[] }) => {
+  const settings = await readSettings().catch(() => null);
+  if (!settings) return [];
+  const projects = Array.isArray(settings.projects) ? [...settings.projects] : [];
+  projects.sort((a, b) => (b?.lastOpenedAt ?? 0) - (a?.lastOpenedAt ?? 0));
+  const projectPaths = projects.flatMap((project) => (isString(project?.path) && project.path ? [project.path] : []));
+  const lastDirectory = isString(settings.lastDirectory) ? settings.lastDirectory : '';
+  const verdict = lastDirectory
+    ? await inspectRestoreTarget(lastDirectory, { resolveDirectory, refuseDirectory, keptRoots: [...projectPaths, ...chatRoots] })
+      .catch((): RestoreTargetVerdict => 'unknown')
+    : null;
+
+  const directories = new Set<string>();
+  if (verdict === 'restorable') directories.add(lastDirectory);
+  for (const projectPath of projectPaths) {
+    if (projectPath !== lastDirectory || verdict === 'restorable') directories.add(projectPath);
+  }
+  const existing = await Promise.all([...directories].map(async (directory) =>
+    await isTrusted(directory).catch(() => false) && (await stat(directory).catch(() => null))?.isDirectory()
+      ? directory : null));
+  const warmable = existing.filter((directory) => directory !== null);
+
+  if (verdict === 'stale') {
+    let replacement = '';
+    for (const candidate of warmable) {
+      const candidateVerdict = await inspectRestoreTarget(candidate, { resolveDirectory, refuseDirectory, keptRoots: [...projectPaths, ...chatRoots] })
+        .catch((): RestoreTargetVerdict => 'unknown');
+      if (candidateVerdict === 'restorable' && await isUsableDirectory(candidate)) {
+        replacement = candidate;
+        break;
+      }
+    }
+    if (replacement) {
+      warmable.splice(warmable.indexOf(replacement), 1);
+      warmable.unshift(replacement);
+    }
+    await updateSettings((current) => (current.lastDirectory === lastDirectory ? { lastDirectory: replacement } : {}))
+      .catch((error: Error) => {
+        console.warn('Failed to replace a saved directory that can no longer be restored:', error.message);
+      });
+  }
+  return warmable;
+};
 
 export const isUsableDirectory = async (directory: string | null) => {
   if (!directory || await directoryReachability.check(directory) !== 'available') return false;

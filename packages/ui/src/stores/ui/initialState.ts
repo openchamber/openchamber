@@ -89,6 +89,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'sessionRecapEnabled'
   | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled'
+  | 'sessionWorkAutoDoneDays'
   | 'sessionReviewOfferEnabled'
   | 'sessionGoalEnabled'
   | 'sessionGoalChecker'
@@ -154,6 +155,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'diffFileTreeWidth'
   | 'walkthroughTocWidth'
   | 'gitChangesViewMode'
+  | 'lastGitPanelScope'
   | 'toolJsonViewMode'
   | 'isTimelineDialogOpen'
   | 'isPromptNavigatorPanelOpen'
@@ -182,7 +184,6 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'agentScheduleToolEnabled'
   | 'agentWebToolEnabled'
   | 'messageSearchEnabled'
-  | 'messageSearchReasoningEnabled'
   | 'browserProvider'
   | 'agentMemoryToolEnabled'
   | 'agentKnowledgeToolEnabled'
@@ -221,6 +222,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'copyMessagesAsPlainText'
   | 'selectionApprovalText'
   | 'showToolFileIcons'
+  | 'showLiveActivityPreview'
   | 'showTurnChangedFiles'
   | 'keepEarlierReplies'
   | 'timeFormatPreference'
@@ -235,6 +237,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'showSplitAssistantMessageActions'
   | 'allowPromptingSubagentSessions'
   | 'savePastedImagesAsFiles'
+  | 'keepModelOnAgentSwitch'
   | 'draftStartersVisible'
   | 'isExpandedInput'
   | 'reportUsage'
@@ -321,6 +324,7 @@ export const createInitialUIState = (): Pick<UIStore,
   sessionRecapEnabled: true,
   sessionSuggestionEnabled: true,
   sessionWorkEnabled: true,
+  sessionWorkAutoDoneDays: 0,
   sessionReviewOfferEnabled: false,
   sessionGoalEnabled: true,
   sessionGoalChecker: 'small-model',
@@ -386,6 +390,7 @@ export const createInitialUIState = (): Pick<UIStore,
   diffFileTreeWidth: 240,
   walkthroughTocWidth: 224,
   gitChangesViewMode: 'flat',
+  lastGitPanelScope: 'working',
   toolJsonViewMode: 'summary',
   isTimelineDialogOpen: false,
   isPromptNavigatorPanelOpen: false,
@@ -419,7 +424,6 @@ export const createInitialUIState = (): Pick<UIStore,
   agentScheduleToolEnabled: true,
   agentWebToolEnabled: true,
   messageSearchEnabled: false,
-  messageSearchReasoningEnabled: false,
   browserProvider: 'builtin',
   agentMemoryToolEnabled: false,
   agentKnowledgeToolEnabled: true,
@@ -458,6 +462,7 @@ export const createInitialUIState = (): Pick<UIStore,
   copyMessagesAsPlainText: true,
   selectionApprovalText: '',
   showToolFileIcons: true,
+  showLiveActivityPreview: true,
   showTurnChangedFiles: false,
   keepEarlierReplies: false,
   timeFormatPreference: 'auto',
@@ -472,6 +477,7 @@ export const createInitialUIState = (): Pick<UIStore,
   showSplitAssistantMessageActions: false,
   allowPromptingSubagentSessions: false,
   savePastedImagesAsFiles: false,
+  keepModelOnAgentSwitch: false,
   draftStartersVisible: true,
   isExpandedInput: false,
   reportUsage: true,

@@ -6,28 +6,24 @@ titles only, so the server keeps its own index.
 ## What is indexed
 
 User messages and the text of settled agent replies, for root sessions. Tool
-calls and their output, attached context records and subagent sessions stay
-out (maintainer decision, 2026-10-01).
+calls and their output, agent reasoning, attached context records and subagent
+sessions stay out (maintainer decisions, 2026-10-01 and 2026-11-28). Schema 5
+drops any `role = 'reasoning'` rows and `meta.reasoning` left by earlier
+versions and runs `VACUUM` when reasoning was present.
 
-Agent reasoning is opt-in (`messageSearchReasoningEnabled`, off by
-default: models that think at length can make the index several times
-bigger). Reasoning is stored as its own row (`role = 'reasoning'`, row id
-`<messageId>:reasoning`, `message_id` = the message), so it is filtered and
-dropped without touching replies, and a hit still leads to its message. The
-file records whether it holds reasoning (`meta.reasoning`): turning it on
-clears every session's agent cursor so the next walk reads agent records
-again; turning it off deletes the reasoning rows at once. The UI asks without
-reasoning (`reasoning=0`) while the reader hides reasoning traces. On the maintainer's machine
-that is ~3 MB of text in ~13 MB of index; tool output alone would be ~200 MB.
+### Why SQLite runs in a worker thread
 
-### Why the reasoning switch is read per record and dropped on every start
+`node:sqlite` operations are synchronous, and on a large trigram index (hundreds
+of megabytes) backfill writes, schema migrations, `VACUUM`, and FTS queries can
+stall Electron's main-process event loop. `worker-store.ts` spawns
+`store-worker.ts` (compiled to `store-worker.js` in production builds) via
+`node:worker_threads` and proxies every store call over `postMessage`. In
+uncompiled Node test runners where `.ts` files import `.js` specifiers, it falls
+back to the in-process store.
 
-`includeReasoning` is a function rather than a value captured at startup, so
-a change applies from the next record read instead of the next restart. While
-the switch is off, every start deletes the reasoning rows again, not only a
-start that saw the switch change: a session read while it flipped off can
-leave a stray row behind. A query with reasoning off filters those rows out
-as well, so a row written just before the switch took effect stays hidden.
+### Why the worker checks its input without zod
+
+`store-worker.ts` is its own isolate for as long as search is on, and anything it imports is loaded a second time there. zod alone took that isolate's heap from about 4 MB to 7 MB, for one check that `indexPath` is a non-empty string; a plain type check does the same.
 
 ### Why user text drops a trailing terminal context
 

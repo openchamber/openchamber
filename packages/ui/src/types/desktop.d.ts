@@ -9,6 +9,8 @@ declare global {
     __OPENCHAMBER_ELECTRON__?: { runtime?: string; arch?: string; trayEnabled?: boolean; nativeFrame?: boolean };
     __OPENCHAMBER_PLATFORM__?: string;
     __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: DesktopBootOutcome;
+    __OPENCHAMBER_STARTUP_CONTENT_READY__?: () => void;
+    __OPENCHAMBER_LOCAL_SERVER_STARTED__?: boolean;
   }
 
   interface WebviewElement extends HTMLElement {

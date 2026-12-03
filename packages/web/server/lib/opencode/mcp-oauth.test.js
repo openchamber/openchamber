@@ -611,9 +611,10 @@ describe('MCP OAuth sign-in', () => {
     });
 
     it('leaves a generated redirect alone once OpenCode moved to another machine', async () => {
-      const entry = remoteEntry({ redirect_uri: OWN_REDIRECT, callback_port: 45558 });
+      const port = await freePort();
+      const entry = remoteEntry({ redirect_uri: OWN_REDIRECT, callback_port: port });
       const { app, config, opencode } = await build({ entry, baseUrl: OFF_MACHINE_URL });
-      writeAssignments({ 45558: { name: 'docs', redirectUri: OWN_REDIRECT } });
+      writeAssignments({ [port]: { name: 'docs', redirectUri: OWN_REDIRECT } });
       opencode.paste = true;
 
       await startFromRemote(app).expect(200);

@@ -7,6 +7,7 @@ import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { isProviderId } from '../source-control/provider-id.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { mapLimited } from '../shared/map-limited.js';
+import { gitfileTarget } from './gitfile.js';
 import type { Stats } from 'node:fs';
 import type { ProviderId } from '../source-control/provider-id.js';
 
@@ -242,8 +243,7 @@ export function createContributorProvenanceStore({
       if (stats.isDirectory()) return await fsImpl.realpath(entry);
       if (!stats.isFile() || stats.size > MAX_GITFILE_BYTES) return null;
       const contents = await readGitfile(entry, stats.size);
-      if (!contents?.startsWith('gitdir: ')) return null;
-      const target = contents.slice('gitdir: '.length).replace(/[\r\n]+$/, '');
+      const target = contents === null ? null : gitfileTarget(contents);
       if (!target) return null;
       return await fsImpl.realpath(path.isAbsolute(target) ? target : `${directory}${path.sep}${target}`);
     } catch {

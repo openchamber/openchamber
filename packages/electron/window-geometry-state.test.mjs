@@ -124,6 +124,7 @@ test('bounds restored after a save skipped while minimized are written once the 
     isDestroyed: () => false,
     isMinimized: () => minimized,
     getBounds: () => bounds,
+    getNormalBounds: () => bounds,
     isMaximized: () => false,
     isFullScreen: () => false,
   };
@@ -165,7 +166,41 @@ test('bounds restored after a save skipped while minimized are written once the 
   await fakeTimers.fire(fakeTimers.pending()[0]);
   assert.equal(writes.length, 2);
   assert.deepEqual(settings.desktopWindowState, {
-    x: 50, y: 60, width: 1200, height: 800, maximized: false, fullscreen: false,
+    x: 50, y: 60, width: 1200, height: 800, maximized: false, fullscreen: false, boundsSource: 'normal',
   });
   assert.deepEqual(fakeTimers.pending(), []);
+});
+
+test('quit can wait for the write a closing window started', async () => {
+  let finishWrite;
+  let written = false;
+  const geometry = createWindowGeometryState({
+    persist: async () => {
+      await new Promise((resolve) => { finishWrite = resolve; });
+      written = true;
+    },
+  });
+  const window = createWindow(3);
+
+  geometry.schedule(window, true);
+  window.destroyed = true;
+  geometry.cancel(window);
+
+  let settled = false;
+  const quitWait = geometry.settled().then(() => { settled = true; });
+  await flush();
+  assert.equal(settled, false);
+
+  finishWrite();
+  await quitWait;
+  assert.equal(written, true);
+});
+
+test('a failed write does not hold quit', async () => {
+  const geometry = createWindowGeometryState({
+    persist: async () => { throw new Error('locked'); },
+  });
+
+  geometry.schedule(createWindow(4), true);
+  await geometry.settled();
 });

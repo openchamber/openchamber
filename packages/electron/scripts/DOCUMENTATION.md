@@ -15,7 +15,11 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 
 - The web package contributes `build/server` and `build/bin` to the archive.
   Its original source trees stay out. Server source maps remain packaged while
-  maps from other dependencies are stripped.
+  maps from other dependencies are stripped. The ASAR desktop build compacts emitted
+  server JavaScript and chains its source maps without changing module paths.
+  The published web package, development and extension continue to use their
+  normal server builds. Nix builds use a plain `resources/app` tree with
+  TypeScript stack-trace mapping enabled and keep the same server layout as the CLI.
 
 - Packaging rebuilds the SDK before the web server is bundled because the server imports its built exports. Asset-copy failure removes partially staged output so a later package cannot consume it.
 - `early-startup.mjs` remains a shared runtime import of both main bundles. Inlining it gives entry and main separate handoff slots. The web server and native dependencies remain external: inlining the server can promote bun-pty's guarded dynamic import into a load-time `bun:ffi` import that Node cannot resolve.
@@ -26,6 +30,7 @@ These scripts own desktop asset staging, Electron bundling and native-module rep
 - Electron repair validates executable architecture as well as version and presence. A same-version binary for another architecture still cannot launch. Repair removes partial extraction and stale path metadata before rerunning postinstall, preferring Bun extraction and retaining the Node fallback. Architecture selection follows Electron's Rosetta behavior.
 - Native rebuilding uses the hoisted workspace node_modules and forces relinking against Electron. Prebuilt Node-API addons used by the separate speech worker receive architecture verification rather than an Electron rebuild.
 - Bundled OpenCode is pinned by the exact `@opencode/server` development dependency, the package the bundle is built from, so the pin and the bundled code cannot disagree. Development explicitly passes the staged server directory because Electron's development resourcesPath points to Electron's own resources.
+- macOS stages the managed OpenCode process probe beside the bundled server. Verification checks its Mach-O architecture and executable mode, inspects a real same-user listener and environment, and checks that a registry lock survives contention and releases when its owner dies. Packaged verification uses the packaged Electron executable in Node mode when it matches the host architecture. Nix puts the probe in the same Resources location. An embedded dev backend can use a staged probe or compile it when the developer has Command Line Tools.
 - Cross-built Windows ARM64 executables cannot run on x64 builders. The bundled OpenCode server's `--version` runs on Node there, which needs none of its native code, while header checks of every staged native file still prove the architecture because ARM64 Windows can also run an incorrect x64 binary. Ripgrep archives are verified against the lockfile's platform-specific sha512, including cached archives and architectures absent from the host installation.
 - Archive extraction uses paths relative to the destination because GNU tar under Git Bash interprets an absolute Windows drive path as a remote host.
 - A macOS update manifest contains both architectures. Otherwise electron-updater can choose Intel files for Apple Silicon through its x64 fallback. Minimum system versions use Darwin kernel versions because electron-updater compares with `os.release()`; Darwin 22 is the floor for Electron 45.
@@ -57,3 +62,7 @@ OpenCode's Claude Agent provider imports the optional peer version named by `@op
 ### Why Linux version verification runs on Node
 
 The staged server answers `--version` without loading native code, so Node can verify any target architecture. The packaged executable is used on macOS and Windows when the host can run it. Linux verification uses Node because the app executable loads GTK before reading `ELECTRON_RUN_AS_NODE`, and CI runners may lack GTK. Native-file header checks still verify the target architecture independently of the version probe.
+
+### Why the desktop server build keeps split chunks and the shared module graph
+
+The ASAR desktop build bundles the server runtime after emitting its original files. It keeps the modules Electron imports and their dependency trees outside the bundle, so the shell and HTTP server share state such as file grants. Packages stay external so both parts of the main process share dependencies such as zod and Node can load optional native packages on demand. Lazy server imports stay split; one large chunk increased the process's peak RSS in Node despite bringing down the reported JS heap. The original modules stay available for worker and CLI entrypoints and for ASAR-unpacked helpers. The build works from the real path of the server folder: Bun reports each importer by its real path, so a folder reached through a symlink (macOS `/var` is `/private/var`) would match none of the kept modules and inline them, forking the state they share.

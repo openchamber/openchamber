@@ -25,6 +25,7 @@ import type { AuthJson, AuthUserInput } from '../source-control/auth-storage.js'
 import type { Octokit } from './contracts.js';
 import type { GitHubProviderOptions } from './provider.js';
 import type { createOctokit as createGitHubOctokit } from './octokit.js';
+import { isGitHubRateLimitError } from './rate-limit.js';
 
 
 const GITHUB_COM = 'github.com';
@@ -121,18 +122,45 @@ const guardStorage = <Args extends readonly unknown[], Result>(operation: (...ar
   }
 };
 
+const MAX_EMAIL_UNAVAILABLE_CACHE = 64;
+const EMAIL_UNAVAILABLE_TTL_MS = 15 * 60 * 1000;
+
+const cacheIdentityOf = (octokit: Octokit): string => {
+  const candidate = 'openChamberCacheIdentity' in octokit ? octokit.openChamberCacheIdentity : null;
+  return isProviderString(candidate) ? candidate : '';
+};
+
 export function createGitHubAccounts({ createOctokit, events, fetch: fetchImpl, timeoutMs }: AccountsOptions) {
   const identityOf = (instance: string) => ({ provider: 'github', instance });
+  const emailsUnavailableFor = new Map<string, number>();
 
   const userSummary = async (octokit: Octokit) => {
     const me = await octokit.rest.users.getAuthenticated();
     const primaryEmail = async (fallback: string | null) => {
+      const cacheKey = cacheIdentityOf(octokit);
+      if (cacheKey) {
+        const expiresAt = emailsUnavailableFor.get(cacheKey);
+        if (expiresAt !== undefined) {
+          if (expiresAt > Date.now()) return fallback;
+          emailsUnavailableFor.delete(cacheKey);
+        }
+      }
       try {
         const emails = await octokit.rest.users.listEmailsForAuthenticatedUser({ per_page: 100 });
         const list: AccountEmail[] = Array.isArray(emails?.data) ? emails.data : [];
         return (list.find((entry) => entry?.primary && entry.verified && entry.email)
           ?? list.find((entry) => entry?.verified && entry.email))?.email ?? null;
-      } catch { return fallback; }
+      } catch (error) {
+        const status = hasFailureFields(error) ? error.status : null;
+        if (cacheKey && (status === 403 || status === 404) && !isGitHubRateLimitError(error)) {
+          if (emailsUnavailableFor.size >= MAX_EMAIL_UNAVAILABLE_CACHE) {
+            const oldest = emailsUnavailableFor.keys().next().value;
+            if (oldest !== undefined) emailsUnavailableFor.delete(oldest);
+          }
+          emailsUnavailableFor.set(cacheKey, Date.now() + EMAIL_UNAVAILABLE_TTL_MS);
+        }
+        return fallback;
+      }
     };
     const profileEmail = me.data.email ?? null;
     const email = profileEmail || await primaryEmail(profileEmail);

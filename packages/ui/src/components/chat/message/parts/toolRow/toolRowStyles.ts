@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils';
 const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
 export const TOOL_ROW_TITLE_CLASS = cn('typography-meta font-normal', TOOL_ROW_TEXT_CLASS);
 export const TOOL_ROW_DESCRIPTION_CLASS = cn('typography-meta', TOOL_ROW_TEXT_CLASS);
+export const TOOL_PART_ERROR_CLASS = 'flex items-center gap-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl min-w-0';
 
 export const TOOL_COLLAPSED_CUSTOM_STYLE: React.CSSProperties = {
     ...toolDisplayStyles.getCollapsedStyles(),

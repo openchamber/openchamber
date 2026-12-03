@@ -62,7 +62,7 @@
       "entry": [
         "entry.mjs",
         "main.mjs",
-        "preload.mjs",
+        "preload.cjs",
         "browser-panel-preload.cjs",
         "tray.mjs",
         "ssh-manager.mjs",

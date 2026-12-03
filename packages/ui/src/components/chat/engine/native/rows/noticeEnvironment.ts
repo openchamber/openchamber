@@ -1,0 +1,41 @@
+import { useMemo, useSyncExternalStore } from 'react';
+import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
+import { useUIStore } from '@/stores/useUIStore';
+import type { Session } from '@/lib/opencode/model';
+import { aggregateLiveSessions } from '@/sync/live-aggregate';
+import { useSyncRuntime } from '@/sync/sync-context';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { openSessionLink } from '@/lib/router/openSessionFromRoute';
+
+export function useNoticeEnvironment() {
+    const { childStores } = useSyncRuntime();
+    const source = useMemo(() => {
+        let previous: Session[] | undefined;
+        let byId = new Map<string, { title: string; created: number }>();
+        return {
+            subscribe: (notify: () => void) => childStores.subscribeAllSelected((state) => state.session, notify),
+            snapshot: () => {
+                const sessions = aggregateLiveSessions([...childStores.children.values()].map((store) => store.getState()));
+                if (previous === sessions) return byId;
+                previous = sessions;
+                if (byId.size === sessions.length && sessions.every(({ id, title, time }) => {
+                    const last = byId.get(id);
+                    return last?.title === title && last.created === time.created;
+                })) return byId;
+                byId = new Map(sessions.map(({ id, title, time }) => [id, { title, created: time.created }]));
+                return byId;
+            },
+        };
+    }, [childStores]);
+    const byId = useSyncExternalStore(source.subscribe, source.snapshot, source.snapshot);
+    const surface = useChatSurfaceMode();
+    const mobile = useUIStore((state) => state.isMobile);
+    return useMemo(() => ({
+        session: (id: string) => byId.get(id), surface, mobile,
+        open: (id: string) => { void openSessionLink(id, null); },
+        revert: (session: string, message: string) => { void useSessionUIStore.getState().revertToMessage(session, message); },
+        fork: (session: string, message: string) => { void useSessionUIStore.getState().forkFromMessage(session, message); },
+    }), [byId, surface, mobile]);
+}
+
+export type NoticeEnvironment = ReturnType<typeof useNoticeEnvironment>;

@@ -1,0 +1,83 @@
+import type { IconName } from '@/components/icon/icons';
+import type { I18nKey, useI18n } from '@/lib/i18n';
+import type { PullRequestNotice, SessionNotice } from '@/lib/opencode/session-notices';
+import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
+import { changeRequestTermOfUrl, type RepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
+
+export const SESSION_NOTICE_ROW_TEXT_CLASS = 'typography-meta !text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
+const SESSION_NOTICE_ERROR_ICON_CLASS = 'text-[var(--status-error)]';
+
+const pullRequestEventLabels: Record<PullRequestNotice['events'][number], I18nKey> = {
+    merged: 'chat.sessionNotice.pullRequest.merged',
+    closed: 'chat.sessionNotice.pullRequest.closed',
+    'checks-failed': 'chat.sessionNotice.pullRequest.checksFailed',
+    'checks-passed': 'chat.sessionNotice.pullRequest.checksPassed',
+    conflict: 'chat.sessionNotice.pullRequest.conflict',
+    behind: 'chat.sessionNotice.pullRequest.behind',
+    activity: 'chat.sessionNotice.pullRequest.activity',
+    'queue-removed': 'chat.sessionNotice.pullRequest.queueRemoved',
+};
+
+type Line = { title: string; icon: IconName; iconClass?: string };
+export type SessionNoticeLine = Line & (
+    { mode: 'plain' }
+    | { mode: 'link'; url: string; description: string }
+    | { mode: 'folded'; group: 'basic' | 'wait' | 'page' | 'lead'; text: string }
+);
+
+export function sessionNoticeLine(notice: SessionNotice, t: ReturnType<typeof useI18n>['t'], repositoryUrls: RepositoryUrlMatcher | undefined): SessionNoticeLine {
+    switch (notice.kind) {
+        case 'pull-request': {
+            const term = repositoryUrls ? changeRequestTermOfUrl(notice.url, repositoryUrls) : 'pullRequest';
+            const names = notice.failedChecks.join(', ');
+            const authors = notice.authors.join(', ');
+            const description = notice.events.map((event) => {
+                if (event === 'checks-failed' && names) return t('chat.sessionNotice.pullRequest.checksFailedNames', { names });
+                if (event === 'activity' && authors) return t('chat.sessionNotice.pullRequest.activityNames', { names: authors });
+                if (event === 'queue-removed' && notice.queueRemovalReason) return t('chat.sessionNotice.pullRequest.queueRemovedWithReason', { reason: notice.queueRemovalReason });
+                return t(pullRequestEventLabels[event]);
+            }).join(' · ');
+            return { mode: 'link', icon: 'git-pull-request', iconClass: notice.events.includes('checks-failed') ? SESSION_NOTICE_ERROR_ICON_CLASS : undefined,
+                title: t(changeRequestCopy('chat.sessionNotice.pullRequest.title', term), { number: notice.number }), description, url: notice.url };
+        }
+        case 'extension-wait':
+            if (notice.timerMinutes !== undefined && notice.outcome === 'fired') {
+                return { mode: 'plain', icon: 'timer', title: t('chat.waits.timerFired', { minutes: notice.timerMinutes }) };
+            }
+            return { mode: 'folded', group: 'wait', icon: 'timer', iconClass: notice.outcome === 'ended' ? 'text-[var(--status-warning)]' : undefined,
+                title: notice.scriptMinutes === undefined ? notice.subject : t('chat.waits.script', { minutes: notice.scriptMinutes }), text: notice.summary };
+        case 'page-answer': {
+            const title = notice.outcome === 'answered' ? t('chat.sessionNotice.pageAnswer.answered', { title: notice.title, summary: notice.summary })
+                : notice.outcome === 'declined' ? t('chat.sessionNotice.pageAnswer.declined', { title: notice.title })
+                : t('chat.sessionNotice.pageAnswer.notDrawn', { title: notice.title });
+            if (!notice.details) return { mode: 'plain', icon: 'survey', title };
+            const failed = notice.outcome === 'ui-not-drawn';
+            return { mode: 'folded', group: 'page', icon: failed ? 'error-warning' : 'survey', iconClass: failed ? SESSION_NOTICE_ERROR_ICON_CLASS : undefined, title, text: notice.details };
+        }
+        case 'lead-handover':
+            return { mode: 'plain', icon: 'lead', title: t('chat.sessionNotice.leadHandover', { title: notice.title }) };
+        case 'lead-answer': {
+            const [single] = notice.answers;
+            if (single && notice.answers.length === 1 && notice.suggestions.length === 0) {
+                return { mode: 'plain', icon: 'survey', title: t('chat.sessionNotice.leadAnswer', { question: single.question, answer: single.answer }) };
+            }
+            const text = [
+                ...notice.answers.map(({ question, answer }) => `- ${question}\n  **${answer}**`),
+                ...notice.suggestions.map(({ item, accepted }) => `- ${item}\n  **${t(accepted ? 'chat.leadDigest.accepted' : 'chat.leadDigest.declined')}**`),
+            ].join('\n');
+            return { mode: 'folded', group: 'lead', icon: 'survey', title: t('chat.sessionNotice.leadReply'), text };
+        }
+        case 'plugin':
+            return { mode: 'folded', group: 'basic', icon: 'information', title: notice.label, text: notice.text };
+        case 'restart':
+            return { mode: 'folded', group: 'basic', icon: 'information', title: t('chat.sessionNotice.restart'), text: notice.text };
+        case 'command-failed':
+            return { mode: 'folded', group: 'basic', icon: 'error-warning', iconClass: SESSION_NOTICE_ERROR_ICON_CLASS,
+                title: t('chat.sessionNotice.commandFailed', { command: notice.command }), text: notice.text };
+        case 'moved': {
+            const folder = notice.folder && (notice.folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || notice.folder);
+            return { mode: 'folded', group: 'basic', icon: 'information', text: notice.text,
+                title: folder ? t('chat.sessionNotice.moved', { folder }) : t('chat.sessionNotice.movedUnknown') };
+        }
+    }
+}

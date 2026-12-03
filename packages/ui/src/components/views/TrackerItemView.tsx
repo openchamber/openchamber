@@ -3,6 +3,7 @@ import * as React from 'react';
 import { ReferencePreview } from '@/components/references/ReferencePreview';
 import type { ReferenceCommentActions } from '@/components/references/ReferenceComments';
 import { canChangeReferenceState, DEFAULT_REPOSITORY_FILTER, type ReferencePickerItem } from '@/components/references/referencePickerItems';
+import { branchWriteAllowed } from '@/components/references/referenceControls';
 import {
     forgetRepositoryPullStatus,
     useRepositoryPullStatuses,
@@ -221,14 +222,14 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                 includeDiff={false}
                 onIncludeDiffChange={() => undefined}
                 now={now}
-                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined} onChanged={refreshItem} worktreeAvailable={false} stack={stack} branchWriteAccess={detail.status === 'ready' ? detail.value.branchWriteAccess : undefined} />}
+                footer={<SourceBoardActions item={item} project={null} context={context} onStartWorktree={() => undefined} onChanged={refreshItem} worktreeAvailable={false} stack={stack} branchWriteAccess={branchWriteAllowed(detail)} />}
                 onOpenStackLayer={(layer) => { showTrackerItem(layer.url, directory); }}
                 onOpenChecks={pull && context ? () => setChecksOpen(true) : undefined}
                 onRefresh={context ? refreshFromHost : undefined}
                 onSaveText={saveText}
                 threadActions={threadActions}
                 commentActions={commentActions}
-                stateMenu={writeContext && canChangeReferenceState(reference, detail.status === 'ready' ? detail.value : null) ? (
+                stateMenu={writeContext && canChangeReferenceState(reference, detail) ? (
                     <SourceBoardStateMenuItems item={item} context={writeContext} writeAccess={detail.status === 'ready' ? detail.value.writeAccess : undefined} onChanged={() => void refreshItem()} />
                 ) : undefined}
                 commentAttachments={{ onAttach: attachments.attachComment, onAttachAll: attachments.attachComments }}
@@ -239,9 +240,7 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
                 reviewersControl={pull && writeContext ? (
                     <SourceBoardReviewerPicker pull={pull} detail={detail} context={writeContext} onChanged={refreshItem} />
                 ) : undefined}
-                reply={writeContext && (detail.status !== 'ready' || detail.value.discussion?.canComment !== false)
-                    ? <SourceBoardReply reference={reference} context={writeContext} onRefresh={refreshItem} />
-                    : undefined}
+                reply={writeContext ? <SourceBoardReply reference={reference} context={writeContext} onRefresh={refreshItem} /> : undefined}
                 pullLinks={pull && context ? (
                     <SourceBoardPullLinks
                         pull={pull}

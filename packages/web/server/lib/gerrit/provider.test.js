@@ -138,6 +138,16 @@ describe('Gerrit authentication', () => {
     const query = calls.find((call) => call.url.pathname === '/a/changes/');
     expect(query.headers.authorization).toBe(`Basic ${Buffer.from('alice:http-pw').toString('base64')}`);
   });
+
+  it('narrows the change list by the labels the picker chose, which Gerrit holds as hashtags', async () => {
+    const { impl, calls } = await setup({ 'GET /changes/': [] });
+    const session = await connect(impl);
+
+    await impl.resources.listChangeRequests({ session, directory: '/repo', page: 1, state: 'open', people: 'any', labels: ['ui'], remote: 'origin' });
+
+    const query = calls.find((call) => call.url.pathname === '/a/changes/');
+    expect(query.url.searchParams.get('q')).toContain('hashtag:"ui"');
+  });
 });
 
 describe('Gerrit mutations', () => {

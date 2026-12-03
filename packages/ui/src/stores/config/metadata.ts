@@ -90,7 +90,7 @@ const runtimeModelReleaseDate = (released: number | undefined): string | undefin
 };
 
 const deriveModelMetadata = (providerId: string, model: ProviderModel): ModelMetadata => {
-    const baseCost = model.cost.find((entry) => !entry.tier) ?? model.cost[0];
+    const baseCost = model.cost.find((entry) => !entry.tier);
     const hasReasoningSignal = modelVariantNames(model).length > 0
         || model.compatibility?.reasoningField !== undefined
         || model.compatibility?.requireReasoning === true;

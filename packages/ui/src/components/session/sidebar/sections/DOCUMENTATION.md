@@ -190,6 +190,15 @@ A section that filters on live state would take a work out of its project at
 the start of every turn and give it back at its end, so the list would jump
 under the pointer. New sections keep "Also show under projects" on.
 
+### Why the attention link focuses the list on a section and does not add one
+
+`openchamber://sessions?filter=attention` (the *Waiting on me* quick action and the iOS widget's attention link) opens the phone's session list on the sessions waiting on the user. `useSidebarSectionsUiStore` holds only which filter is on (`focus`, set by `focusSidebarSection`, cleared by `clearSidebarFocus`); the list builds the section from it on each render (`attentionFocusSection`, the *Waiting on me* template under the fixed id `focus-attention`, needs an answer or unread, `hideWhenEmpty` off), so its name follows the current language. `resolveVisibleSidebarSections` then returns that one section, marked `focus`, so membership, facts and rows are the ones a saved section gets, with two differences:
+
+- It lists Chats too. A saved section leaves Chats to the Chats section, but the focus replaces that section, and the widget's count includes Chats.
+- Until the session list has loaded once, an empty result says "Loading sessions…" or that the read failed, never "Nothing here yet".
+
+It is never saved, and neither is its heading's collapse (`useSessionProjectViewState` leaves the `focus-attention` key out of storage). The phone sheet shows it as a chip that clears it. An attention link that arrives while the list is already open (the tablet sidebar included) closes its search and its project reorder, so the focused list shows at once; a search typed afterwards drops the focus and its chip, since search runs over every session (`useMobileSessionsSearch`). Closing the sheet or the tablet sidebar clears the focus, and so does switching to another server; a transport change on the same server keeps it.
+
 ### Why the built-in sections keep their show toggles
 
 Older clients read `sidebarShowPinnedSection` and its siblings. Keeping them as

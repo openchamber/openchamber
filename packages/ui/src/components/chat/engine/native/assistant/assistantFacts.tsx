@@ -1,0 +1,131 @@
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { AgentModelIcon } from '../../../message/body/AgentModelIcon';
+import { customProviderIconName } from '@/lib/customProviderIcons';
+import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
+import { providerLogoIds, providerLogoSources } from '@/hooks/useProviderLogo';
+import { cn } from '@/lib/utils';
+import { shallow } from 'zustand/shallow';
+import { fitFacts, observeFactsResizes } from '../../../message/useFactsFit';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
+import { el, iconElement, islandHost, syncAttribute, syncChildren, syncText } from '../dom';
+import type { IslandHandle } from '../islandHub';
+import type { NativeContext } from '../types';
+
+const logoClass = 'h-[13px] w-[13px] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60';
+
+export function createAssistantFacts(root: HTMLElement) {
+    const model = el('span', 'flex min-w-0 shrink items-center gap-1.5', { 'data-slot': 'tooltip-trigger' });
+    const modelLabel = el('span', 'truncate', { 'data-fact-model': 'true' });
+    const agent = el('span', 'message-footer__fact', { 'data-fact-priority': '1' });
+    const duration = el('span', 'message-footer__fact tabular-nums', { 'data-slot': 'tooltip-trigger' });
+    const separator = () => {
+        const dot = el('span', 'opacity-60', { 'aria-hidden': 'true' });
+        dot.textContent = '·';
+        return dot;
+    };
+    const agentText = document.createTextNode('');
+    const durationText = document.createTextNode('');
+    const durationDot = separator();
+    agent.append(separator(), agentText);
+    let release: (() => void) | undefined;
+    let logoIsland: IslandHandle | undefined;
+    let logoKey: unknown[] = [];
+    let logoNodes: Node[] = [];
+    let fittedText: string | null = null;
+    let cancelFit: (() => void) | null = null;
+
+    function updateLogo(provider: string | undefined, agentName: string | undefined, context: NativeContext) {
+        const env = context.assistant?.controls;
+        const uploaded = provider && providerLogoUploadSupported() ? env?.uploadedLogos[provider] : undefined;
+        const custom = provider ? env?.customIcons[provider] : undefined;
+        const guest = provider && !custom ? providerLogoIds(provider).map((id) => env?.guestLogos.get(id)).find(Boolean) : undefined;
+        const color = env?.agentColor?.(agentName).color;
+        const key = [provider, agentName, color, uploaded, custom, guest];
+        if (shallow(logoKey, key)) return;
+        logoKey = key;
+        logoIsland?.dispose();
+        logoIsland = undefined;
+        const fallback = () => {
+            const icon = iconElement('brain-ai-3', 'h-[13px] w-[13px] flex-shrink-0');
+            if (color) icon.style.color = color;
+            return [icon];
+        };
+        const setLogo = (nodes: Node[]) => {
+            if (logoKey !== key) return;
+            logoNodes = nodes;
+            syncChildren(model, [...nodes, modelLabel]);
+        };
+        const paintSource = (src: string, next: string | null) => {
+            const probe = el('img', undefined, { alt: '', 'aria-hidden': 'true', hidden: '', crossorigin: 'anonymous' });
+            const mask = el('span', cn('inline-block bg-current', logoClass), { 'aria-hidden': 'true' });
+            Object.assign(mask.style, {
+                maskImage: `url("${src}")`, WebkitMaskImage: `url("${src}")`, maskSize: 'contain', WebkitMaskSize: 'contain',
+                maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat', maskPosition: 'center', WebkitMaskPosition: 'center',
+            });
+            probe.addEventListener('error', () => {
+                if (logoKey !== key) return;
+                if (next) paintSource(next, null);
+                else setLogo(fallback());
+            }, { once: true });
+            setLogo([probe, mask]);
+            probe.src = src;
+        };
+        if (provider && (uploaded || guest)) {
+            const host = islandHost('span');
+            logoIsland = context.islands.mount(host, <ProviderLogo providerId={provider} alt="" tint className={logoClass}
+                fallback={<AgentModelIcon agentName={agentName} />} />);
+            setLogo([host]);
+        } else if (custom) {
+            setLogo([iconElement(customProviderIconName(custom), logoClass)]);
+        } else {
+            const { localLogoSrc, remoteLogoSrc } = providerLogoSources(provider);
+            if (localLogoSrc) paintSource(localLogoSrc, remoteLogoSrc);
+            else if (remoteLogoSrc) paintSource(remoteLogoSrc, null);
+            else setLogo(fallback());
+        }
+    }
+
+    return {
+        update(info: { modelName?: string; provider?: string; agentName?: string; effort?: string; duration?: string; timestamp: string | null }, context: NativeContext) {
+            const t = context.i18n.t;
+            if (info.modelName) {
+                updateLogo(info.provider, info.agentName, context);
+                syncText(modelLabel, info.modelName);
+                syncChildren(model, [...logoNodes, modelLabel]);
+                syncAttribute(model, 'data-row-tooltip', info.effort ? t('chat.messageBody.footer.reasoningTooltip', { effort: info.effort }) : undefined);
+            } else if (logoKey.length) {
+                logoKey = [];
+                logoNodes = [];
+                logoIsland?.dispose();
+                logoIsland = undefined;
+                syncChildren(model, []);
+            }
+            if (info.agentName) syncText(agentText, info.agentName);
+            if (info.duration) {
+                syncText(durationText, info.duration);
+                syncChildren(duration, info.modelName || info.agentName ? [durationDot, durationText] : [durationText]);
+                syncAttribute(duration, 'data-row-tooltip', info.timestamp ?? undefined);
+            }
+            const nodes = [info.modelName ? model : null, info.agentName ? agent : null, info.duration ? duration : null];
+            syncChildren(root, nodes.filter((node) => node !== null));
+            if (!release) {
+                release = observeFactsResizes(root);
+                fittedText = root.textContent;
+            }
+            if (fittedText !== root.textContent && !cancelFit) {
+                cancelFit = onNextFrame(() => {
+                    cancelFit = null;
+                    fittedText = root.textContent;
+                    fitFacts(root);
+                });
+            }
+        },
+        dispose() {
+            cancelFit?.();
+            cancelFit = null;
+            logoKey = [];
+            release?.();
+            logoIsland?.dispose();
+        },
+    };
+}

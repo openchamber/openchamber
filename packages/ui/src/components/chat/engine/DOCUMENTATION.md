@@ -1,0 +1,461 @@
+# Transcript engine
+
+The chat transcript is drawn by a DOM engine, not by a React list. React keeps the
+chat column, the projection of messages into rows (`MessageList` runs the same
+hooks: `useDisplayMessages`, `useTimelineRows`, the live tail), the list header
+and footer, and "islands": the parts of a row that need React primitives or own
+measured state. Everything else in a row is built by plain TypeScript into the
+same elements, classes and `data-*` attributes the React components wrote, so the
+stylesheet and every DOM reader (search highlighting, quotes, selection to
+Markdown, image export, follow stops, the scroll spy) keep working unchanged.
+
+## Ownership
+
+- `transcriptList.ts` owns the rows inside the chat scroll node: their order,
+  which rows are built, their measured heights, and keeping the reader's place
+  when rows above them change. It knows nothing about what a row draws.
+- `native/` owns what a row draws: `nativeRowRenderer.ts` dispatches per row
+  kind (as `TimelineRow` and `TurnRow` did), `native/rows/`, `native/markdown/`,
+  `native/tools/`, `native/user/`, `native/assistant/` hold the builders. `islandHub.ts` and
+  `IslandHost.tsx` render the islands as portals into engine-owned nodes, inside
+  the chat's providers.
+- `hooks/useTranscriptList.ts` binds the list to its nodes and exposes the
+  `TimelineListHandle` the scroll hook (`hooks/useChatTimelineScroll.ts`), the
+  navigation handle (`timeline/useMessageListHandle.ts`) and fold motion use.
+- Scroll behaviour (following the end, follow stops, page reveal, position
+  memory, navigation) stays with `useChatTimelineScroll` and `lib/scroll`; the
+  list gives it exact positions read from the DOM.
+
+## Invariants
+
+- Rows sit in normal flow in reading order. A row is a carrier
+  (`.oc-transcript-row`, `contain: layout style paint`) holding the
+  `[data-list-row]` node a renderer draws into. Rows of one turn share a group
+  (`[data-transcript-turn]`); the sticky prompt row (`[data-sticky-row]`)
+  sticks inside its group, so it leaves with its turn.
+- A row is built (its content exists) while it is within three viewports of the
+  scroll node; a built row more than six viewports away is released back to a
+  shell that keeps its measured height. A turn's sticky prompt row counts as
+  inside a window while any row of its turn is. The windows come from the
+  list's own geometry (`transcriptWindow.ts`): after a scroll, a resize of the
+  scroller, the list, its header or footer, a change of rows or the end of a
+  hold, one frame callback binary-searches the row positions for the
+  four window edges (after a scroll, only once the viewport has moved a
+  quarter viewport since the last pass: the window builds three viewports
+  ahead, so the edges cannot be reached sooner), builds the shells inside the build window and checks
+  only built rows for release. The pass builds at once only the shells within
+  a viewport of the screen and the sticky prompt rows it wants; the rest of the
+  build window is built in idle time (`transcriptIdleBuild.ts`), nearest the
+  screen first, at most 4 ms a slice, each row with its layout forced in that
+  task, so the scroll frame pays style and layout only for rows it is about to
+  show. Each pass replaces the idle queue, and a slice waits while a newer pass
+  is pending. After a change of rows it waits one
+  frame, so the window is read after the resize observer has kept the reader
+  in place. Queued builds and releases run after a fresh window pass when one
+  is waiting, so a jump never releases the row it lands on. Rows a selection spans and a row holding
+  focus are not released; once the hold or the focus ends, rows outside the
+  window are released then. New rows next to built rows are built at once, from
+  both neighbours, up to two viewports from each, so an opened fold or an
+  appended reply never shows an empty shell.
+- Every built row renders; no row skips rendering with `content-visibility`
+  (see *Why rows do not use content-visibility*).
+- Built rows stay under the resize observer; a shell is observed only from
+  the moment the list writes its height (created, re-estimated, released)
+  until the observer's next report, which keeps the anchor in place in that
+  frame even when the list's total height did not change (one shell grew
+  above the reader as another shrank below). Chromium checks every observed
+  element on every frame, and a long history has thousands of shells.
+- A shell's height comes from the
+  row's estimate (`lib/turns/rowSizeEstimate.ts`) or, when the estimate is the
+  same as when it was measured, the height measured in an earlier list of the
+  same runtime, session and list width (`rowHeightMemory.ts`).
+- Once the reader left the end (`sizeAnchoring`, the scroll hook's
+  `endPinningReleased`), the list keeps an anchor: the row at the viewport's
+  top and its offset from it (the first row when the viewport's top is in the
+  list header). A scroll moves the anchor's offset by the scroll's delta; after
+  a row or the list changes size, and on each scroll, the list moves the
+  viewport so the anchor keeps its offset. After each scroll the anchor then
+  steps up to the row now at the viewport's top (`transcriptAnchor.ts`,
+  `anchorAtTop`; not while a fold's motion moves rows, `rowsMoving`), and the
+  list takes the row at the top once the anchor left the viewport. Its own
+  writes do not move the anchor. At the end the scroll hook keeps the end, and
+  the list keeps no anchor: a scroll while the end is pinned drops it. The pin
+  reaches the list a React render after the hook changes it, so an anchor left
+  from before a jump to the end (Scroll to bottom) or from a return to the end
+  missed the scrolls that followed; the reader's next gesture away from the
+  end found it and moved the viewport back to it: a few pixels after a return,
+  the whole way back to the old position after Scroll to bottom.
+- On touch layouts a correction during a scroll is applied as a transform on
+  the content and written as one scroll offset 150 ms after the last scroll
+  event; within two viewports of the start it is written at once.
+- A hidden list (an inactive KeepAlive entry) observes nothing and builds
+  nothing; it keeps its rows and resumes on show.
+- A renderer writes only what changed: a view compares its input before it
+  touches the DOM, and the live tail's publish reaches only the tail's rows.
+
+## Data path
+
+1. `MessageList` runs the projection hooks (`useDisplayMessages`,
+   `useTimelineRows`, the live tail) and gets `RenderRow[]` and a
+   `TimelineRowContextValue` (`env`: row callbacks, turn state, the live tail
+   store). `useNativeContext` builds the `NativeContext`: the island sink,
+   i18n, device, session, directory, the UI settings rows read, and one
+   environment per builder family (`user`, `assistant`, `toolRows`).
+2. `useTranscriptList` (in `hooks/`) creates one `TranscriptList` and one
+   `NativeRowRenderer` per mounted list and passes rows, `env` and context on
+   each render.
+3. `TranscriptList` diffs rows by key into slots, builds the slots inside the
+   build window (`renderer.build`), calls `renderer.update` for built slots
+   whose row object changed, `renderer.release` for slots leaving the release
+   window, then `renderer.commit()` once per pass.
+4. `NativeRowRenderer` holds one `RowView` per built slot. `RowView`
+   (`native/rows/rowView.ts`) dispatches on the row kind to a view; every view
+   is a `NativeView<Input>`: an `element`, `update(input, context)` that
+   compares input and writes only what changed, and `dispose()`.
+5. Live text does not go through React: the renderer subscribes to
+   `env.liveTail` and calls `refreshLive()` on built views, which read the tail
+   for their own message and part ids; then it commits the islands.
+6. A new `env` or context (settings, i18n, device change) reaches every built
+   view through `setEnvironment`, again followed by one commit.
+
+## Islands
+
+An island is a React element the engine renders into a node it owns. The
+engine owns every node; React owns only what is inside an island's host node.
+
+### API
+
+Three ways to put React into the transcript, chosen by what the piece is:
+
+1. **Row islands**: `context.islands` (`IslandSink`):
+   `mount(host, element) -> { update(element), dispose() }` and
+   `requestCommit()`. For React content that is part of a row's layout and is
+   visible while the row is built.
+2. **List overlays**: `context.overlays` (`OverlaySink`, implemented by
+   `IslandHub`): `open(anchor, element) -> { update(element), close() }`. For
+   a menu, dropdown, dialog, sheet or popover opened from a row. `IslandHost`
+   renders open overlays after the row islands, inside the scroll node, so an
+   overlay element must be a primitive that portals its content (Dialog, Menu,
+   Popover, Sheet, anchored to `anchor` where it positions). While it is open
+   the list keeps the anchor's row built: `open` takes a hold on the row that
+   contains `anchor` (`TranscriptList.hold`), `close()` releases it once. The
+   opener passes an `onOpenChange` that calls `close()` and, when focus was
+   inside the overlay, moves it back to `anchor`. Opening is always a user
+   action; nothing is mounted for a closed overlay, and a view closes the
+   overlays it opened in `dispose()`.
+3. **List singletons**: one React component per list for behavior every row
+   shares, driven by DOM attributes and delegated listeners on the list root:
+   - Tooltips: `MessageList` mounts one `DelegatedTooltip`
+     (`components/ui/row-tooltip.tsx`) on the scroll node. A native element
+     with `data-row-tooltip="<label>"` gets the same `Tooltip` as
+     `HoverTooltip`, on top, after the same delay, opened by a mouse
+     `pointerover` or a `:focus-visible` focus and closed on leave, press,
+     key, click and scroll. No tooltip island per button.
+   - `TranscriptSelectionMenu` (`native/TranscriptSelectionMenu.tsx`): one
+     `TextSelectionMenu` in answer mode (`answerSelection`) on the scroll
+     node. Its mouse, touch and `selectionchange` listeners stay mounted, so
+     no press reaches a menu that is not listening yet. The owner of a
+     selection is the answer body (`[data-chat-quote-root]` with
+     `data-message-text-export-root`) that holds the start of the ordered
+     range and owns the range (`answerRootOfSelection`), so a backward drag
+     across two slices of one answer stays with that answer, and prompts and
+     page cards (their own quote roots) are not taken. Read aloud uses the
+     selected message. An open quote comment re-resolves its range from the
+     anchor when the answer body is drawn again (`useCommentAnchorRestore`),
+     and a menu over a folded step holds the fold's trim through the fold
+     registry (`foldInteractionOf`), as the menu inside the fold did. No
+     selection menu per message. A version that remounted one menu for the
+     answer under the pointer was tried and dropped: the new instance
+     installed its listeners after the first `mousedown`.
+
+Rules shared by all three:
+
+- `mount`, `update`, `dispose`, `open` and `close` only record the change. The
+  renderer commits once after a pass (build/update/release, live tail publish,
+  environment change); `IslandHost` renders row islands and overlays as
+  portals, keyed by id, in one React commit. A change that does not come from
+  a pass (an async load, a timer, an endpoint check, a native click that
+  changes an island's props) calls `requestCommit()`, which commits in a
+  microtask.
+- `update` with the same element object is a no-op; views keep the last props,
+  compare, and pass a new element only when they changed.
+- Island budget: a built row mounts a row island only for visible content that
+  needs React (a heavy or lazy renderer, a measured or animated component, a
+  live controller of store state). Idle interactivity is never a row island:
+  buttons and action strips are native, their tooltips go through
+  `data-row-tooltip`, their menus and dialogs through `overlays.open` when the
+  user opens them. A row that shows only text, tool headers and actions mounts
+  zero islands.
+- A released row disposes all its islands. State that must survive a release
+  lives in a store keyed by message or part id (expansion, disclosure,
+  collapse, pin state), as it did with LegendList. The list keeps a row built
+  while focus is inside it, while an overlay anchored in it is open and while a
+  selection hold covers it, so focus and open menus are never lost to a
+  release.
+- Hosts: a row island mounts into `islandHost(tag?)` from `native/dom.ts`, an
+  engine-owned `div` or `span` with `data-oc-island` and `display: contents`,
+  placed where the React component's root would be. The one exception is a
+  native element whose whole content is the island (a tool body, a result
+  card slot): it may be the host itself. A native element that also holds
+  native children never is; the island gets its own `islandHost()` inside it.
+  A host never moves between parents while mounted. DOM readers that walk children (CSS child
+  combinators, selection to Markdown, table measurement, image export) treat
+  `[data-oc-island]` as transparent; `isInsideIsland(node, root)` tells native
+  code whether a node belongs to an island under its own root.
+- Context an island needs beyond the chat's providers goes in through a
+  decorating sink that wraps each element in a provider (`rows/foldIslands.ts`
+  gives islands inside a fold `LiveActivityInteractionContext`). Islands never
+  read engine objects through module state.
+- `IslandHost` is rendered inside the scroll node, so React events from
+  islands bubble through the chat's handlers (`focusScrollContainer`).
+- Events: native views bind listeners on their own elements and remove them in
+  `dispose()`. Delegation on the list root is used only by the singletons
+  above; per-element listeners are cheap next to the DOM they belong to, and a
+  measurement must show otherwise before more delegation is added.
+
+### Boundary
+
+Native (plain TypeScript in `native/`): everything a row draws from its input
+alone: row chrome, lines, turn and fold structure, message shells and bodies,
+text parts, Markdown prose and code bodies, static tool rows and tool headers,
+user bubbles and context parts, durations, notices' chrome, action strips and
+footers (buttons, copy feedback, model and agent labels, changed-file chips).
+Native code builds the same tags, classes, `data-*` and ARIA the React
+components did, binds its own event listeners, and calls the same store
+actions and helpers.
+
+A row island when the piece is visible and needs one of:
+- a component that measures itself or animates through hooks (prompt collapse,
+  measured scrollbars, the activity preview motion);
+- a lazy chunk or a heavy renderer (Mermaid, HTML and UI page frames, UI
+  blocks, diffs, virtualized code, generated images, received page cards);
+- a live controller subscribed to stores whose output is React state (shell
+  and subagent tool controllers, guest completions).
+
+An overlay: every React UI primitive with its own portal, focus or keyboard
+model (menus, dropdowns, dialogs, sheets, popovers), opened from a native
+trigger. A list singleton: tooltips and the text selection menu.
+
+The rule for a new piece: port it native when it is DOM from input; keep the
+existing React component as an island or overlay when it matches the lists
+above, rather than rewriting a primitive. When a component mixes both, split
+it so React covers only the primitive (the trigger button is native, the menu
+is the overlay). Store subscriptions an action strip needs (pin state, guest
+actions, selection mode) reach native views through `NativeContext`
+environments built by hooks in `useNativeContext`, not through a React island
+per row.
+
+### Porting contract
+
+- Harness: `native/testing/dom.ts` (`installDom()`, call it before importing
+  anything that touches the DOM, then import the rest dynamically) and
+  `native/testing/parity.ts` (`ParityHarness`: the chat's providers from
+  `ParityProviders.tsx`, the native context, `IslandHost` with overlays,
+  `oracleHtml()` / `nativeHtml()` through `parityHtml`, which removes
+  comments, normalizes React ids and styles, unwraps island hosts, and drops
+  tooltip wiring: `data-row-tooltip` on native elements and Base UI's
+  tooltip-trigger attributes on React ones, so a test asserts tooltip labels
+  itself). New parity tests use it; `islandHub.test.tsx` shows
+  the pattern.
+- Parity: a `*.parity.test.tsx` renders the native view in happy-dom and
+  compares `canonicalHtml` (`native/canonicalHtml.ts`) with island hosts
+  unwrapped. The expected markup comes from the React component for the same
+  input, either rendered in the test or stored as a fixture. A
+  DOM difference is a bug unless the doc of that module names it. Behavior
+  that HTML does not show (a click calling a store action, keyboard handling,
+  focus, a tooltip label, an overlay opening) gets its own assertion in the
+  same test. Each test file runs alone (`bun test <file>` in `packages/ui`; the
+  repo runs test files isolated), and a test that touches stores seeds them
+  right before it acts. Compare DOM nodes as `expect(a === b).toBe(true)`:
+  when `toBe(node)` fails, bun prints the happy-dom node and the test hangs
+  until its timeout.
+- React components still rendered by the product stay as live oracles so the
+  two renderers cannot drift silently. Turn lines, turn folds, and timeline
+  notices compare against canonical HTML captured from their retired React
+  renderers. The fixture header identifies the renderer and source commit.
+- Updates: a view compares its input with the last one before touching the DOM;
+  a live publish touches only views of the tail's message.
+- Dispose: a view removes its listeners, observers, animations, timers, row
+  islands and open overlays.
+- Files: React elements only in `.tsx` files that create island or overlay
+  elements; the views stay framework-free. Effects only in named hooks under
+  `src/hooks`; timers through `lib/timing`. No comments in product code
+  except `// external:` and `// SAFETY:`.
+
+## Decisions
+
+### Why rows stay in the DOM and not a virtualizer's recycled containers
+
+LegendList unmounted rows as they left a small window and placed them
+absolutely; every remount restyled, laid out and parsed Markdown again, and its
+position estimates needed a set of patches (deferred size corrections, DOM order
+restore, shrink on width change) that this list does not need: positions come
+from normal flow. A built row off screen costs nothing while it does not
+change, and its text stays in the DOM for selection, find and the
+accessibility tree. Rows further than six viewports are released so DOM memory
+stays bounded in a very long session.
+
+### Why the list keeps an anchor and does not add up size changes
+
+Summing the growth of the rows above the viewport took the row straddling the
+viewport's top as the reader's, and after a prepend from the list header that
+was the row above the one the reader saw: it then grew and pushed the reader's
+row down by its growth (638 px in `tests/chat-history-scroll.browser.mjs`). An
+anchor names the reader's row once and holds its offset through any mix of
+insertions, removals and size changes.
+
+### Why a scroll shifts the anchor instead of reading it again
+
+A scroll handler that reads positions forces a layout that already holds size
+changes the resize observer has not reported yet (a highlight that landed, an
+image that loaded): an anchor taken there absorbs them, and nothing moves the
+viewport for them. Moving the anchor's offset by the scroll's delta needs no
+layout read; the check that follows compensates such a change at once.
+
+### Why the anchor steps to the top row after a scroll
+
+A scroll moves the anchor with the content, so after the reader scrolled up
+most of a screen the anchor was a row near the screen's bottom. An item that
+then opened above it grew upward, because the list kept the row below it in
+place, and a long fold closed after scrolling into it and back removed the
+anchor and threw its header down by a row (400 px and 180 px in
+`tests/chat-history-scroll.browser.mjs`). The step reads row positions, but
+only after the scroll's own check moved the viewport for the old anchor in
+the same layout, so a size change the observer has not reported yet is
+compensated there and is not absorbed into the new anchor. Summing reported
+heights instead read no layout but could disagree with the layout that check
+had just used, and the observer's report then moved the viewport again. A
+fold's open or close motion moves row carriers with a transform for a moment,
+and a row taken then would carry the motion's travel into the next check, so
+the step waits until the motion ends.
+
+### Why a correction first takes in a scroll the list has not seen
+
+A row that changes size in the same frame as a scroll reaches the resize
+observer before the scroll event: the browser runs the observer after the
+frame's layout and the scroll event at the start of the next. The anchor's
+offset did not yet hold that scroll, so the correction read the reader's own
+scroll as the content moving and wrote it back; a wheel scroll through rows
+the list was building lost steps. `keepAnchor` now moves the anchor's offset
+by any change of `scrollTop` it has not seen and that the list did not write
+itself, as the scroll event would, before it measures. The scroll event and
+the check share one account (`takeScroll`): the list's own write, the
+browser's clamp, or the reader's scroll. A drop that lands at the end of a
+scroll range shorter than the one last seen is the browser clamping after
+content shrank (Safari's elastic bounce back to the end keeps the range, and
+counts as the reader's) and does not move the anchor, whichever of the two
+sees it first; a reader's scroll that ends exactly at the new end in the same
+frame looks the same and is counted as a clamp. The step to the top row runs
+at the end of a check that took in a scroll, from the scroll event or not yet
+seen, so a scroll the check answered with its own write still hands the anchor
+over; a check for a size change alone keeps the reader's row, which after a
+prepend from the list header is below rows that still grow. A scroll event
+reads its delta before a touch correction it flushes, which is the list's own
+write.
+
+### Why rows ahead of the screen build in idle time
+
+A scroll frame built every shell the window wanted, and the style and layout
+of those rows landed in that frame: on M5 scroll the scroll spy, the first
+reader after the build, carried 11.7 ms/s of forced style and 3.4 ms/s of
+forced layout that was the new rows' own. The window builds three viewports
+ahead, so all but the rows about to come on screen can wait for idle time;
+building each there with its layout forced takes that work out of the frames
+the reader watches. Shells keep their estimated or remembered height until
+built, and the anchor keeps the reader's row in place through the change, as
+for any built row.
+
+### Why rows do not use content-visibility
+
+A skipped row whose content changed takes its real size when the browser finds
+it relevant again, at a point of the frame after the resize observer may
+already have run, so rows near the viewport never skipped. Rows between the
+build and keep windows used to skip (`content-visibility: auto`, switched by
+the list), but switching it as rows crossed the build window restyled,
+relaid and repainted their whole subtree, and Chromium watches every skipped
+element with an internal intersection observer. In the packaged desktop app
+with accessibility on, the same build scrolled with 24% less main thread time
+on an M5 without the skip, and 27-36% less at 4x CPU throttle (frames over
+20 ms 47 -> 18). A built row that does not change costs nothing off screen, so
+the list keeps at most six viewports of them and skips nothing.
+
+### Why the list reports geometry with the touch correction included
+
+On touch, a correction the list owes while the reader's finger scrolls is
+held as a `translateY` on the content node (`deferredShift`) and written to
+`scrollTop` once the scroll rests. Meanwhile `scrollTop` is not where the
+reader is. Chromium does not shrink `scrollHeight` for content moved up by a
+transform, and does grow it for content moved down. So the distance to the
+end the reader sees is `scrollHeight - scrollTop - clientHeight -
+max(shift, 0)`; `reportAtEnd` and `getState()` (`scroll` is `scrollTop +
+shift`, `contentLength` is `scrollHeight + min(shift, 0)`) use that one
+geometry, so the at-end report and the scroll hook's own check of it agree.
+With no correction pending, which is always the case off touch, both are
+the plain DOM numbers.
+
+### Why the compensation runs in the resize observer
+
+The observer reports sizes after layout and before paint, so the viewport moves
+in the frame that changed, with positions that are already final.
+
+### Why islands are portals into one host
+
+One `IslandHost` per transcript renders every island; an island whose element
+did not change is skipped by React. Portals keep the chat's providers (theme,
+i18n, the column session, runtime APIs) without wrapping each island in them,
+and a commit from a layout effect or an animation frame renders before paint.
+
+### Why idle interactivity is not a row island
+
+In the React transcript every message carried its action strip, selection
+menu and tooltip roots as components subscribed to stores, mounted whether or
+not anyone hovered them. As row islands they would keep that cost per built
+row, and the build window holds dozens of rows. Native buttons cost a few
+elements; menus and dialogs exist only while open, as overlays; tooltips and
+the selection menu are one component per list. The cost of React then scales
+with what the reader opens, not with the length of the session.
+
+### Why overlays hold their row
+
+A menu or dialog anchored in a row loses its anchor, focus and state if the
+row is released while it is open (a scroll, a long stream pushing the row out
+of the release window). The list already keeps focused rows and selection
+holds built; an open overlay is one more holder of its row key, counted
+together with the others, so closing one holder never releases a row another
+still needs.
+
+### Why one island host attribute
+
+Hosts with `display: contents` keep layout identical, but DOM readers that
+walk children (child combinators in CSS, selection to Markdown, table
+measurement) still see the host element. With one attribute, `data-oc-island`,
+each reader handles hosts once, and a new island kind does not need its own
+CSS or reader change.
+
+### Why timeline notices use the column's session environment
+
+Prompt origins and subagent runs resolve the latest live session across
+directories, with the saved origin title and message time as fallbacks. The
+column shares that lookup, surface mode, and session actions across its notices.
+Changes to session activity timestamps alone leave the environment unchanged.
+Canonical HTML fixtures preserve notice markup. Delegated tooltip labels
+replace Base UI's private trigger marker and generated trigger ID.
+
+### Why timeline notice bodies keep their shared renderers
+
+The notice disclosure and session action buttons are native. Expanded details
+and live compaction bodies reuse the measured reasoning body, including its
+close transition. The Open session button is a native child of that body's
+action slot. Session-notice lines reuse the assistant session-notice renderer;
+shell and subagent notices reuse the tool row for their output and live state.
+
+### Why the windows are not intersection observers
+
+The list first registered every row, shells included, with two
+`IntersectionObserver`s (300% and 1000% margins). Chrome recomputes every
+target's intersection on each scrolled frame: in the packaged desktop app
+with accessibility on, that was about 43% of the renderer's main thread while
+scrolling a long session (93 ms/s on an M5, 238 ms/s at 4x CPU throttle),
+and scrolling cost more CPU than the React list it replaced. Rows sit in
+normal flow, so the list finds the window edges by binary search over row
+positions, a few dozen geometry reads per frame however long the history is.

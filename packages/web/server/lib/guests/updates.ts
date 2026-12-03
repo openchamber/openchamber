@@ -13,12 +13,18 @@ import { unwrapGuestRoot } from './extract-zip.js';
 import { guestCopiesDir, isCopiedGuestRoot, readExtensionStore, withGuestCheckoutLock } from './persist.js';
 import { stopGuestService } from './service.js';
 import { detachedCheckouts, discardDetached, swapGuestCheckout } from './checkout-swap.js';
-import type { AddressLookup } from './clone.js';
+import type { GuestGitAccounts } from './clone.js';
 import type { GitOrigin } from './persist.js';
 import type { GuestRecord } from './contracts.js';
 
 export const UPDATE_CHECK_TTL_MS = 60 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 20_000;
+const STALE_GIT_TEMP_MS = 60 * 60 * 1000;
+const STALE_GIT_TEMP_AGE = '1.hour.ago';
+const GC_TIMEOUT_MS = 3_000;
+const SCRATCH_PREFIX = 'openchamber-update-check-';
+const SCRATCH_NAME = /^openchamber-update-check-([1-9]\d*)-[A-Za-z0-9]{6}$/;
+const scratchToRetry = new Set<string>();
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
@@ -72,8 +78,9 @@ type CheckInput = {
   guest: { version?: string; packageRoot: string };
   origin: GitOrigin;
   gitBinary?: string | undefined;
+  gitAccounts?: GuestGitAccounts | undefined;
   timeoutMs?: number;
-  lookup?: AddressLookup | undefined;
+  persistPath?: string;
 };
 type CheckResult = { available: true; version: string; requested: string[] } | { available: false; version?: string; error?: string };
 const inFlightChecks = new Map<string, Promise<CheckResult>>();
@@ -89,40 +96,161 @@ export const checkGuestUpdate = (input: CheckInput) => {
   return check;
 };
 
-const readRemoteManifest = async ({ origin, gitBinary, timeoutMs, lookup }: Omit<CheckInput, 'guest'>) => {
-  const network = await prepareGuestGitNetwork(origin.url, { gitIdentityId: origin.gitIdentityId, lookup }).catch(() => null);
-  if (!network) return null;
-  const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-update-check-')).catch(() => null);
-  if (!cwd) return null;
-  try {
-    const prepared = await runGit(['init', '-q', '--template='], { gitBinary, cwd, timeoutMs });
-    if (!prepared.ok) return null;
-    const fetched = await runGitNetwork(
-      [...network.args, 'fetch', '--depth', '1', '--no-tags', '--', origin.url, origin.ref ?? 'HEAD'],
-      { gitBinary, cwd, timeoutMs, env: network.env },
-    );
-    if (!fetched.ok) return null;
-    return await runGit(['show', 'FETCH_HEAD:package.json'], { gitBinary, cwd, timeoutMs, capture: true });
-  } finally {
-    await discardDetached([cwd]);
+const isStale = async (file: string) => Date.now() - (await fs.stat(file)).mtimeMs >= STALE_GIT_TEMP_MS;
+const isTemporaryPack = (name: string) => name.startsWith('tmp_');
+const isPackMarker = (name: string) => name.startsWith('pack-') && name.endsWith('.keep');
+
+const removeKilledFetchLeftovers = async (packageRoot: string, gitBinary: string | undefined, persistPath?: string) => {
+  const gitDir = path.join(packageRoot, '.git');
+  const packDir = path.join(gitDir, 'objects', 'pack');
+  const names = await fs.readdir(packDir).catch(() => []);
+  if (!names.some((name) => isTemporaryPack(name) || isPackMarker(name))) return;
+  if (!persistPath) {
+    await collectKilledFetchLeftovers(gitDir, packDir, names, gitBinary);
+  } else if (isCopiedGuestRoot(packageRoot, persistPath)) {
+    await withGuestCheckoutLock(persistPath, async () => {
+      if (isCopiedGuestRoot(packageRoot, persistPath)) {
+        await collectKilledFetchLeftovers(gitDir, packDir, names, gitBinary);
+      }
+    }, { waitMs: 0 }).catch(() => undefined);
   }
 };
 
-const runGuestUpdateCheck = async ({ guest, origin, gitBinary, timeoutMs = CHECK_TIMEOUT_MS, lookup }: CheckInput): Promise<CheckResult> => {
+const collectKilledFetchLeftovers = async (gitDir: string, packDir: string, names: string[], gitBinary: string | undefined) => {
+  const releasedMarkers: Array<{ file: string; content: string; mtime: Date }> = [];
+  for (const name of names) {
+    const isTemp = isTemporaryPack(name);
+    const isMarker = isPackMarker(name);
+    if (!isTemp && !isMarker) {
+      continue;
+    }
+    const file = path.join(packDir, name);
+    try {
+      if (!await isStale(file)) {
+        continue;
+      }
+      if (isTemp) {
+        await fs.rm(file, { force: true });
+        continue;
+      }
+      const content = await fs.readFile(file, 'utf8');
+      if (!content.startsWith('fetch-pack ')) {
+        continue;
+      }
+      const { mtime } = await fs.stat(file);
+      await fs.rm(file, { force: true });
+      releasedMarkers.push({ file, content, mtime });
+    } catch {
+      continue;
+    }
+  }
+  if (releasedMarkers.length === 0) {
+    return;
+  }
+  const collected = await runGit(['--git-dir', gitDir, 'gc', '--quiet', `--prune=${STALE_GIT_TEMP_AGE}`], { gitBinary, timeoutMs: GC_TIMEOUT_MS });
+  if (collected.ok) {
+    return;
+  }
+  await Promise.allSettled(releasedMarkers.map(async ({ file, content, mtime }) => {
+    await fs.writeFile(file, content);
+    await fs.utimes(file, mtime, mtime);
+  }));
+};
+
+const removeAbandonedScratch = async () => {
+  await Promise.all([...scratchToRetry].map(removeScratch));
+  const tmp = os.tmpdir();
+  const uid = process.getuid?.();
+  for (const name of await fs.readdir(tmp).catch(() => [])) {
+    const owner = SCRATCH_NAME.exec(name)?.[1];
+    if (!owner) continue;
+    try {
+      process.kill(Number(owner), 0);
+      continue;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) continue;
+    }
+    const dir = path.join(tmp, name);
+    const stat = await fs.lstat(dir).catch(() => null);
+    if (stat?.isDirectory() && (uid === undefined || stat.uid === uid) && Date.now() - stat.mtimeMs >= STALE_GIT_TEMP_MS) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+};
+
+const removeScratch = async (scratch: string) => {
+  try {
+    await fs.rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    scratchToRetry.delete(scratch);
+  } catch {
+    if (!scratchToRetry.has(scratch)) console.warn(`[guests] Could not remove ${path.basename(scratch)}`);
+    scratchToRetry.add(scratch);
+  }
+};
+
+type RemoteManifest = { ok: true; text: string } | { ok: false; error: 'fetch-failed' | 'invalid-manifest' };
+
+const MANIFEST_ENTRY = /^\d+ blob ([0-9a-f]+)\tpackage\.json$/;
+
+const readRemoteManifest = async (
+  origin: GitOrigin,
+  { gitBinary, gitAccounts, timeoutMs }: { gitBinary: string | undefined; gitAccounts: GuestGitAccounts | undefined; timeoutMs: number },
+): Promise<RemoteManifest> => {
+  await removeAbandonedScratch();
+  const scratch = await fs.mkdtemp(path.join(os.tmpdir(), `${SCRATCH_PREFIX}${process.pid}-`)).catch(() => null);
+  if (!scratch) {
+    return { ok: false, error: 'fetch-failed' };
+  }
+  const repo = ['--git-dir', scratch];
+  const remoteName = `update-${crypto.randomUUID()}`;
+  const local = { gitBinary, cwd: scratch, timeoutMs };
+  const remoteGit = async (args: string[], capture = false) => {
+    const network = await prepareGuestGitNetwork(origin.url, { gitIdentityId: origin.gitIdentityId, gitAccounts, timeoutMs }).catch(() => null);
+    if (!network) return null;
+    try {
+      return await runGitNetwork([...network.args, '-c', 'protocol.version=2', ...repo, ...args], {
+        ...local, capture, env: network.env, baseEnv: network.baseEnv,
+      });
+    } finally {
+      await network.release?.();
+    }
+  };
+  try {
+    const created = await runGit([...repo, 'init', '--quiet', '--bare', '--template='], local);
+    if (!created.ok || !(await runGit([...repo, 'remote', 'add', '--', remoteName, origin.url], local)).ok) {
+      return { ok: false, error: 'fetch-failed' };
+    }
+    const fetched = await remoteGit(
+      ['fetch', '--quiet', '--no-tags', '--depth', '1', '--filter=blob:none', '--', remoteName, origin.ref ?? 'HEAD'],
+    );
+    if (!fetched?.ok) {
+      return { ok: false, error: 'fetch-failed' };
+    }
+    const entry = await runGit([...repo, 'ls-tree', 'FETCH_HEAD', '--', 'package.json'], { ...local, capture: true });
+    const blob = entry.ok ? MANIFEST_ENTRY.exec(entry.stdout.trim())?.[1] : undefined;
+    if (!blob) {
+      return { ok: false, error: 'invalid-manifest' };
+    }
+    const shown = await remoteGit(['cat-file', 'blob', blob], true);
+    return shown?.ok ? { ok: true, text: shown.stdout } : { ok: false, error: 'fetch-failed' };
+  } finally {
+    await removeScratch(scratch);
+  }
+};
+
+const runGuestUpdateCheck = async ({ guest, origin, gitBinary, gitAccounts, timeoutMs = CHECK_TIMEOUT_MS, persistPath }: CheckInput): Promise<CheckResult> => {
   if (!origin?.url) {
     return { available: false, error: 'not-git' };
   }
   if (!guest.version) {
     return { available: false, error: 'invalid-manifest' };
   }
-  const shown = await readRemoteManifest({ origin, gitBinary, timeoutMs, lookup });
-  if (shown === null) {
-    return { available: false, error: 'fetch-failed' };
+  await removeKilledFetchLeftovers(guest.packageRoot, gitBinary, persistPath);
+  const remote = await readRemoteManifest(origin, { gitBinary, gitAccounts, timeoutMs });
+  if (!remote.ok) {
+    return { available: false, error: remote.error };
   }
-  if (!shown.ok) {
-    return { available: false, error: 'invalid-manifest' };
-  }
-  const parsed = parseManifestJson(shown.stdout ?? '');
+  const parsed = parseManifestJson(remote.text);
   if (!parsed.ok || !parsed.version) {
     return { available: false, error: 'invalid-manifest' };
   }
@@ -186,7 +314,7 @@ const isCheckoutUnchanged = async (guest: GuestRecord, origin: GitOrigin, persis
   return !!current?.ok && current.manifest.contributes.panel.id === guest.id && current.version === guest.version;
 };
 
-export const checkAllGuestUpdates = async ({ persistPath, force = false, gitBinary, now = Date.now() }: { persistPath: string; force?: boolean; gitBinary?: string; now?: number }) => {
+export const checkAllGuestUpdates = async ({ persistPath, force = false, gitBinary, gitAccounts, now = Date.now() }: { persistPath: string; force?: boolean; gitBinary?: string; gitAccounts?: GuestGitAccounts | undefined; now?: number }) => {
   const guests = await listInstalledGuests({ persistPath });
   const byGuest = cacheFor(persistPath);
   await Promise.all(guests.map(async (guest) => {
@@ -198,7 +326,7 @@ export const checkAllGuestUpdates = async ({ persistPath, force = false, gitBina
     if (!force && cached && cached.version === guest.version && now - cached.checkedAt < UPDATE_CHECK_TTL_MS) {
       return;
     }
-    const result = await checkGuestUpdate({ guest, origin: guest.gitOrigin, gitBinary });
+    const result = await checkGuestUpdate({ guest, origin: guest.gitOrigin, gitBinary, gitAccounts, persistPath });
     if (!await isCheckoutUnchanged(guest, guest.gitOrigin, persistPath)) {
       invalidateGuestCatalog(persistPath);
       return;
@@ -225,7 +353,7 @@ type UpdateResult =
   | { ok: true; id: string }
   | { ok: false; code: string; required?: string };
 
-export const updateGuest = async ({ guest, origin, persistPath, openchamberVersion, gitBinary, lookup }: { guest: GuestRecord; origin: GitOrigin | undefined; persistPath: string; openchamberVersion?: string | undefined; gitBinary?: string; lookup?: AddressLookup }): Promise<UpdateResult> => {
+export const updateGuest = async ({ guest, origin, persistPath, openchamberVersion, gitBinary, gitAccounts }: { guest: GuestRecord; origin: GitOrigin | undefined; persistPath: string; openchamberVersion?: string | undefined; gitBinary?: string; gitAccounts?: GuestGitAccounts | undefined }): Promise<UpdateResult> => {
   if (guest.source !== 'git' || !origin?.url || !isCopiedGuestRoot(guest.packageRoot, persistPath)) {
     return { ok: false, code: 'not-git' };
   }
@@ -234,7 +362,7 @@ export const updateGuest = async ({ guest, origin, persistPath, openchamberVersi
   const staging = path.join(copies, `.tmp-${guest.id}-${crypto.randomBytes(6).toString('hex')}`);
   let packageRoot;
   try {
-    const cloned = await cloneGitRepository(origin.url, staging, { gitBinary, ref: origin.ref, gitIdentityId: origin.gitIdentityId, lookup });
+    const cloned = await cloneGitRepository(origin.url, staging, { gitBinary, ref: origin.ref, gitIdentityId: origin.gitIdentityId, gitAccounts });
     if (!cloned.ok) {
       await removeDir(staging);
       return cloned;

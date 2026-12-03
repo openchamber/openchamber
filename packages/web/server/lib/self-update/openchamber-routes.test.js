@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
+import realFs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 
@@ -15,9 +17,11 @@ vi.mock('../package-manager.js', () => ({
   detectPackageManagerDetails: vi.fn(),
   isUnmanagedInstall: vi.fn(),
   fetchRequiredOpenCodeVersion: vi.fn(),
+  getCurrentVersion: vi.fn(),
 }));
 
 const childProcess = await import('child_process');
+const { spawnSync: runShell } = await vi.importActual('child_process');
 const packageManager = await import('../package-manager.js');
 const { registerOpenChamberRoutes } = await import('./openchamber-routes.js');
 
@@ -30,6 +34,7 @@ const createApp = ({
   plistExists = false,
   openCodeVersion = '2.2.6',
   uid = 1000,
+  openchamberDataDir = '/tmp/openchamber',
 } = {}) => {
   const app = express();
   const dependencies = {
@@ -41,6 +46,7 @@ const createApp = ({
         return false;
       }),
       mkdirSync: vi.fn(),
+      rmSync: vi.fn(),
       writeFileSync: vi.fn(),
       openSync: vi.fn(() => 7),
       closeSync: vi.fn(),
@@ -67,7 +73,8 @@ const createApp = ({
       address: () => ({ port: 7897 }),
       close: vi.fn(),
     },
-    openchamberDataDir: '/tmp/openchamber',
+    openchamberDataDir,
+    gracefulShutdown: vi.fn(async () => {}),
     cliEntry: '/opt/openchamber/bin/cli.js',
     modelsDevApiUrl: 'https://models.example.test',
     modelsMetadataCacheTtl: 0,
@@ -93,6 +100,7 @@ beforeEach(() => {
   packageManager.getUpdateCommand.mockReturnValue('npm install -g @openchamber/web@latest');
   packageManager.isUnmanagedInstall.mockReturnValue(false);
   packageManager.fetchRequiredOpenCodeVersion.mockResolvedValue(null);
+  packageManager.getCurrentVersion.mockReturnValue('1.17.0');
 });
 
 afterEach(() => {
@@ -386,7 +394,7 @@ describe('OpenChamber foreground update route', () => {
       '--setenv=PATH=/home/syu/.npm-global/bin:/usr/bin:/bin',
       '/bin/sh',
       '-c',
-      "set -eu\nnpm install -g @openchamber/web@latest\nsystemctl --user restart 'openchamber@wsl.service'",
+      "set -eu\nnpm install -g @openchamber/web@latest || { : > '/tmp/openchamber/update-install.failed'; exit 1; }\nsystemctl --user restart 'openchamber@wsl.service'",
     ], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -419,7 +427,7 @@ describe('OpenChamber foreground update route', () => {
       '--setenv=NPM_CONFIG_PREFIX=/opt/openchamber',
       '/bin/sh',
       '-c',
-      "set -eu\nnpm install -g @openchamber/web@latest\nsystemctl restart 'openchamber.service'",
+      "set -eu\nnpm install -g @openchamber/web@latest || { : > '/tmp/openchamber/update-install.failed'; exit 1; }\nsystemctl restart 'openchamber.service'",
     ], expect.any(Object));
   });
 
@@ -441,7 +449,7 @@ describe('OpenChamber foreground update route', () => {
     });
     expect(childProcess.spawnSync).not.toHaveBeenCalled();
     expect(childProcess.spawn).not.toHaveBeenCalled();
-    expect(dependencies.server.close).not.toHaveBeenCalled();
+    expect(dependencies.gracefulShutdown).not.toHaveBeenCalled();
     expect(dependencies.process.exit).not.toHaveBeenCalled();
   });
 
@@ -586,6 +594,131 @@ describe('OpenChamber foreground update route', () => {
   });
 });
 
+describe('OpenChamber update that fails to install', () => {
+  let dataDir;
+
+  beforeEach(() => {
+    dataDir = realFs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-update-route-'));
+  });
+
+  afterEach(() => {
+    realFs.rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  // Starts the update with `updateCommand` standing in for the package manager
+  // and returns the script the server hands to the detached shell.
+  const startDaemonUpdate = async (updateCommand) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    packageManager.getUpdateCommand.mockReturnValue(updateCommand);
+    // `echo` stands in for node, so the restart prints the command it would run.
+    const { app, dependencies } = createApp({
+      execPath: '/bin/echo',
+      openchamberDataDir: dataDir,
+      storedOptions: { launchMode: 'daemon', port: 7897 },
+    });
+    childProcess.spawn.mockReturnValue({ unref: vi.fn() });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await request(app).post('/api/openchamber/update-install').expect(200);
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(500);
+    vi.useRealTimers();
+
+    const [shell, [flag, script]] = childProcess.spawn.mock.calls[0];
+    return { dependencies, run: () => runShell(shell, [flag, script], { encoding: 'utf8' }) };
+  };
+
+  const restartLine = "/opt/openchamber/bin/cli.js serve --port 7897";
+  const failureMark = () => path.join(dataDir, 'update-install.failed');
+
+  it('starts the installed version again and marks the failure', async () => {
+    const { run } = await startDaemonUpdate('false');
+
+    const result = run();
+
+    expect(result.stdout).toContain('Update failed');
+    expect(result.stdout).toContain(restartLine);
+    expect(realFs.existsSync(failureMark())).toBe(true);
+  });
+
+  it('starts the new version without a failure mark when the install succeeds', async () => {
+    const { run } = await startDaemonUpdate('true');
+
+    const result = run();
+
+    expect(result.stdout).toContain('Update successful');
+    expect(result.stdout).toContain(restartLine);
+    expect(realFs.existsSync(failureMark())).toBe(false);
+  });
+
+  it('closes the server, OpenCode included, before the install starts and exits after it', async () => {
+    const { dependencies } = await startDaemonUpdate('true');
+
+    expect(dependencies.gracefulShutdown).toHaveBeenCalledWith({ exitProcess: false });
+    expect(dependencies.gracefulShutdown.mock.invocationCallOrder[0]).toBeLessThan(childProcess.spawn.mock.invocationCallOrder[0]);
+    expect(dependencies.process.exit).toHaveBeenCalledWith(0);
+  });
+
+  it('exits with an error instead of staying up closed when the script cannot start', async () => {
+    childProcess.spawn.mockImplementationOnce(() => { throw new Error('EAGAIN'); });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { dependencies } = await startDaemonUpdate('true');
+
+    expect(dependencies.process.exit).toHaveBeenCalledWith(1);
+  });
+
+  it('clears the mark of an earlier failure when a new install starts', async () => {
+    const { dependencies } = await startDaemonUpdate('true');
+
+    expect(dependencies.fs.rmSync).toHaveBeenCalledWith(failureMark(), { force: true });
+  });
+
+  it('tells the waiting client which version still runs after a failed install', async () => {
+    const { app, dependencies } = createApp({ openchamberDataDir: dataDir, storedOptions: { launchMode: 'daemon' } });
+    dependencies.fs.existsSync.mockImplementation((target) => target === failureMark());
+
+    await request(app).get('/api/openchamber/update-check?appType=web&reportUsage=false&updateStatus=true').expect(503, {
+      code: 'UPDATE_INSTALL_FAILED',
+      error: 'Update failed',
+      currentVersion: '1.17.0',
+    });
+    // A plain check still offers the update, so the user can try again.
+    await request(app).get('/api/openchamber/update-check?appType=web').expect(200);
+  });
+
+  it('marks the failure of an in-place container install, whose server keeps running', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    packageManager.getUpdateCommand.mockReturnValue('false');
+    const { app, dependencies } = createApp({ openchamberDataDir: dataDir, environment: { CONTAINER: '1' } });
+    childProcess.spawn.mockReturnValue({ unref: vi.fn() });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    await request(app).post('/api/openchamber/update-install').expect(200);
+    await vi.advanceTimersByTimeAsync(500);
+    const [shell, args] = childProcess.spawn.mock.calls[0];
+    runShell(shell, args, { encoding: 'utf8' });
+
+    expect(realFs.existsSync(failureMark())).toBe(true);
+    expect(dependencies.gracefulShutdown).not.toHaveBeenCalled();
+  });
+
+  it('marks the failure from the systemd job, whose server keeps running', async () => {
+    childProcess.spawnSync.mockReturnValue({ status: 0, stdout: '', stderr: '' });
+    packageManager.getUpdateCommand.mockReturnValue('false');
+    const { app } = createApp({
+      openchamberDataDir: dataDir,
+      environment: { INVOCATION_ID: 'systemd-invocation', MANAGERPID: '1234' },
+    });
+
+    await request(app).post('/api/openchamber/update-install').expect(200);
+    const args = childProcess.spawnSync.mock.calls[0][1];
+    const result = runShell(args.at(-3), args.slice(-2), { encoding: 'utf8' });
+
+    expect(result.status).not.toBe(0);
+    expect(realFs.existsSync(failureMark())).toBe(true);
+  });
+});
+
 describe('OpenChamber update route for a copy no package manager installed', () => {
   beforeEach(() => {
     packageManager.isUnmanagedInstall.mockReturnValue(true);
@@ -701,7 +834,9 @@ describe('OpenChamber web update route on Windows', () => {
     expect(lines.some((line) => line.startsWith('timeout '))).toBe(false);
     expect(lines).toContain('if %ERRORLEVEL% EQU 0 (');
     expect(lines.at(-2)).toBe('del "%~f0"');
-    expect(lines).toContain('  ("C:\\Program Files\\nodejs\\node.exe" "/opt/openchamber/bin/cli.js" serve --port 7897) || (openchamber serve --port 7897)');
+    // The restart runs whether the install succeeded or failed; a failure leaves the mark.
+    expect(lines).toContain('("C:\\Program Files\\nodejs\\node.exe" "/opt/openchamber/bin/cli.js" serve --port 7897) || (openchamber serve --port 7897)');
+    expect(lines).toContain(`  type nul > "${path.join('/tmp/openchamber', 'update-install.failed')}"`);
 
     // The restarted server reads the password from its environment.
     expect(childProcess.spawn).toHaveBeenCalledWith(
@@ -713,9 +848,10 @@ describe('OpenChamber web update route on Windows', () => {
         env: expect.objectContaining({ OPENCHAMBER_UI_PASSWORD: 'pa%ss' }),
       }),
     );
-    // The listener is closed before the batch is spawned, so the detached
-    // child cannot inherit the socket and hold the port against the restart.
-    expect(dependencies.server.close).toHaveBeenCalledOnce();
+    // The server is closed before the batch is spawned, so the detached
+    // child cannot inherit the listener and hold the port against the restart.
+    // The listener is closed even when the shutdown ran past its limit.
+    expect(dependencies.gracefulShutdown).toHaveBeenCalledOnce();
     expect(dependencies.server.close.mock.invocationCallOrder[0]).toBeLessThan(childProcess.spawn.mock.invocationCallOrder[0]);
     expect(dependencies.process.exit).toHaveBeenCalledWith(0);
   });

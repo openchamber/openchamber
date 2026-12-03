@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../outbound-proxy.js';
 import { isPersistedCacheEntry, readDiskCache, writeDiskCache } from './disk-cache.js';
 import type { PersistedCacheEntry } from './disk-cache.js';
 
@@ -85,7 +86,7 @@ const fetchRepoMeta = async (normalizedRepo: string) => {
 
   const run = (async () => {
     try {
-      const response = await fetch(`${GITHUB_API_BASE}/repos/${normalizedRepo}`, {
+      const response = await fetchWithOutboundProxy(`${GITHUB_API_BASE}/repos/${normalizedRepo}`, {
         headers: { Accept: 'application/vnd.github+json' },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });

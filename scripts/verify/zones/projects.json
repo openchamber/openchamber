@@ -481,6 +481,7 @@
             {"do":"type","text":"Project name"},
             {"do":"click","on":"settings.searchResult","text":"Project name","exact":true},
             {"do":"click","on":"projects.tab","text":"Environment","exact":true},
+            {"do":"see","on":"projects.field","label":"Variable name","disabled":false},
             {"do":"click","on":"projects.field","label":"Variable name"},
             {"do":"type","text":"VERIFY_PROJECT"},
             {"do":"click","on":"projects.password","label":"Variable value"},

@@ -6,6 +6,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { useSessionSelector } from '@/sync/sync-context';
 import { useSessionRecordRefresh } from '@/sync/use-sync';
+import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import ChatEmptyState from './ChatEmptyState';
 import { type MessageListHandle } from './MessageList';
 import { useScrollShadow } from '@/components/ui/useScrollShadow';
@@ -308,6 +309,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isDesktopExpandedInput,
         isSessionHydrating,
         messageCount: sessionMessages.length,
+        showsCachedRows: sessionMessages.some((message) => isCachedTranscriptRecord(message.info)),
         sessionIsWorking,
         spaceStopped,
         effectiveSessionDirectory,
@@ -391,7 +393,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                 <div
                     ref={chatRootRef}
                     data-composer-bound
-                    data-live-tail={sessionStatusForCurrent.type === 'busy' && isFollowingProgrammatically ? 'true' : undefined}
+                    data-live-tail={(sessionStatusForCurrent.type === 'busy' || sessionStatusForCurrent.type === 'retry') && isFollowingProgrammatically ? 'true' : undefined}
                     className="relative flex min-w-0 flex-1 flex-col h-full bg-background"
                 >
                     <ReturnToParentButton

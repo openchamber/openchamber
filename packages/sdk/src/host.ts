@@ -5,6 +5,7 @@ import { isGuestStatusControls } from './status-controls.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest } from './popover.ts';
 import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
+import { guestSessionLinkCalls, type GuestSessionLinkClient } from './session-links.ts';
 import {
   GUEST_FILE_EDITOR_CONTENT_MAX,
   GUEST_FILE_EDITOR_VERSION_MAX,
@@ -77,6 +78,7 @@ import {
   isPromptResult,
   isStartSessionResult,
 } from './contract.ts';
+import { guestWorkspaceCalls, type GuestWorkspaceClient } from './workspace-client.ts';
 import {
   GUEST_MICROPHONE_OPEN_TIMEOUT_MS,
   GUEST_MICROPHONE_SAMPLE_RATE_MAX,
@@ -102,16 +104,13 @@ export type HostClientOptions = {
 };
 
 export type HostClient = {
-  listProjects: () => Promise<GuestProjectsSnapshot>;
-  listWorktrees: (projectId: string) => Promise<GuestWorktreesSnapshot>;
-  listSessions: (projectId: string) => Promise<GuestSessionsSnapshot>;
   onProjects: (listener: (snapshot: GuestProjectsSnapshot) => void) => Promise<() => void>;
   onWorktrees: (projectId: string, listener: (snapshot: GuestWorktreesSnapshot) => void) => Promise<() => void>;
   onSessions: (projectId: string, listener: (snapshot: GuestSessionsSnapshot) => void) => Promise<() => void>;
   onRunningShells: (scope: GuestShellsScope, listener: (snapshot: GuestRunningShellsSnapshot) => void) => Promise<() => void>;
   readShellOutput: (shellId: string, options?: { cursor?: number; tailBytes?: number }) => Promise<GuestShellOutputResult>;
   stopShell: (shellId: string) => Promise<GuestShellStopResult>;
-  openSession: (sessionId: string) => Promise<void>;
+  openSession: (sessionId: string, options?: { messageId?: string }) => Promise<void>;
   storage: {
     get: (key: string, options?: GuestStorageOptions) => Promise<JsonValue | undefined>;
     set: (key: string, value: JsonValue, options?: GuestStorageOptions) => Promise<void>;
@@ -138,13 +137,11 @@ export type HostClient = {
   onAction: (handler: (item: GuestActionItem) => void | Promise<void>) => () => void;
   toast: (request: ToastRequest) => Promise<void>;
   openUrl: (url: string) => Promise<void>;
-  openSurface: (surfaceId: string) => Promise<void>;
   writeClipboard: (text: string) => Promise<void>;
   compose: (request: ComposeRequest) => Promise<void>;
   attach: (request: AttachIssueRequest) => Promise<void>;
   startSession: (request: StartSessionRequest) => Promise<StartSessionResult>;
   prompt: (request: PromptRequest) => Promise<PromptResult>;
-  sessionLink: (request: AttachIssueRequest) => Promise<void>;
   close: () => Promise<void>;
   oauthStart: () => Promise<void>;
   oauthDisconnect: () => Promise<void>;
@@ -167,7 +164,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -393,6 +390,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         lastReady = { ...lastReady, item: message.payload.item };
       }
       emit(itemListeners, message.payload.item);
+      const receipt = event.ports[0];
+      receipt?.postMessage(null);
+      receipt?.close();
       return;
     }
 
@@ -649,14 +649,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   const requireIdentity = (value: string, maximum = 1024): void => {
     if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
   };
-  const readWorkspace = async (query: GuestWorkspaceQuery): Promise<GuestWorkspaceSnapshot> => {
-    if (query.kind !== 'projects') requireIdentity(query.projectId);
-    const result = await send({ ...envelope, type: 'workspace-read', id: nextId(ids), payload: query });
-    if (!result || !('kind' in result) || !('state' in result) || result.kind !== query.kind) {
-      throw new HostRequestError('HOST_REJECTED', 'Host did not return workspace data.');
-    }
-    return result;
-  };
   const subscribeWorkspace = async (query: GuestWorkspaceQuery, listener: (snapshot: GuestWorkspaceSnapshot) => void): Promise<() => void> => {
     if (query.kind !== 'projects') requireIdentity(query.projectId);
     const subscriptionId = nextId(ids);
@@ -729,21 +721,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       actionHandler = handler;
       return () => { if (actionHandler === handler) actionHandler = null; };
     },
-    listProjects: async () => {
-      const result = await readWorkspace({ kind: 'projects' });
-      if (result.kind !== 'projects') throw new HostRequestError('HOST_REJECTED', 'Expected projects.');
-      return result;
-    },
-    listWorktrees: async (projectId) => {
-      const result = await readWorkspace({ kind: 'worktrees', projectId });
-      if (result.kind !== 'worktrees') throw new HostRequestError('HOST_REJECTED', 'Expected worktrees.');
-      return result;
-    },
-    listSessions: async (projectId) => {
-      const result = await readWorkspace({ kind: 'sessions', projectId });
-      if (result.kind !== 'sessions') throw new HostRequestError('HOST_REJECTED', 'Expected sessions.');
-      return result;
-    },
+    ...guestWorkspaceCalls(send, () => nextId(ids), requireIdentity, (message) => Promise.reject(new HostRequestError('HOST_REJECTED', message))),
     onProjects: (listener) => subscribeWorkspace({ kind: 'projects' }, (snapshot) => { if (snapshot.kind === 'projects') listener(snapshot); }),
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
@@ -771,9 +749,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       if (result?.stopped !== true) throw new HostRequestError('HOST_REJECTED', 'Host did not stop the shell.');
       return { stopped: true as const };
     },
-    openSession: async (sessionId) => {
+    openSession: async (sessionId, options) => {
       requireIdentity(sessionId);
-      await request({ ...envelope, type: 'open-session', id: nextId(ids), payload: { sessionId } });
+      await request({ ...envelope, type: 'open-session', id: nextId(ids), payload: { sessionId, messageId: options?.messageId } });
     },
     storage: {
       get: async (key, options) => {
@@ -933,13 +911,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       id: nextId(ids),
       payload: { text: text.trim().slice(0, GUEST_BLOCK_ANSWER_MAX) },
     }),
-    openSurface: (surfaceId) => request({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: OPENCHAMBER_SDK_API_VERSION,
-      type: 'open-surface',
-      id: nextId(ids),
-      payload: { surfaceId },
-    }),
     writeClipboard: (text) => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
@@ -995,13 +966,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }
       return result;
     }),
-    sessionLink: (payload) => request({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: OPENCHAMBER_SDK_API_VERSION,
-      type: 'session-link',
-      id: nextId(ids),
-      payload: clampAttachRequest(payload),
-    }),
+    ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)),
+      () => lastReady?.features?.sessionLinks === true),
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,

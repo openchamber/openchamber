@@ -48,7 +48,7 @@ Erişim token'ları burada da, `request` sonucunda da asla görünmez.
 | --- | --- |
 | `toast({ kind, message })` | uygulamada bildirim gösterir. `kind` değeri `info`, `success` veya `error`. |
 | `openUrl(url)` | kullanıcının tarayıcısında bir URL açar |
-| `openSurface(surfaceId)` | uygulamayı o ekrana geçirir. Telefonda, manifest `panel.mobile` ayarlıyorsa paneliniz çalışma alanındaki sekmesi olarak açılır, aksi halde çağrı `UNSUPPORTED` ile reddedilir. |
+| `openSurface(surfaceId, options?)` | bir panel açar. `openSurface("notes", { tab: "todos" })` çağrısındaki `tab`, proje bilgisinde `notes`, `todos` veya `plans` sekmesini seçer. `openSurface("plugin:<id>", { item })` manifestteki uzantı kimliğini kullanır ve `GuestItem` değerini `onItem` üzerinden kendi panelinize iletir. İki seçenek de panel zaten açıkken veya ayrı bir penceredeyken çalışır. Telefonda uzantı panelini açmak için manifestte `panel.mobile` gerekir. Eski ana uygulama sürümleri `options` değerini yok sayar. Uzantınız `{ tab }` veya `{ item }` seçeneğine bağlıysa manifestte `engines.openchamber` alt sınırını, 2.8.2'den sonra hedefleri destekleyen ilk sürüm olan `2.8.3` olarak belirtin; böylece 2.8.2 uzantıyı reddeder. Alıcı panelin öğeyi onaylayabilmesi için paneli ilk desteklenen sürümün SDK’sıyla veya daha yeni bir SDK’yla derleyin. Telefonda çağrı, hedefin sekmesine geçer. Bu geçiş çağrıyı yapan çerçeveyi (örneğin bir İş Durumu bölümünü) kaldırırsa hedef yine açılır, ancak çağıran sonucu alamaz. |
 | `writeClipboard(text)` | metni kopyalar. 1 ile 32000 karakter arası. |
 | `compose({ text, mode? })` | metni göndermeden sohbet kutusuna koyar. `mode` değeri `append` (varsayılan) veya `replace`. Boşluklar kırpıldıktan sonra 1 ile 16000 karakter arası. |
 | `attach({ ... })` | sohbet kutusuna, GitHub ve Linear öğelerinin düştüğü yere bir etiket koyar. Aynı anda yalnızca bir etiket. |
@@ -166,7 +166,7 @@ const keys = await host.storage.keys();
 await host.storage.delete("board");
 ```
 
-Ek izin gerekmez. Depolama, bağlı sunucuda bu uzantıya aittir, yeniden yüklemelerde korunur ve kaldırma işleminde silinir. `get`, olmayan anahtar için `undefined` döndürür; kaydedilmiş JSON null değeri null kalır. Anahtarlar 1 ile 128 karakter arasındadır. Serileştirilmiş her JSON değeri en fazla 64 KiB UTF-8, toplam 2 MiB ve 2.000 anahtardır. Projeye özel veriler için anahtarda proje kimliği kullanın. Yazmalar sıralı ve atomiktir; hatalar mevcut veriyi korur.
+Ek izin gerekmez. Depolama, bağlı sunucuda bu uzantıya aittir, yeniden yüklemelerde, güncellemelerde ve yeniden kurulumlarda korunur, kaldırma işleminde silinir. `get`, olmayan anahtar için `undefined` döndürür; kaydedilmiş JSON null değeri null kalır. Anahtarlar 1 ile 128 karakter arasındadır. Serileştirilmiş her JSON değeri en fazla 64 KiB UTF-8, toplam 2 MiB ve 2.000 anahtardır. Projeye özel veriler için anahtarda proje kimliği kullanın. Yazmalar sıralı ve atomiktir; hatalar mevcut veriyi korur.
 
 ## request
 
@@ -290,6 +290,14 @@ await host.setMark({ sessionId }, null);
 Bir hedefi yeniden ayarlamak işaretini değiştirir, `null` ise kaldırır. Bir satır en fazla iki işaret çizer, uzantı başına bir tane, ve hepsini kendi ipucunda listeler. Tek satırlık bir satırda, işaretçi üzerindeyken satırın düğmeleri işaretleri örter; bu yüzden tıklama bir işarete iki satırlık satırlarda ve dokunmatik ekranlarda ulaşır.
 
 Bir işaret, servis süreciniz yaşadığı sürece yaşar; bu yüzden `service.keepRunning` tanımlayın ve servis başladığında işaretleri yeniden ayarlayın. Bir servis en fazla 200 işaret tutar ve bunları dakikada en fazla 60 kez değiştirir. İşaretler 2.7.0'dan yeni bir OpenChamber sürümü gerektirir: daha eski bir sürüm anahtarı yok sayar ve çağrıyı reddeder.
+
+## Sağlayıcı hesapları
+
+`contributes.service` yanında `contributes.providerAccounts: true` tanımlayın. Kullanıcı bunu ayrı bir izin olarak onaylar. Kurumsal modda yöneticinin eklenti ilkesi de geçerlidir.
+
+`host.providerAccounts.list()`, kayıtlı hesabı olan her bağlı model sağlayıcısı için `{ id, name, accounts }` döndürür. Her hesap `{ id, label, plan, active }` alanlarını içerir. `plan` yalnızca OpenCode'un hesap için belgelediği bir alandan gelir; `null` güvenilir bir plan bilgisi olmadığı anlamına gelir. OpenCode şu anda böyle bir alan belgelemediği için `null` bekleyin. Hizmet anahtar veya belirteç almaz ve `opencode` rolüne ihtiyaç duymaz.
+
+`host.providerAccounts.activate({ providerId, accountId, expectedActiveAccountId })`, tüm OpenCode örneği için etkin hesabı değiştirir ve `{ status, provider }` döndürür. `activated`, istenen hesabın etkin olduğunu doğrular. İsteğe bağlı `expectedActiveAccountId` artık eşleşmiyorsa `stale`, hesabı değiştirmeden sağlayıcının güncel durumunu döndürür. Kullanıcıdan yeniden denemesini istemeden önce hesap seçeneklerini yenileyin. Çağrı `PROVIDER_ACCOUNTS_UNAVAILABLE` hatasıyla sonuçlanırsa yeniden denemeden önce hesapları tekrar listeleyin: OpenCode geçişi uygulamış olabilir.
 
 ## @ menüsündeki satırlar
 

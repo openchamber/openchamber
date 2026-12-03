@@ -68,7 +68,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         ? { providerID: AUTO_PROVIDER_ID, modelID: AUTO_MODEL_ID, model: { id: AUTO_MODEL_ID, name: t('chat.modelControls.autoModel') } }
         : null), [autoReady, offerAuto, t]);
     const isAutoSelected = isAutoModel(providerId, modelId);
-    const { isReady, isUnavailable } = useOpenCodeReadiness('models', directory);
+    const { isReady, isUnavailable } = useOpenCodeReadiness('models', directory, true);
     const canOpen = isReady && !disabled;
     const spaceCatalog = useSpaceCatalogDirectory(spaceDirectory);
     const providers: ModelPickerProvider[] = useConfigStore((state) => directory === undefined

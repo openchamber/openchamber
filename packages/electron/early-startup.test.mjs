@@ -3,14 +3,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+const workArea = { x: 0, y: 0, width: 1440, height: 1000 };
+let displays = [{ workArea }];
+
+const overlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+  * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+
 mock.module('electron', () => ({
   app: { isPackaged: false, getAppPath: () => '' },
   BrowserWindow: class {},
   nativeTheme: {},
   protocol: {},
-  screen: {},
+  screen: {
+    getDisplayMatching: (rect) => displays.reduce((best, display) => (
+      overlap(display.workArea, rect) > overlap(best.workArea, rect) ? display : best
+    )),
+    getPrimaryDisplay: () => displays[0],
+  },
 }));
-const { buildMainWindowOptions } = await import('./early-startup.mjs');
+const { buildMainWindowOptions, resolveMainWindowBounds, resolveRestoredWindowBounds } = await import('./early-startup.mjs');
+const { readContextWindowState } = await import('./context-window.mjs');
 
 const originalPlatform = process.platform;
 const originalDataDir = process.env.OPENCHAMBER_DATA_DIR;
@@ -32,6 +44,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  displays = [{ workArea }];
   setPlatform(originalPlatform);
   fs.rmSync(path.join(dataDir, 'settings.json'), { force: true });
 });
@@ -74,4 +87,56 @@ test('macOS keeps the hidden title bar with its traffic lights', () => {
   expect(options.frame).toBe(false);
   expect(options.titleBarStyle).toBe('hidden');
   expect(options.trafficLightPosition).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+});
+
+test('ignores the work-area size an older build saved while maximized', () => {
+  writeSettings({
+    desktopWindowState: { x: -7, y: -7, width: 1612, height: 1043, maximized: true, fullscreen: false },
+  });
+  expect(resolveMainWindowBounds()).toEqual({ bounds: { x: 0, y: 0, width: 1280, height: 800 }, maximized: true });
+});
+
+test('ignores a display size an older build saved while fullscreen', () => {
+  writeSettings({
+    desktopWindowState: { x: 0, y: 0, width: 1600, height: 1000, maximized: false, fullscreen: true },
+  });
+  expect(resolveMainWindowBounds()).toEqual({ bounds: { x: 0, y: 0, width: 1280, height: 800 }, maximized: false });
+});
+
+test('restores the windowed size saved while maximized', () => {
+  writeSettings({
+    desktopWindowState: { x: 120, y: 120, width: 1200, height: 800, maximized: true, fullscreen: false, boundsSource: 'normal' },
+  });
+  expect(resolveMainWindowBounds()).toEqual({ bounds: { x: 120, y: 120, width: 1200, height: 800 }, maximized: true });
+});
+
+test('restores a windowed size that predates the marker', () => {
+  writeSettings({
+    desktopWindowState: { x: 120, y: 120, width: 1200, height: 800, maximized: false, fullscreen: false },
+  });
+  expect(resolveMainWindowBounds()).toEqual({ bounds: { x: 120, y: 120, width: 1200, height: 800 }, maximized: false });
+});
+
+test('restores a small saved window at the restore floor', () => {
+  writeSettings({
+    desktopWindowState: { x: 120, y: 120, width: 800, height: 520, maximized: false, fullscreen: false, boundsSource: 'normal' },
+  });
+  expect(resolveMainWindowBounds()).toEqual({ bounds: { x: 120, y: 120, width: 900, height: 560 }, maximized: false });
+});
+
+test('ignores the display size an older build saved for a fullscreen panel window', () => {
+  const saved = readContextWindowState({
+    owners: [],
+    bounds: { x: 0, y: 0, width: 1600, height: 1000, maximized: false, fullscreen: true },
+  });
+  expect(resolveRestoredWindowBounds(saved.bounds)).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
+});
+
+test('keeps an older maximized window on its narrow display next to a wider one', () => {
+  const portrait = { x: -600, y: 0, width: 600, height: 1000 };
+  displays = [{ workArea }, { workArea: portrait }];
+  writeSettings({
+    desktopWindowState: { x: -600, y: 0, width: 600, height: 1000, maximized: true, fullscreen: false },
+  });
+  expect(resolveMainWindowBounds().bounds).toEqual({ x: -600, y: 0, width: 800, height: 800 });
 });

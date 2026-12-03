@@ -64,6 +64,7 @@ export interface CreatedClient {
 
 export interface BearerRequest {
   headers?: IncomingHttpHeaders;
+  socket?: { remoteAddress?: string | null | undefined } | undefined;
 }
 
 export interface PairingInput {

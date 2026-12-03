@@ -30,7 +30,7 @@ type PushRuntime = ReturnType<typeof createPushRuntime>;
 interface NotificationRouteDependencies extends Pick<PushRuntime,
   'ensurePushInitialized' | 'getOrCreateVapidKeys' | 'addOrUpdatePushSubscription' | 'removePushSubscription' |
   'updateUiVisibility' | 'isUiVisible' | 'setPushInitialized'>, Pick<SessionRuntime,
-  'getSessionActivitySnapshot' | 'getSessionStateSnapshot' | 'getSessionState'> {
+  'getSessionActivitySnapshot' | 'getSessionStateSnapshot'> {
   uiAuthController?: { ensureSessionToken?: (req: NotificationRequest, res: NotificationResponse) => string | null | Promise<string | null> };
   ensureGlobalWatcherStarted?: () => Promise<void>;
   getUiSessionTokenFromRequest: (req: NotificationRequest) => string | null;
@@ -43,7 +43,6 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   writeSseEvent: (res: SseWriter, payload: { type: string; properties: { uiToken: string } }) => void;
   getPendingBlockingRequestsSnapshot?: SessionRuntime['getPendingBlockingRequestsSnapshot'];
   getSessionContextSnapshot?: SessionRuntime['getSessionContextSnapshot'];
-  setAutoAcceptSession?: (sessionId: string, enabled: boolean) => void;
   isLocalOnlyPushRequest: (req: NotificationRequest, uiToken: string) => Promise<boolean>;
 }
 
@@ -99,9 +98,7 @@ export const registerNotificationRoutes = (app: {
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot,
-    getSessionState,
     setPushInitialized,
-    setAutoAcceptSession,
     isLocalOnlyPushRequest,
   } = dependencies;
 
@@ -377,23 +374,8 @@ export const registerNotificationRoutes = (app: {
     });
   });
 
-  app.get('/api/sessions/:id/status', async (req, res) => {
-    await ensureSessionWatcher();
-    const sessionId = req.params.id;
-    const state = getSessionState(sessionId);
-
-    if (!state) {
-      return res.status(404).json({
-        error: 'Session not found or no state available',
-        sessionId,
-      });
-    }
-
-    return res.json({
-      sessionId,
-      ...state,
-    });
-  });
+  app.get('/api/sessions/:id/status', (_req, res) =>
+    res.status(410).json({ error: 'This OpenChamber route has been retired' }));
 
   app.post('/api/sessions/:id/view', (req, res) => {
     const sessionId = req.params.id;
@@ -419,16 +401,6 @@ export const registerNotificationRoutes = (app: {
     });
   });
 
-  app.post('/api/notifications/auto-accept', (req, res) => {
-    const body = isJsonObject(req.body) ? req.body : {};
-    const sessionId = isString(body.sessionId) ? body.sessionId.trim() : '';
-    const enabled = body.enabled === true;
-    if (!sessionId) {
-      return res.status(400).json({ error: 'sessionId required' });
-    }
-    if (setAutoAcceptSession) {
-      setAutoAcceptSession(sessionId, enabled);
-    }
-    return res.json({ success: true, sessionId, enabled });
-  });
+  app.post('/api/notifications/auto-accept', (_req, res) =>
+    res.status(410).json({ error: 'This OpenChamber route has been retired' }));
 };

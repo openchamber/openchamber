@@ -108,7 +108,7 @@ if (!scenario) {
 
     await import('./main.mjs');
     // Request before ready so the foreground case also enters the startup wait.
-    const activate = () => app.listeners('activate')[0]();
+    const activate = () => Promise.all(app.listeners('activate').map((listener) => listener.call(app)));
     const opens = scenario === 'foreground' ? [activate()] : [];
     ready.resolve();
     await probeEntered.promise;

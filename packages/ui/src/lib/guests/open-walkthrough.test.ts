@@ -170,7 +170,7 @@ describe('readWalkthroughRepository', () => {
   });
 
   test('under a folder that is no repository it reads the repository the view would auto-select', async () => {
-    useGitStore.setState({ nestedReposByRoot: new Map([['/work', ['/work/.tools', '/work/app']]]) });
+    useGitStore.setState({ nestedReposByRoot: new Map([['/work', { repositories: ['/work/.tools', '/work/app'], completeness: 'complete' as const }]]) });
     const git = fakeGit({ repositories: { '/work/app': true }, status: { '/work/app': status('feature') }, branches: { '/work/app': ['feature', 'main'] } });
     expect(await readWalkthroughRepository(git, sourceControl, '/work')).toMatchObject({ directory: '/work/app', autoSelected: true, branch: 'feature' });
     useGitStore.setState({ nestedReposByRoot: new Map([['/work', null]]) });

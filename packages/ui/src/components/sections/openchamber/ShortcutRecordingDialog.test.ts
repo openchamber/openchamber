@@ -58,9 +58,26 @@ describe('ShortcutRecordingDialog recording state', () => {
     const state = { chords: ['mod+k', 'mod+p'], livePreview: null, settled: true };
     expect(updateShortcutRecordingState(emptyState, keyEvent('Enter'), 'keydown').chords).toEqual(['enter']);
     expect(updateShortcutRecordingState(emptyState, keyEvent('Escape'), 'keydown').chords).toEqual(['escape']);
-    expect(updateShortcutRecordingState(state, keyEvent('Backspace'), 'keydown').chords).toEqual(['mod+k']);
-    expect(updateShortcutRecordingState(state, keyEvent('Backspace'), 'keydown').settled).toBe(false);
-    expect(updateShortcutRecordingState({ chords: ['mod+k'], livePreview: null, settled: false }, keyEvent('Backspace'), 'keydown')).toEqual(emptyState);
+    const removed = updateShortcutRecordingState(state, keyEvent('Backspace'), 'keydown');
+    expect(removed).toEqual({ chords: ['mod+k'], livePreview: null, settled: true });
+    expect(updateShortcutRecordingState(removed, keyEvent('Backspace'), 'keydown')).toEqual(emptyState);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace'), 'keydown')).toEqual(emptyState);
+  });
+
+  test('records Backspace as the second key while a sequence waits for it', () => {
+    const leader = { chords: ['mod+k'], livePreview: null, settled: false };
+    expect(updateShortcutRecordingState(leader, keyEvent('Backspace'), 'keydown')).toEqual({
+      chords: ['mod+k', 'backspace'], livePreview: null, settled: true,
+    });
+  });
+
+  test('records Backspace held with a modifier, as the mod+backspace and alt+backspace defaults use', () => {
+    const mac = { macModifiers: true };
+    const leader = { chords: ['mod+k'], livePreview: null, settled: false };
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace', { metaKey: true }), 'keydown', 2, mac).chords).toEqual(['mod+backspace']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace', { metaKey: true, shiftKey: true }), 'keydown', 2, mac).chords).toEqual(['mod+shift+backspace']);
+    expect(updateShortcutRecordingState(emptyState, keyEvent('Backspace', { altKey: true }), 'keydown', 2, mac).chords).toEqual(['alt+backspace']);
+    expect(updateShortcutRecordingState(leader, keyEvent('Backspace', { metaKey: true }), 'keydown', 2, mac).chords).toEqual(['mod+k', 'mod+backspace']);
   });
 
   test('maxChords=1 settles on the first chord', () => {

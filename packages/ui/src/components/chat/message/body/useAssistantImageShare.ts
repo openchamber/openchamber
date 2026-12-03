@@ -9,78 +9,73 @@ import type { TurnGroupingContext } from '../../lib/turns/types';
 import { buildTurnImageExportSource, resolveMessageImageExportWidth, saveMessageImageExport } from '../imageExport';
 import { MessageSliceContext } from '../messageSliceContext';
 
-export const useAssistantImageShare = ({
-    messageId,
-    messageContentRef,
-    messageTextContentRef,
-    assistantTextParts,
-    earlierAssistantText,
-}: {
+type AssistantImageInput = {
     messageId: string;
     messageContentRef: React.RefObject<HTMLDivElement | null>;
     messageTextContentRef: React.RefObject<HTMLDivElement | null>;
     assistantTextParts: Part[];
     earlierAssistantText: TurnGroupingContext['earlierAssistantText'];
-}) => {
+};
+
+export const useAssistantImageShare = (input: AssistantImageInput) => {
     const { t } = useI18n();
     const theme = useOptionalThemeSystem()?.currentTheme;
-    const vscodeApi = useRuntimeAPIs().vscode;
+    const vscode = useRuntimeAPIs().vscode;
     const slice = React.useContext(MessageSliceContext);
-    const shareMessageAsImage = React.useCallback(
-        async (requestedSourceElement?: HTMLElement | null) => {
-            const sourceElement = requestedSourceElement ?? messageTextContentRef.current ?? messageContentRef.current;
-            if (!sourceElement) return;
-            try {
-                const result = await saveMessageImageExport({
-                    source: sourceElement,
-                    width: resolveMessageImageExportWidth(messageContentRef.current ?? sourceElement),
-                    fileName: `message-${messageId}.png`,
-                    vscode: vscodeApi,
-                });
-                if (result === 'saved') toast.success(t('chat.messageBody.toast.imageSaved'));
-            } catch (error) {
-                console.error('Failed to generate image:', error);
-                toast.error(t('chat.messageBody.toast.generateImageFailed'));
-            }
-        },
-        [messageContentRef, messageId, messageTextContentRef, t, vscodeApi]
-    );
+    return React.useMemo(() => assistantImageActions(input, { t, theme, vscode, sliced: Boolean(slice) }), [input, t, theme, vscode, slice]);
+};
 
-    const shareTextAsImage = React.useCallback(
-        async (segments: string[], requestedSourceElement?: HTMLElement | null) => {
-            if (segments.length === 0) {
-                await shareMessageAsImage(requestedSourceElement);
-                return;
-            }
-            const syntaxStyle = messageContentRef.current?.querySelector('[data-markdown-content]')?.getAttribute('style') ?? null;
-            let turnSource: HTMLElement;
-            try {
-                turnSource = await buildTurnImageExportSource(segments, syntaxStyle, {
-                    width: resolveMessageImageExportWidth(messageContentRef.current),
-                    theme,
-                });
-            } catch (error) {
-                console.error('Failed to generate image:', error);
-                toast.error(t('chat.messageBody.toast.generateImageFailed'));
-                return;
-            }
-            await shareMessageAsImage(turnSource);
-        },
-        [messageContentRef, shareMessageAsImage, t, theme]
+export function assistantImageActions({ messageId, messageContentRef, messageTextContentRef, assistantTextParts, earlierAssistantText }: AssistantImageInput, {
+    t, theme, vscode, sliced,
+}: {
+    t: ReturnType<typeof useI18n>['t'];
+    theme: NonNullable<ReturnType<typeof useOptionalThemeSystem>>['currentTheme'] | undefined;
+    vscode: ReturnType<typeof useRuntimeAPIs>['vscode'];
+    sliced: boolean;
+}) {
+    const shareMessageAsImage = async (requestedSourceElement?: HTMLElement | null) => {
+        const sourceElement = requestedSourceElement ?? messageTextContentRef.current ?? messageContentRef.current;
+        if (!sourceElement) return;
+        try {
+            const result = await saveMessageImageExport({
+                source: sourceElement,
+                width: resolveMessageImageExportWidth(messageContentRef.current ?? sourceElement),
+                fileName: `message-${messageId}.png`,
+                vscode,
+            });
+            if (result === 'saved') toast.success(t('chat.messageBody.toast.imageSaved'));
+        } catch (error) {
+            console.error('Failed to generate image:', error);
+            toast.error(t('chat.messageBody.toast.generateImageFailed'));
+        }
+    };
+
+    const shareTextAsImage = async (segments: string[], requestedSourceElement?: HTMLElement | null) => {
+        if (segments.length === 0) {
+            await shareMessageAsImage(requestedSourceElement);
+            return;
+        }
+        const syntaxStyle = messageContentRef.current?.querySelector('[data-markdown-content]')?.getAttribute('style') ?? null;
+        let turnSource: HTMLElement;
+        try {
+            turnSource = await buildTurnImageExportSource(segments, syntaxStyle, {
+                width: resolveMessageImageExportWidth(messageContentRef.current),
+                theme,
+            });
+        } catch (error) {
+            console.error('Failed to generate image:', error);
+            toast.error(t('chat.messageBody.toast.generateImageFailed'));
+            return;
+        }
+        await shareMessageAsImage(turnSource);
+    };
+    const shareTurnAsImage = (requestedSourceElement?: HTMLElement | null) => shareTextAsImage(
+        [...(earlierAssistantText ?? []), ...assistantTextSegments(assistantTextParts)],
+        requestedSourceElement,
     );
-    const shareTurnAsImage = React.useCallback(
-        (requestedSourceElement?: HTMLElement | null) => shareTextAsImage(
-            [...(earlierAssistantText ?? []), ...assistantTextSegments(assistantTextParts)],
-            requestedSourceElement,
-        ),
-        [assistantTextParts, earlierAssistantText, shareTextAsImage]
-    );
-    const shareShownMessageAsImage = React.useCallback(
-        (requestedSourceElement?: HTMLElement | null) => (slice
-            ? shareTextAsImage(assistantTextSegments(assistantTextParts), requestedSourceElement)
-            : shareMessageAsImage(requestedSourceElement)),
-        [assistantTextParts, shareMessageAsImage, shareTextAsImage, slice]
-    );
+    const shareShownMessageAsImage = (requestedSourceElement?: HTMLElement | null) => (sliced
+        ? shareTextAsImage(assistantTextSegments(assistantTextParts), requestedSourceElement)
+        : shareMessageAsImage(requestedSourceElement));
 
     return { shareTurnAsImage, shareShownMessageAsImage };
 };

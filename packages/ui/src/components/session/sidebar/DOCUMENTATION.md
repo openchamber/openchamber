@@ -376,13 +376,22 @@ no Shift.
 - Because the drawer's list is always mounted, it owns worktree discovery on
   the phone and the iPad (its `SessionSidebar` lists every project's
   worktrees and refreshes them on `worktree-changed` and `session-created`);
-  `MobileApp` no longer runs a discovery of its own.
+  `MobileApp` no longer runs a discovery of its own. It also re-lists every
+  project after the event stream reconnects or the app returns to the
+  foreground, because a worktree created while the stream was down sends its
+  only event into the gap.
 - Opening a new worktree from a project header leaves the active project as it
   is: the dialog takes the project as a prop, and a changed active project
   would make the list open that project's last session behind the dialog.
 - The phone reads no session ahead (`useSessionPrefetch`): every speculative
   history read costs mobile data, and its list never did.
 
+
+### Why reconnect re-listing belongs to the sidebar
+
+A worktree created while the phone was away sends its only `worktree-changed` event into the gap, and the event stream does not replay it. The list therefore forces the same full discovery it runs on mount after `event-stream-ready` and after a foreground return, rather than starting a second topology owner in the sync layer. The forced read bypasses the 30 second list cache; keeping one owner also keeps the loading and error status, the raw topology scope, and the unresolved-project retry in one place.
+
+A ready event that arrives while the page is hidden waits for the first visible return and is coalesced with it, so a quick return after a hidden reconnect still gets one fresh read (`hooks/worktreeTopologyRevalidation.ts`). A window focus that follows neither a hide nor a reconnect reads nothing; each new hide and return reads again, however soon after the last read. The full re-list keeps a checkout's client-tracked `pending` or `invalid` status, as the targeted refresh does, because Git's listing calls every registered checkout ready. Each project's read takes its own slot in the background network lane (`readProjectWorktrees`), so many projects never read at once. A project whose read fails keeps its previous worktrees, and its next read, whatever triggered it, bypasses the cache again (`createWorktreeDiscoveryForce`).
 
 ### Why project trees resolve lineage globally
 
@@ -488,7 +497,11 @@ branching to three sessions (`lead`) in the one-line row's chevron slot, the way
 sits in a group header: the title starts where every row's title starts, and
 with workers under it the mark gives way to the chevron on hover or focus
 (`SessionLeadSlot`); on touch the mark stays and a tap on it still toggles.
-Two-line rows show the mark with the row's marks, the phone beside the title.
+Two-line rows show the mark on the first line right before the title
+(`titleMark` of `SessionTimelineRowBody`), as the session tab does, and moves
+the title's hover mask in by its width (`--oc-actions-inset`). The
+phone's row (`MobileSessionRow`) puts it right before the title too, in its
+one-line and detailed layouts alike.
 The row's states are any session's: no count of workers. A lead starts from
 New lead (a draft with its own welcome heading): in the project menu, and in
 the menu of the project's "+" (right click on desktop, long press on the
@@ -541,9 +554,14 @@ unchanged so ordinary session updates do not invalidate project sections.
   overview in the menu always reaches it. A fusion that starts while the
   overview is shown opens at once (`RunOverview`). The run's row is selected
   while its overview is open or, with no overview, while one of its members is
-  the current session. While an overview is open, session and worktree rows do
-  not show the session it covers as selected, and clicking a worktree or draft
-  row closes it (`closeMainSurfaces`), as a session row does.
+  the current session. While an overview or any other page covers the chat
+  (Archive, Stats, an extension page, everything `isChatCoveredByPage` lists),
+  session, worktree, run, draft and search result rows do not show the session
+  or draft under it as selected, so only the page's row is; closing the page
+  gives the selection back. On the phone and tablet only the run overview
+  counts: an extension page opens there as a sheet over the chat, whose
+  header still names the session, so the row stays selected. Clicking a worktree or draft row closes it
+  (`closeMainSurfaces`), as a session row does.
 - A row in rename keeps its height: the virtual list's 1px margins target
   `data-session-row-box`, which the session row and both rename containers
   carry (`data-session-row` stays on the normal row only, for Shift range
@@ -670,7 +688,9 @@ own name in the branch's place. A session moved into a new worktree takes its
 current session title along (the sidebar's Quick worktree move,
 `lib/worktrees/sessionWorktreeMove.ts`, and the agent's
 `session.moveToWorktree`, `carryToWorktree` in `work-naming.js`): the agent
-may replace that agent-owned seed. A session with explicit `workTitle.by: 'user'`
+may replace that agent-owned seed. Until someone does, the task follows that
+session: renaming it by hand or by the agent renames the task too
+(`web/server/lib/git/task-title-session.ts`), so the row never keeps a name the session dropped. A session with explicit `workTitle.by: 'user'`
 keeps user ownership in the worktree. No marker is required to seed the title.
 A move onto a branch that already exists keeps that branch's name.
 
@@ -1006,7 +1026,17 @@ clears the composer, which starts a fresh draft in the same place. A
 project draft switched to a new Chat takes its text along, and its row goes.
 Opening a row (`works/openSessionDraft.ts`) opens the draft at once with its
 text and server files through `pendingComposerRestore`; attachments stored on
-the server follow once downloaded, if the user is still on the draft. A draft
+the server follow once downloaded, if the user is still on the draft. A
+restored file keeps its stored attachment id (`draftAttachmentId`). Every save
+also names, by id only, each stored attachment no save from this window's
+composer has listed since the draft was opened (still downloading, failed to
+download, added on another device, or lost to a reload), so the server keeps
+it and recreates nothing; only an attachment a save listed and a later one
+leaves out counts as removed by the user. The list is taken when the save is
+called, not when its queued request runs. A composer emptied while such
+attachments exist saves instead of discarding the draft. Telling them apart by the file names cited in the text was rejected:
+two attachments can share a name, and the text can cite a file the user
+deleted. A draft
 started from a sidebar folder shows that folder in the composer and retains its
 folder target when saved and reopened. The label and the send take the folder
 from one scope (`sync/draft-folder-target.ts`): the directory the sidebar opened the

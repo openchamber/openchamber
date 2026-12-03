@@ -116,20 +116,23 @@ export const createProjectKnowledgeActions = ({ projectContextRuntime: runtime, 
   const list = async (runtime: KnowledgeRuntime, projectId: string, input: ControlInput) => {
     const planId = input.planId === undefined ? undefined : requiredString(input, 'planId').trim();
     const ready = optionalBoolean(input, 'ready') === true;
+    const kind = input.kind === undefined ? undefined : kindOf(input, ['note', 'todo', 'plan']);
     const context = await runtime.readContext(projectId);
     const personalDir = runtime.plansDirFor(projectId);
     const inPlan = (entry: { planId?: string }) => planId === undefined || entry.planId === planId;
+    const wanted = (entryKind: KnowledgeKind) => kind === undefined || kind === entryKind;
     return {
       projectId,
-      notes: context.notes.filter(inPlan),
-      todos: (ready ? readyTodos(context.todos) : context.todos).filter(inPlan),
-      plans: context.plans
+      notes: wanted('note') ? context.notes.filter(inPlan) : [],
+      todos: wanted('todo') ? (ready ? readyTodos(context.todos) : context.todos).filter(inPlan) : [],
+      plans: !wanted('plan') ? [] : context.plans
         .filter((plan) => planId === undefined || plan.id === planId)
         .map((plan) => {
           const dir = plan.source === 'shared' ? context.sharedPlansDir : personalDir;
           return dir ? planEntry(plan, path.join(dir, plan.file)) : null;
         })
         .filter(Boolean),
+      sharedPlansError: wanted('plan') ? context.sharedPlansError : undefined,
     };
   };
 

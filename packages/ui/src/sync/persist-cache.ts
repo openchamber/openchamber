@@ -6,13 +6,14 @@ import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from "@/lib/runtime
 import { countSyncPersistenceSerialization, countSyncPersistenceStorageWrite } from "./performance-diagnostics"
 import { isChatDirectoryPath } from "@/lib/chatDirectories"
 import { isVSCodeRuntime } from "@/lib/desktop"
+import { clearSidebarRetainedSessionIds, getSidebarRetainedSessionIds } from "@/lib/sidebarRetainedSessions"
 import { z } from "zod"
 
 const PERSISTED_SESSION_LIMIT = 50
-const SESSION_CACHE_FALLBACK_LIMITS = [PERSISTED_SESSION_LIMIT, 25, 10, 5, 1] as const
+const SESSION_CACHE_FALLBACK_LIMITS = [PERSISTED_SESSION_LIMIT, 25, 10, 5, 1, 0] as const
 const SESSION_PERSIST_THROTTLE_MS = 2_000
 const MANAGED_CHATS_CACHE_SCOPE = "openchamber:managed-chats"
-const GLOBAL_SNAPSHOT_LIMITS = [200, 100, 50, 25, 10] as const
+const GLOBAL_SNAPSHOT_LIMITS = [200, 100, 50, 25, 10, 0] as const
 const GLOBAL_SNAPSHOT_MAX_CHARS = 256 * 1024
 const GLOBAL_SNAPSHOT_VERSION = 1
 
@@ -111,15 +112,44 @@ function recentSessionIds(sessions: readonly RecencyRecord[], limit: number): Se
   )
 }
 
-function selectRecentSessions<T extends RecencyRecord>(sessions: T[], limit: number): T[] {
-  if (sessions.length <= limit) return sessions
-  const recentIds = recentSessionIds(sessions, limit)
-  return sessions.filter((session) => recentIds.has(session.id))
+type RetainedIds = ReadonlySet<string> | null
+
+function withSidebarSessions(ids: Set<string>, sessions: readonly RecencyRecord[], retained: RetainedIds): Set<string> {
+  if (!retained || retained.size === 0) return ids
+  for (const session of sessions) if (retained.has(session.id)) ids.add(session.id)
+  return ids
 }
 
-function selectRecentSessionsWithAncestors<T extends RecencyRecord>(sessions: T[], limit: number): T[] {
+function storedSessionIds(key: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
+    const records = Array.isArray(parsed) ? parsed : z.object({ sessions: z.array(z.unknown()) }).safeParse(parsed).data?.sessions ?? []
+    return records.flatMap((record) => z.object({ id: z.string() }).safeParse(record).data?.id ?? [])
+  } catch {
+    return []
+  }
+}
+
+function retainedIdsFor(key: string, sessions: readonly RecencyRecord[]): readonly string[] {
+  const present = new Set(sessions.map((session) => session.id))
+  return (getSidebarRetainedSessionIds() ?? storedSessionIds(key)).filter((id) => present.has(id))
+}
+
+function retainedPrefixes(ids: readonly string[]): RetainedIds[] {
+  const prefixes: RetainedIds[] = [new Set(ids)]
+  for (let length = Math.floor(ids.length / 2); length >= 1; length = Math.floor(length / 2)) prefixes.push(new Set(ids.slice(0, length)))
+  return prefixes
+}
+
+function selectRecentSessions<T extends RecencyRecord>(sessions: T[], limit: number, retained: RetainedIds = null): T[] {
   if (sessions.length <= limit) return sessions
-  const keptIds = recentSessionIds(sessions, limit)
+  const keptIds = withSidebarSessions(recentSessionIds(sessions, limit), sessions, retained)
+  return sessions.filter((session) => keptIds.has(session.id))
+}
+
+function selectRecentSessionsWithAncestors<T extends RecencyRecord>(sessions: T[], limit: number, retained: RetainedIds = null): T[] {
+  if (sessions.length <= limit) return sessions
+  const keptIds = withSidebarSessions(recentSessionIds(sessions, limit), sessions, retained)
   const byId = new Map(sessions.map((session) => [session.id, session]))
   for (const id of [...keptIds]) {
     let parentID = byId.get(id)?.parentID
@@ -168,7 +198,8 @@ function tryWriteCacheValue<T>(key: string, legacyKey: string, value: T): boolea
 }
 
 function writeSessionCache(key: string, legacyKey: string, sessions: Session[]): void {
-  const recentSessions = selectRecentSessions(sessions, PERSISTED_SESSION_LIMIT).map(toPersistedSession)
+  const prefixes = retainedPrefixes(retainedIdsFor(key, sessions))
+  const recentSessions = selectRecentSessions(sessions, PERSISTED_SESSION_LIMIT, prefixes[0]).map(toPersistedSession)
   if (tryWriteCacheValue(key, legacyKey, recentSessions)) return
 
   try {
@@ -179,7 +210,9 @@ function writeSessionCache(key: string, legacyKey: string, sessions: Session[]):
   }
 
   for (const limit of SESSION_CACHE_FALLBACK_LIMITS) {
-    if (tryWriteCacheValue(key, legacyKey, selectRecentSessions(recentSessions, limit))) return
+    for (const retained of limit === 0 ? prefixes : prefixes.slice(0, 1)) {
+      if (tryWriteCacheValue(key, legacyKey, selectRecentSessions(recentSessions, limit, retained))) return
+    }
   }
 
   tryWriteCacheValue(key, legacyKey, [])
@@ -225,7 +258,10 @@ function cancelPendingSessionWrites(runtimeKey: string): void {
   }
 }
 
-subscribeRuntimeEndpointWillChange(({ previousRuntimeKey }) => cancelPendingSessionWrites(previousRuntimeKey))
+subscribeRuntimeEndpointWillChange(({ previousRuntimeKey }) => {
+  cancelPendingSessionWrites(previousRuntimeKey)
+  clearSidebarRetainedSessionIds()
+})
 
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", flushPendingSessionWrites, { capture: true })
@@ -336,22 +372,25 @@ function isGlobalSnapshotSession(session: Session): boolean {
 
 function writeGlobalSessionSnapshot(key: string, runtimeKey: string, sessions: Session[]): void {
   const eligible = sessions.filter(isGlobalSnapshotSession)
+  const prefixes = retainedPrefixes(retainedIdsFor(key, eligible))
   let removedStale = false
   for (const limit of GLOBAL_SNAPSHOT_LIMITS) {
-    const serialized = JSON.stringify({
-      version: GLOBAL_SNAPSHOT_VERSION,
-      runtimeKey,
-      sessions: selectRecentSessionsWithAncestors(eligible, limit).map(toPersistedSession),
-    })
-    countSyncPersistenceSerialization(serialized)
-    if (serialized.length > GLOBAL_SNAPSHOT_MAX_CHARS) continue
-    if (tryWriteSerialized(key, serialized)) return
-    if (removedStale) continue
-    removedStale = true
-    try {
-      localStorage.removeItem(key)
-    } catch {
-      return
+    for (const retained of limit === 0 ? prefixes : prefixes.slice(0, 1)) {
+      const serialized = JSON.stringify({
+        version: GLOBAL_SNAPSHOT_VERSION,
+        runtimeKey,
+        sessions: selectRecentSessionsWithAncestors(eligible, limit, retained).map(toPersistedSession),
+      })
+      countSyncPersistenceSerialization(serialized)
+      if (serialized.length > GLOBAL_SNAPSHOT_MAX_CHARS) continue
+      if (tryWriteSerialized(key, serialized)) return
+      if (removedStale) continue
+      removedStale = true
+      try {
+        localStorage.removeItem(key)
+      } catch {
+        return
+      }
     }
   }
   try {
@@ -367,7 +406,8 @@ export function readGlobalSessionSnapshot(): Session[] {
   const key = globalSnapshotKey(runtimeKey)
   const pending = pendingSessionWrites.get(key)
   if (pending) {
-    return selectRecentSessionsWithAncestors(pending.sessions.filter(isGlobalSnapshotSession), GLOBAL_SNAPSHOT_LIMITS[0])
+    const eligible = pending.sessions.filter(isGlobalSnapshotSession)
+    return selectRecentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0], retainedPrefixes(retainedIdsFor(key, eligible))[0])
   }
   let raw: string | null
   try {

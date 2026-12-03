@@ -5,12 +5,16 @@ import { closeAllBackLayers } from '@/lib/mobileBackLayers';
 import type { MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
 import { useUIStore } from '@/stores/useUIStore';
 
+import { clearSidebarFocus, focusSidebarSection } from '@/components/session/sidebar/sections/sectionActions';
+
 import { useDeepLinkHandlers } from './deepLinkNavigation';
+import type { SessionsFilter } from './deepLinks';
 
 type SettingsPage = Parameters<ReturnType<typeof useUIStore.getState>['setSettingsPage']>[0];
 
 type MobileShell = {
   isTabletLayout: boolean;
+  workspaceAsPanel: boolean;
   setSidebarOpen: (open: boolean) => void;
   setSessionsSheetOpen: (open: boolean) => void;
   setWorkspaceTab: (tab: MobileWorkspaceTab) => void;
@@ -26,9 +30,9 @@ type MobileShell = {
 };
 
 export function useMobileDeepLinkHandlers({
-  isTabletLayout, setSidebarOpen, setSessionsSheetOpen, setWorkspaceTab, setWorkspaceOpen, setOpenReceivedPage,
+  isTabletLayout, workspaceAsPanel, setSidebarOpen, setSessionsSheetOpen, setWorkspaceTab, setWorkspaceOpen, setOpenReceivedPage,
   openSurface, openFilesSurface, openChangesSurface, openSettingsSurface, closeSurface, closeGuestPage, closeWorkspace,
-}: MobileShell): void {
+}: MobileShell): () => void {
   const handlers = React.useMemo(
     () => ({
       showChat: () => {
@@ -40,7 +44,16 @@ export function useMobileDeepLinkHandlers({
         setSessionsSheetOpen(false);
         useUIStore.getState().setRunOverviewKey(null);
       },
-      openSessions: () => {
+      openSessions: (filter?: SessionsFilter) => {
+        if (filter === 'attention') {
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          focusSidebarSection(filter);
+          closeAllBackLayers();
+          setOpenReceivedPage(null);
+          closeSurface();
+          closeGuestPage();
+          if (!workspaceAsPanel) closeWorkspace();
+        } else clearSidebarFocus();
         if (isTabletLayout) setSidebarOpen(true);
         else setSessionsSheetOpen(true);
       },
@@ -66,8 +79,9 @@ export function useMobileDeepLinkHandlers({
     }),
     [
       closeGuestPage, closeSurface, closeWorkspace, isTabletLayout, openChangesSurface, openFilesSurface, openSettingsSurface,
-      openSurface, setOpenReceivedPage, setSessionsSheetOpen, setSidebarOpen, setWorkspaceOpen, setWorkspaceTab,
+      openSurface, setOpenReceivedPage, setSessionsSheetOpen, setSidebarOpen, setWorkspaceOpen, setWorkspaceTab, workspaceAsPanel,
     ],
   );
   useDeepLinkHandlers(handlers);
+  return handlers.showChat;
 }

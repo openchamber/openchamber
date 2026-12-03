@@ -10,17 +10,11 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { hasTextSelectionInside } from '@/lib/textSelection';
 import { DiffCount } from '@/components/ui/diff-count';
-
-const getDisplayFileName = (file: string): string => {
-    const normalized = file.replace(/\\/g, '/');
-    const segments = normalized.split('/').filter(Boolean);
-    return segments.at(-1) ?? file;
-};
-
-const CHANGED_FILE_CHIP_CLASS_NAME = 'inline-flex max-w-full items-center gap-1.5 rounded-lg oc-tile px-2 py-1 text-xs text-muted-foreground';
-const CHANGED_FILE_CHIP_HOVER_CLASS_NAME = 'oc-tile-hover';
-const CHANGED_FILE_CHIP_STYLE = { lineHeight: 'round(1.35em, 1px)' };
-const CHANGED_FILE_CHIP_BUTTON_CLASS_NAME = 'inline-flex h-8 max-w-full cursor-pointer items-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
+import { useKeepFocusedElementInView } from '@/hooks/useKeepFocusedElementInView';
+import {
+    getDisplayFileName, CHANGED_FILE_CHIP_BUTTON_CLASS_NAME, CHANGED_FILE_CHIP_CLASS_NAME,
+    CHANGED_FILE_CHIP_HOVER_CLASS_NAME, CHANGED_FILE_CHIP_LIMIT, CHANGED_FILE_CHIP_STYLE,
+} from './changedFileChip';
 
 const TurnChangedFileChipContent = React.memo(({ file, interactive = false }: { file: TurnChangedFile; interactive?: boolean }) => (
     <span
@@ -93,32 +87,14 @@ const InteractiveTurnChangedFilePills = React.memo(({ files, turnId }: { files: 
     );
 });
 
-const CHANGED_FILE_CHIP_LIMIT = 4;
-
-export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn }: { files?: TurnChangedFile[]; turnId?: string; isLatestTurn: boolean }) => {
+function ChangedFileOverflow({ expanded, hiddenCount, onToggle }: { expanded: boolean; hiddenCount: number; onToggle: () => void }) {
     const { t } = useI18n();
-    const [expanded, setExpanded] = React.useState(false);
     const toggleRef = React.useRef<HTMLButtonElement>(null);
-    React.useLayoutEffect(() => {
-        const toggle = toggleRef.current;
-        if (!expanded && toggle && toggle.ownerDocument.activeElement === toggle) {
-            toggle.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        }
-    }, [expanded]);
-    if (!files || files.length === 0) return null;
-
-    const hiddenCount = files.length - CHANGED_FILE_CHIP_LIMIT;
-    const renderFiles = (visibleFiles: TurnChangedFile[]) => isLatestTurn || turnId
-        ? <InteractiveTurnChangedFilePills files={visibleFiles} turnId={isLatestTurn ? undefined : turnId} />
-        : <StaticTurnChangedFilePills files={visibleFiles} />;
-    if (hiddenCount <= 0) return renderFiles(files);
-
+    useKeepFocusedElementInView(toggleRef, !expanded);
     const label = expanded
         ? t('chat.changedFiles.actions.showFewer')
         : t('chat.changedFiles.actions.otherFiles', { count: hiddenCount });
     return (
-        <>
-            {renderFiles(expanded ? files : files.slice(0, CHANGED_FILE_CHIP_LIMIT))}
             <HoverTooltip label={label}>
                 <button
                     ref={toggleRef}
@@ -128,7 +104,7 @@ export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn }:
                     aria-label={label}
                     onClick={(event) => {
                         event.stopPropagation();
-                        setExpanded((value) => !value);
+                        onToggle();
                     }}
                 >
                     <span className={cn(CHANGED_FILE_CHIP_CLASS_NAME, CHANGED_FILE_CHIP_HOVER_CLASS_NAME)} style={CHANGED_FILE_CHIP_STYLE}>
@@ -140,6 +116,19 @@ export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn }:
                     </span>
                 </button>
             </HoverTooltip>
-        </>
     );
+}
+
+export const TurnChangedFilePills = React.memo(({ files, turnId, isLatestTurn }: { files?: TurnChangedFile[]; turnId?: string; isLatestTurn: boolean }) => {
+    const [expanded, setExpanded] = React.useState(false);
+    if (!files || files.length === 0) return null;
+
+    const hiddenCount = files.length - CHANGED_FILE_CHIP_LIMIT;
+    const visibleFiles = expanded || hiddenCount <= 0 ? files : files.slice(0, CHANGED_FILE_CHIP_LIMIT);
+    return <>
+        {isLatestTurn || turnId
+            ? <InteractiveTurnChangedFilePills files={visibleFiles} turnId={isLatestTurn ? undefined : turnId} />
+            : <StaticTurnChangedFilePills files={visibleFiles} />}
+        {hiddenCount > 0 && <ChangedFileOverflow expanded={expanded} hiddenCount={hiddenCount} onToggle={() => setExpanded((value) => !value)} />}
+    </>;
 });

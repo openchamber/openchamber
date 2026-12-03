@@ -1,0 +1,46 @@
+import crypto from 'node:crypto';
+import type { BearerRequest, RemoteClient } from './contracts.js';
+import { hasRelayProvenance } from '../relay/provenance.js';
+
+export const DESKTOP_LOCAL_CLIENT_ID = 'desktop-local';
+
+let trustedToken: Buffer | null = null;
+let issuedAt: string | null = null;
+
+export const issueDesktopLocalClientToken = (): string => {
+  const token = `oc_client_desktop_${crypto.randomBytes(32).toString('base64url')}`;
+  trustedToken = Buffer.from(token);
+  issuedAt = new Date().toISOString();
+  return token;
+};
+
+export const desktopLocalClient = (): RemoteClient => ({
+  id: DESKTOP_LOCAL_CLIENT_ID,
+  label: 'Desktop window',
+  createdAt: issuedAt ?? new Date(0).toISOString(),
+  lastUsedAt: null,
+  revokedAt: null,
+  expiresAt: null,
+  clientKind: 'desktop-local',
+  authMethod: null,
+  pairingId: null,
+  deviceName: null,
+  devicePlatform: null,
+  deviceModel: null,
+  appVersion: null,
+  usesRelay: false,
+  localOnly: false,
+  lastTransport: 'direct',
+});
+
+const isLoopbackPeer = (address: string | null | undefined) => {
+  const peer = (address ?? '').trim().toLowerCase();
+  const unmapped = peer.startsWith('::ffff:') && peer.includes('.') ? peer.slice(7) : peer;
+  return unmapped === '::1' || unmapped.startsWith('127.');
+};
+
+export const isDesktopLocalClientRequest = (token: string, req: BearerRequest | null | undefined): boolean => {
+  if (!trustedToken || !req || hasRelayProvenance(req) || !isLoopbackPeer(req.socket?.remoteAddress)) return false;
+  const candidate = Buffer.from(token);
+  return candidate.length === trustedToken.length && crypto.timingSafeEqual(candidate, trustedToken);
+};

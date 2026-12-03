@@ -9,7 +9,7 @@ const APP_FILES = [
   'dist-bundle/entry.mjs',
   'dist-bundle/main.mjs',
   'dist-bundle/early-startup.mjs',
-  'preload.mjs',
+  'preload.cjs',
   'browser-panel-preload.cjs',
   'package.json',
 ];
@@ -34,6 +34,7 @@ const REQUIRED_UNPACKED_FILES = [
   `${WEB_PACKAGE}/build/server/lib/git/repository-credential-helper.js`,
   `${WEB_PACKAGE}/build/server/lib/git/repository-credential-helper-runtime.js`,
   `${WEB_PACKAGE}/build/server/built-in-extensions/registry.json`,
+  'node_modules/piper-phonemize-node/espeak-ng-data/phontab',
 ];
 
 const requiredUnpackedFiles = ({ platform = process.platform, arch = process.arch } = {}) => (

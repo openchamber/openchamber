@@ -4,6 +4,7 @@ import { isOpencodeNotFound, opencodeClient } from '@/lib/opencode/client';
 import { useChatTimelineScroll, type LinkedMessageState } from '@/hooks/useChatTimelineScroll';
 import { useI18n } from '@/lib/i18n';
 import type { MessageListHandle } from '../MessageList';
+import type { UseChatTimelineControllerResult } from '../hooks/useChatTimelineController';
 import type { TimelineRevealGate } from '../timelineRevealGate';
 
 const CHAT_FORCE_SCROLL_BOTTOM_EVENT = 'openchamber:chat-force-scroll-bottom';
@@ -32,11 +33,11 @@ export const useColumnTimelineScroll = ({
     const handleActiveTurnChange = React.useCallback((turnId: string | null) => {
         activeTurnChangeRef.current(turnId);
     }, []);
-    const loadHistoryUntilMessageRef = React.useRef<(messageId: string, maxBatches: number) => Promise<boolean>>(async () => false);
+    const loadHistoryUntilMessageRef = React.useRef<UseChatTimelineControllerResult['loadHistoryUntilMessage']>(async () => false);
     const currentSessionKeyRef = React.useRef(currentSessionKey);
     currentSessionKeyRef.current = currentSessionKey;
-    const loadHistoryUntilMessage = React.useCallback(
-        (messageId: string, maxBatches: number) => loadHistoryUntilMessageRef.current(messageId, maxBatches),
+    const loadHistoryUntilMessage = React.useCallback<UseChatTimelineControllerResult['loadHistoryUntilMessage']>(
+        (messageId, options) => loadHistoryUntilMessageRef.current(messageId, options),
         [],
     );
     const handleLinkedMessageMissing = React.useCallback(() => {

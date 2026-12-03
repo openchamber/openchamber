@@ -84,6 +84,17 @@ const forEachAncestorId = (sessionId: string, visit: (ancestorId: string) => voi
   }
 };
 
+export const collectSessionAndAncestorIds = (
+  sessionId: string,
+  resolveParentId: SessionParentResolver = resolveSessionParentId,
+): string[] => {
+  const ids = [sessionId];
+  forEachAncestorId(sessionId, (ancestorId) => {
+    ids.push(ancestorId);
+  }, resolveParentId);
+  return ids;
+};
+
 const hasDescendantIn = (
   sessionId: string,
   candidateIds: Iterable<string>,
@@ -107,23 +118,6 @@ const hasSelfOrDescendant = (
 ): boolean => (
   candidates.size > 0 && (candidates.has(sessionId) || hasDescendantIn(sessionId, candidates.keys(), resolveParentId))
 );
-
-export const anySessionOrDescendantIn = (
-  sessionIds: ReadonlySet<string>,
-  candidates: ReadonlySet<string> | ReadonlyMap<string, unknown>,
-  resolveParentId: SessionParentResolver = resolveSessionParentId,
-): boolean => {
-  if (sessionIds.size === 0 || candidates.size === 0) return false;
-  for (const candidateId of candidates.keys()) {
-    if (sessionIds.has(candidateId)) return true;
-    let found = false;
-    forEachAncestorId(candidateId, (ancestorId) => {
-      if (sessionIds.has(ancestorId)) found = true;
-    }, resolveParentId);
-    if (found) return true;
-  }
-  return false;
-};
 
 export const hasActiveSubagent = (
   sessionId: string,
@@ -471,6 +465,11 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
       if (sessionID) {
         observe(sessionID, payload.type === 'session.error' ? 'failed' : 'completed');
         settle(sessionID);
+        if (payload.type === 'session.error') {
+          for (const id of collectSessionAndAncestorIds(sessionID)) {
+            orderingMutations.push({ type: 'promote', sessionId: id });
+          }
+        }
       }
       continue;
     }

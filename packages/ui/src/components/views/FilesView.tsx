@@ -2,7 +2,6 @@ import { renderFileContent } from './files/view/renderFileContent';
 import { renderFileExtensionNotice } from './files/view/renderFileExtensionNotice';
 import { renderFileSourceEditor } from './files/view/renderFileSourceEditor';
 import { renderFileHtmlPreview } from './files/view/renderFileHtmlPreview';
-import { renderFileHtmlUnavailable } from './files/view/renderFileHtmlUnavailable';
 import { renderFileMarkdownPreview } from './files/view/renderFileMarkdownPreview';
 import { renderFileDiscardDialog } from './files/view/renderFileDiscardDialog';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -126,7 +125,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const fileEditorExtensions = useFileEditorExtensions({ editor, fileComments, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, t });
   const fileAssets = useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, isMobile, runtime, t });
   const artifacts = useArtifactPreview({
-    draft, fileAssets, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes,
+    draft, fileAssets, fileSaving, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes,
     files, t,
   });
   useFileImageLoading({ fileDocument, fileKinds, scope, tabs, files, t });
@@ -146,16 +145,15 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const markdownContent = () => renderFileMarkdownPreview({
     fileComments, fileDocument, fileEditorExtensions, filePreviewRendering, markdownPreview, tabs, t,
   });
-  const htmlUnavailableContent = () => renderFileHtmlUnavailable({ tabs, viewModes, t });
   const htmlContent = () => renderFileHtmlPreview({ fileAssets, fileDocument, tabs, runtime, t });
   const sourceEditor = () => renderFileSourceEditor({
-    draft, editor, fileComments, fileDocument, fileEditorExtensions, fileKinds, filePreviewRendering, mobileKeyboard,
+    draft, editor, fileSaving, fileComments, fileDocument, fileEditorExtensions, fileKinds, filePreviewRendering, mobileKeyboard,
     navigationMask, isMobile, t, visible,
   });
   const extensionNotice = renderFileExtensionNotice({ fileCanvas, fileKinds, t });
   const content = renderFileContent({
     artifacts, diagram, draft, fileAssets, fileCanvas, fileDocument, fileKinds, filePreviewModes, filePreviewRendering,
-    tabs, viewModes, htmlContent, htmlUnavailableContent, markdownContent, sourceEditor, t,
+    tabs, viewModes, htmlContent, markdownContent, sourceEditor, t,
   });
   const fileViewer = renderFileViewer({
     commentPanel: fileComments.wholeFileCommentPanel, content, discardDialog, extensionNotice,

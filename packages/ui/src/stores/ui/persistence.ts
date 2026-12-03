@@ -19,7 +19,7 @@ import type { LegacyZoneSizes, UIStore } from './types';
 const uiStorePersistOptions = {
   name: 'ui-store',
   storage: createDeferredSafeJSONStorage(),
-  version: 31,
+  version: 32,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
@@ -48,8 +48,12 @@ const uiStorePersistOptions = {
     }
 
     if (version < 30) {
-      state.chatWidth = state.wideChatLayoutEnabled === true ? 'full' : 'default';
+      state.chatWidth = state.wideChatLayoutEnabled === true ? 'wider' : 'default';
       delete state.wideChatLayoutEnabled;
+    }
+
+    if (version < 32 && state.chatWidth === 'full') {
+      state.chatWidth = 'wider';
     }
 
     if (version < 21 && state.workStatusHiddenSectionsExplicit !== true) {
@@ -233,6 +237,15 @@ const uiStorePersistOptions = {
       if (state.gitChangesViewMode !== 'flat' && state.gitChangesViewMode !== 'tree') {
         state.gitChangesViewMode = 'flat';
       }
+      if (
+        state.lastGitPanelScope !== 'working'
+        && state.lastGitPanelScope !== 'branch'
+        && state.lastGitPanelScope !== 'commit'
+        && state.lastGitPanelScope !== 'pr'
+        && state.lastGitPanelScope !== 'turn'
+      ) {
+        state.lastGitPanelScope = 'working';
+      }
     }
 
     delete state.linearIssueListStatus;
@@ -371,6 +384,7 @@ const uiStorePersistOptions = {
     diffFileTreeWidth: state.diffFileTreeWidth,
     walkthroughTocWidth: state.walkthroughTocWidth,
     gitChangesViewMode: state.gitChangesViewMode,
+    lastGitPanelScope: state.lastGitPanelScope,
     toolJsonViewMode: state.toolJsonViewMode,
     nativeNotificationsEnabled: state.nativeNotificationsEnabled,
     notificationMode: state.notificationMode,
@@ -396,7 +410,6 @@ const uiStorePersistOptions = {
     agentScheduleToolEnabled: state.agentScheduleToolEnabled,
     agentWebToolEnabled: state.agentWebToolEnabled,
     messageSearchEnabled: state.messageSearchEnabled,
-    messageSearchReasoningEnabled: state.messageSearchReasoningEnabled,
     browserProvider: state.browserProvider,
     agentMemoryToolEnabled: state.agentMemoryToolEnabled,
     agentKnowledgeToolEnabled: state.agentKnowledgeToolEnabled,
@@ -427,6 +440,7 @@ const uiStorePersistOptions = {
     copyMessagesAsPlainText: state.copyMessagesAsPlainText,
     selectionApprovalText: state.selectionApprovalText,
     showToolFileIcons: state.showToolFileIcons,
+    showLiveActivityPreview: state.showLiveActivityPreview,
     showTurnChangedFiles: state.showTurnChangedFiles,
     keepEarlierReplies: state.keepEarlierReplies,
     timeFormatPreference: state.timeFormatPreference,
@@ -442,6 +456,7 @@ const uiStorePersistOptions = {
     showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
     allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
     savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+    keepModelOnAgentSwitch: state.keepModelOnAgentSwitch,
     draftStartersVisible: state.draftStartersVisible,
     shortcutOverrides: state.shortcutOverrides,
     fileEditorKeymap: state.fileEditorKeymap,

@@ -2,6 +2,8 @@ import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { reconcileExternallyDeletedSession } from '@/sync/session-actions';
+import { getIndexedParentId } from '@/sync/session-children-window';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import {
@@ -34,6 +36,7 @@ export const useAuthoritativeSessionCleanup = (args: {
       const spaceId = spaceIdOfDirectory(identity.directory);
       const space = spaceId === null ? null : spaces.get(spaceId);
       if (space && space.state !== 'complete') continue;
+      if (areChildSessionsWindowed() && spaceId === null && getIndexedParentId(identity.sessionId) !== null) continue;
       reconcileExternallyDeletedSession({ runtimeKey, ...identity });
     }
     baselineRef.current = { runtimeKey, identities: current };

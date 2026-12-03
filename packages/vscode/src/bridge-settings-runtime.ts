@@ -11,16 +11,20 @@ import { createProjectSetupStore } from './bridge-project-setup-runtime';
 import { execGit } from './bridge-git-process-runtime';
 import { createMagicPromptService, repositoryOfGitResult, workspaceProjectsOf } from './magic-prompts';
 import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
+import { withSettingsFileLock } from '../../web/server/lib/settings/settings-lock.js';
+import { publishSettingsFile } from '../../web/server/lib/settings/settings-publication.js';
 import { resolveWorkspaceFolders } from './workspaceResolver';
 import { dropUnorderedSessionCostChanges } from './settings-session-cost';
 import {
   buildPreferencesFields,
+  withoutRetiredSettings,
   flattenPreferences,
   instancePartOf,
   legacySettingsDocumentOf,
   profilePartOf,
   parsePreferencesDocument,
   preferencesFilePathFor,
+  readSettingsFileTextSync,
   seedPreferencesFrom,
   serializePreferencesDocument,
   type PreferenceFields,
@@ -130,6 +134,26 @@ const inferSkillScopeAndSourceFromLocation = (location: string, workingDirectory
   return { scope: 'user', source };
 };
 
+export const loadSkillBody = async (
+  ctx: BridgeContext | undefined,
+  skill: DiscoveredSkill,
+  workingDirectory?: string,
+  trust: OpenCodeTrustGuard = openCodeTrust,
+): Promise<DiscoveredSkill> => {
+  const apiUrl = ctx?.manager?.getApiUrl();
+  if (skill.path !== BUILT_IN_SKILL_LOCATION || skill.content || !apiUrl) return skill;
+  const route = `/api/experimental/skill/${encodeURIComponent(skill.id ?? skill.name)}/file/SKILL.md`;
+  if (await checkOpenCodeDirectoryTrust(workingDirectory, { path: route, trust })) return skill;
+  const headers = new Headers(ctx?.manager?.getOpenCodeAuthHeaders());
+  if (workingDirectory) headers.set('x-opencode-directory', encodeURIComponent(workingDirectory));
+  try {
+    const response = await fetch(new URL(route, apiUrl).toString(), { headers, signal: AbortSignal.timeout(8_000) });
+    return response.ok ? { ...skill, content: await response.text() } : skill;
+  } catch {
+    return skill;
+  }
+};
+
 export const fetchOpenCodeSkillsFromApi = async (
   ctx: BridgeContext | undefined,
   workingDirectory?: string,
@@ -205,14 +229,23 @@ export const fetchOpenCodeSkillsFromApi = async (
   }
 };
 
-const readSettingsJsonFromDisk = (): Record<string, unknown> => {
+const setAsideSettingsFiles: string[] = [];
+
+export const withSetAsideSettingsFiles = <Response extends { data?: unknown }>(response: Response): Response => {
+  if (setAsideSettingsFiles.length === 0 || !response.data || typeof response.data !== 'object') return response;
+  return { ...response, data: { ...response.data, settingsFilesSetAside: setAsideSettingsFiles.splice(0) } };
+};
+
+type SettingsTextReader = (filePath: string) => string;
+
+const readSettingsJsonFromDisk = (readText: SettingsTextReader): Record<string, unknown> | null => {
   let parsed: unknown;
   try {
     // SAFETY: JSON.parse returns untyped data; the check below keeps only a plain object.
-    parsed = JSON.parse(fs.readFileSync(OPENCHAMBER_SHARED_SETTINGS_PATH, 'utf8')) as unknown;
+    parsed = JSON.parse(readText(OPENCHAMBER_SHARED_SETTINGS_PATH)) as unknown;
   } catch (error) {
     // SAFETY: fs errors carry a `code` string; anything else is a read failure.
-    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return {};
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
     throw error;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -229,13 +262,12 @@ type PreferencesReadResult =
   | { status: 'missing' }
   | { status: 'unreadable'; reason: string };
 
-let preferencesUnavailable = false;
 let preferencesUnavailableLogged = false;
 
-const readPreferencesFromDisk = (): PreferencesReadResult => {
+const readPreferencesFromDisk = (readText: SettingsTextReader): PreferencesReadResult => {
   let result: PreferencesReadResult;
   try {
-    const parsed = parsePreferencesDocument(fs.readFileSync(OPENCHAMBER_PREFERENCES_PATH, 'utf8'));
+    const parsed = parsePreferencesDocument(readText(OPENCHAMBER_PREFERENCES_PATH));
     result = parsed.ok ? { status: 'ok', fields: parsed.fields } : { status: 'unreadable', reason: parsed.reason };
   } catch (error) {
     // SAFETY: fs errors carry a `code` string; anything else is reported by message.
@@ -246,129 +278,127 @@ const readPreferencesFromDisk = (): PreferencesReadResult => {
   }
 
   if (result.status === 'unreadable') {
-    preferencesUnavailable = true;
     if (!preferencesUnavailableLogged) {
       preferencesUnavailableLogged = true;
       console.warn(`[OpenChamber] ${OPENCHAMBER_PREFERENCES_PATH} could not be read (${result.reason}); profile settings are unavailable until the file is fixed or removed.`);
     }
-  } else {
-    preferencesUnavailable = false;
   }
   return result;
 };
 
-const writeJsonAtomic = async (filePath: string, text: string): Promise<void> => {
-  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    await fs.promises.writeFile(tmp, text, 'utf8');
-    await fs.promises.rename(tmp, filePath);
-  } catch (error) {
-    await fs.promises.rm(tmp, { force: true }).catch(() => {});
-    throw error;
-  }
-};
+let instanceRecoveryPending = false;
+let migratedGlobalState = false;
 
-const writeJsonAtomicSync = (filePath: string, text: string): void => {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, filePath);
-  } catch (error) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // Nothing more to clean up.
-    }
-    throw error;
-  }
-};
-
-const readSharedSettingsFromDisk = (): Record<string, unknown> => {
-  const settings = readSettingsJsonFromDisk();
-  let preferences = readPreferencesFromDisk();
-  if (preferences.status === 'missing') {
-    const seeded = seedPreferencesFrom(stripDerived(settings), Date.now());
-    try {
-      writeJsonAtomicSync(OPENCHAMBER_PREFERENCES_PATH, serializePreferencesDocument(seeded));
-    } catch (error) {
-      console.warn('[OpenChamber] Failed to seed preferences.json:', error instanceof Error ? error.message : String(error));
-    }
-    preferences = { status: 'ok', fields: seeded };
-  }
-  if (preferences.status !== 'ok') {
-    return settings;
-  }
-  return { ...settings, ...flattenPreferences(preferences.fields, VSCODE_SETTINGS_SURFACE) };
+const readSharedSettingsFromDisk = (ctx?: BridgeContext, recover = false) => {
+  let blankSettings = false;
+  let blankPreferences = false;
+  const readText: SettingsTextReader = (filePath) => readSettingsFileTextSync(
+    filePath,
+    recover ? (name) => {
+      if (filePath === OPENCHAMBER_SHARED_SETTINGS_PATH) instanceRecoveryPending = true;
+      setAsideSettingsFiles.push(name);
+    } : undefined,
+    () => {
+      if (filePath === OPENCHAMBER_SHARED_SETTINGS_PATH) blankSettings = true;
+      else blankPreferences = true;
+    },
+  );
+  const onDisk = readSettingsJsonFromDisk(readText);
+  if (onDisk !== null) instanceRecoveryPending = false;
+  blankSettings ||= onDisk === null && instanceRecoveryPending;
+  if (recover && blankSettings && ctx?.context) migratedGlobalState = true;
+  const settings = onDisk ?? (blankSettings ? instancePartOf(globalStateSettingsOf(ctx)) : {});
+  const preferences = readPreferencesFromDisk(readText);
+  const fields = preferences.status === 'ok' ? preferences.fields : seedPreferencesFrom(stripDerived(settings), Date.now());
+  const document = preferences.status === 'unreadable'
+    ? settings
+    : { ...instancePartOf(settings), ...flattenPreferences(fields, VSCODE_SETTINGS_SURFACE) };
+  return { settings, preferences, fields, document, blankSettings, blankPreferences };
 };
 
 const writeSharedSettingsToDisk = async (
   document: Record<string, unknown>,
+  snapshot: ReturnType<typeof readSharedSettingsFromDisk>,
   changedKeys: Iterable<string> | null = null,
 ): Promise<void> => {
-  const preferences = readPreferencesFromDisk();
-  if (preferencesUnavailable) {
+  if (snapshot.preferences.status === 'unreadable') {
     console.warn('[OpenChamber] preferences.json is unreadable; profile settings were not saved.');
-    const onDisk = readSettingsJsonFromDisk();
-    await writeJsonAtomic(OPENCHAMBER_SHARED_SETTINGS_PATH, JSON.stringify({
+    await publishSettingsFile(OPENCHAMBER_SHARED_SETTINGS_PATH, JSON.stringify({
       ...instancePartOf(document),
-      ...profilePartOf(onDisk),
+      ...profilePartOf(snapshot.settings),
     }, null, 2));
+    instanceRecoveryPending = false;
     return;
   }
-  const previousFields = preferences.status === 'ok' ? preferences.fields : {};
-  const nextFields = buildPreferencesFields(previousFields, document, Date.now(), {
+  const nextFields = buildPreferencesFields(snapshot.fields, document, Date.now(), {
     surface: VSCODE_SETTINGS_SURFACE,
     changedKeys,
   });
-  await writeJsonAtomic(OPENCHAMBER_PREFERENCES_PATH, serializePreferencesDocument(nextFields));
-  await writeJsonAtomic(OPENCHAMBER_SHARED_SETTINGS_PATH, JSON.stringify(legacySettingsDocumentOf(document, nextFields), null, 2));
+  await publishSettingsFile(OPENCHAMBER_PREFERENCES_PATH, serializePreferencesDocument(nextFields));
+  await publishSettingsFile(OPENCHAMBER_SHARED_SETTINGS_PATH, JSON.stringify(legacySettingsDocumentOf(document, nextFields), null, 2));
+  instanceRecoveryPending = false;
 };
 
 const DERIVED_FIELDS = new Set(['themeVariant', 'lastDirectory']);
 
 const stripDerived = (source: Record<string, unknown>): Record<string, unknown> => {
-  const next: Record<string, unknown> = { ...source };
+  const next = withoutRetiredSettings(source);
   for (const key of DERIVED_FIELDS) {
     delete next[key];
   }
   return next;
 };
 
-let eagerMigrationAttempted = false;
+let initializingSettings: Promise<void> | null = null;
+let pendingMigrationContext: BridgeContext | undefined;
 
 const globalStateSettingsOf = (ctx?: BridgeContext) => stripDerived(
   ctx?.context?.globalState.get<Record<string, unknown>>(SETTINGS_KEY) || {},
 );
 
-const readPersistedSettingsFromDisk = (ctx?: BridgeContext) => {
-  const fromGlobalState = globalStateSettingsOf(ctx);
-  const fromDisk = stripDerived(readSharedSettingsFromDisk());
+const missingGlobalStateSettings = (snapshot: ReturnType<typeof readSharedSettingsFromDisk>, ctx?: BridgeContext) =>
+  migratedGlobalState || snapshot.blankSettings
+    ? {}
+    : Object.fromEntries(Object.entries(globalStateSettingsOf(ctx)).filter(([key]) => !Object.hasOwn(snapshot.document, key)));
 
-  if (!eagerMigrationAttempted) {
-    eagerMigrationAttempted = true;
-    const missingFromDisk: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(fromGlobalState)) {
-      if (!(key in fromDisk)) {
-        missingFromDisk[key] = value;
-      }
+const initializeSettings = (ctx?: BridgeContext) => {
+  if (ctx?.context) pendingMigrationContext = ctx;
+  if (initializingSettings) return;
+  const requestedContext = pendingMigrationContext;
+  pendingMigrationContext = undefined;
+  initializingSettings = withSettingsFileLock(OPENCHAMBER_SHARED_SETTINGS_PATH, async () => {
+    const migrationContext = pendingMigrationContext ?? requestedContext;
+    pendingMigrationContext = undefined;
+    if (!migrationContext?.context && readSharedSettingsFromDisk().blankSettings) return;
+    const snapshot = readSharedSettingsFromDisk(migrationContext, true);
+    const missing = missingGlobalStateSettings(snapshot, migrationContext);
+    if (Object.keys(missing).length > 0 || snapshot.blankSettings) {
+      await writeSharedSettingsToDisk({ ...missing, ...snapshot.document }, snapshot, Object.keys(missing));
+    } else if (snapshot.preferences.status === 'missing') {
+      await publishSettingsFile(OPENCHAMBER_PREFERENCES_PATH, serializePreferencesDocument(snapshot.fields));
     }
-    if (Object.keys(missingFromDisk).length > 0) {
-      void writeSharedSettingsToDisk({ ...fromDisk, ...missingFromDisk }).catch((error: unknown) => {
-        console.warn('[OpenChamber] Failed to migrate settings from globalState:', error instanceof Error ? error.message : String(error));
-      });
+    if (migrationContext?.context && snapshot.preferences.status !== 'unreadable') migratedGlobalState = true;
+  }).catch((error) => {
+    pendingMigrationContext = undefined;
+    console.warn('[OpenChamber] Failed to initialize shared settings:', error instanceof Error ? error.message : String(error));
+  }).finally(() => {
+    initializingSettings = null;
+    if (pendingMigrationContext) {
+      initializeSettings(pendingMigrationContext);
+      return initializingSettings;
     }
-  }
-
-  return { ...fromGlobalState, ...fromDisk };
+  });
 };
 
-const readPersistedSettings = (ctx?: BridgeContext) => {
+const readPersistedSettings = (ctx?: BridgeContext, allowInitialization = true) => {
   try {
-    const settings = readPersistedSettingsFromDisk(ctx);
+    const snapshot = readSharedSettingsFromDisk(ctx);
+    if (allowInitialization && (snapshot.blankSettings || snapshot.blankPreferences || snapshot.preferences.status === 'missing'
+      || (ctx?.context && !migratedGlobalState && snapshot.preferences.status !== 'unreadable'))) {
+      initializeSettings(ctx);
+    }
     settingsUnreadableLogged = false;
-    return settings;
+    return { ...missingGlobalStateSettings(snapshot, ctx), ...stripDerived(snapshot.document) };
   } catch (error) {
     if (!settingsUnreadableLogged) {
       settingsUnreadableLogged = true;
@@ -378,28 +408,38 @@ const readPersistedSettings = (ctx?: BridgeContext) => {
   }
 };
 
-export const readSettings = (ctx?: BridgeContext): Record<string, unknown> => {
-  const persisted = withoutSecretSettings(readPersistedSettings(ctx));
-  const persistedOpencodeBinary =
-    typeof persisted.opencodeBinary === 'string' ? String(persisted.opencodeBinary).trim() : '';
+const readWindowSettings = () => {
   const workspaceFolder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
   const themeVariant =
     vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Light ||
     vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrastLight
       ? 'light'
       : 'dark';
+  return { themeVariant, lastDirectory: workspaceFolder };
+};
 
+const settingsForWindow = (settings: Record<string, unknown>): Record<string, unknown> => {
+  const persisted = withoutSecretSettings(settings);
+  const persistedOpencodeBinary =
+    typeof persisted.opencodeBinary === 'string' ? String(persisted.opencodeBinary).trim() : '';
   return {
     ...persisted,
-    themeVariant,
-    lastDirectory: workspaceFolder,
+    ...readWindowSettings(),
     opencodeBinary: persistedOpencodeBinary || undefined,
   };
 };
 
+export const readSettings = (ctx?: BridgeContext) => settingsForWindow(readPersistedSettings(ctx));
+
+export const readSettingsForBridge = async (ctx?: BridgeContext): Promise<Record<string, unknown>> => {
+  const settings = readSettings(ctx);
+  if (!initializingSettings) return settings;
+  await initializingSettings;
+  return settingsForWindow(readPersistedSettings(ctx, false));
+};
+
 export const persistSettings = async (changes: Record<string, unknown>, ctx?: BridgeContext): Promise<Record<string, unknown>> => {
-  eagerMigrationAttempted = true;
-  const current = readSettings(ctx);
+  const windowSettings = readWindowSettings();
   const restChanges = filterPersistableSettingsChanges(stripDerived({ ...(changes || {}) }));
 
   const keysToClear = new Set<string>();
@@ -451,20 +491,24 @@ export const persistSettings = async (changes: Record<string, unknown>, ctx?: Br
     restChanges.opencodeBinary = restChanges.opencodeBinary.trim();
   }
 
-  const persistedCurrent = readPersistedSettingsFromDisk(ctx);
-  dropUnorderedSessionCostChanges(persistedCurrent, restChanges);
-  const persistable: Record<string, unknown> = { ...persistedCurrent, ...restChanges };
-  for (const key of keysToClear) {
-    delete persistable[key];
-  }
-
-  await writeSharedSettingsToDisk(persistable, [...Object.keys(restChanges), ...keysToClear]);
-  await ctx?.context?.globalState.update(SETTINGS_KEY, persistable);
+  const persistable = await withSettingsFileLock(OPENCHAMBER_SHARED_SETTINGS_PATH, async () => {
+    const snapshot = readSharedSettingsFromDisk(ctx, true);
+    const missing = missingGlobalStateSettings(snapshot, ctx);
+    const persistedCurrent = { ...missing, ...withoutRetiredSettings(snapshot.document) };
+    dropUnorderedSessionCostChanges(persistedCurrent, restChanges);
+    const next: Record<string, unknown> = { ...persistedCurrent, ...restChanges };
+    for (const key of keysToClear) {
+      delete next[key];
+    }
+    await writeSharedSettingsToDisk(next, snapshot, [...Object.keys(missing), ...Object.keys(restChanges), ...keysToClear]);
+    if (ctx?.context && snapshot.preferences.status !== 'unreadable') migratedGlobalState = true;
+    return next;
+  });
+  await ctx?.context?.globalState.update(SETTINGS_KEY, stripDerived(persistable));
 
   return {
     ...withoutSecretSettings(persistable),
-    themeVariant: current.themeVariant,
-    lastDirectory: current.lastDirectory,
+    ...windowSettings,
     opencodeBinary:
       typeof persistable.opencodeBinary === 'string' && persistable.opencodeBinary.length > 0
         ? persistable.opencodeBinary

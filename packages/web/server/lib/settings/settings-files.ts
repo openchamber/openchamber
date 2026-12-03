@@ -43,6 +43,8 @@ export const isAbandonedSettingsTempFile = (name: string, now: number) => {
   return match !== null && now - Number(match[1] ?? 0) > TEMP_FILE_IN_USE_MS;
 };
 
+export const isBlankSettingsText = (text: string) => /^[\s\0]*$/.test(text);
+
 export const isProfileSettingsKey = (key: string) => getSettingsScope(key) === 'profile';
 export const isDeviceSettingsKey = (key: string) => getSettingsScope(key) === 'device';
 export const isNotifiableSettingsKey = (key: string) => {
@@ -113,6 +115,7 @@ export const serializePreferencesDocument = (fields: PreferenceFields) => JSON.s
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null) => {
   const values: SettingsDocument = {};
   for (const [key, entry] of Object.entries(fields)) {
+    if (!isProfileSettingsKey(key)) continue;
     const own = surface && entry.surfaces ? entry.surfaces[surface] : undefined;
     if (own) {
       values[key] = own.value;

@@ -28,7 +28,18 @@ window options live in `early-startup.mjs` so the early window and any later
 main window are built from one definition; both bundles import that module at
 runtime rather than inlining it, or the handoff would see two copies.
 Window state is saved only while the main window is not minimized, so transient
-minimized bounds cannot replace the last normal size or maximized state.
+minimized bounds cannot replace the last normal size or maximized state. A
+maximized or fullscreen window saves the windowed size it had before, so
+un-maximizing after a restart returns to that size instead of the work area.
+State written by an older build while maximized or fullscreen holds only the
+maximized work-area or fullscreen display size and no `boundsSource`, so startup
+ignores that size once and opens the window at its default windowed size on the
+same display, picked by the saved rectangle; the next save records the windowed
+size again. On macOS Electron's `getNormalBounds()` keeps the frame from the
+app's last own resize, so a user resize followed by the green button or a
+title-bar zoom would report the older size; the windowed rectangle last read
+from the window wins there. Quit waits for a geometry write already started,
+including one from a window that has closed, before the process exits.
 
 Linux startup enables Chromium's speech-dispatcher backend before `ready` for
 Browser read-aloud. It uses the host's `libspeechd` and speech-dispatcher service
@@ -40,7 +51,8 @@ proceeds asynchronously, so shell startup files run while the window comes up.
 Startup callers share one probe and await its result before reading
 shell-provided server flags or importing the backend. The probe tries
 interactive login, then login-only on failure, with a five-second timeout per
-attempt. Text that shell startup files print to stdout before the environment
+attempt; a background job started by a startup file keeps running and does not
+hold the probe. Text that shell startup files print to stdout before the environment
 is discarded, so a banner never fuses with the first variable. Failure
 preserves the inherited process environment. Confirmed quit cancels an
 in-flight probe and waits for its process to exit.
@@ -60,14 +72,43 @@ direct child of that root, nothing is removed.
 
 On a plain local launch with packaged UI (no `OPENCHAMBER_SERVER_URL`, no
 remote or SSH default instance, local server not skipped) main navigates the
-splash to the application as soon as the login-shell probe has resolved,
-before the local server is imported, and the renderer parses, fetches and
-compiles the application while the server starts. The runtime values the
-application needs before any request (local origin, API base, client token,
-request headers) do not exist yet, so that document ends with a parser-blocking
-`<script src="/__runtime-config.js">`; main answers it once `activateMainWindow`
-has the resolved runtime (`packaged-runtime-config.mjs`). Module scripts run only
-after parsing ends, so no application code runs before the values are set.
+splash to the application at once, before the login-shell probe and before the
+local server is imported. The document ends with a parser-blocking
+`<script src="/__runtime-config.js">`, held until main has the runtime values
+(`packaged-runtime-config.mjs`). Main predicts them instead of waiting for the
+server (`local-runtime-preflight.mjs`): the port the server will take (the
+stored port if free, else the default), the boot outcome, and the window's
+local client token, which main issues itself. It releases the script with
+those values, so the application runs and paints its cached state while the
+server starts. Until `activateMainWindow` has the resolved runtime, a
+`webRequest` hold keeps every request to the predicted origin pending, so the
+application sees a slow server, not a refused connection. When the server
+took the predicted address the hold lets the requests through, even when the
+window reloads for another reason (a different boot outcome). When it did not
+(the port was taken in between, the server was skipped), the hold cancels them
+and keeps cancelling every later request to that origin until the reload has
+replaced the document, so the token never reaches whatever answers there, not
+even from the old document; then the hold comes off, and the address is free for
+anything the user connects to later. When the resolved runtime differs from the
+prediction at all, main reloads the window with the resolved values. The boot
+outcome rides in the same answer only for the main window during startup, so
+the application never waits for the copy the init script sets at `dom-ready`;
+other windows and later loads keep getting it there. Module scripts run only after parsing ends, so no application code runs
+before the values are set.
+
+Main serves every packaged document and chunk through the `openchamber-ui:`
+protocol, so while it evaluates the server's module graph (about 250 ms) the
+window waits for each chunk. On that plain local launch main therefore imports
+the server only once the window reports its first content: the restored
+session's cached transcript has been put on screen, or there was none to put
+(`__OPENCHAMBER_STARTUP_CONTENT_READY__`, sent once from
+`seedTranscriptFromCache`). A window that restores no session sends nothing, so
+the import starts 400 ms after the document loads, and never later than 1.5 s
+into the wait. The window's requests to the server wait in the hold meanwhile,
+so live data arrives about as much later as the transcript arrives sooner. The
+web build also preloads the transcript renderer's static imports on that scheme
+(`vite-preload-app-graph.ts`), so the transcript does not fetch them one lazy
+chunk after another.
 The entry loads the application with a dynamic import, which the document's
 own preload list does not follow, so the web build adds the application's
 chunks to a preload list that applies on this scheme only
@@ -212,6 +253,7 @@ IPC results if its endpoint changes while the read is pending.
 | `entry.mjs` | What Electron loads: pre-`ready` configuration, single-instance lock, the first window, then a dynamic import of `main.mjs` |
 | `compile-cache.mjs` | Node's V8 code cache for the packaged main process: enabling it under userData, keeping it out of child environments, flushing and pruning after startup |
 | `packaged-runtime-config.mjs` | Runtime values for packaged application documents: the script that asks main for them, the check on the asking frame, and the blocking script and gate used while the first navigation runs ahead of the local server |
+| `local-runtime-preflight.mjs` | What the first window gets before the local server starts: the predicted server port (shared with the server's own port choice), the local client token main issues, and the `webRequest` hold on the predicted origin that lets requests through or cancels them once the server's real address is known |
 | `early-startup.mjs` | Settings and window-state reading, splash markup, main-window options, the early window handoff and buffered app events; shared by both bundles. Its window icon in an unpackaged Windows run is `dev-icon.ico`, the Windows icon behind construction tape (source `resources/icons/dev-icon-win.svg`), so the taskbar tells a dev copy apart; Linux keeps the usual icon, because GNOME takes the dock icon from the installed app's `.desktop` entry |
 | `main.mjs` | Electron main process, app lifecycle, windows, menus, deep links, native IPC handlers, updates, local server startup |
 | `electron-host-probe.mjs` | Chromium direct-host probes, identity checks, attempt deadlines, and response cleanup |
@@ -224,7 +266,7 @@ IPC results if its endpoint changes while the read is pending.
 | `shell-environment.mjs` | Asynchronous login-shell environment discovery and shared one-shot probe |
 | `windows-app-discovery.mjs` | Windows "Open in": which apps are installed, their icons, and launch candidates. Every `where.exe` and PowerShell lookup is awaited, because a synchronous spawn per candidate froze the window for the whole scan |
 | `linux-app-discovery.mjs` | Linux "Open in": installed FreeDesktop entries, their icons, launch candidates and the chain that runs them. The generic "Terminal" id tries `xdg-terminal-exec` first with `--dir=<path>`, the only spelling the reference implementation parses. The binary runs only after its file, or the file a packaged launcher forwards to, shows support for `--dir=`, and `--print-id` runs bounded only where that file lists it, because older versions ignore that flag and `--help` and open a terminal. Explicit apps reach it only after their own entry fails. Every terminal candidate starts in the project directory; entries get it as an argument through `%f`/`%F` or a known working-directory option. A single-instance terminal without either opens in its own directory. A candidate that exits non-zero within 1 second counts as failed and the chain moves on (#6092) |
-| `preload.mjs` | Safe bridge from the rendered UI to Electron IPC |
+| `preload.cjs` | Safe bridge from the rendered UI to Electron IPC |
 | `ssh-manager.mjs` | SSH host import, connection lifecycle, tunnel/port forwarding helpers |
 | `startup-ssh.mjs` | Opening the default SSH instance's tunnel during startup, bounded, with teardown so a failed attempt boots Local (`sshStartupFallbackHostId` in the boot outcome) |
 | `dev-dock-identity.mjs` | Unpackaged macOS runs only: the dev icon, the app icon behind construction tape, in the Dock and the issue or PR number from the checked-out branch on its badge, so copies from several worktrees can be told apart. On a numbered branch the number keeps the badge over the unread-chats count; without a number the count works as in the packaged app |
@@ -554,6 +596,20 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   in the window that shows its instance and raises that window; the
   receiving window is brought forward first only when it already shows the
   same instance, so the local window does not jump in front of a remote one.
+  A pull request notification (`itemUrl`, an http(s) address, and `directory`;
+  main checks the address and opens nothing itself) waits in main
+  (`notification-tracker-item.mjs`), the newest one only and for a minute at
+  most, and main sends the main window `openchamber:tracker-item-waiting`, which
+  carries nothing, unless the window is loading: a page on its way out must not
+  take the click. The listener (`useDesktopTrackerItemClicks`) takes the click
+  with `desktop_take_pending_tracker_item` on that nudge and whenever it mounts,
+  so a click made while the main window is missing, loading, on a startup or
+  recovery screen or remounting its main view opens once a listener is there.
+  A Mini Chat has no Tracker and takes none. A missing main window is opened. The
+  renderer hands a notification of another instance to
+  `desktop_open_host_tracker_item`, which opens it in that instance's window,
+  reusing an open one, the way `desktop_open_host_session` does for sessions;
+  a new window starts on the web route `?item=&itemDir=`.
 - User-confirmed local folder selection. The shared UI supplies the requested directory as the picker `defaultPath`; confirmation is required before filesystem access is retried.
 - Theme-file selection uses the local `~/.vscode/extensions` directory when present.
   The local-page-gated `desktop_pick_theme_file` command returns only the selected
@@ -606,7 +662,13 @@ The server (`packages/web/server/lib/fs/ripgrep.js`) looks for ripgrep in this o
   form posted into a new window is not repeated and keeps Electron's agent.
   Chromium reports `window.open(url)` without window features as a new tab, the
   same as a target=_blank link, so the session's preload (`browser-panel-preload.cjs`, exposes nothing) marks every
-  `window.open` that keeps its opener as a popup. A link aimed at a new tab is
+  `window.open` that keeps its opener as a popup. A popup that is not a POST
+  and opens while an agent's click, hover, typing or dialog answer runs on
+  the page, or within 5 seconds after that action (`browser-panel-agent-actions.mjs`), becomes a background panel tab
+  owned by the acting session instead, without `window.opener`, so the agent
+  can drive and close it; it keeps the sign-ins of the page that opened it; the user's own key, mouse or touch press on the page ends
+  that window early. The panel tells main which session acts through
+  `desktop_browser_agent_action`. A link aimed at a new tab is
   noopener by default and becomes a panel tab
   (`openchamber:browser-panel-open-tab` to the renderer). The event carries
   Electron's referrer URL and policy for the new tab's first load; a renderer
@@ -630,11 +692,11 @@ geometry after a resize and when the window enters or leaves fullscreen. Native
 fullscreen transitions can change the titlebar insets without changing window
 bounds.
 
-Renderer code should call the desktop bridge exposed by `preload.mjs`. Do not import Electron from shared UI code.
+Renderer code should call the desktop bridge exposed by `preload.cjs`. Do not import Electron from shared UI code.
 
 Add new native capabilities in this order:
 
-1. Add or update the `preload.mjs` bridge only if a new renderer-facing shape is needed.
+1. Add or update the `preload.cjs` bridge only if a new renderer-facing shape is needed.
 2. Add the real command handling in `main.mjs` under `openchamber:invoke`.
 3. Gate privileged commands in main process logic so remote pages cannot access local filesystem or shell capabilities. A command added to `COMMANDS_SAFE_FOR_REMOTE` (`remote-page-policy.mjs`) takes input from, and answers, another server's page: parse what it stores and strip credentials from what it returns (`remote-page-policy.mjs`). Splash colours, for example, end up in the trusted splash page, and `desktop_hosts_get` hands remote pages the host list without tokens or auth headers.
 4. Keep shared UI runtime contracts in `packages/ui` and server/runtime APIs in `packages/web` when the behavior is not inherently native.

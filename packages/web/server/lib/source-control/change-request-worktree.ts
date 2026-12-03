@@ -8,13 +8,15 @@ type ProviderIdentity = Pick<ProviderReadContext, 'provider' | 'instance'>;
 type RemoteEndpoint = { host: string; port?: number; sshPort?: number };
 type HostOwner = { provider: string; owns(endpoint: RemoteEndpoint): string | null };
 export type ChangeRequestHead = Awaited<ReturnType<NonNullable<ProviderImplementation['resources']['readChangeRequestHead']>>>;
-export interface ChangeRequestWorktreeOptions {
+export interface ReadContextOptions {
   readBinding(directory: string): Promise<BindingRead>;
   providers: {
     list(): readonly ProviderDescriptor[];
     implementation(id: string): Promise<{ auth: Pick<ProviderImplementation['auth'], 'ownsHost' | 'listInstances' | 'listSshHosts'> } | null>;
   };
   readCurrentAccountId(identity: ProviderIdentity): Promise<string | null>;
+}
+export interface ChangeRequestWorktreeOptions extends ReadContextOptions {
   readChangeRequestHead(input: { context: ProviderReadContext; number: number }): Promise<ChangeRequestHead>;
 }
 const hasErrorMessage = (value: unknown): value is { message?: unknown } => value !== null && value !== undefined;
@@ -37,12 +39,7 @@ const remoteEndpoint = (displayUrl: string): RemoteEndpoint | null => {
 
 const sourceControlError = (message: string, status: number, code: string) => Object.assign(new Error(message), { status, code });
 
-export const createChangeRequestWorktreeSource = ({
-  readBinding,
-  providers,
-  readCurrentAccountId,
-  readChangeRequestHead,
-}: ChangeRequestWorktreeOptions) => {
+export const createReadContexts = ({ readBinding, providers, readCurrentAccountId }: ReadContextOptions) => {
   const hostOwners = async () => {
     const owners: HostOwner[] = [];
     for (const descriptor of providers.list()) {
@@ -97,6 +94,12 @@ export const createChangeRequestWorktreeSource = ({
     }
     return contexts;
   };
+  return readContexts;
+};
+
+export const createChangeRequestWorktreeSource = ({ readChangeRequestHead, ...options }: ChangeRequestWorktreeOptions) => {
+  const { providers } = options;
+  const readContexts = createReadContexts(options);
 
   return async ({ directory, number }: { directory: string; number: number }) => {
     const contexts = await readContexts(directory);

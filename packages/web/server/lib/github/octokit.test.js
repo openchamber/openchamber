@@ -382,6 +382,30 @@ describe('enterprise-host octokit request URLs', () => {
     }
   });
 
+  test('an Enterprise Cloud tenant answers on its own api.<tenant>.ghe.com host', async () => {
+    const requests = [];
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options = {}) => {
+      requests.push({ url: String(url), method: options.method });
+      return Response.json(options.method === 'POST' && String(url).endsWith('/graphql')
+        ? { data: { viewer: { id: 42, login: 'ghe-user' } } }
+        : { id: 42, login: 'ghe-user' });
+    };
+    try {
+      const octokit = createOctokit('ghe-token', '', 'acme.ghe.com');
+      await octokit.graphql('{ viewer { id login } }');
+      await octokit.rest.users.getAuthenticated();
+      await octokit.rest.issues.createComment({ owner: 'acme', repo: 'app', issue_number: 7, body: 'hi' });
+      expect(requests.map(({ url, method }) => `${method} ${new URL(url).origin}${new URL(url).pathname}`)).toEqual([
+        'POST https://api.acme.ghe.com/graphql',
+        'GET https://api.acme.ghe.com/user',
+        'POST https://api.acme.ghe.com/repos/acme/app/issues/7/comments',
+      ]);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
+
   test('refuses redirects so the credential header never leaves the instance', async () => {
     const requested = [];
     const previousFetch = globalThis.fetch;
@@ -396,6 +420,28 @@ describe('enterprise-host octokit request URLs', () => {
       expect(requested).toHaveLength(1);
       expect(requested[0].redirect).toBe('error');
     } finally {
+      globalThis.fetch = previousFetch;
+    }
+  });
+
+  test('does not log expected 403/404 responses from /user/emails as errors', async () => {
+    const previousFetch = globalThis.fetch;
+    const previousError = console.error;
+    const errors = [];
+    console.error = (...args) => {
+      errors.push(args.join(' '));
+    };
+    globalThis.fetch = async () => new Response(JSON.stringify({ message: 'Not Found' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    });
+    try {
+      await expect(
+        createOctokit('no-email-scope', '1', 'github.com').rest.users.listEmailsForAuthenticatedUser({ per_page: 100 }),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(errors).toEqual([]);
+    } finally {
+      console.error = previousError;
       globalThis.fetch = previousFetch;
     }
   });

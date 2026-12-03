@@ -131,7 +131,9 @@ Für einen headless Server, der sich beim Anmelden startet und für Desktop- ode
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` speichert deine aktuelle Umgebung als Schnappschuss im Dienst, damit er sich eher so verhält, als würdest du `openchamber` aus derselben Shell starten. So bleiben Provider-Tokens, `PATH`, SSH-Agent-Einstellungen und andere CLI-Auth-/Konfigurationsvariablen verfügbar. Variablen, die ein laufendes OpenChamber selbst in diese Shell gesetzt hat – etwa eigene Einstellungen der Desktop-App oder das Passwort des verwalteten OpenCode – werden ausgelassen. Verwende `--no-env-snapshot`, wenn du eine minimale Dienstenumgebung willst.
+`startup enable` speichert deine aktuelle Umgebung als Schnappschuss im Dienst, damit er sich eher so verhält, als würdest du `openchamber` aus derselben Shell starten. So bleiben Provider-Tokens, SSH-Agent-Einstellungen und andere CLI-Auth-/Konfigurationsvariablen verfügbar; `PATH` wird nicht gespeichert. Variablen, die ein laufendes OpenChamber selbst in diese Shell gesetzt hat – etwa eigene Einstellungen der Desktop-App oder das Passwort des verwalteten OpenCode – werden ausgelassen. Verwende `--no-env-snapshot`, wenn du eine minimale Dienstenumgebung willst.
+
+Unter Linux lässt der Schnappschuss außerdem Werte der Anmeldesitzung aus, etwa `DISPLAY`, `WAYLAND_DISPLAY` und Eingabemethoden-Einstellungen, die nach einer neuen Anmeldung veraltet sind. Wenn du den Dienst unter Linux mit einer früheren Version eingerichtet hast, führe `openchamber startup enable` mit deinen ursprünglichen Optionen (samt `OPENCHAMBER_UI_PASSWORD`, falls du es im Befehl gesetzt hattest) erneut aus der Shell aus, deren Umgebung der Dienst nutzen soll. Das schreibt den Schnappschuss neu; ein bloßer Neustart des Dienstes behält den alten.
 
 Der Startup-Dienst merkt sich `--port`, `--host`, `--ui-password` und `--api-only`. CLI-Neustarts und Update-Neustarts verwenden diese gespeicherten Einstellungen wieder.
 

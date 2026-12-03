@@ -408,6 +408,33 @@ describe('VS Code system bridge api:sessions/metadata:set', () => {
   });
 });
 
+describe('VS Code system bridge api:sessions/delete-if-archived', () => {
+  const manager = { getApiUrl: () => 'http://127.0.0.1:9', getOpenCodeAuthHeaders: () => ({}) };
+  const type = 'api:sessions/delete-if-archived';
+
+  test('answers the outcome for the session, cutoff and folder it was asked about', async () => {
+    const asked = [];
+    const sessionState = { deleteIfArchivedBefore: async (...args) => { asked.push(args.slice(0, 3)); return 'kept'; } };
+    const response = await handleSystemBridgeMessage(
+      { id: 'del', type, payload: { sessionId: 'ses_a', archivedBefore: 500, directory: '/repo' } },
+      { manager },
+      { ...deps, sessionState },
+    );
+
+    expect(response).toEqual({ id: 'del', type, success: true, data: { outcome: 'kept' } });
+    expect(asked).toEqual([['ses_a', 500, '/repo']]);
+  });
+
+  test('refuses a request without a cutoff or with a folder that is not text', async () => {
+    const sessionState = { deleteIfArchivedBefore: async () => 'deleted' };
+    const response = await handleSystemBridgeMessage({ id: 'del', type, payload: { sessionId: 'ses_a' } }, { manager }, { ...deps, sessionState });
+
+    expect(response).toEqual({ id: 'del', type, success: false, error: 'archivedBefore must be a positive integer timestamp' });
+    const badFolder = await handleSystemBridgeMessage({ id: 'del', type, payload: { sessionId: 'ses_a', archivedBefore: 500, directory: 7 } }, { manager }, { ...deps, sessionState });
+    expect(badFolder).toEqual({ id: 'del', type, success: false, error: 'directory must be a string' });
+  });
+});
+
 describe('VS Code system bridge vscode:command allowlist', () => {
   beforeEach(() => {
     executeCommand.mockClear();
@@ -697,5 +724,47 @@ describe('VS Code system bridge vscode:openExternalUrl', () => {
     }
     expect(showWarningMessage).not.toHaveBeenCalled();
     expect(openExternal).not.toHaveBeenCalled();
+  });
+});
+
+const { removeProviderConfig } = await import('./opencodeConfig');
+
+describe('VS Code system bridge api:provider:remove', () => {
+  beforeEach(() => removeProviderConfig.mockReset());
+
+  test('clears every layer in the workspace, then restarts OpenCode', async () => {
+    const left = { user: 2, project: 1, custom: 0 };
+    removeProviderConfig.mockImplementation((_id, _dir, scope) => {
+      if (left[scope] === 0) return false;
+      left[scope] -= 1;
+      return true;
+    });
+    const restart = mock(async () => undefined);
+    const manager = { restart, getWorkingDirectory: () => '/workspace' };
+
+    const response = await handleSystemBridgeMessage({ id: 'rm', type: 'api:provider:remove', payload: { providerId: 'oops' } }, { manager }, deps);
+
+    expect(response).toEqual({ id: 'rm', type: 'api:provider:remove', success: true, data: { success: true, removed: true } });
+    expect(left).toEqual({ user: 0, project: 0, custom: 0 });
+    expect(removeProviderConfig).toHaveBeenCalledWith('oops', '/workspace', 'project');
+    expect(restart).toHaveBeenCalledTimes(1);
+  });
+
+  test('changes nothing without a provider ID or in enterprise mode', async () => {
+    const restart = mock(async () => undefined);
+    const manager = { restart, getWorkingDirectory: () => '/workspace' };
+    for (const payload of [undefined, {}, { providerId: '' }, { providerId: 7 }]) {
+      const response = await handleSystemBridgeMessage({ id: 'rm', type: 'api:provider:remove', payload }, { manager }, deps);
+      expect(response.success).toBe(false);
+    }
+    process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
+    try {
+      const response = await handleSystemBridgeMessage({ id: 'rm', type: 'api:provider:remove', payload: { providerId: 'oops' } }, { manager }, deps);
+      expect(response.success).toBe(false);
+    } finally {
+      delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
+    }
+    expect(removeProviderConfig).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
   });
 });

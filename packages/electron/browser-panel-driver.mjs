@@ -100,6 +100,9 @@ export const keyEventsFor = (combo, platform = process.platform) => {
   return [down, { ...base, type: 'keyUp' }];
 };
 
+// external: https://source.chromium.org/chromium/chromium/src/+/main:content/browser/web_contents/web_contents_impl.cc?q=WebContentsImpl::GetFocusedFrame focusedFrame is null unless the window's keyboard focus is inside this page, the same state Chromium routes a key by. isFocused() is false in a window that is not the active one and stays true for a few milliseconds after focus left the page.
+const holdsKeyboardFocus = (contents) => contents.focusedFrame != null;
+
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const OWNER_CONTENT_ORIGIN = `function () {
@@ -498,7 +501,7 @@ export const createBrowserPanelDriver = () => {
         return watchingDialog(state, async () => {
           for (const event of events) {
             if (Date.now() >= args.expiresAt) throw new Error('Browser keyboard action expired');
-            if (!contents.isFocused()) {
+            if (!holdsKeyboardFocus(contents)) {
               if (event.type === 'keyUp') break;
               throw new Error('Browser page lost keyboard focus');
             }
@@ -509,7 +512,7 @@ export const createBrowserPanelDriver = () => {
       case 'insertText':
         return watchingDialog(state, async () => {
           if (Date.now() >= args.expiresAt) throw new Error('Browser keyboard action expired');
-          if (!contents.isFocused()) throw new Error('Browser page lost keyboard focus');
+          if (!holdsKeyboardFocus(contents)) throw new Error('Browser page lost keyboard focus');
           return send(state, 'Input.insertText', { text: String(args.text ?? '') });
         });
       case 'setFiles': {

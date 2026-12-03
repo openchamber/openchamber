@@ -153,6 +153,22 @@ describe('settings registry', () => {
       useUIStore.setState({ lastUsedEfforts: original });
     }
   });
+  test('a saved effort-map clear replaces populated client state, malformed maps leave it alone', () => {
+    const { recentEfforts, lastUsedEfforts } = useUIStore.getState();
+    try {
+      const populated = { recentEfforts: { 'anthropic/claude': ['high'] }, lastUsedEfforts: { 'anthropic/claude': 'high' } };
+      useUIStore.setState(populated);
+      expect(parseSettingsDocument({ recentEfforts: { 'anthropic/claude': [3] }, lastUsedEfforts: { 'anthropic/claude': 3 } })).toEqual({});
+      const parsed = parseSettingsDocument({ recentEfforts: {}, lastUsedEfforts: {} });
+      expect(parsed).toEqual({ recentEfforts: {}, lastUsedEfforts: {} });
+      if (!parsed) throw new Error('Expected valid settings');
+      applySettingsToStores(parsed);
+      expect(useUIStore.getState().recentEfforts).toEqual({});
+      expect(useUIStore.getState().lastUsedEfforts).toEqual({});
+    } finally {
+      useUIStore.setState({ recentEfforts, lastUsedEfforts });
+    }
+  });
   test('project paths retain absolute Windows roots across parsing and serialization', () => {
     const parsed = parseSettingsDocument({ projects: [
       { path: 'c:\\', label: 'Drive' },
@@ -343,13 +359,14 @@ describe('settings registry', () => {
       .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
   });
 
-  test('reads the old Wide chat layout switch as the Full chat width until a width is picked', () => {
+  test('reads the old Wide chat layout switch and the retired Full width as Wider', () => {
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true }))
-      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'full' });
+      .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: false }))
       .toEqual({ wideChatLayoutEnabled: false, chatWidth: 'default' });
     expect(parseSettingsDocument({ wideChatLayoutEnabled: true, chatWidth: 'wider' }))
       .toEqual({ wideChatLayoutEnabled: true, chatWidth: 'wider' });
+    expect(parseSettingsDocument({ chatWidth: 'full' })).toEqual({ chatWidth: 'wider' });
     expect(parseSettingsDocument({ chatWidth: 'wide' })).toEqual({});
   });
 

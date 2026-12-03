@@ -26,6 +26,8 @@ const onScreen = (box: Box, container: Box): boolean => box.top < container.top 
 
 const runningMotions = new WeakMap<HTMLElement, () => void>();
 
+export const isFoldMotionRunning = (container: HTMLElement): boolean => runningMotions.has(container);
+
 export const stopFoldMotion = (container: HTMLElement): void => {
     runningMotions.get(container)?.();
     runningMotions.delete(container);
@@ -166,7 +168,7 @@ export const playFoldMotion = (container: HTMLElement, start: FoldMotionStart): 
 
     stopFoldMotion(container);
     const overlay = createOverlay(container);
-    const content = container.querySelector<HTMLElement>('.legend-list-content-container');
+    const content = container.querySelector<HTMLElement>('.oc-transcript-content');
     const animations = closedHeight >= 1
         ? closeAnimations(start, rows, overlay, anchorShift, foldTop, closedHeight, frame)
         : openAnimations(start, rows.filter(({ box }) => box.top >= foldTop - 1), anchorShift, foldTop, frame);

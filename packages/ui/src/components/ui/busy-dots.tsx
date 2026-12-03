@@ -1,21 +1,14 @@
 import React from 'react';
 import { useWaitingPhase } from '@/hooks/useDurationTicker';
 import { cn } from '@/lib/utils';
+import { busyDotPhase, BUSY_DOT_PHASE_COUNT } from './busyDotPhase';
 
 interface BusyDotsProps {
   className?: string;
 }
 
-const PHASES = [
-  [true, false, false],
-  [true, true, false],
-  [true, true, true],
-  [false, true, true],
-  [false, false, true],
-] as const;
-
 export const BusyDots: React.FC<BusyDotsProps> = ({ className }) => {
-  const phase = PHASES[useWaitingPhase(true, PHASES.length)];
+  const phase = busyDotPhase(useWaitingPhase(true, BUSY_DOT_PHASE_COUNT));
   return (
     <>
       {' '}

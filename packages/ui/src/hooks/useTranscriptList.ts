@@ -1,0 +1,140 @@
+import React from 'react';
+
+import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
+import { useTranscriptSelectionHold } from '@/hooks/useTranscriptSelectionHold';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import type { TimelineRow } from '@/components/chat/lib/turns/timelineRows';
+import type { ListMetrics } from '@/components/chat/timeline/types';
+import type { TimelineRowContextValue } from '@/components/chat/timeline/timelineRowContext';
+import { isTouchLayout } from '@/components/chat/timeline/timelineMetrics';
+import { useStableEvent } from '@/components/chat/timeline/useStableEvent';
+import { TranscriptList } from '@/components/chat/engine/transcriptList';
+import { isFoldMotionRunning } from '@/components/chat/timeline/foldMotion';
+import type { IslandHub } from '@/components/chat/engine/native/islandHub';
+import { NativeRowRenderer } from '@/components/chat/engine/native/nativeRowRenderer';
+import type { NativeContext } from '@/components/chat/engine/native/types';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
+
+type TranscriptListInput = {
+    sessionKey: string;
+    rows: readonly TimelineRow[];
+    stickyRowIndices: readonly number[] | undefined;
+    endPinningReleased: boolean;
+    showReasoningTraces: boolean;
+    collapsibleThinkingBlocks: boolean;
+    registerList?: (list: TimelineListHandle | null) => void;
+    onIsAtEndChange?: (isAtEnd: boolean) => void;
+    onListMetricsChange?: (metrics: ListMetrics) => void;
+    onTimelineDataChange?: () => void;
+    listRef: React.RefObject<TimelineListHandle | null>;
+    hub: IslandHub;
+    rowContext: TimelineRowContextValue;
+    nativeContext: NativeContext;
+};
+
+type TranscriptListBinding = {
+    setScroller: (node: HTMLDivElement | null) => void;
+    setHeader: (node: HTMLDivElement | null) => void;
+    setList: (node: HTMLDivElement | null) => void;
+    setFooter: (node: HTMLDivElement | null) => void;
+    scroller: HTMLDivElement | null;
+};
+
+export const useTranscriptList = ({
+    sessionKey,
+    rows,
+    stickyRowIndices,
+    endPinningReleased,
+    showReasoningTraces,
+    collapsibleThinkingBlocks,
+    registerList,
+    onIsAtEndChange,
+    onListMetricsChange,
+    onTimelineDataChange,
+    listRef,
+    hub,
+    rowContext,
+    nativeContext,
+}: TranscriptListInput): TranscriptListBinding => {
+    const [scroller, setScroller] = React.useState<HTMLDivElement | null>(null);
+    const [header, setHeader] = React.useState<HTMLDivElement | null>(null);
+    const [list, setList] = React.useState<HTMLDivElement | null>(null);
+    const [footer, setFooter] = React.useState<HTMLDivElement | null>(null);
+    const engineRef = React.useRef<TranscriptList | null>(null);
+    const rendererRef = React.useRef<NativeRowRenderer | null>(null);
+    const environmentRef = React.useRef({ rowContext, nativeContext });
+    environmentRef.current = { rowContext, nativeContext };
+
+    React.useLayoutEffect(() => {
+        rendererRef.current?.setEnvironment(rowContext, nativeContext);
+    }, [nativeContext, rowContext]);
+
+    const endPinningReleasedRef = React.useRef(endPinningReleased);
+    endPinningReleasedRef.current = endPinningReleased;
+    const sizeMetricsRef = React.useRef({ showReasoningTraces, collapsibleThinkingBlocks });
+    sizeMetricsRef.current = { showReasoningTraces, collapsibleThinkingBlocks };
+    const reportAtEnd = useStableEvent((isAtEnd: boolean) => onIsAtEndChange?.(isAtEnd));
+    const reportMetrics = useStableEvent((metrics: ListMetrics) => onListMetricsChange?.(metrics));
+    const reportData = useStableEvent(() => onTimelineDataChange?.());
+
+    React.useLayoutEffect(() => {
+        engineRef.current?.setRows(rows, stickyRowIndices);
+    }, [rows, stickyRowIndices]);
+
+    React.useEffect(() => {
+        if (!engineRef.current) return;
+        return onNextFrame(reportData);
+    }, [reportData, rows]);
+
+    const rowsRef = React.useRef({ rows, stickyRowIndices });
+    rowsRef.current = { rows, stickyRowIndices };
+    React.useLayoutEffect(() => {
+        if (!scroller || !header || !list || !footer) return;
+        let engine = engineRef.current;
+        if (!engine) {
+            engine = new TranscriptList({
+                scroller,
+                list,
+                header,
+                footer,
+                memoryScope: `${getRuntimeKey()}\u0000${sessionKey}`,
+                renderer: rendererRef.current ??= new NativeRowRenderer(hub, environmentRef.current.rowContext, environmentRef.current.nativeContext),
+                sizeAnchoring: () => endPinningReleasedRef.current,
+                onTotalSize: () => {},
+                onIsAtEndChange: reportAtEnd,
+                onMetricsChange: reportMetrics,
+                sizeMetrics: () => sizeMetricsRef.current,
+                touchLayout: isTouchLayout,
+                rowsMoving: () => isFoldMotionRunning(scroller),
+            });
+            engineRef.current = engine;
+            const created = engine;
+            listRef.current = {
+                getState: () => created.getState(),
+                getScrollableNode: () => scroller,
+                rows: () => rowsRef.current.rows,
+                scrollToEnd: (options) => created.scrollToEnd(options?.animated === true),
+                scrollToOffset: ({ offset, animated }) => created.scrollToOffset(offset, animated === true),
+                scrollToIndex: ({ index, animated, viewPosition, viewOffset }) => created.scrollToIndex(index, { animated, viewPosition, viewOffset }),
+            };
+            engine.setRows(rowsRef.current.rows, rowsRef.current.stickyRowIndices);
+            reportData();
+        }
+        engine.connect();
+        const connected = engine;
+        hub.setRowHolder((anchor) => {
+            const key = connected.rowKeyOfNode(anchor);
+            return key === null ? () => {} : connected.hold([key]);
+        });
+        registerList?.(listRef.current);
+        return () => {
+            hub.setRowHolder(null);
+            engine.disconnect();
+            registerList?.(null);
+        };
+    }, [footer, header, hub, list, listRef, registerList, reportAtEnd, reportData, reportMetrics, scroller, sessionKey]);
+
+    useTranscriptSelectionHold(engineRef, scroller);
+
+    return { setScroller, setHeader, setList, setFooter, scroller };
+};

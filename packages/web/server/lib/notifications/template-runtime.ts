@@ -412,7 +412,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
 
     if (worktreeDir && !await directoryReachability.isUnreachable(worktreeDir)) {
       try {
-        const { simpleGit } = await import('simple-git');
+        const { simpleGit } = await import('../git/simple-git-loader.js');
         const git = launchesFrom(simpleGit({
           baseDir: GIT_LAUNCH_DIRECTORY,
           spawnOptions: { windowsHide: true },

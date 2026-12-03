@@ -1,0 +1,453 @@
+import { expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import { createPortal } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { Window as HappyWindow } from 'happy-dom';
+import { OpenCode } from '@opencode/client';
+import { I18nProvider, useI18n } from '@/lib/i18n';
+import { SyncProvider } from '@/sync/sync-context';
+import { useBackgroundShellsStore } from '@/sync/background-shells';
+import type { ToolPart as ToolPartData, ToolInput, Metadata } from '@/lib/opencode/model';
+import { useGuestsStore } from '@/lib/guests/store';
+import { resolveGuestToolPresentation } from '@/lib/guests/tool-presentation';
+import type { InstalledGuest } from '@/lib/guests/types';
+import { useDeviceInfo } from '@/lib/device';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useUIStore } from '@/stores/useUIStore';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
+import { getDefaultTheme } from '@/lib/theme/themes';
+import type { RuntimeAPIs } from '@/lib/api/types';
+import { onRowExpand } from '../../../lib/scroll/timelineScrollIntent';
+import { ChatColumnActionsContext } from '../../../chatColumnSession';
+import type { TurnActivityRecord } from '../../../lib/turns/types';
+import { StaticToolRow } from '../../../message/parts/ProgressiveGroup';
+import ToolPart from '../../../message/parts/ToolPart';
+import { IslandHub } from '../islandHub';
+import { canonicalHtml } from '../canonicalHtml';
+import type { NativeContext } from '../types';
+import { writeExpandedToolsCache } from '../../../message/expandedToolsCache';
+import { createExpandableToolRow, createStaticToolRow, useNativeToolRowsEnvironment } from './index';
+
+const guest: InstalledGuest = {
+    id: 'parity-catalog',
+    name: 'Parity Catalog',
+    icon: 'task',
+    entry: 'panel/index.html',
+    capabilities: { requested: [], granted: [] },
+    tools: [{
+        match: 'parity_catalog_list',
+        name: 'Catalog',
+        icon: 'checkbox-circle',
+        title: 'Catalog for {input.project}',
+        subtitle: '{output.total} entries',
+        output: 'json',
+    }],
+};
+
+let sequence = 0;
+const startedAt = 9_000_000_000_000;
+function toolPart(tool: string, input: ToolInput, status: ToolPartData['state']['status'] = 'completed', metadata: Metadata = {}, output = ''): ToolPartData {
+    const id = `parity-${++sequence}`;
+    const time = { start: startedAt, end: startedAt + 200 };
+    return {
+        tool, type: 'tool', id, callID: id, messageID: `message-${id}`, sessionID: 'session-parity',
+        state: status === 'pending' ? { status, input, raw: '' }
+            : status === 'running' ? { status, input, metadata, time: { start: time.start } }
+                : status === 'error' ? { status, input, error: 'Oops', metadata, time }
+                    : { status, input, metadata, output, time },
+    };
+}
+
+function activity(part: ToolPartData): TurnActivityRecord {
+    return { kind: 'tool', id: part.id, part, turnId: '', messageId: part.messageID, partIndex: 0 };
+}
+
+function normalized(markup: Element | null): string {
+    if (!markup) throw new Error('Missing rendered tool row');
+    const copy = markup.cloneNode(true);
+    if (!(copy instanceof Element)) throw new Error('Missing tool row element');
+    for (const trigger of copy.querySelectorAll('[data-row-tooltip]')) trigger.removeAttribute('data-row-tooltip');
+    return canonicalHtml(copy).replaceAll('><', '>\n<');
+}
+
+function tooltipLabels(element: HTMLElement) {
+    const triggers = [...element.querySelectorAll('button[data-row-tooltip]')];
+    for (const trigger of triggers) expect(trigger.getAttribute('data-row-tooltip-side')).toBeNull();
+    return triggers.map((trigger) => trigger.getAttribute('data-row-tooltip'));
+}
+
+function Portals({ hub }: { hub: IslandHub }) {
+    const islands = React.useSyncExternalStore(hub.subscribe, hub.getSnapshot);
+    return <>{islands.map(({ id, node, element }) => createPortal(element, node, id))}</>;
+}
+
+// The matrix renders about 160 rows twice, React and native, including a 2,100-line diff: 0.7 s on an M5,
+// 4 s on a Linux x86 runner, so the default 5 s limit fails it on CI's slower machines.
+test('native tool rows match React markup and keep tool interactions on their original nodes', async () => {
+    const happyWindow = new HappyWindow({ url: 'http://localhost' });
+    const globals = {
+        window: happyWindow, document: happyWindow.document, navigator: happyWindow.navigator,
+        localStorage: happyWindow.localStorage, customElements: happyWindow.customElements,
+        Node: happyWindow.Node, Text: happyWindow.Text, NodeList: happyWindow.NodeList,
+        Element: happyWindow.Element, HTMLElement: happyWindow.HTMLElement, SVGElement: happyWindow.SVGElement,
+        Event: happyWindow.Event, CustomEvent: happyWindow.CustomEvent, KeyboardEvent: happyWindow.KeyboardEvent,
+        MutationObserver: happyWindow.MutationObserver, ResizeObserver: happyWindow.ResizeObserver,
+        requestAnimationFrame: happyWindow.requestAnimationFrame.bind(happyWindow),
+        cancelAnimationFrame: happyWindow.cancelAnimationFrame.bind(happyWindow),
+        getComputedStyle: happyWindow.getComputedStyle.bind(happyWindow), IS_REACT_ACT_ENVIRONMENT: true,
+    };
+    const restore = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+    for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    const oldGuests = useGuestsStore.getState();
+    const oldFileIcons = useUIStore.getState().showToolFileIcons;
+    const oldMobile = useUIStore.getState().isMobile;
+    const oldDirectory = useDirectoryStore.getState().currentDirectory;
+    const oldShells = useBackgroundShellsStore.getState();
+    const reactHost = document.createElement('div');
+    const nativeHost = document.createElement('div');
+    document.body.append(reactHost, nativeHost);
+    const root = createRoot(reactHost);
+    const hub = new IslandHub();
+    const frames: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (fn) => frames.push(fn);
+    const drainFrames = async () => {
+        while (frames.length > 0) {
+            await act(async () => {
+                for (const frame of frames.splice(0)) frame(0);
+            });
+        }
+    };
+    const sdk = OpenCode.make({
+        baseUrl: 'http://localhost',
+        fetch: async () => new Response('[]', { headers: { 'Content-Type': 'application/json' } }),
+    });
+    let collected: NativeContext | undefined;
+    const unavailable = (): never => { throw new Error('Unexpected runtime API call'); };
+    const theme = getDefaultTheme(true);
+    const themeContext: ThemeContextValue = {
+        currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
+        setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
+        deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+        themeMode: 'dark', setThemeMode: unavailable, lightThemeId: getDefaultTheme(false).metadata.id,
+        darkThemeId: theme.metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
+    };
+    const editorCalls: { file: string; line?: number }[] = [];
+    const subtaskCalls: [string, string | null][] = [];
+    const column = {
+        pinned: true,
+        openSession: (sessionId: string, directory: string | null) => { subtaskCalls.push([sessionId, directory]); },
+        openTimelineDialog: unavailable,
+        focusInput: unavailable,
+    };
+    const editorRuntime: RuntimeAPIs = {
+        runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+        editor: {
+            openFile: async (file, line) => { editorCalls.push({ file, line }); },
+            openDiff: unavailable,
+        },
+        get terminal() { return unavailable(); },
+        get git() { return unavailable(); },
+        get files() { return unavailable(); },
+        get settings() { return unavailable(); },
+        get permissions() { return unavailable(); },
+        get notifications() { return unavailable(); },
+        get sourceControl() { return unavailable(); },
+    };
+    function Capture({ children }: React.PropsWithChildren) {
+        const i18n = useI18n();
+        const directory = useEffectiveDirectory();
+        const device = useDeviceInfo();
+        const runtime = React.useContext(RuntimeAPIContext);
+        const toolRows = useNativeToolRowsEnvironment(directory);
+        const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
+        collected = {
+            islands: hub, i18n, directory, device, sessionId: 'session-parity',
+            settings: { showToolFileIcons },
+            toolRows: {
+                ...toolRows, runtime, mobileActions: null, openChatLink: () => {}, themeVariant: 'dark',
+                skillsByName: new Map(), resolvePresentation: resolveGuestToolPresentation,
+            },
+        };
+        return <>{children}<Portals hub={hub} /></>;
+    }
+    const render = async (children: React.ReactNode, runtime: RuntimeAPIs | null = null) => {
+        await act(async () => {
+            root.render(
+                <RuntimeAPIContext.Provider value={runtime}>
+                    <ThemeSystemContext.Provider value={themeContext}>
+                        <SyncProvider sdk={sdk} directory="/repo"><I18nProvider>
+                            <ChatColumnActionsContext.Provider value={column}><Capture>{children}</Capture></ChatColumnActionsContext.Provider>
+                        </I18nProvider></SyncProvider>
+                    </ThemeSystemContext.Provider>
+                </RuntimeAPIContext.Provider>,
+            );
+        });
+        if (!collected) throw new Error('Missing native context');
+        return collected;
+    };
+    const attach = async (element: HTMLElement) => {
+        nativeHost.replaceChildren(element);
+        await act(async () => hub.commit());
+    };
+    const expectParity = (element: HTMLElement, label: string) => {
+        expect(`${label}\n${normalized(element)}`).toBe(`${label}\n${normalized(reactHost.firstElementChild)}`);
+    };
+    const unmount = async (view: { dispose(): void }) => {
+        await act(async () => {
+            view.dispose();
+            hub.commit();
+        });
+        expect(hub.getSnapshot()).toHaveLength(0);
+        nativeHost.replaceChildren();
+    };
+
+    try {
+        useGuestsStore.setState({ status: 'ready', guests: [guest], runtimeKey: 'test-parity' });
+        useDirectoryStore.setState({ currentDirectory: '/repo' });
+        const patch: { files: Metadata[] } = { files: [{ file: 'src/a.ts', additions: 7, deletions: 3 }, { file: 'src/b.ts', additions: 0, deletions: 2, status: 'deleted' }] };
+        const editDiff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,2101 +1,2101 @@', '-old', '+new', ...Array<string>(2100).fill(' context')].join('\n');
+        const expandable = [
+            toolPart('edit', { path: 'src/a.ts' }, 'pending'),
+            toolPart('edit', { path: 'src/a.ts' }, 'running'),
+            toolPart('edit', { path: 'src/a.ts' }, 'error'),
+            toolPart('edit', { path: 'src/a.ts' }, 'completed', { files: [patch.files[0]] }),
+            toolPart('edit', { path: 'src/a.ts' }, 'completed', { diff: editDiff }),
+            toolPart('write', { path: 'src/a.ts', content: 'one\ntwo' }),
+            toolPart('patch', { patch: '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch' }, 'running'),
+            toolPart('apply_patch', {}, 'completed', patch),
+            toolPart('bash', { command: 'pwd', description: 'Working directory' }, 'running'),
+            toolPart('shell', { command: 'pwd' }, 'pending'),
+            toolPart('shell', { command: 'pwd' }, 'completed', {}, '/repo'),
+            toolPart('shell', { command: 'pwd' }, 'running', { shellID: 'sh_foreground_parity', output: 'live output' }),
+            toolPart('shell', { command: 'pwd' }, 'completed', { status: 'running', shellID: 'sh_parity' }, 'Background'),
+            toolPart('shell', { command: 'pwd' }, 'error', { interrupted: true }),
+            toolPart('subagent', { agent: 'explore', description: 'Find references', prompt: 'Find usage examples.' }, 'completed', { sessionID: 'ses_child_parity' }, 'Found two references.'),
+            toolPart('task', { subagent_type: 'explore', description: 'Find references' }),
+            toolPart('todowrite', { todos: [{ content: 'Write tests', status: 'in_progress' }] }),
+            toolPart('question', { questions: [{ header: 'Theme', question: 'Which theme?' }] }),
+            toolPart('mcp_tasks_list', { description: 'MCP tasks' }, 'completed', {}, 'No tasks'),
+            toolPart('parity_catalog_list', { project: 'Demo' }, 'completed', {}, '{"total":3}'),
+        ];
+        const staticParts = [
+            toolPart('read', { path: '/repo/src/a.ts', offset: 4 }),
+            toolPart('read', { path: '/repo/diagram.png' }),
+            toolPart('glob', { pattern: '**/*.ts' }, 'running'),
+            toolPart('grep', { pattern: 'function' }),
+            toolPart('list', { path: 'src' }),
+            toolPart('webfetch', { url: 'https://example.org/guide' }),
+            toolPart('skill', { id: 'review' }, 'completed', { name: 'review', directory: '/repo/.agents/skills/review' }),
+        ];
+        let now = startedAt + 10_000;
+        const clock = spyOn(Date, 'now').mockImplementation(() => now);
+        try {
+            for (const isMobile of [false, true]) {
+                if (isMobile) {
+                    happyWindow.happyDOM.setViewport({ width: 390, height: 844 });
+                    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: 5 });
+                    await act(async () => happyWindow.dispatchEvent(new happyWindow.Event('resize')));
+                    await drainFrames();
+                }
+                await act(async () => useUIStore.setState({ isMobile }));
+                for (const showToolFileIcons of [true, false]) {
+                    await act(async () => useUIStore.setState({ showToolFileIcons }));
+                    for (const part of expandable) {
+                        for (const isExpanded of [false, true]) {
+                            const input = { part, animateTailText: part.state.status === 'running', failureReason: 'Exited' };
+                            const context = await render(<ToolPart key={`${part.id}:${isExpanded}`} {...input} isExpanded={isExpanded} onToggle={() => {}} isMobile={isMobile} />);
+                            expect(context.device.isMobile).toBe(isMobile);
+                            if (isExpanded) writeExpandedToolsCache(part.messageID, new Set([part.id]));
+                            const view = createExpandableToolRow(input, context);
+                            try {
+                                await attach(view.element);
+                                const label = `${part.tool}/${part.state.status} (${part.id}), mobile=${isMobile}, expanded=${isExpanded}, fileIcons=${showToolFileIcons}`;
+                                expectParity(view.element, label);
+                                if (part.state.status === 'completed' && part.state.metadata?.diff === editDiff && isExpanded) {
+                                    const labels = [context.i18n.t('chat.toolPart.openFileAtFirstChange'), context.i18n.t('chat.toolPart.openFileDiff')];
+                                    expect(tooltipLabels(view.element).filter((value) => labels.some((label) => label === value))).toEqual(labels);
+                                }
+                                if (part.tool === 'mcp_tasks_list' && !isExpanded) expect(hub.getSnapshot()).toHaveLength(0);
+                                if (part.tool === 'subagent' && !isExpanded) {
+                                    expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.openSubtask', { type: 'Explore' })]);
+                                    expect(hub.getSnapshot()).toHaveLength(1);
+                                    subtaskCalls.length = 0;
+                                    await act(async () => {
+                                        reactHost.querySelector<HTMLButtonElement>('button')?.click();
+                                        view.element.querySelector<HTMLButtonElement>('button[data-row-tooltip]')?.click();
+                                    });
+                                    expect(subtaskCalls).toEqual([['ses_child_parity', '/repo'], ['ses_child_parity', '/repo']]);
+                                }
+                            } finally {
+                                await unmount(view);
+                                if (isExpanded) writeExpandedToolsCache(part.messageID, new Set());
+                            }
+                        }
+                    }
+                    for (const part of staticParts) {
+                        const input = { toolName: part.tool, activities: [activity(part), activity(part)], animateTailText: part.state.status === 'running' };
+                        const context = await render(<StaticToolRow key={part.id} {...input} />);
+                        const view = createStaticToolRow(input, context);
+                        try {
+                            await attach(view.element);
+                            expectParity(view.element, `${part.tool}, mobile=${isMobile}, fileIcons=${showToolFileIcons}`);
+                            if (part === staticParts[1]) {
+                                expect(tooltipLabels(view.element)).toEqual(isMobile ? [] : [context.i18n.t('contextTooltips.chat.openImage')]);
+                                expect(hub.getSnapshot()).toHaveLength(0);
+                            }
+                            if (part.tool === 'webfetch') {
+                                await act(async () => {
+                                    reactHost.querySelector('img')?.dispatchEvent(new Event('error'));
+                                    view.element.querySelector('img')?.dispatchEvent(new Event('error'));
+                                });
+                                view.update(input, context);
+                                expect(normalized(view.element)).toBe(normalized(reactHost.firstElementChild));
+                                expect(hub.getSnapshot()).toHaveLength(0);
+                            }
+                        } finally {
+                            await unmount(view);
+                        }
+                    }
+                }
+            }
+
+            const shellID = 'sh_live_parity';
+            const shell = toolPart('shell', { command: 'pwd' }, 'completed', { status: 'running', shellID }, 'Background');
+            const shellInput = { part: shell, animateTailText: false };
+            let nextTimer = 0;
+            const timers = new Map<number, () => void>();
+            const browserWindow: Window = window;
+            const intervals = spyOn(browserWindow, 'setInterval').mockImplementation((handler, interval) => {
+                if (typeof handler !== 'function' || interval !== 1000) throw new Error('Unexpected interval');
+                timers.set(++nextTimer, () => handler());
+                return nextTimer;
+            });
+            const clearInterval = spyOn(browserWindow, 'clearInterval').mockImplementation((timer) => {
+                timers.delete(Number(timer));
+            });
+            try {
+                useBackgroundShellsStore.setState({ byId: new Map([[shellID, {
+                    id: shellID, sessionID: shell.sessionID, directory: '/repo', command: 'pwd', file: '', startedAt, background: true,
+                }]]) });
+                const context = await render(<ToolPart {...shellInput} isExpanded={false} onToggle={() => {}} isMobile />);
+                const view = createExpandableToolRow(shellInput, context);
+                try {
+                    await attach(view.element);
+                    expectParity(view.element, 'running background shell');
+                    const duration = view.element.querySelector('.tabular-nums')?.firstChild;
+                    expect(duration?.textContent).toBe('10s');
+                    expect(view.element.querySelector('button')?.getAttribute('aria-label')).toBe(context.i18n.t('chat.toolPart.background.stop'));
+                    expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.background.stop')]);
+                    expect(hub.getSnapshot()).toHaveLength(1);
+                    now += 3_000;
+                    await act(async () => { for (const tick of timers.values()) tick(); });
+                    expect(duration?.textContent).toBe('13s');
+                    expectParity(view.element, 'running background shell after a clock tick');
+                } finally {
+                    await unmount(view);
+                    await render(null);
+                }
+                expect(timers.size).toBe(0);
+            } finally {
+                intervals.mockRestore();
+                clearInterval.mockRestore();
+            }
+        } finally {
+            clock.mockRestore();
+        }
+
+        const editorPatch = toolPart('patch', {}, 'completed', patch);
+        const editorPatchInput = { part: editorPatch, animateTailText: false };
+        const editorContext = await render(<ToolPart {...editorPatchInput} isExpanded={false} onToggle={() => {}} isMobile />, editorRuntime);
+        const editorView = createExpandableToolRow(editorPatchInput, editorContext);
+        await attach(editorView.element);
+        expect(normalized(editorView.element)).toBe(normalized(reactHost.firstElementChild));
+        expect(tooltipLabels(editorView.element)).toEqual([`${editorContext.i18n.t('chat.toolPart.openFileDiff')}: src/a.ts`]);
+        expect(hub.getSnapshot()).toHaveLength(0);
+        editorView.element.querySelector<HTMLElement>('button')?.click();
+        expect(editorCalls).toEqual([{ file: '/repo/src/a.ts', line: undefined }]);
+        expect(editorView.element.lastElementChild?.getAttribute('aria-hidden')).toBe('true');
+        await unmount(editorView);
+
+        const editing = toolPart('edit', { path: 'src/a.ts' });
+        const input = { part: editing, animateTailText: false };
+        const context = await render(null);
+        const view = createExpandableToolRow(input, context);
+        await attach(view.element);
+        expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.openFile')]);
+        expect(hub.getSnapshot()).toHaveLength(0);
+        const mutations: MutationRecord[] = [];
+        const observer = new MutationObserver((records) => mutations.push(...records));
+        observer.observe(view.element, { subtree: true, childList: true, attributes: true, characterData: true });
+        const status = { ...editing, state: { ...editing.state, status: 'error' as const, input: editing.state.input, error: 'Oops', time: { start: 1, end: 2 } } };
+        view.update({ ...input, part: status }, context);
+        await happyWindow.happyDOM.waitUntilComplete();
+        mutations.push(...observer.takeRecords());
+        observer.disconnect();
+        expect(mutations.map(({ type, attributeName, target }) => [type, attributeName, target instanceof Element ? target.tagName : target.nodeName])).toEqual([
+            ['attributes', 'style', 'DIV'],
+            ['attributes', 'style', 'SPAN'],
+        ]);
+
+        const header = view.element.querySelector<HTMLElement>('[role="button"]')!;
+        const body = view.element.lastElementChild!;
+        const chronology: (string | null)[] = [];
+        const unsubscribe = onRowExpand(nativeHost, () => chronology.push(body.getAttribute('aria-hidden')));
+        await act(async () => header.click());
+        expect(chronology).toEqual(['true']);
+        expect(body.getAttribute('aria-hidden')).toBe('false');
+        expect(body.childElementCount).toBe(0);
+        await drainFrames();
+        expect(body.firstElementChild?.className).toBe('relative ms-2 ps-3 pt-1 pb-2');
+        expect(hub.getSnapshot().filter((island) => island.node === body)).toHaveLength(1);
+        await act(async () => header.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+        expect(body.getAttribute('aria-hidden')).toBe('true');
+        expect(body.childElementCount).toBe(0);
+        expect(chronology).toEqual(['true']);
+        await act(async () => header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+        expect(chronology).toEqual(['true', 'true']);
+        await unmount(view);
+        const rebuilt = createExpandableToolRow({ ...input, part: status }, context);
+        await attach(rebuilt.element);
+        expect(rebuilt.element.lastElementChild?.getAttribute('aria-hidden')).toBe('false');
+        expect(rebuilt.element.lastElementChild?.childElementCount).toBe(1);
+        await drainFrames();
+        await unmount(rebuilt);
+        unsubscribe();
+
+        const firstRead = activity(staticParts[0]);
+        const secondRead = activity(toolPart('read', { path: '/repo/src/b.ts', offset: 9 }));
+        const initialReads = { toolName: 'read', activities: [firstRead, secondRead], animateTailText: false };
+        const readContext = await render(<StaticToolRow {...initialReads} />, editorRuntime);
+        const readView = createStaticToolRow(initialReads, readContext);
+        try {
+            await attach(readView.element);
+            const nativeLink = readView.element.querySelector<HTMLElement>('button[title="src/b.ts:9"]')!;
+            const reactLink = reactHost.querySelector<HTMLElement>('button[title="src/b.ts:9"]')!;
+            nativeLink.focus();
+            const remainingReads = { ...initialReads, activities: [secondRead] };
+            const nextContext = await render(<StaticToolRow {...remainingReads} />, editorRuntime);
+            readView.update(remainingReads, nextContext);
+            expect(normalized(readView.element)).toBe(normalized(reactHost.firstElementChild));
+            expect(reactLink === reactHost.querySelector('button')).toBe(true);
+            expect(nativeLink === readView.element.querySelector('button')).toBe(true);
+            expect(nativeLink === document.activeElement).toBe(true);
+            nativeLink.click();
+            expect(editorCalls.at(-1)).toEqual({ file: '/repo/src/b.ts', line: 9 });
+            expect(hub.getSnapshot()).toHaveLength(0);
+        } finally {
+            await unmount(readView);
+        }
+    } finally {
+        await act(async () => root.unmount());
+        useGuestsStore.setState(oldGuests);
+        useUIStore.setState({ showToolFileIcons: oldFileIcons, isMobile: oldMobile });
+        useBackgroundShellsStore.setState(oldShells);
+        useDirectoryStore.setState({ currentDirectory: oldDirectory });
+        await happyWindow.happyDOM.abort();
+        for (const [key, descriptor] of restore) {
+            if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+            else Reflect.deleteProperty(globalThis, key);
+        }
+    }
+}, 30_000);

@@ -8,6 +8,7 @@ import { buildFindSources, enumerateFindRuns, UNCOVERED_STOP_ID } from './walkth
 
 interface UseWalkthroughFindOptions {
   view: WalkthroughView | null;
+  hiddenPaths?: ReadonlySet<string>;
   renderSideBySide: boolean;
   visible: boolean;
   rootRef: RefObject<HTMLElement | null>;
@@ -15,25 +16,38 @@ interface UseWalkthroughFindOptions {
   markStopActive: (stopId: string) => void;
 }
 
-export const useWalkthroughFind = ({ view, renderSideBySide, visible, rootRef, selectStop, markStopActive }: UseWalkthroughFindOptions) => {
+export interface WalkthroughFindRevealRequest {
+  stopId: string;
+  runKey: string;
+  path: string;
+  nonce: number;
+}
+
+export const useWalkthroughFind = ({ view, hiddenPaths, renderSideBySide, visible, rootRef, selectStop, markStopActive }: UseWalkthroughFindOptions) => {
   const runs = useMemo(() => (view ? enumerateFindRuns(view) : []), [view]);
+  const searchableRuns = useMemo(() => hiddenPaths ? runs.filter((run) => !hiddenPaths.has(run.path)) : runs, [hiddenPaths, runs]);
   const layout: DiffFindLayout = renderSideBySide ? 'side-by-side' : 'inline';
-  const sources = useMemo(() => buildFindSources(runs, layout), [layout, runs]);
+  const sources = useMemo(() => buildFindSources(searchableRuns, layout), [layout, searchableRuns]);
   const find = useDiffFind({ sources });
 
   const runByKey = useMemo(() => new Map(runs.map((run) => [run.key, run])), [runs]);
-  const [uncoveredOpenRequest, setUncoveredOpenRequest] = useState(0);
+  const [revealRequest, setRevealRequest] = useState<WalkthroughFindRevealRequest | null>(null);
   const reveal = useCallback((match: { filePath: string }, viewerMounted: boolean) => {
     const run = runByKey.get(match.filePath);
     if (!run) return;
-    if (run.stopId === UNCOVERED_STOP_ID) {
-      if (!viewerMounted) setUncoveredOpenRequest((request) => request + 1);
-      return;
+    if (!viewerMounted) {
+      setRevealRequest((previous) => ({
+        stopId: run.stopId,
+        runKey: run.key,
+        path: run.path,
+        nonce: (previous?.nonce ?? 0) + 1,
+      }));
     }
+    if (run.stopId === UNCOVERED_STOP_ID) return;
     if (viewerMounted) markStopActive(run.stopId);
     else selectStop(run.stopId);
   }, [markStopActive, runByKey, selectStop]);
 
   const surface = useDiffFindSurface({ find, visible, rootRef, reveal });
-  return { find, uncoveredOpenRequest, ...surface };
+  return { find, revealRequest, ...surface };
 };

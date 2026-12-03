@@ -1,6 +1,6 @@
 import { MAX_BRANCH_LENGTH, clampLength, hasStateFields, normalizeState } from './scheduled-task-state.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
-import { DateTime, IANAZone } from 'luxon';
+import { DateTime, IANAZone } from '../shared/luxon.js';
 import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
@@ -13,10 +13,10 @@ import type { StorageSwitch } from '../project-context/contracts.js';
 import type { DiscoveredLoop, LoopDefinition } from '../scheduled-tasks/loops.js';
 import type { ScheduledTask, ScheduledTaskExecution, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
+import { resolvePlansDirectory } from './plans-directory.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import { MAX_TASK_NAME_LENGTH, MAX_TASK_PROMPT_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
 import {
-  DEFAULT_PLANS_DIR,
   EMPTY_SHARED_PROJECT_CONFIG,
   NOTES_TODOS_RELATIVE_PATH,
   SHARED_CONFIG_RELATIVE_PATH,
@@ -29,6 +29,7 @@ import {
   projectSetupPatchToStored,
   projectSetupViewOf,
   serializeSharedProjectConfig,
+  sharedPlansDirOf,
   sharedTrustHashOf,
 } from './project-setup.js';
 
@@ -48,7 +49,7 @@ const worktreeCleanupSchema = z.object({
 });
 
 export interface ProjectConfigDependencies {
-  fsPromises: Pick<typeof fsPromises, 'mkdir' | 'open' | 'readFile' | 'readdir' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'>;
+  fsPromises: Pick<typeof fsPromises, 'lstat' | 'mkdir' | 'open' | 'readFile' | 'readdir' | 'realpath' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'>;
   path: PlatformPath;
   projectsDirPath: string;
   createTaskID?: () => string;
@@ -1173,9 +1174,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     const personalRaw = await readRawProjectConfigFromDisk(projectID);
     const projectPath = projectPathOf(projectID, personalRaw);
     if (!projectPath) return null;
-    const shared = await readSharedProjectConfig(projectID, personalRaw);
-    const relative = shared.status === 'ok' && shared.config.plansDir ? shared.config.plansDir : DEFAULT_PLANS_DIR;
-    return path.join(projectPath, ...relative.split('/'));
+    return resolvePlansDirectory(fsPromises, path, projectPath, sharedPlansDirOf(await readSharedProjectConfig(projectID, personalRaw)));
   };
 
   const notesTodosFileOf = (projectID: string | undefined, personalRaw: SharedProjectDocument) => {

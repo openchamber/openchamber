@@ -120,6 +120,14 @@ export default defineConfig({
       }
     },
     {
+      files: ["packages/web/server/**", "packages/web/bin/**", "packages/electron/*.{js,mjs,cjs,ts}"],
+      rules: { "openchamber/no-opendir": "error" },
+    },
+    {
+      files: ["packages/web/server/**"],
+      rules: { "openchamber/no-direct-simple-git": "error" },
+    },
+    {
       files: ["packages/ui/src/**/*.ts", "packages/ui/src/**/*.tsx"],
       rules: {
         "openchamber/no-physical-sides": "error",

@@ -110,6 +110,22 @@ describe('provider catalog refresh directories', () => {
     expect(providerReads().sort()).toEqual([CHATS, SETTINGS]);
   });
 
+  test('a global config change retires blocked providers in the open Settings project', async () => {
+    const close = subscribeCredentialChanges(() => {}, SETTINGS);
+    try {
+      catalogs.set(SETTINGS, []);
+      await refreshStoresForCatalogKinds(new Map([
+        ['config', []], ['provider', [CHATS]], ['model', [CHATS]],
+      ]), { globalConfig: true });
+
+      expect(ids(SETTINGS)).toEqual([]);
+      expect(ids(CHATS)).toEqual(['chat-provider']);
+      expect(providerReads().sort()).toEqual([CHATS, SETTINGS]);
+    } finally {
+      close();
+    }
+  });
+
   test('credential bursts include the named directories in the delayed provider reread', async () => {
     const reload = refreshStoresForCatalogKinds(new Map([
       ['credential', [SETTINGS]], ['provider', [SETTINGS]], ['model', [SETTINGS]],

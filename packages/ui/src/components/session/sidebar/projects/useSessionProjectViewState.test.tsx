@@ -7,6 +7,9 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
+import { ATTENTION_FOCUS_SECTION_ID } from '@/lib/sidebarSections';
+import { focusSidebarSection, useSidebarSectionsUiStore } from '../sections/sectionActions';
+import { sidebarSectionActivityKey } from '../sessionSidebarRowModel';
 import { useSessionProjectViewState } from './useSessionProjectViewState';
 
 const settingsWrites: Array<Partial<DesktopSettings>> = [];
@@ -142,6 +145,34 @@ describe('useSessionProjectViewState', () => {
     } finally {
       await act(async () => root.unmount());
       dom.restore();
+    }
+  });
+
+  test('opens the Waiting on me heading expanded on every invocation, even after it was collapsed', async () => {
+    useSidebarSectionsUiStore.setState({ focus: null });
+    const dom = installMinimalDom();
+    const root = createRoot(dom.container);
+    const capture: HookCapture = { renderCount: 0 };
+    const focusKey = sidebarSectionActivityKey(ATTENTION_FOCUS_SECTION_ID);
+    const Harness = () => {
+      const value = useSessionProjectViewState({ isVSCode: true, projects: [] });
+      capture.state = value.state;
+      capture.actions = value.actions;
+      return null;
+    };
+
+    try {
+      await act(async () => root.render(React.createElement(Harness)));
+      await act(async () => focusSidebarSection('attention'));
+      await act(async () => capture.actions!.setCollapsedActivities(new Set([focusKey, 'chats'])));
+      expect(capture.state?.collapsedActivities).toEqual(new Set([focusKey, 'chats']));
+
+      await act(async () => focusSidebarSection('attention'));
+      expect(capture.state?.collapsedActivities).toEqual(new Set(['chats']));
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+      useSidebarSectionsUiStore.setState({ focus: null });
     }
   });
 

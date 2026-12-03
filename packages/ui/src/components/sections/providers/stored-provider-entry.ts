@@ -14,6 +14,16 @@ export const storedCapabilitiesSchema = z.object({
   output: z.array(z.string()).optional(),
 });
 
+const storedPriceSchema = z.object({
+  tier: z.record(z.string(), z.unknown()).optional(),
+  input: z.number().optional(),
+  output: z.number().optional(),
+  cache: z.object({ read: z.number().optional(), write: z.number().optional() }).optional(),
+});
+export type StoredPrice = z.infer<typeof storedPriceSchema>;
+export const storedCostSchema = z.union([storedPriceSchema, z.array(storedPriceSchema)]);
+export type StoredCost = z.infer<typeof storedCostSchema>;
+
 export const storedProviderEntrySchema = z.object({
   canonical: z.string().optional(),
   name: z.string().optional(),
@@ -29,6 +39,7 @@ export const storedProviderEntrySchema = z.object({
     variants: storedVariantsSchema.optional(),
     limit: storedLimitSchema.optional(),
     capabilities: storedCapabilitiesSchema.optional(),
+    cost: z.unknown().optional(),
   })).optional(),
 });
 

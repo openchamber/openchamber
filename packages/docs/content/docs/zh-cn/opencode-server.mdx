@@ -131,7 +131,9 @@ OPENCHAMBER_UI_PASSWORD='secret' openchamber startup enable
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` 会把当前环境快照保存到服务中，让启动行为更接近你在同一个 shell 中手动运行 `openchamber`。这会保留提供商 token、`PATH`、SSH agent 设置以及其他 CLI auth/config 环境变量。正在运行的 OpenChamber 写入该 shell 的变量（例如桌面应用自身的设置或托管 OpenCode 的密码）会被排除。如果你想要最小化的服务环境，请使用 `--no-env-snapshot`。
+`startup enable` 会把当前环境快照保存到服务中，让启动行为更接近你在同一个 shell 中手动运行 `openchamber`。快照会保留提供商 token、SSH agent 设置和其他 CLI 身份验证及配置变量，但不保存 `PATH`。正在运行的 OpenChamber 写入该 shell 的变量（例如桌面应用自身的设置或托管 OpenCode 的密码）会被排除。如果你想要最小化的服务环境，请使用 `--no-env-snapshot`。
+
+在 Linux 上，快照还会排除登录会话的值，例如 `DISPLAY`、`WAYLAND_DISPLAY` 和输入法设置，这些值在重新登录后会过时。如果你曾用旧版本在 Linux 上启用该服务，请在服务应使用其环境的 shell 中，用原来的参数（如果当初在命令前设置了 `OPENCHAMBER_UI_PASSWORD`，也要再次设置）再次运行 `openchamber startup enable`。这会重写快照；只重启服务会保留旧快照。
 
 启动服务会记住 `--port`、`--host`、`--ui-password` 和 `--api-only`。CLI restart 和更新期间的 restart 会复用这些已保存设置。
 

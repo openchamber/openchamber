@@ -38,8 +38,10 @@ configuration, `{env:…}`/`{file:…}` value and counted allow. `source` is tha
 file's path relative to the assessed folder, `name` is the plugin spec, server
 name, variable, file path or the agent an allow belongs to (`''` for every
 agent), and `detail` is the command or the `action resource` an allow covers.
-The fingerprint hashes `kind`, `source`, `name`, `detail` and a content hash,
-so a change to anything the prompt showed asks again.
+The fingerprint hashes `kind`, the source identity, `name`, `detail` and a
+content hash. The source identity is usually `source`. Eligible findings in a
+shared file use its discovery path and real path, so different checkout
+depths can show different relative paths for the same approval.
 
 Session admission also uses this prompt before registering an unknown host
 destination as a project. A configuration that runs nothing or whose current
@@ -92,10 +94,16 @@ Where the check runs:
   routes, such as a form's reply and cancel, run in the folder the request
   names, so only that folder is checked. A lookup of `global` answers 400, which would refuse
   every reply to such a form.
-- Trust is per repository: every worktree of one repository shares the
-  answers, and a worktree whose configuration differs from every trusted one
-  asks. The latest 20 fingerprints per repository are kept, so switching
-  between branches that each carry trusted plugins does not ask again.
+- The trust store keeps the latest 20 fingerprints per repository. Sharing
+  by source identity requires a verified checkout. For linked worktrees,
+  the `.git` pointer must resolve under the repository's canonical
+  `.git/worktrees` directory, and `commondir` and the `gitdir` backlink must
+  identify the repository and checkout. Unverified links and primary
+  checkouts with separate Git directories keep checkout-relative fingerprints.
+- A folder under a Chats root (`ownFolderRoots`, on the server and in VS
+  Code) that is not inside a repository opens without asking. A repository
+  cloned into a chat folder, or a Chats root placed inside a repository, is
+  checked as usual.
 - The projects already in the user's list when the check first runs are
   trusted as they are, once (`seeded` in the answers file). OpenCode ran
   their configuration before the check existed, so a prompt for each would
@@ -106,13 +114,16 @@ Where the check runs:
   and one that takes over 2 seconds (a network share that stopped answering)
   is left out and asks when opened.
 - The walk reads `opencode.json(c)` at every level from the folder up to the
-  filesystem root and stops below the user's home. A level that is one of
+  filesystem root and stops below the user's home, compared by real path so a
+  home reached through a symbolic link (`/home` -> `/var/home`) stops it. A level that is one of
   OpenCode's global configuration directories is skipped, because OpenCode
   reads no project configuration there; those directories, `~/.opencode`,
   `OPENCODE_CONFIG` and `OPENCODE_CONFIG_CONTENT` supply only the user's own
   rules. A folder that is one of them has nothing to assess, and a folder that
   does not exist has no fingerprint and is trusted, as OpenCode cannot open it
-  either.
+  either. A config that exists but cannot be read is listed for review, as
+  its content is unknown, and rules out sharing a fingerprint across checkout
+  depths.
 - Agent files are read from `agent/` and `agents/` including subfolders, and
   from `mode/` and `modes/` at that level only, skipping `node_modules`,
   `.git`, `.venv`, `venv` and `__pycache__` as OpenCode's scan does
@@ -182,6 +193,51 @@ first prompt. Each queued prompt reads the server's current assessment when
 its turn arrives, so the first saved answer also opens unchanged worktrees
 without another confirmation. Already-trusted requests bypass the prompt queue;
 a failed assessment still leaves its folder closed.
+
+### Why checkout depth can change the path shown without changing the approval
+
+Permission patterns and fully qualified shell paths need no checkout-relative
+lookup. When all findings qualify and the scan finds only known,
+checkout-independent settings, an inherited source uses its absolute
+discovery path and real path. A checkout's own configuration keeps its
+checkout-relative source, so a tracked config approved in the primary also
+opens every linked checkout with the same file. When a linked checkout nested
+inside the primary discovers the primary's root or `.opencode` configuration
+as an ancestor, that file gets the source the primary shows at the same depth,
+so the primary's approval covers it. A source whose real path cannot be
+resolved stays specific to the assessed folder.
+
+A linked checkout nested inside the primary (`repo/.worktrees/x`) with its
+own tracked copy of the primary's root config sees that config twice:
+OpenCode walks every ancestor and loads both files, the checkout's last. A
+finding from the primary's root level (`opencode.json(c)` and anything under
+its `.opencode/`) that the checkout's own files repeat exactly, at the source
+the primary shows at the same depth and with the same content hash, is left
+out of the fingerprint: it starts or allows nothing the checkout's copy does
+not. Anything else from the primary's level stays in, so a changed or extra
+finding on either side asks again. A plugin or unreadable config without a
+content hash is never treated as a repeat. This applies whatever the
+findings are, unlike the depth-independent sharing above, because the
+repeated finding is already in the fingerprint under its own source.
+
+Plain `worktree.directory` resolves from the primary checkout. Known
+remote-only `mcp.servers` with absolute HTTP URLs and no machine-value
+substitutions can also share this approval. Local servers and unknown
+options can depend on the checkout without producing a finding, so they
+keep checkout-relative fingerprints. Relative skill roots and configured
+command templates also keep those fingerprints. OpenCode looks for shell
+blocks after expanding command arguments.
+
+An older approval for a source that now uses its discovery and real paths
+needs one new answer. The old hash did not record which file was approved.
+
+### Why a symlinked folder has its own approval
+
+OpenCode walks the ancestors of the requested path, so a symlink can bring in
+different configuration. The refusal and approval use that path. The digest
+binds it to its target and source files, and documents the scan cannot fully
+assess still require review. Repository lookup and cache invalidation use the
+resolved directory.
 
 ### Why a gate in OpenChamber and not a setting in OpenCode
 
@@ -268,6 +324,16 @@ because OpenCode may still read it.
 Levels from the user's home up hold the user's own setup and OpenCode's global
 configuration, which no repository writes. Counting them would ask about the
 user's own plugins in every project.
+
+### Why chat folders open without a prompt
+
+The prompt guards against code a cloned repository or a pull request brings
+along. OpenChamber creates every chat folder itself, empty, under the user's
+own data folder, so nothing in it or above it came from someone else, and
+anything written into it later came from an agent in the user's own session,
+which can run commands anyway. Asking there protected nothing and broke
+scheduled runs in Chats: each run gets a new folder, nobody is there to
+answer, and an answer keyed by folder never carried to the next run.
 
 ### Why the server guards `fetch` globally
 

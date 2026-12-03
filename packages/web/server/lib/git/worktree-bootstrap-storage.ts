@@ -5,6 +5,7 @@ import path from 'node:path';
 import { constants as fsConstants } from 'node:fs';
 import { directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
+import { LFS_CLIENT_MISSING_ERROR } from './lfs-discovery.js';
 import type { CheckoutHydration, HydrationPart, WorktreeBootstrapState } from './service-contracts.js';
 
 const VERSION = 1;
@@ -39,7 +40,7 @@ const SAFE_ERROR_MESSAGES: Readonly<Record<PropertyKey, string>> = Object.freeze
   OUTCOME_UNKNOWN: 'Worktree bootstrap completion is unknown. Inspect the checkout and repair setup before use.',
   RUNTIME_UNSUPPORTED: 'Worktree checkout hydration is unsupported by this runtime',
   UNKNOWN: 'Worktree setup failed. Git\'s message is in the server log.',
-  GIT_LFS_CLIENT_MISSING: 'Git LFS is required but unavailable',
+  GIT_LFS_CLIENT_MISSING: LFS_CLIENT_MISSING_ERROR.message,
   CHECKOUT_TOO_LARGE: 'Worktree checkout has too many files to inspect',
   PATH_LENGTH_LIMIT: 'Git reported "File name too long". The worktree checkout path exceeds this system\'s path-length limit. Enable OS long paths or use a shorter repository path.',
   BRANCH_NAME_CONFLICT: 'Git could not create the worktree branch: its name clashes with an existing branch (the same name, or one nested inside the other). Rename the branch and create the worktree again.',
@@ -126,7 +127,7 @@ const scrubBootstrapState = (bootstrapState: WorktreeBootstrapState) => {
 const isSafeDisplayEndpoint = (value: unknown): value is string => {
   if (!isText(value)) return false;
   if (!value.includes('://')) {
-    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     const checkoutPath = match?.[1];
     return Boolean(checkoutPath !== undefined && !/[?#]/.test(value) && !checkoutPath.startsWith('-')
       && checkoutPath.split('/').every((part) => part && part !== '.' && part !== '..'));

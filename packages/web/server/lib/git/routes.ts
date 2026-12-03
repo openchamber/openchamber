@@ -149,7 +149,7 @@ export const createWorktreeInstanceDisposer = ({ buildOpenCodeUrl, getOpenCodeAu
 };
 
 
-const worktreeTitleBodySchema = z.object({ title: z.string(), by: z.enum(['user', 'agent']).default('user') });
+const worktreeTitleBodySchema = z.object({ title: z.string(), by: z.enum(['user', 'agent']).default('user'), session: z.string().optional() });
 const worktreePinBodySchema = z.object({ pinned: z.boolean(), list: z.string().nullable().optional() });
 
 const userAction = (handler: RouteHandler) => (req: Request, res: Response, next: NextFunction) => runAsUserAction(() => handler(req, res, next));
@@ -1232,7 +1232,7 @@ export function registerGitRoutes(app: Application, {
       res.json(await stashApply(directory, fieldsOf(req.body)));
     } catch (error) {
       console.error('Failed to apply stash:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to apply stash' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to apply stash' });
     }
   });
 
@@ -1244,7 +1244,7 @@ export function registerGitRoutes(app: Application, {
       res.json(await stashPop(directory, fieldsOf(req.body)));
     } catch (error) {
       console.error('Failed to pop stash:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to pop stash' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to pop stash' });
     }
   });
 
@@ -1256,7 +1256,7 @@ export function registerGitRoutes(app: Application, {
       res.json(await stashDrop(directory, fieldsOf(req.body)));
     } catch (error) {
       console.error('Failed to drop stash:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to drop stash' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to drop stash' });
     }
   });
 
@@ -1692,7 +1692,7 @@ export function registerGitRoutes(app: Application, {
   });
 
   app.put('/api/git/worktrees/title', userAction(async (req, res) => {
-    const { setWorktreeTaskTitle } = await getGitLibraries();
+    const { setLinkedTaskTitle } = await getGitLibraries();
     try {
       const directory = resolveDirectoryQuery(req.query.directory);
       if (!directory) {
@@ -1702,7 +1702,7 @@ export function registerGitRoutes(app: Application, {
       if (!body.success) {
         return res.status(400).json({ error: 'title must be a string' });
       }
-      res.json(await setWorktreeTaskTitle(directory, body.data));
+      res.json(await setLinkedTaskTitle(directory, body.data));
     } catch (error) {
       console.error('Failed to set the worktree task title:', error);
       res.status(statusOf(error) ?? 500).json({ error: messageOf(error) || 'Failed to set the task title' });
@@ -1876,7 +1876,7 @@ export function registerGitRoutes(app: Application, {
   const ARCHIVE_ERROR_STATUS = new Map<unknown, number>([
     ['WORKTREE_ARCHIVE_NOT_FOUND', 404],
     ['WORKTREE_ARCHIVE_IN_PROGRESS', 409],
-    ['WORKTREE_ARCHIVE_NOT_APPLIED', 409],
+    ['WORKTREE_ARCHIVE_NOT_APPLIED', 409], ['WORKTREE_ARCHIVE_SUBMODULE', 409],
   ]);
   const sendArchiveError = <Cause>(res: Response, error: Cause, fallback: string) => {
     const status = ARCHIVE_ERROR_STATUS.get(errorFields(error)?.code) ?? 500;

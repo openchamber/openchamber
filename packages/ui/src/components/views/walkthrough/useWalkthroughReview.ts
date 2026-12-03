@@ -182,6 +182,16 @@ export const useWalkthroughReview = ({ directory, target, visible, needsSourceSe
 
   const generateDisabled = needsSourceSelection || !activeModel || Boolean(entry.readiness && !entry.readiness.ready);
 
+  const regenerateBlocked = view && !blocked && entry.status === 'ready' && entry.readiness && !entry.readiness.ready
+    && entry.readiness.reason && entry.readiness.reason !== 'no-provider-login'
+    ? {
+      reason: entry.readiness.reason,
+      model: entry.readiness.model,
+      requiredChars: entry.readiness.requiredChars,
+      availableChars: entry.readiness.availableChars,
+    }
+    : undefined;
+
   const handleGenerate = useCallback(
     (force: boolean) => {
       if (generateDisabled) return;
@@ -216,6 +226,7 @@ export const useWalkthroughReview = ({ directory, target, visible, needsSourceSe
     showStages,
     stageProgress,
     blocked,
+    regenerateBlocked,
     errorMessage,
     languageMissing,
     modelMissing,

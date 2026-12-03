@@ -44,7 +44,14 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
   const [context, setContext] = React.useState<GitPublishContext | null>(null);
   const pending = React.useRef<((targets: GitPublishTargets | null) => void) | null>(null);
   const confirmed = React.useRef<GitPublishSelection | null>(null);
-  const generation = React.useRef(0);
+  const branchChanges = React.useRef(new Map<string, number>());
+  const runtimeChanges = React.useRef(0);
+  const detached = React.useRef(false);
+  const branches = React.useRef(new Map<string, string | undefined>());
+  if (directory && (!branches.current.has(directory) || branches.current.get(directory) !== branch)) {
+    if (branches.current.has(directory)) branchChanges.current.set(directory, (branchChanges.current.get(directory) ?? 0) + 1);
+    branches.current.set(directory, branch);
+  }
 
   const settle = (targets: GitPublishTargets | null) => {
     const resolve = pending.current;
@@ -54,25 +61,35 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
   };
 
   React.useEffect(() => {
-    const cancel = () => {
-      generation.current += 1;
+    detached.current = false;
+    const dismiss = () => {
       confirmed.current = null;
       const resolve = pending.current;
       pending.current = null;
       setContext(null);
       resolve?.(null);
     };
-    const unsubscribe = subscribeRuntimeEndpointWillChange(cancel);
-    return () => { unsubscribe(); cancel(); };
+    const unsubscribe = subscribeRuntimeEndpointWillChange(() => {
+      runtimeChanges.current += 1;
+      dismiss();
+    });
+    return () => {
+      unsubscribe();
+      detached.current = true;
+      dismiss();
+    };
   }, [directory, branch]);
 
   const prepare = async (action: 'push' | 'sync', options: { beforeCommit?: boolean; forceChoose?: boolean; onOperation?: Parameters<typeof runPreparedGitPublish>[0]['onOperation'] } = {}) => {
     if (!directory) throw new BoundGitNetworkOperationError('binding-required');
     const capturedRuntime = getRuntimeKey();
-    const capturedGeneration = generation.current;
+    const capturedRuntimeChanges = runtimeChanges.current;
+    const capturedBranchChanges = branchChanges.current.get(directory) ?? 0;
     const assertCurrent = () => {
       if (getRuntimeKey() !== capturedRuntime) throw new BoundGitNetworkOperationError('stale-runtime');
-      if (generation.current !== capturedGeneration) throw new BoundGitNetworkOperationError('publish-selection-stale');
+      if (detached.current || runtimeChanges.current !== capturedRuntimeChanges || (branchChanges.current.get(directory) ?? 0) !== capturedBranchChanges) {
+        throw new BoundGitNetworkOperationError('publish-selection-stale');
+      }
     };
     const provenance = runtime.isVSCode ? { kind: 'ordinary' as const } : await git.listContributorDestinations(directory);
     assertCurrent();
@@ -111,7 +128,7 @@ export function useGitPublishChooser({ directory, branch, chooseContributor }: {
     }
 
     let selection: GitPublishSelection;
-    const previous = confirmed.current;
+    const previous = confirmed.current?.directory === directory ? confirmed.current : null;
     if (!options.forceChoose && previous && (action === 'push' || previous.targets.fetch)) {
       confirmed.current = null;
       const current = await validateGitPublishSelection({ selection: previous, git, sourceControl, allowNewCommit: true });

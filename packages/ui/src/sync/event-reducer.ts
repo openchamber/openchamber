@@ -15,6 +15,7 @@ import type { State } from "./types"
 import { dropSessionCaches } from "./session-cache"
 import { syncDebug } from "./debug"
 import { shouldSkipStaleSessionEvent } from "./session-event-freshness"
+import { acknowledgeOptimisticEcho, isPendingInboxMessage, isUnechoedOptimistic } from "./optimistic"
 import {
   findMessageIndex,
   insertMessageInEventOrder,
@@ -150,19 +151,8 @@ function hasMessage(draft: State, sessionID: string | undefined, messageID: stri
 const isInboxRole = (message: Message): message is Extract<Message, { role: "user" | "synthetic" }> =>
   message.role === "user" || message.role === "synthetic"
 
-const isEnqueueOlderThanDelivery = (existing: Message, incoming: Message): boolean => (
-  isInboxRole(incoming)
-  && incoming.pending === true
-  && existing.role === incoming.role
-  && isInboxRole(existing)
-  && existing.pending !== true
-  && existing.time.created >= incoming.time.created
-)
-
-const isHeldAsDelivered = (draft: State, sessionID: string, messageID: string): boolean => {
-  const message = draft.message[sessionID]?.find((candidate) => candidate.id === messageID)
-  return message !== undefined && isInboxRole(message) && message.pending !== true
-}
+const isHeldAsDelivered = (message: Message): boolean =>
+  isInboxRole(message) && message.pending !== true && !isUnechoedOptimistic(message)
 
 const findRunningCompactionIndex = (messages: readonly Message[]): number => {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -183,7 +173,22 @@ export function reduceGlobalEvent(event: SyncEvent): GlobalEventResult {
 }
 
 
-function applySessionPatch(session: Session, patch: SessionPatch): Session {
+export function backfillSessionSelectionFromMessage(session: Session, info: Message): Session {
+  if (info.role !== "assistant") return session
+  const needsAgent = !session.agent && Boolean(info.agent)
+  const needsModel = !session.model && Boolean(info.providerID && info.modelID)
+  if (!needsAgent && !needsModel) return session
+  const next: Session = { ...session }
+  if (needsAgent) next.agent = info.agent
+  if (needsModel) {
+    next.model = info.variant
+      ? { providerID: info.providerID, id: info.modelID, variant: info.variant }
+      : { providerID: info.providerID, id: info.modelID }
+  }
+  return next
+}
+
+export function applySessionPatch(session: Session, patch: SessionPatch): Session {
   const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata)
   if (patch.title !== undefined) next.title = patch.title
   if (patch.directory !== undefined) next.directory = patch.directory
@@ -447,6 +452,19 @@ export function applyDirectoryEvent(
 
     case "message.updated": {
       let info = event.properties.info
+      let sessionChanged = false
+      if (info.role === "assistant") {
+        const sessionMatch = Binary.search(draft.session, info.sessionID, (s) => s.id)
+        if (sessionMatch.found) {
+          const updatedSession = backfillSessionSelectionFromMessage(draft.session[sessionMatch.index], info)
+          if (updatedSession !== draft.session[sessionMatch.index]) {
+            const nextSessions = [...draft.session]
+            nextSessions[sessionMatch.index] = updatedSession
+            draft.session = nextSessions
+            sessionChanged = true
+          }
+        }
+      }
       const messages = draft.message[info.sessionID]
       if (!messages) {
         draft.message[info.sessionID] = [info]
@@ -466,10 +484,11 @@ export function applyDirectoryEvent(
       const messageIndex = findMessageIndex(messages, info.id)
       if (messageIndex >= 0) {
         const existing = messages[messageIndex]
-        if (isEnqueueOlderThanDelivery(existing, info)) return false
+        if (isPendingInboxMessage(info) && existing.role === info.role && isHeldAsDelivered(existing)) return sessionChanged
+        if (isInboxRole(existing)) acknowledgeOptimisticEcho(existing)
         if (areJsonEquivalent(existing, info)) {
           syncDebug.reducer.messageUpdatedUnchanged(info.sessionID, info.id, info.role, undefined, undefined)
-          return false
+          return sessionChanged
         }
         const next = [...messages]
         if (existing.time.created === info.time.created) {
@@ -506,6 +525,7 @@ export function applyDirectoryEvent(
         }
       }
       const existing = messages[messageIndex]
+      if (patch.time?.created !== undefined && isInboxRole(existing)) acknowledgeOptimisticEcho(existing)
       const updated = applyMessagePatch(existing, patch)
       if (updated === existing || areJsonEquivalent(existing, updated)) return false
       const next = [...messages]
@@ -591,8 +611,9 @@ export function applyDirectoryEvent(
 
     case "message.parts.replaced": {
       const { sessionID, messageID, parts } = event.properties
-      if (event.properties.whilePending && isHeldAsDelivered(draft, sessionID, messageID)) return false
-      const missingOwningMessage = !hasMessage(draft, sessionID, messageID)
+      const owner = draft.message[sessionID]?.find((message) => message.id === messageID)
+      if (event.properties.whilePending && owner && isHeldAsDelivered(owner)) return false
+      const missingOwningMessage = !owner
       const existing = draft.part[messageID]
       if (existing && areJsonEquivalent(existing, parts)) return false
       draft.part[messageID] = parts

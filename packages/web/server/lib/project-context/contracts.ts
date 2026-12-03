@@ -101,7 +101,12 @@ export interface ProjectContext extends NotesTodos {
   plans: PublicPlan[];
   notesTodosStore: string;
   sharedPlansDir: string | null;
+  sharedPlansError?: string | undefined;
 }
+
+export type SharedPlansListing = { dir: string | null; plans: PublicPlan[]; error?: string | undefined };
+
+export const sharedPlansUnavailable = (error: Error): SharedPlansListing => ({ dir: null, plans: [], error: error.message });
 
 export interface ReadPlan {
   id: string;
@@ -181,7 +186,7 @@ export interface StorageSwitch {
 }
 
 export interface ProjectContextDependencies {
-  fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'mkdir' | 'rename' | 'rm' | 'readdir' | 'stat' | 'access' | 'copyFile'>;
+  fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'mkdir' | 'rename' | 'rm' | 'readdir' | 'stat' | 'access' | 'copyFile' | 'open' | 'lstat'>;
   path: Pick<typeof path, 'join' | 'dirname' | 'basename'>;
   projectsDirPath: string;
   createId?: () => string;

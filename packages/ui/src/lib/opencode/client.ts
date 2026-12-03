@@ -1,7 +1,9 @@
 
 import { AgentUnavailableError } from "./agent-unavailable-error"
+import { isWindowedChildSession } from "@/lib/windowedChildSession"
+import { PART_SHELLS_CAPABILITY, ROOTS_ONLY_CAPABILITY, ROOTS_ONLY_HEADER, ServerCapabilities } from "./server-capabilities"
 import { readFolderAgents } from "./folder-agents"
-import { requireLocationPlugins, waitForLocationPlugins } from "./location-plugins"
+import { requireModelCatalogLocations, waitForLocationPlugins } from "./location-plugins"
 import { isLocationNotFoundError } from "./location-errors"
 import { ClientError, OpenCode, type OpenCodeClient } from "@opencode/client"
 import type {
@@ -67,7 +69,6 @@ import { toJsonRecord } from "./json"
 import { projectProviderCatalog, type ProviderCatalog } from "./provider-catalog"
 import { readMessageThroughAncestors } from "./message-ownership"
 import {
-  deniesAnyProvider,
   mergeConfigDocuments,
   projectAgent,
   projectInboxMessage,
@@ -76,6 +77,7 @@ import {
   projectSession,
   projectVcs,
   readIntegrationPolicies,
+  readProviderPolicyConfig,
   type IntegrationPolicy,
 } from "./projection"
 
@@ -271,9 +273,6 @@ type RuntimeOpencodeClientConfig = {
 }
 
 // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/client The generated client appends /api routes to the base path, so it receives the mount parent.
-const PART_SHELLS_CAPABILITY = "api.message-part-shells.v1"
-const serverCapabilitiesSchema = z.object({ compatibility: z.object({ capabilities: z.array(z.string()) }) })
-const PART_SHELLS_CHECK_WAIT_MS = 5_000
 
 const toOpencodeClientRoot = (baseUrl: string): string => baseUrl.replace(/\/api\/*$/, "") || "/"
 
@@ -421,6 +420,7 @@ export type SessionListOptions = {
   search?: string
   cursor?: string
   parentID?: string | null
+  rootsOnly?: boolean
 }
 
 export type { ProviderCatalog }
@@ -564,8 +564,7 @@ class OpencodeService {
   private client: OpenCodeClient
   private baseUrl: string
   private scopedClients: Map<string, OpenCodeClient> = new Map()
-  private partShellsSupport = new Map<string, boolean>()
-  private partShellsChecks = new Map<string, Promise<void>>()
+  private capabilities = new ServerCapabilities()
   private currentDirectory: string | undefined = undefined
   private directoryContextQueue: Promise<void> = Promise.resolve()
   private listDirectoryInFlight: Map<string, Promise<FilesystemEntry[]>> = new Map()
@@ -768,7 +767,7 @@ class OpencodeService {
 
   async listImageModels(): Promise<Array<{ value: string; name: string; providerID: string }>> {
     const client = this.clientFor(this.currentDirectory)
-    await requireLocationPlugins([client], captureRuntimeInstance())
+    await requireModelCatalogLocations([client], captureRuntimeInstance())
     const models = await call("model.list", () => client.model.list({ types: ["image"] }).then((r) => r.data))
     return models.map((model) => ({ value: `${model.providerID}/${model.modelID}`, name: model.name, providerID: model.providerID }))
   }
@@ -896,19 +895,32 @@ class OpencodeService {
   async listSessionsPage(options: SessionListOptions = {}): Promise<SessionPage> {
     const directory = options.global ? undefined : this.resolveDirectory(options.directory)
     const client = directory ? this.getScopedSdkClient(directory) : this.client
-    const response = await call("session.list", () =>
+    const rootsOnly = options.rootsOnly === true && !isSpaceDirectory(directory)
+    const list = (headers?: Record<string, string>) => call("session.list", () =>
       client.session.list({
         directory: directory ? toOpenCodeDirectory(directory) : undefined,
         limit: options.limit ?? DEFAULT_SESSION_PAGE_LIMIT,
         order: options.order,
         search: options.search,
         cursor: options.cursor,
-        parentID: options.parentID,
-      }),
+        parentID: rootsOnly ? null : options.parentID,
+      }, headers ? { headers } : undefined),
     )
+    let response: Awaited<ReturnType<typeof list>>
+    if (rootsOnly && this.capabilities.has(ROOTS_ONLY_CAPABILITY)) {
+      try {
+        response = await list({ [ROOTS_ONLY_HEADER]: "1" })
+      } catch (error) {
+        if (isRelayModeActive()) throw error
+        response = await list().catch(() => { throw error })
+      }
+    } else {
+      response = await list()
+    }
     const spaces = options.global ? sessionPageSpacesSchema.safeParse(response).data?.spaces : undefined
+    const projected = response.data.map(projectSession)
     return {
-      sessions: response.data.map(projectSession),
+      sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session)) : projected,
       cursor: pageCursor(response.cursor),
       ...(spaces ? { spaces } : {}),
     }
@@ -1000,7 +1012,7 @@ class OpencodeService {
     let shelled = false
     if (options?.partShells) {
       const isCurrent = captureRuntimeInstance()
-      shelled = await this.serverShellsMessagePages()
+      shelled = await this.capabilities.supports(PART_SHELLS_CAPABILITY)
       if (!isCurrent()) throw new Error("Runtime instance changed")
     }
     let response: Awaited<ReturnType<typeof list>>
@@ -1010,7 +1022,7 @@ class OpencodeService {
       } catch (error) {
         if (isRelayModeActive()) throw error
         response = await list().catch(() => { throw error })
-        this.partShellsSupport.set(getRuntimeKey(), false)
+        this.capabilities.deny(PART_SHELLS_CAPABILITY)
       }
     } else {
       response = await list()
@@ -1037,35 +1049,11 @@ class OpencodeService {
   }
 
   learnMessagePageShellsSupport(): void {
-    const runtimeKey = getRuntimeKey()
-    if (!this.partShellsSupport.has(runtimeKey)) void this.checkPartShellsSupport(runtimeKey)
+    this.capabilities.learn()
   }
 
-  private async serverShellsMessagePages(): Promise<boolean> {
-    const runtimeKey = getRuntimeKey()
-    const known = this.partShellsSupport.get(runtimeKey)
-    if (known !== undefined) return known
-    await this.checkPartShellsSupport(runtimeKey)
-    return this.partShellsSupport.get(runtimeKey) ?? false
-  }
-
-  private checkPartShellsSupport(runtimeKey: string): Promise<void> {
-    const pending = this.partShellsChecks.get(runtimeKey)
-    if (pending) return pending
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const check = runtimeFetch("/api/version", { headers: { Accept: "application/json" }, cache: "no-store" })
-      .then(async (response) => {
-        const parsed = serverCapabilitiesSchema.safeParse(response.ok ? await response.json().catch(() => null) : null)
-        this.partShellsSupport.set(runtimeKey, parsed.success && parsed.data.compatibility.capabilities.includes(PART_SHELLS_CAPABILITY))
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        clearTimeout(timer)
-        this.partShellsChecks.delete(runtimeKey)
-      })
-    const bounded = Promise.race([check, new Promise<void>((resolve) => { timer = setTimeout(resolve, PART_SHELLS_CHECK_WAIT_MS) })])
-    this.partShellsChecks.set(runtimeKey, bounded)
-    return bounded
+  supportsSessionWindow(): Promise<boolean> {
+    return this.capabilities.supports(ROOTS_ONLY_CAPABILITY)
   }
 
   async getSessionMessage(id: string, messageID: string, directory?: string | null): Promise<{ info: Message; parts: Part[] }> {
@@ -1720,9 +1708,9 @@ class OpencodeService {
     this.configCache.clear()
   }
 
-  async configDeniesAnyProvider(directory?: string | null): Promise<boolean> {
+  async getProviderPolicyConfig(directory: string | null) {
     const entries = await call("config.get", () => this.clientFor(this.resolveDirectory(directory)).config.get())
-    return deniesAnyProvider(entries)
+    return readProviderPolicyConfig(entries)
   }
 
   async getIntegrationPolicies(directory?: string | null): Promise<IntegrationPolicy[]> {
@@ -1794,7 +1782,7 @@ class OpencodeService {
     const request = (async () => {
       const providerClient = isSpaceDirectory(effectiveDirectory) ? this.hostClientOfSpace(effectiveDirectory) : this.clientFor(effectiveDirectory)
       const client = isSpaceDirectoryStopped(effectiveDirectory) ? providerClient : this.clientFor(effectiveDirectory)
-      await requireLocationPlugins([client, providerClient], isCurrent)
+      await requireModelCatalogLocations([client, providerClient], isCurrent)
       const [models, fallback, providers] = await Promise.all([
         call("model.list", () => client.model.list({ types: ["chat", "image"] }).then((r) => r.data)),
         call("model.default", () => client.model.default().then((r) => r.data)).catch(() => undefined),

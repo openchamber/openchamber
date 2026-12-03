@@ -71,11 +71,17 @@ const createHarness = async ({ dataDir, relayFake = createFakeRelay(), available
   const store = {
     ...diskStore,
     save: async (group) => {
-      if (failSaves()) throw new Error('disk full');
+      if (await failSaves(group)) throw new Error('disk full');
       return diskStore.save(group);
     },
   };
   const broadcast = vi.fn();
+  const heartbeats = new Map();
+  const setIntervalImpl = (callback, delay) => {
+    const handle = { unref() {} };
+    heartbeats.set(handle, { callback, delay });
+    return handle;
+  };
   let clock = new Date(2026, 10, 13, 17, 0).getTime();
   const runtime = createSharePagesRuntime({
     crypto,
@@ -89,10 +95,11 @@ const createHarness = async ({ dataDir, relayFake = createFakeRelay(), available
     resolveRelayBase: async () => BASE,
     now: () => clock,
     sleep: async () => {},
-    setIntervalImpl: () => ({ unref() {} }),
+    setIntervalImpl,
+    clearIntervalImpl: (handle) => heartbeats.delete(handle),
     logger: { warn: () => {} },
   });
-  return { runtime, store, broadcast, postSynthetic, onAnswerDelivered, relayFake, directory, advance: (ms) => { clock += ms; } };
+  return { runtime, store, broadcast, postSynthetic, onAnswerDelivered, relayFake, directory, heartbeats, advance: (ms) => { clock += ms; } };
 };
 
 const share = (input) => parseShareRequest({ recipients: ['Юля', 'Denis'], ...input });
@@ -114,6 +121,57 @@ describe('parseShareRequest', () => {
 });
 
 describe('share pages runtime', () => {
+  it('runs the heartbeat only while a share is live, including after restart', async () => {
+    const first = await createHarness();
+    await first.runtime.start();
+    expect(first.heartbeats.size).toBe(0);
+    const publish = async (runtime, callId) => {
+      await runtime.createGroup({ sessionId: 'ses_1', callId, title: 'Review', share: share({ recipients: ['Denis'] }) });
+      await runtime.uploadDocument('ses_1', callId, { html: '<p>Review</p>' });
+    };
+    await publish(first.runtime, 'call_1');
+    expect([...first.heartbeats.values()].map(({ delay }) => delay)).toEqual([15_000]);
+
+    const { runtime, relayFake, heartbeats, advance } = await createHarness({ dataDir: first.directory, relayFake: first.relayFake });
+    await runtime.start();
+    expect(heartbeats.size).toBe(1);
+    expect(relayFake.relay.states).toHaveBeenCalledTimes(1);
+    advance(46_000);
+    await [...heartbeats.values()][0].callback();
+    expect(relayFake.relay.states).toHaveBeenCalledTimes(2);
+    await runtime.cancelRecipient('ses_1', 'call_1', 'r1');
+    expect(heartbeats.size).toBe(0);
+    await publish(runtime, 'call_2');
+    expect(heartbeats.size).toBe(1);
+  });
+
+  it('keeps checking a live share if saving its expiry fails during a heartbeat', async () => {
+    const savingExpiry = Promise.withResolvers();
+    const finishSave = Promise.withResolvers();
+    const { runtime, heartbeats, relayFake, advance } = await createHarness({
+      failSaves: async (group) => {
+        if (group.recipients[0].status !== 'expired') return false;
+        savingExpiry.resolve();
+        return finishSave.promise;
+      },
+    });
+    await runtime.createGroup({ sessionId: 's', callId: 'c', title: 'Review', share: share({ recipients: ['Denis'] }) });
+    await runtime.uploadDocument('s', 'c', { html: '<p>Review</p>' });
+    const [remote] = relayFake.shares.values();
+    remote.status = 'expired';
+    const poll = runtime.poll();
+    await savingExpiry.promise;
+    await [...heartbeats.values()][0].callback();
+    finishSave.resolve(true);
+    await poll;
+    expect(heartbeats.size).toBe(1);
+    expect((await runtime.getGroup('s', 'c')).recipients[0].status).toBe('open');
+    remote.status = 'open';
+    advance(60_000);
+    await [...heartbeats.values()][0].callback();
+    expect(relayFake.relay.states).toHaveBeenCalledTimes(2);
+  });
+
   it('uploads one sealed page per recipient, delivers an answer into the session, and closes it', async () => {
     const harness = await createHarness();
     const { runtime, relayFake, postSynthetic, broadcast } = harness;

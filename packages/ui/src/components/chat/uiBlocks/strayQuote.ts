@@ -1,9 +1,11 @@
 import type { I18nContextValue } from '@/lib/i18n/react-context';
+import { DANGLING_CALL_ERROR } from './danglingCall';
 
 export const STRAY_QUOTE_ERROR = 'A quote may end a string early or be missing: put a backslash before a quote inside a string, as in \\"';
 
 export function localizedProblem(problem: string, t: I18nContextValue['t']): string {
   if (problem === STRAY_QUOTE_ERROR) return t('chat.uiBlock.strayQuote');
+  if (problem === DANGLING_CALL_ERROR) return t('chat.uiBlock.danglingCall');
   return /Unknown component "[A-Z]/.test(problem) ? t('chat.uiBlocks.extensionBlock.unavailable') : problem;
 }
 

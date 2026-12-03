@@ -20,6 +20,12 @@ UI-side queue and foreground auto-send hook.
   be sent.
 - The queue file holds conversation content, so it is readable by its owner
   only (`0o600`).
+- A cancel matches the item by session and `clientKey`, never by content, so
+  an identical message queued beside it stays. A cancel that overtakes its
+  enqueue is remembered until that enqueue arrives, and the key of each
+  delivered item is remembered so a late cancel gets `409` rather than a
+  success that changed nothing. Both memories are bounded and in memory only:
+  a server restart between a cancel and its enqueue forgets the cancel.
 
 ## TypeScript boundaries
 
@@ -93,7 +99,10 @@ reads enforce these invariants without casts or non-null assertions.
 ## Files
 
 - `runtime.ts` — `createMessageQueueRuntime(...)` (state, persistence,
-  dispatch loop, event handling) and `registerMessageQueueRoutes(app, runtime)`.
+  dispatch loop, event handling).
+- `routes.ts` — `registerMessageQueueRoutes(app, runtime)`, the HTTP boundary.
+- `enqueue-cancels.ts` — cancels by client key: the cancels that overtook their
+  enqueue and the keys already delivered.
 - `skills.ts` — queued `$skill` mentions: parses them off an item, resolves
   them against OpenCode's catalog per send, admits the instruction for the
   unresolved ones, and sends the prompt with the attachments (including the
@@ -328,8 +337,9 @@ allowlists.
 | Route | Purpose |
 |---|---|
 | `GET /api/message-queue` | Full snapshot `{ revision, sessions[] }` |
-| `POST .../sessions/:id/items` | Append `{ directory, item }`; returns `{ revision, session, itemId }` and arms a dispatch (the session may already be idle) |
+| `POST .../sessions/:id/items` | Append `{ directory, item, clientKey? }`; returns `{ revision, session, itemId }` and arms a dispatch (the session may already be idle). With a `clientKey` already cancelled it stores nothing and returns `itemId: null`; a repeat of an admitted key returns that item |
 | `DELETE .../sessions/:id/items/:itemId` | Remove; `409` while that item is in flight |
+| `DELETE .../sessions/:id/enqueues/:clientKey` | Cancel the enqueue sent with that key, before or after admission; `409` while its item is in flight or once it was sent |
 | `POST .../sessions/:id/items/:itemId/take` | Remove and return the full item (payloads included); `404`/`409` |
 | `POST .../sessions/:id/take` | Remove and return every item not in flight, in order |
 | `PUT .../sessions/:id/order` | `{ itemIds }` must be a complete permutation |

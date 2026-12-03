@@ -52,6 +52,17 @@ export function computeRollup(tree: SessionTree, sessionId: string | null): Suba
 
 const NO_SESSIONS: Session[] = [];
 
+export function mergeListedChildSession(live: Session, listed: Session): Session {
+  const agent = live.agent ?? listed.agent;
+  const model = live.model ?? listed.model;
+  const listedTitle = listed.title?.trim();
+  const liveTitle = live.title?.trim();
+  const useListedTitle = Boolean(listedTitle) && (!liveTitle || (listed.time?.updated ?? 0) > (live.time?.updated ?? 0));
+  const title = useListedTitle ? listed.title : live.title;
+  if (agent === live.agent && model === live.model && title === live.title) return live;
+  return { ...live, agent, model, title };
+}
+
 export function useSessionsWithListedChildren(sessionId: string | null): Session[] {
   const liveSessions = useAllLiveSessions();
   const listedChildren = useGlobalSessionsStore(useShallow((state) => {
@@ -69,7 +80,7 @@ export function useSessionsWithListedChildren(sessionId: string | null): Session
       const listed = listedById.get(session.id);
       if (!listed) return session;
       listedById.delete(session.id);
-      return session.model || !listed.model ? session : { ...session, agent: session.agent ?? listed.agent, model: listed.model };
+      return mergeListedChildSession(session, listed);
     });
     return [...merged, ...listedById.values()];
   }, [listedChildren, liveSessions]);

@@ -68,8 +68,10 @@ export function checkServerTypes(root = webRoot, lint = process.argv.includes('-
   if (lint) {
     if (!files.length) return 0;
     const bun = resolveBunExecutable();
-    for (const config of ['oxlint.config.ts', 'oxlint.anti-slop.config.ts']) {
-      for (const batch of batchByCommandLength(files.map((file) => path.relative(root, file)))) {
+    const typescript = files.map((file) => path.relative(root, file));
+    const linted = { 'oxlint.config.ts': [...typescript, ...JAVASCRIPT_ENTRIES.filter((file) => fs.existsSync(path.join(root, file)))], 'oxlint.anti-slop.config.ts': typescript };
+    for (const [config, configFiles] of Object.entries(linted)) {
+      for (const batch of batchByCommandLength(configFiles)) {
         const result = spawnSync(bun, ['x', 'oxlint', '-c', path.resolve(webRoot, '../..', config), '--report-unused-disable-directives', ...batch], { cwd: root, stdio: 'inherit', windowsHide: true });
         if (result.error) console.error(result.error.message);
         if (result.status !== 0) return result.status ?? 1;

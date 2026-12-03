@@ -60,6 +60,7 @@ interface ToolExpandedContentProps {
     onShowPopup?: (content: ToolPopupContent) => void;
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
+    delegateHeaderTooltips?: boolean;
 }
 
 const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
@@ -72,6 +73,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     onShowPopup,
     presentation,
     headerActionsSlot,
+    delegateHeaderTooltips,
 }) => {
     const { t } = useI18n();
     const runtime = React.useContext(RuntimeAPIContext);
@@ -341,43 +343,36 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
         }
 
         if (isFileChangeTool(part.tool) && (diffEntries.length > 0 || !!diagnosticSection)) {
-            const renderEntryActions = (entry: DiffPatchEntry) => (
-                <>
-                                {entry.renderMode === 'diff' ? (
-                                    <DiffViewToggle
-                                        mode={diffViewMode}
-                                        onModeChange={setDiffViewMode}
-                                        iconClassName="size-3.5"
-                                    />
-                                ) : null}
-                                <HoverTooltip label={t('chat.toolPart.openFileAtFirstChange')}>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                                        onClick={(event) => openEntryFile(entry, event)}
-                                        aria-label={t('chat.toolPart.openFileAtFirstChange')}
-                                    >
-                                        <Icon name="file-edit" className="size-3.5" />
-                                    </Button>
-                                </HoverTooltip>
-                                <HoverTooltip label={t('chat.toolPart.openFileDiff')}>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                                        onClick={(event) => openEntryDiff(entry, event)}
-                                        aria-label={t('chat.toolPart.openFileDiff')}
-                                    >
-                                        <Icon name="git-pull-request" className="size-3.5" />
-                                    </Button>
-                                </HoverTooltip>
-                </>
-            );
+            const renderEntryActions = (entry: DiffPatchEntry, delegateTooltips = false) => {
+                const renderOpenAction = (label: string, icon: 'file-edit' | 'git-pull-request', onClick: React.MouseEventHandler<HTMLButtonElement>) => {
+                    const button = (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            onClick={onClick}
+                            aria-label={label}
+                            data-row-tooltip={delegateTooltips ? label : undefined}
+                        >
+                            <Icon name={icon} className="size-3.5" />
+                        </Button>
+                    );
+                    return delegateTooltips ? button : <HoverTooltip label={label}>{button}</HoverTooltip>;
+                };
+                return (
+                    <>
+                        {entry.renderMode === 'diff' ? (
+                            <DiffViewToggle mode={diffViewMode} onModeChange={setDiffViewMode} iconClassName="size-3.5" />
+                        ) : null}
+                        {renderOpenAction(t('chat.toolPart.openFileAtFirstChange'), 'file-edit', (event) => openEntryFile(entry, event))}
+                        {renderOpenAction(t('chat.toolPart.openFileDiff'), 'git-pull-request', (event) => openEntryDiff(entry, event))}
+                    </>
+                );
+            };
             const singleEntry = diffEntries.length === 1 && headerActionsSlot ? diffEntries[0] : null;
             return renderScrollableBlock(
                 <div className="space-y-3">
-                    {singleEntry && isExpanded && headerActionsSlot ? createPortal(renderEntryActions(singleEntry), headerActionsSlot) : null}
+                    {singleEntry && isExpanded && headerActionsSlot ? createPortal(renderEntryActions(singleEntry, delegateHeaderTooltips), headerActionsSlot) : null}
                     {diffEntries.map((entry) => (
                         <div key={entry.id} className="w-full min-w-0">
                             {singleEntry ? null : (

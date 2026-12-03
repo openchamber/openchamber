@@ -114,8 +114,11 @@ const main = () => {
   mkdirSync(ocData, { recursive: true })
 
   const target = new DatabaseSync(join(dbDir, "opencode.db"))
-  const schema = source.prepare("select sql from sqlite_master where sql is not null and name not like 'sqlite_%' order by type = 'index', rowid").all()
-  for (const { sql } of schema) target.exec(sql)
+  const shadowTables = new Set(source.prepare("select name from pragma_table_list where type = 'shadow'").all().map(({ name }) => name))
+  const schema = source.prepare("select name, sql from sqlite_master where sql is not null and name not like 'sqlite_%' order by type = 'index', rowid").all()
+  for (const { name, sql } of schema) {
+    if (!shadowTables.has(name)) target.exec(sql)
+  }
 
   const copy = (table, transform = (row) => row) => {
     let rows

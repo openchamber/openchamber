@@ -68,6 +68,7 @@ const ResetAllShortcutsButton: React.FC = () => {
 export const KeyboardShortcutsSettings: React.FC = () => {
   const { t } = useI18n();
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const setShortcutOverride = useUIStore((state) => state.setShortcutOverride);
   const clearShortcutOverride = useUIStore((state) => state.clearShortcutOverride);
   const [editingAction, setEditingAction] = React.useState<CustomizableShortcutAction | null>(null);
@@ -99,7 +100,14 @@ export const KeyboardShortcutsSettings: React.FC = () => {
     refreshGlobalQuakeCombo();
   }, [refreshGlobalQuakeCombo]);
 
-  const actions = React.useMemo(() => getCustomizableShortcutActions().filter(isShortcutAvailable), []);
+  const actions = React.useMemo(
+    () => getCustomizableShortcutActions().filter((action) => isShortcutAvailable(action, overviewFeatureAvailable)),
+    [overviewFeatureAvailable],
+  );
+  if (editingAction && !actions.includes(editingAction)) {
+    setEditingAction(null);
+  }
+
   const persist = persistShortcutOverrides;
   const save = (
     actionId: ShortcutActionId,

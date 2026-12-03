@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthEntry, LegacyAuthFile } from '../../opencode/auth.js';
@@ -297,7 +298,7 @@ const fetchUsage = async (accessToken: string, fetchImpl: typeof fetch) => {
 
 export const isConfigured = (auth: LegacyAuthFile | null | undefined) => Boolean(xaiEntryOf(auth));
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: XaiQuotaDependencies = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: XaiQuotaDependencies = {}) => {
   const { entry, error: authError } = await readXaiAuth(readAuth);
   if (authError) {
     return buildResult({

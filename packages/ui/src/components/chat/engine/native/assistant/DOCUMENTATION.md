@@ -1,0 +1,129 @@
+# Native assistant message
+
+## Ownership
+
+The native row owns the message and answer wrappers, slice attributes, live
+reply text, reasoning disclosure, tool ordering, final activity, session notices, error content,
+attachment tiles, footer layout, and changed-file pills. The row input carries the timeline's slice and activity
+state. The native timeline notice view handles notices outside assistant
+messages. The native fold passes its trimming and hoisting state to the
+assistant view.
+
+React mounts selection menus and checkboxes, expanded reasoning bodies,
+expanded notice details, shown cards, attachment thumbnails, and
+provider logos that require an authenticated image load. The action buttons
+and footer facts are native. Menus, the touch action sheet and dialogs use
+React primitives in list overlays. Tool bodies, attachments, and Markdown
+send preview requests through the message's list overlay.
+
+## Invariants
+
+- A live part reveals at most once per 400 ms. Its displayed source does not
+  get shorter before settlement. A part end, message finish, or completed
+  phase releases the full text immediately. A slice boundary change resets
+  the view to the new range.
+- Stable part keys keep text, tool rows, and their disclosure state in place.
+  Plain token growth does not write outside the streaming text part. Expanded
+  reasoning uses its own 100 ms body throttle, shared with the React renderer.
+- An explicit reasoning choice outlasts live auto-expansion while the part is
+  built. Search opens the matching message's reasoning once per request, including
+  a request that was already active when the part was built. Clearing search
+  leaves it open.
+- The answer selection mark is a direct child of the export source; the
+  selection tint and export code look for that relationship.
+- Final activity is removed while collapsed, just as in the React row. The
+  native expanded-tools cache still restores each tool's own open state.
+- A cached assistant answer keeps the same action availability as a loaded
+  assistant answer. The pending-steer and cached history action restrictions
+  belong to prompt rows.
+- Error disclosures use row-local state, as in the React message. Long text
+  expands for the exact error string. Response details stay open when their
+  body changes and reset when the response disappears.
+- The attachment grid appears on the last slice. A refreshed file part with
+  the same id and attachment data keeps its tile, focus and thumbnail state.
+
+## Decisions
+
+### Why action state comes from the transcript environment
+
+Pin state, guest actions, project eligibility, selection scope and read-aloud
+state are read once for the list. Direct listeners handle the buttons and keep
+pending and copied feedback on the row that started the action. The action
+strip mounts no idle island. The existing selection-menu island remains until
+selection ownership moves to the list.
+
+The native triggers keep the React classes, ARIA and slot names. The list
+tooltip uses `data-row-tooltip` in place of Base UI's trigger IDs and marker.
+It uses the list's shared offset and pointer/focus policy. The same sheet
+action builder supplies both renderers, so the native trigger can open the
+existing sheet and menu primitives only when requested.
+
+### Why most model marks are native
+
+Bundled, remote and custom icon marks need only the shared source lookup and
+an image error listener. Uploaded and guest marks keep `ProviderLogo` for its
+runtime asset loader, object URL lifetime and fallback behavior. Both renderers
+use the same facts fitting logic and refit on changes in text, size or fonts.
+
+### Why some island hosts use `display: contents`
+
+The engine needs a stable portal target for a component that owns its root
+element, such as a reasoning body, a page, an attachment
+thumbnail. These hosts add no layout box.
+Selection checkboxes can render directly into their native containers.
+
+### Why changed-file pills keep browser titles
+
+The React pills show their full path through the browser's `title`, interactive
+or not, and only the +N overflow has a styled tooltip; the native pills keep
+exactly that, so the footer looks the same. The overflow keeps one native
+button through expand and collapse, carries its label in `data-row-tooltip`
+for the list tooltip, and scrolls the focused button into view after collapse,
+matching the React footer.
+
+### Why only expanded session notice details mount React
+
+Plain lines, repository links, and disclosure headers are native. The assistant
+environment supplies the repository matcher and the chat link opener so notice
+links follow provider terminology and the same effective-directory routing as
+the React notice. Opening details mounts the shared measured scroller and its
+Markdown body. The body stays mounted through the closing animation, then the
+row drops the island. The header stays in place, including keyboard focus.
+`SessionNoticeBlock` remains the parity oracle and the timeline notice caller
+continues to use it until that caller is ported.
+
+### Why error scrollbars mount only for expanded content
+
+The long-error preview has no height cap. It keeps the scroller's gutter and
+hidden thumb markup without mounting an observer. Expanded text and an open
+response body keep the shared measured scrollbar for scrolling and dragging.
+The disclosure buttons and the text remain native throughout.
+
+### Why only the expanded reasoning body mounts React
+
+The native header uses the same summary, ARIA and shared busy-dot clock as the
+React header. The body needs `ScrollableOverlay`, height motion and stream
+following, so both renderers share it. The native island stays through the
+200 ms closing motion, then unmounts. Unlike the React transcript, a folded
+live trace does not keep a hidden Markdown body mounted. Reopening a live
+trace starts with the latest text and restores the reader's scroll position
+when they had left the end.
+
+### Why there is no assistant header element
+
+The current React assistant body does not render a header. The native view
+keeps the model, provider, and agent display values sticky for the footer.
+
+### Why only attachment thumbnails mount React
+
+`StatusImage` keeps lazy loading, the shared loading blink, and localized
+failure feedback. The image tile remains display-only, as in the React grid.
+File buttons use the existing message overlay and keep the same preview
+payload, including the fallback for other URL-backed files. Diagram and
+tracker buttons still route through their existing actions.
+
+File buttons carry `data-row-tooltip` for the list singleton. The attachment
+parity test compares the rest of the DOM with the React grid and checks the
+delegated labels separately. The singleton uses its list offset and supports
+mouse and keyboard focus; the React triggers use a zero offset and also
+support touch and pen long press.

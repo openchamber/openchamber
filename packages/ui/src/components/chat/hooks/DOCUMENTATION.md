@@ -34,6 +34,9 @@ the column-local quote-mark registry. The sync layer owns history retrieval,
   a page can end within a turn and leave a stored reply without its prompt row.
   Search is bounded because deleted or reverted targets may never arrive, and
   waits for a competing history load because it can occupy the only load slot.
+  An extension search checks that it is still current before fetching each page.
+  If message existence could not be confirmed, it can look through at most the
+  same 3 pages as a remembered viewport.
 - Scroll-triggered history demand requires upward reader movement outside the
   interaction guard. Prepend compensation and settling events cannot demand
   another page.

@@ -218,3 +218,9 @@ After the sparse checkout the scan lists SKILL.md files with `git ls-files`. The
 - Type-check: `bun run type-check`
 - Lint: `bun run lint`
 - Build: `bun run build`
+
+### Why the saved proxy is limited to system Git
+
+Catalog commands using the system identity receive the saved proxy in
+per-command Git configuration. Managed and anonymous Git keep their
+isolated environment and explicit empty Git proxy configuration for HTTPS.

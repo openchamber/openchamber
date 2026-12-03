@@ -13,7 +13,6 @@ const isTransientWindowsFileError = (error, platform) => {
   const code = error?.code;
   return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
 };
-
 export const replaceFileWithRetry = async (source, target, options = {}) => {
   const platform = options.platform ?? process.platform;
   const rename = options.rename ?? fsp.rename;

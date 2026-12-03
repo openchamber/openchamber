@@ -82,6 +82,7 @@ const InlineImageDiffViewer = React.memo<InlineImageDiffViewerProps>(({
 interface InlineDiffViewerProps {
   filePath: string;
   diff: DiffData;
+  commentLabel?: string;
   commentOrigin?: DiffCommentOrigin;
   staged: boolean;
   renderSideBySide: boolean;
@@ -99,6 +100,7 @@ interface InlineDiffViewerProps {
 export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<InlineDiffViewerProps>(({
   filePath,
   diff,
+  commentLabel,
   commentOrigin,
   staged,
   renderSideBySide,
@@ -165,6 +167,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
         fileDiff={diff.fileDiff}
         language={language}
         fileName={filePath}
+        commentLabel={commentLabel}
         commentOrigin={commentOrigin}
         renderSideBySide={renderSideBySide}
         wrapLines={wrapLines}

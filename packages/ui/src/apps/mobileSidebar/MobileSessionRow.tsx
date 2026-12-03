@@ -36,9 +36,10 @@ import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { collectSessionWorkInWork } from '@/components/session/sidebar/works/sidebarWorks';
 import { cn } from '@/lib/utils';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
-import { useUIStore } from '@/stores/useUIStore';
+import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { findBlockingRequestTarget, openBlockingRequestTarget } from '@/sync/sync-context';
 import type { BlockingRequestKind } from '@/sync/session-request-hooks';
@@ -86,8 +87,8 @@ export const MobileSessionRow: React.FC<{
   const title = session.title?.trim() || t('mobile.sessions.untitled');
   const aiRename = useSessionAiRenameAction(session.id, session.directory, revealed || renaming);
   const isCurrent = useSessionUIStore((state) => state.currentSessionId === session.id);
-  const runOverviewOpen = useUIStore((state) => state.runOverviewKey !== null);
-  const active = isCurrent && !runOverviewOpen;
+  const chatCovered = useUIStore(isChatCoveredByPage);
+  const active = isCurrent && !chatCovered;
   const isUnread = useSessionUnread(session.id);
   const markedUnread = useSessionMarkedUnread(session.id);
   const turnActivity = useSessionTurnActivity(session.id);
@@ -100,7 +101,7 @@ export const MobileSessionRow: React.FC<{
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
   const badgeDirectory = directory || normalizePath(row.groupDirectory);
   const pendingRequests = usePendingRequests(node, expanded, showSubagentSessions, badgeDirectory);
-  const showsOpenHiddenSession = useShowsOpenHiddenSession(node, expanded, showSubagentSessions, runOverviewOpen);
+  const showsOpenHiddenSession = useShowsOpenHiddenSession(node, expanded, showSubagentSessions, chatCovered);
   const highlighted = active || showsOpenHiddenSession;
   const topLevel = !session.parentID;
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
@@ -191,9 +192,14 @@ export const MobileSessionRow: React.FC<{
   const pendingBadgeButtons = waitingOnUser && !renaming
     ? <MobileSessionPendingBadgeButtons {...pendingRequests} onOpen={openPendingRequest} />
     : null;
+  const liveOutcome = useGlobalSessionsStore(React.useCallback(
+    (state) => state.entityById.get(session.id)?.outcome ?? session.outcome,
+    [session.id, session.outcome],
+  ));
+  const isFailed = !aiRename.pending && !isStreaming && liveOutcome === 'failed';
   const liveState = aiRename.pending
     ? <Icon name="loader-4" className="size-3 shrink-0 animate-spin text-status-info" aria-label={t('sessions.aiRename.generating')} />
-    : (isStreaming || showUnread) && !waitingOnUser ? <SessionActivityIndicator state={turnActivity ?? 'unread'} /> : null;
+    : (isStreaming || isFailed || showUnread) && !waitingOnUser ? <SessionActivityIndicator state={turnActivity ?? (isFailed ? 'failed' : 'unread')} /> : null;
   const timeSlot = showActivityDuration && !waitingOnUser
     ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="shrink-0 typography-micro" />
     : null;
@@ -202,7 +208,7 @@ export const MobileSessionRow: React.FC<{
     : null;
   const isLead = isLeadSession(session);
   const leadMarker = isLead
-    ? <Icon name="lead" className="size-3 shrink-0 text-muted-foreground" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+    ? <Icon name="lead" className="-me-1 size-3 shrink-0 text-muted-foreground" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
     : null;
   const doneHint = showDoneHint
     ? <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.work.doneSuggested')} />
@@ -241,10 +247,10 @@ export const MobileSessionRow: React.FC<{
         firstLine={renaming
           ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
           : <>
+            {leadMarker}
             {titleText}
             {doneHint}
             {hasSecondLine ? null : marks}
-            {leadMarker}
             {pinMarker}
             {liveState}
             {timeSlot}
@@ -283,13 +289,13 @@ export const MobileSessionRow: React.FC<{
           style={{ paddingInlineStart: geometry.textLeft(depth), touchAction: 'manipulation' }}
           onClick={select}
         >
+          {leadMarker}
           {titleText}
           {doneHint}
           <MobileSessionGoalGlyph session={session} />
           {refMark(false)}
           {marks}
           {pendingBadgeButtons ? null : <MobileSessionPendingBadges {...pendingRequests} />}
-          {leadMarker}
           {pinMarker}
           {liveState}
           {timeSlot}

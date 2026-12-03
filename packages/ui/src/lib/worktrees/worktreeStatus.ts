@@ -17,6 +17,27 @@ export async function getWorktreeStatus(worktreePath: string): Promise<WorktreeM
   };
 }
 
+export type UncommittedChangesCheck = {
+  outcome: 'clean' | 'dirty' | 'failed';
+  statusByPath: Map<string, NonNullable<WorktreeMetadata['status']>>;
+};
+
+export async function checkUncommittedChanges(worktreePaths: Iterable<string>): Promise<UncommittedChangesCheck> {
+  const statusByPath: UncommittedChangesCheck['statusByPath'] = new Map();
+  let failed = false;
+  await Promise.all(Array.from(worktreePaths, async (path) => {
+    try {
+      const status = await getWorktreeStatus(path);
+      if (status) statusByPath.set(path, status);
+      else failed = true;
+    } catch {
+      failed = true;
+    }
+  }));
+  const dirty = Array.from(statusByPath.values()).some((status) => status.isDirty);
+  return { outcome: failed ? 'failed' : dirty ? 'dirty' : 'clean', statusByPath };
+}
+
 export function canDeleteWorktreeWithoutConfirm(status: WorktreeMetadata['status']): boolean {
   return Boolean(status && !status.isDirty && (status.upstream || status.aheadBase) && status.ahead === 0);
 }

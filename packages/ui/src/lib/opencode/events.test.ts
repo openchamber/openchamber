@@ -197,18 +197,18 @@ describe("translateWireEvent", () => {
     }])
   })
 
-  test("assistant steps create the message, then patch it on completion", () => {
+  test("assistant steps use the request start time, then patch the message on completion", () => {
     const started = translateWireEvent({
       ...base,
       type: "session.step.started",
       durable,
-      data: { sessionID: "ses_1", assistantMessageID: "msg_a", agent: "build", model: { id: "m", providerID: "p" }, started: 1000 },
+      data: { sessionID: "ses_1", assistantMessageID: "msg_a", agent: "build", model: { id: "m", providerID: "p" }, started: 900 },
     })
     expect(started).toEqual([
       {
         type: "message.updated",
         properties: {
-          info: { id: "msg_a", sessionID: "ses_1", role: "assistant", time: { created: 1000 }, agent: "build", providerID: "p", modelID: "m" },
+          info: { id: "msg_a", sessionID: "ses_1", role: "assistant", time: { created: 900 }, agent: "build", providerID: "p", modelID: "m" },
         },
       },
     ])

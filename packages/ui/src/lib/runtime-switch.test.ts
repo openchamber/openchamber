@@ -1,6 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import {
-  getRuntimeApiBaseUrl,
   getRuntimeKey,
   initializeRuntimeEndpoint,
   isSshForwardedRuntime,
@@ -8,7 +7,8 @@ import {
   subscribeRuntimeEndpointWillChange,
   switchRuntimeEndpoint,
 } from './runtime-switch';
-import { clearRuntimeUrlAuthToken, setRuntimeExtraHeaders } from './runtime-auth';
+import { acquireRuntimeUrlAuthToken, clearRuntimeUrlAuthToken, mintGuestFrameUrlAuthToken, refreshRuntimeUrlAuthToken } from './runtime-auth';
+import { getRuntimeUrlResolver } from './runtime-url';
 import {
   activateRelayTunnel,
   deactivateRelayTunnel,
@@ -112,63 +112,129 @@ describe('runtime endpoint switching', () => {
     }
   });
 
-  test('does not throw when Electron preload globals are read-only', () => {
+  test('refreshes URL tokens on the switched host when the Electron preload base is read-only', async () => {
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
     const previousFetch = globalThis.fetch;
-    const runtimeWindow = {
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      dispatchEvent: () => true,
-    };
+    const remote = 'https://remote.example/chamber';
+    const mints: Array<{ url: string; authorization: string | null }> = [];
+    let onMint: (() => void) | undefined;
+    let release: (() => void) | undefined;
 
     try {
-      clearRuntimeUrlAuthToken();
-      setRuntimeExtraHeaders(null);
-      globalThis.fetch = (async () => new Response(JSON.stringify({ token: 'url-token', expiresAt: Date.now() + 60_000 }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })) as typeof fetch;
-      Object.defineProperty(runtimeWindow, '__OPENCHAMBER_API_BASE_URL__', {
-        configurable: true,
-        value: 'http://127.0.0.1:3000',
-        writable: false,
-      });
-      Object.defineProperty(runtimeWindow, '__OPENCHAMBER_CLIENT_TOKEN__', {
-        configurable: true,
-        value: '',
-        writable: false,
-      });
-      Object.defineProperty(runtimeWindow, '__OPENCHAMBER_RUNTIME_HEADERS__', {
-        configurable: true,
-        value: {},
-        writable: false,
-      });
+      jest.useFakeTimers();
       Object.defineProperty(globalThis, 'window', {
         configurable: true,
-        value: runtimeWindow,
+        value: Object.defineProperty(new EventTarget(), '__OPENCHAMBER_API_BASE_URL__', { value: 'http://127.0.0.1:3000' }),
       });
+      globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        mints.push({ url, authorization: new Headers(init?.headers).get('Authorization') });
+        onMint?.();
+        const issuer = url.startsWith(`${remote}/`) ? 'remote' : 'sidecar';
+        return Response.json({ token: `${issuer}-${mints.length}`, expiresAt: Date.now() + 60_000 });
+      };
 
-      let thrown: unknown = null;
-      try {
-        switchRuntimeEndpoint({
-          apiBaseUrl: 'https://remote.example',
-          clientToken: 'client-token',
-          requestHeaders: null,
-        });
-      } catch (error) {
-        thrown = error;
-      }
-      expect(thrown).toBeNull();
-      expect(getRuntimeApiBaseUrl()).toBe('https://remote.example');
+      switchRuntimeEndpoint({ apiBaseUrl: remote, clientToken: 'client-token' });
+      await refreshRuntimeUrlAuthToken();
+
+      jest.advanceTimersByTime(61_000);
+      await refreshRuntimeUrlAuthToken();
+      const socket = new URL(getRuntimeUrlResolver().websocket('/api/dictation/ws'));
+
+      release = acquireRuntimeUrlAuthToken();
+      const scheduledMint = new Promise<void>((resolve) => { onMint = resolve; });
+      jest.advanceTimersByTime(45_000);
+      await scheduledMint;
+      jest.advanceTimersByTime(16_000);
+      const scheduledToken = await refreshRuntimeUrlAuthToken();
+
+      expect(mints).toEqual(Array.from({ length: 3 }, () => ({
+        url: 'https://remote.example/chamber/auth/url-token',
+        authorization: 'Bearer client-token',
+      })));
+      expect(socket.origin).toBe('wss://remote.example');
+      expect(socket.pathname).toBe('/chamber/api/dictation/ws');
+      expect(socket.searchParams.get('oc_url_token')).toBe('remote-2');
+      expect(scheduledToken).toBe('remote-3');
     } finally {
+      release?.();
+      jest.useRealTimers();
       globalThis.fetch = previousFetch;
       clearRuntimeUrlAuthToken();
-      setRuntimeExtraHeaders(null);
       if (previousWindow) {
         Object.defineProperty(globalThis, 'window', previousWindow);
       } else {
         Reflect.deleteProperty(globalThis, 'window');
       }
+    }
+  });
+
+  test('drops a pending mint and does not carry preload credentials to a new host', async () => {
+    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    const previousFetch = globalThis.fetch;
+    const runtimeWindow = Object.defineProperties(new EventTarget(), {
+      __OPENCHAMBER_CLIENT_TOKEN__: { value: 'bootstrap-token' },
+      __OPENCHAMBER_RUNTIME_HEADERS__: { value: { 'x-host-access': 'bootstrap-header' } },
+    });
+    const requests: Array<{ url: string; authorization: string | null; hostAccess: string | null }> = [];
+    try {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: runtimeWindow });
+      globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers);
+        requests.push({ url: String(input), authorization: headers.get('Authorization'), hostAccess: headers.get('x-host-access') });
+        return Response.json({ token: 'url-token', expiresAt: Date.now() + 60_000 });
+      };
+
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://first.example', clientToken: 'first-token' });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://second.example' });
+      await refreshRuntimeUrlAuthToken();
+
+      expect(requests).toEqual([
+        { url: 'https://second.example/auth/url-token', authorization: null, hostAccess: null },
+      ]);
+    } finally {
+      globalThis.fetch = previousFetch;
+      clearRuntimeUrlAuthToken();
+      if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+      else Reflect.deleteProperty(globalThis, 'window');
+    }
+  });
+
+  test('reconnecting to a host renews shared URL auth and keeps pending guest mints', async () => {
+    const previousFetch = globalThis.fetch;
+    const endpoint = {
+      apiBaseUrl: 'https://remote.example',
+      runtimeKey: 'host:remote',
+    };
+    let onGuestRequest: (() => void) | undefined;
+    let finishGuestRequest: ((response: Response) => void) | undefined;
+    const started = new Promise<void>((resolve) => { onGuestRequest = resolve; });
+    let sharedMints = 0;
+    try {
+      globalThis.fetch = async (input) => {
+        if (new URL(String(input)).searchParams.get('scope') === 'guest:test-panel') {
+          return new Promise((resolve) => {
+            finishGuestRequest = resolve;
+            onGuestRequest?.();
+          });
+        }
+        return Response.json({ token: `shared-${++sharedMints}`, expiresAt: Date.now() + 60_000 });
+      };
+      switchRuntimeEndpoint(endpoint);
+      await refreshRuntimeUrlAuthToken();
+      const guestMint = mintGuestFrameUrlAuthToken('test-panel');
+      await started;
+
+      switchRuntimeEndpoint(endpoint);
+      expect(await refreshRuntimeUrlAuthToken()).toBe('shared-2');
+      switchRuntimeEndpoint({ ...endpoint, apiBaseUrl: 'https://remote-lan.example' });
+      expect(await refreshRuntimeUrlAuthToken()).toBe('shared-3');
+      finishGuestRequest?.(Response.json({ token: 'guest-token', expiresAt: Date.now() + 60_000 }));
+
+      expect((await guestMint).token).toBe('guest-token');
+    } finally {
+      globalThis.fetch = previousFetch;
+      clearRuntimeUrlAuthToken();
     }
   });
 });

@@ -131,6 +131,7 @@ test('the sidebar clock moves to the new local day when the time zone changes wi
     expect(losAngeles.hourStart).toBe(newYork.hourStart);
     expect(losAngeles.dayStart).toBe(newYork.dayStart - 21 * 3_600_000);
   } finally {
-    process.env.TZ = zone;
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   }
 });

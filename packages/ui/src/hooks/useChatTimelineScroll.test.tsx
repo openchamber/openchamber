@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { useChatTimelineScroll, type TimelineListHandle } from './useChatTimelineScroll';
-import { requestMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
+import { requestGuestSessionFocus, requestMessageFocus, releaseMessageFocusOutside } from '@/lib/router/messageFocus';
 import { dispatchNavigationRelease, dispatchPageWaiting, dispatchRowExpand, dispatchTabStep } from '@/components/chat/lib/scroll/timelineScrollIntent';
 import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWaitingPage } from '@/sync/request-reveal';
 import { useUIStore } from '@/stores/useUIStore';
@@ -247,6 +247,32 @@ test('clears return-to-end reassert timers across a hidden interval', async () =
     expect(writes).toBe(before + 4);
 });
 
+test('a return-to-end reassert leaves a follow glide still heading to the end', async () => {
+    await render('visible'); await frame();
+    const reasserts: Array<() => void> = [];
+    const originalSetTimeout = globalThis.setTimeout;
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign((...parameters: Parameters<typeof setTimeout>) => {
+        const [callback, delay, ...args] = parameters;
+        if (delay === 150 || delay === 400 || delay === 800) {
+            reasserts.push(() => callback(...args));
+            return originalSetTimeout(() => {}, 60_000);
+        }
+        return originalSetTimeout(callback, delay, ...args);
+    }, originalSetTimeout));
+    act(() => scroll.goToBottom());
+    timeout.mockRestore();
+    expect(reasserts).toHaveLength(3);
+    node.scrollTop = 100;
+    act(() => scroll.onTimelineDataChange());
+    await frame(); await frame();
+    expect(node.scrollTop).toBeGreaterThan(100);
+    const before = writes;
+    act(() => { for (const reassert of reasserts) reassert(); });
+    expect(writes).toBe(before);
+    await frame();
+    expect(node.scrollTop).toBeGreaterThan(100);
+});
+
 test('a message link opened while the follow glides keeps the reader on the message', async () => {
     await render('visible'); await frame();
     node.scrollTop = 100;
@@ -282,6 +308,34 @@ test('does not start a history search from a linked-message check completed afte
     act(() => requestMessageFocus('session', 'old-message'));
     await render('hidden');
     await act(async () => complete('exists'));
+    expect(loads).toBe(0);
+    expect(missing).toBe(0);
+});
+
+test('a missing extension anchor opens the end while an ordinary message link reports the miss', async () => {
+    checkLinkedMessage = async () => 'missing';
+    await render('visible'); await frame();
+    act(() => scroll.takeViewport());
+    const before = writes;
+    await act(async () => requestGuestSessionFocus('session', 'missing-message'));
+    expect(writes).toBe(before + 1);
+    expect(missing).toBe(0);
+
+    await act(async () => requestMessageFocus('session', 'missing-message'));
+    expect(writes).toBe(before + 1);
+    expect(missing).toBe(1);
+    expect(loads).toBe(0);
+});
+
+test('an unanchored extension open replaces an in-flight anchor', async () => {
+    let complete!: (value: 'exists') => void;
+    checkLinkedMessage = () => new Promise((resolve) => { complete = resolve; });
+    await render('visible'); await frame();
+    const before = writes;
+    act(() => requestGuestSessionFocus('session', 'old-message'));
+    act(() => requestGuestSessionFocus('session'));
+    await act(async () => complete('exists'));
+    expect(writes).toBe(before + 1);
     expect(loads).toBe(0);
     expect(missing).toBe(0);
 });

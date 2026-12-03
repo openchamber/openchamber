@@ -15,18 +15,20 @@ const resolveMessageLinkForm = (): MessageLinkForm | null => {
 
 export const useCopyMessageLink = (sessionId: string | undefined, messageId: string): (() => void) | undefined => {
     const { t } = useI18n();
-    return React.useMemo(() => {
-        const form = sessionId ? resolveMessageLinkForm() : null;
-        const link = sessionId && form ? buildMessageLink(sessionId, messageId, form) : null;
-        if (!link) return undefined;
-        return () => {
-            void copyTextToClipboard(link).then((result) => {
-                if (result.ok) {
-                    toast.success(t('chat.messageBody.toast.linkCopied'));
-                } else {
-                    toast.error(t('chat.messageBody.toast.linkCopyFailed'));
-                }
-            });
-        };
-    }, [messageId, sessionId, t]);
+    return React.useMemo(() => copyMessageLinkAction(sessionId, messageId, t), [messageId, sessionId, t]);
 };
+
+export function copyMessageLinkAction(sessionId: string | undefined, messageId: string, t: ReturnType<typeof useI18n>['t']) {
+    const form = sessionId ? resolveMessageLinkForm() : null;
+    const link = sessionId && form ? buildMessageLink(sessionId, messageId, form) : null;
+    if (!link) return undefined;
+    return () => {
+        void copyTextToClipboard(link).then((result) => {
+            if (result.ok) {
+                toast.success(t('chat.messageBody.toast.linkCopied'));
+            } else {
+                toast.error(t('chat.messageBody.toast.linkCopyFailed'));
+            }
+        });
+    };
+}

@@ -20,6 +20,7 @@ export const LINEAR_TRACKER_DESCRIPTOR: TrackerDescriptor = Object.freeze({
     children: true,
     labels: true,
     priority: true,
+    fields: false,
     filters: Object.freeze({ people: true, priority: true }),
     projectMapping: true,
     sessionComments: true,
@@ -332,7 +333,7 @@ export function createLinearTracker(libraries: TrackerLibraries): TrackerImpleme
 
     preferences: {
       get: async () => ({ sessionComments: getLinearSessionCommentsEnabled() }),
-      set: async ({ sessionComments }) => ({ sessionComments: setLinearSessionCommentsEnabled(sessionComments) }),
+      set: async ({ sessionComments }) => ({ sessionComments: await setLinearSessionCommentsEnabled(sessionComments) }),
     },
 
     sessionStatus: {

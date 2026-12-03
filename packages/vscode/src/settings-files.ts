@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { SETTINGS_REGISTRY_FIELDS } from './settings-registry-gate';
 
@@ -21,6 +22,25 @@ type ParsedPreferencesDocument =
 
 const getSettingsScope = (key: string): string | null =>
   Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY_FIELDS, key) ? SETTINGS_REGISTRY_FIELDS[key].scope : null;
+
+const isBlankSettingsText = (text: string): boolean => /^[\s\0]*$/.test(text);
+
+export const readSettingsFileTextSync = (filePath: string, onSetAside?: (backupName: string) => void, onBlank?: () => void): string => {
+  const text = fs.readFileSync(filePath, 'utf8');
+  if (!isBlankSettingsText(text)) return text;
+  onBlank?.();
+  if (onSetAside) {
+    const backupPath = `${filePath}.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      fs.renameSync(filePath, backupPath);
+      onSetAside(path.basename(backupPath));
+      console.warn(`[OpenChamber] ${path.basename(filePath)} held no settings; moved it to ${path.basename(backupPath)} and starting it fresh.`);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+  }
+  throw Object.assign(new Error(`${path.basename(filePath)} held no settings`), { code: 'ENOENT' });
+};
 
 export const isProfileSettingsKey = (key: string): boolean => getSettingsScope(key) === 'profile';
 export const isDeviceSettingsKey = (key: string): boolean => getSettingsScope(key) === 'device';
@@ -76,9 +96,18 @@ export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument
 export const serializePreferencesDocument = (fields: PreferenceFields): string =>
   JSON.stringify({ version: PREFERENCES_DOCUMENT_VERSION, fields }, null, 2);
 
+const RETIRED_SETTINGS_KEYS = ['streamingSmoothFollowEnabled'];
+
+export const withoutRetiredSettings = (source: Record<string, unknown>): Record<string, unknown> => {
+  const next = { ...source };
+  for (const key of RETIRED_SETTINGS_KEYS) delete next[key];
+  return next;
+};
+
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null): Record<string, unknown> => {
   const values: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(fields)) {
+    if (!isProfileSettingsKey(key)) continue;
     const own = surface ? entry.surfaces?.[surface] : undefined;
     if (own) {
       values[key] = own.value;

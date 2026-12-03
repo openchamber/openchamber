@@ -7,6 +7,7 @@ import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createShellEnvironmentLoader } from './shell-environment.mjs';
+import { savedWindowBoundsAreNormal } from './window-state.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
@@ -144,7 +145,7 @@ const readWindowState = () => {
   return stateValue && typeof stateValue === 'object' ? stateValue : null;
 };
 
-export const clampWindowBoundsToVisibleWorkArea = (bounds) => {
+const clampWindowBoundsToVisibleWorkArea = (bounds, displayBounds = bounds) => {
   const width = Math.max(MIN_RESTORE_WINDOW_WIDTH, Math.round(Number(bounds?.width) || 0));
   const height = Math.max(MIN_RESTORE_WINDOW_HEIGHT, Math.round(Number(bounds?.height) || 0));
   const x = Math.round(Number(bounds?.x));
@@ -155,7 +156,12 @@ export const clampWindowBoundsToVisibleWorkArea = (bounds) => {
   }
 
   try {
-    const display = screen.getDisplayMatching({ x, y, width, height }) || screen.getPrimaryDisplay();
+    const display = screen.getDisplayMatching(displayBounds === bounds ? { x, y, width, height } : {
+      x,
+      y,
+      width: Math.max(1, Math.round(Number(displayBounds.width) || 0)),
+      height: Math.max(1, Math.round(Number(displayBounds.height) || 0)),
+    }) || screen.getPrimaryDisplay();
     const workArea = display.workArea;
     const clampedWidth = Math.min(width, Math.max(MIN_WINDOW_WIDTH, workArea.width));
     const clampedHeight = Math.min(height, Math.max(MIN_WINDOW_HEIGHT, workArea.height));
@@ -244,34 +250,33 @@ const buildStartupSplashHtml = () => {
       .stack {
         display: grid;
         justify-items: center;
-        /* The window is on screen in the theme colour before this document
-           paints; the logo eases in over the same 0.3s the application's own
-           splash takes to ease out. */
-        animation: splash-logo-in 0.3s ease-out both;
-      }
-      @keyframes splash-logo-in {
-        from { opacity: 0; }
-        to { opacity: 1; }
       }
     </style>
   </head>
   <body>
-    <div class="stack">
-      <svg width="120" height="120" viewBox="-50 -50 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="OpenChamber loading icon">
-        <!-- brand:flat-logo:start --><defs><linearGradient id="oc-logo-l" gradientUnits="userSpaceOnUse" x1="-42" y1="-20" x2="-2" y2="12"><stop offset="0" stop-color="currentColor" stop-opacity="0.025"/><stop offset="0.72" stop-color="currentColor" stop-opacity="0.143"/><stop offset="1" stop-color="currentColor" stop-opacity="0.198"/></linearGradient><linearGradient id="oc-logo-r" gradientUnits="userSpaceOnUse" x1="40" y1="3" x2="3" y2="-16"><stop offset="0" stop-color="currentColor" stop-opacity="0.071"/><stop offset="0.68" stop-color="currentColor" stop-opacity="0.174"/><stop offset="1" stop-color="currentColor" stop-opacity="0.223"/></linearGradient></defs><path d="M-41.568 -24 L-41.568 24 L0 0 Z" fill="url(#oc-logo-l)"/><path d="M41.568 -24 L0 0 L41.568 24 Z" fill="url(#oc-logo-r)"/><path d="M0 -48 L41.568 -24 L0 0 L-41.568 -24 Z" fill="currentColor" fill-opacity="0.08"/><path data-tier="0" data-rest="0.12" data-lit="0.55" d="M0 -43.2 L33.254 -24 L0 -4.8 L-33.254 -24 Z" fill="currentColor" fill-opacity="0.22"/><path data-tier="1" data-rest="0.15" data-lit="0.48" d="M0 -37.92 L24.109 -24 L0 -10.08 L-24.109 -24 Z" fill="currentColor" fill-opacity="0.27"/><path data-tier="2" data-rest="0.38" data-lit="0.85" d="M0 -32.64 L14.964 -24 L0 -15.36 L-14.964 -24 Z" fill="currentColor" fill-opacity="0.85"/><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M0 -48 L-41.568 -24 L0 0 L41.568 -24 Z"/><path d="M-41.568 -24 L-41.568 24 L0 48 L41.568 24 L41.568 -24"/><path d="M0 0 L0 48"/></g><!-- brand:flat-logo:end -->
-      </svg>
-    </div>
+    <div class="stack"></div>
   </body>
   </html>`;
 };
 
 
+export const resolveRestoredWindowBounds = (saved) => {
+  if (!saved || typeof saved.width !== 'number' || typeof saved.height !== 'number') return null;
+  if (savedWindowBoundsAreNormal(saved)) return clampWindowBoundsToVisibleWorkArea(saved);
+
+  const fallback = { width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT };
+  if (Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    fallback.x = saved.x;
+    fallback.y = saved.y;
+  }
+  return clampWindowBoundsToVisibleWorkArea(fallback, saved);
+};
+
 export const resolveMainWindowBounds = () => {
   const saved = readWindowState();
-  const useSaved = Boolean(saved && typeof saved.width === 'number' && typeof saved.height === 'number');
   return {
-    bounds: useSaved ? clampWindowBoundsToVisibleWorkArea(saved) : null,
-    maximized: useSaved && saved.maximized === true,
+    bounds: resolveRestoredWindowBounds(saved),
+    maximized: saved?.maximized === true,
   };
 };
 
@@ -288,7 +293,7 @@ export const isMacMenuBarEnabled = () => (
 );
 
 export const resolvePreloadPath = () => (
-  isDev ? path.join(__dirname, 'preload.mjs') : path.join(app.getAppPath(), 'preload.mjs')
+  isDev ? path.join(__dirname, 'preload.cjs') : path.join(app.getAppPath(), 'preload.cjs')
 );
 
 export const resolveBrowserPanelPreloadPath = () => (
@@ -357,7 +362,7 @@ export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArgu
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true,
-      sandbox: false,
+      sandbox: true,
     },
   };
   if (Number.isFinite(bounds?.x) && Number.isFinite(bounds?.y)) {

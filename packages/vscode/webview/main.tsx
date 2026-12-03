@@ -1,12 +1,12 @@
 import { createVSCodeAPIs } from './api';
 import { createRemovalTombstones } from './inlineCommentRemovals';
 import { needsComposerDraft, resolveCommentTarget, type InlineCommentRecord } from './inlineCommentTarget';
-import { fetchLastAssistantMessageText } from './notificationMessage';
+import { findNotificationReply, observeTurnReply, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
 import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
 import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
 import { quotaGiftResetBridgePayload } from './quotaGiftResetRequest';
-import { sessionMetadataRequest } from './sessionMetadataRequest';
+import { sessionBridgeRoute } from './sessionBridgeRoute';
 import { extractBodyBase64, extractBodyText, extractJsonBody, hasInitBody } from './requestBodyTransport';
 import { emitVSCodeTheme, startVSCodeThemeBootstrap } from './vscodeThemeBootstrap';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
@@ -25,6 +25,9 @@ import { hostViewerStateSchema, reportHostViewerState } from '@openchamber/ui/li
 import { vscodeSettingsNavigationSchema } from '@openchamber/ui/lib/settings/vscodeNavigation';
 import { applyVSCodeSettingsNavigation } from '@openchamber/ui/apps/vscodeSettingsNavigation';
 import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@openchamber/ui/apps/vscodeSessionNavigation';
+import { BRIDGE_JSON_PUT_ROUTES } from './bridgeJsonPutRoutes';
+import { handleProviderBridgeRequest } from './providerBridgeRoutes';
+import { jsonResponse } from './jsonResponse';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
 
@@ -295,10 +298,6 @@ const decodeBase64 = (value: string): ArrayBuffer => {
   return buffer;
 };
 
-const jsonResponse = (body: unknown, status = 200): Response => {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-};
-
 const unsupportedWebRouteResponse = (feature: string): Response => {
   return jsonResponse({ error: `${feature} is not supported in VS Code` }, 501);
 };
@@ -393,19 +392,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     return unsupportedWebRouteResponse('Remote tunnel settings');
   }
 
-  if (normalizedPathname === '/api/openchamber/sessions/archive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/archive', await extractJsonBody(input, init, method));
-  }
-  if (normalizedPathname === '/api/openchamber/sessions/unarchive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/unarchive', await extractJsonBody(input, init, method));
-  }
-  const sessionMetadataMatch = normalizedPathname.match(/^\/api\/openchamber\/sessions\/([^/]+)\/metadata(\/compare-and-set)?$/);
-  if (sessionMetadataMatch && (method === 'GET' || method === 'POST')) {
-    const sessionId = decodeURIComponent(sessionMetadataMatch[1]);
-    if (method === 'GET') return bridgeJsonRoute('api:sessions/metadata:get', { sessionId });
-    const request = sessionMetadataRequest(sessionId, await extractJsonBody(input, init, method), !!sessionMetadataMatch[2]);
-    return request ? bridgeJsonRoute(request.type, request.payload) : Response.json({ error: 'expected must be an object' }, { status: 400 });
-  }
+  const sessionRoute = await sessionBridgeRoute(normalizedPathname, method, () => extractJsonBody(input, init, method));
+  if (sessionRoute) return 'error' in sessionRoute ? Response.json({ error: sessionRoute.error }, { status: 400 }) : bridgeJsonRoute(sessionRoute.type, sessionRoute.payload);
 
   if (/^\/api\/projects\/[^/]+\/scheduled-tasks(?:\/[^/]+)?$/.test(normalizedPathname)) {
     return unsupportedWebRouteResponse('Scheduled tasks');
@@ -720,13 +708,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     }
   }
 
-  if (pathname === '/api/config/warming' && method === 'PUT') {
-    return bridgeJsonRoute('api:config/warming', await extractJsonBody(input, init, method));
-  }
-
-  if (pathname === '/api/config/compaction' && method === 'PUT') {
-    return bridgeJsonRoute('api:config/compaction', await extractJsonBody(input, init, method));
-  }
+  const bridgePutRoute = method === 'PUT' ? BRIDGE_JSON_PUT_ROUTES.get(pathname) : undefined;
+  if (bridgePutRoute) return bridgeJsonRoute(bridgePutRoute, await extractJsonBody(input, init, method));
 
   if (pathname === '/api/config/skill-switch' && method === 'PUT') {
     const body = await extractJsonBody(input, init, method);
@@ -1259,56 +1242,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     }
   }
 
-  const providerSourceMatch = pathname.match(/^\/api\/provider\/([^/]+)\/source$/);
-  if (providerSourceMatch && method === 'GET') {
-    const providerId = decodeURIComponent(providerSourceMatch[1]);
-    const queryDirectory = url.searchParams.get('directory') || undefined;
-    try {
-      const data = await sendBridgeMessage('api:provider/source:get', { providerId, directory: queryDirectory });
-      return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return new Response(JSON.stringify({ error: message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-    }
-  }
-
-  if (pathname === '/api/provider' && method === 'PUT') {
-    try {
-      const body = await extractJsonBody(input, init, method);
-      const queryDirectory = url.searchParams.get('directory') || undefined;
-      const data = await sendBridgeMessage('api:provider:upsert', {
-        ...(body && typeof body === 'object' ? body : {}),
-        directory: queryDirectory
-          ?? (body && typeof body === 'object' && typeof body.directory === 'string' ? body.directory : undefined),
-      });
-      if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
-        const message = (data as { error?: string }).error || 'Failed to save provider config';
-        return new Response(JSON.stringify({ error: message }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-      }
-      return new Response(JSON.stringify((data as { data?: unknown })?.data ?? data), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return new Response(JSON.stringify({ error: message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-    }
-  }
-
-  if (pathname === '/api/provider/discover-models' && method === 'POST') {
-    try {
-      const body = await extractJsonBody(input, init, method);
-      const data = await sendBridgeMessage('api:provider:discover-models', body);
-      if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
-        return jsonResponse({ error: (data as { error?: string }).error || 'Failed to discover provider models' }, 400);
-      }
-      return jsonResponse((data as { data?: unknown })?.data ?? data);
-    } catch (error) {
-      return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500);
-    }
-  }
-
-  return null;
+  return handleProviderBridgeRequest(input, url, init, method, sendBridgeMessage);
 };
 
 const originalFetch = window.fetch.bind(window);
@@ -1753,8 +1687,8 @@ onCommand('reloadOpenCode', () => {
   });
 });
 
-const showOpenChamberNotification = (payload: { title: string; body: string; sessionId: string; requireHidden: boolean }) => {
-  void sendBridgeMessage('api:notifications:show', payload).catch(() => undefined);
+const showOpenChamberNotification = (payload: { title: string; body: string; sessionId: string; requireHidden: boolean }, messageId?: string) => {
+  void sendBridgeMessage('api:notifications:show', { ...payload, messageId }).catch(() => undefined);
 };
 
 onCommand('openSession', (payload) => {
@@ -1915,6 +1849,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
     return;
   }
   const directory = detail?.directory && detail.directory !== 'global' ? detail.directory : null;
+  const turnReplyId = observeTurnReply(syncEvent);
 
   void (async () => {
     const { useUIStore } = await import('@/stores/useUIStore');
@@ -1925,17 +1860,15 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
     }
     const requireHidden = settings.notificationMode !== 'always';
     const assistant = notificationAssistantMessage(syncEvent);
-    const finish = assistant?.finish;
-    const isCompletion = syncEvent.type === 'session.idle' || finish === 'stop';
-    const isError = syncEvent.type === 'session.error' || finish === 'error';
+    const { isCompletion, isError } = terminalNotificationOf(syncEvent);
     const showsLastMessage = isCompletion || isError;
     if (!showsLastMessage && syncEvent.type !== 'form.created' && syncEvent.type !== 'permission.asked') return;
     const errorMessage = syncEvent.type === 'session.error'
       ? syncEvent.properties.error.message
       : assistant?.error?.message ?? '';
-    const rawLastMessage = showsLastMessage
-      ? errorMessage || await fetchLastAssistantMessageText(findMessagePageItem, sessionId, assistant?.id)
-      : '';
+    const assistantId = assistant?.id ?? turnReplyId;
+    const reply = resolvesNotificationReply({ isCompletion, isError, assistantId }) ? await findNotificationReply(findMessagePageItem, sessionId, assistantId) : null;
+    const rawLastMessage = showsLastMessage ? errorMessage || reply?.text || '' : '';
     const lastMessage = prepareNotificationLastMessage(rawLastMessage, settings);
     const variables = buildNotificationVariables(syncEvent, directory, sessionId, lastMessage);
 
@@ -1958,7 +1891,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
         body: shouldApplyTemplateMessage(template.message, body, variables) ? body : resolveTemplate(defaults.message, variables),
         sessionId,
         requireHidden,
-      });
+      }, await resolveReplyTarget(assistantId, async () => session));
       return;
     }
 
@@ -1977,7 +1910,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
         body: shouldApplyTemplateMessage(template.message, body, variables) ? body : notificationText('notifications.error.bodyFallback'),
         sessionId,
         requireHidden,
-      });
+      }, await resolveReplyTarget(assistantId, () => opencodeClient.getSession(sessionId, directory)));
       return;
     }
 

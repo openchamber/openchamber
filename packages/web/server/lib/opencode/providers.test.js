@@ -178,6 +178,81 @@ describe('custom provider config persistence', () => {
     }
   });
 
+  test('a form save of a hand-written Gemini entry changes only the edited field', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const entry = {
+      name: 'Gemini Proxy',
+      package: '@opencode/ai/providers/google',
+      env: ['GEMINI_KEY'],
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      compatibility: { maxTokensField: 'max_tokens' },
+      models: {
+        pro: {
+          modelID: 'pro',
+          name: 'Pro',
+          releaseDate: '2026-01',
+          limit: { context: 1_000_000, output: 65_536 },
+          capabilities: { reasoning: { supported: true, effort: ['low', 'high'] }, tools: true, input: ['text'], output: ['text'] },
+          variants: [{ id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } }],
+          ownNote: 'kept',
+        },
+      },
+      ownNote: 'kept',
+    };
+    writeJson(configPath, { providers: { gemini: entry } });
+
+    const { config } = getProviderSources('gemini', projectDir);
+    const formSave = {
+      ...config,
+      models: { pro: { ...config.models.pro, limit: { context: 900_000, output: 65_536 } } },
+    };
+    upsertProviderConfig('gemini', formSave, projectDir, 'project');
+
+    const expected = structuredClone(entry);
+    expected.models.pro.limit.context = 900_000;
+    expect(readJson(configPath).providers.gemini).toEqual(expected);
+  });
+
+  test('a package outside the supported list is accepted only as the one the entry already stores', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const save = (providerId, packageName, scope = 'project') => upsertProviderConfig(providerId, {
+      name: 'Gemini Proxy',
+      package: packageName,
+      env: ['GEMINI_KEY'],
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      models: { pro: { name: 'Pro' } },
+    }, projectDir, scope);
+    writeJson(configPath, { providers: { gemini: {
+      name: 'Gemini Proxy',
+      package: '@opencode/ai/providers/google',
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      models: { pro: { name: 'Pro' } },
+    } } });
+
+    expect(() => save('fresh', '@opencode/ai/providers/google')).toThrow('@ai-sdk/openai');
+    expect(() => save('gemini', '@opencode/ai/providers/amazon-bedrock')).toThrow('@ai-sdk/openai');
+    expect(() => save('gemini', 'aisdk:@example/evil')).toThrow('@ai-sdk/openai');
+    expect(readJson(configPath).providers.fresh).toBeUndefined();
+    expect(readJson(configPath).providers.gemini.package).toBe('@opencode/ai/providers/google');
+
+    // Another file holding the entry does not vouch for the package in the file being written.
+    const customPath = path.join(projectDir, 'custom-opencode.json');
+    const previousEnv = process.env.OPENCODE_CONFIG;
+    process.env.OPENCODE_CONFIG = customPath;
+    try {
+      expect(() => save('gemini', '@opencode/ai/providers/google', 'custom')).toThrow('@ai-sdk/openai');
+      expect(fs.existsSync(customPath)).toBe(false);
+    } finally {
+      if (previousEnv === undefined) delete process.env.OPENCODE_CONFIG;
+      else process.env.OPENCODE_CONFIG = previousEnv;
+    }
+
+    save('gemini', '@opencode/ai/providers/google');
+    expect(readJson(configPath).providers.gemini.package).toBe('@opencode/ai/providers/google');
+    save('gemini', 'aisdk:@ai-sdk/openai');
+    expect(readJson(configPath).providers.gemini.package).toBe('aisdk:@ai-sdk/openai');
+  });
+
   test('upsertProviderConfig writes and round-trips project config', () => {
     const result = upsertProviderConfig('campus-llm', {
       name: 'Campus LLM',
@@ -446,6 +521,70 @@ describe('custom provider config persistence', () => {
       expect(() => save({ canonical })).toThrow('Canonical provider must be a provider ID');
     }
     expect(readJson(configPath).providers.cc).not.toHaveProperty('canonical');
+  });
+
+  test('model prices are written, kept when the payload has none, removed by null, and refused when malformed', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const save = (model) => upsertProviderConfig('gw', {
+      name: 'Gateway',
+      env: ['GW_KEY'],
+      settings: { baseURL: 'https://gw.example.com/v1' },
+      models: { m: { name: 'M', ...model } },
+    }, projectDir, 'project');
+    const storedCost = () => readJson(configPath).providers.gw.models.m.cost;
+
+    save({ cost: { input: 3, output: 15, cache: { read: 0.3, write: 3.75 } } });
+    expect(storedCost()).toEqual({ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } });
+
+    save({});
+    expect(storedCost()).toEqual({ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } });
+
+    save({ cost: { input: 0, output: 0.6, cache: {} } });
+    expect(storedCost()).toEqual({ input: 0, output: 0.6 });
+
+    save({ cost: null });
+    expect(readJson(configPath).providers.gw.models.m).not.toHaveProperty('cost');
+
+    for (const cost of [{ input: 1 }, { input: -1, output: 2 }, { input: '1', output: 2 }, { input: 1, output: 2, tier: { type: 'context', size: 200000 } }, [{ input: 1, output: 2 }]]) {
+      expect(() => save({ cost })).toThrow('Model "m" prices need input and output, each a number of 0 or more');
+    }
+    expect(readJson(configPath).providers.gw.models.m).not.toHaveProperty('cost');
+  });
+
+  test('a new or cleared base price keeps the context tiers of a stored price list or a lone tier', () => {
+    const configPath = path.join(projectDir, '.opencode', 'opencode.json');
+    const tier = { tier: { type: 'context', size: 200000 }, input: 6, output: 22.5, cache: { read: 0.6, write: 7.5 } };
+    writeJson(configPath, {
+      providers: {
+        gw: {
+          name: 'Gateway',
+          package: 'aisdk:@ai-sdk/openai-compatible',
+          env: ['GW_KEY'],
+          settings: { baseURL: 'https://gw.example.com/v1' },
+          models: { m: { modelID: 'm', name: 'M', cost: [{ input: 3, output: 15 }, tier] } },
+        },
+      },
+    });
+    const save = (cost) => upsertProviderConfig('gw', {
+      name: 'Gateway', env: ['GW_KEY'], settings: { baseURL: 'https://gw.example.com/v1' }, models: { m: { name: 'M', cost } },
+    }, projectDir, 'project');
+
+    save({ input: 2.5, output: 12 });
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual([{ input: 2.5, output: 12 }, tier]);
+
+    save(null);
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual([tier]);
+
+    const config = readJson(configPath);
+    config.providers.gw.models.m.cost = tier;
+    writeJson(configPath, config);
+    save({ input: 2.5, output: 12 });
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual([{ input: 2.5, output: 12 }, tier]);
+
+    config.providers.gw.models.m.cost = tier;
+    writeJson(configPath, config);
+    save(null);
+    expect(readJson(configPath).providers.gw.models.m.cost).toEqual(tier);
   });
 
   test('a provider with its own connection settings is refused as a canonical source', () => {

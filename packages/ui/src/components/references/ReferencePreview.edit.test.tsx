@@ -3,8 +3,9 @@ import { Window } from 'happy-dom';
 import { act, createElement, forwardRef, useImperativeHandle, useRef } from 'react';
 import type { Root } from 'react-dom/client';
 
-import type { RepositoryIssueReference, RepositoryReferenceDetail } from '@/lib/api/types';
+import type { RepositoryDiscussionReference, RepositoryIssueReference, RepositoryReferenceDetail } from '@/lib/api/types';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
+import type { CachedValue } from './referenceCache';
 
 // Item text renders through the chat's Markdown renderer, which reads the sync
 // runtime; these tests are about the controls around the text.
@@ -113,8 +114,10 @@ const setProvider = async (features: Partial<Features> = {}) => {
 type SaveText = (input: { title: string; body: string }) => Promise<void>;
 
 const show = async (options: {
-  reference?: RepositoryIssueReference;
+  reference?: RepositoryIssueReference | RepositoryDiscussionReference;
   detail?: RepositoryReferenceDetail;
+  reply?: React.ReactNode;
+  repositoryDetail?: CachedValue<RepositoryReferenceDetail>;
   onSaveText?: SaveText;
 } = {}) => {
   const [{ ReferencePreview }, { I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }] = await Promise.all([
@@ -133,7 +136,7 @@ const show = async (options: {
             directory={null}
             pullStatus={{ status: 'idle' }}
             trackerDetail={{ status: 'idle' }}
-            repositoryDetail={{ status: 'ready', value: options.detail ?? editableDetail() }}
+            repositoryDetail={options.repositoryDetail ?? { status: 'ready', value: options.detail ?? editableDetail() }}
             purpose="attach"
             pinned={false}
             includeDiff={false}
@@ -141,6 +144,7 @@ const show = async (options: {
             now={0}
             onRefresh={async () => undefined}
             onSaveText={options.onSaveText}
+            reply={options.reply}
           />
         </RuntimeAPIContext.Provider>
       </I18nProvider>,
@@ -400,5 +404,79 @@ describe('editing the previewed item in place', () => {
       onSaveText: async () => undefined,
     });
     expect(pencil()).not.toBeNull();
+  });
+});
+
+describe('the edit pencil waits for the item read', () => {
+  test('is absent while the detail is unread and appears once the read allows it', async () => {
+    await setProvider();
+    await show({ repositoryDetail: { status: 'idle' }, onSaveText: async () => undefined });
+    expect(Boolean(pencil())).toBe(false);
+    await show({ repositoryDetail: { status: 'loading' }, onSaveText: async () => undefined });
+    expect(Boolean(pencil())).toBe(false);
+    await show({ repositoryDetail: { status: 'ready', value: editableDetail() }, onSaveText: async () => undefined });
+    expect(Boolean(pencil())).toBe(true);
+  });
+
+  test('stays when the read fails, as before the read existed', async () => {
+    await setProvider();
+    await show({ repositoryDetail: { status: 'error', error: 'offline' }, onSaveText: async () => undefined });
+    expect(Boolean(pencil())).toBe(true);
+  });
+
+  test('is absent once the read answers that this account may not update it', async () => {
+    await setProvider();
+    await show({ repositoryDetail: { status: 'ready', value: editableDetail({ viewerCanUpdate: false }) }, onSaveText: async () => undefined });
+    expect(Boolean(pencil())).toBe(false);
+  });
+
+  test('appears once the read lands without any viewerCanUpdate answer', async () => {
+    await setProvider();
+    const { viewerCanUpdate: _hostAnswer, ...giteaDetail } = editableDetail();
+    await show({ repositoryDetail: { status: 'ready', value: giteaDetail }, onSaveText: async () => undefined });
+    expect(Boolean(pencil())).toBe(true);
+  });
+});
+
+describe('a discussion\'s reply box across a retried read', () => {
+  const discussion: RepositoryDiscussionReference = {
+    kind: 'discussion', provider: 'github', number: 5, title: 'A question', url: 'https://github.com/acme/app/discussions/5',
+    body: '', bodyTruncated: false, createdAt: null, updatedAt: null,
+    author: null, labels: [], commentCount: 0,
+    sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' },
+    state: 'open', answered: null, upvotes: 0, locked: false, category: { name: 'Q&A', emoji: null, answerable: true },
+  };
+  const reply = <textarea data-reply aria-label="Reply" />;
+  const replyField = () => host.querySelector<HTMLTextAreaElement>('textarea[data-reply]');
+  const read: RepositoryReferenceDetail = { number: 5, comments: [], commentTotal: 0, pull: null };
+
+  test('waits for the first read, then keeps the typed text when a failed read is retried', async () => {
+    await setProvider();
+    await show({ reference: discussion, reply, repositoryDetail: { status: 'loading' } });
+    expect(Boolean(replyField())).toBe(false);
+
+    await show({ reference: discussion, reply, repositoryDetail: { status: 'error', error: 'offline' } });
+    const field = replyField();
+    if (!field) throw new Error('Expected the reply box after a failed read');
+    field.value = 'half a reply';
+
+    await show({ reference: discussion, reply, repositoryDetail: { status: 'loading' } });
+    expect(replyField() === field).toBe(true);
+    expect(replyField()?.value).toBe('half a reply');
+
+    await show({ reference: discussion, reply, repositoryDetail: { status: 'ready', value: read } });
+    expect(replyField() === field).toBe(true);
+    expect(replyField()?.value).toBe('half a reply');
+  });
+
+  test('does not come back for a retry that is still loading after another item was shown', async () => {
+    await setProvider();
+    const other: RepositoryDiscussionReference = { ...discussion, number: 6, url: 'https://github.com/acme/app/discussions/6' };
+    await show({ reference: discussion, reply, repositoryDetail: { status: 'error', error: 'offline' } });
+    expect(Boolean(replyField())).toBe(true);
+    await show({ reference: other, reply, repositoryDetail: { status: 'loading' } });
+    expect(Boolean(replyField())).toBe(false);
+    await show({ reference: discussion, reply, repositoryDetail: { status: 'loading' } });
+    expect(Boolean(replyField())).toBe(false);
   });
 });

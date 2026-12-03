@@ -7,7 +7,6 @@ import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { isSearchableQuery, searchMessages, type MessageSearchHit } from '@/lib/messageSearch';
-import { useUIStore } from '@/stores/useUIStore';
 
 import { findTermRanges, paintSearchHighlights, toHighlightTerms } from './chatSearchHighlight';
 import { requestReasoningReveal } from './reasoningReveal';
@@ -24,11 +23,11 @@ type SearchState =
   | { status: 'error' }
   | { status: 'unavailable' };
 
-const loadAllHits = async (query: string, sessionId: string, includeReasoning: boolean, signal: AbortSignal): Promise<SearchState> => {
+const loadAllHits = async (query: string, sessionId: string, signal: AbortSignal): Promise<SearchState> => {
   const hits: MessageSearchHit[] = [];
   let before: string | null = null;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = await searchMessages({ query, sessionId, includeReasoning, order: 'asc', limit: PAGE_SIZE, before, signal });
+    const result = await searchMessages({ query, sessionId, order: 'asc', limit: PAGE_SIZE, before, signal });
     if (result.status === 'unavailable') return { status: 'unavailable' };
     if (result.status === 'query-too-short') return { status: 'too-short' };
     hits.push(...result.hits);
@@ -45,7 +44,7 @@ const toOccurrences = (hits: readonly MessageSearchHit[]): Occurrence[] => hits.
   return Array.from({ length: count }, (_, index) => ({ hit, index, count }));
 });
 
-const hitTarget = (hit: MessageSearchHit): SearchTarget => ({ messageId: hit.id, reasoning: hit.role === 'reasoning' });
+const hitTarget = (hit: MessageSearchHit): SearchTarget => ({ messageId: hit.id, reasoning: false });
 
 const placeFor = (occurrence: Occurrence, previous: ShownMatch | null): MatchPlace => {
   const key = searchTargetKey(hitTarget(occurrence.hit));
@@ -87,7 +86,6 @@ export const ChatSearchBar: React.FC<{
   onClose: () => void;
 }> = ({ sessionId, scrollNode, focusRequest, onTakeViewport, onClose }) => {
   const { t } = useI18n();
-  const includeReasoning = useUIStore((state) => state.showReasoningTraces);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const [query, setQuery] = React.useState('');
   const debouncedQuery = useDebouncedValue(query, 200).trim();
@@ -122,7 +120,7 @@ export const ChatSearchBar: React.FC<{
     }
     const controller = new AbortController();
     setState({ status: 'loading' });
-    loadAllHits(debouncedQuery, sessionId, includeReasoning, controller.signal)
+    loadAllHits(debouncedQuery, sessionId, controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
         shownRef.current = null;
@@ -134,7 +132,7 @@ export const ChatSearchBar: React.FC<{
         if (!controller.signal.aborted) setState({ status: 'error' });
       });
     return () => controller.abort();
-  }, [debouncedQuery, includeReasoning, sessionId]);
+  }, [debouncedQuery, sessionId]);
 
   React.useEffect(() => {
     if (!currentOccurrence || !scrollNode || !terms) return;

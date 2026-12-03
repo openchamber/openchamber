@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRemoteClientAuthRuntime } from './remote-clients.js';
 import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
+import { issueDesktopLocalClientToken } from './desktop-local-token.js';
 
 // What the server does with every request before any handler sees it.
 const received = (headers) => {
@@ -208,6 +209,41 @@ describe('remote client auth runtime', () => {
       const clients = await runtime.listClients();
       expect(clients).toHaveLength(1);
       expect(typeof clients[0].revokedAt).toBe('string');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the desktop window token', () => {
+  const fromPeer = (remoteAddress, headers = {}) => {
+    const req = { headers, socket: { remoteAddress } };
+    consumeRelayProof(req);
+    return req;
+  };
+
+  it('lets the desktop window in on loopback without a stored device', async () => {
+    const { dir, runtime } = await createRuntime();
+    try {
+      const token = issueDesktopLocalClientToken();
+      const result = await runtime.authenticateBearerToken(token, fromPeer('127.0.0.1'));
+      expect(result).toMatchObject({ ok: true, clientId: 'desktop-local', client: { id: 'desktop-local', clientKind: 'desktop-local', revokedAt: null } });
+      expect((await runtime.authenticateBearerToken(token, fromPeer('::ffff:127.0.0.1'))).ok).toBe(true);
+      expect(await runtime.listClients()).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses the token from another machine, through the relay, after a newer one, or without a request', async () => {
+    const { dir, runtime } = await createRuntime();
+    try {
+      const token = issueDesktopLocalClientToken();
+      expect(await runtime.authenticateBearerToken(token, fromPeer('192.168.1.20'))).toBeNull();
+      expect(await runtime.authenticateBearerToken(token, fromPeer('127.0.0.1', relayProofHeaders()))).toBeNull();
+      expect(await runtime.authenticateBearerToken(token)).toBeNull();
+      issueDesktopLocalClientToken();
+      expect(await runtime.authenticateBearerToken(token, fromPeer('127.0.0.1'))).toBeNull();
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
