@@ -120,10 +120,10 @@ export const mergeIncompleteSourceControlPage = <T extends { number: number; pro
 };
 
 const soleInstanceOnSshHost = (traits: RemoteTraits, identities: readonly SourceControlIdentity[]): SourceControlIdentity | null => {
-  const host = traits.ssh ? traits.host?.replace(/\.$/, '') : null;
+  const host = traits.ssh ? traits.host : null;
   if (!host) return null;
   const matches = identities.filter((candidate) => !candidate.instanceSshUrl && instanceHost(candidate.instance) === host);
-  return matches.length === 1 ? matches[0] : null;
+  return new Set(matches.map(getSourceControlAuthKeyOf)).size === 1 ? matches[0] : null;
 };
 
 export const resolveSourceControlTarget = (

@@ -76,7 +76,7 @@ describe('source-control identity resolution', () => {
   test('matches a self-managed instance from an SSH remote on another port', () => {
     const identity = { provider: 'gitlab', instance: 'https://gitlab.example.com' } satisfies SourceControlIdentity;
     for (const url of ['ssh://git@gitlab.example.com:2222/team/repo.git', 'ssh://git@gitlab.example.com:22/team/repo.git']) {
-      expect(resolveSourceControlIdentity(remote(url), [identity])).toBe(identity);
+      expect(resolveSourceControlIdentity(remote(url), [identity, { ...identity }])).toBe(identity);
     }
     // The web port and the SSH port are unrelated.
     const onWebPort = { provider: 'gitlab', instance: 'https://gitlab.example.com:8443' } satisfies SourceControlIdentity;
@@ -87,6 +87,7 @@ describe('source-control identity resolution', () => {
     const identity = { provider: 'gitlab', instance: 'https://gitlab.example.com' } satisfies SourceControlIdentity;
     expect(resolveSourceControlIdentity(remote('https://gitlab.example.com:8443/team/repo.git'), [identity])).toBeNull();
     expect(resolveSourceControlIdentity(remote('ssh://git@other.example.com:2222/team/repo.git'), [identity])).toBeNull();
+    expect(resolveSourceControlIdentity(remote('ssh://git@gitlab.example.com.:2222/team/repo.git'), [identity])).toBeNull();
     const gitea = { provider: 'gitea', instance: 'https://gitea.example.com', instanceSshUrl: 'ssh://gitea.example.com:2222' } satisfies SourceControlIdentity;
     expect(resolveSourceControlIdentity(remote('ssh://git@gitea.example.com:2200/team/repo.git'), [gitea])).toBeNull();
   });
