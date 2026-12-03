@@ -373,7 +373,7 @@ export const DesktopAppSettings: React.FC = () => {
                 label={t('settings.openchamber.desktopNetwork.field.macMenuBar')}
                 info={t('settings.openchamber.desktopNetwork.field.macMenuBarDescription')}
                 ariaLabel={t('settings.openchamber.desktopNetwork.field.macMenuBarAria')}
-                footer={draftMacMenuBarEnabled !== savedMacMenuBarEnabled ? restartPending : undefined}
+                footer={isSaving || draftMacMenuBarEnabled !== savedMacMenuBarEnabled ? restartPending : undefined}
               />
             ) : null}
 
@@ -386,7 +386,7 @@ export const DesktopAppSettings: React.FC = () => {
                 label={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
                 info={t('settings.openchamber.desktopNetwork.field.linuxNativeFrameDescription')}
                 ariaLabel={t('settings.openchamber.desktopNetwork.field.linuxNativeFrame')}
-                footer={draftLinuxNativeFrame !== savedLinuxNativeFrame ? restartPending : undefined}
+                footer={isSaving || draftLinuxNativeFrame !== savedLinuxNativeFrame ? restartPending : undefined}
               />
             ) : null}
           </div>

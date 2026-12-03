@@ -62,6 +62,7 @@ export const DesktopServerSection: React.FC<DesktopServerSectionProps> = ({ serv
 
   return (
     <SettingsSection
+      settingsItem="general.desktop-server"
       title={t('settings.layout.general.server.title')}
       info={t('settings.layout.general.server.info')}
       description={(
@@ -77,7 +78,7 @@ export const DesktopServerSection: React.FC<DesktopServerSectionProps> = ({ serv
             size="xs"
             variant="outline"
             className="!font-normal"
-            disabled={busy !== null}
+            disabled={busy !== null || state !== 'running'}
             onClick={() => void run('restart', restartDesktopServer, t('settings.openchamber.desktopNetwork.error.restartServerFailed'))}
           >
             {t('settings.desktopServer.actions.restart')}
@@ -89,7 +90,6 @@ export const DesktopServerSection: React.FC<DesktopServerSectionProps> = ({ serv
                 size="xs"
                 variant="ghost"
                 className="w-6 px-0 text-muted-foreground hover:text-foreground"
-                disabled={busy !== null}
                 aria-label={t('settings.desktopServer.actions.moreAria')}
               >
                 <Icon name="more" className="size-4" />

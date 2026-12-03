@@ -3,11 +3,19 @@ import type { SettingsSearchItem } from './search';
 
 export const DESKTOP_APP_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
+    id: 'general.desktop-server',
+    page: 'general',
+    titleKey: 'settings.layout.general.server.title',
+    descriptionKey: 'settings.layout.general.server.info',
+    keywords: ['desktop', 'server', 'restart server', 'stop server', 'quit', 'background', 'status'],
+    isAvailable: (ctx) => ctx.isDesktopLocalOrigin && isDesktopServerServiceActive(),
+  },
+  {
     id: 'sessions.desktop-keep-working',
     page: 'general',
     titleKey: 'settings.openchamber.desktopNetwork.field.keepWorking',
     descriptionKey: 'settings.openchamber.desktopNetwork.field.keepWorkingDescription',
-    keywords: ['desktop', 'background', 'server', 'quit', 'keep running', 'agents', 'schedules', 'stop server', 'restart server'],
+    keywords: ['desktop', 'background', 'server', 'quit', 'keep running', 'agents', 'schedules'],
     isAvailable: (ctx) => ctx.isDesktopLocalOrigin && isDesktopServerServiceActive(),
   },
   {
