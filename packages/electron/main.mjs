@@ -155,7 +155,7 @@ import { reconcileAppImageDesktopEntry } from './linux-desktop-entry.mjs';
 import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-utils.mjs';
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
 import {
-  applyBrowserPanelUserAgent,
+  applyBrowserPanelUserAgent, keepCameraFromAppWindows,
   browserPanelPermissionAuditDetails,
   shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
@@ -5407,7 +5407,7 @@ app.whenReady().then(async () => {
   });
   nativeTheme.themeSource = readThemeSource();
   registerPackagedUiProtocol();
-  hardenBrowserPanelSession();
+  hardenBrowserPanelSession(); keepCameraFromAppWindows({ session: session.defaultSession, log });
   setupAutoUpdater();
 
   applyApplicationMenu();
