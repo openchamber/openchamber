@@ -13,7 +13,7 @@ import {
 } from '../../proxy-headers.js';
 import { DEFAULT_UPSTREAM_STALL_TIMEOUT_MS } from '../event-stream/upstream-reader.js';
 import { getWorktreeBootstrapStatus, waitForWorktreeRemoval } from '../git/service.js';
-import { PART_SHELLS_HEADER, parsePartShellsHeader, shellMessagePage } from './message-shells.js';
+import { PART_SHELLS_HEADER, parsePartShellsHeader, readMessageShellPage, shellMessagePage } from './message-shells.js';
 import { markRefusedPrompt } from './prompt-delivery.js';
 import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
@@ -1113,7 +1113,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     try {
       const signal = createUpstreamReadSignal({ res, timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS });
       const upstreamPath = await getRequestUpstreamPath(req);
-      const result = await fetchSessionListPayload(upstreamPath, { req, signal });
+      const result = await readMessageShellPage(upstreamPath, keepWhole, req.query, (path) => fetchSessionListPayload(path, { req, signal }));
       res.status(result.upstream.status);
       applyForwardProxyResponseHeaders(result.upstream.headers, res);
       res.setHeader('content-type', result.contentType);
