@@ -142,6 +142,12 @@ and say for each patch whether it stays:
   The private fallback keeps the original location directory. Never rewrite the
   `makeEntry` directory: legacy negotiation and refused shared handshakes reuse
   it for private connections.
+- **Private Git plugins** (`pacoteGitFallbackPlugin` in
+  `packages/web/scripts/prepare-opencode-server.mjs`): ports the git clone
+  fallback guard from OpenCode's `patches/pacote@21.5.1.patch`, which npm
+  installs of `@opencode/core` do not get. Bundling fails when the guard's
+  text is gone. On a new tag, compare that patch file and the pinned pacote
+  version: drop the rewrite once the published pacote tests `statusCode`.
 - **Bundled worker threads** (`workerUrlPlugin` and `workerEntries` in
   `packages/web/scripts/prepare-opencode-server.mjs`): bundles `photon-worker`
   and `claude-folder-worker` as `.mjs` files beside `chunks/`. Bundling fails if
