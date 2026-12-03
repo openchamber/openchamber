@@ -420,3 +420,6 @@
 [data-message-selecting] [data-message-footer] button {
   visibility: hidden;
 }
+.markdown-content [data-code-actions-outside-viewport] {
+  backdrop-filter: none;
+}

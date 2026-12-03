@@ -8,6 +8,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { ensureSpriteSymbol } from '@/components/icon/iconSprite';
 import type { IconName } from '@/components/icon/icons';
 import { el, iconElement, islandHost, syncAttribute, syncClass } from '../dom';
+import { limitCodeActionBlur } from './codeActionBlur';
 
 const buttonClass = cn(buttonVariants({ variant: 'ghost', size: 'xs' }));
 const pressedClass = cn(buttonVariants({ variant: 'ghost', size: 'xs', className: PRESSED_CLASS }));
@@ -44,6 +45,7 @@ export function createCodeActions(proposal: boolean, source: () => string, t: Re
   const element = el('div', 'pointer-events-auto flex shrink-0 items-center gap-2 rounded-md border border-sidebar bg-sidebar/80 px-1.5 py-1 supports-[backdrop-filter]:bg-sidebar/70 supports-[backdrop-filter]:backdrop-blur', {
     'data-streamdown': 'code-block-actions',
   });
+  const stopBlurObservation = limitCodeActionBlur(element);
   const wrap = proposal ? null : codeButton('text-wrap');
   const copy = codeButton('file-copy');
   const copyIcon = copy.querySelector('use');
@@ -91,6 +93,7 @@ export function createCodeActions(proposal: boolean, source: () => string, t: Re
     sync,
     dispose() {
       disposed = true;
+      stopBlurObservation();
       cancelReset?.();
       wrap?.removeEventListener('click', toggleWrap);
       copy.removeEventListener('click', copySource);
