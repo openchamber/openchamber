@@ -5291,6 +5291,8 @@ async function attachGitWorktreeToCandidate(context: WorktreeProjectContext, can
   });
 }
 
+const SOURCE_BRANCH_FETCH_TIMEOUT_MS = 30_000;
+
 const fetchRemoteBranchRef = async (primaryWorktree: string, remoteName: string, branchName: string) => {
   const remote = String(remoteName || '').trim();
   const branch = String(branchName || '').trim();
@@ -5299,11 +5301,9 @@ const fetchRemoteBranchRef = async (primaryWorktree: string, remoteName: string,
   }
 
   const refspec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
-  await runGitCommandOrThrow(
-    primaryWorktree,
-    ['fetch', '--', remote, refspec],
-    `Failed to fetch ${remote}/${branch}`
-  );
+  const result = await runGitCommand(primaryWorktree, ['fetch', '--', remote, refspec], { timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
+  if (result.timedOut) throw new Error(`Fetching ${remote}/${branch} did not finish within ${SOURCE_BRANCH_FETCH_TIMEOUT_MS / 1000} seconds`);
+  if (!result.success) throw new Error(result.message || `Failed to fetch ${remote}/${branch}`);
 };
 
 const isAncestorRef = async (cwd: string, ancestor: string, descendant: string) => {

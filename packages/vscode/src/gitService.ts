@@ -1202,15 +1202,15 @@ const resolveCandidateDirectory = async (
   throw new Error('Failed to generate a unique worktree name');
 };
 
+const SOURCE_BRANCH_FETCH_TIMEOUT_MS = 30_000;
 const fetchRemoteBranchRef = async (primaryWorktree: string, remoteName: string, branchName: string) => {
   const remote = String(remoteName || '').trim();
   const branch = String(branchName || '').trim();
-  if (!remote || !branch) {
-    return;
-  }
+  if (!remote || !branch) return;
 
   const refspec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
-  await runGitCommandOrThrow(primaryWorktree, ['fetch', '--', remote, refspec], `Failed to fetch ${remote}/${branch}`);
+  const result = await executeGit(['fetch', '--', remote, refspec], normalizePath(primaryWorktree), { binary: gitApi?.git.path || 'git', timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
+  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `Failed to fetch ${remote}/${branch}`);
 };
 
 const resolveBranchForExistingMode = async (primaryWorktree: string, existingBranch: string, preferredBranchName: string) => {
@@ -1611,11 +1611,8 @@ const applyUpstreamConfiguration = async (args: {
     return;
   }
 
-  try {
-    await fetchRemoteBranchRef(primaryWorktree, upstream.remote, upstream.branch);
-  } catch {
-    return;
-  }
+  const upstreamRef = await runGitCommand(primaryWorktree, ['show-ref', '--verify', '--quiet', `refs/remotes/${upstream.remote}/${upstream.branch}`]);
+  if (!upstreamRef.success) return;
 
   await runGitCommandOrThrow(
     worktreeDirectory,
@@ -1713,10 +1710,9 @@ export async function validateWorktreeCreate(directory: string, input: CreateGit
             errors.push({ code: 'start_ref_not_found', message: `Remote branch not found: ${parsedRemoteRef.remoteRef}` });
           }
         } else if (parsedRemoteRef) {
-          const remoteCheck = await checkRemoteBranchExists(context.primaryWorktree, parsedRemoteRef.remote, parsedRemoteRef.branch);
-          if (!remoteCheck.success) {
-            errors.push({ code: 'remote_unreachable', message: `Unable to query remote ${parsedRemoteRef.remote}` });
-          } else if (!remoteCheck.found) {
+          const hasLocalRef = async () => (await runGitCommand(context.primaryWorktree, ['show-ref', '--verify', '--quiet', parsedRemoteRef.fullRef])).success;
+          if (!(await hasLocalRef())) await fetchRemoteBranchRef(context.primaryWorktree, parsedRemoteRef.remote, parsedRemoteRef.branch).catch(() => undefined);
+          if (!(await hasLocalRef())) {
             errors.push({ code: 'start_ref_not_found', message: `Remote branch not found: ${parsedRemoteRef.remoteRef}` });
           }
         } else {
