@@ -8,8 +8,8 @@ import type { State } from '@/sync/types';
 const STEP_LOOKBACK = 6;
 const TEXT_EXCERPT = 400;
 
-export type AgentTrailCall = { text: string; running: boolean };
-export type AgentTrail = { calls: AgentTrailCall[]; text: string | null };
+type AgentTrailCall = { text: string; running: boolean };
+type AgentTrail = { calls: AgentTrailCall[]; text: string | null };
 
 const EMPTY: AgentTrail = { calls: [], text: null };
 

@@ -6,7 +6,7 @@ import type { SyncEvent } from '@/lib/opencode/events';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 
-export type RunOwnerRead =
+type RunOwnerRead =
   | { state: 'found'; title: string; at: number }
   | { state: 'deleted' }
   | { state: 'failed'; at: number };
@@ -16,7 +16,7 @@ interface RunOwnersState {
   generation: number;
 }
 
-export const useRunOwnersStore = create<RunOwnersState>(() => ({ byId: {}, generation: 0 }));
+const useRunOwnersStore = create<RunOwnersState>(() => ({ byId: {}, generation: 0 }));
 
 const RETRY_FAILED_MS = 30_000;
 const RECHECK_FOUND_MS = 5 * 60_000;
@@ -73,7 +73,7 @@ const needsRead = (sessionId: string): boolean => {
   return false;
 };
 
-export const requestRunOwners = (sessionIds: readonly string[]): (() => void) => {
+const requestRunOwners = (sessionIds: readonly string[]): (() => void) => {
   const current = reads;
   for (const sessionId of sessionIds) {
     current.wanted.set(sessionId, (current.wanted.get(sessionId) ?? 0) + 1);

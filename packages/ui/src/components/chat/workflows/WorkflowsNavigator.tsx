@@ -15,7 +15,7 @@ import { buildWorkflowNavigation, HISTORY_GROUP_PREVIEW, type WorkflowRunGroup }
 import { savedWorkflowIcon, useOwnerLabel, useRunOrigin, useRunTimeLabel, type SessionTitles } from './workflowRunLabels';
 import { workflowRunLook } from './workflowRunPresentation';
 
-export type WorkflowSelection = { kind: 'run'; runId: string } | { kind: 'saved'; name: string } | null;
+type WorkflowSelection = { kind: 'run'; runId: string } | { kind: 'saved'; name: string } | null;
 
 type NavigatorProps = {
   runs: WorkflowRun[];

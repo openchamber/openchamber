@@ -3,7 +3,7 @@ import { openWorkflowQuestions, type WorkflowRun } from './model';
 
 export type WorkflowRunGroup = { name: string; runs: WorkflowRun[] };
 
-export type WorkflowNavigation = {
+type WorkflowNavigation = {
   needsYou: WorkflowRun[];
   running: WorkflowRun[];
   saved: SavedWorkflow[];

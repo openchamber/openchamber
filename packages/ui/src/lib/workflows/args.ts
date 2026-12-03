@@ -26,7 +26,7 @@ const numberListTextSchema = z.array(z.number()).transform((items) => items.join
 const textListTextSchema = z.array(z.string()).transform((items) => items.join('\n'));
 const scalarTextSchema = choiceSchema.transform(String);
 
-export const workflowArgsOf = (value: JsonValue | undefined): WorkflowArgs => {
+const workflowArgsOf = (value: JsonValue | undefined): WorkflowArgs => {
   const parsed = argsSchema.safeParse(value);
   return parsed.success ? parsed.data : {};
 };

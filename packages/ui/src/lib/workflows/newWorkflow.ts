@@ -10,7 +10,7 @@ export type NewWorkflowDraft = NewWorkflowPreset & {
   submission?: number;
 };
 
-export type NewWorkflowRequest = {
+type NewWorkflowRequest = {
   task: string;
   start: NewWorkflowStart;
   when: string;
@@ -18,7 +18,7 @@ export type NewWorkflowRequest = {
   edit: string | null;
 };
 
-export type NewWorkflowSender = {
+type NewWorkflowSender = {
   directory: string;
   providerID: string;
   modelID: string;
@@ -38,7 +38,7 @@ const START_TEXT = {
   event: (request) => `It starts on its own on an event: "${request.when.trim() || 'ask the user which event'}". Pick the matching trigger (a webhook from the named service, a pull request event, or an extension's wait) and ask the user only if none fits.`,
 } satisfies Record<NewWorkflowStart, (request: NewWorkflowRequest) => string>;
 
-export const newWorkflowBrief = (request: NewWorkflowRequest): string => [
+const newWorkflowBrief = (request: NewWorkflowRequest): string => [
   request.edit
     ? `Change the saved OpenChamber workflow "${request.edit}" (.openchamber/workflows/${request.edit}.js in this project) as the user's message above says. Read the file first.`
     : 'Write an OpenChamber workflow for this project that does what the user\'s message above says.',

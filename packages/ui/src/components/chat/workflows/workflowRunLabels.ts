@@ -58,11 +58,6 @@ export const useRunOrigin = (titles: SessionTitles): ((run: WorkflowRun) => stri
   }, [ownerLabel, t, titles]);
 };
 
-export const runSpan = (run: WorkflowRun, now: number): number | null => {
-  if (run.startedAt === undefined) return null;
-  return (run.endedAt ?? now) - run.startedAt;
-};
-
 export const savedWorkflowIcon = (workflow: SavedWorkflow): IconName => {
   const triggers = workflow.triggers ?? [];
   if (triggers.some((trigger) => 'webhook' in trigger)) return 'link';
