@@ -252,8 +252,8 @@ gap.
   skill and shell leave `time.archived` as it is. OpenChamber restores a
   session itself after a user's prompt, command or skill
   (`sync/user-message-resume.ts`, the `/api/openchamber/sessions/:id/send`
-  route); shell, the goal loop, queued auto-sends and guest prompts leave it
-  archived.
+  route); shell, queued auto-sends and guest prompts leave it archived, and
+  archiving pauses an active goal (`session-goal/runtime.ts`).
 - **Message `tokens` are context-sized** (2.4.4, #67833): the `contextTokens`
   field is gone, and `tokens` already describes the context window, so summing
   them gives the context size directly.
