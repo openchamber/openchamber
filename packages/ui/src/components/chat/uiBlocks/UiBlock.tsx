@@ -4,12 +4,9 @@ import { useReplyDraftPersistence, type ReplyDraftStorage } from '@/hooks/useRep
 import { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
 import { Button as UiButton } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Radio } from '@/components/ui/radio';
 import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { DatePicker, TimePill } from '@/components/ui/date-time';
 import { Input as FieldInput } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { useI18n } from '@/lib/i18n';
@@ -22,11 +19,15 @@ import { axisTicks } from './axisTicks';
 import { ExtensionBlockFrame } from './ExtensionBlockFrame';
 import { useExtensionBlocks } from './useExtensionBlocks';
 import { localizedProblem } from './strayQuote';
+import { NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
+import { FormContext, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
+import { Choice } from './ChoiceField';
 import { dispatchTabStep } from '../lib/scroll/timelineScrollIntent';
 import {
-  answeringFrame, NO_EXTENSION_BLOCKS, type ExtensionBlocks, blockDecisions, blockFields, cardDecision, choiceOption, DEFAULT_TIME, decisionOf, decisionTitles, blockName, blockNode, blockPath, blockProps, noteSlot, parseUiBlock, sliderStart, type BlockName, type BlockPath, type BlockValue, tones,
+  answeringFrame, NO_EXTENSION_BLOCKS, type ExtensionBlocks, blockDecisions, blockFields, cardDecision, DEFAULT_TIME, decisionOf, decisionTitles, blockName, blockNode, blockPath, blockProps, noteSlot, parseUiBlock, sliderStart, type BlockName, type BlockPath, type BlockValue, tones,
 } from './catalog';
 import {
+  answerFieldNotes,
   describeUiBlockAnswer,
   pageAnswerNamesButton,
   describeUiBlockReplyAnswer,
@@ -46,12 +47,9 @@ export type UiBlockHost =
 
 const noHost: UiBlockHost = { kind: 'reply', submit: null, answered: null };
 
-type Chosen = ReadonlyMap<string, string | null>;
-type Notes = ReadonlyMap<string, string>;
-
 const chosenFrom = (host: UiBlockHost): Chosen => {
   if (!host.answered) return new Map();
-  if (host.kind === 'page') return new Map([[host.answered.value ?? '', host.answered.button]]);
+  if (host.kind === 'page') return host.answered.button === undefined ? new Map() : new Map([[host.answered.value ?? '', host.answered.button]]);
   return new Map(host.answered.picks.map((pick) => [pick.value ?? '', pick.button ?? null]));
 };
 
@@ -59,37 +57,9 @@ const notesFrom = (host: UiBlockHost): Notes => (host.kind === 'reply' && host.a
   ? new Map(host.answered.picks.flatMap((pick) => (pick.note ? [[pick.value ?? '', pick.note]] : [])))
   : new Map());
 
-type FormState = {
-  values: Record<string, UiBlockFieldValue>;
-  setValue: (name: string, value: UiBlockFieldValue) => void;
-  press: (button: string, value?: string) => void;
-  disabled: boolean;
-  chosen: Chosen;
-  folds: boolean;
-  titles: ReadonlySet<string>;
-  notes: Notes;
-  setNote: (decision: string, note: string) => void;
-  answerWithNote: (decision: string) => void;
-  reopen: (decision: string) => void;
-};
-
-const FormContext = React.createContext<FormState>({
-  values: {},
-  setValue: () => {},
-  press: () => {},
-  disabled: true,
-  chosen: new Map(),
-  folds: false,
-  titles: new Set(),
-  notes: new Map(),
-  setNote: () => {},
-  answerWithNote: () => {},
-  reopen: () => {},
-});
-
+const fieldNotesFrom = (host: UiBlockHost): Notes => new Map(Object.entries(host.answered?.notes ?? {}));
 
 type Tone = (typeof tones)[number];
-type NodeProps = { props: BlockValue };
 
 const toneText = {
   neutral: 'text-muted-foreground',
@@ -116,13 +86,6 @@ const display = (value: string | number) => {
   const parsed = number.safeParse(value);
   return parsed.success ? formatNumber(parsed.data) : String(value);
 };
-
-function useBlockProps<S extends z.ZodType>(schema: S, props: BlockValue): z.infer<S> | null {
-  const parsed = schema.safeParse(props);
-  const last = React.useRef<z.infer<S> | null>(null);
-  if (parsed.success) last.current = parsed.data;
-  return last.current;
-}
 
 function Markdown({ source, className }: { source?: string; className?: string }) {
   const presentation = React.useContext(MarkdownPresentationContext);
@@ -279,35 +242,9 @@ function CardNoteSlot({ decision, card, children }: { decision: string; card: Bl
     >
       <Icon name="sticky-note" className="size-4" />
     </UiButton>
-  ) : (
-    <UiButton
-      type="button"
-      variant="ghost"
-      className="text-muted-foreground hover:bg-transparent hover:text-foreground"
-      disabled={!note.trim()}
-      onClick={() => form.answerWithNote(decision)}
-    >
-      {t('chat.uiBlock.note.answerOnly')}
-    </UiButton>
-  );
+  ) : <NoteOnlyButton note={note} onAnswer={() => form.answerWithNote(decision)} />;
   const slot = { parent: place.parent ? `${path}/${place.parent}` : path, index: place.index, element, trailing };
   return <SlotContext.Provider value={slot}>{children}</SlotContext.Provider>;
-}
-
-function NoteToggle({ onOpen }: { onOpen: () => void }) {
-  const { t } = useI18n();
-  return (
-    <UiButton
-      type="button"
-      variant="ghost"
-      size="xs"
-      className="w-fit px-0 has-[>svg]:px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
-      onClick={onOpen}
-    >
-      <Icon name="add" className="size-3.5" />
-      {t('chat.uiBlock.note.add')}
-    </UiButton>
-  );
 }
 
 function AnsweredCard({ title, decision }: { title: string; decision: string }) {
@@ -1065,52 +1002,6 @@ function Tabs({ props }: NodeProps) {
   );
 }
 
-function Choice({ props }: NodeProps) {
-  const value = useBlockProps(blockProps.Choice, props);
-  const form = React.useContext(FormContext);
-  if (!value) return null;
-  const current = form.values[value.name];
-  const chosen = Array.isArray(current) ? current : current ? [current] : [];
-  const toggle = (option: string) => {
-    if (form.disabled) return;
-    if (!value.multiple) {
-      form.setValue(value.name, option);
-      return;
-    }
-    form.setValue(value.name, chosen.includes(option) ? chosen.filter((item) => item !== option) : [...chosen, option]);
-  };
-  return (
-    <div className="flex flex-col gap-0.5">
-      {value.label && <span className="typography-meta font-medium text-foreground">{value.label}</span>}
-      <div className="flex flex-col" role={value.multiple ? 'group' : 'radiogroup'} aria-label={value.label || value.name}>
-        {value.options.map((entry) => {
-          const { label: option, description } = choiceOption.parse(entry);
-          const selected = chosen.includes(option);
-          return (
-            <div
-              key={option}
-              onClick={() => toggle(option)}
-              className={cn('px-1.5 py-1', form.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}
-            >
-              <div className="flex items-center gap-2">
-                {value.multiple
-                  ? <Checkbox checked={selected} onChange={() => toggle(option)} disabled={form.disabled} ariaLabel={option} />
-                  : <Radio checked={selected} onChange={() => toggle(option)} disabled={form.disabled} ariaLabel={option} />}
-                <span className={cn('typography-meta min-w-0', selected ? 'font-medium text-foreground' : 'text-foreground/80')}>{option}</span>
-              </div>
-              {description && <div className="typography-micro break-words ps-[22px] text-muted-foreground">{description}</div>}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function ShortTextarea(props: React.ComponentProps<typeof Textarea>) {
-  return <Textarea className="min-h-10" maxLength={4000} {...props} />;
-}
-
 function Input({ props }: NodeProps) {
   const value = useBlockProps(blockProps.Input, props);
   const form = React.useContext(FormContext);
@@ -1374,6 +1265,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const [values, setValues] = React.useState<Record<string, UiBlockFieldValue>>(() => host.answered?.values ?? initialDraft?.values ?? {});
   const [chosen, setChosen] = React.useState<Chosen>(() => initialDraft ? new Map(initialDraft.chosen) : chosenFrom(host));
   const [notes, setNotes] = React.useState<Notes>(() => initialDraft ? new Map(initialDraft.notes) : notesFrom(host));
+  const [fieldNotes, setFieldNotes] = React.useState<Notes>(() => initialDraft ? new Map(initialDraft.fieldNotes) : fieldNotesFrom(host));
   const { sending, sent, setSent, failed, delivering, deliver } = useBlockDelivery(host.answered !== null, draft?.save);
   const pageNote = (answer: UiBlockHost['answered']) => (answer && 'note' in answer ? answer.note ?? '' : '');
   const [note, setNote] = React.useState(() => initialDraft?.note ?? pageNote(host.answered));
@@ -1386,12 +1278,13 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
       setValues(host.answered.values);
       setChosen(chosenFrom(host));
       setNotes(notesFrom(host));
+      setFieldNotes(fieldNotesFrom(host));
       setNote(pageNote(host.answered));
       setNoteOpen(pageNote(host.answered) !== '');
       setSent(true);
     }
   }
-  useReplyDraftPersistence(draft, values, chosen, notes, note, sent, host.answered !== null);
+  useReplyDraftPersistence(draft, { values, chosen, notes, fieldNotes, note }, sent, host.answered !== null);
   const root = parsed.kind === 'ready' ? parsed.root : null;
   const frameName = React.useMemo(() => (root ? answeringFrame(root, extensionBlocks) : null), [extensionBlocks, root]);
   const trimmedNote = note.trim();
@@ -1402,7 +1295,16 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     ...Object.fromEntries(fields.flatMap((field) => (field.initial === undefined ? [] : [[field.name, field.initial]]))),
     ...values,
   }), [fields, values]);
+  const answerNotes = React.useMemo(() => answerFieldNotes(fields, fieldNotes), [fields, fieldNotes]);
   const disabled = !host.submit || !complete || sending || sent;
+  const pageData = React.useCallback((button: string | undefined, value: string | undefined): UiBlockAnswerData => {
+    const data: UiBlockAnswerData = { values: answerValues };
+    if (button !== undefined) data.button = button;
+    if (value) data.value = value;
+    if (answerNotes) data.notes = answerNotes;
+    if (trimmedNote) data.note = trimmedNote;
+    return data;
+  }, [answerNotes, answerValues, trimmedNote]);
 
   const replyAnswer = React.useCallback((choices: Chosen) => {
     const answer: UiBlockReplyAnswerData = {
@@ -1410,6 +1312,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
       values: answerValues,
       skipped: [],
     };
+    if (answerNotes) answer.notes = answerNotes;
     for (const decision of decisions) {
       const pick: UiBlockReplyAnswerData['picks'][number] = {};
       const button = choices.get(decision);
@@ -1422,7 +1325,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     }
     if (frameName && trimmedNote) answer.picks.unshift({ value: frameName, note: trimmedNote });
     return answer;
-  }, [decisions, answerValues, notes, frameName, trimmedNote]);
+  }, [decisions, answerValues, answerNotes, notes, frameName, trimmedNote]);
   const sendReply = React.useCallback((choices: Chosen) => {
     if (host.kind !== 'reply' || !host.submit) return;
     const { submit } = host;
@@ -1439,14 +1342,21 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
         answer.picks = [{ button: text, value: name, ...(trimmedNote ? { note: trimmedNote } : {}) }, ...others];
         await host.submit?.(answer, describeUiBlockReplyAnswer(fields, answer));
       } else {
-        const data: UiBlockAnswerData = { button: text, value: name, values: answerValues };
-        if (trimmedNote) data.note = trimmedNote;
+        const data = pageData(text, name);
         await host.submit?.({ summary: describeUiBlockAnswer(fields, data, t('chat.uiBlock.note.label')), data });
       }
       setChosen((current) => new Map(current).set(name, text));
     };
     if (!await deliver(send)) throw new Error('The answer did not reach the agent.');
-  }, [answerValues, chosen, deliver, delivering, disabled, fields, host, replyAnswer, t, trimmedNote]);
+  }, [chosen, deliver, delivering, disabled, fields, host, pageData, replyAnswer, t, trimmedNote]);
+  const sendPage = React.useCallback((button: string | undefined, value: string | undefined) => {
+    if (disabled || host.kind !== 'page' || !host.submit) return;
+    const { submit } = host;
+    const data = pageData(button, value);
+    if (button !== undefined) setChosen(new Map([[value ?? '', button]]));
+    const namesButton = button !== undefined && pageAnswerNamesButton(decisions.length, fields.length);
+    void deliver(() => submit({ summary: describeUiBlockAnswer(fields, data, t('chat.uiBlock.note.label'), namesButton), data }));
+  }, [decisions.length, deliver, disabled, fields, host, pageData, t]);
   const extensionContext = React.useMemo(() => ({
     blocks: extensionBlocks,
     complete,
@@ -1461,6 +1371,8 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     folds: host.kind === 'reply',
     titles,
     notes,
+    fieldNotes,
+    setFieldNote: (name, text) => setFieldNotes((previous) => new Map(previous).set(name, text)),
     setValue: (name, value) => setValues((previous) => ({ ...previous, [name]: value })),
     setNote: (decision, text) => setNotes((previous) => new Map(previous).set(decision, text)),
     answerWithNote: (decision) => {
@@ -1479,14 +1391,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
       if (disabled) return;
       const decision = value ?? '';
       if (host.kind === 'page') {
-        if (!host.submit) return;
-        const { submit } = host;
-        const trimmedNote = note.trim();
-        const data: UiBlockAnswerData = { button, values: answerValues };
-        if (value) data.value = value;
-        if (trimmedNote) data.note = trimmedNote;
-        setChosen(new Map([[decision, button]]));
-        void deliver(() => submit({ summary: describeUiBlockAnswer(fields, data, t('chat.uiBlock.note.label'), pageAnswerNamesButton(decisions.length, fields.length)), data }));
+        sendPage(button, value);
         return;
       }
       const next = new Map(chosen);
@@ -1495,7 +1400,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
       setChosen(next);
       if (decisions.every((item) => next.has(item))) sendReply(next);
     },
-  }), [answerValues, disabled, chosen, titles, notes, host, fields, decisions, deliver, sendReply, note, t]);
+  }), [answerValues, disabled, chosen, titles, notes, fieldNotes, host.kind, decisions, sendReply, sendPage]);
   const savedFrameNote = frameName ? notes.get(frameName) ?? '' : '';
   const shownNote = note || savedFrameNote;
   const showNote = (host.kind === 'page' || frameName !== null) && Boolean(host.submit || shownNote);
@@ -1515,13 +1420,17 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
     setNoteOpen(true);
     setNoteOpened(true);
   }} /> : null;
-  const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement } : null;
+  const noteOnly = host.kind === 'page' && decisions.length > 0 && !frameName && noteOpen && !disabled
+    ? <NoteOnlyButton note={note} onAnswer={() => sendPage(undefined, undefined)} />
+    : null;
+  const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement, trailing: noteOnly } : null;
   const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0;
   const sendButton = host.kind === 'page' && complete && decisions.length === 0 && (!frameName || (trimmedNote !== '' && !chosen.has(frameName))) && Boolean(host.submit || sent)
     ? { label: host.answered?.button ?? t('chat.uiBlock.send'), variant: 'primary' }
     : null;
   const replyForm = host.kind === 'reply' && complete && decisions.length === 0 && fields.length > 0 && Boolean(host.submit || sent);
-  const hasValue = Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
+  const hasValue = answerNotes !== undefined
+    || Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
   const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} />;
   const rootChildren = blockProps.Stack.safeParse(blockNode.safeParse(root).data?.props).data?.children ?? [];
   const endsWithTabs = blockNode.safeParse(rootChildren.at(-1)).data?.typeName === 'Tabs';
@@ -1548,7 +1457,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
           </SlotContext.Provider>
         </FormContext.Provider>
       </BlockErrorBoundary>
-      {showNote && !slot && noteElement && !sendInTabs ? <div className="mt-2">{noteElement}</div> : null}
+      {showNote && !slot && noteElement && !sendInTabs ? <div className="mt-2 flex flex-col gap-2">{noteElement}{noteOnly ? <div>{noteOnly}</div> : null}</div> : null}
       {sendBelow || actions ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {sendBelow ? (

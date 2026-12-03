@@ -329,6 +329,65 @@ test("a reply's decision keeps its failure line after the choice is cleared, sin
   expect(host.textContent).toContain('Not sent. Try again.');
 });
 
+describe('a note on one question', () => {
+  const form = 'root = Stack([scope, when])\nscope = Choice("scope", ["API", "Links"], "Scope")\nwhen = Choice("when", ["Now", "Later"], "When")';
+  const writeNote = async (question: string, text: string) => {
+    const add = host.querySelector<HTMLButtonElement>(`button[aria-label="Add a note to ${question}"]`);
+    if (!add) throw new Error(`Expected a note button for ${question}`);
+    await act(async () => add.click());
+    const field = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="Note on ${question}"]`);
+    if (!field) throw new Error(`Expected the note field for ${question}`);
+    // SAFETY: React keeps a textarea's props under this key, onChange among them.
+    // happy-dom's textarea does not reach React's change tracking, so the handler is called directly.
+    const handlers = Object.entries(field).find(([key]) => key.startsWith('__reactProps'))?.[1] as { onChange: (event: { target: { value: string } }) => void };
+    await act(async () => handlers.onChange({ target: { value: text } }));
+  };
+
+  test('goes out on a page beside the option chosen, and stands for an answer to a question left without one', async () => {
+    const answers: Answer[] = [];
+    await draw(form, async (answer) => { answers.push(answer); });
+    await act(async () => option('API')?.click());
+    await writeNote('Scope', 'public routes only');
+    await writeNote('When', 'after the release');
+    await press('Send');
+    expect(answers[0].data).toMatchObject({ values: { scope: 'API' }, notes: { scope: 'public routes only', when: 'after the release' } });
+    expect(answers[0].summary).toBe('Scope: API\nScope · Note: public routes only\nWhen · Note: after the release');
+  });
+
+  test("lets a reply's form be sent with the note alone", async () => {
+    const answers: Parameters<ReplySubmit>[] = [];
+    await drawReply(form, async (...answer) => { answers.push(answer); });
+    expect(send()?.disabled).toBe(true);
+    await writeNote('When', 'ask the author first');
+    expect(send()?.disabled).toBe(false);
+    await press('Send');
+    expect(answers[0][0]).toMatchObject({ values: {}, notes: { when: 'ask the author first' } });
+    expect(answers[0][1]).toContain('- When: no option chosen\n  Their note: ask the author first');
+  });
+
+  test('shows read-only on a reloaded answer, with no way to add one where none was written', async () => {
+    await render(form, { kind: 'page', submit: null, answered: { button: 'Send', values: { scope: 'API' }, notes: { when: 'later' } } });
+    expect(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note on When"]')?.value).toBe('later');
+    expect(host.querySelector('button[aria-label="Add a note to Scope"]')).toBeNull();
+  });
+});
+
+test('a page whose question is its buttons can be answered with the note alone', async () => {
+  const answers: Answer[] = [];
+  await draw('root = Stack([q, Row([a, b])])\nq = Text("Which fix?")\na = Button("Minimal", "primary", "minimal")\nb = Button("Full", "secondary", "full")', async (answer) => { answers.push(answer); });
+  await press('Add a note');
+  const only = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Answer with the note only');
+  expect(only()?.disabled).toBe(true);
+  const field = host.querySelector('textarea');
+  if (!field) throw new Error('Expected the note field');
+  // SAFETY: React keeps a textarea's props under this key, onChange among them.
+  const handlers = Object.entries(field).find(([key]) => key.startsWith('__reactProps'))?.[1] as { onChange: (event: { target: { value: string } }) => void };
+  await act(async () => handlers.onChange({ target: { value: 'neither, ask the author' } }));
+  await act(async () => only()?.click());
+  expect(answers[0].data).toEqual({ values: {}, note: 'neither, ask the author' });
+  expect(answers[0].summary).toBe('Note: neither, ask the author');
+});
+
 describe('a Steps block', () => {
   const classOf = (element: Element | undefined) => element?.getAttribute('class') ?? '';
   // The title is the element carrying the weight, whatever wrapper holds it.

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { describeUiBlockAnswer, describeUiBlockReplyAnswer, pageAnswerNamesButton, pageAnswerSummary, stableReplyInputId, uiBlockKey } from './answer';
+import { answerFieldNotes, describeUiBlockAnswer, describeUiBlockReplyAnswer, pageAnswerNamesButton, pageAnswerSummary, stableReplyInputId, uiBlockKey } from './answer';
 
 describe('describeUiBlockAnswer', () => {
   const fields = [
@@ -25,6 +25,15 @@ describe('describeUiBlockAnswer', () => {
   test('the user\'s note comes last under its label', () => {
     expect(describeUiBlockAnswer(fields, { button: 'Minimal fix', values: {}, note: 'add a regression test' }, 'Note'))
       .toBe('Minimal fix\nNote: add a regression test');
+  });
+
+  test('a note on a question follows that question, with or without an option chosen', () => {
+    expect(describeUiBlockAnswer(fields, { values: { database: 'PostgreSQL' }, notes: { database: 'read replicas too', tags: 'none fit' } }, 'Note'))
+      .toBe('Which database do you use? PostgreSQL\nWhich database do you use? · Note: read replicas too\nTags · Note: none fit');
+  });
+
+  test('an answer with no button pressed names none', () => {
+    expect(describeUiBlockAnswer(fields, { values: {}, note: 'neither, ask the author' }, 'Note')).toBe('Note: neither, ask the author');
   });
 
   test('a page summary fits the server limit', () => {
@@ -71,6 +80,28 @@ test('a note goes under its decision, and a note alone answers one', () => {
     '- #15: no option chosen',
     '  Their note: ask Yulia first',
   ].join('\n'));
+});
+
+test('a note on a field goes under it, and a note alone says no option was chosen', () => {
+  const text = describeUiBlockReplyAnswer([{ name: 'scope', label: 'Scope' }, { name: 'when', label: 'When?' }], {
+    picks: [],
+    values: { scope: 'API' },
+    notes: { scope: 'only public routes', when: 'after the release' },
+    skipped: [],
+  });
+  expect(text).toBe([
+    'The user answered the UI block in your previous reply:',
+    '- Scope: API',
+    '  Their note: only public routes',
+    '- When? no option chosen',
+    '  Their note: after the release',
+  ].join('\n'));
+});
+
+test('only written notes on fields the block has are sent', () => {
+  const fields = [{ name: 'scope', label: 'Scope' }, { name: 'when', label: 'When' }];
+  expect(answerFieldNotes(fields, new Map([['scope', '  public only '], ['when', '   '], ['gone', 'stale']]))).toEqual({ scope: 'public only' });
+  expect(answerFieldNotes(fields, new Map([['when', ' ']]))).toBeUndefined();
 });
 
 describe('uiBlockKey', () => {
