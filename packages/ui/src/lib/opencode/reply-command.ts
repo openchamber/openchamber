@@ -50,6 +50,29 @@ const continuedShellMessageID = (message: Message): string | undefined => {
   return parsed.success ? parsed.data.shellMessageID : undefined
 }
 
+export const replyCommandKey = (replyMessageID: string, command: string): string => `${replyMessageID}\u0000${command}`
+
+export function startedReplyCommands(messages: readonly Message[]): string {
+  const keys: string[] = []
+  for (const message of messages) {
+    const note = readReplyCommandNote(message)
+    if (note) keys.push(replyCommandKey(note.replyMessageID, note.command))
+  }
+  return keys.join("\u0001")
+}
+
+const FENCE = /^([ \t]*)(`{3,}|~{3,})[ \t]*([\w+-]*)[^\n]*\n([\s\S]*?)\n?^[ \t]*\2[`~]*[ \t]*$/gm
+
+export function runnableCommands(text: string): string[] {
+  const commands: string[] = []
+  for (const [, indent, , language, body] of text.matchAll(FENCE)) {
+    if (!isRunnableLanguage(language)) continue
+    const command = body.split("\n").map((line) => (line.startsWith(indent) ? line.slice(indent.length) : line.trimStart())).join("\n")
+    if (command.trim().length > 0) commands.push(command)
+  }
+  return commands
+}
+
 export type ShellMessage = Extract<Message, { role: "shell" }>
 
 export type ReplyCommandRun = {

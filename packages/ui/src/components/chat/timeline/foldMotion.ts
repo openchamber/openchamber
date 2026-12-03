@@ -77,7 +77,7 @@ const clipBelow = (box: Box, edge: number): string => {
 
 const IDENTITY_ATTRIBUTES = [
     'id', 'data-list-row', 'data-row-key', 'data-turn-row', 'data-turn-id', 'data-scroll-spy-id', 'data-message-id', 'data-message-slice',
-    'data-message-row', 'data-message-hoisted', 'data-reasoning-message-id', 'data-chat-quote-root', 'data-live-turn-activity',
+    'data-message-row', 'data-reasoning-message-id', 'data-chat-quote-root', 'data-live-turn-activity',
 ];
 
 const stripIdentity = (ghost: HTMLElement): void => {

@@ -63,22 +63,22 @@ test('quote reveal opens real folded Activity, including a source prepended from
         get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
         get sourceControl() { return unavailable(); },
     };
-    const previousMode = useUIStore.getState().activityRenderMode;
     const previousReasoning = useUIStore.getState().showReasoningTraces;
-    useUIStore.setState({ activityRenderMode: 'collapsed', showReasoningTraces: true });
+    useUIStore.setState({ showReasoningTraces: true });
     const turn = (prefix: string, created: number): ChatMessageEntry[] => {
         const userId = `${prefix}-user`;
         return [
             { info: { id: userId, sessionID: 'quote-navigation', role: 'user', time: { created } }, parts: [
                 { id: `${prefix}-prompt`, sessionID: 'quote-navigation', messageID: userId, type: 'text', text: 'Check this.' },
             ] },
-            ...['source', 'answer'].map((kind, index): ChatMessageEntry => {
+            // A turn folds from its second work item, so the quoted step has one before it.
+            ...['prepare', 'source', 'answer'].map((kind, index): ChatMessageEntry => {
                 const id = `${prefix}-${kind}`;
                 return {
-                    info: { id, sessionID: 'quote-navigation', role: 'assistant', agent: 'build', providerID: 'mock', modelID: 'mock', finish: index === 0 ? 'tool-calls' : 'stop', time: { created: created + index + 1, completed: created + index + 2 } },
+                    info: { id, sessionID: 'quote-navigation', role: 'assistant', agent: 'build', providerID: 'mock', modelID: 'mock', finish: kind === 'answer' ? 'stop' : 'tool-calls', time: { created: created + index + 1, completed: created + index + 2 } },
                     parts: [
-                        ...(index === 0 ? [{ id: `${id}-reasoning`, sessionID: 'quote-navigation', messageID: id, type: 'reasoning' as const, text: 'Checking.', time: { start: created, end: created + 1 } }] : []),
-                        { id: `${id}-text`, sessionID: 'quote-navigation', messageID: id, type: 'text', text: index === 0 ? `Earlier **${prefix} quoted text** here.` : 'Done.' },
+                        ...(kind !== 'answer' ? [{ id: `${id}-reasoning`, sessionID: 'quote-navigation', messageID: id, type: 'reasoning' as const, text: 'Checking.', time: { start: created, end: created + 1 } }] : []),
+                        { id: `${id}-text`, sessionID: 'quote-navigation', messageID: id, type: 'text', text: kind === 'source' ? `Earlier **${prefix} quoted text** here.` : kind === 'prepare' ? 'Preparing.' : 'Done.' },
                     ],
                 };
             }),
@@ -133,8 +133,6 @@ test('quote reveal opens real folded Activity, including a source prepended from
         for (let index = 0; index < 30 && !highlights.has('oc-chat-quote'); index += 1) await flush();
         const source = host.querySelector(`[data-message-id="${prefix}-source"]`);
         expect(source).not.toBeNull();
-        // An opened fold draws its steps as rows of their own, outside any closed fold.
-        expect(source?.closest('[data-live-activity-content][aria-hidden="true"]')).toBeNull();
         expect(source?.textContent).toContain(`${prefix} quoted text`);
         expect([...highlights.get('oc-chat-quote') ?? []].map((range) => range.toString())).toEqual([`${prefix} quoted text`]);
     };
@@ -155,7 +153,7 @@ test('quote reveal opens real folded Activity, including a source prepended from
         await expectHighlight('older');
     } finally {
         await act(async () => root.unmount());
-        useUIStore.setState({ activityRenderMode: previousMode, showReasoningTraces: previousReasoning });
+        useUIStore.setState({ showReasoningTraces: previousReasoning });
         globalThis.fetch = originalFetch;
         for (const [name, descriptor] of previous) {
             if (descriptor) Object.defineProperty(globalThis, name, descriptor);

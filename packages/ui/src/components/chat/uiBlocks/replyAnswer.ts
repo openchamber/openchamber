@@ -3,6 +3,7 @@ import { opencodeClient } from '@/lib/opencode/client';
 import { ascendingId } from '@/lib/opencode/ids';
 import type { Message } from '@/lib/opencode/model';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { announceOwnTurn } from '@/components/chat/lib/scroll/turnAnchor';
 import { commitStagedRevert } from '@/sync/session-actions';
 import { useSessionMessagesSelector } from '@/sync/sync-context';
 import { stableReplyInputId, UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord, type UiBlockReplyAnswerData } from './answer';
@@ -28,15 +29,21 @@ const inputIdFor = (runtimeKey: string, target: ReplyBlock): string => stableRep
 
 export async function sendUiBlockReplyAnswer(target: ReplyBlock, answer: UiBlockReplyAnswerData, text: string): Promise<void> {
   const runtimeKey = getRuntimeKey();
-  await commitStagedRevert(target.sessionId, target.directory);
-  await opencodeClient.resumeWithSyntheticInput({
-    runtimeKey,
-    id: inputIdFor(runtimeKey, target),
-    sessionId: target.sessionId,
-    directory: target.directory,
-    text,
-    metadata: { [UI_BLOCK_ANSWER_METADATA_KEY]: { messageId: target.messageId, block: target.block, answer } },
-  });
+  announceOwnTurn(target.sessionId, 'answered');
+  try {
+    await commitStagedRevert(target.sessionId, target.directory);
+    await opencodeClient.resumeWithSyntheticInput({
+      runtimeKey,
+      id: inputIdFor(runtimeKey, target),
+      sessionId: target.sessionId,
+      directory: target.directory,
+      text,
+      metadata: { [UI_BLOCK_ANSWER_METADATA_KEY]: { messageId: target.messageId, block: target.block, answer } },
+    });
+  } catch (error) {
+    announceOwnTurn(target.sessionId, 'failed');
+    throw error;
+  }
 }
 
 const findAnswer = (messages: Message[], target: ReplyBlock): UiBlockReplyAnswerData | null => {

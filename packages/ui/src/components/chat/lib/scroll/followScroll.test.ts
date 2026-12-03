@@ -1,35 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import {
-    resolveFollowGlideTarget,
-    resolveFollowStop,
-    resolvePageRevealTarget,
-} from './followScroll';
-
-describe('resolveFollowGlideTarget', () => {
-    test('glides to the true end whenever any of it is hidden', () => {
-        expect(resolveFollowGlideTarget(5000, 5000)).toBeNull();
-        expect(resolveFollowGlideTarget(5001, 5000)).toBeNull();
-        expect(resolveFollowGlideTarget(5010, 5000)).toBe(5010);
-    });
-});
-
-describe('resolveFollowStop', () => {
-    const tallReply = { limit: 900, bottom: 1700 };
-
-    test('follows to the end while the reply start stays on screen', () => {
-        expect(resolveFollowStop(800, tallReply, 600)).toEqual({ target: 800, hold: false });
-        expect(resolveFollowStop(901, tallReply, 600)).toEqual({ target: 901, hold: false });
-    });
-
-    test('stops at the reply start once the end would carry it off screen', () => {
-        expect(resolveFollowStop(1500, tallReply, 600)).toEqual({ target: 900, hold: true });
-    });
-
-    test('follows to the end when only growth below a reply that fits carries its start off', () => {
-        expect(resolveFollowStop(1500, { limit: 900, bottom: 1400 }, 600)).toEqual({ target: 1500, hold: false });
-    });
-});
+import { resolvePageRevealTarget } from './followScroll';
 
 describe('resolvePageRevealTarget', () => {
     test('ends a page that fits at the visible bottom', () => {

@@ -85,7 +85,6 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'eventStreamStatus'
   | 'eventStreamHint'
   | 'showReasoningTraces'
-  | 'streamingAutoFollowEnabled'
   | 'sessionRecapEnabled'
   | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled'
@@ -98,7 +97,6 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'sessionGoalDefaultBudget'
   | 'collapsibleThinkingBlocks'
   | 'expandReasoningWhileStreaming'
-  | 'activityRenderMode'
   | 'showDeletionDialog'
   | 'autoDeleteEnabled'
   | 'autoSaveEnabled'
@@ -222,7 +220,6 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'copyMessagesAsPlainText'
   | 'selectionApprovalText'
   | 'showToolFileIcons'
-  | 'showLiveActivityPreview'
   | 'showTurnChangedFiles'
   | 'keepEarlierReplies'
   | 'timeFormatPreference'
@@ -320,7 +317,6 @@ export const createInitialUIState = (): Pick<UIStore,
   eventStreamStatus: 'idle',
   eventStreamHint: null,
   showReasoningTraces: true,
-  streamingAutoFollowEnabled: true,
   sessionRecapEnabled: true,
   sessionSuggestionEnabled: true,
   sessionWorkEnabled: true,
@@ -333,7 +329,6 @@ export const createInitialUIState = (): Pick<UIStore,
   sessionGoalDefaultBudget: 200_000,
   collapsibleThinkingBlocks: true,
   expandReasoningWhileStreaming: false,
-  activityRenderMode: 'grouped',
   showDeletionDialog: true,
   autoDeleteEnabled: false,
   autoSaveEnabled: true,
@@ -462,7 +457,6 @@ export const createInitialUIState = (): Pick<UIStore,
   copyMessagesAsPlainText: true,
   selectionApprovalText: '',
   showToolFileIcons: true,
-  showLiveActivityPreview: true,
   showTurnChangedFiles: false,
   keepEarlierReplies: false,
   timeFormatPreference: 'auto',

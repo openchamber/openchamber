@@ -338,25 +338,14 @@ describe('settings registry', () => {
     expect(parseSettingsDocument([])).toBeNull();
   });
 
-  test('reads the removed Sorted chat mode as collapsed activity until the user picks a mode', () => {
-    expect(parseSettingsDocument({ chatRenderMode: 'sorted', activityRenderMode: 'summary' }))
-      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
-    expect(parseSettingsDocument({ chatRenderMode: 'sorted' }))
-      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
-    // Picking a mode in Settings writes chatRenderMode 'live' along with it.
-    expect(parseSettingsDocument({ chatRenderMode: 'live', activityRenderMode: 'summary' }))
-      .toEqual({ chatRenderMode: 'live', activityRenderMode: 'summary' });
-    expect(parseSettingsDocument({ activityRenderMode: 'summary' })).toEqual({ activityRenderMode: 'summary' });
-  });
-
-  test('reads the removed Show notes mode as Grouped with earlier replies kept open until either is chosen', () => {
+  test('keeps earlier replies open for a document that still says the removed Show notes mode', () => {
     expect(parseSettingsDocument({ activityRenderMode: 'text' }))
-      .toEqual({ activityRenderMode: 'grouped', keepEarlierReplies: true });
+      .toEqual({ activityRenderMode: 'text', keepEarlierReplies: true });
     expect(parseSettingsDocument({ activityRenderMode: 'text', keepEarlierReplies: false }))
-      .toEqual({ activityRenderMode: 'grouped', keepEarlierReplies: false });
+      .toEqual({ activityRenderMode: 'text', keepEarlierReplies: false });
     expect(parseSettingsDocument({ activityRenderMode: 'grouped' })).toEqual({ activityRenderMode: 'grouped' });
     expect(parseSettingsDocument({ chatRenderMode: 'sorted', activityRenderMode: 'text' }))
-      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'collapsed' });
+      .toEqual({ chatRenderMode: 'sorted', activityRenderMode: 'text' });
   });
 
   test('reads the old Wide chat layout switch and the retired Full width as Wider', () => {

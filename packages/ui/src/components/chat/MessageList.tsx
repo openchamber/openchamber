@@ -75,12 +75,10 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
 }, ref) => {
     streamPerfMark('react.message_list_render');
     streamPerfCount('ui.message_list.render');
-    const activityRenderMode = useUIStore((state) => state.activityRenderMode);
     const showTurnChangedFiles = useUIStore((state) => state.showTurnChangedFiles);
     const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
     const collapsibleThinkingBlocks = useUIStore((state) => state.collapsibleThinkingBlocks);
     const stickyUserHeader = useUIStore((state) => state.stickyUserHeader);
-    const defaultActivityExpanded = activityRenderMode !== 'collapsed';
     const reviewTransferDirection = useGlobalSessionsStore((state) => {
         return state.reviewTransferBySessionId.get(sessionKey) ?? null;
     });
@@ -88,19 +86,17 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         scrollToBottom?.();
     });
 
-    const { turnExpansion, toggleTurnActivity, expandTurnActivity } = useTurnExpansion(activityRenderMode);
+    const { turnExpansion, toggleTurnActivity, expandTurnActivity } = useTurnExpansion();
     const { baseDisplayMessages, displayMessages } = useDisplayMessages(
         messages,
         sessionKey,
         directory,
         retryOverlay,
     );
-    const { projection, allEntries, trailingStreamingEntry, rows, stickyRowIndices } = useTimelineRows(sessionKey, displayMessages, {
+    const { allEntries, trailingStreamingEntry, rows, stickyRowIndices } = useTimelineRows(sessionKey, displayMessages, {
         showTurnChangedFiles,
         showReasoningTraces,
         stickyUserHeader,
-        defaultActivityExpanded,
-        groupedActivity: activityRenderMode === 'grouped',
         sessionIsWorking,
         directory,
         turnExpansion,
@@ -111,18 +107,11 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     const listRef = React.useRef<TimelineListHandle | null>(null);
     const { shouldAnimateUserMessage, onUserAnimationConsumed } = useUserSendAnimation(sessionKey, messages);
 
-    const showLiveActivityPreview = useUIStore((state) => state.showLiveActivityPreview);
-    const liveTailHidden = React.useCallback(
-        (turnId: string) => !showLiveActivityPreview || turnExpansion.get(turnId) === false,
-        [showLiveActivityPreview, turnExpansion],
-    );
-    const indexes = useTimelineRowIndexes(rows, allEntries, liveTailHidden);
+    const indexes = useTimelineRowIndexes(rows, allEntries);
     useMessageListHandle(ref, {
         sessionKey,
         listRef,
         rows,
-        projection,
-        defaultActivityExpanded,
         indexes,
         expandTurnActivity,
     });

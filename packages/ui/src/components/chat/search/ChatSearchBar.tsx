@@ -195,7 +195,7 @@ export const ChatSearchBar: React.FC<{
         if (!hitKeys.has(key)) continue;
         const ranges = findTermRanges(root, terms);
         all.push(...ranges);
-        if (shownLocator?.key !== key || root.hasAttribute('data-message-hoisted')) continue;
+        if (shownLocator?.key !== key) continue;
         if (rowPartName(root) !== shownLocator.part) continue;
         const shown = ranges[shownLocator.order];
         if (shown) emphasized.push(shown);

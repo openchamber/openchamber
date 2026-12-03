@@ -13,7 +13,6 @@ import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
 import { CHAT_ACTIVITY_SEARCH_ITEMS } from './search-chat-activity';
 import { CHAT_SENDING_SEARCH_ITEMS } from './search-chat-sending';
-import { CHAT_STREAMING_SEARCH_ITEMS } from './search-chat-streaming';
 import { SESSION_DEFAULTS_SEARCH_ITEMS } from './search-session-defaults';
 import { SIDEBAR_SESSION_SEARCH_ITEMS } from './search-sidebar-sessions';
 import { SESSION_COST_SEARCH_ITEMS, SESSION_GOAL_SEARCH_ITEMS } from './search-session-limits';
@@ -53,12 +52,6 @@ export interface SettingsSearchAvailabilityContext extends SettingsRuntimeContex
 export const shortcutSearchItemId = (actionId: string): string => `shortcuts.action.${actionId}`;
 
 const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
-  {
-    id: 'chat.activity-default',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.section.activityDefault',
-    keywords: ['activity', 'collapsed', 'text', 'expanded', 'live', 'tools', 'history'],
-  },
   {
     id: 'appearance.language',
     page: 'appearance',
@@ -384,7 +377,6 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     titleKey: 'settings.openchamber.visual.section.reasoning',
     keywords: ['thinking', 'traces', 'collapse', 'expand', 'streaming'],
   },
-  ...CHAT_STREAMING_SEARCH_ITEMS,
   {
     id: 'chat.sticky-user-header',
     page: 'chat',

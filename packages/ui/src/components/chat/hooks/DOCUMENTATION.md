@@ -18,7 +18,8 @@ the column-local quote-mark registry. The sync layer owns history retrieval,
 - Loading-state commits keep a pending prepend snapshot armed and refresh its
   geometry so the eventual height delta counts only newly prepended rows.
 - Bottom-pinned prepends return through `goToBottom`. Ordinary appends remain
-  owned by auto-follow, because competing writes can produce viewport jiggle.
+  owned by `useChatTimelineScroll` (the rest pin, and nothing while a turn
+  runs), because competing writes can produce viewport jiggle.
 - Virtualized history owns its keyed prepend and measurement corrections.
   Controller anchor restoration is allowed once when virtualization first turns
   on, because that commit has no previous virtualized key state. Additional

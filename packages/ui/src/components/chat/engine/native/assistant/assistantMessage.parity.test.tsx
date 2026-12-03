@@ -38,8 +38,6 @@ const { useGuestActionHostStore } = await import('@/lib/guests/run-action');
 const { default: ChatMessage } = await import('../../../ChatMessage');
 const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
 const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
-const { LiveFinalActivityContext, LiveTurnHoistedPagesContext, ShownPartStreamPhaseContext } = await import('../../../components/liveActivityContext');
-const { ActivityRowSkipContext } = await import('../../../lib/turns/activityRows');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
 const { MessageSliceContext } = await import('../../../message/messageSliceContext');
 const { findTermRanges } = await import('../../../search/chatSearchHighlight');
@@ -205,15 +203,7 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
                                 <ChatSurfaceContext.Provider value={surface}>
                                     <div data-react="">
                                         <MessageSliceContext.Provider value={value.slice ?? null}>
-                                            <LiveFinalActivityContext.Provider value={value.liveFinalActivity ?? null}>
-                                                <LiveTurnHoistedPagesContext.Provider value={value.hoistedPages ?? null}>
-                                                    <ShownPartStreamPhaseContext.Provider value={value.shownPartStreamPhase ?? (() => 'completed')}>
-                                                        <ActivityRowSkipContext.Provider value={value.activityRowSkip ?? null}>
-                                                            <ChatMessage {...value} />
-                                                        </ActivityRowSkipContext.Provider>
-                                                    </ShownPartStreamPhaseContext.Provider>
-                                                </LiveTurnHoistedPagesContext.Provider>
-                                            </LiveFinalActivityContext.Provider>
+                                            <ChatMessage {...value} />
                                         </MessageSliceContext.Provider>
                                     </div>
                                     <NativeFixture value={value} hub={hub} directory={directory} />
@@ -718,28 +708,6 @@ test('response disclosure shows formatted JSON or literal text and unmounts its 
     expect(native.querySelector('pre')).toBeNull();
     expect(errorIslandCount(native, hub)).toBe(0);
     expect(idleIslands).toBe(0);
-});
-test('collapsed final activity leaves the answer and suppresses earlier tool rows', async () => {
-    const value = {
-        ...assistant([tool('bash'), reasoning, response]),
-        liveFinalActivity: { messageId, expanded: false, contentId: 'fold', pages: [] },
-    };
-    const { react, native, hub } = await draw(value);
-    expect(markup(native)).toBe(markup(react));
-    expect(native.querySelector('[data-live-activity-content]')?.getAttribute('aria-hidden')).toBe('true');
-    const opened = await draw({ ...value, liveFinalActivity: { ...value.liveFinalActivity, expanded: true } }, 'default', hub);
-    expect(markup(opened.native)).toBe(markup(opened.react));
-    expect(opened.native.querySelector('[data-live-activity-content]')?.getAttribute('aria-hidden')).toBe('false');
-});
-test('activity and hoisted page entries already drawn elsewhere stay out of the answer row', async () => {
-    const hiddenPage = text('Already visible above the answer.', 'page-text');
-    const value = {
-        ...assistant([tool('bash'), reasoning, hiddenPage, response]),
-        hoistedPages: new Set([hiddenPage.id]),
-        activityRowSkip: { messageId, rows: 1 },
-    };
-    await compare(value);
-    expect(host.querySelector('[data-native]')?.textContent).not.toContain(hiddenPage.text);
 });
 test('a cached transcript record keeps the same rendered answer actions', async () => {
     const value = assistant();

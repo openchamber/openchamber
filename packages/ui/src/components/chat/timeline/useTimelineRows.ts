@@ -6,7 +6,7 @@ import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
 import { useLiveRowEntry } from './useLiveRowEntry';
-import { useSupersededTurns } from './useSupersededTurns';
+import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
 import { buildTimelineRows } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
@@ -19,14 +19,12 @@ export const useTimelineRows = (
         showTurnChangedFiles: boolean;
         showReasoningTraces: boolean;
         stickyUserHeader: boolean;
-        defaultActivityExpanded: boolean;
-        groupedActivity: boolean;
         sessionIsWorking: boolean;
         directory?: string;
         turnExpansion: Map<string, boolean>;
     },
 ) => {
-    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, defaultActivityExpanded, groupedActivity, sessionIsWorking, directory, turnExpansion } = options;
+    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, sessionIsWorking, directory, turnExpansion } = options;
     const { projection, staticTurns, streamingTurn } = useTurnRecords(displayMessages, {
         sessionKey,
         showTurnChangedFiles,
@@ -34,13 +32,12 @@ export const useTimelineRows = (
     const hasUngroupedStaticEntries = projection.ungroupedMessageIds.size > 0;
     const tailHasAssistant = Boolean(streamingTurn?.assistantMessages.length);
     const turnsWithLaterAssistant = React.useMemo(() => {
-        if (defaultActivityExpanded) return new Set<string>();
         const retired = getTurnsWithLaterAssistant(staticTurns);
         if (tailHasAssistant) {
             for (const turn of staticTurns) retired.add(turn.turnId);
         }
         return retired;
-    }, [defaultActivityExpanded, staticTurns, tailHasAssistant]);
+    }, [staticTurns, tailHasAssistant]);
     const staticEntryMessages = hasUngroupedStaticEntries ? displayMessages : EMPTY_STATIC_ENTRY_MESSAGES;
     const staticEntryUngroupedIds = hasUngroupedStaticEntries ? projection.ungroupedMessageIds : EMPTY_UNGROUPED_MESSAGE_IDS;
     const trailingStreamingEntry = React.useMemo<RenderEntry | undefined>(() => {
@@ -94,19 +91,18 @@ export const useTimelineRows = (
         return entries;
     }), [hasStreamingTurn, projection.lastTurnId, staticEntryMessages, staticEntryUngroupedIds, staticTurns, trailingEntryFirstMessage, turnsWithLaterAssistant]);
 
-    const liveRowEntry = useLiveRowEntry(trailingStreamingEntry, { enabled: groupedActivity || !defaultActivityExpanded, directory, showTurnChangedFiles });
+    const liveRowEntry = useLiveRowEntry(trailingStreamingEntry, { enabled: true, directory, showTurnChangedFiles });
 
     const allEntries = React.useMemo(() => {
         return liveRowEntry ? [...historyEntries, liveRowEntry] : historyEntries;
     }, [historyEntries, liveRowEntry]);
 
-    const superseded = useSupersededTurns(sessionKey, allEntries);
+    const superseded = useSupersededTurns(sessionKey, directory, allEntries);
 
     const previousRowsRef = React.useRef<RenderRow[]>([]);
     const rows = React.useMemo(() => streamPerfMeasure('ui.message_list.render_rows_ms', () => {
         const next = buildTimelineRows(allEntries, {
-            collapsedActivity: !defaultActivityExpanded,
-            groupedActivity,
+            isTurnHeld,
             working: sessionIsWorking,
             superseded,
             expandedTurns: turnExpansion,
@@ -114,7 +110,7 @@ export const useTimelineRows = (
         }, previousRowsRef.current);
         previousRowsRef.current = next;
         return next;
-    }), [allEntries, defaultActivityExpanded, groupedActivity, sessionIsWorking, showReasoningTraces, superseded, turnExpansion]);
+    }), [allEntries, sessionIsWorking, showReasoningTraces, superseded, turnExpansion]);
 
     const stickyRowIndices = React.useMemo(() => {
         if (!stickyUserHeader) return undefined;
@@ -125,5 +121,5 @@ export const useTimelineRows = (
         return indices.length > 0 ? indices : undefined;
     }, [rows, stickyUserHeader]);
 
-    return { projection, allEntries, trailingStreamingEntry, rows, stickyRowIndices };
+    return { allEntries, trailingStreamingEntry, rows, stickyRowIndices };
 };
