@@ -24,6 +24,7 @@ import { Switch } from '@/components/ui/switch';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { useIntegrationPolicyState } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import {
+  getPluginRegistryKey,
   getPluginsScopeKey,
   getPluginUpdateKey,
   type PluginEntry,
@@ -59,11 +60,11 @@ const entryKindLabelKey = (entry: PluginEntry) => {
   return entry.spec.startsWith('-') ? 'settings.plugins.sidebar.kind.disableRule' : 'settings.plugins.sidebar.kind.enableRule';
 };
 
-const PluginPills: React.FC<{ target: PluginRuntimeTarget | null; spec?: string }> = ({ target, spec }) => {
+const PluginPills: React.FC<{ target: PluginRuntimeTarget | null; registryKey?: string }> = ({ target, registryKey }) => {
   const { t } = useI18n();
   const status = usePluginRuntimeStatus(target);
   const packageUpdate = usePluginPackageUpdate(target);
-  const registry = usePluginsStore((state) => (spec ? state.registryInfo[spec] : undefined));
+  const registry = usePluginsStore((state) => (registryKey ? state.registryInfo[registryKey] : undefined));
 
   const registryInvalid = registry?.kind === 'npm-missing-package'
     || registry?.kind === 'npm-missing-version'
@@ -230,7 +231,7 @@ export const PluginsGrid: React.FC<{
 
   const entryActions = (entry: PluginEntry): SettingsCardAction[] => {
     const actions: SettingsCardAction[] = [];
-    const info = registryInfo[entry.spec];
+    const info = registryInfo[getPluginRegistryKey(entry)];
     const updateTarget = openCodeUpdateTarget(entry.id);
     if (info?.kind === 'npm-ok' && info.hasUpdate && info.latestVersion) {
       const latest = info.latestVersion;
@@ -351,7 +352,7 @@ export const PluginsGrid: React.FC<{
                 title={name}
                 subtitle={name === entry.spec ? undefined : entry.spec}
                 muted={switchControl.blocked}
-                badges={<PluginPills target={runtimeTargets.get(entry.id) ?? null} spec={entry.spec} />}
+                badges={<PluginPills target={runtimeTargets.get(entry.id) ?? null} registryKey={getPluginRegistryKey(entry)} />}
                 footer={(
                   <>
                     <span>{t(entryKindLabelKey(entry))}</span>

@@ -33,6 +33,7 @@ import { RegistryBanner } from './RegistryBanner';
 import { PluginStatusBanner } from './PluginStatusBanner';
 import { configEntryRuntimeTarget, pluginFileRuntimeTarget } from './pluginLoadState';
 import {
+  getPluginRegistryKey,
   type PluginDraft,
   type PluginEntry,
   type PluginFile,
@@ -365,7 +366,7 @@ const PluginEditor: React.FC = () => {
             {blockedByConfig ? (
               <p className="typography-meta text-muted-foreground">{t('settings.plugins.switch.blockedByConfig')}</p>
             ) : null}
-            <RegistryBanner entryId={selectedEntry.id} spec={selectedEntry.spec} />
+            <RegistryBanner entryId={selectedEntry.id} registryKey={getPluginRegistryKey(selectedEntry)} />
           </div>
         </SettingsSection>
 
