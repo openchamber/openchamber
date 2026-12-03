@@ -66,7 +66,7 @@ Automatic speech uses the reply message ID so its message button shows playback 
 
 ### Why retain timelines by session ID and not the full session key
 
-The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change; mobile retains only the open timeline because retained DOM increases web-view memory pressure, while other surfaces reuse recent timelines.
+The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change. Electron keeps the visible timeline and hidden timelines with live session or background activity. Once a hidden timeline is idle, it is disposed and stays unmounted until reopened. The history cache and the reading position are separate from the mounted timeline. Mobile retains one timeline per column; other surfaces still reuse recent timelines.
 
 ### Why transcript eligibility uses context and geometry follows the table
 

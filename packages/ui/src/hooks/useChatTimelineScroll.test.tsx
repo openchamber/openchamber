@@ -9,6 +9,7 @@ import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWait
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import { readSessionScrollPosition, rememberSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import type { MessageViewportAnchor } from '@/components/chat/lib/scroll/messageViewportAnchor';
+import { announceOwnTurn, createTurnAnchorMemory, dropTailAnchor } from '@/components/chat/lib/scroll/turnAnchor';
 
 let root: Root;
 let node: HTMLDivElement;
@@ -125,6 +126,45 @@ test('growth moves nothing, also after the effects reconnect', async () => {
     act(() => { scroll.onTimelineDataChange(); scroll.onTimelineDataChange(); });
     for (let i = 0; i < 5; i++) await frame();
     expect(node.scrollTop).toBe(100);
+});
+
+test('an Electron column restores its own spacer after a transcript is rebuilt, including after a background wake', () => {
+    Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', { configurable: true, value: { runtime: 'electron' } });
+    const memory = createTurnAnchorMemory();
+    const content = (attributes: string, extraRows = '') => `<div><div></div><div ${attributes}><div data-transcript-turn="turn"><div></div></div>${extraRows}</div><div></div></div>`;
+    node.innerHTML = content('data-anchor-turn="turn"');
+    memory.capture('key', node);
+
+    node.innerHTML = content('');
+    createTurnAnchorMemory().restore('key', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')).toBeNull();
+    memory.restore('key', 'session', node);
+    expect(node.querySelector<HTMLElement>('[data-transcript-turn]')?.style.minHeight).toBe('488px');
+
+    node.innerHTML = content('', '<div data-transcript-turn="wake"><div></div></div>');
+    memory.restore('key', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')?.getAttribute('data-transcript-turn')).toBe('wake');
+
+    node.innerHTML = content('data-anchor-turn="turn" data-anchor-tailed');
+    const tail = node.querySelector('[data-transcript-turn] > div')!;
+    tail.setAttribute('data-anchor-tail', '');
+    tail.innerHTML = '<div data-list-row="tail"></div>';
+    memory.capture('key', node);
+    node.innerHTML = content('');
+    announceOwnTurn('session', 'failed');
+    memory.restore('key', 'session', node);
+    dropTailAnchor(node, 'session');
+    memory.restore('key', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')).toBeNull();
+
+    node.innerHTML = content('');
+    memory.capture('following', node, true);
+    memory.capture('reading', node);
+    node.innerHTML = content('', '<div data-transcript-turn="queued"><div data-turn-id><div data-user-message-bubble></div></div></div>');
+    memory.restore('reading', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')).toBeNull();
+    memory.restore('following', 'session', node);
+    expect(node.querySelector('[data-turn-spacer]')?.getAttribute('data-transcript-turn')).toBe('queued');
 });
 
 for (const leaving of ['first reading position', 'changed reading position', 'end'] as const) {

@@ -1,4 +1,4 @@
-import type { MessageViewportAnchor } from './messageViewportAnchor';
+import { captureMessageViewportAnchor, type MessageViewportAnchor } from './messageViewportAnchor';
 
 const SESSION_SCROLL_MEMORY_LIMIT = 100;
 const positions = new Map<string, MessageViewportAnchor>();
@@ -24,4 +24,12 @@ export const rememberOutgoingSessionScrollPosition = (
 ): void => {
     if (!atEnd && anchor === null) return;
     rememberSessionScrollPosition(sessionKey, atEnd ? null : anchor);
+};
+
+export const rememberSessionViewport = (sessionKey: string, scroller: HTMLElement, atEnd: boolean): void => {
+    rememberOutgoingSessionScrollPosition(
+        sessionKey,
+        atEnd,
+        atEnd ? null : captureMessageViewportAnchor(scroller),
+    );
 };

@@ -307,6 +307,23 @@ test('show more dispatches row-expand while still clamped; the expanded DOM matc
     expect(native.querySelector('button[aria-expanded="true"]')?.textContent).toBe('Show less');
 });
 
+test('an expanded desktop prompt is expanded before a rebuilt row is measured', async () => {
+    Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', { configurable: true, value: { runtime: 'electron' } });
+    const value = input([text(longPrompt)], { id: 'desktop-rebuilt-prompt' });
+    const { native } = await mount(value);
+    const body = native.querySelector<HTMLElement>('.typography-markdown-body')!;
+    body.style.lineHeight = '20px';
+    Object.defineProperties(body, { clientHeight: { value: 40 }, scrollHeight: { value: 480 } });
+    await act(async () => { for (const notify of [...layoutCallbacks]) notify(); });
+    const expand = native.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    await act(async () => { expand.click(); });
+    await act(async () => { root.render(null); });
+
+    const rebuilt = (await mount(value)).native;
+    expect(rebuilt.querySelector('button[aria-expanded="true"]')?.textContent).toBe('Show less');
+    expect(rebuilt.querySelector('.line-clamp-2')).toBeNull();
+});
+
 test('a clamped prompt redrawn with the same text keeps its Show more link in place', async () => {
     const clamped = (element: Element, value: number, fallback: () => number) => (
         element.classList.contains('typography-markdown-body') ? value : fallback()
