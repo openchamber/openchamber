@@ -577,6 +577,8 @@ clear all projections of their session in that runtime. Projection items carry
 attachment metadata only, so `popToInput()` and `takeForSend()` asynchronously
 remove the message on the server and retrieve its complete captured payload.
 
+`messageQueueItems.ts` defines the UI's queue items and converts the server representation, including the attachment payload budget. Pause belongs to the item and travels with the server snapshot or the VS Code persisted queue. Automatic dispatch and explicit takes stop at the first paused item. Pause, Unpause and in-place text edits use the same item on disk; the shared UI waits for the server to confirm the mutation. Text edits include the previous delivery text so two devices cannot silently overwrite one another's changes. Admission keeps existing server rows in the local projection until the server confirms the new item or refuses the write.
+
 ### Why Send and Edit wait for one row's receipt, and Remove does not
 
 An optimistic row has a temporary ID. Only its enqueue reply identifies the corresponding server item. Send and Edit wait for that receipt. A drag captures a pending source when it starts, then waits only for its endpoints and builds the order from the current queue. Confirmed actions go out immediately. If an unseen admission makes the server refuse the permutation, the store re-reads that owner's queue and tries the move once so the reorder does not wait for an unrelated reply. A newer drop takes precedence over an earlier move that is still waiting or retrying. Remove and reorder keep the target they started with when the user changes chats and stop waiting if the runtime changes.

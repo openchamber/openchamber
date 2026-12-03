@@ -19,6 +19,7 @@ import { getDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { eventMatchesShortcut, getEffectiveShortcutCombo, normalizeCombo } from '@/lib/shortcuts';
 import { getMarkdownAutoPairEdit, getOrderedListContinuationEdit } from '../../composer/text';
+import { selectComposerQueue } from '../../composer/submit/buildOutgoingMessage';
 
 type Dependencies = {
     largePasteState: Pick<ReturnType<typeof useComposerLargePasteState>, 'largeTextPasteGesture'>;
@@ -199,10 +200,13 @@ export function createComposerKeyHandler({
 
         if (e.key === 'ArrowUp' && canNavigateHistoryUp) {
             e.preventDefault();
-            const lastQueued = queuedMessages[queuedMessages.length - 1];
-            if (inputMode === 'normal' && lastQueued && message.length === 0 && attachedFiles.length === 0) {
-                handleQueuedMessageEdit(lastQueued.id);
-                return;
+            const lastQueued = selectComposerQueue(queuedMessages).at(-1);
+            if (inputMode === 'normal' && message.length === 0 && attachedFiles.length === 0) {
+                if (lastQueued) {
+                    handleQueuedMessageEdit(lastQueued.id);
+                    return;
+                }
+                if (queuedMessages.some((queued) => queued.paused)) return;
             }
             const recalled = messageHistory.older({ text: message, attachments: attachedFiles });
             if (recalled !== null) {

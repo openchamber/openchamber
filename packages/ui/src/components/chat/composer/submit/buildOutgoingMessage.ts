@@ -3,7 +3,7 @@ import type { JsonValue } from '@openchamber/sdk';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import type { SourceControlProvider } from '@/lib/api/types';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
-import type { QueuedContextPart, QueuedMessage } from '@/stores/messageQueueStore';
+import { selectReadyQueueItems, type QueuedContextPart, type QueuedMessage } from '@/stores/messageQueueItems';
 import { withoutShareLinkKeys } from '@/lib/received-pages/link';
 import { contextPayloadFromDraft, createContextPart, type ContextPartMetadata, type ContextPartPayload } from '@/lib/messages/contextParts';
 
@@ -31,10 +31,10 @@ export interface QueuedInput {
     context?: readonly QueuedContextPart[];
 }
 
-export const selectComposerQueue = (messages: readonly QueuedMessage[]): readonly QueuedMessage[] =>
-    messages.some((message) => message.scheduledTask)
-        ? messages.filter((message) => !message.scheduledTask)
-        : messages;
+export const selectComposerQueue = (messages: readonly QueuedMessage[]): readonly QueuedMessage[] => {
+    const ready = selectReadyQueueItems(messages);
+    return ready.some((message) => message.scheduledTask) ? ready.filter((message) => !message.scheduledTask) : ready;
+};
 
 export type ComposerContextReference =
     | { kind: 'repository-issue'; provider?: SourceControlProvider; number: number; title: string; url: string; contextText: string }

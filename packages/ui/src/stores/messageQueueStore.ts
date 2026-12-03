@@ -4,18 +4,16 @@ import { z } from 'zod';
 import type { SyncEvent } from '@/lib/opencode/events';
 import { createInputHistoryIdentity, createInputHistorySubmission, useInputHistoryStore } from './useInputHistoryStore';
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
-import type { AttachedFile } from './types/sessionTypes';
-import { toAttachedFile, toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
-import { copyQueuedMentions, type QueuedMentions } from './messageQueueMentions';
-import { readOwnerSnapshot, requestJson, serverEnqueueResponseSchema, serverSendConfigSchema, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ScheduledQueueTask, type ServerQueueItem, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
-import type { ContextPartMetadata } from '@/lib/messages/contextParts';
+import { copyQueuedMentions } from './messageQueueMentions';
+import { readOwnerSnapshot, requestJson, serverEnqueueResponseSchema, serverSessionResponseSchema, serverSessionSchema, serverTakeAllResponseSchema, serverTakeResponseSchema, sessionPath, type ServerQueueSession, type ServerQueueSnapshot } from './messageQueueServer';
+import { selectReadyQueueItems, toQueuedMessage, toServerItemInput, type QueuedMessage, type QueuedMessageInput, type QueuedMessageUpdate, type ServerQueueItemInput } from './messageQueueItems';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { RuntimeFetchOptions } from '@/lib/runtime-fetch';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { normalizePath } from '@/lib/pathNormalization';
-import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
+export type { QueuedContextPart, QueuedMessage, QueuedMessageGoal, QueuedMessageSendConfig } from './messageQueueItems';
 
 export type FollowUpBehavior = 'steer' | 'queue';
 
@@ -50,51 +48,6 @@ const normalizeFollowUpBehavior = (
 
 export const isServerOwnedMessageQueue = (): boolean => !isVSCodeRuntime();
 
-export type QueuedMessageSendConfig = z.infer<typeof serverSendConfigSchema>;
-
-export interface QueuedMessageGoal {
-    objective?: string;
-    tokenBudget: number | null;
-}
-
-export type QueuedContextPart =
-    | {
-        kind: 'context';
-        text: string;
-        metadata: ContextPartMetadata;
-        instructions?: string;
-    }
-    | {
-        kind: 'instruction';
-        text: string;
-    }
-    | {
-        kind: 'synthetic';
-        text: string;
-    };
-
-export interface QueuedMessage extends QueuedMentions {
-    id: string;
-    content: string;
-    text: string;
-    attachments?: AttachedFile[];
-    context?: QueuedContextPart[];
-    contextPreview?: string;
-    createdAt: number;
-    sendConfig?: QueuedMessageSendConfig;
-    goal?: QueuedMessageGoal;
-    scheduledTask?: ScheduledQueueTask;
-}
-
-interface QueuedMessageInput extends QueuedMentions {
-    content: string;
-    text?: string;
-    attachments?: AttachedFile[];
-    context?: QueuedContextPart[];
-    sendConfig?: QueuedMessageSendConfig;
-    goal?: QueuedMessageGoal;
-}
-
 export type MessageQueueTarget = {
     runtimeKey: string;
     directory: string;
@@ -124,71 +77,10 @@ export const parseMessageQueueKey = (key: string): MessageQueueTarget | null => 
 
 const queueRowKey = (queueKey: string, id: string) => `${queueKey}\0${id}`;
 
-const toQueuedMessage = (item: ServerQueueItem): QueuedMessage => {
-    const message: QueuedMessage = {
-        id: item.id,
-        content: item.content,
-        text: item.text,
-        createdAt: item.createdAt,
-    };
-    const selection = serverSendConfigSchema.safeParse(item.sendConfig);
-    if (selection.success) message.sendConfig = selection.data;
-    if (item.goal) message.goal = item.goal;
-    if ('scheduledTask' in item) message.scheduledTask = item.scheduledTask;
-    copyQueuedMentions(item, message);
-    if (item.attachments.length > 0) message.attachments = item.attachments.map(toAttachedFile);
-    if (item.context) message.context = item.context;
-    if (item.contextPreview) message.contextPreview = item.contextPreview;
-    return message;
-};
-
-type ServerQueueItemInput = QueuedMentions & {
-    content: string;
-    text: string;
-    attachments: ServerQueueAttachmentInput[];
-    context: QueuedContextPart[];
-    contextPreview?: string;
-    sendConfig: QueuedMessageSendConfig;
-    goal?: QueuedMessageGoal;
-};
-
 type ServerQueueRequestBody =
     | { directory: string; item: ServerQueueItemInput; clientKey?: string }
-    | { itemIds: string[] };
-
-const QUEUE_REQUEST_BUDGET_BYTES = 40 * 1024 * 1024;
-
-const jsonBytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength;
-
-const withOriginalsWithinBudget = (item: ServerQueueItemInput): ServerQueueItemInput => {
-    const originals = item.attachments.map((attachment) => attachment.original);
-    const attachments = item.attachments.map(({ original: _original, ...attachment }) => attachment);
-    let bytes = jsonBytes({ ...item, attachments });
-    const kept = attachments.map((attachment, index) => {
-        const original = originals[index];
-        if (!original) return attachment;
-        const cost = jsonBytes({ original });
-        if (bytes + cost > QUEUE_REQUEST_BUDGET_BYTES) return attachment;
-        bytes += cost;
-        return { ...attachment, original };
-    });
-    return { ...item, attachments: kept };
-};
-
-const toServerItemInput = (message: QueuedMessageInput, sendConfig: QueuedMessageSendConfig): ServerQueueItemInput => {
-    const item: ServerQueueItemInput = {
-        content: message.content,
-        text: message.text ?? message.content,
-        attachments: (message.attachments ?? []).filter((file) => Boolean(file.dataUrl)).map(toServerAttachment),
-        context: message.context ?? [],
-        sendConfig,
-    };
-    copyQueuedMentions(message, item);
-    if (message.goal) item.goal = message.goal;
-    const contextPreview = getQueuedMessagePreview({ content: '', context: message.context });
-    if (contextPreview) item.contextPreview = contextPreview;
-    return withOriginalsWithinBudget(item);
-};
+    | { itemIds: string[] }
+    | QueuedMessageUpdate;
 
 const jsonInit = (method: string, body?: ServerQueueRequestBody): RequestInit => {
     if (body === undefined) return { method };
@@ -225,6 +117,7 @@ interface MessageQueueActions {
     addToQueue: (target: MessageQueueTarget, message: QueuedMessageInput) => Promise<void>;
     capturePendingQueueItem: (target: MessageQueueTarget, messageId: string, signal?: AbortSignal) => PendingQueueItem | undefined;
     removeFromQueue: (target: MessageQueueTarget, messageId: string) => void;
+    updateQueuedItem: (target: MessageQueueTarget, messageId: string, update: QueuedMessageUpdate) => Promise<void>;
     reorderQueue: (target: MessageQueueTarget, fromId: string, toId: string, drag?: PendingQueueDrag) => void;
     popToInput: (target: MessageQueueTarget, messageId: string, signal?: AbortSignal) => Promise<QueuedMessage | null>;
     takeForSend: (target: MessageQueueTarget, messageId?: string, pending?: PendingQueueItem) => Promise<QueuedMessage[]>;
@@ -233,7 +126,7 @@ interface MessageQueueActions {
     clearAllQueues: () => void;
     markSending: (target: MessageQueueTarget, messageId: string) => void;
     clearSending: (target: MessageQueueTarget, messageId: string) => void;
-    getSendableQueue: (target: MessageQueueTarget) => QueuedMessage[];
+    getSendableQueue: (target: MessageQueueTarget) => readonly QueuedMessage[];
     followSessionMove: (destination: MessageQueueTarget) => void;
     locateQueuedMessage: (target: MessageQueueTarget, messageId: string) => MessageQueueTarget;
     setFollowUpBehavior: (behavior: FollowUpBehavior) => void;
@@ -494,6 +387,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
 
                     addToQueue: async (target, message) => {
                         const key = getMessageQueueKey(target);
+                        const serverOwned = isServerOwnedMessageQueue();
                         const id = `queued-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
                         const queuedMessage: QueuedMessage = {
                             id,
@@ -503,29 +397,37 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                             sendConfig: message.sendConfig,
                         };
                         copyQueuedMentions(message, queuedMessage);
+                        if (message.paused) queuedMessage.paused = true;
                         if (message.attachments && message.attachments.length > 0) queuedMessage.attachments = message.attachments;
                         if (message.context && message.context.length > 0) queuedMessage.context = message.context;
                         if (message.goal) queuedMessage.goal = message.goal;
 
                         set((state) => {
                             const currentQueue = state.queuedMessages[key] ?? [];
+                            const nextQueue = [...currentQueue, queuedMessage];
+                            if (serverOwned) return { queuedMessages: { ...state.queuedMessages, [key]: nextQueue } };
+                            if (currentQueue.length >= MAX_MESSAGES_PER_QUEUE && currentQueue.some((entry) => entry.paused)) {
+                                throw new Error('Message queue is full');
+                            }
                             const queuedMessages = {
                                 ...state.queuedMessages,
-                                [key]: [...currentQueue, queuedMessage].slice(-MAX_MESSAGES_PER_QUEUE),
+                                [key]: nextQueue.slice(-MAX_MESSAGES_PER_QUEUE),
                             };
                             const keys = Object.keys(queuedMessages);
                             if (keys.length > MAX_QUEUE_TARGETS) {
-                                keys.sort((left, right) => (
+                                const evictable = keys.filter((entry) => entry !== key && !queuedMessages[entry]?.some((item) => item.paused));
+                                if (evictable.length < keys.length - MAX_QUEUE_TARGETS) throw new Error('Message queue is full');
+                                evictable.sort((left, right) => (
                                     (queuedMessages[left]?.[0]?.createdAt ?? 0) - (queuedMessages[right]?.[0]?.createdAt ?? 0)
                                 ));
-                                for (const staleKey of keys.slice(0, keys.length - MAX_QUEUE_TARGETS)) delete queuedMessages[staleKey];
+                                for (const staleKey of evictable.slice(0, keys.length - MAX_QUEUE_TARGETS)) delete queuedMessages[staleKey];
                             }
                             return {
                                 queuedMessages,
                             };
                         });
 
-                        if (!isServerOwnedMessageQueue()) return;
+                        if (!serverOwned) return;
                         if (!message.sendConfig) {
                             set((state) => removeMessageLocally(state, key, id));
                             throw new Error('A queued message needs a provider and model to be delivered later.');
@@ -559,6 +461,52 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     },
 
                     capturePendingQueueItem,
+
+                    updateQueuedItem: async (target, messageId, update) => {
+                        if (target.runtimeKey !== getRuntimeKey()) return;
+                        const key = getMessageQueueKey(target);
+                        if (isServerOwnedMessageQueue()) {
+                            const isRuntime = captureRuntimeInstance();
+                            const pending = capturePendingQueueItem(target, messageId);
+                            const itemId = pending ? await pending.itemId : messageId;
+                            if (!itemId || (pending && !pending.isCurrent())) return;
+                            const path = `${sessionPath(target.sessionId)}/items/${encodeURIComponent(itemId)}`;
+                            try {
+                                const result = await requestJson(serverSessionResponseSchema, path, toOwner(target, jsonInit('PATCH', update)));
+                                if (isRuntime()) applyServerSession(result.session, result.revision, target.runtimeKey, queueOwnerOf(target.directory));
+                            } catch (error) {
+                                if (isRuntime()) void refreshSession(target);
+                                throw error;
+                            }
+                            return;
+                        }
+
+                        set((state) => {
+                            const queue = state.queuedMessages[key] ?? [];
+                            const item = queue.find((message) => message.id === messageId);
+                            if (!item || item.scheduledTask || state.sendingIds[key]?.includes(messageId)) {
+                                throw new Error('Queued message cannot be updated');
+                            }
+                            const next = { ...item };
+                            if ('paused' in update) {
+                                if (update.paused === Boolean(item.paused)) return state;
+                                if (update.paused) next.paused = true;
+                                else delete next.paused;
+                            } else {
+                                if (selectReadyQueueItems(queue).includes(item) || item.text !== update.previousText) {
+                                    throw new Error('Queued message changed before it could be edited');
+                                }
+                                const text = update.text.replace(/^\n+|\n+$/g, '');
+                                if (text.length > 200_000 || (!text.trim() && (item.goal || (!item.attachments?.length && !item.context?.length)))) {
+                                    throw new Error('Invalid queued message text');
+                                }
+                                if (item.text === text) return state;
+                                next.content = text;
+                                next.text = text;
+                            }
+                            return { queuedMessages: { ...state.queuedMessages, [key]: queue.map((message) => message === item ? next : message) } };
+                        });
+                    },
 
                     removeFromQueue: (target, messageId) => {
                         const key = getMessageQueueKey(target);
@@ -665,7 +613,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
 
                         const state = get();
                         const sending = state.sendingIds[key] ?? [];
-                        const taken = (state.queuedMessages[key] ?? []).filter((message) => (
+                        const taken = selectReadyQueueItems(state.queuedMessages[key] ?? []).filter((message) => (
                             (messageId ? message.id === messageId : true) && !sending.includes(message.id)
                         ));
                         if (taken.length === 0) return [];
@@ -731,7 +679,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     getSendableQueue: (target) => {
                         const key = getMessageQueueKey(target);
                         const state = get();
-                        const queue = state.queuedMessages[key] ?? [];
+                        const queue = selectReadyQueueItems(state.queuedMessages[key] ?? []);
                         const sending = state.sendingIds[key];
                         if (!sending || sending.length === 0) return queue;
                         return queue.filter((message) => !sending.includes(message.id));

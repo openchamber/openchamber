@@ -43,14 +43,20 @@ describe('QueuedMessagesStrip', () => {
 
   beforeEach(async () => {
     windowInstance = new Window({ url: 'http://localhost' });
+    const { navigator } = windowInstance;
     Object.assign(globalThis, {
       window: windowInstance,
       document: windowInstance.document,
+      navigator,
       // The UI store persists the expanded preference.
       localStorage: windowInstance.localStorage,
       HTMLElement: windowInstance.HTMLElement,
       Element: windowInstance.Element,
       Node: windowInstance.Node,
+      MutationObserver: windowInstance.MutationObserver,
+      ResizeObserver: windowInstance.ResizeObserver,
+      getComputedStyle: windowInstance.getComputedStyle.bind(windowInstance),
+      Event: windowInstance.Event,
       requestAnimationFrame: windowInstance.requestAnimationFrame.bind(windowInstance),
       cancelAnimationFrame: windowInstance.cancelAnimationFrame.bind(windowInstance),
       IS_REACT_ACT_ENVIRONMENT: true,
@@ -85,6 +91,25 @@ describe('QueuedMessagesStrip', () => {
     await act(async () => button('send')?.click());
     expect(sent).toEqual(['q1']);
     expect(button('Remove from queue')).toBeDefined();
+  });
+
+  test('shows paused status when collapsed and blocks Send on the checkpoint and its suffix', async () => {
+    await setQueue(queued('ready', 'Ready'), { ...queued('hold', 'Checkpoint'), paused: true }, queued('later', 'Later'));
+    expect(host.textContent).toContain('Paused');
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-expanded]')?.click());
+    const sendButtons = buttons().filter((item) => item.textContent === 'send');
+    expect(sendButtons.map((item) => item.disabled)).toEqual([false, true, true]);
+    expect(button('Unpause')).toBeDefined();
+  });
+
+  test('opens the phone editor in the composer overlay host without taking the paused item', async () => {
+    windowInstance.happyDOM.setURL('http://localhost/?surface=mobile');
+    windowInstance.happyDOM.setWindowSize({ width: 390, height: 844 });
+    await setQueue({ ...queued('hold', 'Checkpoint'), paused: true });
+    await act(async () => button('edit')?.click());
+    const editor = document.querySelector<HTMLTextAreaElement>('#mobile-overlay-root textarea');
+    expect(editor?.value).toBe('Checkpoint');
+    expect(useMessageQueueStore.getState().getQueueForTarget(target)).toMatchObject([{ id: 'hold', paused: true }]);
   });
 
   test('several messages collapse into a count that expands into a reorderable list', async () => {

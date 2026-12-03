@@ -83,9 +83,44 @@ describe("message queue runtime ownership", () => {
     expect(queue).toHaveLength(20)
     expect(queue[0]?.content).toBe("message-5")
   })
+
+  test("rejects a new local queue when all slots are held", async () => {
+    const store = useMessageQueueStore.getState()
+    for (let index = 0; index < 50; index += 1) {
+      const target = createMessageQueueTarget(`session-${index}`, "/repo")!
+      await store.addToQueue(target, { content: `held-${index}`, paused: true })
+    }
+    const newTarget = createMessageQueueTarget("new-session", "/repo")!
+    await expect(store.addToQueue(newTarget, { content: "follow-up" })).rejects.toThrow()
+    expect(store.getQueueForTarget(newTarget)).toEqual([])
+    expect(Object.values(useMessageQueueStore.getState().queuedMessages)).toHaveLength(50)
+  })
 })
 
 describe("in-flight queued sends", () => {
+  test("a paused checkpoint stops local auto-send and bulk takes, and can be edited in place", async () => {
+    const target = createMessageQueueTarget("session-1", "/repo")!
+    const store = useMessageQueueStore.getState()
+    await store.addToQueue(target, { content: "ready" })
+    await store.addToQueue(target, { content: "checkpoint", context: [{ kind: "synthetic", text: "keep me" }] })
+    await store.addToQueue(target, { content: "later" })
+    const [, checkpoint, later] = store.getQueueForTarget(target)
+
+    await store.updateQueuedItem(target, checkpoint.id, { paused: true })
+    expect(store.getSendableQueue(target).map(({ content }) => content)).toEqual(["ready"])
+    expect((await store.takeForSend(target)).map(({ content }) => content)).toEqual(["ready"])
+    expect(await store.takeForSend(target, later.id)).toEqual([])
+    expect(await store.popToInput(target, checkpoint.id)).toBeNull()
+    await store.updateQueuedItem(target, checkpoint.id, { text: "edited", previousText: "checkpoint" })
+    expect(store.getQueueForTarget(target)).toEqual([
+      { ...checkpoint, content: "edited", text: "edited", paused: true },
+      later,
+    ])
+    expect(store.getSendableQueue(target)).toEqual([])
+    await store.updateQueuedItem(target, checkpoint.id, { paused: false })
+    expect(store.getSendableQueue(target).map(({ content }) => content)).toEqual(["edited", "later"])
+  })
+
   test("hides a dispatched message from the sendable queue but keeps it visible", () => {
     const target = createMessageQueueTarget("session-1", "/repo", "runtime-a")!
     const store = useMessageQueueStore.getState()

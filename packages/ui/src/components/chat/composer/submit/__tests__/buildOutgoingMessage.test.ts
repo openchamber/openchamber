@@ -119,6 +119,14 @@ describe('manual queue projection', () => {
         const queue = [ordinary, { ...ordinary, id: 'second' }];
         expect(selectComposerQueue(queue)).toBe(queue);
     });
+
+    test('only ready prompts before the first pause can merge into the composer send', () => {
+        const held: QueuedMessage = { ...ordinary, id: 'hold', paused: true };
+        expect(selectComposerQueue([scheduled, ordinary, held, { ...ordinary, id: 'later' }])).toEqual([ordinary]);
+        const projection = selectComposerQueue([held, ordinary]);
+        const outgoing = buildOutgoingMessage(input({ queued: projection, composerText: 'Reply now' }), deps());
+        expect(outgoing.primaryText).toBe('Reply now');
+    });
 });
 
 describe('queued messages', () => {

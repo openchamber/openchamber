@@ -72,7 +72,7 @@ const getAbortHoldUntil = (sessionId: string): number | null => {
   return Date.now() < holdUntil ? holdUntil : null;
 };
 
-export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
+export const buildQueuedAutoSendPayload = (queue: readonly QueuedMessage[]) => {
   const queued = queue[0];
   if (!queued) {
     return null;
@@ -242,13 +242,10 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
       return;
     }
 
-    const dispatchSessionQueue = async (target: MessageQueueTarget, queueSnapshot: QueuedMessage[]) => {
+    const dispatchSessionQueue = async (target: MessageQueueTarget) => {
       const { sessionId } = target;
       const targetKey = getMessageQueueKey(target);
       const inFlightKey = `${target.runtimeKey}\n${sessionId}`;
-      if (queueSnapshot.length === 0) {
-        return;
-      }
       if (inFlightSessionsRef.current.has(inFlightKey)) {
         return;
       }
@@ -333,8 +330,8 @@ export function useQueuedMessageAutoSend(enabledOrOptions?: boolean | { enabled?
       const { sessionId } = target;
       const currentStatusType = resolveQueuedSessionStatusType(sessionId, target.directory);
       const previousStatusType = previousStatusRef.current.get(sessionId);
-      if (queue.length > 0 && shouldDispatchQueuedAutoSend(previousStatusType, currentStatusType, queue.length > 0)) {
-        void dispatchSessionQueue(target, queue);
+      if (queue[0] && !queue[0].paused && shouldDispatchQueuedAutoSend(previousStatusType, currentStatusType, true)) {
+        void dispatchSessionQueue(target);
       }
 
       nextStatusMap.set(sessionId, currentStatusType);

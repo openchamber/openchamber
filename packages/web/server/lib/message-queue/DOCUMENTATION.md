@@ -18,6 +18,7 @@ UI-side queue and foreground auto-send hook.
 - The tick re-reads the queue after every await. A user can remove, reorder or
   clear items while idleness is being checked, and only the same head item may
   be sent.
+- The first paused item stops automatic delivery and manual takes at that position. The boundary follows the order of the queue, including after a reorder or removal. Edits to held text preserve the item and its captured payload. A pause or text edit becomes visible after the queue file is renamed; if the write fails, the change never reaches a snapshot or another write.
 - The queue file holds conversation content, so it is readable by its owner
   only (`0o600`).
 - A cancel matches the item by session and `clientKey`, never by content, so
@@ -29,9 +30,7 @@ UI-side queue and foreground auto-send hook.
 
 ## TypeScript boundaries
 
-`runtime.ts` owns the parsed queue item and public snapshot contracts. Its input
-types come from boundary schemas, which retain the existing defaults and
-TypeError refusals. Context metadata is checked only as a non-array object and
+`item-format.ts` owns the parsed queue item and its persisted and public forms. `runtime.ts` owns the session snapshot and dispatch loop. Boundary schemas supply the item defaults and TypeError refusals. Context metadata is checked only as a non-array object and
 passed through by reference; its properties remain unchecked until read.
 Scheduled items may omit their provider and model to retain the session's
 selection. Goal creation accepts numeric budgets and omitted unused fields
@@ -135,6 +134,7 @@ send never re-resolves mutable UI state:
 ```
 {
   id, createdAt,
+  paused?,        // true while this item holds delivery at its position; absent on legacy and ready items
   content,        // raw text for display and editing
   contextPreview?, // bounded display-only summary captured by the UI
   text,           // text to deliver (agent mention stripped, file mentions resolved); defaults to content
@@ -240,8 +240,7 @@ persisted "sending" flag would strand a message forever.
    drops the session's queue. An aborted idle (`session.idle` with
    `aborted: true`, translated from v2's `session.execution.interrupted`)
    records an abort.
-3. `tick(sessionId)` bails when the queue is empty, an item is in flight, or
-   the session is held. It re-arms after a 2 s post-abort hold (the UI's
+3. `tick(sessionId)` bails when the queue is empty, its head is paused, an item is in flight, or the session is held. It re-arms after a 2 s post-abort hold (the UI's
    old behavior: a stop is not immediately followed by the next prompt) or
    while the head item is in retry backoff.
 4. Idleness is re-verified against OpenCode before sending, because
@@ -329,6 +328,8 @@ The runtime takes `isDeliveryHeld(sessionId)`, the auto-review runtime's
 until the auto-review has loaded its runs every session is held, and a tick
 that bailed then has nothing to re-arm it.
 
+A user pause belongs to one item and persists with it. An idle check that was already running rechecks the head's pause before claiming it. Unpausing a head saves the change before allowing another dispatch. A paused queue needs no idle polling, and its paused head does not count as live work for desktop updates.
+
 ## Routes (`/api/message-queue`)
 
 Normal authenticated OpenChamber runtime routes; never on browser URL-token
@@ -340,8 +341,9 @@ allowlists.
 | `POST .../sessions/:id/items` | Append `{ directory, item, clientKey? }`; returns `{ revision, session, itemId }` and arms a dispatch (the session may already be idle). With a `clientKey` already cancelled it stores nothing and returns `itemId: null`; a repeat of an admitted key returns that item |
 | `DELETE .../sessions/:id/items/:itemId` | Remove; `409` while that item is in flight |
 | `DELETE .../sessions/:id/enqueues/:clientKey` | Cancel the enqueue sent with that key, before or after admission; `409` while its item is in flight or once it was sent |
-| `POST .../sessions/:id/items/:itemId/take` | Remove and return the full item (payloads included); `404`/`409` |
-| `POST .../sessions/:id/take` | Remove and return every item not in flight, in order |
+| `PATCH .../sessions/:id/items/:itemId` | Set `{ paused }`, or edit held text in place with `{ text, previousText }`. An in-flight item or a stale edit returns `409` |
+| `POST .../sessions/:id/items/:itemId/take` | Remove and return the full ready item (payloads included); `404`/`409` |
+| `POST .../sessions/:id/take` | Remove and return ordinary items before the first pause, excluding any in-flight item, in order |
 | `PUT .../sessions/:id/order` | `{ itemIds }` must be a complete permutation |
 | `DELETE .../sessions/:id` | Clear; the in-flight item stays, because its send resolves later and must still find its entry |
 
@@ -357,8 +359,9 @@ delivered message on screen (a session's directory is remembered until the
 session is deleted or evicted).
 
 Limits: 20 items per session, 50 sessions (oldest evicted, never one with an
-item in flight), 200k characters of content; attachment payloads are bounded
+item in flight or a pause), 200k characters of content; attachment payloads are bounded
 by the route family's 50 MB JSON limit.
+Adding to a full queue with a pause fails so its checkpoint and held items stay in place.
 
 ## A session that moves
 

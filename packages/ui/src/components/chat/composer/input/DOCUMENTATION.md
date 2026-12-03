@@ -52,7 +52,7 @@ preferences are inputs to these owners.
   during composition.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
-- In normal mode, empty-composer history recall edits the newest queued message
+- In normal mode, empty-composer history recall edits the newest ready, ordinary queued message
   when present; recalling a copy would queue it twice. Shell mode leaves the
   queue alone and recalls the session's shell commands, and a shell submission
   sends only the typed command without taking queued prompts, so Enter never
@@ -85,7 +85,7 @@ preferences are inputs to these owners.
 - Every failed send restores consumed text and context under its captured owner
   while preserving newly typed content and new attachments. A failed queue
   write restores its captured items by the same rule.
-- Editing a queued message removes it from the queue and restores its complete
+- Editing a ready queued message removes it from the queue and restores its complete
   content from the owner, including attachments and armed goal. Scheduled or
   already-delivering items stay outside manual delivery to prevent duplicates.
 - Send and Edit waiting for a queued row's server ID belong to the composer that started them. Leaving that session or runtime cancels the wait quietly. The phone's collapsed and expanded composer share the same scope. Send captures the pending receipt and model at the click, because the optimistic row may be replaced while Send prepares.

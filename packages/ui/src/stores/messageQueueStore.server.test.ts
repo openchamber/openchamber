@@ -109,6 +109,19 @@ beforeEach(() => {
 })
 
 describe("server-owned message queue", () => {
+  test("projects a pause confirmed by another client and keeps it through a failed unpause", async () => {
+    const paused = serverItem("srv-1", "checkpoint", { paused: true })
+    const state = useMessageQueueStore.getState()
+    applyMessageQueueUpdatedEvent(updated(2, session([paused])), activeRuntimeKey)
+    expect(state.getQueueForTarget(target)[0]?.paused).toBe(true)
+    respond = (call) => call.method === "PATCH"
+      ? json({ revision: 2 }, 409)
+      : json({ revision: 2, sessions: [session([paused])] })
+    await expect(state.updateQueuedItem(target, "srv-1", { paused: false })).rejects.toThrow()
+    expect(calls[0]).toMatchObject({ method: "PATCH", body: { paused: false } })
+    expect(state.getQueueForTarget(target)[0]?.paused).toBe(true)
+  })
+
   // First: the one-time upload of a legacy local queue happens before this
   // runtime is known to be server-owned, which the later hydrations establish.
   test("hydrate uploads messages queued by an older build before reading the server", async () => {

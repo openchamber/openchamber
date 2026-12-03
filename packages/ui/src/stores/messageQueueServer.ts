@@ -35,6 +35,7 @@ const serverItemBaseSchema = z.object({
     createdAt: z.number(),
     content: z.string(),
     text: z.string(),
+    paused: z.literal(true).optional(),
     ...serverMentionFields,
     attachments: z.array(serverAttachmentSchema),
     context: z.array(serverContextPartSchema).optional(),

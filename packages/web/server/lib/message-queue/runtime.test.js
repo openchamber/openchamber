@@ -1,8 +1,12 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { createServer } from 'node:http';
+import express from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createMessageQueueRuntime, parseQueuedItemInput } from './runtime.js';
+import { createMessageQueueRuntime } from './runtime.js';
+import { parseQueuedItemInput } from './item-format.js';
+import { registerMessageQueueRoutes } from './routes.js';
 
 const SESSION = 'ses_queue_test_1';
 const DIRECTORY = '/repo';
@@ -568,6 +572,200 @@ describe('a message queued as a goal', () => {
 });
 
 describe('message queue runtime', () => {
+  it('shares confirmed pause and edits with another client on the queue routes', async () => {
+    const { runtime, openCode, broadcasts } = createRuntime();
+    openCode.state.active = { [SESSION]: { type: 'running' } };
+    const app = express();
+    app.use(express.json());
+    registerMessageQueueRoutes(app, runtime);
+    const server = createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}/api/message-queue`;
+    const items = `${base}/sessions/${SESSION}/items`;
+    const request = (url, method, body) => fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    try {
+      const enqueue = await request(items, 'POST', { directory: DIRECTORY, item: item() });
+      expect(enqueue.status).toBe(200);
+      const { itemId } = await enqueue.json();
+      const row = `${items}/${itemId}`;
+      const pause = await request(row, 'PATCH', { paused: true });
+      expect(pause.status).toBe(200);
+      const paused = await pause.json();
+      expect(broadcasts.at(-1)?.properties).toEqual(paused);
+      const edit = await request(row, 'PATCH', { text: 'edited', previousText: 'follow up' });
+      expect(edit.status).toBe(200);
+      const staleEdit = await request(row, 'PATCH', { text: 'stale edit', previousText: 'follow up' });
+      expect(staleEdit.status).toBe(409);
+      const snapshot = await (await fetch(base)).json();
+      expect(snapshot.sessions[0].items).toMatchObject([{ id: itemId, text: 'edited', paused: true }]);
+      const heldTake = await request(`${row}/take`, 'POST');
+      expect(heldTake.status).toBe(409);
+    } finally {
+      runtime.stop();
+      await runtime.flush();
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it('restores paused checkpoints and releases only one group at a time', async () => {
+    const first = createRuntime();
+    const enqueue = (text) => first.runtime.enqueue(SESSION, DIRECTORY, item({ content: text, text }));
+    const checkpoint = await enqueue('checkpoint');
+    await enqueue('follow-up');
+    const next = await enqueue('next checkpoint');
+    await enqueue('later');
+    const pause = async (id) => {
+      expect(await first.runtime.updateItem(SESSION, id, { paused: true })).toMatchObject({
+        session: { items: expect.arrayContaining([expect.objectContaining({ id, paused: true })]) },
+      });
+    };
+    await pause(checkpoint.itemId);
+    await pause(next.itemId);
+    await first.runtime.updateItem(SESSION, checkpoint.itemId, { text: 'edited checkpoint', previousText: 'checkpoint' });
+    first.runtime.stop();
+    await first.runtime.flush();
+
+    const { runtime, openCode, emit, connect } = createRuntime({ dataDir: first.dataDir });
+    runtime.start();
+    await runtime.load();
+    expect(await runtime.takeAll(SESSION)).toMatchObject({ items: [] });
+    await expect(runtime.take(SESSION, checkpoint.itemId)).rejects.toMatchObject({ status: 409 });
+    await expect(runtime.take(SESSION, runtime.sessionSnapshot(SESSION).items[1].id)).rejects.toMatchObject({ status: 409 });
+    await settle();
+    expect(openCode.state.sent).toEqual([]);
+    expect(runtime.hasLiveWork()).toBe(false);
+    await runtime.updateItem(SESSION, checkpoint.itemId, { paused: false });
+    await vi.waitFor(() => expect(openCode.state.sent.map(({ body }) => body.text)).toEqual(['edited checkpoint']));
+    const idle = () => emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    idle();
+    await vi.waitFor(() => expect(openCode.state.sent.map(({ body }) => body.text)).toEqual(['edited checkpoint', 'follow-up']));
+    idle();
+    connect();
+    await settle();
+    expect(runtime.sessionSnapshot(SESSION).items.map(({ content }) => content)).toEqual(['next checkpoint', 'later']);
+    expect(openCode.state.sent).toHaveLength(2);
+    expect(runtime.hasLiveWork()).toBe(false);
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it('refuses overflow without losing a paused checkpoint or its follow-ups', async () => {
+    const { runtime } = createRuntime();
+    try {
+      for (let index = 0; index < 20; index += 1) {
+        await runtime.enqueue(SESSION, DIRECTORY, item({ text: `item ${index}`, ...(index === 0 && { paused: true }) }));
+      }
+      const before = runtime.sessionSnapshot(SESSION);
+      await expect(runtime.enqueue(SESSION, DIRECTORY, item({ text: 'over the limit' }))).rejects.toMatchObject({ status: 409 });
+      expect(runtime.sessionSnapshot(SESSION)).toEqual(before);
+    } finally {
+      runtime.stop();
+      await runtime.flush();
+    }
+  });
+
+  it('uses the new queue order when a checkpoint is moved', async () => {
+    const { runtime, openCode } = createRuntime();
+    try {
+      runtime.start();
+      const { itemId: checkpoint } = await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'held', paused: true }));
+      const { itemId: followUp } = await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'move ahead' }));
+      await settle();
+      expect(openCode.state.sent).toEqual([]);
+      await runtime.reorder(SESSION, [followUp, checkpoint]);
+      await vi.waitFor(() => expect(openCode.state.sent.map(({ body }) => body.text)).toEqual(['move ahead']));
+      expect(runtime.sessionSnapshot(SESSION).items).toMatchObject([{ id: checkpoint, paused: true }]);
+    } finally {
+      runtime.stop();
+      await runtime.flush();
+    }
+  });
+
+  it('honors a pause that lands during the idleness check', async () => {
+    const openCode = createOpenCode();
+    const fetchImpl = openCode.fetchImpl.getMockImplementation();
+    let release;
+    const probe = new Promise((resolve) => { release = resolve; });
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      if (new URL(url).pathname === '/api/session/active') await probe;
+      return fetchImpl(url, init);
+    });
+    const { runtime } = createRuntime({ openCode });
+    runtime.start();
+    const queued = await runtime.enqueue(SESSION, DIRECTORY, item());
+    await vi.waitFor(() => expect(openCode.fetchImpl).toHaveBeenCalled());
+    await runtime.updateItem(SESSION, queued.itemId, { paused: true });
+    release();
+    await settle();
+    expect(openCode.state.sent).toEqual([]);
+    expect(runtime.sessionSnapshot(SESSION).items[0]).toMatchObject({ paused: true });
+    runtime.stop();
+    await runtime.flush();
+  });
+
+  it('keeps the checkpoint held when persisting an unpause fails', async () => {
+    const { runtime, openCode, dataDir, connect } = createRuntime();
+    const queued = await runtime.enqueue(SESSION, DIRECTORY, item({ paused: true }));
+    await runtime.flush();
+    let failWrite;
+    const write = new Promise((resolve) => { failWrite = resolve; });
+    const rename = vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async () => {
+      await write;
+      throw new Error('queue file is not writable');
+    });
+    try {
+      const failedUnpause = expect(runtime.updateItem(SESSION, queued.itemId, { paused: false })).rejects.toThrow('queue file is not writable');
+      await vi.waitFor(() => expect(rename).toHaveBeenCalledTimes(1));
+      const { session } = await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'concurrent enqueue' }));
+      failWrite();
+      await failedUnpause;
+      expect(session.items[0]).toMatchObject({ paused: true });
+      expect(runtime.sessionSnapshot(SESSION).items[0]).toMatchObject({ paused: true });
+      runtime.start();
+      connect();
+      await settle();
+      expect(openCode.state.sent).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(path.join(dataDir, 'message-queue.json'), 'utf8')).sessions[SESSION].items[0].paused).toBe(true);
+    } finally {
+      failWrite();
+      rename.mockRestore();
+      runtime.stop();
+      await runtime.flush();
+    }
+  });
+
+  it('discards an idle probe that predates a pause and resume', async () => {
+    const openCode = createOpenCode();
+    const fetchImpl = openCode.fetchImpl.getMockImplementation();
+    let completeTail;
+    const tail = new Promise((resolve) => { completeTail = resolve; });
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      if (new URL(url).pathname.endsWith('/message')) await tail;
+      return fetchImpl(url, init);
+    });
+    const { runtime } = createRuntime({ openCode });
+    runtime.start();
+    try {
+      const queued = await runtime.enqueue(SESSION, DIRECTORY, item());
+      await vi.waitFor(() => expect(openCode.fetchImpl.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/message'))).toBe(true));
+      await runtime.updateItem(SESSION, queued.itemId, { paused: true });
+      openCode.state.active = { [SESSION]: { type: 'running' } };
+      await runtime.updateItem(SESSION, queued.itemId, { paused: false });
+      completeTail();
+      await settle();
+      expect(openCode.state.sent).toEqual([]);
+      expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
+    } finally {
+      completeTail();
+      runtime.stop();
+      await runtime.flush();
+    }
+  });
+
   it.each(['constructor', 'toString'])('delivers an idle session named %s despite inherited active-map members', async (sessionId) => {
     const { runtime, openCode } = createRuntime();
     runtime.start();
@@ -1162,16 +1360,20 @@ describe('message queue runtime', () => {
     openCode.state.skills = skills;
     openCode.state.knownSkillIds = knownSkillIds;
     openCode.state.revert = { messageID: 'msg_boundary' };
+    openCode.state.active = { [SESSION]: { type: 'running' } };
     runtime.start();
     await runtime.enqueue(SESSION, DIRECTORY, item({ text: 'go $removed', skills: ['removed'] }));
     await runtime.flush();
-    fs.chmodSync(dataDir, 0o555);
+    const rename = vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error(`Cannot write the queue under ${dataDir}`));
     try {
+      openCode.state.active = {};
       emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+      await vi.waitFor(() => expect(rename).toHaveBeenCalledTimes(1));
       await vi.waitFor(() => expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull());
-      await settle();
     } finally {
-      fs.chmodSync(dataDir, 0o755);
+      rename.mockRestore();
+      runtime.stop();
+      await runtime.flush();
     }
 
     expect(openCode.state.sent).toEqual([]);
