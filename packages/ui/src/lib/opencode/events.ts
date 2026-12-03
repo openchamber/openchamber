@@ -23,6 +23,8 @@ import {
 import { projectInboxMessage, sessionParentID, structuredErrorText, toolAttachments, toolOutputText } from "./projection"
 import { runningShellFromWire, type RunningShell, type ShellEnd } from "./background-shell"
 import { imageJobUpdate, type ImageJobUpdate } from "./background-image"
+import type { CatalogKind } from "./catalog-kind"
+export type { CatalogKind } from "./catalog-kind"
 
 
 export type SessionPatch = {
@@ -58,18 +60,6 @@ export type ToolTransition =
   | { kind: "progress"; metadata: Metadata }
   | { kind: "success"; output: string; attachments?: FilePart[]; metadata?: Metadata; executed: boolean; end: number }
   | { kind: "failed"; error: string; errorType?: string; output?: string; metadata?: Metadata; executed: boolean; end: number }
-
-export type CatalogKind =
-  | "config"
-  | "agent"
-  | "command"
-  | "skill"
-  | "plugin"
-  | "provider"
-  | "model"
-  | "credential"
-  | "project"
-  | "websearch"
 
 export type SessionTurnStart = { at: number; source: "host" | "live" }
 
@@ -724,8 +714,9 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
     case "websearch.updated":
       return [{ type: "catalog.updated", properties: { kind: "websearch" } }]
 
-    // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/core/src Integration changes also publish provider.updated and model.updated; handling both doubles catalog reads.
     case "integration.updated":
+      // external: https://github.com/anomalyco/opencode/tree/v2.4.3/packages/core/src A status-only connection change publishes integration.updated alone.
+      return [{ type: "catalog.updated", properties: { kind: "integration" } }]
     case "session.inbox.delivery.changed":
     case "installation.updated":
     case "models-dev.refreshed":

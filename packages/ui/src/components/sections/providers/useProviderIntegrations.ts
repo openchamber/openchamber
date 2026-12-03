@@ -2,8 +2,9 @@ import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { opencodeClient } from '@/lib/opencode/client';
 import { loadIntegrationCatalog, peekIntegrationCatalog, subscribeCredentialChanges, type IntegrationCatalog } from '@/lib/opencode/integration-catalog';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { subscribeToConfigCatalogInvalidation } from '@/sync/sync-refs';
+import { subscribeStreamGap } from '@/sync/stream-gap';
 import { toast } from '@/components/ui';
 
 export function useProviderIntegrations(directory: string | null, runtimeKey: string) {
@@ -47,11 +48,15 @@ export function useProviderIntegrations(directory: string | null, runtimeKey: st
     const refresh = () => { void loadIntegrations(settled); };
     const unsubscribeConfig = subscribeToConfigCatalogInvalidation(directory ?? opencodeClient.getDirectory(), refresh);
     const unsubscribeCredentials = subscribeCredentialChanges(refresh, directory);
+    const unsubscribeGap = subscribeStreamGap((gapRuntimeKey) => {
+      if (gapRuntimeKey === runtimeKey && getRuntimeKey() === runtimeKey) refresh();
+    });
     void loadIntegrations(false);
     return () => {
       revision += 1;
       unsubscribeConfig();
       unsubscribeCredentials();
+      unsubscribeGap();
     };
   }, [directory, runtimeKey, reloadRevision, t]);
 
