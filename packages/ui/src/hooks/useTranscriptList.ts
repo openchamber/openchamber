@@ -88,6 +88,18 @@ export const useTranscriptList = ({
 
     const rowsRef = React.useRef({ rows, stickyRowIndices });
     rowsRef.current = { rows, stickyRowIndices };
+    const mounted = React.useRef(false);
+    React.useInsertionEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+            queueMicrotask(() => {
+                if (mounted.current) return;
+                engineRef.current?.dispose();
+                rendererRef.current?.dispose();
+            });
+        };
+    }, []);
     React.useLayoutEffect(() => {
         if (!scroller || !header || !list || !footer) return;
         let engine = engineRef.current;
