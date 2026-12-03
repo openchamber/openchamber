@@ -20,6 +20,7 @@ import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openc
 import { mutateDesktopSettings } from './settings-writer.mjs';
 import { captureQuakeRestoreState, persistMainWindowState } from './window-state.mjs';
 import { createContextWindowController } from './context-window-controller.mjs';
+import { createClientTokenSharing } from './client-token-sharing.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
 import { attachWindowEvents, isNativeWindowVisible } from './window-events.mjs';
 import { createTrayController, createTrayLocaleRouter } from './tray.mjs';
@@ -3525,6 +3526,7 @@ const closeAllDevTunnels = () => {
 
 const trayLocaleRouter = createTrayLocaleRouter((locale) => state.trayController?.setLocale(locale));
 
+const clientTokenSharing = createClientTokenSharing({ readLocalServer: () => ({ url: state.localOrigin || state.sidecarUrl || '', clientToken: readDesktopLocalClientToken() }), readHostsConfig: readDesktopHostsConfig, writeHostsConfig: writeDesktopHostsConfig, appWindows: () => BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed() && isLocalSender(window.webContents)), emitToWindow });
 const contextWindows = createContextWindowController({ BrowserWindow, createBrowserWindow, nextWindowLabel, resolveRuntimeConfig: resolveMiniChatRuntimeConfig, mutateSettingsRoot, emitToWindow, isQuitting: () => state.quitRequested, isMainWindow: (browserWindow) => browserWindow === state.mainWindow, isBrowserPanelPopup: (browserWindow) => isBrowserPanelPopup(browserWindow), log });
 
 const handleInvoke = async (browserWindow, command, args = {}) => {
@@ -4268,9 +4270,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     }
 
     case 'desktop_hosts_set': {
-      const nextConfigInput = args.input || args.config || {};
-      await writeDesktopHostsConfig(nextConfigInput);
-      const updatedConfig = readDesktopHostsConfig();
+      const { input: nextConfigInput, config: updatedConfig } = await clientTokenSharing.writeHostsConfig(args, browserWindow);
       const envTarget = normalizeHostUrl(process.env.OPENCHAMBER_SERVER_URL || '');
       if (Object.prototype.hasOwnProperty.call(nextConfigInput, 'localClientToken') && isLocalRuntimeUrl(state.apiBaseUrl || state.sidecarUrl || state.localOrigin || '')) {
         state.clientToken = readDesktopLocalClientToken();
