@@ -6,8 +6,9 @@ import { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX } from './navigation.ts';
 import { guestOpenSessionPayloadSchema, guestOpenSurfacePayloadSchema } from './navigation-schemas.ts';
 import { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN } from './microphone.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
+import { guestReadMessages, hostReadMessages, hostReadResults } from './host-read-schemas.ts';
 
-import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
+import { envelope } from './wire-schemas.ts';
 import {
   SERVICE_STATUS_VALUES,
   ATTACH_PROVIDER_ID,
@@ -60,11 +61,6 @@ import { GUEST_FILE_EDITOR_CONTENT_MAX, GUEST_FILE_EDITOR_VERSION_MAX } from './
 // external: https://html.spec.whatwg.org/multipage/structured-data.html#structured-deserialize Typed arrays are reconstructed in the receiving realm, so instanceof accepts postMessage bytes.
 const fileBytesSchema = z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= GUEST_FILE_EDITOR_CONTENT_MAX);
 const fileTextSchema = z.string().max(GUEST_FILE_EDITOR_CONTENT_MAX);
-
-const envelope = {
-  channel: z.literal(OPENCHAMBER_SDK_CHANNEL),
-  v: z.literal(OPENCHAMBER_SDK_API_VERSION),
-};
 
 const themeTokensSchema = z.object({
   background: z.string().min(1),
@@ -197,7 +193,7 @@ const microphoneOpenResultPayloadSchema = z.object({
 
 const hostResultPayloadSchema = z.union([
   guestStorageResultSchema,
-  guestWorkspaceSnapshotSchema, guestProjectIconSchema,
+  guestWorkspaceSnapshotSchema, guestProjectIconSchema, ...hostReadResults,
   shellOutputResultPayloadSchema,
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
@@ -336,23 +332,15 @@ const hostResultSchema = z.object({
   payload: hostResultPayloadSchema.optional(),
 }).transform((message, ctx) => {
   if (message.ok) {
-    if (message.payload) {
-      return {
-        channel: message.channel,
-        v: message.v,
-        type: 'result' as const,
-        id: message.id,
-        ok: true as const,
-        payload: message.payload,
-      };
-    }
-    return {
+    const result: Pick<typeof message, 'channel' | 'v' | 'id' | 'payload'> & { type: 'result'; ok: true } = {
       channel: message.channel,
       v: message.v,
-      type: 'result' as const,
+      type: 'result',
       id: message.id,
-      ok: true as const,
+      ok: true,
     };
+    if (message.payload) result.payload = message.payload;
+    return result;
   }
   if (!message.error) {
     ctx.addIssue({ code: 'custom', message: 'Failed result needs an error string.' });
@@ -400,6 +388,7 @@ export const hostMessageSchema = z.union([
     type: z.literal('shells'),
     payload: z.object({ subscriptionId: z.string().min(1).max(128), snapshot: guestRunningShellsSnapshotSchema }),
   }),
+  ...hostReadMessages,
   z.object({
     ...envelope,
     type: z.literal('ready'),
@@ -532,6 +521,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('workspace-unsubscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128) }) }),
   z.object({ ...envelope, type: z.literal('shells-subscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
   z.object({ ...envelope, type: z.literal('shells-unsubscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128) }).strict() }),
+  ...guestReadMessages,
   z.object({ ...envelope, type: z.literal('shell-output'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX), cursor: z.number().int().nonnegative().optional(), tailBytes: z.number().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
   z.object({ ...envelope, type: z.literal('shell-stop'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
   z.object({ ...envelope, type: z.literal('storage'), id: z.string().min(1), payload: guestStorageRequestSchema }),

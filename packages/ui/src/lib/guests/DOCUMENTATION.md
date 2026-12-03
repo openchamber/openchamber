@@ -6,6 +6,9 @@ This module is the client half of installed extensions: the catalog and its pars
 
 ## Invariants
 
+- `knowledge.ts` pages plans and todos from the context store for any registered project. A one-shot list waits for a refresh. The host shares one observer per runtime and project and compares the first-page snapshots before pushing. A refresh keeps loaded data `ready` until an error or a new snapshot arrives. A shared plans folder error keeps the snapshot partial even with cached shared plans present. Plan bodies use the existing plan read. Directly listed shared plans expose their file name as `shared:<file>.md`. Absolute paths, notes and agent memory stay in the host.
+- `workflows.ts` reads the workflow store by proposing session. A one-shot list waits for a fresh session load. Subscribers share one observer per runtime and session and receive changes to the latest page or availability. A removed session sends one empty terminal snapshot and releases its frame subscription slot. Snapshots report the retained run and agent counts and whether all entries fit. Agent entries keep index, phase, state, session ID and start/end times. Prompt-derived keys and labels stay private. Mini Chat and phone layouts have no Workflows panel, so the opener refuses before reading runs or changing panel state.
+
 - A guest takes part only when it is not paused and every capability its package asks for is approved (`isGuestActive`). Rail icons, attach rows, integration cards, actions, commands, tools, file editors, links, marks, mentions and the pane itself all use that one definition, and the server applies the same test before acting, so what the UI lists is what answers.
 - A catalog row this build cannot read is listed in `unreadable` and every other row still loads; only a response without a guest list is a failure. An unknown value inside a known field drops that field only, never the row: a newer server must not hide extensions a build already knows.
 - A catalog retry keeps the previous failure available until a new response or a runtime switch. `loading` still signals a pending read when there is no loaded catalog.
@@ -46,6 +49,22 @@ This module is the client half of installed extensions: the catalog and its pars
 - The Add dialog sends its folders with the install request, an empty list included (`useInstallFolders`). A folder typed but not added counts; a relative one stops the install with the invalid-folder toast (`withPendingFolder`), so a half-filled field never installs an extension everywhere. When the source is already installed and the field is empty, the field takes the stored folders once per dialog. A reinstall from the dialog sends what the field shows, so an emptied field clears the limit in the same server write as the replace. Installs started outside the dialog send no folders, and the server keeps the stored ones.
 
 ## Decisions
+
+### Why open a run using the panel's project scope
+
+The Workflows panel lists the visible chat directory, project root and known worktrees, so a guest may select any run already in that list without navigating the chat. With a detached side panel, `openWorkflowRun` and `openKnowledgePlan` resolve once the request is forwarded. The detached window runs the action without sending back an open confirmation.
+
+### Why plan IDs cannot be dot segments
+
+URL parsing resolves `.` and `..` as directory navigation. Knowledge requests refuse these IDs before calling the plan endpoint.
+
+### Why oversized plan files return `HOST_REJECTED`
+
+The project-context server enforces its byte limit on the entire file before decoding. Its route reports the size failure as a generic HTTP 500 with no stable error code. The guest bridge treats it like other plan read failures.
+
+### Why Mini Chat can read a plan and cannot open it
+
+Mini Chat mounts extension frames without a Notes panel. It refuses `openKnowledgePlan` before fetching or changing panel state. Reading plans and todos uses the same context store as the main window.
 
 ### Why folders hide surfaces and leave the service running
 

@@ -3,23 +3,7 @@ export { GUEST_SCROLLBAR_CSS, GUEST_SCROLLBAR_SCRIPT } from './scrollbar-style.t
 export { guestFramePolicy } from './frame-policy.ts';
 export type { GuestLoadState, GuestProject, GuestProjectIcon, GuestWorktree, GuestSessionActivity, GuestSessionRecord, GuestSessionLink, GuestSessionContext, GuestSessionTokenTotals, GuestDirectoryCoverage, GuestProjectsSnapshot, GuestWorktreesSnapshot, GuestSessionsSnapshot, GuestWorkspaceSnapshot, GuestWorkspaceQuery, GuestWorkspaceSubscription, GuestWorkspaceUpdate, GuestStorageRequest, GuestStorageResult, GuestStorageOptions, GuestStorageScope, GuestSessionWorktree } from './workspace.ts';
 export { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_KEYS_MAX, GUEST_STORAGE_VALUE_BYTES, GUEST_STORAGE_TOTAL_BYTES, GUEST_DEVICE_STORAGE_TOTAL_BYTES, GUEST_PROJECT_ICON_MAX_BYTES, GUEST_PROJECT_ICON_DATA_URL_MAX } from './workspace.ts';
-export type {
-  GuestRunningShell,
-  GuestEndedShell,
-  GuestShellEndStatus,
-  GuestRunningShellsSnapshot,
-  GuestShellsScope,
-  GuestShellsSubscription,
-  GuestShellOutputRequest,
-  GuestShellOutputResult,
-  GuestShellStopResult,
-} from './shells.ts';
-export {
-  GUEST_SHELL_END_STATUSES,
-  GUEST_SHELL_ID_MAX,
-  GUEST_SHELLS_MAX,
-  GUEST_SHELL_OUTPUT_TAIL_MAX,
-} from './shells.ts';
+export * from './host-read-exports.ts';
 export type { GuestMicrophone, GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
 export {
   GUEST_MICROPHONE_END_REASONS,

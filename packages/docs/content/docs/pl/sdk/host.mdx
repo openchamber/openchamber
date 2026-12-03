@@ -159,6 +159,31 @@ Bez `send` `prompt` zastępuje tekst w polu czatu. Z `send: true` wysyła wiadom
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` i `keys()` zapisują własny JSON na połączonym serwerze bez dodatkowego uprawnienia. Brak klucza daje `undefined`, zapisane null pozostaje null. Klucze mają od 1 do 128 znaków, wartość do 64 KiB UTF-8, całość do 2 MiB i 2 000 kluczy. Dla danych projektu umieść jego ID w kluczu. Zapisy są serializowane i atomowe, a błędy zachowują poprzednie dane. Aktualizacja i ponowna instalacja zachowują pamięć, a usunięcie rozszerzenia ją usuwa.
 
+## Wykonania przepływów pracy
+
+Zadeklaruj `workflows` w `contributes.capabilities`. Po zatwierdzeniu `listWorkflowRuns(sessionId)` pobiera aktualną listę wykonań zainicjowanych w tej sesji. Wykonania z sesji podrzędnych odczytuje się osobno. `onWorkflowRuns(sessionId, listener)` przekazuje stan początkowy i zmiany oraz zwraca funkcję anulującą subskrypcję.
+
+Lista zawiera do 100 wykonań, każde z maksymalnie 100 etapami i 100 agentami. Nazwy, opisy i tytuły etapów tworzy agent. Limity wynoszą odpowiednio 64, 500 i 120 znaków, także dla bieżącego etapu i etapu każdego agenta. Dane agenta zawierają `index` (od 0), `phase`, `state`, `sessionId`, `startedAt` i `endedAt`. Klucze i etykiety agentów, skrypty, polecenia, dzienniki, wyniki i odpowiedzi pozostają prywatne.
+
+Gdy sesja znika, subskrypcja kończy się ostatnim pustym stanem (`unavailable`). `openWorkflowRun(sessionId, runId)` wybiera wykonanie dostępne na liście w panelu przepływów pracy widocznego projektu. Na telefonie nie można otworzyć tego panelu.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` pomija 100 najnowszych wykonań. `runsTotal` liczy wszystkie zachowane wykonania sesji, a `agentsTotal` wszystkich agentów danego wykonania. `complete` ma wartość `true` tylko po wczytaniu wszystkich wykonań, etapów i agentów. W Mini Chat można odczytywać wykonania, ale `openWorkflowRun` zwraca `UNSUPPORTED`.
+
+## Wiedza projektu
+
+Zadeklaruj `knowledge` w `contributes.capabilities`. Po zatwierdzeniu daje to dostęp do odczytu planów i zadań zarejestrowanych projektów, również planów osobistych. Identyfikator projektu pobierz z `listProjects()`. Notatki, pamięć agentów, bezwzględne ścieżki plików i wiedza obszaru Czaty pozostają prywatne. To uprawnienie nie zezwala na zmiany.
+
+- `listKnowledge(projectId, options?)` czeka na aktualne dane i zwraca do 200 planów i 200 zadań. `plansOffset` i `todosOffset` to nieujemne bezpieczne liczby całkowite. `loading` oznacza pierwsze wczytywanie. Podczas odświeżania stan pozostaje `ready`. `error` może zawierać wcześniejsze dane.
+- `onKnowledge(projectId, listener)` przesyła pierwszą stronę i zmiany na tej stronie. Poczekaj na funkcję anulowania. Wspólny limit to 32 subskrypcje na ramkę.
+- `readKnowledgePlan(projectId, planId)` zwraca `{ id, title, body }`. Plik planu większy niż 800 000 bajtów może pojawić się na liście. Odczyt lub otwarcie takiego planu zwraca `HOST_REJECTED`.
+- `openKnowledgePlan(projectId, planId)` pokazuje wybrany plan w Notatkach. `openSurface('notes', { tab: 'plans' })` otwiera samą kartę. Jeśli Notatki pokazują inny projekt, otwórz najpierw sesję w projekcie planu (`HOST_REJECTED`). Brak katalogu daje `NO_DIRECTORY`. Electron Mini Chat pozwala czytać plany, ale przy otwieraniu zwraca `UNSUPPORTED`. VS Code nie ładuje rozszerzeń.
+
+Przesunięcia liczą się od 0 według aktualnej kolejności. Zmiany między odczytami mogą przesunąć pozycje. Obserwuj `onKnowledge` i porównuj `plansTotal` i `todosTotal` podczas przechodzenia między stronami. Te pola liczą dostępne pozycje przed podziałem na strony. `complete` ma wartość `true` tylko w stanie `ready`, gdy obie listy są pełne i nie ma błędu folderu z udostępnionymi planami.
+
+Brak zgody daje `NOT_GRANTED`. Niezarejestrowany projekt lub brak planu czy jego pliku daje `NOT_FOUND`. Po edycji za pomocą narzędzi plikowych postęp może pozostać nieaktualny do kolejnej zmiany wiedzy projektu, powrotu do okna lub ponownego połączenia.
+
+Identyfikatory planów wyświetlanych bezpośrednio ze wspólnego folderu zawierają nazwę pliku, na przykład `shared:roadmap.md`. `sessionId` określa ostatnią sesję, do której wysłano plan, lub ma wartość `null`.
+
 ## request
 
 ```ts

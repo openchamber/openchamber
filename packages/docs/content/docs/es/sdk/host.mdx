@@ -159,6 +159,31 @@ Sin `send`, `prompt` reemplaza el texto del cuadro de chat. Con `send: true` env
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` y `keys()` guardan JSON propio sin otro permiso. Una clave ausente devuelve `undefined`; null guardado sigue siendo null. Las claves tienen de 1 a 128 caracteres, cada valor hasta 64 KiB UTF-8 y el conjunto hasta 2 MiB y 2.000 claves. Usa el ID del proyecto en la clave para datos por proyecto. Las escrituras se serializan y son atómicas; los errores conservan los datos. Las actualizaciones y reinstalaciones lo conservan; desinstalar elimina este almacenamiento del servidor conectado.
 
+## Ejecuciones de flujos de trabajo
+
+Declara `workflows` en `contributes.capabilities`. Con la aprobación del usuario, `listWorkflowRuns(sessionId)` consulta las ejecuciones iniciadas en esa sesión. Las ejecuciones de sesiones hijas se consultan por separado. `onWorkflowRuns(sessionId, listener)` entrega el estado inicial y los cambios, y devuelve una función para cancelar la suscripción.
+
+Cada consulta incluye hasta 100 ejecuciones, con hasta 100 fases y 100 agentes por ejecución. El agente escribe los nombres, las descripciones y los títulos de las fases. Se limitan a 64, 500 y 120 caracteres respectivamente, incluida la fase actual y la de cada agente. Cada agente incluye `index` (desde 0), `phase`, `state`, `sessionId`, `startedAt` y `endedAt`. Las claves y etiquetas de los agentes, los scripts, las instrucciones, los registros, los resultados y las respuestas siguen siendo privados.
+
+Si la sesión desaparece, la suscripción termina con un último estado vacío (`unavailable`). `openWorkflowRun(sessionId, runId)` selecciona una ejecución que ya aparece en el panel de flujos de trabajo del proyecto visible. El panel no se abre en teléfonos.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` omite las 100 ejecuciones más recientes. `runsTotal` cuenta todas las ejecuciones conservadas de la sesión, y `agentsTotal` cuenta todos los agentes de una ejecución. `complete` solo es `true` si el estado está listo e incluye todas las ejecuciones, fases y agentes. Mini Chat permite leer, pero `openWorkflowRun` devuelve `UNSUPPORTED`.
+
+## Conocimiento del proyecto
+
+Declara `knowledge` en `contributes.capabilities` para leer, con aprobación, los planes y las tareas de cualquier proyecto registrado, incluidos los planes personales. Obtén el ID del proyecto con `listProjects()`. Las notas, la memoria de los agentes, las rutas absolutas de archivos y el conocimiento de Chats siguen siendo privados. El permiso no permite escribir.
+
+- `listKnowledge(projectId, options?)` espera una lectura actualizada y devuelve hasta 200 planes y 200 tareas. `plansOffset` y `todosOffset` son enteros seguros no negativos y empiezan en 0. `loading` indica la primera carga de una suscripción. Al actualizar datos ya cargados, el estado sigue siendo `ready`. `error` puede conservar datos anteriores.
+- `onKnowledge(projectId, listener)` envía la primera página y los cambios en esa página. Espera a que devuelva la función para cancelar. El límite compartido es de 32 suscripciones por marco.
+- `readKnowledgePlan(projectId, planId)` devuelve `{ id, title, body }`. Los archivos de planes de más de 800 000 bytes pueden aparecer en la lista. Al leerlos o abrirlos, la llamada devuelve `HOST_REJECTED`.
+- `openKnowledgePlan(projectId, planId)` muestra un plan concreto en Notas. `openSurface('notes', { tab: 'plans' })` solo abre la pestaña. Si Notas muestra otro proyecto, abre primero una sesión del proyecto del plan (`HOST_REJECTED`). Sin directorio devuelve `NO_DIRECTORY`. Electron Mini Chat permite leer planes, pero devuelve `UNSUPPORTED` al abrirlos. VS Code no carga extensiones.
+
+Los desplazamientos siguen el orden actual. Los cambios entre peticiones pueden desplazar elementos. Observa `onKnowledge` y compara `plansTotal` y `todosTotal` al cambiar de página. Los totales cuentan los elementos disponibles antes de paginar. `complete` solo es `true` cuando el estado es `ready`, ambas listas están completas y no hay errores en la carpeta de planes compartidos.
+
+Sin aprobación, devuelve `NOT_GRANTED`. Un proyecto no registrado, un plan inexistente o un archivo ausente devuelven `NOT_FOUND`. Después de editar con herramientas de archivos, el progreso puede tardar hasta el siguiente cambio en el conocimiento del proyecto, al recuperar el foco o al reconectar.
+
+El ID de los planes que aparecen directamente desde la carpeta compartida incluye el nombre de archivo, por ejemplo `shared:roadmap.md`. `sessionId` identifica la última sesión a la que se envió el plan, o es `null`.
+
 ## request
 
 ```ts

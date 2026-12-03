@@ -1,6 +1,8 @@
 /** Section titles and tabs from the Settings regrouping (General, Chat, Sessions, Tunnel) — merged into each locale's settings dictionary. */
 export const settingsLayoutI18n = {
   en: {
+    'settings.openchamber.about.title': 'About OpenChamber',
+    'settings.openchamber.tools.title': 'OpenChamber Tools',
     'settings.outboundProxy.title': 'Outbound proxy',
     'settings.outboundProxy.url': 'Proxy URL',
     'settings.outboundProxy.help': 'Applies to OpenChamber usage, the model and skill catalogs, and server update checks. Clear the URL to use the server launch environment again.',
@@ -37,6 +39,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Link lifetime',
   },
   nl: {
+    'settings.openchamber.about.title': 'Over OpenChamber',
+    'settings.openchamber.tools.title': 'OpenChamber-tools',
     'settings.outboundProxy.title': 'Uitgaande proxy',
     'settings.outboundProxy.url': 'Proxy-URL',
     'settings.outboundProxy.help': 'Geldt voor verbruik, model- en skillcatalogi en updatecontroles van OpenChamber. Wis de URL om weer de startomgeving van de server te gebruiken.',
@@ -73,6 +77,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Geldigheid van links',
   },
   de: {
+    'settings.openchamber.about.title': 'Über OpenChamber',
+    'settings.openchamber.tools.title': 'OpenChamber-Werkzeuge',
     'settings.outboundProxy.title': 'Ausgehender Proxy',
     'settings.outboundProxy.url': 'Proxy-URL',
     'settings.outboundProxy.help': 'Gilt für Verbrauchsdaten, Modell- und Skill-Kataloge sowie die Update-Suche von OpenChamber. Leere die URL, um wieder die Startumgebung des Servers zu verwenden.',
@@ -109,6 +115,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Gültigkeit der Links',
   },
   fr: {
+    'settings.openchamber.about.title': 'À propos de OpenChamber',
+    'settings.openchamber.tools.title': 'Outils OpenChamber',
     'settings.outboundProxy.title': 'Proxy sortant',
     'settings.outboundProxy.url': 'URL du proxy',
     'settings.outboundProxy.help': "S'applique aux données d'utilisation, aux catalogues de modèles et de skills et aux vérifications de mise à jour d'OpenChamber. Effacez l'URL pour revenir à l'environnement de démarrage du serveur.",
@@ -145,6 +153,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Durée des liens',
   },
   es: {
+    "settings.openchamber.about.title": "Acerca de OpenChamber",
+    "settings.openchamber.tools.title": "Herramientas de OpenChamber",
     'settings.outboundProxy.title': 'Proxy de salida',
     'settings.outboundProxy.url': 'URL del proxy',
     'settings.outboundProxy.help': 'Se aplica a las consultas de uso, a los catálogos de modelos y skills y a la búsqueda de actualizaciones de OpenChamber. Borra la URL para volver al entorno de inicio del servidor.',
@@ -181,6 +191,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Duración de los enlaces',
   },
   ja: {
+    'settings.openchamber.about.title': 'OpenChamber について',
+    'settings.openchamber.tools.title': 'OpenChamber ツール',
     'settings.outboundProxy.title': '送信プロキシ',
     'settings.outboundProxy.url': 'プロキシ URL',
     'settings.outboundProxy.help': 'OpenChamber が行う使用量の取得、モデルとスキルのカタログの取得、サーバーの更新確認に適用されます。URL を空にするとサーバー起動時の環境変数に戻ります。',
@@ -217,6 +229,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'リンクの有効期間',
   },
   ko: {
+    'settings.openchamber.about.title': 'OpenChamber 정보',
+    'settings.openchamber.tools.title': 'OpenChamber 도구',
     'settings.outboundProxy.title': '아웃바운드 프록시',
     'settings.outboundProxy.url': '프록시 URL',
     'settings.outboundProxy.help': 'OpenChamber의 사용량 조회, 모델 및 스킬 카탈로그, 서버 업데이트 확인에 적용됩니다. URL을 비우면 서버 시작 환경 변수를 다시 사용합니다.',
@@ -253,6 +267,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': '링크 유효 기간',
   },
   pl: {
+    'settings.openchamber.about.title': 'O OpenChamber',
+    'settings.openchamber.tools.title': 'Narzędzia OpenChamber',
     'settings.outboundProxy.title': 'Proxy wychodzące',
     'settings.outboundProxy.url': 'Adres URL proxy',
     'settings.outboundProxy.help': 'Dotyczy odczytu użycia, katalogów modeli i skilli oraz sprawdzania aktualizacji przez OpenChamber. Wyczyść URL, aby powrócić do środowiska startowego serwera.',
@@ -289,6 +305,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Ważność linków',
   },
   'pt-BR': {
+    "settings.openchamber.about.title": "Sobre o OpenChamber",
+    "settings.openchamber.tools.title": "Ferramentas do OpenChamber",
     'settings.outboundProxy.title': 'Proxy de saída',
     'settings.outboundProxy.url': 'URL do proxy',
     'settings.outboundProxy.help': 'Aplica-se às consultas de uso, aos catálogos de modelos e skills e à busca de atualizações do OpenChamber. Limpe a URL para voltar ao ambiente de inicialização do servidor.',
@@ -325,6 +343,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Validade dos links',
   },
   uk: {
+    "settings.openchamber.about.title": "Про OpenChamber",
+    "settings.openchamber.tools.title": "Інструменти OpenChamber",
     'settings.outboundProxy.title': 'Вихідний проксі',
     'settings.outboundProxy.url': 'URL проксі',
     'settings.outboundProxy.help': 'Діє для запитів OpenChamber про використання, каталогів моделей і скілів та перевірки оновлень. Очистьте URL, щоб повернутися до змінних середовища, з якими запущено сервер.',
@@ -361,6 +381,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Термін дії посилань',
   },
   'zh-CN': {
+    'settings.openchamber.about.title': '关于 OpenChamber',
+    'settings.openchamber.tools.title': 'OpenChamber 工具',
     'settings.outboundProxy.title': '出站代理',
     'settings.outboundProxy.url': '代理地址',
     'settings.outboundProxy.help': '适用于 OpenChamber 的用量查询、模型和技能目录，以及服务器更新检查。清空地址可恢复使用服务器启动时的代理环境变量。',
@@ -397,6 +419,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': '链接有效期',
   },
   'zh-TW': {
+    'settings.openchamber.about.title': '關於 OpenChamber',
+    'settings.openchamber.tools.title': 'OpenChamber 工具',
     'settings.outboundProxy.title': '對外代理',
     'settings.outboundProxy.url': '代理網址',
     'settings.outboundProxy.help': '適用於 OpenChamber 的用量查詢、模型和技能目錄，以及伺服器更新檢查。清空網址可恢復使用伺服器啟動時的代理環境變數。',
@@ -433,6 +457,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': '連結有效期',
   },
   tr: {
+    'settings.openchamber.about.title': 'OpenChamber hakkında',
+    'settings.openchamber.tools.title': 'OpenChamber Araçları',
     'settings.outboundProxy.title': 'Giden bağlantı vekil sunucusu',
     'settings.outboundProxy.url': 'Vekil sunucu adresi',
     'settings.outboundProxy.help': 'OpenChamber kullanım sorguları, model ve beceri katalogları ve sunucu güncelleme kontrolleri için geçerlidir. Sunucunun başlangıç ortamına dönmek için adresi temizleyin.',
@@ -469,6 +495,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'Bağlantı süresi',
   },
   ar: {
+    'settings.openchamber.about.title': 'حول OpenChamber',
+    'settings.openchamber.tools.title': 'أدوات OpenChamber',
     'settings.outboundProxy.title': 'الوكيل للاتصالات الصادرة',
     'settings.outboundProxy.url': 'عنوان الوكيل',
     'settings.outboundProxy.help': 'يُطبّق على استعلامات الاستخدام وكتالوجات النماذج والمهارات والتحقق من تحديثات OpenChamber. امسح العنوان للعودة إلى بيئة بدء تشغيل الخادم.',
@@ -505,6 +533,8 @@ export const settingsLayoutI18n = {
     'settings.layout.tunnel.section.lifetime': 'مدة صلاحية الروابط',
   },
   he: {
+    'settings.openchamber.about.title': 'אודות OpenChamber',
+    'settings.openchamber.tools.title': 'הכלים של OpenChamber',
     'settings.outboundProxy.title': 'פרוקסי לתעבורה יוצאת',
     'settings.outboundProxy.url': 'כתובת הפרוקסי',
     'settings.outboundProxy.help': 'חל על שאילתות שימוש, קטלוגים של מודלים ומיומנויות ובדיקת עדכונים של OpenChamber. ניקוי הכתובת מחזיר את השימוש במשתני הסביבה של השרת בעת ההפעלה.',

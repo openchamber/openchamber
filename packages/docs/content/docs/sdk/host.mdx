@@ -210,6 +210,40 @@ The snapshot is `{ kind: "shells", scope, shells, ended }`, with `scope` echoing
 
 OpenCode keeps an ended command's output for its latest 25 ended commands per directory. A stopped command loses its output right away. Reading a shell OpenChamber never saw, or output OpenCode no longer has, is `NOT_FOUND`. So is stopping a shell that is not running. An unapproved `shells` capability is `NOT_GRANTED`.
 
+## Workflow runs
+
+Declare `workflows` in `contributes.capabilities` and get the user's approval.
+Use the ID of a session the host knows, such as `ready.session.id`.
+
+| Method | What it does |
+| --- | --- |
+| `listWorkflowRuns(sessionId, options?)` | Reads a fresh page of runs proposed in that session, newest 100 by default. Pass `runsOffset: 100` in the options for the next page. Runs proposed by child sessions are separate. |
+| `onWorkflowRuns(sessionId, listener)` | Sends the first page and changes to it. Await it for the unsubscribe function. |
+| `openWorkflowRun(sessionId, runId)` | Selects a run the Workflows panel already lists for the visible project, without changing chats. Returns `UNSUPPORTED` in Electron Mini Chat and on phones. |
+
+Snapshots include `runsTotal` before paging and `complete`, which is true only when a ready snapshot includes every retained run and all its phases and agents, with no phase title cut short. Each run includes up to 100 phases and 100 agents. Compare the run's `agentsTotal` with `agents.length` to detect omitted agents. Agents write run names, descriptions, and phase titles. These are capped at 64, 500, and 120 characters respectively, including the current phase and each agent's phase. Agent entries contain `index` (zero-based), `phase`, `state`, `sessionId`, `startedAt`, and `endedAt`. Agent keys and labels, scripts, prompts, logs, results, and agent answers stay private.
+
+A snapshot can be `loading`, `ready`, `error`, or `unavailable`. An error retains any previous runs. An unavailable snapshot is empty. If the session is removed, the subscription sends one final `unavailable` snapshot and ends. See the [SDK API reference](https://github.com/openchamber/openchamber/blob/main/packages/sdk/API.md#workflow-runs) for the fields and error codes.
+
+## Project knowledge
+
+Declare `knowledge` in `contributes.capabilities`. The approval dialog says: "See the plans and todos in Project knowledge for every project you've added, including personal plans, and open a plan. Notes and agent memory stay private. Nothing can be changed." Use a `projectId` from `listProjects()`. Absolute file paths and the Chats knowledge root also stay private.
+
+| Method | Result |
+| --- | --- |
+| `listKnowledge(projectId, options?)` | A snapshot with up to 200 plans and 200 todos. Pass `plansOffset` or `todosOffset` to read later pages |
+| `onKnowledge(projectId, listener)` | The first page and changes to that snapshot. Await registration for the unsubscribe function. Shares the limit of 32 subscriptions per frame |
+| `readKnowledgePlan(projectId, planId)` | `{ id, title, body }`. A plan file over 800,000 bytes can still appear in the list. Reading or opening it returns `HOST_REJECTED` |
+| `openKnowledgePlan(projectId, planId)` | Shows a specific plan in Notes. The project must already be the one Notes shows for the frame. Use `openSurface('notes', { tab: 'plans' })` to open the tab alone |
+
+Offsets are non-negative safe integers starting at 0 in each list's current order. Changes can shift entries between requests. Watch `onKnowledge` and compare `plansTotal` and `todosTotal` while paging. The totals count available entries before paging. `complete` is `true` only if the snapshot is ready, includes both full lists, and has no shared plans folder error.
+
+The list waits for a fresh read. `loading` marks a subscription's first load. Refreshing loaded data keeps it `ready`. `error` may retain earlier data. Plan step counts can lag after file-tool edits until the next Project knowledge change, window focus, or reconnect.
+
+Plans listed directly from the shared folder include their file name in the ID, for example `shared:roadmap.md`. A plan's `sessionId` is the session the plan was last sent to, or `null`.
+
+Without approval, calls return `NOT_GRANTED`. An unregistered project or a missing plan or file is `NOT_FOUND`. Opening a plan in another registered project returns `HOST_REJECTED`; open a session in that project first. Opening without a directory is `NO_DIRECTORY`. Electron Mini Chat supports reads but returns `UNSUPPORTED` for opening a plan. VS Code does not load extensions.
+
 ## Microphone
 
 With the `microphone` capability, `openMicrophone()` gives your panel the user's microphone as a `MediaStream`. Your frame can't call `getUserMedia` itself, since the browser refuses it to a sandboxed frame, so OpenChamber captures the audio and streams it in.

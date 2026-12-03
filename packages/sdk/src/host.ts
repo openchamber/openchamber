@@ -52,7 +52,6 @@ import {
   type GuestRequestResult,
   type GuestSettings,
   type HostReadyContext,
-  type HostRequestErrorCode,
   type HostResultPayload,
   type ResolveRequest,
   type ResolveResultPayload,
@@ -88,6 +87,9 @@ import {
   type GuestMicrophoneEndReason,
 } from './microphone.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
+import { guestReadCalls, type GuestReadClient } from './host-read-client.ts';
+import { HostRequestError, requireIdentity } from './host-errors.ts';
+export { HostRequestError } from './host-errors.ts';
 
 export type HostFrame = {
   addEventListener: Window['addEventListener'];
@@ -164,7 +166,7 @@ export type HostClient = {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestReadClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -172,16 +174,6 @@ const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && '
 const isSaveShortcut = (event: KeyboardEvent): boolean => (
   (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's'
 );
-
-export class HostRequestError extends Error {
-  readonly code: HostRequestErrorCode;
-
-  constructor(code: HostRequestErrorCode, message: string) {
-    super(message);
-    this.name = 'HostRequestError';
-    this.code = code;
-  }
-}
 
 type Pending = {
   resolve: (payload?: HostResultPayload) => void;
@@ -300,6 +292,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return;
     }
 
+    if (message.type === 'knowledge' || message.type === 'workflow-runs') return readers.push(message);
     if (message.type === 'microphone-audio') {
       microphone?.queue.push(message.payload.samples);
       return;
@@ -507,13 +500,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     waiter.reject(new HostRequestError(message.code, message.error));
   };
 
-  target.addEventListener('message', onMessage);
-  post({
-    channel: OPENCHAMBER_SDK_CHANNEL,
-    v: OPENCHAMBER_SDK_API_VERSION,
-    type: 'hello',
-  });
-
   type GuestCallMessage = Extract<GuestMessage, { id: string }>;
 
   const send = (
@@ -646,9 +632,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     popoverFocusActive = false;
     reportPopoverActivity();
   };
-  const requireIdentity = (value: string, maximum = 1024): void => {
-    if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
-  };
   const subscribeWorkspace = async (query: GuestWorkspaceQuery, listener: (snapshot: GuestWorkspaceSnapshot) => void): Promise<() => void> => {
     if (query.kind !== 'projects') requireIdentity(query.projectId);
     const subscriptionId = nextId(ids);
@@ -709,6 +692,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       ? Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'))
       : request({ ...envelope, type: 'popover-anchor', id: nextId(ids), payload: { id, active } })
   );
+  const readers = guestReadCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
+  target.addEventListener('message', onMessage);
+  post({ ...envelope, type: 'hello' });
   target.addEventListener('keydown', onPopoverEscape, true);
   target.addEventListener('pointerover', onPopoverPointerOver);
   target.addEventListener('pointermove', onPopoverPointerOver);
@@ -726,6 +712,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),
+    ...readers.calls,
     readShellOutput: async (shellId, options) => {
       requireIdentity(shellId, GUEST_SHELL_ID_MAX);
       const cursor = options?.cursor;
@@ -1164,6 +1151,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         post({ ...envelope, type: 'shells-unsubscribe', id: nextId(ids), payload: { subscriptionId } });
       }
       shellsListeners.clear();
+      readers.dispose();
       if (microphone) {
         postMicrophoneClose();
         microphone.release();

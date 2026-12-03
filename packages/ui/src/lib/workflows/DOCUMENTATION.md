@@ -6,7 +6,7 @@ This module owns workflow response parsing, event-fed run state, saved-workflow 
 
 ## Invariants
 
-- Failed reads preserve known runs and saved workflows. Events arriving after a read starts supersede that read; monotonically increasing request identities reject responses from retired runtimes, and deleted run IDs never return through a late read.
+- Failed reads preserve known runs and saved workflows. Only one request per session runs at a time. Reads requested during that request share one follow-up; the superseded reply cannot replace a project read. A loaded session is ready during a refresh or retry; before the first success it is loading. Events arriving after a read starts supersede that read, and a project read already in flight cannot replace a fresh session list. Runtime resets retire pending reads, and deleted run IDs never return through a late read.
 - Session and project reads merge run by run so independent reads and events cannot erase each other. Turning workflows off marks reads stale without discarding known state, and re-enabling permits fresh admission.
 - Projects include sessions in their root and worktrees, while saved scripts remain at the project root. An isolated space keeps its own scope so host scripts and runs cannot leak inside.
 - Saved workflow files refresh when a showing surface mounts because agent-created files have no dedicated discovery event. Open workflow tabs retain their entry point; availability remains separate from the user's tool toggle.

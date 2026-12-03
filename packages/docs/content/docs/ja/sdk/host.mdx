@@ -159,6 +159,31 @@ host.onSessionLifecycle((event) => {
 
 `host.storage.get(key)`、`set(key, value)`、`delete(key)`、`keys()` は追加権限なしで独自 JSON を接続先サーバーに保存します。未保存は `undefined`、保存した null は null です。キーは1〜128文字、値は UTF-8 で64 KiB、全体は2 MiB・2,000キーまでです。プロジェクト別データにはキーにプロジェクト ID を含めます。書き込みは直列化されアトミックで、失敗時は既存データを保持します。更新や再インストールでは保持され、アンインストールで削除されます。
 
+## ワークフローの実行
+
+`contributes.capabilities` に `workflows` を宣言します。承認後、`listWorkflowRuns(sessionId)` は指定したセッションで開始された実行の最新情報を取得します。子セッションで開始された実行は別に取得します。`onWorkflowRuns(sessionId, listener)` は初期状態と変更を通知し、購読解除用の関数を返します。
+
+スナップショットには最大 100 件の実行が含まれ、実行ごとに最大 100 フェーズと 100 エージェントを取得できます。名前、説明、フェーズのタイトルはエージェントが記述し、上限はそれぞれ 64、500、120 文字です。現在のフェーズと各エージェントのフェーズにも同じ上限が適用されます。各エージェントには `index`（0 始まり）、`phase`、`state`、`sessionId`、`startedAt`、`endedAt` が含まれます。エージェントのキーやラベル、スクリプト、プロンプト、ログ、結果、回答は公開されません。
+
+セッションがなくなると、空の `unavailable` を最後に通知して購読が終了します。`openWorkflowRun(sessionId, runId)` は表示中のプロジェクトのワークフローパネルに載っている実行を選択します。スマートフォンではパネルを開けません。
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` は最新の 100 件を飛ばして取得します。`runsTotal` はセッションに保持されている実行の総数、`agentsTotal` は実行ごとのエージェントの総数です。`complete` が `true` になるのは、読み込みが完了し、すべての実行、フェーズ、エージェントが含まれる場合だけです。Mini Chat では読み取りができますが、`openWorkflowRun` は `UNSUPPORTED` を返します。
+
+## プロジェクトナレッジ
+
+`contributes.capabilities` に `knowledge` を宣言すると、承認後に登録済みプロジェクトの計画と ToDo を読み取れます。個人用の計画も含まれます。プロジェクト ID は `listProjects()` から取得します。メモ、エージェントのメモリ、絶対ファイルパス、Chats のナレッジは非公開のままです。この権限で変更はできません。
+
+- `listKnowledge(projectId, options?)` は最新データを読み込み、計画と ToDo をそれぞれ最大 200 件返します。`plansOffset` と `todosOffset` には 0 以上の安全な整数を指定します。`loading` は初回読み込み中です。読み込み済みのデータの更新中は `ready` のままで、`error` では以前のデータが残ることがあります。
+- `onKnowledge(projectId, listener)` は最初のページとそのページの変更を通知します。登録を待ち、返された解除関数を保持してください。上限はフレーム全体で 32 件です。
+- `readKnowledgePlan(projectId, planId)` は `{ id, title, body }` を返します。800,000 バイトを超える計画ファイルも一覧に表示されることがあります。読み取るか開こうとすると `HOST_REJECTED` が返ります。
+- `openKnowledgePlan(projectId, planId)` は Notes で指定した計画を開きます。タブだけを開くには `openSurface('notes', { tab: 'plans' })` を使います。Notes が別のプロジェクトを表示している場合は、先に対象プロジェクトのセッションを開いてください (`HOST_REJECTED`)。ディレクトリがなければ `NO_DIRECTORY` になります。Electron Mini Chat は読み取りに対応しますが、計画を開くと `UNSUPPORTED` を返します。VS Code は拡張機能を読み込みません。
+
+オフセットは各リストの現在の順序で 0 から数えます。リクエストの間にデータが変わると項目の位置がずれることがあります。ページを移動する際は `onKnowledge` を監視し、ページ分け前の取得可能な件数である `plansTotal` と `todosTotal` を比較してください。`complete` が `true` になるのは、状態が `ready` で両方のリストがすべて含まれ、共有計画フォルダーにエラーがない場合だけです。
+
+未承認の場合は `NOT_GRANTED`、未登録のプロジェクトや見つからない計画またはファイルは `NOT_FOUND` になります。ファイルツールで計画を編集すると、次のプロジェクトナレッジの変更、ウィンドウへのフォーカス、再接続まで進捗の表示が遅れることがあります。
+
+共有フォルダーから直接一覧に表示される計画の ID には、`shared:roadmap.md` のようにファイル名が含まれます。`sessionId` は計画を最後に送信したセッションの ID で、まだ送信していない場合は `null` です。
+
 ## request
 
 ```ts

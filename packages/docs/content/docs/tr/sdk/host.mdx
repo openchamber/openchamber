@@ -168,6 +168,31 @@ await host.storage.delete("board");
 
 Ek izin gerekmez. Depolama, bağlı sunucuda bu uzantıya aittir, yeniden yüklemelerde, güncellemelerde ve yeniden kurulumlarda korunur, kaldırma işleminde silinir. `get`, olmayan anahtar için `undefined` döndürür; kaydedilmiş JSON null değeri null kalır. Anahtarlar 1 ile 128 karakter arasındadır. Serileştirilmiş her JSON değeri en fazla 64 KiB UTF-8, toplam 2 MiB ve 2.000 anahtardır. Projeye özel veriler için anahtarda proje kimliği kullanın. Yazmalar sıralı ve atomiktir; hatalar mevcut veriyi korur.
 
+## İş akışı çalıştırmaları
+
+`contributes.capabilities` içinde `workflows` bildirin. Kullanıcı onayından sonra `listWorkflowRuns(sessionId)` o oturumda başlatılan çalıştırmaların güncel durumunu okur. Alt oturumlarda başlatılanlar ayrı okunur. `onWorkflowRuns(sessionId, listener)` ilk durumu ve değişiklikleri iletir; aboneliği sonlandıran bir işlev döndürür.
+
+Her durum en fazla 100 çalıştırma, her çalıştırma da en fazla 100 aşama ve 100 ajan içerir. Adları, açıklamaları ve aşama başlıklarını ajan yazar. Bunlar sırasıyla 64, 500 ve 120 karakterle sınırlıdır. Aşama sınırı geçerli aşama ve her ajanın aşaması için de geçerlidir. Ajan kaydı `index` (0'dan başlar), `phase`, `state`, `sessionId`, `startedAt` ve `endedAt` alanlarını içerir. Ajan anahtarları ve etiketleri, betikler, istemler, günlükler, sonuçlar ve yanıtlar gizli kalır.
+
+Oturum artık yoksa abonelik son bir boş `unavailable` durumu gönderip sona erer. `openWorkflowRun(sessionId, runId)` görünür projenin İş Akışları panelinde zaten listelenen bir çalıştırmayı seçer. Panel telefonda açılamaz.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` en yeni 100 çalıştırmayı atlar. `runsTotal` oturumda saklanan tüm çalıştırmaları, `agentsTotal` ise bir çalıştırmadaki tüm ajanları sayar. `complete` yalnızca durum hazırsa ve tüm çalıştırmaları, aşamaları ve ajanları içeriyorsa `true` olur. Mini Chat okumayı destekler, ancak `openWorkflowRun` burada `UNSUPPORTED` döndürür.
+
+## Proje bilgisi
+
+Onay alındıktan sonra kayıtlı projelerin planlarını ve yapılacaklarını okumak için `contributes.capabilities` içinde `knowledge` bildirin. Kişisel planlar da buna dahildir. Proje kimliğini `listProjects()` ile alın. Notlar, ajan belleği, mutlak dosya yolları ve Sohbetler'in bilgi alanı gizli kalır. Bu izin değişiklik yapmaya olanak vermez.
+
+- `listKnowledge(projectId, options?)` güncel verileri bekler ve en fazla 200 plan ve 200 yapılacak iş döndürür. `plansOffset` ve `todosOffset`, 0 ve üzeri güvenli tam sayılardır. `loading` ilk yüklemeyi belirtir. Veriler yenilenirken durum `ready` kalır. `error` önceki verileri içerebilir.
+- `onKnowledge(projectId, listener)` ilk sayfayı ve o sayfadaki değişiklikleri gönderir. Abonelikten çıkma işlevinin dönmesini bekleyin. Çerçeve başına ortak sınır 32 aboneliktir.
+- `readKnowledgePlan(projectId, planId)` `{ id, title, body }` döndürür. 800.000 bayttan büyük bir plan dosyası listede görünebilir. Dosyayı okuma veya açma isteği `HOST_REJECTED` döndürür.
+- `openKnowledgePlan(projectId, planId)` belirli bir planı Notlar'da gösterir. `openSurface('notes', { tab: 'plans' })` yalnızca sekmeyi açar. Notlar başka bir projeyi gösteriyorsa önce planın projesinde bir oturum açın (`HOST_REJECTED`). Dizin yoksa `NO_DIRECTORY` döner. Electron Mini Chat okumayı destekler, plan açma isteğinde `UNSUPPORTED` döndürür. VS Code uzantıları yüklemez.
+
+Başlangıç konumları listelerin güncel sırasını izler ve 0'dan başlar. İstekler arasında değişiklik olursa öğeler kayabilir. Sayfaları okurken `onKnowledge` akışını izleyin ve `plansTotal` ile `todosTotal` değerlerini karşılaştırın. Toplamlar, sayfalama öncesinde erişilebilen öğeleri sayar. `complete` ancak durum `ready` ise, iki liste de tam ise ve paylaşılan planlar klasöründe hata yoksa `true` olur.
+
+Onay yoksa çağrı `NOT_GRANTED` döndürür. Kayıtsız bir proje ya da bulunamayan bir plan veya dosya `NOT_FOUND` döndürür. Dosya araçlarıyla yapılan düzenlemelerden sonra ilerleme, proje bilgisi değişene, pencere yeniden odaklanana veya bağlantı yenilenene kadar güncellenmeyebilir.
+
+Doğrudan paylaşılan klasörden listelenen planların kimliği `shared:roadmap.md` örneğindeki gibi dosya adını içerir. `sessionId`, planın en son gönderildiği oturumun kimliğidir; plan gönderilmediyse `null` olur.
+
 ## request
 
 ```ts

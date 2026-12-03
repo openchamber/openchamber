@@ -2,6 +2,8 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -580,7 +582,6 @@ export const settingsDict = {
   "settings.projects.actions.field.desktopSshForward": "SSH-перенаправлення Desktop",
   "settings.projects.actions.field.useOutputManualUrl": "Використовувати вихід/вручну URL",
   "settings.projects.actions.toast.saveFailed": "Не вдалося зберегти дії",
-  "settings.openchamber.about.title": "Про OpenChamber",
   "settings.openchamber.about.field.version": "Версія",
   "settings.openchamber.about.field.updateChannel": "Оновлення",
   "settings.openchamber.about.field.updateChannelHint": "Свіжий OpenChamber щоночі, з шорсткостями. Stable повертає на реліз.",
@@ -1235,7 +1236,6 @@ export const settingsDict = {
   "settings.openchamber.spaces.idleStop.hours": "год",
   "settings.openchamber.spaces.idleStop.resetAria": "Повернути 4 години",
   "settings.openchamber.spaces.idleStop.loadFailed": "Не вдалося завантажити це налаштування.",
-  "settings.openchamber.tools.title": "Інструменти OpenChamber",
   "settings.openchamber.tools.field.agentControlTool": "Інструмент керування для агентів",
   "settings.openchamber.tools.field.agentControlToolAria": "Увімкнути інструмент керування для агентів",
   "settings.openchamber.tools.field.agentControlToolSummary": "Створювати й вести сесії та worktree, але не видаляти їх.",
@@ -1262,9 +1262,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'Дозволяє агенту перелічувати термінали цієї теки та читати те, що вони вивели. Термінал зберігає все, що в нього вводили, зокрема секрети, тому це вимкнено, доки ви не ввімкнете.',
   'settings.openchamber.tools.field.agentActionsTool': "Дії проєкту",
   'settings.openchamber.tools.field.agentActionsToolSummary': "Дозволяє агенту запускати дії цього проєкту, як-от сервер розробки, читати їхній вивід і зупиняти запуски, які він почав. Його запуски видно в меню дій з позначкою, що їх запустив агент.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "Інструмент знань проєкту",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "Інструмент знань проєкту",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Агенти читають і оновлюють нотатки, завдання та плани проєкту.",
   "settings.openchamber.opencodeCli.tooltipPrefix": "Додатковий абсолютний шлях до",
   "settings.openchamber.opencodeCli.tooltipSuffix": "бінарного файлу.",
   "settings.openchamber.opencodeCli.field.binaryPath": "Шлях до бінарного файлу OpenCode",
@@ -2832,6 +2829,8 @@ export const settingsDict = {
   ...guestIntegrationsI18n.uk,
   ...customProviderPricesI18n.uk,
   ...extensionsSettingsI18n.uk,
+  ...projectKnowledgeSettingsI18n.uk,
+  ...workflowRunsSettingsI18n.uk,
   ...settingsLayoutI18n.uk,
   ...desktopServerSettingsI18n.uk,
   ...mobileAppSettingsI18n.uk,

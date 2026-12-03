@@ -183,6 +183,31 @@ await host.storage.delete("board");
 
 Extra toestemming is niet nodig. De opslag hoort bij deze extensie op de verbonden server, blijft na herladen, updates en herinstallaties bestaan en wordt bij verwijderen gewist. `get` geeft `undefined` voor een ontbrekende sleutel; opgeslagen JSON-null blijft null. Sleutels bevatten 1 tot 128 tekens. Elke geserialiseerde JSON-waarde is maximaal 64 KiB UTF-8. De hele naamruimte is maximaal 2 MiB of 2.000 sleutels. Neem voor projectgebonden gegevens een project-ID op in de sleutel. Schrijfbewerkingen worden na elkaar uitgevoerd en zijn atomair. Bij fouten blijven bestaande gegevens behouden.
 
+## Workflowuitvoeringen
+
+Declareer `workflows` in `contributes.capabilities`. Na goedkeuring haalt `listWorkflowRuns(sessionId)` de uitvoeringen uit die sessie opnieuw op. Uitvoeringen uit onderliggende sessies vraag je afzonderlijk op. `onWorkflowRuns(sessionId, listener)` geeft de eerste stand en wijzigingen door en retourneert een functie om het abonnement op te zeggen.
+
+Een momentopname telt maximaal 100 uitvoeringen, met elk maximaal 100 fasen en 100 agents. De agent schrijft namen, beschrijvingen en fasetitels. De limieten zijn respectievelijk 64, 500 en 120 tekens, ook voor de huidige fase en de fase van elke agent. Per agent krijg je `index` (vanaf 0), `phase`, `state`, `sessionId`, `startedAt` en `endedAt`. Sleutels en labels van agents, scripts, prompts, logboeken, resultaten en antwoorden blijven privé.
+
+Verdwijnt de sessie, dan eindigt het abonnement met een lege stand (`unavailable`). `openWorkflowRun(sessionId, runId)` selecteert een uitvoering die al in het workflowpaneel van het zichtbare project staat. Op een telefoon kun je dat paneel niet openen.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` slaat de nieuwste 100 uitvoeringen over. `runsTotal` telt alle bewaarde uitvoeringen van de sessie en `agentsTotal` alle agents van een uitvoering. `complete` is alleen `true` als de momentopname klaar is en alle uitvoeringen, fasen en agents bevat. In Mini Chat kun je de uitvoeringen lezen, maar `openWorkflowRun` geeft `UNSUPPORTED` terug.
+
+## Projectkennis
+
+Declareer `knowledge` in `contributes.capabilities` om na goedkeuring de plannen en taken van geregistreerde projecten te lezen, inclusief persoonlijke plannen. Haal de project-ID op met `listProjects()`. Notities, agentgeheugen, absolute bestandspaden en de kennis van Chats blijven privé. De machtiging kan niets wijzigen.
+
+- `listKnowledge(projectId, options?)` wacht op actuele gegevens en geeft maximaal 200 plannen en 200 taken. `plansOffset` en `todosOffset` zijn niet-negatieve veilige gehele getallen en beginnen bij 0. `loading` geldt bij de eerste keer laden. Tijdens het verversen blijft de status `ready`. `error` kan eerdere gegevens bevatten.
+- `onKnowledge(projectId, listener)` stuurt de eerste pagina en wijzigingen op die pagina. Wacht op de afmeldfunctie. Per frame zijn maximaal 32 abonnementen mogelijk.
+- `readKnowledgePlan(projectId, planId)` geeft `{ id, title, body }`. Een planbestand groter dan 800.000 bytes kan in de lijst staan. Bij lezen of openen krijgt u `HOST_REJECTED`.
+- `openKnowledgePlan(projectId, planId)` toont een specifiek plan in Notities. `openSurface('notes', { tab: 'plans' })` opent alleen het tabblad. Als Notities een ander project toont, open dan eerst een sessie in het project van het plan (`HOST_REJECTED`). Zonder map krijgt u `NO_DIRECTORY`. Electron Mini Chat ondersteunt lezen en geeft `UNSUPPORTED` bij het openen van een plan. VS Code laadt geen extensies.
+
+De offsets volgen de huidige volgorde. Door wijzigingen tussen verzoeken kunnen items verschuiven. Volg `onKnowledge` en vergelijk `plansTotal` en `todosTotal` tijdens het bladeren. Deze totalen tellen de beschikbare items vóór het opdelen in pagina's. `complete` is alleen `true` bij de status `ready`, twee volledige lijsten en geen fout in de map met gedeelde plannen.
+
+Zonder goedkeuring krijgt u `NOT_GRANTED`. Een onbekend project of een ontbrekend plan of bestand geeft `NOT_FOUND`. Als een agent een bestandstool gebruikt om het plan te wijzigen, kan de voortgang achterlopen tot de volgende wijziging in Projectkennis, vensterfocus of herverbinding.
+
+De ID van plannen die rechtstreeks uit de gedeelde map komen bevat hun bestandsnaam, bijvoorbeeld `shared:roadmap.md`. `sessionId` verwijst naar de sessie waarnaar het plan het laatst is gestuurd, of is `null`.
+
 ## request
 
 ```ts

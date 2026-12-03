@@ -2,6 +2,8 @@ import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
+import { projectKnowledgeSettingsI18n } from './project-knowledge-settings.i18n';
+import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { guestIntegrationsI18n } from './guest-integrations.i18n';
 import { customProviderPricesI18n } from './custom-provider-prices.i18n';
 import { firstPartyIntegrationsI18n } from './first-party-integrations.i18n';
@@ -580,7 +582,6 @@ export const settingsDict = {
   "settings.projects.actions.field.desktopSshForward": "Forward SSH de desktop",
   "settings.projects.actions.field.useOutputManualUrl": "Usar URL de saída/manual",
   "settings.projects.actions.toast.saveFailed": "Não foi possível salvar as ações",
-  "settings.openchamber.about.title": "Sobre o OpenChamber",
   "settings.openchamber.about.field.version": "Versão",
   "settings.openchamber.about.field.updateChannel": "Atualizações",
   "settings.openchamber.about.field.updateChannelHint": "Um OpenChamber novinho toda noite, com algumas arestas. Stable traz você de volta à versão publicada.",
@@ -1235,7 +1236,6 @@ export const settingsDict = {
   "settings.openchamber.spaces.idleStop.hours": "horas",
   "settings.openchamber.spaces.idleStop.resetAria": "Voltar para 4 horas",
   "settings.openchamber.spaces.idleStop.loadFailed": "Não foi possível carregar esta configuração.",
-  "settings.openchamber.tools.title": "Ferramentas do OpenChamber",
   "settings.openchamber.tools.field.agentControlTool": "Ferramenta de controle para agentes",
   "settings.openchamber.tools.field.agentControlToolAria": "Ativar a ferramenta de controle para agentes",
   "settings.openchamber.tools.field.agentControlToolSummary": "Criar e conduzir sessões e worktrees, sem nunca excluí-los.",
@@ -1262,9 +1262,6 @@ export const settingsDict = {
   'settings.openchamber.tools.field.agentTerminalToolSummary': 'Permite que o agente liste os terminais desta pasta e leia o que eles imprimiram. Um terminal guarda tudo o que foi digitado nele, inclusive segredos, então isto fica desativado até você ativá-lo.',
   'settings.openchamber.tools.field.agentActionsTool': "Ações do projeto",
   'settings.openchamber.tools.field.agentActionsToolSummary': "Permite que o agente execute as ações deste projeto, como o servidor de desenvolvimento, leia o que elas imprimem e pare as execuções que ele iniciou. As execuções dele aparecem no menu de ações como iniciadas pelo agente.",
-  'settings.openchamber.tools.field.agentKnowledgeTool': "Ferramenta de conhecimento do projeto",
-  'settings.openchamber.tools.field.agentKnowledgeToolAria': "Ferramenta de conhecimento do projeto",
-  'settings.openchamber.tools.field.agentKnowledgeToolSummary': "Os agentes leem e atualizam as notas, tarefas e planos do projeto.",
   "settings.openchamber.opencodeCli.tooltipPrefix": "Caminho absoluto opcional para o",
   "settings.openchamber.opencodeCli.tooltipSuffix": "executável.",
   "settings.openchamber.opencodeCli.field.binaryPath": "Caminho do executável do OpenCode",
@@ -2832,6 +2829,8 @@ export const settingsDict = {
   ...guestIntegrationsI18n['pt-BR'],
   ...customProviderPricesI18n['pt-BR'],
   ...extensionsSettingsI18n['pt-BR'],
+  ...projectKnowledgeSettingsI18n['pt-BR'],
+  ...workflowRunsSettingsI18n['pt-BR'],
   ...settingsLayoutI18n['pt-BR'],
   ...desktopServerSettingsI18n["pt-BR"],
   ...mobileAppSettingsI18n['pt-BR'],

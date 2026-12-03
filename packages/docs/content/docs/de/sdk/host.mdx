@@ -159,6 +159,31 @@ Ohne `send` ersetzt `prompt` den Text im Chatfeld. Mit `send: true` sendet es di
 
 `host.storage.get(key)`, `set(key, value)`, `delete(key)` und `keys()` speichern eigenes JSON ohne weitere Berechtigung. Fehlende Schlüssel liefern `undefined`, gespeichertes null bleibt null. Schlüssel haben 1 bis 128 Zeichen, Werte höchstens 64 KiB UTF-8, der gesamte Speicher 2 MiB und 2.000 Schlüssel. Nutze Projekt-IDs im Schlüssel für projektspezifische Daten. Schreibvorgänge sind serialisiert und atomar; Fehler erhalten vorhandene Daten. Updates und Neuinstallationen behalten den Speicher; Entfernen löscht ihn auf dem verbundenen Server.
 
+## Workflow-Läufe
+
+Trage `workflows` in `contributes.capabilities` ein. Nach der Freigabe liest `listWorkflowRuns(sessionId)` die Läufe der angegebenen Sitzung neu ein. Läufe aus untergeordneten Sitzungen werden getrennt geführt. `onWorkflowRuns(sessionId, listener)` liefert den ersten Stand und Änderungen; der Aufruf gibt eine Funktion zum Abmelden zurück.
+
+Der Stand enthält bis zu 100 Läufe mit jeweils bis zu 100 Phasen und 100 Agenten. Der Agent schreibt Namen, Beschreibungen und Phasentitel. Sie sind auf 64, 500 bzw. 120 Zeichen begrenzt, auch bei der aktuellen Phase und der Phase eines Agenten. Agenteneinträge enthalten `index` (ab 0), `phase`, `state`, `sessionId`, `startedAt` und `endedAt`. Agentenschlüssel und -bezeichnungen, Skripte, Prompts, Protokolle, Ergebnisse und Agentenantworten bleiben privat.
+
+Wenn die Sitzung wegfällt, endet das Abonnement mit einem leeren Stand (`unavailable`). `openWorkflowRun(sessionId, runId)` wählt einen Lauf aus, der für das sichtbare Projekt bereits im Workflows-Bereich steht. Auf dem Handy lässt sich der Bereich nicht öffnen.
+
+`listWorkflowRuns(sessionId, { runsOffset: 100 })` überspringt die neuesten 100 Läufe. `runsTotal` zählt alle gespeicherten Läufe der Sitzung, `agentsTotal` alle Agenten eines Laufs. `complete` ist nur dann `true`, wenn ein geladener Stand alle Läufe, Phasen und Agenten enthält. Mini Chat unterstützt das Lesen, aber `openWorkflowRun` gibt dort `UNSUPPORTED` zurück.
+
+## Projektwissen
+
+Trage `knowledge` in `contributes.capabilities` ein, um nach der Freigabe Pläne und Aufgaben registrierter Projekte zu lesen. Dazu gehören persönliche Pläne. Die Projekt-ID kommt aus `listProjects()`. Notizen, Agentenspeicher, absolute Dateipfade und der Wissensbereich von Chats bleiben privat. Schreibzugriff gibt es nicht.
+
+- `listKnowledge(projectId, options?)` wartet auf aktuelle Daten und liefert bis zu 200 Pläne und 200 Aufgaben. `plansOffset` und `todosOffset` sind nichtnegative sichere Ganzzahlen und beginnen bei 0. `loading` gilt beim ersten Laden eines Abonnements. Beim Aktualisieren geladener Daten bleibt der Status `ready`. `error` kann frühere Daten enthalten.
+- `onKnowledge(projectId, listener)` liefert die erste Seite und Änderungen an dieser Seite. Warte auf die Funktion zum Abmelden. Pro Frame sind insgesamt 32 Abonnements möglich.
+- `readKnowledgePlan(projectId, planId)` liefert `{ id, title, body }`. Plandateien über 800.000 Byte können in der Liste erscheinen. Beim Lesen oder Öffnen lautet der Fehler `HOST_REJECTED`.
+- `openKnowledgePlan(projectId, planId)` zeigt einen bestimmten Plan in Notizen. `openSurface('notes', { tab: 'plans' })` öffnet nur den Tab. Öffne zuerst eine Sitzung des Projekts, wenn Notizen einem anderen Projekt folgt (`HOST_REJECTED`). Ohne Verzeichnis lautet der Fehler `NO_DIRECTORY`. Electron Mini Chat unterstützt Lesezugriffe und meldet beim Öffnen `UNSUPPORTED`. VS Code lädt keine Erweiterungen.
+
+Die Offsets beziehen sich auf die aktuelle Reihenfolge. Änderungen zwischen Anfragen können Einträge verschieben. Beobachte `onKnowledge` und vergleiche beim Blättern `plansTotal` und `todosTotal`. Sie zählen die verfügbaren Einträge vor der Aufteilung in Seiten. `complete` ist nur dann `true`, wenn der Stand `ready` ist, beide Listen vollständig sind und kein Fehler im gemeinsamen Planordner vorliegt.
+
+Ohne Freigabe lautet der Fehler `NOT_GRANTED`. Ein nicht registriertes Projekt oder ein fehlender Plan oder eine fehlende Datei führt zu `NOT_FOUND`. Nach Änderungen mit Dateitools kann der Fortschritt veraltet sein, bis sich das Projektwissen ändert, das Fenster wieder den Fokus erhält oder die Verbindung neu aufgebaut wird.
+
+Die IDs von Plänen, die direkt aus dem gemeinsamen Ordner stammen, enthalten ihren Dateinamen, etwa `shared:roadmap.md`. `sessionId` bezeichnet die Sitzung, an die der Plan zuletzt gesendet wurde, oder ist `null`.
+
 ## request
 
 ```ts
