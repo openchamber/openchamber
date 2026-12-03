@@ -138,11 +138,12 @@ export const collectDesktopUpdateIdle = async (parts: DesktopUpdateIdleParts): P
 
 export const countDesktopWorkingSessions = async ({ canReadSessions, sessionRuntime, readBackgroundJobs }: Pick<DesktopUpdateIdleParts, 'canReadSessions' | 'sessionRuntime' | 'readBackgroundJobs'>): Promise<number | null> => {
   try {
+    const sessionsNow = async () => (await canReadSessions() ? workingSessionIds(sessionRuntime) : null);
+    const before = await sessionsNow();
     const jobs = readBackgroundJobs ? await readBackgroundJobs() : [];
-    if (jobs === null || !(await canReadSessions())) return null;
-    const working = workingSessionIds(sessionRuntime);
-    if (working === null) return null;
-    for (const job of jobs ?? []) working.add(job.sessionID);
+    const after = await sessionsNow();
+    if (before === null || jobs === null || after === null) return null;
+    const working = new Set([...before, ...after, ...(jobs ?? []).map((job) => job.sessionID)]);
     return working.size;
   } catch {
     return null;
