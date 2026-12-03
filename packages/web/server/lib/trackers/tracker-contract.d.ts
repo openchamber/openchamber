@@ -145,7 +145,7 @@ export interface TrackerImplementation {
   states(containerId: string): Promise<Connected<{ states: TrackerWorkflowState[] }>>;
   updateState(input: { id: string; stateId: string }): Promise<Connected<{ item: TrackerItem | null }>>;
   comments?: {
-    create(input: { identifier: string; body: string }): Promise<Connected<{ comment: { id: string } | null }>>;
+    create(input: { identifier: string; body: string; account?: string | null }): Promise<Connected<{ comment: { id: string } | null }>>;
   };
   liveSummaries(identifiers: string[]): Promise<Connected<{ items: TrackerLiveSummaryWire[] }>>;
   matchUrl(url: string): string | null;

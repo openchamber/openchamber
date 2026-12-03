@@ -28,7 +28,7 @@ const isPriorityFilter = (value: string): value is TrackerPriorityFilter => PRIO
 const isSessionStatusKind = (value: string): value is TrackerSessionStatusKind => SESSION_STATUS_KINDS.has(value);
 
 const invalid = (message: string) => new TrackerRouteError(400, 'INVALID', message);
-const BOUNDS = Object.freeze({ token: 4_096, username: 256, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256, identifier: 128 });
+const BOUNDS = Object.freeze({ token: 4_096, username: 256, instance: 2_048, clientId: 512, clientSecret: 4_096, projectPath: 4_096, containerId: 256, identifier: 128, account: 1_024 });
 const hasStringLength = (value: unknown): value is { length?: unknown } => isString(value);
 const bounded = <T>(value: T, max: number, name: string) => {
   if (hasStringLength(value) && Number(value.length) > max) throw invalid(`${name} is too long`);
@@ -191,8 +191,9 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
     const body = readBody(req);
     const identifier = bounded(readString(body.identifier), BOUNDS.identifier, 'identifier');
     const text = isString(body.body) ? String(body.body) : '';
+    const account = bounded(isString(body.account) ? String(body.account) : null, BOUNDS.account, 'account');
     if (!identifier || !text.trim()) throw invalid('identifier and body are required');
-    return tracker.comments.create({ identifier, body: text });
+    return tracker.comments.create({ identifier, body: text, account });
   }, hasComments));
 
   app.get('/api/tracker/:provider/states', handle('load workflow states', ({ req, tracker }) => {

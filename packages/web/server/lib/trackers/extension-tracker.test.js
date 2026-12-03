@@ -511,6 +511,20 @@ describe('item comments on an extension tracker', () => {
     await expect(create(h, { identifier: 'not an id', body: 'Hi' })).rejects.toMatchObject({ code: 'INVALID', userError: true });
     expect(h.calls.filter((call) => call.request.method === 'comments.create')).toHaveLength(0);
   });
+
+  it('never posts an account\'s draft as another after a server-side switch', async () => {
+    const h = await harness({ guest: withComments() });
+    await connect(h);
+    h.answers['auth.verify'] = () => ({ ok: true, data: { account: { id: 'u-2', login: 'bob' } } });
+    await connect(h, { token: 'secret-2' });
+    expect((await h.tracker.auth.status()).account.id).toBe('u-2');
+    const sent = h.calls.length;
+    await expect(create(h, { identifier: 'PROJ-1', body: 'For A', account: 'u-1' })).rejects.toMatchObject({ status: 409, code: 'ACCOUNT_MISMATCH' });
+    expect(h.calls).toHaveLength(sent);
+    await h.tracker.auth.activate('u-1');
+    expect(await create(h, { identifier: 'PROJ-1', body: 'For A', account: 'u-1' })).toEqual({ connected: true, comment: { id: 'c-1' } });
+    expect(h.calls.at(-1).request).toMatchObject({ method: 'comments.create', session: { account: { id: 'u-1' } }, input: { identifier: 'PROJ-1', body: 'For A' } });
+  });
 });
 
 describe('session comments on an extension tracker', () => {

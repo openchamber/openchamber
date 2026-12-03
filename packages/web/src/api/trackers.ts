@@ -203,7 +203,7 @@ export const createWebTrackerAPI = ({
 
     async commentCreate(provider, input: TrackerCommentCreateInput): Promise<TrackerCommentCreateResult> {
       if (await onLegacyWire()) return legacy.commentCreate(provider, input);
-      return call(provider, '/comments', { method: 'POST', body: JSON.stringify({ identifier: input.identifier, body: input.body }) }, commentResultSchema, 'Failed to post tracker comment');
+      return call(provider, '/comments', { method: 'POST', body: JSON.stringify({ identifier: input.identifier, body: input.body, account: input.account ?? null }) }, commentResultSchema, 'Failed to post tracker comment');
     },
 
     async mappingGet(provider): Promise<TrackerMappingResult> {

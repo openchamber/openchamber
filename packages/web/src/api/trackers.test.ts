@@ -178,7 +178,9 @@ describe('web trackers: the neutral routes', () => {
     const api = createWebTrackerAPI({ fetch: fetchMock });
     await expect(api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed' })).resolves.toEqual({ connected: true, comment: { id: 'c-1' } });
     expect(lastPath()).toBe('/api/tracker/linear/comments');
-    expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed' }));
+    expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: null }));
+    await expect(api.commentCreate('linear', { identifier: 'ENG-12', body: 'Fixed', account: 'u-1' })).resolves.toEqual({ connected: true, comment: { id: 'c-1' } });
+    expect(lastBody()).toBe(JSON.stringify({ identifier: 'ENG-12', body: 'Fixed', account: 'u-1' }));
     trackerServer(() => Response.json({ connected: true, comment: null }));
     await expect(api.commentCreate('linear', { identifier: 'ENG-404', body: 'Fixed' })).resolves.toEqual({ connected: true, comment: null });
     trackerServer(() => Response.json({ connected: false }));

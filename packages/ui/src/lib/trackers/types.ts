@@ -113,7 +113,7 @@ export type TrackerListResult = Connected<{ items: TrackerItemSummary[]; cursor:
 export type TrackerItemResult = Connected<{ item: TrackerItem | null }>;
 export type TrackerStatesResult = Connected<{ states: TrackerWorkflowState[] }>;
 export type TrackerStateUpdateInput = { id: string; stateId: string };
-export type TrackerCommentCreateInput = { identifier: string; body: string };
+export type TrackerCommentCreateInput = { identifier: string; body: string; account?: string | null };
 export type TrackerCommentCreateResult = Connected<{ comment: { id: string } | null }>;
 
 export type TrackerAuthMethod = 'oauth' | 'token';

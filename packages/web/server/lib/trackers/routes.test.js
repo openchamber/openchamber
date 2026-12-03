@@ -232,14 +232,22 @@ describe('tracker routes', () => {
     const commented = createApp([{ descriptor: descriptorFor('commented', { comments: true }), load: async () => tracker }]);
     const posted = await request(commented).post('/api/tracker/commented/comments').send({ identifier: ' ENG-12 ', body: ' Fixed ' }).expect(200);
     expect(posted.body).toEqual({ connected: true, comment: { id: 'c-1' } });
-    expect(tracker.comments.create).toHaveBeenCalledWith({ identifier: 'ENG-12', body: ' Fixed ' });
+    expect(tracker.comments.create).toHaveBeenCalledWith({ identifier: 'ENG-12', body: ' Fixed ', account: null });
     const indented = 'Open the block:\n\n    const answer = 42;\n';
     await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: indented }).expect(200);
-    expect(tracker.comments.create).toHaveBeenLastCalledWith({ identifier: 'ENG-12', body: indented });
+    expect(tracker.comments.create).toHaveBeenLastCalledWith({ identifier: 'ENG-12', body: indented, account: null });
     await request(commented).post('/api/tracker/commented/comments').send({ body: 'Fixed' }).expect(400);
     await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: '   ' }).expect(400);
     await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'x'.repeat(129), body: 'Fixed' }).expect(400);
     expect(tracker.comments.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('carries the writing account to the tracker and bounds it', async () => {
+    const commented = createApp([{ descriptor: descriptorFor('commented', { comments: true }), load: async () => tracker }]);
+    await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: 'Fixed', account: ' u-1 ' }).expect(200);
+    expect(tracker.comments.create).toHaveBeenCalledWith({ identifier: 'ENG-12', body: 'Fixed', account: ' u-1 ' });
+    await request(commented).post('/api/tracker/commented/comments').send({ identifier: 'ENG-12', body: 'Fixed', account: 'x'.repeat(1_025) }).expect(400);
+    expect(tracker.comments.create).toHaveBeenCalledTimes(1);
   });
 
   it('reads and writes mapping, preferences and session status', async () => {

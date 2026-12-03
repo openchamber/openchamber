@@ -30,6 +30,8 @@ beforeEach(async () => {
         import('@/stores/useTrackerAuthStore'),
         import('./trackerReplyDrafts'),
     ]);
+    called.length = 0;
+    answer = async () => ({ connected: true, comment: { id: 'c-1' } });
     useTrackerAuthStore.getState().resetForRuntimeSwitch();
     for (const account of ['', 'a', 'b']) forgetTrackerReplyDraft(trackerReplyDraftKey('linear', account, item.identifier));
     host = document.createElement('div');
@@ -170,9 +172,20 @@ describe('replying to a tracker item', () => {
         expect(replyButton()?.disabled).toBe(false);
         await act(async () => { replyButton()?.click(); });
         await flush();
-        expect(called).toEqual([{ provider: 'linear', input: { identifier: 'ENG-12', body: 'Fixed in the next build' } }]);
+        expect(called).toEqual([{ provider: 'linear', input: { identifier: 'ENG-12', body: 'Fixed in the next build', account: null } }]);
         expect(refreshed).toBe(1);
         expect(replyField()?.value).toBe('');
+    });
+
+    test('a post is written as the account that started the draft', async () => {
+        await setAccount('a');
+        await showReply();
+        const field = replyField();
+        if (!field) throw new Error('Expected the reply box');
+        await typeInto(field, 'Written as A');
+        await act(async () => { replyButton()?.click(); });
+        await flush();
+        expect(called).toEqual([{ provider: 'linear', input: { identifier: 'ENG-12', body: 'Written as A', account: 'a' } }]);
     });
 
     test('a post the server refuses keeps the text for another try', async () => {

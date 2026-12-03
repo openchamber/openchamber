@@ -15,9 +15,10 @@ import { forgetTrackerReplyDraft, rememberTrackerReplyDraft, trackerReplyDraft, 
 
 const TrackerReplyEditor: React.FC<{
     item: TrackerItem;
+    account: string;
     draftKey: string;
     onRefresh: () => void;
-}> = ({ item, draftKey, onRefresh }) => {
+}> = ({ item, account, draftKey, onRefresh }) => {
     const { t } = useI18n();
     const { trackers } = useRuntimeAPIs();
     const [text, setText] = React.useState(() => trackerReplyDraft(draftKey) ?? '');
@@ -34,7 +35,7 @@ const TrackerReplyEditor: React.FC<{
         if (!body || busy || !trackers) return;
         setBusy(true);
         try {
-            const result = await trackers.commentCreate(item.provider, { identifier: item.identifier, body });
+            const result = await trackers.commentCreate(item.provider, { identifier: item.identifier, body, account: account || null });
             if (!result.connected || !result.comment) {
                 toast.error(t('sourceBoard.reply.toast.commentFailed', { reference: item.identifier }));
                 return;
@@ -87,5 +88,5 @@ export const TrackerReply: React.FC<{
 }> = ({ item, onRefresh }) => {
     const account = currentTrackerAccountId(useTrackerAuthEntry(item.provider));
     const draftKey = trackerReplyDraftKey(item.provider, account, item.identifier);
-    return <TrackerReplyEditor key={draftKey} item={item} draftKey={draftKey} onRefresh={onRefresh} />;
+    return <TrackerReplyEditor key={draftKey} item={item} account={account} draftKey={draftKey} onRefresh={onRefresh} />;
 };
