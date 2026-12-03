@@ -17,8 +17,14 @@ It does not own which classification provider answers, the merge rule, downloadi
 - The server's main thread never runs the model and never reads the model files. `session.run` blocks its thread for the whole run (25 to 120 ms for a typical action, up to 0.9 s for the longest on a 2014 laptop).
 - A command of 20,000 characters or more gets no dictionary lines. They follow the command in the text, and a command that long fills the 1024 tokens by itself, so the model never saw them; finding them costs quadratic time on a long command without spaces (5.7 s at 160 KB), which would hold the helper past every waiting action's deadline.
 - One action at a time. The helper answers its requests in the order they came. A request carries a deadline, and one that waited past it is answered with an error without running, so a burst cannot make the helper work on answers nobody waits for.
-- Every failure is an error to the caller, never a score: missing or malformed model files, a native module that does not load (there is no build for Intel Macs), a helper that died, an answer later than the timeout. The caller turns an error into a card.
+- Every failure is an error to the caller, never a score: missing or malformed model files, a native module that does not load (there is no build for Intel Macs, and none at all outside the desktop app), a helper that died, an answer later than the timeout. The caller turns an error into a card.
 - The helper holds the model only while it is used: it exits after five idle minutes and starts again on the next action. The first answer after a start took 1.8 s on an M5 (process, tokenizer and model), the following ones 5 to 30 ms.
+
+## Where the runtime comes from
+
+`onnxruntime-node` is a dependency of the desktop app (`packages/electron`), which packages the binary of its own platform, and a development dependency here, for tests and types. It is not a dependency of the published `@openchamber/web` package, and the Docker image removes it. There the engine fails to load and every action gets an error, which the caller turns into a card; the model is offered in the desktop app only.
+
+The package unpacks binaries for every platform (295 MB), and on Linux x64 its install script downloads GPU libraries from NuGet when npm installs it as a dependency; a failed download fails the whole install. That is the cost every npm and Docker install would pay for a model most of them never turn on.
 
 ## The model folder
 
