@@ -16,7 +16,7 @@ import {
     type PositionTarget,
     type ViewportAnchorAlignment,
 } from '@/components/chat/lib/scroll/messageViewportAnchor';
-import { readSessionScrollPosition, rememberSessionViewport } from '@/components/chat/lib/scroll/sessionScrollMemory';
+import { canRestoreDesktopScrollFromFullHistory, captureScrollOnStorageFlush, readSessionScrollPosition, rememberSessionViewport } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import {
     isWaitingPageRevealPending,
     pendingWaitingPageID,
@@ -279,7 +279,7 @@ export const useChatTimelineScroll = ({
         if (scrollRef.current) rememberOutgoingPosition(scrollRef.current, listRef.current);
     }, [rememberOutgoingPosition]);
 
-
+    React.useEffect(() => captureScrollOnStorageFlush(captureOutgoingPosition), [captureOutgoingPosition]);
     const resumeFollow = React.useCallback(() => {
         isAtEndRef.current = true;
         setIsPinned(true);
@@ -503,7 +503,7 @@ export const useChatTimelineScroll = ({
         };
         restoreRef.current?.cancel();
         restoreRef.current = search;
-        const checkLinked = isLink ? checkLinkedMessageRef.current : undefined;
+        const checkLinked = isLink || canRestoreDesktopScrollFromFullHistory() ? checkLinkedMessageRef.current : undefined;
         const unknown: LinkedMessageState = 'unknown';
         const existence: Promise<LinkedMessageState> = checkLinked
             ? checkLinked(target.anchor.messageId).catch(() => unknown)
@@ -511,9 +511,9 @@ export const useChatTimelineScroll = ({
         void existence
             .then((state) => {
                 if (!isCurrent() || state === 'missing') return false;
-                const searchAllHistory = isLink && (!guestRequest || state === 'exists');
+                const searchAllHistory = (isLink && !guestRequest) || state === 'exists';
                 const maxBatches = searchAllHistory ? Number.POSITIVE_INFINITY : REMEMBERED_POSITION_HISTORY_BATCHES;
-                return loadHistoryUntil(target.anchor.messageId, { maxBatches, shouldContinue: guestRequest ? isCurrent : undefined });
+                return loadHistoryUntil(target.anchor.messageId, { maxBatches, shouldContinue: isCurrent });
             })
             .catch(() => false)
             .then((found) => {

@@ -14,7 +14,8 @@ import {
   withRestoredPathNoteMarker,
 } from "./attachment-files"
 import { getChatDraftIdentityKey, subscribeChatDraftDeletion, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
-import { pathForDroppedFile } from "@/lib/desktop"
+import { isElectronShell, pathForDroppedFile } from "@/lib/desktop"
+import { readWindowAttachmentDraft, saveWindowAttachmentDrafts } from "./windowAttachmentDrafts"
 import { assignFileAttachmentFilenames, attachmentBasename } from "@/lib/attachmentIdentity"
 import { formatFileSize } from "@/lib/fileSize"
 import { formatMessage, useI18nStore } from "@/lib/i18n/store"
@@ -412,6 +413,17 @@ export const useInputStore = create<InputState>()((set, get) => ({
     if (key) drafts.delete(key)
     attachmentReadGeneration += 1
     set({ attachmentDraftKey: key, attachmentDrafts: drafts, attachedFiles: files })
+    if (key && target && isElectronShell() && !restoredWindowDrafts.has(key)) {
+      const generation = attachmentReadGeneration
+      const restore = readWindowAttachmentDraft(key).then((stored) => {
+        const current = get()
+        if (attachmentReadGeneration !== generation || current.attachedFiles !== files) return
+        restoredWindowDrafts.add(key)
+        current.restoreAttachedFiles(stored, target)
+      }).catch(() => undefined)
+      pendingWindowAttachmentReads.add(restore)
+      void restore.finally(() => pendingWindowAttachmentReads.delete(restore))
+    }
   },
   restoreAttachedFiles: (files, target) => {
     const state = get()
@@ -728,6 +740,22 @@ export const useInputStore = create<InputState>()((set, get) => ({
 }))
 
 const NO_ATTACHMENTS: AttachedFile[] = []
+const restoredWindowDrafts = new Set<string>()
+const pendingWindowAttachmentReads = new Set<Promise<void>>()
+
+if ("window" in globalThis) {
+  window.addEventListener("openchamber:flush-persisted-state", (event) => {
+    if (!isElectronShell() || !(event instanceof CustomEvent) || !(event.detail?.waitUntil instanceof Function)) return
+    const save = Promise.allSettled([...pendingWindowAttachmentReads]).then(() => {
+      const { attachmentDraftKey, attachmentDrafts, attachedFiles } = useInputStore.getState()
+      const entries = new Map(attachmentDrafts)
+      for (const key of restoredWindowDrafts) if (!entries.has(key)) entries.set(key, NO_ATTACHMENTS)
+      if (attachmentDraftKey && (attachedFiles.length || restoredWindowDrafts.has(attachmentDraftKey))) entries.set(attachmentDraftKey, attachedFiles)
+      return saveWindowAttachmentDrafts(entries)
+    })
+    event.detail.waitUntil(save)
+  })
+}
 
 export const useDraftAttachedFiles = (target: ChatDraftIdentity | null | undefined): AttachedFile[] => {
   const key = target === undefined ? undefined : target ? getChatDraftIdentityKey(target) : null

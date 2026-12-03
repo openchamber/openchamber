@@ -37,6 +37,8 @@ import { createBackgroundServer, createServerServiceCommands } from './server-se
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
 import { createNativeNotifier, createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
 import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
+import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, requiresDesktopTrayListener } from './background-window-close.mjs';
+import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
@@ -427,7 +429,7 @@ const flushRendererStorage = async () => {
   const pages = BrowserWindow.getAllWindows()
     .filter((window) => !window.isDestroyed())
     .map((window) => window.webContents
-      .executeJavaScript("window.dispatchEvent(new Event('openchamber:flush-persisted-state'))", true)
+      .executeJavaScript(FLUSH_WINDOW_STATE, true)
       .catch(() => undefined));
   const browsingSessions = BROWSING_PARTITIONS.map((partition) => session.fromPartition(partition));
   const panelCookies = browsingSessions.map((browsingSession) => keepSessionCookies(browsingSession.cookies, {
@@ -1214,9 +1216,11 @@ const maybeShowNativeNotification = (rawInput) => {
       app.focus({ steal: true });
     }
     const runLink = workflowRunDeepLink(payload, DEEP_LINK_PROTOCOL, deepLinkHostForRuntimeKey(runtimeKey));
-    if (runLink) handleDeepLinks([runLink]);
+    if (runLink) handleOpenUrl(runLink);
     const sessionTarget = notificationOpenSessionPayload(payload);
-    if (sessionTarget) emitToPrimaryWindow('openchamber:open-session', sessionTarget);
+    if (sessionTarget && isMainWindowReadyForDeepLink() && mainWindowSessionLinkGate.isListening()) emitToWindow(state.mainWindow, 'openchamber:open-session', sessionTarget);
+    else if (sessionTarget && !runLink) handleOpenUrl(notificationClicks.link(notificationId, onClick, { sessionId, hostId: deepLinkHostForRuntimeKey(runtimeKey), messageId: readTrimmedString(payload.messageId) }));
+    else if (!runLink && !state.mainWindow) void revealMainWindow();
     release();
   };
 
@@ -1709,7 +1713,7 @@ const openNotificationLink = async ({ value: id, raw }) => {
   const sessionId = readDeepLinkQueryParam(raw, 'session');
   const mainWindowWaits = Boolean(state.mainWindow && !state.mainWindow.isDestroyed())
     && !(isMainWindowReadyForDeepLink() && mainWindowSessionLinkGate.isListening());
-  const waitForWindow = Boolean(sessionId) && (!primaryEventWindow() || mainWindowWaits);
+  const waitForWindow = Boolean(sessionId) && (!state.mainWindow || mainWindowWaits || backgroundWindowClose.isClosing(state.mainWindow));
   if (!waitForWindow && notificationClicks.click(id)) return;
   if (sessionId) {
     const sessionLink = new URL(`${DEEP_LINK_PROTOCOL}://session/${encodeURIComponent(sessionId)}`);
@@ -1886,6 +1890,7 @@ const mainWindowSessionLinkGate = createSessionLinkGate({
 const isMainWindowReadyForDeepLink = () =>
   Boolean(state.mainWindow)
   && !state.mainWindow.isDestroyed()
+  && !backgroundWindowClose.isClosing(state.mainWindow)
   && !state.mainWindow.webContents.isLoading();
 
 const handleDeepLinks = (urls) => {
@@ -2127,6 +2132,12 @@ const restoreNormalWindowFromQuake = () => {
   return target;
 };
 
+const backgroundWindowNotifications = createBackgroundWindowNotifications({ isLocal: (url) => sameOrigin(url, state.sidecarUrl), notify: maybeShowNativeNotification });
+const backgroundWindowClose = createBackgroundWindowClose({
+  flushTimeoutMs: RENDERER_STORAGE_FLUSH_TIMEOUT_MS, persistGeometry: debounceWindowStatePersist, onBackgroundClose: backgroundWindowNotifications.start,
+  restoreNormalBounds: (window) => { if (window === state.mainWindow) restoreNormalWindowFromQuake(); },
+});
+
 const handleQuakeModeGlobalShortcut = () => {
   const { heightFraction } = readQuakeModeSettings(readSettingsRoot());
   const mainWindow = state.mainWindow && !state.mainWindow.isDestroyed() ? state.mainWindow : null;
@@ -2261,7 +2272,7 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
     }),
   }));
   browserWindow.__ocLabel = label || nextWindowLabel();
-  browserWindow.__ocRuntimeConfig = { apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders };
+  browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders };
   browserWindow.__ocInitScript = buildInitScript(desktopLocalOrigin, state.bootOutcome, desktopApiBaseUrl, desktopClientToken, desktopRequestHeaders);
   browserWindow.__ocTitleBarOverlayEnabled = titleBarOverlayEnabled;
   browserWindow.on('app-command', (event, command) => {
@@ -2314,32 +2325,11 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
     debounceWindowStatePersist(browserWindow, false);
   });
   browserWindow.on('close', (event) => {
-    if (!state.quitRequested && shouldHideMainWindowToTray(browserWindow)) {
-      debounceWindowStatePersist(browserWindow, true);
-      event.preventDefault();
-      hideWindow(browserWindow, process.platform, { restoreFullScreen: false });
+    if (!state.quitRequested && (shouldHideMainWindowToTray(browserWindow) || shouldHideMainWindowToQuake(browserWindow)
+      || isLastVisibleMacWindow(process.platform, browserWindow, BrowserWindow.getAllWindows(), isBrowserPanelPopup))) {
+      backgroundWindowClose.close(event, browserWindow, browserWindow === state.mainWindow);
       return;
     }
-
-    if (!state.quitRequested && shouldHideMainWindowToQuake(browserWindow)) {
-      event.preventDefault();
-      hideQuakeWindow(browserWindow, { restoreFullScreen: false });
-      return;
-    }
-
-    if (process.platform === 'darwin' && !state.quitRequested && !browserWindow.__ocContextWindowOwnerId) {
-      const remainingVisible = BrowserWindow.getAllWindows().filter(
-        (window) => !window.isDestroyed() && window.isVisible() && !window.__ocIdleUpdate && !isBrowserPanelPopup(window) && !window.__ocContextWindowOwnerId,
-      ).length;
-
-      if (remainingVisible <= 1) {
-        debounceWindowStatePersist(browserWindow, true);
-        event.preventDefault();
-        hideWindow(browserWindow, process.platform, { restoreFullScreen: false });
-        return;
-      }
-    }
-
     debounceWindowStatePersist(browserWindow, true);
   });
   browserWindow.on('closed', () => {
@@ -2350,7 +2340,7 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
       mainWindowSessionLinkGate.documentReplaced();
       state.mainWindow = null;
     }
-    if (BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) {
+    if (!backgroundWindowClose.keepsApp() && BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) {
       if (process.platform !== 'darwin') {
         if (state.updateInstallPending) {
           log.info('[electron] last window closed while an update install is pending; leaving the exit to the installer');
@@ -2522,6 +2512,7 @@ const activateMainWindow = async (url, localOrigin, bootOutcome, runtimeConfig =
     url,
     runtimeConfig,
   });
+  backgroundWindowClose.openedMainWindow();
   return state.mainWindow;
 };
 
@@ -2537,8 +2528,10 @@ const openMainWindow = async () => {
     return activateMainWindow(initialUrl, localOrigin, bootOutcome, { apiBaseUrl, clientToken, requestHeaders });
   }
 
+  const previous = backgroundWindowClose.keepsApp() ? backgroundWindowClose.previousMain() : null;
+  if (previous?.url) return activateMainWindow(previous.url, state.localOrigin, state.bootOutcome, previous.runtime);
   const config = readDesktopHostsConfig();
-  const localUiUrl = shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : (state.sidecarUrl || state.localOrigin);
+  const localUiUrl = shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : (state.localOrigin || state.sidecarUrl);
   const host = config.defaultHostId && config.defaultHostId !== LOCAL_HOST_ID
     ? config.hosts.find((entry) => entry.id === config.defaultHostId)
     : null;
@@ -4003,12 +3996,14 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     }
 
     case 'desktop_tray_actions_ready':
-      if (browserWindow !== state.mainWindow) return null;
+      if (browserWindow !== state.mainWindow || backgroundWindowClose.isClosing(browserWindow)) return null;
+      backgroundWindowNotifications.stop();
       mainWindowTrayActionsReady = true;
       if (pendingMarkAllRead) {
         pendingMarkAllRead = false;
-        void dispatchTrayAction({ type: 'mark-all-read' });
+        backgroundWindowClose.deferAction({ type: 'mark-all-read' });
       }
+      for (const action of backgroundWindowClose.takeActions()) void dispatchTrayAction(action);
       return null;
 
     case 'desktop_tray_update':
@@ -5173,6 +5168,7 @@ const setupTray = () => {
 };
 
 const revealMainWindow = async () => {
+  await backgroundWindowClose.waitForClose(state.mainWindow);
   let target = state.mainWindow;
   if (!target || target.isDestroyed()) {
     target = await openMainWindow().catch(() => null) || state.mainWindow;
@@ -5201,6 +5197,11 @@ const focusMainWindowWithSession = async (sessionId, directory) => {
 
 const dispatchTrayAction = async (action) => {
   if (!action || typeof action !== 'object') return;
+  if (requiresDesktopTrayListener(action) && (!mainWindowTrayActionsReady || backgroundWindowClose.isClosing(state.mainWindow))) {
+    backgroundWindowClose.deferAction(action);
+    await revealMainWindow();
+    return;
+  }
 
   if (action.type === 'menu-opened') {
     const target = state.mainWindow;
@@ -5278,7 +5279,7 @@ const dispatchTrayAction = async (action) => {
 };
 
 app.on('window-all-closed', () => {
-  if (idleUpdateController.isClosingCountdown()) return;
+  if (idleUpdateController.isClosingCountdown() || (!state.quitRequested && backgroundWindowClose.keepsApp())) return;
   if (process.platform === 'darwin' && !state.quitRequested) {
     return;
   }
@@ -5330,18 +5331,14 @@ const handleSecondInstance = (argv) => {
     ? argv.filter((arg) => typeof arg === 'string' && arg.startsWith(`${DEEP_LINK_PROTOCOL}://`))
     : [];
   if (urls.length > 0) handleDeepLinks(urls);
-  if (BrowserWindow.getAllWindows().length > 0) {
+  if (state.mainWindow && !state.mainWindow.isDestroyed() && !backgroundWindowClose.isClosing(state.mainWindow)) {
     focusForegroundWindow();
-  } else {
-    void openMainWindow();
-  }
+  } else void revealMainWindow();
 };
 
 const handleOpenUrl = (url) => {
   handleDeepLinks([url]);
-  if (BrowserWindow.getAllWindows().length === 0) {
-    void openMainWindow();
-  }
+  if (!state.mainWindow || state.mainWindow.isDestroyed() || backgroundWindowClose.isClosing(state.mainWindow)) void revealMainWindow();
 };
 
 app.on('second-instance', (_event, argv) => {
@@ -5362,9 +5359,8 @@ const replayDeferredAppEvents = () => {
 
 app.on('activate', async () => {
   const windows = BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed());
-  if (windows.length === 0) {
-    await openMainWindow();
-    return;
+  if (windows.length === 0 || backgroundWindowClose.keepsApp() || backgroundWindowClose.isClosing(state.mainWindow)) {
+    return revealMainWindow();
   }
 
   const remembered = resolveTraySurface();
