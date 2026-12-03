@@ -163,6 +163,7 @@
             {"do": "see", "on": "dialog", "text": "Archive session?"},
             {"do": "click", "on": "dialog.button", "text": "Archive", "exact": true},
             {"do": "gone", "on": "sidebar.row", "session": "a"},
+            {"do": "gone", "on": "sidebar.listBusy"},
             {"do": "reload"},
             {"do": "see", "on": "sidebar.row", "session": "b"},
             {"do": "see", "on": "sidebar.row", "session": "a", "count": 0, "timeout": 1}
@@ -181,6 +182,7 @@
             {"do": "screenshot", "name": "confirm"},
             {"do": "click", "on": "dialog.button", "text": "Delete"},
             {"do": "gone", "on": "sidebar.row", "session": "a"},
+            {"do": "gone", "on": "sidebar.listBusy"},
             {"do": "reload"},
             {"do": "see", "on": "sidebar.row", "session": "b"},
             {"do": "see", "on": "sidebar.row", "session": "a", "count": 0, "timeout": 1}
@@ -511,6 +513,7 @@
             {"do": "click", "on": "sidebar.rowDelete", "session": "a", "mods": ["shift"]},
             {"do": "gone", "on": "sidebar.row", "session": "a"},
             {"do": "see", "on": "dialog", "count": 0, "timeout": 1},
+            {"do": "gone", "on": "sidebar.listBusy"},
             {"do": "reload"},
             {"do": "see", "on": "sidebar.row", "session": "b"},
             {"do": "see", "on": "sidebar.row", "session": "a", "count": 0, "timeout": 1},
