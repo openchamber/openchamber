@@ -506,7 +506,7 @@ describe('openchamber events', () => {
     });
     const run = {
       id: 'wf_one', parentSessionId: 'ses_1', directory: '/repo', name: 'audit', description: '', state: 'running',
-      attempt: 1, createdAt: 1, currentPhase: null, phases: [], agents: [], logs: [],
+      attempt: 1, createdAt: 1, currentPhase: null, phases: [], agents: [], steps: [], questions: [], logs: [],
     };
     try {
       for (const payload of [
