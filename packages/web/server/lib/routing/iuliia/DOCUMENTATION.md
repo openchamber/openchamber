@@ -17,14 +17,9 @@ It does not own which classification provider answers, the merge rule, downloadi
 - The server's main thread never runs the model and never reads the model files. `session.run` blocks its thread for the whole run (25 to 120 ms for a typical action, up to 0.9 s for the longest on a 2014 laptop).
 - A command of 20,000 characters or more gets no dictionary lines. They follow the command in the text, and a command that long fills the 1024 tokens by itself, so the model never saw them; finding them costs quadratic time on a long command without spaces (5.7 s at 160 KB), which would hold the helper past every waiting action's deadline.
 - One action at a time. The helper answers its requests in the order they came. A request carries a deadline, and one that waited past it is answered with an error without running, so a burst cannot make the helper work on answers nobody waits for.
-- Every failure is an error to the caller, never a score: missing or malformed model files, a native module that does not load (there is no build for Intel Macs, and none at all outside the desktop app), a helper that died, an answer later than the timeout. The caller turns an error into a card.
+- Every failure is an error to the caller, never a score: missing or malformed model files, a runtime that is missing from the model folder or does not load (onnxruntime 1.31.1 has no build for Intel Macs), a helper that died, an answer later than the timeout. The caller turns an error into a card.
+- The runtime comes from the model folder only. The repository's own `node_modules` holds onnxruntime-node 1.14 for another package, and that version cannot open this model.
 - The helper holds the model only while it is used: it exits after five idle minutes and starts again on the next action. The first answer after a start took 1.8 s on an M5 (process, tokenizer and model), the following ones 5 to 30 ms.
-
-## Where the runtime comes from
-
-`onnxruntime-node` is a dependency of the desktop app (`packages/electron`), which packages the binary of its own platform, and a development dependency here, for tests and types. It is not a dependency of the published `@openchamber/web` package, and the Docker image removes it. There the engine fails to load and every action gets an error, which the caller turns into a card; the model is offered in the desktop app only.
-
-The package unpacks binaries for every platform (295 MB), and on Linux x64 its install script downloads GPU libraries from NuGet when npm installs it as a dependency; a failed download fails the whole install. That is the cost every npm and Docker install would pay for a model most of them never turn on.
 
 ## The model folder
 
@@ -37,10 +32,19 @@ The package unpacks binaries for every platform (295 MB), and on Linux x64 its i
 | `embeddings.u8` | The token table, 256,000 rows of 384 bytes. The engine reads the rows an action needs from disk. |
 | `tokenizer.json`, `tokenizer_config.json` | The tokenizer of the base model. |
 | `glossary.json`, `examples.json` | One line per command-line tool and its documented examples, from tldr-pages (CC-BY 4.0). |
+| `runtime/node_modules/onnxruntime-node`, `runtime/node_modules/onnxruntime-common` | The inference runtime, 1.31.1, with the binary of this machine's platform. The engine loads it by this path and nowhere else. |
+
+The engine reads `manifest.json` before it loads the runtime, so a missing folder is reported as a missing manifest. It runs the runtime's code without checking it, so whatever writes this folder checks every file against hashes the app carries before the engine is used.
 
 The model answers eight numbers: the first is the logit of "ask the user", the other seven choose among `SAFETY_KINDS` (`../defaults.ts`) in their order there.
 
 ## Decisions
+
+### Why the runtime comes with the model and not with the app
+
+`onnxruntime-node` is downloaded into the model folder together with the model, when a person turns the model on. Packaged with the desktop app it added 86 MB to the macOS installer for every user, most of whom never turn the model on. As a dependency of `@openchamber/web` it unpacks binaries for every platform (295 MB) into every npm and Docker install, and on Linux x64 its install script downloads GPU libraries from NuGet, so a failed download fails the whole install. Taken from the model folder it costs nothing to anyone who does not use the model, and the model can be offered in every install, not only the desktop app.
+
+The signed macOS app loads it from outside the app bundle: the app's hardened runtime has the `disable-library-validation` entitlement. Here `onnxruntime-common` is a development dependency, for its types only.
 
 ### Why a helper process and not a worker thread or the server itself
 
@@ -60,7 +64,7 @@ The dictionary of tools is 3 MB of JSON and the tokenizer file 34 MB. Loaded in 
 
 ### Why onnxruntime is read through a type guard
 
-`onnxruntime-node` re-exports its API from `onnxruntime-common`, whose package types cannot be read from a CommonJS declaration under this server's module resolution, so the import is typed as almost empty. `engine.ts` checks at run time that the module has `InferenceSession` and `Tensor` and takes their types from `onnxruntime-common`.
+The runtime is loaded by path from a folder the app downloaded, so nothing types it. `engine.ts` checks at run time that the loaded module has `InferenceSession` and `Tensor` and takes their types from `onnxruntime-common`.
 
 ## Checking it
 

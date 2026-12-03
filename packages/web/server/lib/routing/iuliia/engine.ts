@@ -1,7 +1,7 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Tokenizer } from '@huggingface/tokenizers';
-import onnxRuntimeModule from 'onnxruntime-node';
 import { z } from 'zod';
 
 import { SAFETY_KINDS } from '../defaults.js';
@@ -16,6 +16,7 @@ export const MODEL_FILES = {
   tokenizerConfig: 'tokenizer_config.json',
   glossary: 'glossary.json',
   examples: 'examples.json',
+  runtime: path.join('runtime', 'node_modules', 'onnxruntime-node'),
 } as const;
 
 const MAX_TOKENS = 1024;
@@ -29,11 +30,12 @@ const settingsSchema = z.record(z.string(), z.unknown());
 
 type OnnxRuntime = Pick<typeof import('onnxruntime-common'), 'InferenceSession' | 'Tensor'>;
 
-const isOnnxRuntime = (value: typeof onnxRuntimeModule | OnnxRuntime): value is OnnxRuntime => 'InferenceSession' in value && 'Tensor' in value;
+const isOnnxRuntime = (value: Partial<OnnxRuntime>): value is OnnxRuntime => value.InferenceSession instanceof Function && value.Tensor instanceof Function;
 
-const loadOnnxRuntime = () => {
-  if (!isOnnxRuntime(onnxRuntimeModule)) throw new Error('onnxruntime-node loaded without its inference API');
-  return onnxRuntimeModule;
+const loadOnnxRuntime = (modelDir: string) => {
+  const loaded: Partial<OnnxRuntime> = createRequire(import.meta.url)(path.resolve(modelDir, MODEL_FILES.runtime));
+  if (!isOnnxRuntime(loaded)) throw new Error('onnxruntime-node loaded without its inference API');
+  return loaded;
 };
 
 export interface SafetyScore {
@@ -72,8 +74,8 @@ export const createSafetyInput = (modelDir: string) => {
 const sigmoid = (logit: number) => 1 / (1 + Math.exp(-logit));
 
 export const createSafetyEngine = async (modelDir: string) => {
-  const { InferenceSession, Tensor } = loadOnnxRuntime();
   const { version, threshold } = readJson(modelDir, MODEL_FILES.manifest, manifestSchema);
+  const { InferenceSession, Tensor } = loadOnnxRuntime(modelDir);
   const render = createSafetyInput(modelDir);
   const encode = createSafetyTokenizer(modelDir);
   const session = await InferenceSession.create(path.join(modelDir, MODEL_FILES.model), {

@@ -22,9 +22,6 @@ COPY . .
 # so the runtime stage can copy the output.
 RUN bun run --cwd packages/sdk build
 RUN bun run build:web
-# The local safety model's runtime ships with the desktop app only. Its binaries
-# for every platform are 295 MB, and the image copies node_modules whole.
-RUN rm -rf node_modules/.bun/onnxruntime-node@*
 
 FROM node:26-slim AS node-runtime
 

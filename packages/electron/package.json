@@ -12,7 +12,6 @@
     "electron-context-menu": "^4.1.2",
     "electron-log": "^5.4.3",
     "electron-updater": "^6.8.3",
-    "onnxruntime-node": "1.31.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
@@ -74,8 +73,7 @@
       "node_modules/@openchamber/web/build/server/lib/git/ssh-wrapper-runtime.js",
       "node_modules/@openchamber/web/build/server/lib/git/repository-credential-helper.js",
       "node_modules/@openchamber/web/build/server/lib/git/repository-credential-helper-runtime.js",
-      "**/node_modules/piper-phonemize-node/espeak-ng-data/**/*",
-      "**/node_modules/onnxruntime-node/bin/**/*"
+      "**/node_modules/piper-phonemize-node/espeak-ng-data/**/*"
     ],
     "files": [
       "dist-bundle/entry.mjs",
@@ -100,8 +98,6 @@
       "!**/node_modules/7zip-bin/!(${os})/**/*",
       "!**/node_modules/7zip-bin/win/!(${arch}){,/**}",
       "!node_modules/node-pty/prebuilds/!(${platform}-${arch}){,/**}",
-      "!**/node_modules/onnxruntime-node/bin/napi-v6/!(${platform}){,/**}",
-      "!**/node_modules/onnxruntime-node/bin/napi-v6/${platform}/!(${arch}){,/**}",
       "!**/node_modules/@vscode/ripgrep-*{,/**}",
       "!**/node_modules/@lydell/node-pty*{,/**}",
       "!**/node_modules/@parcel/watcher*{,/**}",

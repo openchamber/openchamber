@@ -87,12 +87,14 @@ describe('the client of the safety model process', () => {
 });
 
 describe('the safety model process itself', () => {
-  it('answers an action with an error when the model files are not there, and stays up for the next one', async () => {
+  it('answers an action with an error when the model files or the runtime beside them are not there, and stays up for the next one', async () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-safety-model-'));
     const client = createSafetyModelClient({ modelDir: empty, requestTimeoutMs: 20_000 });
     try {
       await expect(client.judge(action)).rejects.toThrow('manifest.json');
       await expect(client.judge(action)).rejects.toThrow('manifest.json');
+      fs.writeFileSync(path.join(empty, 'manifest.json'), JSON.stringify({ version: 'test', threshold: 0.5 }));
+      await expect(client.judge(action)).rejects.toThrow(path.join(empty, 'runtime', 'node_modules', 'onnxruntime-node'));
     } finally {
       client.close();
       fs.rmSync(empty, { recursive: true, force: true });
