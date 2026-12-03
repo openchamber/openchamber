@@ -43,8 +43,9 @@ function useContainerStates(provider: string, instance: string | undefined, cont
 export const SourceBoardTrackerStatus: React.FC<{ item: TrackerItemSummary; onChanged: () => void }> = ({ item, onChanged }) => {
     const { t } = useI18n();
     const { trackers } = useRuntimeAPIs();
-    const canUpdate = useTrackerDescriptor(item.provider).capabilities.stateUpdate;
-    const states = useContainerStates(item.provider, item.instance, item.container?.id ?? null, canUpdate);
+    const site = item.instance ?? null;
+    const canUpdate = useTrackerDescriptor(item.provider).capabilities.stateUpdate && site !== null;
+    const states = useContainerStates(item.provider, site ?? undefined, item.container?.id ?? null, canUpdate);
     const [updating, setUpdating] = React.useState(false);
     const currentId = item.state?.id ?? null;
     const look = trackerStateGlyph(item.state?.category);
@@ -59,7 +60,7 @@ export const SourceBoardTrackerStatus: React.FC<{ item: TrackerItemSummary; onCh
         if (stateId === currentId || updating) return;
         setUpdating(true);
         try {
-            const result = await trackers.updateState(item.provider, { id: item.id, stateId, instance: item.instance });
+            const result = await trackers.updateState(item.provider, { id: item.id, stateId, instance: site });
             if (!result.connected || !result.item) {
                 toast.error(t('sourceBoard.toast.statusUpdateFailed'));
                 return;
