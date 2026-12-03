@@ -19,7 +19,7 @@ import type { LegacyZoneSizes, UIStore } from './types';
 const uiStorePersistOptions = {
   name: 'ui-store',
   storage: createDeferredSafeJSONStorage(),
-  version: 32,
+  version: 33,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
@@ -42,10 +42,9 @@ const uiStorePersistOptions = {
       state.contextEditorTreeWidth = DEFAULT_CONTEXT_EDITOR_TREE_WIDTH;
     }
 
-    if (version < 31) {
-      if (state.activityRenderMode === 'text') state.keepEarlierReplies = true;
-      delete state.activityRenderMode;
-    }
+    if (version < 31) delete state.activityRenderMode;
+
+    if (version < 33) state.keepEarlierReplies = true;
 
     if (version < 30) {
       state.chatWidth = state.wideChatLayoutEnabled === true ? 'wider' : 'default';

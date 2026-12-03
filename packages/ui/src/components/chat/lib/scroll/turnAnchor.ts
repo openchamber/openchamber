@@ -8,6 +8,9 @@ export const OWN_ANSWER_TURN = 'data-own-answer-turn';
 const MAX_HOPS = 64;
 const TOP_GAP_PX = 12;
 const ANSWER_PEEK_PX = 96;
+const SLIDE_MS = 280;
+const SLIDE_MAX_PX = 240;
+const SLIDE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 const turnList = (scroller: HTMLElement): HTMLElement | null => {
     const list = scroller.firstElementChild?.children[1];
@@ -111,6 +114,16 @@ export const takeNewPromptTurn = (scroller: HTMLElement): boolean => {
     return seen !== null && followsTurn(scroller, seen) && (last.hasAttribute(OWN_ANSWER_TURN) || last.querySelector('[data-turn-id] [data-user-message-bubble]') !== null);
 };
 
+const slides = new WeakMap<HTMLElement, Animation>();
+
+const anchorLine = (list: HTMLElement, anchor: HTMLElement) => {
+    const tail = list.hasAttribute(TAILED) ? anchor.querySelector(`:scope > [${TAIL}]`) : null;
+    return {
+        y: tail ? tail.getBoundingClientRect().bottom : anchor.getBoundingClientRect().top,
+        gap: tail || anchor.hasAttribute(OWN_ANSWER_TURN) ? ANSWER_PEEK_PX : TOP_GAP_PX,
+    };
+};
+
 export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean): number | null => {
     const list = turnList(scroller);
     if (!list) return null;
@@ -132,14 +145,52 @@ export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean): numb
         if (last) clearSpacer(last);
         return null;
     }
-    const tail = list.hasAttribute(TAILED) ? anchor.querySelector(`:scope > [${TAIL}]`) : null;
-    if (list.hasAttribute(TAILED) && !tail) list.removeAttribute(TAILED);
-    const gap = tail || anchor.hasAttribute(OWN_ANSWER_TURN) ? ANSWER_PEEK_PX : TOP_GAP_PX;
-    const anchorY = tail ? tail.getBoundingClientRect().bottom : anchor.getBoundingClientRect().top;
-    const height = Math.max(0, Math.round(visibleHeight(scroller) - gap - (last.getBoundingClientRect().top - anchorY)));
+    if (list.hasAttribute(TAILED) && !anchor.querySelector(`:scope > [${TAIL}]`)) list.removeAttribute(TAILED);
+    const { y, gap } = anchorLine(list, anchor);
+    const height = Math.max(0, Math.round(visibleHeight(scroller) - gap - (last.getBoundingClientRect().top - y)));
     const value = height > 0 ? `${height}px` : '';
     if (last.style.minHeight !== value) last.style.minHeight = value;
     if (height > 0) last.setAttribute(SPACER, '');
     else last.removeAttribute(SPACER);
-    return anchorY - scroller.getBoundingClientRect().top + scroller.scrollTop - gap;
+    return y - scroller.getBoundingClientRect().top + scroller.scrollTop - gap;
+};
+
+const turnAnchorTop = (scroller: HTMLElement): number | null => {
+    const list = turnList(scroller);
+    const anchorId = list?.getAttribute(ANCHOR) ?? null;
+    if (!list || anchorId === null) return null;
+    let node = list.lastElementChild;
+    for (let hops = 0; node && hops < MAX_HOPS; hops += 1, node = node.previousElementSibling) {
+        if (!(node instanceof HTMLElement) || node.getAttribute(TURN) !== anchorId) continue;
+        const { y, gap } = anchorLine(list, node);
+        return y - scroller.getBoundingClientRect().top + scroller.scrollTop - gap;
+    }
+    return null;
+};
+
+export const stopJumpSlide = (scroller: HTMLElement): void => {
+    slides.get(scroller)?.cancel();
+    slides.delete(scroller);
+};
+
+export const holdAnchoredEnd = (scroller: HTMLElement): void => {
+    if (slides.get(scroller)?.playState === 'running') return;
+    const anchorTop = turnAnchorTop(scroller);
+    const end = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    if (anchorTop === null || end - anchorTop > 1 || end - scroller.scrollTop <= 1) return;
+    scroller.scrollTop = end;
+};
+
+export const jumpTo = (scroller: HTMLElement, top: number, slide: boolean): void => {
+    stopJumpSlide(scroller);
+    const before = scroller.scrollTop;
+    scroller.scrollTop = top;
+    const delta = scroller.scrollTop - before;
+    const list = turnList(scroller);
+    if (!slide || !list || Math.abs(delta) < 1) return;
+    const from = Math.sign(delta) * Math.min(Math.abs(delta), SLIDE_MAX_PX, scroller.clientHeight / 3);
+    slides.set(scroller, list.animate(
+        [{ transform: `translateY(${from}px)` }, { transform: 'translateY(0)' }],
+        { duration: SLIDE_MS, easing: SLIDE_EASING },
+    ));
 };

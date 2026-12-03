@@ -9,8 +9,7 @@ afterEach(() => {
 });
 
 const rehydrate = async (version: number, activityRenderMode: string) => {
-  const { keepEarlierReplies: _unset, ...initial } = useUIStore.getInitialState();
-  useUIStore.setState({ keepEarlierReplies: false });
+  const initial = { ...useUIStore.getInitialState(), keepEarlierReplies: false };
   useUIStore.persist.setOptions({ storage: {
     getItem: () => ({ version, state: JSON.parse(JSON.stringify({ ...initial, activityRenderMode })) }),
     setItem: () => undefined,
@@ -21,17 +20,18 @@ const rehydrate = async (version: number, activityRenderMode: string) => {
   return { keepEarlierReplies: state.keepEarlierReplies, staleMode: 'activityRenderMode' in state };
 };
 
-describe('removed activity modes', () => {
-  test('folds earlier replies for a new user', () => {
-    expect(useUIStore.getInitialState().keepEarlierReplies).toBe(false);
+describe('earlier replies stay open by default', () => {
+  test('keeps earlier replies open for a new user', () => {
+    expect(useUIStore.getInitialState().keepEarlierReplies).toBe(true);
   });
 
-  test('keeps earlier replies open for a store saved in Show notes mode', async () => {
+  test('turns it on once for a store saved before the default changed, and drops the stale mode', async () => {
     expect(await rehydrate(30, 'text')).toEqual({ keepEarlierReplies: true, staleMode: false });
+    expect(await rehydrate(30, 'collapsed')).toEqual({ keepEarlierReplies: true, staleMode: false });
+    expect(await rehydrate(32, 'collapsed')).toEqual({ keepEarlierReplies: true, staleMode: true });
   });
 
-  test('leaves earlier replies folded for a store saved in any other mode', async () => {
-    expect(await rehydrate(30, 'summary')).toEqual({ keepEarlierReplies: false, staleMode: false });
-    expect(await rehydrate(30, 'collapsed')).toEqual({ keepEarlierReplies: false, staleMode: false });
+  test('keeps the choice of a store saved since', async () => {
+    expect(await rehydrate(33, 'collapsed')).toEqual({ keepEarlierReplies: false, staleMode: true });
   });
 });

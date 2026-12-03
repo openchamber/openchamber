@@ -125,9 +125,9 @@
       "id": "live",
       "name": "A streaming answer",
       "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/chat/lib/turns/streamingTailEntry.ts", "packages/ui/src/components/chat/message/parts/AssistantTextPart.tsx", "packages/ui/src/components/chat/components/ScrollToBottomButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/hooks/useChatTimelineScroll.ts", "packages/ui/src/components/chat/lib/scroll/followScroll.ts", "packages/ui/src/components/chat/lib/scroll/turnAnchor.ts"],
-      "what": "While the agent answers, the text grows in place and the composer shows Stop. A reply taller than the screen stops the follow at its start and offers Scroll to bottom. While the view follows it, the transcript fades out above the composer.",
+      "what": "While the agent answers, the text grows in place and the composer shows Stop. A reply taller than the screen stops the follow at its start and offers Scroll to bottom. While the view follows it, the transcript fades out above the composer. A prompt steered into a running reply takes the top of the screen at once and stays there while the reply it interrupts keeps growing above it.",
       "reach": "Send a prompt to a model that streams for a few seconds, watch the open session.",
-      "proof": "Stop shows during the stream; after it the reply's start is on screen, Scroll to bottom is offered and brings the reply's last sentence into view. The fade is on while the reply streams and the view follows, off as soon as the reader scrolls away, and off once the reply ends.",
+      "proof": "Stop shows during the stream; after it the reply's start is on screen, Scroll to bottom is offered and brings the reply's last sentence into view. The fade is on while the reply streams and the view follows, off as soon as the reader scrolls away, and off once the reply ends. A steered prompt is on screen when it is sent, when the reply above it has finished, and after its own answer.",
       "scenarios": [
         {
           "id": "stream",
@@ -147,6 +147,44 @@
             {"do": "click", "on": "chat.scrollToBottom"},
             {"do": "see", "on": "chat.message", "text": "Fixture stream", "inView": true},
             {"do": "gone", "on": "chat.scrollToBottom"}
+          ]
+        },
+        {
+          "id": "queue-takes-top",
+          "kind": "path",
+          "title": "A queued prompt takes the top when the long reply before it ends",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat queue anchor"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Stream something", "model": "perf/stream-300cps", "wait": false},
+            {"do": "see", "on": "composer.stop"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "queued behind the stream"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "composer.queue", "text": "queued behind the stream"},
+            {"do": "gone", "on": "composer.queue", "timeout": 120},
+            {"do": "see", "on": "chat.userBubble", "text": "queued behind the stream", "inView": true},
+            {"do": "session.idle", "session": "s", "timeout": 60},
+            {"do": "see", "on": "chat.userBubble", "text": "queued behind the stream", "inView": true}
+          ]
+        },
+        {
+          "id": "steer-holds",
+          "kind": "path",
+          "title": "A prompt steered into a streaming reply takes the top and stays in view while the reply grows above it",
+          "steps": [
+            {"do": "session.create", "as": "s", "title": "Chat steer"},
+            {"do": "open", "session": "s"},
+            {"do": "session.send", "session": "s", "prompt": "Stream something", "model": "perf/stream-300cps", "wait": false},
+            {"do": "see", "on": "composer.stop"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "steer into the stream"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "composer.queue", "text": "steer into the stream"},
+            {"do": "click", "on": "composer.queueButton", "text": "send"},
+            {"do": "see", "on": "chat.userBubble", "text": "steer into the stream", "inView": true},
+            {"do": "session.idle", "session": "s", "timeout": 120},
+            {"do": "see", "on": "chat.userBubble", "text": "steer into the stream", "inView": true}
           ]
         },
         {
@@ -715,6 +753,7 @@
           "kind": "path",
           "title": "A subagent row opens to the subagent's answer, and its arrow opens the subagent's session",
           "steps": [
+            {"do": "settings", "values": {"keepEarlierReplies": false}},
             {"do": "session.create", "as": "s", "title": "Tools subagent"},
             {"do": "session.send", "session": "s", "prompt": "Ask a subagent about the TypeScript bump."},
             {"do": "open", "session": "s"},
