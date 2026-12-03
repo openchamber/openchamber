@@ -9,7 +9,7 @@ export const startMenuShortcutPath = (appDataDir, productName) => path.win32.joi
   appDataDir, 'Microsoft', 'Windows', 'Start Menu', 'Programs', `${productName}.lnk`,
 );
 
-export const programsFolderFromRegQuery = (output) => /^\s*Programs\s+REG_\w+\s+(.+?)\s*$/m.exec(output)?.[1] ?? null;
+const programsFolderFromRegQuery = (output) => /^\s*Programs\s+REG_\w+\s+(.+?)\s*$/m.exec(output)?.[1] ?? null;
 
 export const resolveStartMenuShortcutPath = ({ appDataDir, productName, run = execFile }) => new Promise((resolve) => {
   const fallback = startMenuShortcutPath(appDataDir, productName);

@@ -64,7 +64,7 @@ export const resolveNotifierPath = ({ packaged, resourcesPath, mainDirectory, pl
 
 const requireBuiltin = createRequire(import.meta.url);
 
-export const installedAppIdentity = (resourcesPath) => {
+const installedAppIdentity = (resourcesPath) => {
   if (!resourcesPath) return null;
   try {
     const stat = requireBuiltin('original-fs').statSync(path.join(resourcesPath, 'app.asar'));

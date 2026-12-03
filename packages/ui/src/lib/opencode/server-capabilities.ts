@@ -3,8 +3,8 @@ import { runtimeFetch } from "@/lib/runtime-fetch"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { waitAtMost } from "@/lib/timing/waitAtMost"
 
-export const PART_SHELLS_CAPABILITY = "api.message-part-shells.v1"
-export const COLD_MESSAGE_WINDOW_CAPABILITY = "api.cold-message-window.v1"
+const PART_SHELLS_CAPABILITY = "api.message-part-shells.v1"
+const COLD_MESSAGE_WINDOW_CAPABILITY = "api.cold-message-window.v1"
 export const ROOTS_ONLY_CAPABILITY = "api.session-roots-only.v1"
 export const ROOTS_ONLY_HEADER = "x-openchamber-roots-only"
 

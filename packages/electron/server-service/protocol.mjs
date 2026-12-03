@@ -60,7 +60,7 @@ export const serviceInfoSchema = z.object({
   error: z.string().nullable(),
 });
 
-export const messageSchema = z.discriminatedUnion('t', [
+const messageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('challenge'), nonce: z.string().min(1), observers: z.literal(true).optional() }),
   z.object({ t: z.literal('hello'), protocol: z.number().int(), nonce: z.string().min(1), proof: z.string().min(1), role: z.enum(['main', 'observer']).optional() }),
   z.object({ t: z.literal('welcome'), proof: z.string().min(1), info: serviceInfoSchema }),

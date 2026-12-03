@@ -22,11 +22,11 @@ const agentLaunchSchema = z.object({
   env: z.record(z.string(), z.string()).optional().default({}),
 });
 
-export const bundleContentsOf = (mainExecutable) => path.resolve(mainExecutable, '..', '..');
+const bundleContentsOf = (mainExecutable) => path.resolve(mainExecutable, '..', '..');
 
-export const bundleContentsOfHelper = (helperExecutable) => path.resolve(helperExecutable, '..', '..', '..', '..', '..');
+const bundleContentsOfHelper = (helperExecutable) => path.resolve(helperExecutable, '..', '..', '..', '..', '..');
 
-export const readBundleIdentifier = (contents) => {
+const readBundleIdentifier = (contents) => {
   try {
     const plist = fs.readFileSync(path.join(contents, 'Info.plist'), 'utf8');
     return /<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1] ?? null;
@@ -35,7 +35,7 @@ export const readBundleIdentifier = (contents) => {
   }
 };
 
-export const agentLaunchPath = (bundleId, home = os.homedir()) => path.join(home, 'Library', 'Application Support', bundleId, AGENT_LAUNCH_FILE);
+const agentLaunchPath = (bundleId, home = os.homedir()) => path.join(home, 'Library', 'Application Support', bundleId, AGENT_LAUNCH_FILE);
 
 export const findAgentServiceName = (contents) => {
   try {

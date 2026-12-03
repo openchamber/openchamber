@@ -1,6 +1,6 @@
 import { normalizeMenuLocale } from '../menu-locales.mjs';
 
-export const SERVER_SERVICE_LOCALE_DICTIONARIES = {
+const SERVER_SERVICE_LOCALE_DICTIONARIES = {
   en: {
     quitAndStop: 'Quit and Stop Server',
   },

@@ -82,7 +82,7 @@ const resolveSeedDirectory = (sessionId: string): string | null => {
   return getAllSyncSessionMap().get(sessionId)?.directory ?? null;
 };
 
-export type BootStatusSeed = { apply: () => void; finish: () => Promise<void>; dispose: () => void };
+type BootStatusSeed = { apply: () => void; finish: () => Promise<void>; dispose: () => void };
 
 const pushStatus = (eventsByDirectory: Map<string, SyncEvent[]>, directory: string, sessionID: string, type: 'busy' | 'idle') => {
   const events = eventsByDirectory.get(directory) ?? [];
