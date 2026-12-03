@@ -95,7 +95,6 @@ test('the native live row takes over the approval from the footer while the snap
     const geometry = spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 720, 600));
     const run = runOf('streaming');
     seedRuns([run]);
-    useUIStore.setState({ activityRenderMode: 'summary' });
     const user: ChatMessageEntry = {
         info: { id: 'prompt', role: 'user', sessionID: sessionId, time: { created: 1 } },
         parts: [{ type: 'text', id: 'request', sessionID: sessionId, messageID: 'prompt', text: 'Request' }],
@@ -116,8 +115,6 @@ test('the native live row takes over the approval from the footer while the snap
         await act(async () => store.setState({ part: { [step.info.id]: [...step.parts, proposal(run.id, step.info.id)] } }));
         expect(step.parts).toHaveLength(1);
         expect(host.querySelectorAll('[data-turn-row] [data-component="workflow-run"]')).toHaveLength(1);
-        expect(cards()).toHaveLength(1);
-        await act(async () => useUIStore.setState({ activityRenderMode: 'collapsed' }));
         expect(cards()).toHaveLength(1);
         await draw([user, step, progress('next-step')]);
         expect(host.querySelectorAll('[data-turn-row] [data-component="workflow-run"]')).toHaveLength(1);

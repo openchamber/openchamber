@@ -3,7 +3,7 @@ import type { DesktopSettings } from '@/lib/desktop';
 type SettingsKey = keyof DesktopSettings;
 type SettingsValue = DesktopSettings[SettingsKey];
 
-const READ_FROM_LEGACY_VALUES: ReadonlySet<SettingsKey> = new Set<SettingsKey>(['activityRenderMode', 'chatRenderMode', 'keepEarlierReplies']);
+const READ_FROM_LEGACY_VALUES: ReadonlySet<SettingsKey> = new Set<SettingsKey>(['keepEarlierReplies']);
 
 export const isReadFromLegacyValue = (key: SettingsKey): boolean => READ_FROM_LEGACY_VALUES.has(key);
 

@@ -5,6 +5,7 @@ import { assistantTextSegments, flattenAssistantTextParts } from '@/lib/messages
 import { findCatalogModel, type FilePart, type Part } from '@/lib/opencode/model';
 import { useSelectionStore } from '@/sync/selection-store';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
+import type { MessageSlice } from '../../../lib/turns/timelineRows';
 import type { ChatMessageEntry, TurnGroupingContext } from '../../../lib/turns/types';
 import { INLINE_MESSAGE_ACTIONS_CLASS_NAME } from '../../../message/body/messageBodyStyles';
 import { copyAssistantText } from '../../../message/copyAssistantText';
@@ -18,13 +19,14 @@ import type { NativeContext, NativeView } from '../types';
 import { createMessagePopup } from '../messagePopup';
 import { createAssistantActions } from './assistantActions';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
-import { createAssistantParts, type AssistantRowValues } from './assistantParts';
+import { createAssistantParts } from './assistantParts';
 import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
 import { createAssistantFiles } from './assistantFiles';
 import { formatMinutesOrHours } from '@/lib/timeFormat';
 
-export type AssistantMessageInput = AssistantRowValues & {
+export type AssistantMessageInput = {
+    slice?: MessageSlice | null;
     message: ChatMessageEntry;
     nextMessage?: ChatMessageEntry;
     turnGroupingContext?: TurnGroupingContext;
@@ -157,7 +159,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const showActions = Boolean(context.settings?.showSplitAssistantMessageActions && hasText && completed && surface !== 'peek' && !hasFooter);
         if (!showActions) actions.remove();
         const lastTextIndex = parts.update({
-            ...input, messageId: id, sessionId, parts: renderableParts, hasStopFinish: stop, streamPhase: stop ? 'completed' : streamPhase,
+            ...input, messageId: id, sessionId, parts: renderableParts, streamPhase: stop ? 'completed' : streamPhase,
             answerSelectionKey: turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
             actions: showActions ? actions : null,
         }, context);

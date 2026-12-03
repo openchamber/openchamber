@@ -31,8 +31,9 @@ send preview requests through the message's list overlay.
   leaves it open.
 - The answer selection mark is a direct child of the export source; the
   selection tint and export code look for that relationship.
-- Final activity is removed while collapsed, just as in the React row. The
-  native expanded-tools cache still restores each tool's own open state.
+- The row draws every part of its slice; which messages and slices get a row
+  is the row build's decision (`lib/turns/timelineRows.ts`). The native
+  expanded-tools cache restores each tool's own open state.
 - A cached assistant answer keeps the same action availability as a loaded
   assistant answer. The pending-steer and cached history action restrictions
   belong to prompt rows.

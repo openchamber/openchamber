@@ -2,6 +2,8 @@
 export const chatExchangeI18n = {
   en: {
     'chat.exchange.earlier': '{count} earlier replies',
+    'chat.exchange.hiddenSteps': '{count} folded',
+    'chat.exchange.worked': 'Worked',
     'chat.exchange.noAnswer': 'No reply',
     'chat.exchange.unread': 'unread',
     'chat.exchange.wake': 'Background event',
@@ -16,6 +18,8 @@ export const chatExchangeI18n = {
   },
   uk: {
     'chat.exchange.earlier': 'Раніших відповідей: {count}',
+    'chat.exchange.hiddenSteps': 'згорнуто: {count}',
+    'chat.exchange.worked': 'Виконано',
     'chat.exchange.noAnswer': 'Без відповіді',
     'chat.exchange.unread': 'не прочитано',
     'chat.exchange.wake': 'Фонова подія',
@@ -30,6 +34,8 @@ export const chatExchangeI18n = {
   },
   de: {
     'chat.exchange.earlier': '{count} frühere Antworten',
+    'chat.exchange.hiddenSteps': '{count} eingeklappt',
+    'chat.exchange.worked': 'Erledigt',
     'chat.exchange.noAnswer': 'Keine Antwort',
     'chat.exchange.unread': 'ungelesen',
     'chat.exchange.wake': 'Hintergrundereignis',
@@ -44,6 +50,8 @@ export const chatExchangeI18n = {
   },
   es: {
     'chat.exchange.earlier': '{count} respuestas anteriores',
+    'chat.exchange.hiddenSteps': '{count} plegados',
+    'chat.exchange.worked': 'Hecho',
     'chat.exchange.noAnswer': 'Sin respuesta',
     'chat.exchange.unread': 'sin leer',
     'chat.exchange.wake': 'Evento en segundo plano',
@@ -58,6 +66,8 @@ export const chatExchangeI18n = {
   },
   fr: {
     'chat.exchange.earlier': '{count} réponses précédentes',
+    'chat.exchange.hiddenSteps': '{count} repliés',
+    'chat.exchange.worked': 'Terminé',
     'chat.exchange.noAnswer': 'Pas de réponse',
     'chat.exchange.unread': 'non lu',
     'chat.exchange.wake': 'Événement en arrière-plan',
@@ -72,6 +82,8 @@ export const chatExchangeI18n = {
   },
   pl: {
     'chat.exchange.earlier': 'Wcześniejsze odpowiedzi: {count}',
+    'chat.exchange.hiddenSteps': 'zwinięte: {count}',
+    'chat.exchange.worked': 'Wykonano',
     'chat.exchange.noAnswer': 'Brak odpowiedzi',
     'chat.exchange.unread': 'nieprzeczytane',
     'chat.exchange.wake': 'Zdarzenie w tle',
@@ -86,6 +98,8 @@ export const chatExchangeI18n = {
   },
   'pt-BR': {
     'chat.exchange.earlier': '{count} respostas anteriores',
+    'chat.exchange.hiddenSteps': '{count} recolhidos',
+    'chat.exchange.worked': 'Concluído',
     'chat.exchange.noAnswer': 'Sem resposta',
     'chat.exchange.unread': 'não lida',
     'chat.exchange.wake': 'Evento em segundo plano',
@@ -100,6 +114,8 @@ export const chatExchangeI18n = {
   },
   nl: {
     'chat.exchange.earlier': '{count} eerdere antwoorden',
+    'chat.exchange.hiddenSteps': '{count} ingeklapt',
+    'chat.exchange.worked': 'Klaar',
     'chat.exchange.noAnswer': 'Geen antwoord',
     'chat.exchange.unread': 'ongelezen',
     'chat.exchange.wake': 'Achtergrondgebeurtenis',
@@ -114,6 +130,8 @@ export const chatExchangeI18n = {
   },
   tr: {
     'chat.exchange.earlier': 'Önceki yanıt: {count}',
+    'chat.exchange.hiddenSteps': '{count} daraltıldı',
+    'chat.exchange.worked': 'Tamamlandı',
     'chat.exchange.noAnswer': 'Yanıt yok',
     'chat.exchange.unread': 'okunmadı',
     'chat.exchange.wake': 'Arka plan olayı',
@@ -128,6 +146,8 @@ export const chatExchangeI18n = {
   },
   ja: {
     'chat.exchange.earlier': '以前の返信 {count} 件',
+    'chat.exchange.hiddenSteps': '{count} 件を折りたたみ',
+    'chat.exchange.worked': '作業完了',
     'chat.exchange.noAnswer': '返信なし',
     'chat.exchange.unread': '未読',
     'chat.exchange.wake': 'バックグラウンドイベント',
@@ -142,6 +162,8 @@ export const chatExchangeI18n = {
   },
   ko: {
     'chat.exchange.earlier': '이전 답변 {count}개',
+    'chat.exchange.hiddenSteps': '{count}개 접힘',
+    'chat.exchange.worked': '작업 완료',
     'chat.exchange.noAnswer': '답변 없음',
     'chat.exchange.unread': '읽지 않음',
     'chat.exchange.wake': '백그라운드 이벤트',
@@ -156,6 +178,8 @@ export const chatExchangeI18n = {
   },
   'zh-CN': {
     'chat.exchange.earlier': '{count} 条较早的回复',
+    'chat.exchange.hiddenSteps': '已折叠 {count} 项',
+    'chat.exchange.worked': '已完成',
     'chat.exchange.noAnswer': '没有回复',
     'chat.exchange.unread': '未读',
     'chat.exchange.wake': '后台事件',
@@ -170,6 +194,8 @@ export const chatExchangeI18n = {
   },
   'zh-TW': {
     'chat.exchange.earlier': '{count} 則較早的回覆',
+    'chat.exchange.hiddenSteps': '已摺疊 {count} 項',
+    'chat.exchange.worked': '已完成',
     'chat.exchange.noAnswer': '沒有回覆',
     'chat.exchange.unread': '未讀',
     'chat.exchange.wake': '背景事件',
@@ -184,6 +210,8 @@ export const chatExchangeI18n = {
   },
   ar: {
     'chat.exchange.earlier': 'ردود سابقة: {count}',
+    'chat.exchange.hiddenSteps': 'مطوية: {count}',
+    'chat.exchange.worked': 'تم العمل',
     'chat.exchange.noAnswer': 'لا يوجد رد',
     'chat.exchange.unread': 'غير مقروء',
     'chat.exchange.wake': 'حدث في الخلفية',
@@ -198,6 +226,8 @@ export const chatExchangeI18n = {
   },
   he: {
     'chat.exchange.earlier': 'תשובות קודמות: {count}',
+    'chat.exchange.hiddenSteps': 'מקופלים: {count}',
+    'chat.exchange.worked': 'הושלם',
     'chat.exchange.noAnswer': 'אין תשובה',
     'chat.exchange.unread': 'לא נקרא',
     'chat.exchange.wake': 'אירוע רקע',

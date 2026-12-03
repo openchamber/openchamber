@@ -166,9 +166,9 @@ Three ways to put React into the transcript, chosen by what the piece is:
      across two slices of one answer stays with that answer, and prompts and
      page cards (their own quote roots) are not taken. Read aloud uses the
      selected message. An open quote comment re-resolves its range from the
-     anchor when the answer body is drawn again (`useCommentAnchorRestore`),
-     and a menu over a folded step holds the fold's trim through the fold
-     registry (`foldInteractionOf`), as the menu inside the fold did. No
+     anchor when the answer body is drawn again (`useCommentAnchorRestore`).
+     A turn whose rows hold a selection or an editor keeps them through the
+     row build (`isTurnHeld` in `timeline/useSupersededTurns.ts`). No
      selection menu per message. A version that remounted one menu for the
      answer under the pointer was tried and dropped: the new instance
      installed its listeners after the first `mousedown`.
@@ -208,9 +208,9 @@ Rules shared by all three:
   `[data-oc-island]` as transparent; `isInsideIsland(node, root)` tells native
   code whether a node belongs to an island under its own root.
 - Context an island needs beyond the chat's providers goes in through a
-  decorating sink that wraps each element in a provider (`rows/foldIslands.ts`
-  gives islands inside a fold `LiveActivityInteractionContext`). Islands never
-  read engine objects through module state.
+  decorating sink (an `IslandSink` that wraps each element in a provider
+  before handing it on). No row needs one today. Islands never read engine
+  objects through module state.
 - `IslandHost` is rendered inside the scroll node, so React events from
   islands bubble through the chat's handlers (`focusScrollContainer`).
 - Events: native views bind listeners on their own elements and remove them in

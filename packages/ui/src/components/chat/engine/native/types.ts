@@ -21,7 +21,6 @@ export type NativeContext = {
     readonly settings?: {
         readonly showToolFileIcons?: boolean;
         readonly showReasoningTraces?: boolean;
-        readonly showLiveActivityPreview?: boolean;
         readonly collapsibleThinkingBlocks?: boolean;
         readonly showSplitAssistantMessageActions?: boolean;
         readonly collapsibleUserMessages?: boolean;

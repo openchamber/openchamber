@@ -9,8 +9,6 @@ const { ParityHarness, parityHtml } = await import('./testing/parity');
 const { default: ChatMessage } = await import('../../ChatMessage');
 const { createNativeUserMessage } = await import('./user/userMessage');
 const { createNativeAssistantMessage } = await import('./assistant/assistantMessage');
-const { TurnPagesView } = await import('./rows/turnPages');
-const { ShownPartCard } = await import('../../message/parts/ShownToolCard');
 const { writeExpandedToolsCache } = await import('../../message/expandedToolsCache');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { loadMarkdownRendererModule } = await import('../../markdownRendererLoader');
@@ -126,58 +124,3 @@ for (const path of ['user tile', 'user citation', 'assistant attachment', 'expan
         }
     });
 }
-
-test('a hoisted generated image uses the row overlay without changing the card or gallery', async () => {
-    const harness = new ParityHarness(sessionID);
-    const pages = new TurnPagesView();
-    const part: ToolPart = {
-        type: 'tool', tool: 'openchamber_image', id: 'generated', callID: 'generated', sessionID, messageID: 'shown',
-        state: { status: 'completed', input: {}, time: { start: time.created, end: time.completed },
-            output: JSON.stringify({ ok: true, action: 'image.generate', data: { images: [{ path: image.url }] } }) },
-    };
-    const openImage = async (root: Element) => {
-        const img = root.querySelector('img');
-        if (!img) throw new Error(`Missing generated image: ${root.innerHTML}`);
-        Object.defineProperties(img, { naturalWidth: { value: 100 }, naturalHeight: { value: 100 } });
-        await act(async () => img.dispatchEvent(new Event('load')));
-        const opener = button(root, 'button[data-oc-media-gallery]');
-        await act(async () => opener.click());
-        return opener;
-    };
-    const observer = window.IntersectionObserver;
-    Object.defineProperty(window, 'IntersectionObserver', { configurable: true, value: undefined });
-    try {
-        useUIStore.setState({ isImagePreviewOpen: false });
-        const context = await harness.render(<div className="chat-message-column"><ShownPartCard part={part} /></div>);
-        await harness.commit(() => {
-            pages.update({ pages: [part], shownPartStreamPhase: () => 'completed' }, context);
-            harness.native.append(pages.element);
-        });
-        expect(harness.nativeHtml()).toBe(harness.oracleHtml());
-        const holds: HTMLElement[] = [];
-        let released = 0;
-        harness.hub.setRowHolder((anchor) => {
-            holds.push(anchor);
-            return () => { released += 1; };
-        });
-        const oracle = document.querySelector('[data-parity-oracle]');
-        if (!oracle) throw new Error('Missing React card');
-        await openImage(oracle);
-        const expected = previewHtml(imageClose);
-        await act(async () => button(document, imageClose).click());
-        const opener = await openImage(harness.native);
-        expect(harness.hub.getOverlaySnapshot()).toHaveLength(1);
-        expect(holds.length === 1 && holds[0] === pages.element).toBe(true);
-        expect(previewHtml(imageClose)).toBe(expected);
-        await act(async () => { const dismiss = button(document, imageClose); dismiss.focus(); dismiss.click(); });
-        await finishExit();
-        expect(harness.hub.getOverlaySnapshot()).toHaveLength(0);
-        expect(released).toBe(1);
-        expect(document.activeElement === opener).toBe(true);
-    } finally {
-        await harness.commit(() => pages.dispose());
-        await harness.dispose();
-        Object.defineProperty(window, 'IntersectionObserver', { configurable: true, value: observer });
-        useUIStore.setState({ isImagePreviewOpen: false });
-    }
-});

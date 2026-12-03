@@ -9,7 +9,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setTerminalCloseOnExit'
   | 'setTerminalOpenOnProjectAction'
   | 'setShowReasoningTraces'
-  | 'setStreamingAutoFollowEnabled'
   | 'setSessionRecapEnabled'
   | 'setSessionSuggestionEnabled'
   | 'setSessionWorkEnabled'
@@ -22,7 +21,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSessionGoalDefaultBudget'
   | 'setCollapsibleThinkingBlocks'
   | 'setExpandReasoningWhileStreaming'
-  | 'setActivityRenderMode'
   | 'setShowDeletionDialog'
   | 'setAutoDeleteEnabled'
   | 'setMergedWorktreeCleanupEnabled'
@@ -76,7 +74,6 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setSelectionApprovalText'
   | 'setCopyMessagesAsPlainText'
   | 'setShowToolFileIcons'
-  | 'setShowLiveActivityPreview'
   | 'setShowTurnChangedFiles'
   | 'setKeepEarlierReplies'
   | 'setTimeFormatPreference'
@@ -116,10 +113,6 @@ export const createPreferenceActions: UIStoreSlice<
   },
   setShowReasoningTraces: (value) => {
     set({ showReasoningTraces: value });
-  },
-
-  setStreamingAutoFollowEnabled: (value) => {
-    set({ streamingAutoFollowEnabled: value });
   },
 
   setSessionRecapEnabled: (value) => {
@@ -170,10 +163,6 @@ export const createPreferenceActions: UIStoreSlice<
 
   setExpandReasoningWhileStreaming: (value) => {
     set({ expandReasoningWhileStreaming: value });
-  },
-
-  setActivityRenderMode: (value) => {
-    set({ activityRenderMode: value });
   },
 
   setShowDeletionDialog: (value) => {
@@ -396,10 +385,6 @@ export const createPreferenceActions: UIStoreSlice<
 
   setShowToolFileIcons: (value) => {
     set({ showToolFileIcons: value });
-  },
-
-  setShowLiveActivityPreview: (value) => {
-    set({ showLiveActivityPreview: value });
   },
 
   setKeepEarlierReplies: (value) => {

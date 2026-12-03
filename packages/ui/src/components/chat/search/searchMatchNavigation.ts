@@ -46,7 +46,7 @@ const sameMatch = (left: MatchLocator, right: MatchLocator): boolean => (
 );
 
 const mountedRows = (scrollNode: HTMLElement, target: SearchTarget): MessageRow[] => (
-    [...scrollNode.querySelectorAll<HTMLElement>(`[data-message-id="${CSS.escape(target.messageId)}"]:not([data-message-hoisted])`)]
+    [...scrollNode.querySelectorAll<HTMLElement>(`[data-message-id="${CSS.escape(target.messageId)}"]`)]
         .map((element) => {
             const [index, count] = (element.getAttribute('data-message-row') ?? '0/1').split('/').map(Number);
             return { element, index, count, rect: element.getBoundingClientRect() };

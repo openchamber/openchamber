@@ -17,26 +17,21 @@ const rehydrate = async (version: number, activityRenderMode: string) => {
     removeItem: () => undefined,
   } });
   await useUIStore.persist.rehydrate();
-  const { activityRenderMode: mode, keepEarlierReplies } = useUIStore.getState();
-  return { mode, keepEarlierReplies };
+  const state = useUIStore.getState();
+  return { keepEarlierReplies: state.keepEarlierReplies, staleMode: 'activityRenderMode' in state };
 };
 
-describe('activity mode', () => {
-  test('is Grouped with earlier replies folded for a new user', () => {
-    const { activityRenderMode, keepEarlierReplies } = useUIStore.getInitialState();
-    expect({ activityRenderMode, keepEarlierReplies }).toEqual({ activityRenderMode: 'grouped', keepEarlierReplies: false });
+describe('removed activity modes', () => {
+  test('folds earlier replies for a new user', () => {
+    expect(useUIStore.getInitialState().keepEarlierReplies).toBe(false);
   });
 
-  test('turns Show notes into Grouped with earlier replies kept open', async () => {
-    expect(await rehydrate(30, 'text')).toEqual({ mode: 'grouped', keepEarlierReplies: true });
+  test('keeps earlier replies open for a store saved in Show notes mode', async () => {
+    expect(await rehydrate(30, 'text')).toEqual({ keepEarlierReplies: true, staleMode: false });
   });
 
-  test('moves the old Expanded default to Grouped and leaves Collapsed', async () => {
-    expect(await rehydrate(30, 'summary')).toEqual({ mode: 'grouped', keepEarlierReplies: false });
-    expect(await rehydrate(30, 'collapsed')).toEqual({ mode: 'collapsed', keepEarlierReplies: false });
-  });
-
-  test('keeps Expanded chosen after the upgrade', async () => {
-    expect(await rehydrate(31, 'summary')).toEqual({ mode: 'summary', keepEarlierReplies: false });
+  test('leaves earlier replies folded for a store saved in any other mode', async () => {
+    expect(await rehydrate(30, 'summary')).toEqual({ keepEarlierReplies: false, staleMode: false });
+    expect(await rehydrate(30, 'collapsed')).toEqual({ keepEarlierReplies: false, staleMode: false });
   });
 });
