@@ -1,9 +1,7 @@
 import * as React from 'react';
 
-import { Icon } from '@/components/icon/Icon';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { SettingsCheckboxRow, SettingsSection, SETTINGS_OPTION_STACK_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import type { useDesktopServerService } from '@/hooks/useDesktopServerService';
@@ -71,38 +69,6 @@ export const DesktopServerSection: React.FC<DesktopServerSectionProps> = ({ serv
           <span>{statusText}{state === 'restarting' ? <BusyDots /> : null}</span>
         </span>
       )}
-      headerAction={(
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            className="!font-normal"
-            disabled={busy !== null || state !== 'running'}
-            onClick={() => void run('restart', restartDesktopServer, t('settings.openchamber.desktopNetwork.error.restartServerFailed'))}
-          >
-            {t('settings.desktopServer.actions.restart')}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                className="w-6 px-0 text-muted-foreground hover:text-foreground"
-                aria-label={t('settings.desktopServer.actions.moreAria')}
-              >
-                <Icon name="more" className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => void quitAndStopDesktopServer()}>
-                {t('settings.openchamber.desktopNetwork.actions.quitAndStopServer')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
       contentClassName="space-y-3"
     >
       <div className={SETTINGS_OPTION_STACK_CLASS}>
@@ -119,6 +85,27 @@ export const DesktopServerSection: React.FC<DesktopServerSectionProps> = ({ serv
           />
         )}
         {launchAtLogin}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className="!font-normal"
+          disabled={busy !== null || state !== 'running'}
+          onClick={() => void run('restart', restartDesktopServer, t('settings.openchamber.desktopNetwork.error.restartServerFailed'))}
+        >
+          {t('settings.desktopServer.actions.restartServer')}
+        </Button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          className="!font-normal"
+          onClick={() => void quitAndStopDesktopServer()}
+        >
+          {t('settings.openchamber.desktopNetwork.actions.quitAndStopServer')}
+        </Button>
       </div>
       {error ? <p className="typography-micro text-[var(--status-error)]">{error}</p> : null}
     </SettingsSection>
