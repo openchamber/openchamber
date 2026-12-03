@@ -1982,7 +1982,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': 'إعداد خادم MCP جديد',
   'settings.mcp.page.header.transport': 'نقل {type}',
   'settings.mcp.page.transport.local': 'محلي · stdio',
-  'settings.mcp.page.transport.remote': 'بعيد · SSE',
+  'settings.mcp.page.transport.remote': 'بعيد · HTTP',
   'settings.mcp.page.status.label.connected': 'متصل',
   'settings.mcp.page.status.label.failed': 'فشل',
   'settings.mcp.page.status.label.needsAuth': 'يحتاج إلى تفويض',

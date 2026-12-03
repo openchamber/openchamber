@@ -625,7 +625,7 @@ export const settingsDict = {
   'settings.mcp.page.toast.serverNameExists': 'Serwer o tej nazwie już istnieje',
   'settings.mcp.page.toast.unexpectedError': 'Wystąpił błąd',
   'settings.mcp.page.transport.local': 'Lokalny · stdio',
-  'settings.mcp.page.transport.remote': 'Zdalny · SSE',
+  'settings.mcp.page.transport.remote': 'Zdalny · HTTP',
   'settings.mcp.sidebar.actions.addServerTitle': 'Dodaj serwer MCP',
   'settings.mcp.sidebar.actions.refreshStatusAria': 'Odśwież status MCP',
   'settings.mcp.sidebar.actions.refreshStatusTitle': 'Odśwież status MCP',

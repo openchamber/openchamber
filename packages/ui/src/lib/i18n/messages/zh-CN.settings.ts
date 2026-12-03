@@ -1961,7 +1961,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': '配置新的 MCP 服务器',
   'settings.mcp.page.header.transport': '{type} 传输',
   'settings.mcp.page.transport.local': '本地 · stdio',
-  'settings.mcp.page.transport.remote': '远程 · SSE',
+  'settings.mcp.page.transport.remote': '远程 · HTTP',
   'settings.mcp.page.status.label.connected': '已连接',
   'settings.mcp.page.status.label.failed': '失败',
   'settings.mcp.page.status.label.needsAuth': '需要授权',

@@ -1931,7 +1931,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': 'Konfigurieren Sie einen neuen MCP-Server',
   'settings.mcp.page.header.transport': '{type} Transport',
   'settings.mcp.page.transport.local': 'Lokal · stdio',
-  'settings.mcp.page.transport.remote': 'Entfernt · SSE',
+  'settings.mcp.page.transport.remote': 'Entfernt · HTTP',
   'settings.mcp.page.status.label.connected': 'Verbunden',
   'settings.mcp.page.status.label.failed': 'Fehlgeschlagen',
   'settings.mcp.page.status.label.needsAuth': 'Autorisierung erforderlich',

@@ -1845,7 +1845,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': 'Yeni bir MCP sunucusu yapılandır',
   'settings.mcp.page.header.transport': '{type} transport',
   'settings.mcp.page.transport.local': 'Yerel · stdio',
-  'settings.mcp.page.transport.remote': 'Uzak · SSE',
+  'settings.mcp.page.transport.remote': 'Uzak · HTTP',
   'settings.mcp.page.status.label.connected': 'Bağlandı',
   'settings.mcp.page.status.label.failed': 'Başarısız',
   'settings.mcp.page.status.label.needsAuth': 'Yetkilendirme gerekiyor',

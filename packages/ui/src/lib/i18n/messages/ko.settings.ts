@@ -1961,7 +1961,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': '새 MCP 서버를 설정하세요',
   'settings.mcp.page.header.transport': '{type} transport',
   'settings.mcp.page.transport.local': '로컬 · stdio',
-  'settings.mcp.page.transport.remote': '원격 · SSE',
+  'settings.mcp.page.transport.remote': '원격 · HTTP',
   'settings.mcp.page.status.label.connected': '연결됨',
   'settings.mcp.page.status.label.failed': '실패',
   'settings.mcp.page.status.label.needsAuth': '인증 필요',

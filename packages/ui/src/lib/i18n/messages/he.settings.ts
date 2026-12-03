@@ -1982,7 +1982,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': 'הגדרת שרת MCP חדש',
   'settings.mcp.page.header.transport': 'תעבורת {type}',
   'settings.mcp.page.transport.local': 'מקומי · stdio',
-  'settings.mcp.page.transport.remote': 'מרוחק · SSE',
+  'settings.mcp.page.transport.remote': 'מרוחק · HTTP',
   'settings.mcp.page.status.label.connected': 'מחובר',
   'settings.mcp.page.status.label.failed': 'נכשל',
   'settings.mcp.page.status.label.needsAuth': 'נדרש אימות',

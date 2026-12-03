@@ -1994,7 +1994,7 @@ export const settingsDict = {
   'settings.mcp.page.header.configureNewServer': '新しい MCP サーバーを設定',
   'settings.mcp.page.header.transport': '{type} トランスポート',
   'settings.mcp.page.transport.local': 'ローカル · stdio',
-  'settings.mcp.page.transport.remote': 'リモート · SSE',
+  'settings.mcp.page.transport.remote': 'リモート · HTTP',
   'settings.mcp.page.status.label.connected': '接続済み',
   'settings.mcp.page.status.label.failed': '失敗',
   'settings.mcp.page.status.label.needsAuth': '認証が必要',
