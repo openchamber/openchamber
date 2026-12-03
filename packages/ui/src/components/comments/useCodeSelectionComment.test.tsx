@@ -356,17 +356,30 @@ describe('comment on a code selection', () => {
     expect(field?.value).toBe('nice 😄 ');
   });
 
-  test('pressing the editor scrollbar keeps the comment field, a press outside closes it', async () => {
+  test('pressing the editor scrollbar keeps the comment field, and an outside press closes it only when empty', async () => {
     const editor = await render();
     await select(editor, Selection.single(offset(editor.state, 1, 9), offset(editor.state, 1, 14)));
     await act(async () => commentButton()?.click());
-    await write('keep me');
     const thumb = document.body.querySelector('.overlay-scrollbar [data-overlay-scrollbar-thumb]');
     if (!thumb) throw new Error('no editor scrollbar');
     await press(thumb);
+    expect(document.body.querySelector('textarea')).not.toBeNull();
+
+    // Empty field closes on an outside press.
+    await press(document.body);
+    expect(document.body.querySelector('textarea')).toBeNull();
+
+    // Non-empty field stays open on an outside press and closes via its explicit close button.
+    await select(editor, Selection.single(offset(editor.state, 1, 9), offset(editor.state, 1, 14)));
+    await act(async () => commentButton()?.click());
+    await write('keep me');
+    await press(document.body);
     expect(document.body.querySelector('textarea')?.value).toBe('keep me');
 
-    await press(document.body);
+    const closeButton = document.body.querySelector<HTMLButtonElement>('button[aria-label="Cancel"]');
+    expect(closeButton).not.toBeNull();
+    expect(closeButton?.disabled).toBe(false);
+    await act(async () => closeButton?.click());
     expect(document.body.querySelector('textarea')).toBeNull();
   });
 

@@ -16,6 +16,7 @@ interface SelectionCommentInputProps {
 
 export const SelectionCommentInput = ({ value, onChange, onSubmit, onCancel, imagePaste, opening }: SelectionCommentInputProps) => {
     const { t } = useI18n();
+    const hasText = Boolean(value.trim());
     return (
         <div
             className={cn(
@@ -26,6 +27,27 @@ export const SelectionCommentInput = ({ value, onChange, onSubmit, onCancel, ima
                 opening ? 'opacity-0 translate-y-[4px]' : 'opacity-100 translate-y-0'
             )}
         >
+            <HoverTooltip label={t('inlineComment.actions.cancel')}>
+                <button
+                    type="button"
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        onCancel();
+                    }}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onTouchStart={(event) => event.stopPropagation()}
+                    disabled={!hasText}
+                    tabIndex={hasText ? 0 : -1}
+                    aria-hidden={!hasText}
+                    className={cn(
+                        'oc-glass-popover oc-glass-floating absolute -start-1 -top-1 z-10 flex size-5 items-center justify-center rounded-full text-muted-foreground transition-[opacity,transform,color] duration-150 hover:text-foreground',
+                        hasText ? 'scale-100 opacity-100' : 'pointer-events-none scale-75 opacity-0',
+                    )}
+                    aria-label={t('inlineComment.actions.cancel')}
+                >
+                    <Icon name="close" className="size-3" />
+                </button>
+            </HoverTooltip>
             <CommentTextEditor
                 value={value}
                 onChange={onChange}

@@ -318,7 +318,11 @@ export const OfficeArtifact: React.FC<{
   const work = React.useRef<Promise<void>>(Promise.resolve());
   const frameRef = React.useRef<HTMLIFrameElement>(null);
   const [selection, setSelection] = React.useState<{ quote: string; x: number; y: number } | null>(null);
-  const closeSelection = React.useCallback(() => setSelection(null), []);
+  const commentDirty = React.useRef(false);
+  const closeSelection = React.useCallback(() => {
+    commentDirty.current = false;
+    setSelection(null);
+  }, []);
 
   React.useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>) => {
@@ -330,6 +334,7 @@ export const OfficeArtifact: React.FC<{
         if (isOpenableLink(message.data.url)) void openExternalUrl(message.data.url);
         return;
       }
+      if (commentDirty.current) return;
       const { text, place, x, y } = message.data;
       const box = frame.getBoundingClientRect();
       setSelection(text ? { quote: place ? `${place}:\n${text}` : text, x: box.left + x, y: box.top + Math.max(0, y) - 10 } : null);
@@ -439,6 +444,7 @@ export const OfficeArtifact: React.FC<{
           quote={selection.quote}
           fileLabel={path}
           onClose={closeSelection}
+          onDirtyChange={(dirty) => { commentDirty.current = dirty; }}
         />
       ) : null}
     </div>

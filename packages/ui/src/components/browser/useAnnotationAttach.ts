@@ -102,5 +102,6 @@ export const useAnnotationOverlayLabels = (): BrowserAnnotationOverlayLabels => 
     draw: t('contextPanel.browser.annotate.tool.draw'),
     commentPlaceholder: t('contextPanel.browser.annotate.commentPlaceholder'),
     submit: t('contextPanel.browser.annotate.submit'),
+    cancel: t('inlineComment.actions.cancel'),
   }), [t]);
 };
