@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import { AUTO_MODEL_REF, BUILTIN_CATEGORIES, ZEN_JEV_PROMOTION_ACTIVE, isAutoModel } from './defaults.js';
@@ -11,9 +12,12 @@ import {
   readPinnedCustomEndpoint,
   resolveClassifier,
 } from './classifier.js';
+import type { ClassifierSource } from './classifier.js';
 import { loadRoutingHistory } from './history.js';
 import { PROMPT_CACHE_TTL_MS, cacheHoldCategory, warmWindowMs } from './cache.js';
-import { readOpenCodeCredentials } from '../opencode/auth.js';
+import { getProviderAuth, readOpenCodeCredentials, readOpenCodeProviderContext } from '../opencode/auth.js';
+import { openAIDecisionsBlocked, readOpenAIDecisionsCredential } from './openai-decisions.js';
+import type { OpenAIDecisionsCredential } from './openai-decisions.js';
 import { waitForLocationPlugins } from '../opencode/location-plugins.js';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
 import { isRecord } from '../shared/object-guards.js';
@@ -31,6 +35,7 @@ const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message
 
 const hasTimeoutCode = (cause: unknown): cause is { code: 'timeout' } => cause !== null
   && (typeof cause === 'object' || typeof cause === 'function') && 'code' in cause && cause.code === 'timeout';
+const isClassifierUnavailable = (cause: unknown) => isRecord(cause) && cause.code === 'classifier_unavailable';
 const hasHttpStatus = (cause: unknown): cause is { status: number } => cause !== null
   && (typeof cause === 'object' || typeof cause === 'function') && 'status' in cause && typeof cause.status === 'number';
 
@@ -134,6 +139,7 @@ export function createRoutingRuntime({
   store = createRoutingStore({ dataDir }),
   jev = createJevClient({ fetchImpl }),
   readProviderKeys = () => readOpenCodeKeys(),
+  readOpenAI,
   zenPromotionActive = ZEN_JEV_PROMOTION_ACTIVE,
   enterpriseMode = isEnterpriseMode,
   readPinnedEndpoint = readPinnedCustomEndpoint,
@@ -144,7 +150,7 @@ export function createRoutingRuntime({
   isSessionWarm = () => false,
   now = Date.now,
 }: RoutingRuntimeOptions) {
-  const permissionDecisions = new Map<JsonValue, { at: number; result: PermissionVerdict }>();
+  const permissionDecisions = new Map<JsonValue, { at: number; result: PermissionVerdict; endpoint: string; enterprise: boolean }>();
   const autoSessions = new Map<string, { directory: string | null; at: number }>();
   const AUTO_SESSION_LIMIT = 1000;
   const routedAgents = new Map<string, { agent: string; previous: string }>();
@@ -159,27 +165,72 @@ export function createRoutingRuntime({
 
   const enabledCategories = (config: RoutingConfig) => config.categories.filter((category) => category.enabled);
 
-  const resolveAccess = async () => {
+  const openAIAllowed = () => !enterpriseMode();
+  const classifierAccessStillAllowed = async ({ stored, enterprise, custom }: {
+    stored: ClassifierSource | null;
+    enterprise: boolean;
+    custom: { endpoint: CustomEndpoint; pinned: boolean } | null;
+  }) => {
+    const current = custom && !custom.pinned
+      ? await store.readClassifierSelection()
+      : { source: await store.readClassifierSource(), endpoint: null };
+    if (current.source !== stored || enterpriseMode() !== enterprise) return false;
+    if (!custom) return true;
+    const pinned = readPinnedEndpoint();
+    const endpoint = custom.pinned ? pinned : pinned ? null : current.endpoint;
+    return endpoint !== null && endpoint.url === custom.endpoint.url
+      && endpoint.model === custom.endpoint.model && endpoint.key === custom.endpoint.key;
+  };
+
+  const resolveAccess = async (
+    directory?: SessionScope['directory'],
+    purpose: 'classify' | 'describe' | 'safety' = 'classify',
+    readOpenAICredential = resolveOpenAI,
+  ) => {
     const [typesafeKey, stored, savedEndpoint, ownGeminiKey] = await Promise.all([
       store.readToken(),
       store.readClassifierSource(),
       store.readCustomEndpoint(),
       store.readGeminiKey().then(usableGeminiKey),
     ]);
+    const [providerKeys, openai] = await Promise.all([
+      readProviderKeys(),
+      openAIAllowed() && (purpose === 'describe' || (purpose === 'classify' && stored === 'openai-decisions'))
+        ? readOpenAICredential(directory)
+        : null,
+    ]);
+    const enterprise = enterpriseMode();
     const pinned = readPinnedEndpoint();
     const customEndpoint = pinned ?? savedEndpoint;
-    const providerKeys = await readProviderKeys();
-    const keys = { typesafeKey, customEndpoint, ...providerKeys, geminiKey: ownGeminiKey ?? providerKeys.geminiKey ?? null };
-    const selected = !enterpriseMode() ? stored : pinned && stored !== 'off' ? 'custom' : 'off';
+    const openaiCredential: OpenAIDecisionsCredential | null = enterprise ? null : openai;
+    const keys = {
+      typesafeKey, customEndpoint, ...providerKeys, geminiKey: ownGeminiKey ?? providerKeys.geminiKey ?? null,
+      openaiKey: openaiCredential?.status === 'ready' ? openaiCredential.key : null,
+    };
+    const selected = !enterprise ? stored : pinned && stored !== 'off' ? 'custom' : 'off';
     const classifier = resolveClassifier({ selected, ...keys, zenPromotionActive });
     const source = classifier.effective;
-    const endpoint = source === 'custom'
+    const custom = source === 'custom' && customEndpoint ? { endpoint: customEndpoint, pinned: pinned !== null } : null;
+    const access = { enterprise, stored, custom };
+    const assertAllowed = async () => {
+      if (await classifierAccessStillAllowed(access)) return;
+      if (source === 'openai-decisions' && !openAIAllowed()) throw openAIDecisionsBlocked();
+      const message = source === 'openai-decisions' ? 'OpenAI Decisions is no longer selected' : 'No classification provider is available';
+      throw Object.assign(new Error(message), { code: 'classifier_unavailable' });
+    };
+    const candidate = source === 'custom'
       ? customEndpoint ? classifierEndpoint(source, { ...keys, customEndpoint }) : null
       : source === 'gemini'
         ? keys.geminiKey ? classifierEndpoint(source, { ...keys, geminiKey: keys.geminiKey }) : null
-        : source ? classifierEndpoint(source, keys) : null;
+        : source === 'openai-decisions'
+          ? keys.openaiKey ? classifierEndpoint(source, { openaiKey: keys.openaiKey, assertAllowed }) : null
+          : source ? classifierEndpoint(source, keys) : null;
+    const endpoint = candidate ? { ...candidate, assertAllowed } : null;
     return {
-      classifier, endpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), customEndpoint, pinned: pinned !== null,
+      ...access,
+      classifier, endpoint, customEndpoint, tokenPresent: Boolean(typesafeKey), geminiKeyPresent: Boolean(ownGeminiKey), pinned: pinned !== null,
+      safetyEndpoint: classifier.selected === 'openai-decisions' || endpoint?.format === 'openai-decisions' ? null : endpoint,
+      openaiCredentialStatus: openaiCredential?.status,
     };
   };
 
@@ -193,23 +244,25 @@ export function createRoutingRuntime({
   );
 
   const describe = async () => {
-    const [config, access] = await Promise.all([store.readConfig(), resolveAccess()]);
+    const [config, access] = await Promise.all([store.readConfig(), resolveAccess(undefined, 'describe')]);
     const jevAvailable = access.endpoint !== null;
     const autoReady = jevAvailable && config.enabled && Boolean(config.fallback) && enabledCategories(config).length >= 2;
-    return {
+    const state = {
       available: true,
       autoReady,
       jevAvailable,
+      safetyNetAvailable: access.safetyEndpoint !== null,
       tokenPresent: access.tokenPresent,
       geminiKeyPresent: access.geminiKeyPresent,
       customEndpoint: describeCustomEndpoint(access.customEndpoint, access.pinned),
-      enterpriseMode: enterpriseMode(),
+      enterpriseMode: access.enterprise,
       jevSource: access.classifier.effective === 'typesafe' ? 'typesafe' : 'zen-free',
       classifier: legacyClassifier(access.classifier),
       classification: access.classifier,
       config,
       builtins: BUILTIN_CATEGORIES,
     };
+    return access.openaiCredentialStatus ? { ...state, openaiDecisionsStatus: access.openaiCredentialStatus } : state;
   };
 
   const publishUpdated = async () => {
@@ -218,6 +271,7 @@ export function createRoutingRuntime({
       available: state.available,
       autoReady: state.autoReady,
       jevAvailable: state.jevAvailable,
+      safetyNetAvailable: state.safetyNetAvailable,
       tokenPresent: state.tokenPresent,
       jevSource: state.jevSource,
     });
@@ -230,6 +284,13 @@ export function createRoutingRuntime({
     if (scope.success) headers['x-opencode-directory'] = encodeURIComponent(scope.data);
     return OpenCode.make({ baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''), headers });
   };
+
+  const resolveOpenAI = readOpenAI ?? ((directory: SessionScope['directory']) => readOpenAIDecisionsCredential({
+    envKey: process.env.OPENAI_API_KEY,
+    envBaseURL: process.env.OPENAI_BASE_URL,
+    readStored: () => directory === null ? Promise.resolve(null) : getProviderAuth('openai'),
+    readProviderContext: () => readOpenCodeProviderContext('openai', directory, AbortSignal.timeout(HISTORY_TIMEOUT_MS)),
+  }));
 
   const readHistory = readSessionHistory ?? (async ({ sessionId, directory }: SessionScope) => {
     const client = openCodeClient(directory);
@@ -335,14 +396,17 @@ export function createRoutingRuntime({
 
   const resolveAutoSelection = async ({ sessionId, directory, model, agent, requestText }: AutoSelectionInput) => {
     if (!isAutoModel(model)) return null;
-    const state = await describe();
-    const config = state.config;
+    const classifierDirectory = directory?.trim() || autoSessions.get(sessionId)?.directory?.trim() || null;
+    let credential: Promise<OpenAIDecisionsCredential> | undefined;
+    const resolveSendAccess = () => resolveAccess(classifierDirectory, 'classify',
+      (scope) => credential ??= resolveOpenAI(scope));
+    const [config, access] = await Promise.all([store.readConfig(), resolveSendAccess()]);
     if (!config?.fallback) {
       throw Object.assign(new Error('Auto routing is selected but no fallback model is configured'), { status: 400 });
     }
     const decision: RoutingAttempt = { sessionId, at: now(), category: null, confidence: 0, reason: 'not-ready', ms: 0 };
     let selection;
-    if (state.autoReady) {
+    if (access.endpoint && config.enabled && enabledCategories(config).length >= 2) {
       let history: HistoryEntry[] = [];
       let lastAnswer: CacheHoldInput['lastAnswer'] = null;
       try {
@@ -351,10 +415,11 @@ export function createRoutingRuntime({
         console.warn('[routing] history unavailable, routing on the request alone:', errorMessage(error));
       }
       try {
-        const { endpoint } = await resolveAccess();
+        const { endpoint } = await resolveSendAccess();
         if (!endpoint) throw new Error('No classification provider is available');
         const request = (requestText ?? '').trim();
         const { answers, ms } = await jev.ask(buildRoutingRequest({ categories: enabledCategories(config), history, request }), endpoint);
+        if (endpoint.format === 'openai-decisions' && !openAIAllowed()) throw openAIDecisionsBlocked();
         const result = decideRouting(answers.category, { categories: enabledCategories(config), minConfidence: config.minConfidence });
         decision.category = result.category?.id ?? null;
         decision.confidence = result.confidence;
@@ -424,18 +489,31 @@ export function createRoutingRuntime({
 
   const evaluatePermission = async (permission: RoutingPermission | null | undefined, directory?: JsonValue) => {
     if (!permission?.id) return { action: 'hold' };
+    const [config, access] = await Promise.all([store.readConfig(), resolveAccess(undefined, 'safety')]);
+    const { safetyEndpoint, enterprise } = access;
+    if (!safetyEndpoint) return { action: 'hold', unavailable: true };
+    const endpointKey = access.custom
+      ? createHash('sha256').update(JSON.stringify([
+        safetyEndpoint.url, safetyEndpoint.model, access.custom.endpoint.key ?? null, access.custom.pinned,
+      ])).digest('hex')
+      : `${safetyEndpoint.url}\n${safetyEndpoint.model}`;
     const cached = permissionDecisions.get(permission.id);
-    if (cached && now() - cached.at < PERMISSION_DECISION_TTL_MS) return cached.result;
-    const [config, access] = await Promise.all([store.readConfig(), resolveAccess()]);
-    if (!access.endpoint) return { action: 'hold', unavailable: true };
+    if (cached && now() - cached.at < PERMISSION_DECISION_TTL_MS
+      && (cached.result.action === 'hold' || (cached.endpoint === endpointKey && cached.enterprise === enterprise))) {
+      if (cached.result.action === 'hold' || await classifierAccessStillAllowed(access)) return cached.result;
+      return { action: 'hold', unavailable: true };
+    }
     let result: PermissionVerdict;
     try {
-      const { answers } = await jev.ask(buildPermissionRequest(permission), access.endpoint);
+      if (!await classifierAccessStillAllowed(access)) return { action: 'hold', unavailable: true };
+      const { answers } = await jev.ask(buildPermissionRequest(permission), safetyEndpoint);
       const verdict = decidePermission(answers, { threshold: config.safetyNet.threshold });
       result = verdict.hold
         ? { action: 'hold', score: verdict.score, kind: verdict.kind }
         : { action: 'accept', score: verdict.score, kind: verdict.kind };
+      if (result.action === 'accept' && !await classifierAccessStillAllowed(access)) return { action: 'hold', unavailable: true };
     } catch (error) {
+      if (isClassifierUnavailable(error)) return { action: 'hold', unavailable: true };
       const skipped = errorMessage(error);
       broadcast('openchamber:routing.safety-skipped', {
         permissionId: permission.id, sessionId: permission.sessionID, directory: directory ?? null, error: skipped,
@@ -447,7 +525,7 @@ export function createRoutingRuntime({
         permissionId: permission.id, sessionId: permission.sessionID, directory: directory ?? null, score: result.score, kind: result.kind,
       });
     }
-    permissionDecisions.set(permission.id, { at: now(), result });
+    permissionDecisions.set(permission.id, { at: now(), result, endpoint: endpointKey, enterprise });
     return result;
   };
 
@@ -501,7 +579,10 @@ export function createRoutingRuntime({
     const parsed = z.enum(CLASSIFIER_SOURCES).safeParse(source);
     if (!parsed.success) throw Object.assign(new Error(`Unknown classification provider: ${String(source)}`), { status: 400 });
     const allowedInEnterprise = parsed.data === 'off' || (parsed.data === 'custom' && readPinnedEndpoint() !== null);
-    if (enterpriseMode() && !allowedInEnterprise) throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
+    if (enterpriseMode() && !allowedInEnterprise) {
+      if (parsed.data === 'openai-decisions') throw openAIDecisionsBlocked();
+      throw Object.assign(new Error(ENTERPRISE_MODE_ERROR), { status: 403 });
+    }
     await store.writeClassifierSource(parsed.data);
     return publishUpdated();
   };
@@ -551,24 +632,30 @@ export function createRoutingRuntime({
     if (!source || !endpoint) return { ok: false, reason: 'unavailable' };
     try {
       const { answers, ms } = await jev.ask(buildProbeRequest(), endpoint);
+      if (source === 'openai-decisions' && !openAIAllowed()) throw openAIDecisionsBlocked();
       if (!isProbeAnswer(answers.probe)) return { ok: false, reason: 'unparsable', source, model: endpoint.model };
+      if (source === 'openai-decisions' && answers.probe.choice !== 'blue') return { ok: false, reason: 'unparsable', source, model: endpoint.model };
       return { ok: true, source, model: endpoint.model, ms };
     } catch (error) {
+      if (source === 'openai-decisions' && !openAIAllowed()) throw openAIDecisionsBlocked();
+      if (isClassifierUnavailable(error)) return { ok: false, reason: 'unavailable' };
       if (hasTimeoutCode(error)) return { ok: false, reason: 'timeout', source, model: endpoint.model };
       if (hasHttpStatus(error)) return { ok: false, reason: 'http', status: error.status, source, model: endpoint.model };
-      if (error instanceof SyntaxError || /no answers/.test(errorMessage(error))) {
+      if (error instanceof SyntaxError || (isRecord(error) && error.code === 'unparsable') || /no answers/.test(errorMessage(error))) {
         return { ok: false, reason: 'unparsable', source, model: endpoint.model };
       }
       return { ok: false, reason: 'network', message: errorMessage(error), source, model: endpoint.model };
     }
   };
 
-  const currentClassifierEndpoint = async () => (await resolveAccess()).endpoint;
+  const currentClassifierEndpoint = async (directory?: SessionScope['directory']) => (await resolveAccess(directory)).endpoint;
 
   const heldPermissions = () => {
     const held = [];
     for (const [permissionId, entry] of permissionDecisions) {
-      if (entry.result.action === 'hold') held.push({ permissionId, score: entry.result.score, kind: entry.result.kind });
+      if (entry.result.action === 'hold') {
+        held.push({ permissionId, score: entry.result.score, kind: entry.result.kind });
+      }
     }
     return held;
   };

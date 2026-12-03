@@ -5,6 +5,7 @@ import type { readPinnedCustomEndpoint } from './classifier.js';
 import type { RoutingHistory } from './history.js';
 import type { createJevClient } from './jev.js';
 import type { RoutingPermission } from './jev.js';
+import type { OpenAIDecisionsCredential } from './openai-decisions.js';
 
 export interface SessionScope {
   sessionId: string;
@@ -53,7 +54,7 @@ export interface RoutingAttempt {
 }
 
 export type RoutingBroadcastProperties = (RoutingAttempt & Selection['decision'])
-  | { available: boolean; autoReady: boolean; jevAvailable: boolean; tokenPresent: boolean; jevSource: string }
+  | { available: boolean; autoReady: boolean; jevAvailable: boolean; safetyNetAvailable: boolean; tokenPresent: boolean; jevSource: string }
   | { permissionId: RoutingPermission['id']; sessionId: RoutingPermission['sessionID']; directory: JsonValue; error: string }
   | { permissionId: RoutingPermission['id']; sessionId: RoutingPermission['sessionID']; directory: JsonValue; score: number; kind: string | null };
 
@@ -88,6 +89,7 @@ export interface RoutingRuntimeOptions {
   store?: ReturnType<typeof createRoutingStore>;
   jev?: ReturnType<typeof createJevClient>;
   readProviderKeys?: () => ProviderKeys | Promise<ProviderKeys>;
+  readOpenAI?: (directory: SessionScope['directory']) => Promise<OpenAIDecisionsCredential>;
   zenPromotionActive?: boolean;
   enterpriseMode?: () => boolean;
   readPinnedEndpoint?: typeof readPinnedCustomEndpoint;

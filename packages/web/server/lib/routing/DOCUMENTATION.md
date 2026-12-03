@@ -38,8 +38,11 @@ Auto. There is no env gate — the feature shipped dark behind
 - `jev.ts` — request builders, answer parsing, and the HTTP call with a
   timeout to the endpoint `classifierEndpoint` chose, which for `gemini`
   first maps the request to Google's shape (`toGeminiDecisionsRequest`). The first timed-out
-  request per endpoint keeps running in the background (see the decision
+  request per Jev or Gemini endpoint keeps running in the background (see the decision
   below).
+- `openai-decisions.ts` owns direct OpenAI credential eligibility, HTTP
+  encoding and answer validation. Its results use the same
+  internal scores as the other sources.
 - `history.ts` — the last three settled turns through session assist's
   `loadAssistContext` (text parts only, attached quotes included, no files or
   tool payloads), each user message cut to its head and each answer to head
@@ -94,13 +97,23 @@ Auto. There is no env gate — the feature shipped dark behind
 - Routing failures keep the user's own behaviour: a Jev error, timeout, unknown
   category or low confidence routes to the fallback model, and the decision
   carries the reason.
+- Auto resolves the classifier again after reading history, so a selection
+  made during that read applies to the send. If access changes after
+  resolution, Auto uses the fallback model without sending the excerpts.
+- An endpoint resolved from Settings carries a check of its saved pick,
+  enterprise policy and, for custom destinations, the effective URL, model
+  and credential. The Jev client checks it at dispatch for Auto, Safety Net,
+  the saved-provider probe, turn-end checks and goal audits. A probe of
+  explicitly entered custom fields does not use the saved provider selection.
 - A Jev call fails as a timeout whatever the endpoint does next: after
   `JEV_TIMEOUT_MS` (4 s) where a send or a permission waits for it, and after
   `JEV_BACKGROUND_TIMEOUT_MS` (15 s) in the checks after a turn (session work,
-  goals). At most one timed-out request per endpoint URL and model
-  stays open in the process, across routing, session work and goals, and it is
-  aborted at `JEV_LINGER_MS` (5 minutes) from its start. Its answer is never
-  used.
+  goals). A request still waiting for authorization at its deadline never
+  goes out. At most one timed-out, already dispatched request per endpoint URL
+  and model stays open in the process, across routing, session work and goals.
+  It is aborted at `JEV_LINGER_MS` (5 minutes) from its start, and its answer is
+  never used. Direct OpenAI requests abort at their own deadline, including the
+  response body, and never linger.
 - The routing and safety-net questions send `ROUTING_INSTRUCTIONS` and
   `SAFETY_INSTRUCTIONS` as one string each, the same form as the Test probe,
   and the safety-net `ask` question passes `SAFETY_CRITERIA` (`true` / `false`)
@@ -110,12 +123,20 @@ Auto. There is no env gate — the feature shipped dark behind
   `git checkout -- .` below the 0.6 hold threshold (#6028).
 - The safety net accepts only on a verdict from Jev. With no usable
   classification provider it holds quietly (the session behaves like `ask`);
-  when Jev fails it holds, broadcasts `openchamber:routing.safety-skipped` with
-  the error, and does not remember the failure, so reconnect reconciliation asks
-  again. It runs whether or not Auto routing is enabled: the routing config's
+  when a classifier fails it holds and broadcasts `openchamber:routing.safety-skipped`
+  with the error. Failures can be retried on reconnect. Safety Net runs whether
+  or not Auto routing is enabled: the routing config's
   `safetyNet.enabled` is no longer read except once, by
   `legacySafetyNetEnabled`, when the permission policy converts pre-modes
   entries. `safetyNet.threshold` still applies.
+- After resolving access, Safety Net rechecks the saved classifier pick and
+  enterprise policy before building or sending a permission payload. It checks
+  again before returning a new approval, and also checks before returning a
+  cached approval. Cached custom approvals are tied to the endpoint
+  configuration, including credential changes, without storing the credential
+  in the decision cache. An administrator's pin is checked against policy.
+  A change after dispatch can invalidate the approval but cannot recall the
+  request.
 - A category without a model uses the fallback model *and* variant; a variant
   only travels with the model it was chosen for. A category agent replaces the
   session's agent, and the runtime remembers which agent it replaced. A send
@@ -216,6 +237,13 @@ key. Endpoint construction keeps those requirements in its argument union;
 the runtime narrows the resolved keys before calling it. Provider fallback order
 and the no-provider result remain unchanged.
 
+### Why dispatch checks read the custom selection together
+
+Open file reads can return a previous version after Settings replaces or
+deletes it. The store reconciles both the classifier pick and the custom
+endpoint with writes confirmed during either read. Checking each file on its
+own could miss a change to the first file while waiting for the second.
+
 Routing config and custom endpoint types come from the store's schemas. The
 SDK owns permission and form-answer shapes; `contracts.ts` owns runtime injection
 and selection contracts. HTTP, file, environment and Jev response validation
@@ -287,9 +315,8 @@ loads the model, so the next turn routes, while every turn still waits at most
 4 s. A longer timeout would make a hung server slow every send, and a timeout
 field per endpoint is one more setting. The one-per-endpoint limit and the
 5-minute cap keep repeated sends to a hung server from piling up connections.
-It applies to every source, which keeps `jev.js` free of a per-source switch.
-A hosted source loads nothing, so there it only lets one slow request finish
-after its turn has moved on.
+The existing Jev and Gemini requests keep this behavior. OpenAI Decisions has a
+fixed hosted endpoint and no local warm-up, so its timeout always aborts.
 
 ### Why the checks after a turn wait 15 s and not 4
 
@@ -370,6 +397,44 @@ Classification providers:
   key included, in its error. For the same reason `jev.js` replaces any error
   `fetch` throws for this source with "Could not reach Google Gemini", so no
   key reaches the Test result, the `safety-skipped` broadcast or a log.
+- `openai-decisions`: the fixed `https://api.openai.com/v1/decisions` endpoint
+  with `gpt-6-luna`, selected explicitly. `OPENAI_API_KEY` on the OpenChamber
+  server takes precedence. A noncanonical `OPENAI_BASE_URL` makes the
+  credential ambiguous and blocks direct OpenAI without a credential lookup.
+  Otherwise the
+  active `openai` API key from OpenCode is eligible only if the scoped provider
+  is the native OpenAI provider at its canonical API URL and OpenCode reports
+  no configuration override for that provider. Key rows do not identify their
+  issuer or destination. An override can redirect individual models while
+  the provider still advertises the canonical URL. Only configuration documents
+  can override providers; OpenCode's directory entries have no configuration.
+  Auto uses the send scope or the directory recorded at model selection.
+  A session without a known directory cannot borrow a stored key; Settings
+  and Test can check the runtime's default directory.
+  ChatGPT/Codex OAuth, Azure, gateway keys and external process environment
+  credentials are out of scope. Status reports only `ready`, `api_key_required`
+  or `credential_unavailable`; `ready` means a key candidate exists. Test calls
+  and names the effective provider. No configured or supplied endpoint can
+  receive the borrowed key.
+
+  The adapter sends text evidence, maps choice criteria to named options and
+  adds yes/no criteria to predicate instructions. It maps answers by name;
+  `choice.confidence` drives Auto and `predicate.probability` becomes `noul`.
+  One refusal, missing answer or invalid answer fails the entire batch. Auto
+  uses the model fallback, and turn-end and goal checks
+  follow their existing failure paths. It sends no redirects or retries and
+  caps the request at 256 KiB and the response at 64 KiB.
+
+  Safety Net is unavailable while OpenAI Decisions is the selected classifier,
+  even if another classifier is answering for Auto. It leaves requests for
+  the user before building a permission payload or reusing a cached approval.
+  This keeps permission details off the direct OpenAI endpoint and avoids a
+  separate approval policy for one classifier.
+  Enterprise mode blocks direct calls, including when OpenAI already serves
+  the session through OpenCode; a Jev pin cannot enable the direct adapter.
+  Auto resolves the scoped credential context once per send. The adapter
+  rechecks the saved classifier pick and enterprise policy before sending
+  and before returning a result, without looking up the credential again.
 - `typesafe`: `api.typesafe.ai/v1/systemone` as `jev-latest` with the key saved
   in `routing-auth.json`. Saving a key also picks it.
 - `custom`: any endpoint that speaks the System One API, with the URL, model
@@ -416,6 +481,10 @@ pick sends anything there, and `off` never falls back. `gemini` is never a
 fallback either: a Google key in OpenCode or the environment is no choice to
 send excerpts to Google, and a user who picked another source before Gemini
 existed would otherwise start doing so the day that pick stops working.
+OpenAI is also never a fallback destination. If OpenAI is picked and its key
+becomes unavailable, the existing availability fallback order still applies to
+Auto and other supported features without changing the saved pick.
+An OpenAI request failure never tries another classifier.
 The OpenCode keys are read on every request, so a key added or removed in
 OpenCode counts from the next request on.
 
@@ -441,19 +510,19 @@ limited time", and the keys are what users fall back to when it ends.
 ## Events
 
 Broadcast on the OpenChamber control stream: `openchamber:routing.updated`
-(availability, including `jevAvailable`), `openchamber:routing.decision` (per
+(availability, including `jevAvailable` and `safetyNetAvailable`), `openchamber:routing.decision` (per
 send), `openchamber:routing.permission-held`,
 `openchamber:routing.safety-skipped`. Showing the held request itself is not
 routing's job: the permission auto-accept runtime reports every request it
 left for the user (`../permission-auto-accept/DOCUMENTATION.md`).
 
 `/api/routing` keeps `jevSource` (`typesafe` or `zen-free`) for clients from
-before the classifier pick and adds `jevAvailable`, `classifier` and
+before the classifier pick and adds `jevAvailable`, `safetyNetAvailable`, `classifier` and
 `classification` (both `selected`, `effective`, `sources`). `classification`
 is the full picture. `classifier` is what v2.0.2 clients parse: their schema
 knows only `zen-promo`, `zen-key` and `typesafe` and rejects the whole state
 on any other id, so it lists only those and is null while OpenRouter,
-Vercel, Gemini or a custom endpoint is picked or answering (`legacyClassifier`). Current clients read
+Vercel, Gemini, OpenAI or a custom endpoint is picked or answering (`legacyClassifier`). Current clients read
 `classification` and drop source ids they do not know.
 
 ## UI

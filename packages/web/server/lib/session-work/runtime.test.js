@@ -1,8 +1,14 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { decideAssist, decideWrapUp } from './questions.js';
 import { createSessionWorkRuntime } from './runtime.js';
 import { createSessionLineage } from '../session-lineage.js';
+import { classifierEndpoint } from '../routing/classifier.js';
+import { createJevClient } from '../routing/jev.js';
+import { createRoutingRuntime } from '../routing/runtime.js';
 
 const ENDPOINT = { url: 'https://jev.test', model: 'jev', headers: {} };
 const OPEN_RETRY_DELAYS_MS = [5, 5];
@@ -20,12 +26,12 @@ const answeredTurn = [
   ...settledPair,
 ];
 
-const stubOpenCode = ({ session = {}, records = answeredTurn } = {}) => {
+const stubOpenCode = ({ session = {}, records = answeredTurn, readMessages = async () => records } = {}) => {
   const fetchMock = vi.fn(async (input) => {
     const url = new URL(String(input));
     let body;
     if (url.pathname === '/api/session/ses_1') body = { data: { id: 'ses_1', ...session } };
-    else if (url.pathname === '/api/session/ses_1/message') body = { data: records, cursor: {} };
+    else if (url.pathname === '/api/session/ses_1/message') body = { data: await readMessages(), cursor: {} };
     else throw new Error(`unexpected ${url.pathname}`);
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   });
@@ -39,6 +45,8 @@ const makeRuntime = ({
   askError = null,
   settings = {},
   endpoint = ENDPOINT,
+  resolveEndpoint = async () => endpoint,
+  classifierFetch,
   lineage = null,
   isSessionArchived = async () => false,
   isWorktreePinned = async () => false,
@@ -60,13 +68,15 @@ const makeRuntime = ({
     written.resolve();
     return { metadata: merged, changed: true };
   });
-  const jev = { ask: vi.fn(async () => { if (askError) throw askError; return { answers, ms: 5 }; }) };
+  const jev = classifierFetch ? createJevClient({ fetchImpl: classifierFetch, timeoutMs: 15_000 }) : {
+    ask: vi.fn(async () => { if (askError) throw askError; return { answers, ms: 5 }; }),
+  };
   let time = 100;
   const runtime = createSessionWorkRuntime({
     buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
     getOpenCodeAuthHeaders: () => ({}),
     getSettings: () => ({ enabled: true, pinnedInWork: false, reviewOffer: true, ...settings }),
-    classifierEndpoint: async () => endpoint,
+    classifierEndpoint: resolveEndpoint,
     jev,
     readMetadata,
     updateMetadata,
@@ -106,6 +116,79 @@ afterEach(() => {
 });
 
 describe('session work decisions', () => {
+  it('does not send the turn when classification is turned off while reading history', async () => {
+    const reading = Promise.withResolvers();
+    const history = Promise.withResolvers();
+    stubOpenCode({
+      readMessages: () => {
+        reading.resolve();
+        return history.promise;
+      },
+    });
+    const dataDir = await mkdtemp(join(tmpdir(), 'session-work-classifier-'));
+    const routing = createRoutingRuntime({
+      dataDir,
+      buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      readProviderKeys: () => ({}),
+      readOpenAI: async () => ({ status: 'api_key_required' }),
+      enterpriseMode: () => false,
+      readPinnedEndpoint: () => null,
+    });
+    const classifierFetch = vi.fn(async () => Response.json({ answers: { recap: { noul: 0.8 } } }));
+    const { runtime } = makeRuntime({
+      settings: { enabled: false, reviewOffer: false },
+      resolveEndpoint: routing.classifierEndpoint,
+      classifierFetch,
+    });
+    try {
+      await routing.setToken('fictional-classifier-key');
+      const pending = runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: true, suggestion: false } });
+      await reading.promise;
+      await expect(routing.setClassifierSource('off')).resolves.toMatchObject({ classification: { selected: 'off' } });
+      history.resolve(answeredTurn);
+
+      const result = await pending;
+      expect(classifierFetch).not.toHaveBeenCalled();
+      expect(result).toBeNull();
+    } finally {
+      runtime.stop();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['complete', 'incomplete'])('uses one OpenAI batch for the done hint and recap gate: %s', async (batch) => {
+    vi.useFakeTimers();
+    stubOpenCode();
+    const scores = { report: 0.95, agent_continues: 0.05, waits_reader: 0.05, offers_agent: 0.05, recap: 0.2 };
+    const answers = Object.entries(scores).map(([name, probability]) => ({ name, type: 'predicate', probability }));
+    const classifierFetch = vi.fn(async () => Response.json({ answers: batch === 'complete' ? answers : answers.slice(0, -1) }));
+    const { runtime, records, updateMetadata } = makeRuntime({
+      settings: { reviewOffer: false },
+      metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
+      endpoint: classifierEndpoint('openai-decisions', { openaiKey: 'fictional-work-check-key', assertAllowed: () => {} }),
+      classifierFetch,
+    });
+    try {
+      const result = await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: true, suggestion: false } });
+      if (batch === 'complete') {
+        expect(result).toMatchObject({ recap: false });
+        await vi.advanceTimersByTimeAsync(DONE_HINT_DELAY_MS);
+        expect(records.get('ses_1').openchamber.work.suggestDoneAt).toEqual(expect.any(Number));
+      } else {
+        expect(result).toBeNull();
+        await vi.advanceTimersByTimeAsync(DONE_HINT_DELAY_MS);
+        expect(updateMetadata).not.toHaveBeenCalled();
+      }
+      expect(classifierFetch).toHaveBeenCalledTimes(1);
+      const [[url, request]] = classifierFetch.mock.calls;
+      expect(url).toBe('https://api.openai.com/v1/decisions');
+      expect(JSON.parse(request.body).questions.map(({ name }) => name)).toEqual(Object.keys(scores));
+    } finally {
+      runtime.stop();
+    }
+  });
+
   it('keeps an assist field Jev did not answer, and drops only a clear no', () => {
     expect(decideAssist({})).toEqual({ recap: true, suggestion: true });
     // Looks done needs every sign answered: an unanswered one never hints.

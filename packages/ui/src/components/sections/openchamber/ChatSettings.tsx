@@ -31,7 +31,7 @@ import {
 import { updateDesktopSettings } from '@/lib/persistence';
 import { useInputHistoryStore } from '@/stores/useInputHistoryStore';
 import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQueueStore';
-import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
+import { selectClassifierAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore, type ChatWidth, type DocumentAttachBehavior, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 
 import { MessageSearchSettings } from './MessageSearchSettings';
@@ -645,7 +645,7 @@ const AssistanceTab: React.FC = () => {
   const setSessionSuggestionEnabled = useUIStore((state) => state.setSessionSuggestionEnabled);
   const sessionReviewOfferEnabled = useUIStore((state) => state.sessionReviewOfferEnabled);
   const setSessionReviewOfferEnabled = useUIStore((state) => state.setSessionReviewOfferEnabled);
-  const jevAvailable = useRoutingStore(selectSafetyNetAvailable);
+  const jevAvailable = useRoutingStore(selectClassifierAvailable);
   const sessionGoalEnabled = useUIStore((state) => state.sessionGoalEnabled);
   const setSessionGoalEnabled = useUIStore((state) => state.setSessionGoalEnabled);
   const sessionGoalDefaultBudgetEnabled = useUIStore((state) => state.sessionGoalDefaultBudgetEnabled);

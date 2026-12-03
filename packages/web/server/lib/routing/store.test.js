@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -126,6 +126,31 @@ describe('routing store', () => {
     expect(await store.readClassifierSource()).toBeNull();
     await store.writeClassifierSource('custom');
     expect(await store.readClassifierSource()).toBe('custom');
+    await store.writeClassifierSource('openai-decisions');
+    expect(await createRoutingStore({ dataDir: dir }).readClassifierSource()).toBe('openai-decisions');
+  });
+
+  it('returns the saved classifier pick if a concurrent read captured the previous file', async () => {
+    const store = createRoutingStore({ dataDir: await tempDir() });
+    await store.writeClassifierSource('openai-decisions');
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const readFile = fs.readFile.bind(fs);
+    const read = vi.spyOn(fs, 'readFile').mockImplementationOnce(async (...args) => {
+      const previous = await readFile(...args);
+      started.resolve();
+      await resume.promise;
+      return previous;
+    });
+    try {
+      const pending = store.readClassifierSource();
+      await started.promise;
+      await store.writeClassifierSource('off');
+      resume.resolve();
+      await expect(pending).resolves.toBe('off');
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('keeps the custom endpoint in its own 0600 file, round-trips it and clears it', async () => {
@@ -144,6 +169,33 @@ describe('routing store', () => {
     await store.clearCustomEndpoint();
     expect(await store.readCustomEndpoint()).toBeNull();
     expect(await store.readToken()).toBe('ts-secret');
+  });
+
+  it.each(['replace', 'delete'])('sees a confirmed endpoint %s even if a read captured the old file', async (change) => {
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    const original = { url: 'https://old.example/decision', model: 'fixture' };
+    const replacement = { ...original, url: 'https://new.example/decision' };
+    await store.writeCustomEndpoint(original);
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const readFile = fs.readFile.bind(fs);
+    const read = vi.spyOn(fs, 'readFile').mockImplementationOnce(async (...args) => {
+      const previous = await readFile(...args);
+      started.resolve();
+      await resume.promise;
+      return previous;
+    });
+    try {
+      const pending = store.readCustomEndpoint();
+      await started.promise;
+      if (change === 'replace') await store.writeCustomEndpoint(replacement);
+      else await store.clearCustomEndpoint();
+      resume.resolve();
+      await expect(pending).resolves.toEqual(change === 'replace' ? replacement : null);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('keeps the Gemini key in its own 0600 file apart from the TypeSafe key, and reads a broken file as none', async () => {

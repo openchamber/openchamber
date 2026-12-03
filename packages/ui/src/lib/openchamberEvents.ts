@@ -23,6 +23,7 @@ import { trackedItemRecordsSchema } from './trackedItems/model';
 import type { SyncEvent } from './opencode/events';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
+import { routingAvailabilitySchema } from './routing/routingApi';
 
 type ScheduledTaskRanEvent = {
   type: 'scheduled-task-ran';
@@ -118,14 +119,6 @@ const limitFailoverSchema = z.discriminatedUnion('kind', [
 ]);
 type LimitFailoverEvent = { type: 'limit-failover'; failover: z.infer<typeof limitFailoverSchema> };
 
-const routingUpdatedSchema = z.object({
-  available: z.boolean(),
-  autoReady: z.boolean(),
-  jevAvailable: z.boolean().default(true),
-  tokenPresent: z.boolean(),
-  jevSource: z.enum(['typesafe', 'zen-free']),
-});
-
 const routingDecisionSchema = z.object({
   sessionId: z.string().min(1),
   at: z.number(),
@@ -154,7 +147,7 @@ const routingSafetySkippedSchema = z.object({
   error: z.string(),
 });
 
-type RoutingUpdatedEvent = { type: 'routing-updated' } & z.infer<typeof routingUpdatedSchema>;
+type RoutingUpdatedEvent = { type: 'routing-updated' } & z.infer<typeof routingAvailabilitySchema>;
 type RoutingDecisionEvent = { type: 'routing-decision'; decision: z.infer<typeof routingDecisionSchema> };
 type RoutingPermissionHeldEvent = { type: 'routing-permission-held' } & z.infer<typeof routingPermissionHeldSchema>;
 type RoutingSafetySkippedEvent = { type: 'routing-safety-skipped' } & z.infer<typeof routingSafetySkippedSchema>;
@@ -533,7 +526,7 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   }
 
   if (envelope.type === 'openchamber:routing.updated') {
-    const parsed = routingUpdatedSchema.safeParse(envelope.properties);
+    const parsed = routingAvailabilitySchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'routing-updated', ...parsed.data });
     return;
   }

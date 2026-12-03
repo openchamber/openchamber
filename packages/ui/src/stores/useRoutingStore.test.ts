@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { useRoutingStore, selectAutoReady, selectSafetyNetAvailable } from './useRoutingStore';
+import { useRoutingStore, selectAutoReady, selectClassifierAvailable, selectSafetyNetAvailable } from './useRoutingStore';
 import { ROUTING_UNAVAILABLE } from '@/lib/routing/routingApi';
 
 describe('useRoutingStore', () => {
@@ -15,11 +15,24 @@ describe('useRoutingStore', () => {
     expect(selectAutoReady(useRoutingStore.getState())).toBe(false);
   });
 
-  test('offers the safety net only while a classification provider answers', () => {
-    expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(false);
-    useRoutingStore.getState().applyState({ ...ROUTING_UNAVAILABLE, available: true, jevAvailable: true });
+  test('uses the safety net capability independently of Auto and other classifier features', () => {
+    const { applyState, applyAvailability, resetForRuntime } = useRoutingStore.getState();
+    const capabilities = { available: true, autoReady: true, jevAvailable: true, tokenPresent: true, jevSource: 'typesafe' } as const;
+    applyState({ ...ROUTING_UNAVAILABLE, ...capabilities, safetyNetAvailable: true });
     expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(true);
-    useRoutingStore.getState().applyState({ ...ROUTING_UNAVAILABLE, available: true, jevAvailable: false });
+
+    applyAvailability({ ...capabilities, safetyNetAvailable: false });
+    const updated = useRoutingStore.getState();
+    expect(selectAutoReady(updated)).toBe(true);
+    expect(selectClassifierAvailable(updated)).toBe(true);
+    expect(selectSafetyNetAvailable(updated)).toBe(false);
+
+    applyAvailability({ ...capabilities, safetyNetAvailable: true });
+    expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(true);
+    applyAvailability(capabilities);
+    expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(false);
+    expect(selectClassifierAvailable(useRoutingStore.getState())).toBe(true);
+    resetForRuntime();
     expect(selectSafetyNetAvailable(useRoutingStore.getState())).toBe(false);
   });
 
@@ -52,12 +65,25 @@ describe('useRoutingStore', () => {
 
   test('a runtime switch drops the previous server state before the new load', () => {
     const store = useRoutingStore.getState();
-    store.applyState({ ...ROUTING_UNAVAILABLE, available: true, autoReady: true, tokenPresent: true });
+    store.applyState({
+      ...ROUTING_UNAVAILABLE,
+      available: true,
+      autoReady: true,
+      tokenPresent: true,
+      openaiDecisionsStatus: 'ready',
+      classifier: {
+        selected: 'openai-decisions',
+        effective: 'openai-decisions',
+        sources: [{ id: 'openai-decisions', usable: true }],
+      },
+    });
     store.holdPermission({ permissionId: 'p1', score: 0.9, kind: null });
     store.resetForRuntime();
     const next = useRoutingStore.getState();
     expect(selectAutoReady(next)).toBe(false);
     expect(next.held).toEqual({});
     expect(next.loaded).toBe(false);
+    expect(next.classifier).toBeNull();
+    expect(next.openaiDecisionsStatus).toBeUndefined();
   });
 });

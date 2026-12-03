@@ -251,12 +251,36 @@ export const createRoutingStore = ({ dataDir }: { dataDir: string }) => {
   const classifierFile = classifierPath(dataDir);
   const customEndpointFile = customEndpointPath(dataDir);
   const geminiKeyFile = geminiKeyPath(dataDir);
+  let lastClassifierWrite: z.infer<typeof classifierSchema> | null = null;
+  let lastCustomEndpointWrite: { endpoint: CustomEndpoint | null } | null = null;
   let writeChain: Promise<RoutingConfig | void> = Promise.resolve();
   const serialize = <T extends RoutingConfig | void>(run: () => Promise<T>) => {
     const next = writeChain.catch(() => undefined).then(run);
     writeChain = next;
     return next;
   };
+
+  const readClassifierFile = async () => {
+    try {
+      return (await readJsonFile(classifierFile, classifierSchema))?.source ?? null;
+    } catch (error) {
+      console.warn('[routing] classification.json is unreadable:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
+      return null;
+    }
+  };
+  const readCustomEndpointFile = async () => {
+    try {
+      return (await readJsonFile(customEndpointFile, customEndpointFileSchema))?.endpoint ?? null;
+    } catch (error) {
+      const reason = error instanceof SyntaxError ? 'malformed JSON' : (hasErrorMessage(error) ? error.message : undefined) ?? error;
+      console.warn('[routing] classifier-endpoint.json is unreadable:', reason);
+      return null;
+    }
+  };
+  const currentClassifierSource = (before: typeof lastClassifierWrite, saved: Awaited<ReturnType<typeof readClassifierFile>>) =>
+    before === lastClassifierWrite ? saved : lastClassifierWrite?.source ?? null;
+  const currentCustomEndpoint = (before: typeof lastCustomEndpointWrite, saved: CustomEndpoint | null) =>
+    before === lastCustomEndpointWrite ? saved : lastCustomEndpointWrite?.endpoint ?? null;
 
   return {
     readConfig: async () => resolveEffectiveConfig(await readJsonFile(configFile, fileSchema)),
@@ -277,26 +301,34 @@ export const createRoutingStore = ({ dataDir }: { dataDir: string }) => {
       await fs.rm(authFile, { force: true });
     }),
     readClassifierSource: async () => {
-      try {
-        return (await readJsonFile(classifierFile, classifierSchema))?.source ?? null;
-      } catch (error) {
-        console.warn('[routing] classification.json is unreadable:', (hasErrorMessage(error) ? error.message : undefined) ?? error);
-        return null;
-      }
+      const before = lastClassifierWrite;
+      return currentClassifierSource(before, await readClassifierFile());
     },
-    writeClassifierSource: (source: z.infer<typeof classifierSchema>['source']) => serialize(() => writeJsonFile(classifierFile, { version: FILE_VERSION, source })),
+    writeClassifierSource: (source: z.infer<typeof classifierSchema>['source']) => serialize(async () => {
+      const saved = { version: FILE_VERSION, source } as const;
+      await writeJsonFile(classifierFile, saved);
+      lastClassifierWrite = saved;
+    }),
     readCustomEndpoint: async () => {
-      try {
-        return (await readJsonFile(customEndpointFile, customEndpointFileSchema))?.endpoint ?? null;
-      } catch (error) {
-        const reason = error instanceof SyntaxError ? 'malformed JSON' : (hasErrorMessage(error) ? error.message : undefined) ?? error;
-        console.warn('[routing] classifier-endpoint.json is unreadable:', reason);
-        return null;
-      }
+      const before = lastCustomEndpointWrite;
+      return currentCustomEndpoint(before, await readCustomEndpointFile());
     },
-    writeCustomEndpoint: (endpoint: CustomEndpoint) => serialize(() => writeJsonFile(customEndpointFile, { version: FILE_VERSION, endpoint }, 0o600)),
+    readClassifierSelection: async () => {
+      const sourceBefore = lastClassifierWrite;
+      const endpointBefore = lastCustomEndpointWrite;
+      const [source, endpoint] = await Promise.all([readClassifierFile(), readCustomEndpointFile()]);
+      return {
+        source: currentClassifierSource(sourceBefore, source),
+        endpoint: currentCustomEndpoint(endpointBefore, endpoint),
+      };
+    },
+    writeCustomEndpoint: (endpoint: CustomEndpoint) => serialize(async () => {
+      await writeJsonFile(customEndpointFile, { version: FILE_VERSION, endpoint }, 0o600);
+      lastCustomEndpointWrite = { endpoint };
+    }),
     clearCustomEndpoint: () => serialize(async () => {
       await fs.rm(customEndpointFile, { force: true });
+      lastCustomEndpointWrite = { endpoint: null };
     }),
     readGeminiKey: async () => {
       try {

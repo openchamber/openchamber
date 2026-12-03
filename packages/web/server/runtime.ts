@@ -1131,7 +1131,7 @@ const sessionGoalRuntime = createSessionGoalRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   getSmallModelService: async () => import('./lib/small-model/index.js'),
-  classifierEndpoint: () => routingRuntime.classifierEndpoint(),
+  classifierEndpoint: (directory) => routingRuntime.classifierEndpoint(directory),
   jev: createJevClient({ timeoutMs: JEV_BACKGROUND_TIMEOUT_MS }),
   readSessionMetadata: readStoredSessionMetadata,
   persistSessionGoal: createGoalPersistence(persistSessionMetadataPatch, updateSessionMetadataWith),
@@ -1276,7 +1276,7 @@ const routingRuntime = createRoutingRuntime({
 const sessionWorkRuntime = createSessionWorkRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
-  classifierEndpoint: () => routingRuntime.classifierEndpoint(),
+  classifierEndpoint: (directory) => routingRuntime.classifierEndpoint(directory),
   jev: createJevClient({ timeoutMs: JEV_BACKGROUND_TIMEOUT_MS }),
   readMetadata: (sessionID, directory) => sessionMetadataStore.get(sessionID, { directory }),
   updateMetadata: updateSessionMetadataWith,
