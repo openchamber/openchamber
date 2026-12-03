@@ -27,6 +27,49 @@ Une exécution arrêtée ou en échec peut continuer avec **Reprendre**. Les age
 
 Les agents d'un workflow en cours ne peuvent pas lancer leur propre workflow.
 
+## Étapes et questions dans un script
+
+C'est l'agent qui écrit le script, et en plus de `agent()` il peut utiliser deux appels pour les exécutions qui durent :
+
+- `step(name, fn)` exécute un bout de code ordinaire une seule fois et garde son résultat. Quand l'exécution reprend après un redémarrage ou avec **Reprendre**, elle récupère le résultat gardé sans relancer le code. Tout ce qui donne une valeur différente à chaque fois, comme l'heure actuelle, va dans une étape.
+- `ask(question, { choices })` met l'exécution en pause et vous pose la question. Il renvoie `{ choice, note }` : `choice` est la réponse choisie, ou `null` si vous avez seulement écrit une note, et `note` est ce que vous avez écrit. Sans `choices`, vous répondez avec vos propres mots, qui reviennent dans `note`.
+
+Un script qui demande avant de modifier quoi que ce soit :
+
+```js
+export const meta = {
+  name: 'flaky-tests',
+  description: 'Find flaky tests and fix them after I agree',
+  phases: ['Find', 'Fix'],
+}
+
+phase('Find')
+const checkedAt = await step('checked-at', () => new Date().toISOString())
+const flaky = await agent('Run the test suite three times. List the tests that failed in some runs and passed in others, one per line.')
+
+const answer = await ask(`These tests look flaky:\n${flaky}\nFix them?`, { choices: ['Fix them', 'Leave them'] })
+if (answer.choice !== 'Fix them') return `Left as they are. ${answer.note}`
+
+phase('Fix')
+await agent(`Fix these flaky tests:\n${flaky}\n${answer.note}`)
+return `Fixed the flaky tests found at ${checkedAt}.`
+```
+
+## Répondre à une question
+
+Tant qu'une exécution vous attend, elle affiche **Attend votre réponse**. L'endroit où répondre dépend de la façon dont elle a démarré :
+
+- une exécution proposée par l'agent dans un chat : sur la carte de l'exécution dans ce chat
+- une exécution lancée depuis le panneau Workflows, ou par un déclencheur : sur l'exécution dans le panneau **Workflows**
+
+Choisissez une réponse, ajoutez une note si vous voulez, puis choisissez **Envoyer la réponse**. La question apparaît aussi dans **Besoin de vous** et arrive en notification push si vous les avez activées (voir [Notifications](/fr/notifications/)). Les deux ouvrent l'endroit où répondre. Sur un téléphone, répondez dans l'onglet **Workflows** du tiroir de droite.
+
+## Les exécutions continuent après un redémarrage
+
+Une exécution qui attend seulement vos réponses enregistre où elle s'est arrêtée et libère sa mémoire. Elle continue quand vous répondez, même des jours plus tard.
+
+Si OpenChamber redémarre ou se met à jour pendant qu'une exécution travaille, l'exécution reprend au même point dès qu'OpenChamber est de retour. Les agents qui ont déjà répondu gardent leurs réponses, ceux qui travaillaient encore sont repris, et les étapes terminées ne repartent pas.
+
 ## Lancer les exécutions sans accord
 
 Sous **Outil de workflows**, **Lancer les exécutions sans mon accord** décide si une exécution lancée par l'agent attend votre clic :
@@ -58,6 +101,48 @@ Les agents d'un workflow n'apparaissent pas dans la barre latérale des sessions
 Demandez à l'agent d'enregistrer un workflow que vous voulez relancer. Il est stocké dans `.openchamber/workflows/<name>.js` dans le projet, et vous pouvez le commiter avec le reste du dépôt.
 
 Lancez un workflow enregistré depuis **Workflows enregistrés** dans le sélecteur d'exécution du panneau. Il démarre tout de suite, dans la session ouverte ou dans une nouvelle, et son rapport revient dans cette session. Vous pouvez aussi demander à l'agent de le lancer par son nom.
+
+## Laisser un workflow enregistré démarrer tout seul
+
+Un workflow enregistré peut démarrer tout seul selon une planification ou quand quelque chose se produit. Demandez à l'agent d'ajouter des déclencheurs, et il les écrit dans le `meta` du script :
+
+```js
+export const meta = {
+  name: 'morning-triage',
+  description: 'Sort the issues opened since yesterday',
+  phases: ['Triage'],
+  triggers: [{ cron: '0 9 * * 1-5', timezone: 'Europe/Kyiv' }],
+}
+```
+
+Un workflow peut avoir jusqu'à 10 déclencheurs de ces types :
+
+- `{ cron, timezone }` : une planification au format cron, ici à 9 h les jours de semaine. Sans `timezone`, c'est le fuseau horaire du serveur. Une heure passée pendant qu'OpenChamber était éteint n'est pas rattrapée.
+- `{ event: 'pr', args: { url } }` : des changements sur une pull request : les checks échouent ou passent, un conflit de fusion apparaît, quelqu'un commente ou fait une revue, ou elle est fusionnée ou fermée.
+- un événement qu'une [extension](/fr/extensions/) installée sait attendre. L'agent sait lesquels vos extensions proposent.
+
+### Activer les déclencheurs
+
+Un workflow ne démarre jamais tout seul tant que vous ne l'avez pas autorisé sur cette machine. Un workflow arrivé avec le dépôt vous attend de la même façon.
+
+1. Ouvrez le panneau **Workflows**, ouvrez le sélecteur d'exécution et choisissez **Workflows enregistrés et déclencheurs**.
+2. Activez l'interrupteur à côté du workflow (son info-bulle indique **Démarrer tout seul quand un déclencheur se produit**) et choisissez **Autoriser**.
+
+La ligne affiche alors chaque déclencheur avec la prochaine heure planifiée, et ce qui s'est passé la dernière fois qu'un déclencheur s'est produit : **Démarré**, **Ignoré** ou **Non démarré**, avec la raison. Toute modification du fichier désactive le workflow jusqu'à ce que vous le réactiviez, si bien qu'un script modifié ne tourne jamais avant que vous l'ayez autorisé.
+
+### Fonctionnement d'une exécution déclenchée
+
+- Une seule exécution déclenchée d'un workflow est ouverte à la fois, sauf si `concurrency` dans `meta` en permet plus, jusqu'à 10. Une planification qui se produit pendant qu'une exécution est encore ouverte est ignorée. Un événement, lui, attend et démarre quand l'exécution se termine. Jusqu'à 5 événements attendent, un sixième fait tomber le plus ancien, et le panneau montre un événement en attente comme **En attente depuis** avec la raison. Désactiver l'interrupteur vide la file d'attente.
+- Une exécution déclenchée n'appartient à aucune session. Elle se trouve dans le sélecteur d'exécution sous **Démarrés tout seuls**. Son rapport ne va dans aucun chat, et aucune notification n'arrive à la fin ; lisez son journal et son résultat dans le panneau.
+- Ses agents démarrent avec le modèle et l'agent par défaut du projet, sauf si le script en indique d'autres. Ils n'apparaissent pas dans la barre latérale des sessions ; ouvrez-les depuis l'exécution.
+- Ses questions attendent sur l'exécution dans le panneau Workflows et dans **Besoin de vous**.
+- L'app de bureau sous macOS, Windows et dans les builds Linux `.deb` et `.rpm` garde son serveur actif après que vous l'avez quittée (voir [Installation](/fr/install/)), donc les planifications et les événements lancent des exécutions même fenêtre fermée. Ailleurs, les déclencheurs ne se produisent que pendant que le serveur OpenChamber tourne.
+
+## Démarrer depuis un webhook
+
+Un webhook est un déclencheur de plus : un workflow enregistré peut démarrer quand GitHub, GitLab, Linear, Sentry, Stripe ou tout autre service lui envoie un événement. Demandez à l’agent d’ajouter un déclencheur webhook au workflow, puis activez le workflow avec son interrupteur dans **Workflows enregistrés et déclencheurs**, comme ci-dessus. La ligne affiche alors l'adresse du workflow. Pour GitHub et GitLab, OpenChamber crée aussi une clé secrète : collez l'adresse et la clé dans le service, ou appuyez sur **Enregistrer sur GitHub** pour un dépôt GitHub. Linear, Sentry et Stripe créent la clé eux-mêmes une fois l'adresse ajoutée chez eux ; collez-la dans le panneau, car chaque événement est refusé jusque-là. Tant que votre ordinateur est éteint, les événements attendent sur le relais OpenChamber jusqu’à 48 heures et lancent le workflow à son retour. Le relais les stocke chiffrés pour votre machine.
+
+Quiconque peut créer ces événements dans le service écrit le texte que lisent les agents du workflow. Gardez `readOnly: true` sur le déclencheur sauf si les agents doivent modifier des fichiers : ils ne peuvent alors que lire les fichiers du projet. **Livraisons récentes** dans le panneau montre chaque livraison et ce qu’elle a donné.
 
 ## Voir aussi
 

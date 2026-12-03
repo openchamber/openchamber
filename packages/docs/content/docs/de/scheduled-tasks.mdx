@@ -22,9 +22,32 @@ Du kannst jede Aufgabe sofort mit **run now** ausführen, um zu prüfen, ob sie 
 
 Aktiviere **Run as goal**, damit der Lauf seinen Prompt bis zum Abschluss verfolgt, statt nach einer Antwort zu stoppen — siehe [Session Goals](/session-goals/).
 
+## Nur laufen, wenn es etwas zu tun gibt
+
+Trage einen Shell-Befehl in **Nur ausführen, wenn** ein, und die Aufgabe führt ihn vor jedem Lauf aus. Eine Aufgabe, die nur an manchen Tagen Arbeit hat, startet dann an ruhigen Tagen keine Session.
+
+```bash
+gh issue list --label bug --state open --json number,title --jq '.[] | "#\(.number) \(.title)"'
+```
+
+Dieser Befehl gibt eine Zeile pro offenem Issue mit dem Label `bug` aus und nichts, wenn es keine gibt. Damit läuft die Aufgabe nur, solange es solche Issues gibt, und ihr Prompt bekommt die Liste.
+
+| Ergebnis des Befehls | Was passiert |
+|---|---|
+| Exit-Code 0 mit Ausgabe | Die Aufgabe läuft. Die Ausgabe wird ans Ende des Prompts angehängt. |
+| Keine Ausgabe oder Exit-Code 1 | Der Lauf wird übersprungen. Es startet keine Session, und die Aufgabe zeigt **Übersprungen** mit dem Grund. |
+| Jeder andere Exit-Code, mehr als 60 Sekunden oder ein Befehl, der nicht startet | Der Lauf schlägt fehl, und die Aufgabe zeigt den Fehler. |
+
+`grep` und `jq -e` enden mit Code 1, wenn sie nichts finden, und taugen deshalb unverändert als Bedingung. Ein Befehl, der bei Erfolg nichts ausgibt, braucht ein `echo`, zum Beispiel `test -f release-notes.md && echo ready`. Ein vertippter Befehl oder eine abgelaufene Anmeldung endet mit einem anderen Code und erscheint deshalb als fehlgeschlagener Lauf.
+
+- Der Befehl läuft im Projektordner. Bei einer Aufgabe, die ihren Prompt an eine bestehende Session schickt, läuft er im Ordner dieser Session.
+- Er sieht dieselbe Umgebung wie die anderen Befehle der App: den `PATH` deiner Login-Shell, die Variablen aus **Einstellungen → Allgemein → Umgebungsvariablen** (siehe [Umgebungsvariablen](/de/environment/)) und die [Umgebung des Projekts](/de/projects/#projektumgebung).
+- **Jetzt ausführen** prüft ebenfalls und zeigt so, was der nächste geplante Lauf tun würde.
+- Ist der Prompt ein Slash-Befehl, entscheidet der Befehl nur, ob die Aufgabe läuft. Seine Ausgabe wird nicht angehängt.
+
 ## Woran du Erfolg erkennst
 
-Nach einem Lauf zeigt die Aufgabe, wann sie zuletzt gelaufen ist, ob sie erfolgreich war und einen Link zur Session, die sie erstellt hat. Wenn ein Lauf fehlschlägt, wird dort auch der Fehler angezeigt.
+Nach einem Lauf zeigt die Aufgabe, wann sie zuletzt gelaufen ist, ob sie erfolgreich war und einen Link zur Session, die sie erstellt hat. Wenn ein Lauf fehlschlägt, wird dort auch der Fehler angezeigt. Einen Lauf, den **Nur ausführen, wenn** übersprungen hat, zeigt sie als **Übersprungen** mit dem Grund.
 
 ## Wichtig zu wissen
 
