@@ -3,6 +3,7 @@ import * as React from 'react';
 import { getDesktopServerServiceStatus, type DesktopServerServiceStatus } from '@/lib/desktopServerService';
 import { everyDelay } from '@/lib/timing/everyDelay';
 
+const RECHECK_MS = 15_000;
 const RECHECK_WHILE_DOWN_MS = 3_000;
 
 export const useDesktopServerService = (enabled: boolean) => {
@@ -30,8 +31,8 @@ export const useDesktopServerService = (enabled: boolean) => {
     };
   }, [enabled]);
 
-  const down = enabled && loaded && status !== null && !status.running;
-  React.useEffect(() => (down ? everyDelay(RECHECK_WHILE_DOWN_MS, () => void refresh()) : undefined), [down, refresh]);
+  const down = loaded && (status === null || !status.running);
+  React.useEffect(() => (enabled ? everyDelay(down ? RECHECK_WHILE_DOWN_MS : RECHECK_MS, () => void refresh()) : undefined), [down, enabled, refresh]);
 
   return { status, loaded, refresh };
 };
