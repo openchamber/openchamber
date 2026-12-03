@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Streamdown } from 'streamdown';
 
 import {
-  formatCodeSelectionMarkdown,
   rangeToMarkdown,
   trimSelectionValue,
   wrapMarkdownSelectionForChat,
@@ -192,7 +191,7 @@ test('add-to-chat preserves partial code rows in real Streamdown list output', (
   expect(rangeToMarkdown(range, 'phabe')).toBe('```ts\npha\nbe\n```');
 });
 
-test('add-to-chat image-only selection uses the image original-source metadata', () => {
+test('image-only selection uses the image original-source metadata', () => {
   const root = document.createElement('div');
   root.setAttribute('data-markdown-content', '');
   root.innerHTML = '<p><span data-oc-media-source="original.png"><button><img data-oc-media-source="original.png" src="https://host/raw?token=secret" alt="Image"></button></span></p>';
@@ -203,55 +202,12 @@ test('add-to-chat image-only selection uses the image original-source metadata',
   expect(rangeToMarkdown(range, '')).toBe('![Image](original.png)');
 });
 
-describe('formatCodeSelectionMarkdown', () => {
-  test('preserves indentation and blank lines', () => {
-    expect(formatCodeSelectionMarkdown(multiline(
-      'if (ready) {',
-      '  run();',
-      '',
-      '  stop();',
-      '}',
-    ), 'ts')).toBe(multiline(
-      '```ts',
-      'if (ready) {',
-      '  run();',
-      '',
-      '  stop();',
-      '}',
-      '```',
-    ));
-  });
-
-  test('normalizes line endings without duplicating a trailing newline', () => {
-    expect(formatCodeSelectionMarkdown('first\r\nsecond\r\n', 'text')).toBe(multiline(
-      '```text',
-      'first',
-      'second',
-      '```',
-    ));
-  });
-
-  test('uses a longer fence when selected code contains backtick fences', () => {
-    expect(formatCodeSelectionMarkdown(multiline(
-      'before',
-      '```',
-      'after',
-    ), 'md')).toBe(multiline(
-      '````md',
-      'before',
-      '```',
-      'after',
-      '````',
-    ));
-  });
-
-  test('preserves punctuation in language identifiers', () => {
-    expect(selectionNodesToMarkdown([codeWrapper(['std::vector<int> values;'], 'c++')], '')).toBe(multiline(
-      '```c++',
-      'std::vector<int> values;',
-      '```',
-    ));
-  });
+test('preserves punctuation in language identifiers', () => {
+  expect(selectionNodesToMarkdown([codeWrapper(['std::vector<int> values;'], 'c++')], '')).toBe(multiline(
+    '```c++',
+    'std::vector<int> values;',
+    '```',
+  ));
 });
 
 describe('trimSelectionValue', () => {

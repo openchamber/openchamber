@@ -10,7 +10,6 @@ import { SyncProvider } from '@/sync/sync-context';
 import { getSyncChildStores } from '@/sync/sync-refs';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useInputStore } from '@/sync/input-store';
-import { invokeActiveSelectionAddToChat } from '@/lib/addSelectionToChat';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
@@ -524,29 +523,6 @@ describe('TextSelectionMenu render subscriptions', () => {
     expect(drafts.getDrafts({ directory, sessionKey: 'main-session' })).toEqual([]);
     expect(useInputStore.getState().getAttachedFiles(pinned).map((file) => file.filename)).toEqual(['image-1.png']);
     expect(useInputStore.getState().getAttachedFiles(main)).toBe(mainFiles);
-    containerRef.current = null;
-  });
-
-  test('a quote is addressed to the chat on screen, so an expanded fork takes it', async () => {
-    const host = document.createElement('div');
-    const frame = document.createElement('iframe');
-    host.appendChild(frame);
-    document.body.appendChild(host);
-    containerRef.current = host;
-    const controller = createMobileCommentDraftController();
-    await render(true, controller);
-
-    await act(async () => {
-      controller.setScope({ runtimeKey: getRuntimeKey(), directory, sessionKey: 'btw-fork' });
-      dispatchFrameSelection(frame, { text: 'picked words', rect: { top: 10, left: 20, width: 80, height: 16 } });
-    });
-
-    await act(async () => { expect(invokeActiveSelectionAddToChat()).toBe(true); });
-
-    // The main column's address, which the fork composer reads as the composer on
-    // screen; addressing the fork by id would strand the text on collapse.
-    expect(useInputStore.getState().pendingInputText).toContain('picked words');
-    expect(useInputStore.getState().pendingInputTarget).toBeNull();
     containerRef.current = null;
   });
 

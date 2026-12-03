@@ -2050,8 +2050,6 @@ const dispatchMenuAction = (action) => {
   dispatchDomEventToWindow(target, 'openchamber:menu-action', action);
 };
 
-const dispatchAddSelectionToChat = () => dispatchMenuAction('add-selection-to-chat');
-
 const handleCopyAction = createCopyMenuAction({
   getFocusedWebContents: () => webContents.getFocusedWebContents(),
   getAppWindows: () => BrowserWindow.getAllWindows().filter(
@@ -4833,7 +4831,6 @@ const buildMacMenu = (locale = 'en') => {
         { type: 'separator' },
         roleItem('cut', 'cut'),
         { label: t('copy'), accelerator: 'Cmd+C', click: () => handleCopyAction() },
-        { label: t('addSelectionToChat'), accelerator: 'Cmd+L', registerAccelerator: false, click: () => dispatchAddSelectionToChat() },
         roleItem('paste', 'paste'),
         roleItem('selectAll', 'selectAll'),
       ],
@@ -4933,7 +4930,6 @@ const buildAutoHiddenMenu = (locale = 'en') => {
         { type: 'separator' },
         roleItem('cut', 'cut'),
         { label: t('copy'), accelerator: 'Ctrl+C', click: () => handleCopyAction() },
-        { label: t('addSelectionToChat'), accelerator: 'Ctrl+L', registerAccelerator: false, click: () => dispatchAddSelectionToChat() },
         roleItem('paste', 'paste'),
         roleItem('selectAll', 'selectAll'),
       ],
