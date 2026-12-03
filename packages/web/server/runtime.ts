@@ -149,6 +149,7 @@ import { createWorkflowAgentSessions } from './lib/workflows/agent-session.js';
 import { createWorkflowServices } from './lib/workflows/services.js';
 import { isWorkflowTriggerOwner } from './lib/workflows/triggers/runtime.js';
 import { createWebhookServerOptions } from './lib/workflows/webhooks/server-options.js';
+import { createWaitingPageAnnouncer } from './lib/opencode/waiting-page-announcer.js';
 import { createSharePagesRuntime } from './lib/share-pages/runtime.js';
 import { createSharePageStore } from './lib/share-pages/store.js';
 import {
@@ -1396,26 +1397,10 @@ const workflowAgentSessions = createWorkflowAgentSessions({
   waitForOpenCodeReady: (...args) => waitForOpenCodeReady(...args),
   globalEventHub: globalMessageStreamHub,
 });
-function announceWaitingPage(change: { type: string; sessionId: string; callId: string; title?: string; directory?: string | null; restored?: boolean }) {
-  sessionRuntime.trackWaitingPage(change);
-  if (change.type === 'waiting') {
-    const payload = {
-      type: 'openchamber:page-waiting',
-      properties: { sessionID: change.sessionId, directory: change.directory, page: { id: change.callId, title: change.title } },
-    };
-    broadcastOpenChamberUiEvent(payload);
-    if (!change.restored) void maybeSendPushForTrigger(payload);
-    extensionSessionEvents.processPayload(payload, change.directory ?? undefined);
-    return;
-  }
-  const settled = {
-    type: 'openchamber:page-settled',
-    properties: { sessionID: change.sessionId, pageID: change.callId },
-  };
-  broadcastOpenChamberUiEvent(settled);
-  void maybeSendPushForTrigger(settled);
-  extensionSessionEvents.processPayload(settled);
-}
+const announceWaitingPage = createWaitingPageAnnouncer({
+  trackWaitingPage: (change) => sessionRuntime.trackWaitingPage(change), broadcast: (event) => broadcastOpenChamberUiEvent(event),
+  push: (event) => maybeSendPushForTrigger(event), toExtensions: (event, directory) => extensionSessionEvents.processPayload(event, directory),
+});
 const workflowRuntime = createWorkflowServices({
   dataDir: OPENCHAMBER_DATA_DIR, fsPromises, path,
   agentSessions: workflowAgentSessions,
