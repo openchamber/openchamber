@@ -13,7 +13,6 @@ export const trackerAccountsSnapshotPath = (persistPath: string) => `${persistPa
 
 export const TRACKER_SESSION_RECORDS_MAX = 500;
 export const TRACKER_ACCOUNTS_MAX = 32;
-export const TRACKER_CLIENTS_MAX = 32;
 const ACCOUNT_KEY_MAX = 2_305;
 
 const text = (max: number) => z.string().min(1).max(max);
@@ -65,6 +64,8 @@ const clientSchema = z.object({
   target: oauthTargetSchema,
 }).strict();
 
+const oauthClientSchema = clientSchema.extend({ instance: text(2_048) }).strict();
+
 const sessionRecordSchema = z.object({
   identifier: text(128),
   instance: text(2_048).optional(),
@@ -83,11 +84,8 @@ const preferencesSchema = z.object({ sessionComments: z.boolean() }).strict();
 
 const sessionsSchema = z.record(text(256), sessionRecordSchema);
 
-const clientsSchema = z.record(text(2_048), clientSchema)
-  .refine((clients) => Object.keys(clients).length <= TRACKER_CLIENTS_MAX, { message: `At most ${TRACKER_CLIENTS_MAX} clients per tracker.` });
-
 const trackerSchema = z.object({
-  clients: clientsSchema.optional(),
+  client: oauthClientSchema.optional(),
   accounts: z.array(accountSchema).max(TRACKER_ACCOUNTS_MAX),
   activeAccountId: text(ACCOUNT_KEY_MAX).nullable(),
   mapping: mappingSchema.optional(),
@@ -117,7 +115,7 @@ export type TrackerCredential = z.infer<typeof credentialSchema>;
 export type StoredTrackerAccount = z.infer<typeof accountSchema>;
 export type StoredTracker = z.infer<typeof trackerSchema>;
 type AccountStore = z.infer<typeof storeSchema>;
-type StoredClient = z.infer<typeof clientSchema>;
+type StoredClient = z.infer<typeof oauthClientSchema>;
 type SessionRecord = z.infer<typeof sessionRecordSchema>;
 type PublicAccount = Omit<StoredTrackerAccount, 'key' | 'credential' | 'revision' | 'name' | 'avatarUrl' | 'invalidReason' | 'providerId'> & {
   id: string;
@@ -154,13 +152,11 @@ const publicAccountOf = (account: StoredTrackerAccount) => {
 
 const activeOf = (tracker: StoredTracker | null) => tracker?.accounts.find((account) => account.key === tracker.activeAccountId) ?? tracker?.accounts[0] ?? null;
 
-const clientsOf = (tracker: StoredTracker | null) => Object.keys(tracker?.clients ?? {}).sort();
+const clientsOf = (tracker: StoredTracker | null) => (tracker?.client ? [tracker.client.instance] : []);
 
 const instanceOf = (tracker: StoredTracker | null) => {
   const active = activeOf(tracker);
-  if (active) return active.instance;
-  const clients = clientsOf(tracker);
-  return clients.length === 1 ? clients[0] ?? null : null;
+  return active ? active.instance : tracker?.client?.instance ?? null;
 };
 
 const publicViewOf = (tracker: StoredTracker | null) => {
@@ -170,7 +166,7 @@ const publicViewOf = (tracker: StoredTracker | null) => {
     instance: instanceOf(tracker),
     accounts: tracker.accounts.map(publicAccountOf),
     activeAccountId: tracker.activeAccountId,
-    hasClient: clients.length > 0,
+    hasClient: Boolean(tracker.client),
     clients,
   };
 };
@@ -180,7 +176,7 @@ const sameTarget = (a: TrackerOAuthTarget, b: TrackerOAuthTarget) => Boolean(a &
 const clearIfEmpty = (tracker: StoredTracker) => {
   if (tracker.accounts.length > 0) return;
   tracker.activeAccountId = null;
-  delete tracker.clients;
+  delete tracker.client;
   delete tracker.mapping;
 };
 
@@ -234,7 +230,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
         }),
         activeAccountId: tracker.activeAccountId ? trackerAccountKey(instance, tracker.activeAccountId) : null,
       };
-      if (tracker.client && instance) upgraded.clients = { [instance]: tracker.client };
+      if (tracker.client && instance) upgraded.client = { ...tracker.client, instance };
       if (tracker.mapping) upgraded.mapping = tracker.mapping;
       if (tracker.preferences) upgraded.preferences = tracker.preferences;
       if (tracker.sessions) upgraded.sessions = tracker.sessions;
@@ -243,16 +239,43 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     return { store: { version: 2, trackers }, legacy: raw };
   };
 
+  const writeAtomic = async (target: string, content: string) => {
+    const tmp = `${target}.tmp-${process.pid}-${now()}-${(writeSequence += 1)}`;
+    await fsImpl.writeFile(tmp, content, { encoding: 'utf8', mode: 0o600 });
+    await fsImpl.chmod(tmp, 0o600);
+    await fsImpl.rename(tmp, target);
+    await fsImpl.chmod(target, 0o600);
+  };
+
   const keepLegacySnapshot = async (legacy: string) => {
+    await writeAtomic(trackerAccountsSnapshotPath(persistPath), legacy);
+  };
+
+  const scrubLegacySnapshot = async (providerId: string) => {
     const snapshot = trackerAccountsSnapshotPath(persistPath);
+    let raw;
     try {
-      await fsImpl.access(snapshot);
-      return;
+      raw = await fsImpl.readFile(snapshot, 'utf8');
     } catch (error) {
-      if (!isMissingFile(error)) throw error;
+      if (isMissingFile(error)) return;
+      throw error;
     }
-    await fsImpl.writeFile(snapshot, legacy, { encoding: 'utf8', mode: 0o600 });
-    await fsImpl.chmod(snapshot, 0o600);
+    let value;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      await fsImpl.rm(snapshot, { force: true });
+      return;
+    }
+    const legacy = legacyStoreSchema.safeParse(value);
+    if (!legacy.success) {
+      await fsImpl.rm(snapshot, { force: true });
+      return;
+    }
+    if (!Object.hasOwn(legacy.data.trackers, providerId)) return;
+    const trackers = { ...legacy.data.trackers };
+    delete trackers[providerId];
+    await writeAtomic(snapshot, `${JSON.stringify({ version: 1, trackers }, null, 2)}\n`);
   };
 
   const writeStore = async (store: AccountStore, legacy: string | null) => {
@@ -260,10 +283,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     if (!parsed.success) throw new Error('Invalid tracker accounts store');
     await fsImpl.mkdir(path.dirname(persistPath), { recursive: true });
     if (legacy !== null) await keepLegacySnapshot(legacy);
-    const tmp = `${persistPath}.tmp-${process.pid}-${now()}-${(writeSequence += 1)}`;
-    await fsImpl.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    await fsImpl.rename(tmp, persistPath);
-    await fsImpl.chmod(persistPath, 0o600);
+    await writeAtomic(persistPath, `${JSON.stringify(parsed.data, null, 2)}\n`);
   };
 
   const mutate = <T>(change: (store: AccountStore) => { wrote?: boolean; result: T }) => {
@@ -330,22 +350,24 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
 
     setClient: (providerId: string, { instance, clientId, clientSecret, target }: { instance: string; clientId: string; clientSecret?: string; target: TrackerOAuthTarget }) => mutate((store) => {
       const tracker = trackerIn(store, providerId);
-      const clients = tracker.clients ?? {};
-      if (!clients[instance] && Object.keys(clients).length >= TRACKER_CLIENTS_MAX) {
-        throw conflict('CLIENTS_FULL', `At most ${TRACKER_CLIENTS_MAX} saved OAuth clients per tracker.`);
+      const previous = tracker.client;
+      const accountSites = [...new Set(tracker.accounts.map((account) => account.instance))];
+      if (previous && previous.instance !== instance && tracker.accounts.some((account) => account.credential.kind === 'oauth')) {
+        throw conflict('INSTANCE_MISMATCH', `The browser sign-in is set up for ${previous.instance}; disconnect it before saving a client for ${instance}.`);
       }
-      const previous = clients[instance];
-      const client: StoredClient = { id: clientId, target: { ...target } };
+      if (accountSites.length > 0 && !accountSites.includes(instance)) {
+        throw conflict('INSTANCE_MISMATCH', `The connected accounts live on ${accountSites.join(' or ')}; save the browser sign-in on one of those servers.`);
+      }
+      const client: StoredClient = { instance, id: clientId, target: { ...target } };
       if (clientSecret) client.secret = clientSecret;
-      else if (previous?.secret && previous.id === clientId && sameTarget(previous.target, target)) client.secret = previous.secret;
-      tracker.clients = { ...clients, [instance]: client };
+      else if (previous?.secret && previous.id === clientId && previous.instance === instance && sameTarget(previous.target, target)) client.secret = previous.secret;
+      tracker.client = client;
       return { result: publicViewOf(tracker) };
     }),
 
     readClient: async (providerId: string, target: TrackerOAuthTarget) => {
-      const clients = (await readStore()).store.trackers[providerId]?.clients ?? {};
-      const found = Object.values(clients).find((client) => sameTarget(client.target, target));
-      return found ? { id: found.id, secret: found.secret ?? '' } : null;
+      const found = (await readStore()).store.trackers[providerId]?.client;
+      return found && sameTarget(found.target, target) ? { id: found.id, secret: found.secret ?? '' } : null;
     },
 
     activate: (providerId: string, accountId: string) => mutate((store) => {
@@ -432,13 +454,15 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
       return { result: record };
     }),
 
-    remove: (providerId: string) => {
+    remove: async (providerId: string) => {
       pendingConnections.delete(providerId);
-      return mutate((store) => {
-        const had = Boolean(store.trackers[providerId]);
+      const had = await mutate((store) => {
+        const present = Boolean(store.trackers[providerId]);
         delete store.trackers[providerId];
-        return { wrote: had, result: had };
+        return { wrote: present, result: present };
       });
+      if (had) await scrubLegacySnapshot(providerId);
+      return had;
     },
   });
 };

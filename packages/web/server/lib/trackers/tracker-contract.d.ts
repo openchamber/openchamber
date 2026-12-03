@@ -7,6 +7,7 @@ export type TrackerPerson = { name: string | null; avatarUrl: string | null };
 
 export type TrackerItemSummary = {
   provider: TrackerProviderId;
+  instance?: string;
   id: string;
   identifier: string;
   title: string;
@@ -46,6 +47,7 @@ export type TrackerListOptions = {
   people?: TrackerPeopleFilter;
   priority?: TrackerPriorityFilter;
   containerId?: string | null;
+  instance?: string | undefined;
 };
 
 export type TrackerAccount = {
@@ -64,6 +66,7 @@ export type TrackerConnectInfo = {
   instance: string | null;
   instances: { kind: 'fixed'; origin: string } | { kind: 'user'; label: string; placeholder?: string };
   hasClient: boolean;
+  clients?: string[];
   redirectUri: string | null;
 };
 
@@ -91,7 +94,7 @@ export type TrackerDescriptor = {
     hostAccess: boolean;
   };
   stateFilters: readonly string[];
-  urlPatterns: readonly { host: string; path: string; query?: { name: string } }[];
+  urlPatterns: readonly { host: string; path: string; query?: { name: string }; origin?: string }[];
   identifierPattern: string;
 };
 
@@ -140,10 +143,10 @@ export interface TrackerImplementation {
     completeAuthorization?(input: { code: string; state: string; error: string; errorDescription: string }): Promise<TrackerAccountsView>;
   };
   list(options: TrackerListOptions): Promise<Connected<{ items: TrackerItemSummary[]; cursor: string | null; hasMore: boolean }>>;
-  get(id: string): Promise<Connected<{ item: TrackerItem | null }>>;
-  states(containerId: string): Promise<Connected<{ states: TrackerWorkflowState[] }>>;
-  updateState(input: { id: string; stateId: string }): Promise<Connected<{ item: TrackerItem | null }>>;
-  liveSummaries(identifiers: string[]): Promise<Connected<{ items: TrackerLiveSummaryWire[] }>>;
+  get(id: string, instance?: string | undefined): Promise<Connected<{ item: TrackerItem | null }>>;
+  states(containerId: string, instance?: string | undefined): Promise<Connected<{ states: TrackerWorkflowState[] }>>;
+  updateState(input: { id: string; stateId: string; instance?: string | undefined }): Promise<Connected<{ item: TrackerItem | null }>>;
+  liveSummaries(identifiers: string[], instance?: string | undefined): Promise<Connected<{ items: TrackerLiveSummaryWire[] }>>;
   matchUrl(url: string): { identifier: string; instance?: string | null } | null;
   mapping?: {
     get(): Promise<Connected<TrackerMappingView>>;

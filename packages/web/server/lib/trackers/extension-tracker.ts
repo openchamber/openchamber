@@ -249,7 +249,10 @@ export function createExtensionTracker({
     }
     const renewed: TrackerCredential = { kind: 'oauth', accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? credential.refreshToken, expiresAt: tokens.expiresAt, target: credential.target };
     const revision = await accounts.updateCredential(id, account.key, renewed, account.revision);
-    if (!revision) return currentAccount(await accounts.read(id));
+    if (!revision) {
+      const latest = await accounts.read(id);
+      return latest?.accounts.find((candidate) => candidate.key === account.key && candidate.status === 'valid') ?? null;
+    }
     return { ...account, revision, credential: renewed };
   };
 
@@ -262,7 +265,10 @@ export function createExtensionTracker({
       return null;
     }
     const account = await freshAccount(stored, current);
-    if (!stored || !account) return null;
+    if (!stored || !account) {
+      if (instance) throw routeError(409, 'INSTANCE_NOT_CONNECTED', `${label} has no usable account on ${instance}; connect one on that server first.`);
+      return null;
+    }
     try {
       return await forward(method, {
         instance: account.instance,
@@ -286,7 +292,13 @@ export function createExtensionTracker({
     return routeError(isHttpStatus(error.status) ? error.status : 400, error.code ?? 'CONNECT_FAILED', errorMessageSchema.parse(error.message));
   };
 
-  const typedInstance = (typed: string | undefined) => (isText(typed) && typed.trim() ? normalizeTrackerInstance(typed.trim()) : null);
+  const typedInstance = (typed: string | undefined) => {
+    if (!isText(typed) || !typed.trim()) return null;
+    const origin = normalizeTrackerInstance(typed.trim());
+    if (!origin) throw routeError(400, 'INSTANCE_INVALID', `${label} needs an https origin, like ${('placeholder' in contribution.instances && contribution.instances.placeholder) || 'https://example.org'}.`);
+    return origin;
+  };
+  const siteArg = (instance: string | null | undefined) => typedInstance(instance ?? undefined);
   const instanceRequired = () => routeError(400, 'INSTANCE_REQUIRED', `Enter the server address as an https origin, like ${('placeholder' in contribution.instances && contribution.instances.placeholder) || 'https://example.org'}.`);
   const instanceMismatch = (site: string, typed: string | null) => routeError(409, 'INSTANCE_MISMATCH', `The connected accounts live on ${site}; disconnect them before connecting to ${typed}.`);
 
@@ -300,7 +312,7 @@ export function createExtensionTracker({
       if (single !== undefined) return single;
     }
     if (typedOrigin) return typedOrigin;
-    const known = accountInstances.length > 0 ? accountInstances : Object.keys(stored?.clients ?? {});
+    const known = accountInstances.length > 0 ? accountInstances : (stored?.client ? [stored.client.instance] : []);
     const [only] = known;
     if (known.length === 1 && only !== undefined) return only;
     const active = currentAccount(stored);
@@ -311,13 +323,22 @@ export function createExtensionTracker({
   const oauthInstanceFor = (stored: StoredTracker | null, typed: string | undefined) => {
     if (fixedOrigin) return fixedOrigin;
     const typedOrigin = typedInstance(typed);
-    const clientSites = Object.keys(stored?.clients ?? {});
-    const site = currentAccount(stored)?.instance ?? (clientSites.length === 1 ? clientSites[0] : null);
-    if (site) {
-      if (typedOrigin && typedOrigin !== site) throw instanceMismatch(site, typedOrigin);
-      return site;
+    const accountSite = stored?.accounts.find((account) => account.credential.kind === 'oauth')?.instance ?? null;
+    const accountSites = new Set((stored?.accounts ?? []).map((account) => account.instance));
+    const clientSite = stored?.client?.instance ?? null;
+    if (accountSite) {
+      if (typedOrigin && typedOrigin !== accountSite) throw instanceMismatch(accountSite, typedOrigin);
+      return accountSite;
+    }
+    if (accountSites.size === 1) {
+      const [site] = accountSites;
+      if (site !== undefined) {
+        if (typedOrigin && typedOrigin !== site) throw instanceMismatch(site, typedOrigin);
+        return site;
+      }
     }
     if (typedOrigin) return typedOrigin;
+    if (clientSite) return clientSite;
     throw instanceRequired();
   };
 
@@ -357,13 +378,13 @@ export function createExtensionTracker({
     if (instances.kind === 'user' && contribution.instances.kind === 'user' && contribution.instances.placeholder) {
       instances.placeholder = contribution.instances.placeholder;
     }
-    const clients = Object.keys(stored?.clients ?? {});
     const active = stored?.accounts.find((account) => account.key === stored.activeAccountId) ?? stored?.accounts[0] ?? null;
     const site = fixedOrigin ?? active?.instance ?? null;
     const info: TrackerConnectInfo = {
       instance: site,
       instances,
-      hasClient: site ? clients.includes(site) : clients.length > 0,
+      hasClient: Boolean(stored?.client && (!site || stored.client.instance === site)),
+      clients: stored?.client ? [stored.client.instance] : [],
       redirectUri: oauthAuth && origin ? trackerRedirectUri(origin, id) : null,
     };
     return info;
@@ -378,29 +399,53 @@ export function createExtensionTracker({
     return { connected: true, account: toTrackerAccount(current, true), accounts: views, connect };
   };
 
-  function withProvider<T extends ProviderItem | null>(item: T): WithProvider<T>;
-  function withProvider(item: ProviderItem | null): (ProviderItem & { provider: string }) | null {
+  function withProvider<T extends ProviderItem | null>(item: T, instance?: string | null): WithProvider<T>;
+  function withProvider(item: ProviderItem | null, instance?: string | null): (ProviderItem & { provider: string; instance?: string }) | null {
     if (!item) return null;
-    const result = { ...item, provider: id };
-    if (item.parent !== undefined) result.parent = withProvider(item.parent);
-    if (Array.isArray(item.children)) result.children = item.children.map((child) => withProvider(child));
+    const result: ProviderItem & { provider: string; instance?: string } = { ...item, provider: id };
+    if (instance) result.instance = instance;
+    if (item.parent !== undefined) result.parent = withProvider(item.parent, instance);
+    if (Array.isArray(item.children)) result.children = item.children.map((child) => withProvider(child, instance));
     return result;
   }
   const summaryOf = ({ description: _description, comments: _comments, children: _children, childrenMore: _childrenMore, ...summary }: ProviderItem) => summary;
 
   const descriptorMatcher = createDescriptorUrlMatcher(descriptor);
+  const originsByHost = new Map<string, Set<string>>();
+  for (const pattern of descriptor.urlPatterns) {
+    if (!pattern.origin) continue;
+    const host = pattern.host.toLowerCase();
+    const sites = originsByHost.get(host) ?? new Set<string>();
+    sites.add(pattern.origin);
+    originsByHost.set(host, sites);
+  }
+  const verifiedOriginOf = (url: URL) => {
+    const host = url.hostname.replace(/^www\./, '').toLowerCase();
+    if (originsByHost.size === 0) return url.origin;
+    const sites = originsByHost.get(host);
+    if (!sites || sites.size === 0) return null;
+    if (sites.has(url.origin)) return url.origin;
+    return sites.size === 1 ? [...sites][0] ?? null : null;
+  };
   const matchUrl = (value: string) => {
     const identifier = descriptorMatcher(value);
     if (!identifier || !isText(value) || !URL.canParse(value.trim())) return null;
-    return { identifier, instance: new URL(value.trim()).origin };
+    const url = new URL(value.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const instance = verifiedOriginOf(url);
+    return instance ? { identifier, instance } : null;
   };
   const identifierPattern = new RegExp(descriptor.identifierPattern);
-  const directIdentifierOf = (query: string | undefined) => {
+  const directIdentifierOf = (query: string | undefined, instance: string | null = null) => {
     const text = isText(query) ? query.trim() : '';
     if (!text) return null;
     const linked = matchUrl(text);
     if (linked) return { identifier: linked.identifier, linked: true, instance: linked.instance };
-    return identifierPattern.test(text) ? { identifier: text.toUpperCase(), linked: false, instance: null } : null;
+    return identifierPattern.test(text) ? { identifier: text.toUpperCase(), linked: false, instance } : null;
+  };
+  const resolvedSite = async (instance: string | null) => {
+    if (instance) return instance;
+    return currentAccount(await accounts.read(id))?.instance ?? null;
   };
 
   const start = async ({ callbackOrigin, instance }: Parameters<TrackerImplementation['auth']['start']>[0] = {}) => {
@@ -517,8 +562,11 @@ export function createExtensionTracker({
     const existing = await accounts.sessionRecord(id, sessionId);
     if (existing?.[kind] === true) return { connected: true, posted: false, skipped: 'already-posted' };
     if (kind !== 'started' && existing?.started !== true) return { connected: true, posted: false, skipped: 'not-started' };
-    const destination = existing?.instance ?? (isText(input.instance) && input.instance.trim() ? normalizeTrackerInstance(input.instance) : null);
-    if (!accountOn(stored, destination)) return { connected: true, posted: false, skipped: 'account-not-connected' };
+    const explicitSite = siteArg(input.instance);
+    if (kind !== 'started' && !existing?.instance) return { connected: true, posted: false, skipped: 'instance-unknown' };
+    const destination = existing?.instance ?? explicitSite;
+    const destinationAccount = accountOn(stored, destination);
+    if (!destinationAccount) return { connected: true, posted: false, skipped: 'account-not-connected' };
     const identifier = String(input.identifier ?? '').trim().toUpperCase() || existing?.identifier || '';
     if (!identifier) throw userError('identifier is required');
     if (!identifierPattern.test(identifier)) throw userError(`identifier is not a ${label} identifier`);
@@ -538,11 +586,11 @@ export function createExtensionTracker({
       const record: Parameters<typeof accounts.writeSessionRecord>[2] = {
         identifier,
         sessionOrigin,
+        instance: destinationAccount.instance,
         started: existing?.started === true || kind === 'started',
         completed: existing?.completed === true || kind === 'completed',
         failure: existing?.failure === true || kind === 'failure',
       };
-      if (destination) record.instance = destination;
       await accounts.writeSessionRecord(id, sessionId, record);
     }
     return { connected: true, posted: true, commentId: answer.comment.id };
@@ -577,32 +625,38 @@ export function createExtensionTracker({
       completeAuthorization,
     }),
 
-    list: async ({ query, cursor, state, people, priority, containerId }: TrackerListOptions = {}) => {
-      const direct = directIdentifierOf(query);
+    list: async ({ query, cursor, state, people, priority, containerId, instance }: TrackerListOptions = {}) => {
+      const site = siteArg(instance);
+      const direct = directIdentifierOf(query, site);
       if (direct) {
-        const data = await forwardAs('items.get', { id: direct.identifier }, direct.linked ? direct.instance : null);
+        const data = await forwardAs('items.get', { id: direct.identifier }, direct.linked ? direct.instance : site);
         if (data === null) return connected(null);
-        if (data.item) return connected({ items: [withProvider(summaryOf(data.item))], cursor: null, hasMore: false });
-        if (direct.linked) return connected({ items: [], cursor: null, hasMore: false });
+        if (data.item) return connected({ items: [withProvider(summaryOf(data.item), direct.instance ?? await resolvedSite(site))], cursor: null, hasMore: false });
+        if (direct.linked || site) return connected({ items: [], cursor: null, hasMore: false });
       }
-      const data = await forwardAs('items.list', json({ query, cursor, state: state ?? 'open', people: people ?? 'any', priority: priority ?? 'all', containerId: containerId ?? null }));
-      return connected(data && { items: data.items.map((item) => withProvider(item)), cursor: data.cursor, hasMore: data.hasMore });
+      const data = await forwardAs('items.list', json({ query, cursor, state: state ?? 'open', people: people ?? 'any', priority: priority ?? 'all', containerId: containerId ?? null }), site);
+      const answerSite = await resolvedSite(site);
+      return connected(data && { items: data.items.map((item) => withProvider(item, answerSite)), cursor: data.cursor, hasMore: data.hasMore });
     },
-    get: async (itemId: string) => {
-      const direct = directIdentifierOf(itemId);
+    get: async (itemId: string, instance?: string | null) => {
+      const site = siteArg(instance);
+      const direct = directIdentifierOf(itemId, site);
       const routed = direct?.linked ? direct : null;
-      const data = await forwardAs('items.get', { id: routed?.identifier ?? itemId }, routed?.instance ?? null);
-      return connected(data && { item: withProvider(data.item) });
+      const requested = routed?.instance ?? site;
+      const data = await forwardAs('items.get', { id: routed?.identifier ?? itemId }, requested);
+      return connected(data && { item: withProvider(data.item, routed?.instance ?? await resolvedSite(requested)) });
     },
-    states: async (containerId: string) => connected(await forwardAs('states.list', { containerId })),
-    updateState: async ({ id: itemId, stateId }: { id: string; stateId: string }) => {
-      const data = await forwardAs('items.updateState', { id: itemId, stateId });
-      return connected(data && { item: withProvider(data.item) });
+    states: async (containerId: string, instance?: string | null) => connected(await forwardAs('states.list', { containerId }, siteArg(instance))),
+    updateState: async ({ id: itemId, stateId, instance }: { id: string; stateId: string; instance?: string | null }) => {
+      const site = siteArg(instance);
+      const data = await forwardAs('items.updateState', { id: itemId, stateId }, site);
+      return connected(data && { item: withProvider(data.item, await resolvedSite(site)) });
     },
-    liveSummaries: async (identifiers: string[]) => {
+    liveSummaries: async (identifiers: string[], instance?: string | null) => {
+      const site = siteArg(instance);
       const items: ProviderData['items.liveSummaries']['items'] = [];
       for (let index = 0; index < identifiers.length; index += TRACKER_PROVIDER_LIVE_SUMMARIES_MAX) {
-        const data = await forwardAs('items.liveSummaries', { identifiers: identifiers.slice(index, index + TRACKER_PROVIDER_LIVE_SUMMARIES_MAX) });
+        const data = await forwardAs('items.liveSummaries', { identifiers: identifiers.slice(index, index + TRACKER_PROVIDER_LIVE_SUMMARIES_MAX) }, site);
         if (!data) return { connected: false };
         items.push(...data.items);
       }

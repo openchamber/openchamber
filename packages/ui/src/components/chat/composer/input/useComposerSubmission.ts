@@ -699,7 +699,7 @@ export function useComposerSubmission({
                     void postTrackerSessionStarted(runtimeTrackers, reference.provider, {
                         sessionId: linkTargetSessionId,
                         identifier: reference.identifier,
-                        instance: trackerInstanceOfUrl(reference.url) ?? undefined,
+                        instance: reference.instance ?? trackerInstanceOfUrl(reference.url) ?? undefined,
                     });
                 }
             }

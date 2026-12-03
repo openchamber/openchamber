@@ -173,7 +173,7 @@ describe('connecting an extension tracker with a token', () => {
   it('refuses what cannot be connected before anything is sent, and a server the extension cannot work with', async () => {
     const h = await harness();
     await expect(connect(h, { token: '  ' })).rejects.toMatchObject({ status: 400, code: 'TOKEN_REQUIRED' });
-    await expect(h.tracker.auth.connectToken({ instance: 'http://yt.example.com', token: 't' })).rejects.toMatchObject({ status: 400, code: 'INSTANCE_REQUIRED' });
+    await expect(h.tracker.auth.connectToken({ instance: 'http://yt.example.com', token: 't' })).rejects.toMatchObject({ status: 400, code: 'INSTANCE_INVALID' });
     expect(h.calls).toHaveLength(0);
     h.answers['auth.probe'] = () => ({ ok: true, data: { supported: false, message: 'Not a YouTrack server' } });
     await expect(connect(h)).rejects.toMatchObject({ status: 400, code: 'UNSUPPORTED_INSTANCE', message: 'Not a YouTrack server' });
@@ -561,6 +561,12 @@ describe('session comments on an extension tracker', () => {
     expect(await post(h, { kind: 'completed', sessionId: 'ses_b' })).toMatchObject({ posted: true });
     expect(h.calls.at(-1).request.session).toMatchObject({ instance: other });
 
+    // A start without an explicit instance records the site that actually served it.
+    expect(await post(h, { kind: 'started', sessionId: 'ses_default', identifier: 'PROJ-4' })).toMatchObject({ posted: true });
+    await h.tracker.auth.activate(accountKey('u-1', other));
+    expect(await post(h, { kind: 'completed', sessionId: 'ses_default' })).toMatchObject({ posted: true });
+    expect(h.calls.at(-1).request.session).toMatchObject({ instance: INSTANCE });
+
     // B is written off: its session is skipped, and A is never asked to take the comment.
     const stored = await h.accounts.read('ext-youtrack');
     const onB = stored.accounts.find((account) => account.key === accountKey('u-1', other));
@@ -568,6 +574,22 @@ describe('session comments on an extension tracker', () => {
     const sent = h.calls.length;
     expect(await post(h, { kind: 'started', sessionId: 'ses_c', identifier: 'PROJ-3', instance: other }))
       .toEqual({ connected: true, posted: false, skipped: 'account-not-connected' });
+    expect(h.calls).toHaveLength(sent);
+  });
+
+  it('skips a completion or failure whose record has no trustworthy destination', async () => {
+    const h = await harness();
+    await connect(h);
+    await h.tracker.preferences.set({ sessionComments: true });
+    // A record written before starts kept their site cannot say which server to write to.
+    await h.accounts.writeSessionRecord('ext-youtrack', 'ses_old', {
+      identifier: 'PROJ-1', sessionOrigin: 'https://app.example.com', started: true, completed: false, failure: false,
+    });
+    const sent = h.calls.length;
+    expect(await post(h, { kind: 'completed', sessionId: 'ses_old' })).toEqual({ connected: true, posted: false, skipped: 'instance-unknown' });
+    expect(await post(h, { kind: 'failure', sessionId: 'ses_old' })).toEqual({ connected: true, posted: false, skipped: 'instance-unknown' });
+    expect(h.calls).toHaveLength(sent);
+    await expect(post(h, { kind: 'completed', sessionId: 'ses_old', instance: 'http://insecure.example.com' })).rejects.toMatchObject({ code: 'INSTANCE_INVALID' });
     expect(h.calls).toHaveLength(sent);
   });
 

@@ -66,7 +66,7 @@ export const TrackerItemView: React.FC<TrackerItemViewProps> = (props) => {
     const content = !target
         ? <UnavailableState url={url} />
         : target.source === 'tracker'
-            ? <TrackerWorkItem url={url} provider={target.provider} identifier={target.identifier} visible={props.visible} onUnavailable={fallBack} onShown={settle} />
+            ? <TrackerWorkItem url={url} provider={target.provider} identifier={target.identifier} instance={target.instance} visible={props.visible} onUnavailable={fallBack} onShown={settle} />
             : <RepositoryTrackerItem {...props} kind={target.kind} onUnavailable={fallBack} onShown={settle} />;
 
     return <div className="h-full min-h-0">{content}</div>;
@@ -271,13 +271,14 @@ const TrackerWorkItem: React.FC<{
     url: string;
     provider: string;
     identifier: string;
+    instance?: string;
     visible: boolean;
     onUnavailable: FallBack;
     onShown: () => void;
-}> = ({ url, provider, identifier, visible, onUnavailable, onShown }) => {
+}> = ({ url, provider, identifier, instance, visible, onUnavailable, onShown }) => {
     const { t } = useI18n();
     const source = useTrackerSourceStatus(provider);
-    const { detail, refresh, refreshFromHost, followed } = useTrackerItemDetail(source === 'ready' ? { provider, id: identifier, identifier } : null, true);
+    const { detail, refresh, refreshFromHost, followed } = useTrackerItemDetail(source === 'ready' ? { provider, id: identifier, identifier, instance } : null, true);
     useTrackedItems(visible ? followed : NO_FOLLOWED);
     const showTrackerItem = useShowTrackerItem();
     const now = useMinuteTickerNow(true);

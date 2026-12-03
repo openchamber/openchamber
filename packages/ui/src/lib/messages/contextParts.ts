@@ -107,6 +107,7 @@ type TrackerItemContext = {
     identifier: string;
     title: string;
     url: string;
+    instance?: string;
 };
 
 type GuestIssueContext = {
@@ -433,6 +434,7 @@ const canonicalContextPayloadSchema = z.discriminatedUnion('kind', [
         identifier: z.string().min(1),
         title: z.string(),
         url: z.string(),
+        instance: z.string().min(1).optional().catch(undefined),
     }),
     z.object({
         kind: z.literal('guest-issue'),

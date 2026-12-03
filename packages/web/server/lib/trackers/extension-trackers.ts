@@ -64,7 +64,7 @@ export function createExtensionTrackers({
         const stored = await accounts.read(id);
         instances = [...new Set([
           ...(stored?.accounts ?? []).map((account) => account.instance),
-          ...Object.keys(stored?.clients ?? {}),
+          ...(stored?.client ? [stored.client.instance] : []),
         ])].sort();
       } catch (error) {
         warn(`[trackers] ${id}: the account store could not be read:`, hasErrorMessage(error) ? error.message ?? error : error);

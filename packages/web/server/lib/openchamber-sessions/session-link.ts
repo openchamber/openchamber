@@ -137,7 +137,13 @@ const SNAPSHOT_KEYS = ['number', 'identifier', 'instance', 'title', 'url', 'kind
 
 export const buildLinkPatch = (metadata: SessionMetadata | JsonValue | undefined, entry: LinkEntry): LinkedIssuesPatch | null => {
   const current = linkMetadataSchema.parse(metadata ?? {}).openchamber.linked_issues;
-  const index = current.findIndex((item) => linkedEntrySchema.safeParse(item).data?.id === entry.id);
+  const address = comparableUrl(entry.url);
+  const index = current.findIndex((item) => {
+    const stored = storedLinkSchema.safeParse(item);
+    if (!stored.success) return false;
+    if (stored.data.id === entry.id) return true;
+    return stored.data.url !== undefined && address !== null && comparableUrl(stored.data.url) === address;
+  });
   if (index === -1) return { openchamber: { linked_issues: [...current, entry] } };
 
   const existing = linkedEntrySchema.parse(current[index]);

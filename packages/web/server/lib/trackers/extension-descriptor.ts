@@ -79,10 +79,12 @@ export function buildExtensionTrackerDescriptor({ guestId, contribution, instanc
   const origins = contribution.instances.kind === 'fixed'
     ? [contribution.instances.origin]
     : [...new Set((instances ?? [instance ?? null]).filter((value): value is string => typeof value === 'string' && value.length > 0))];
-  const hosts = [...new Set(origins.map(hostOf))].slice(0, HOSTS_MAX);
+  const sites = origins.slice(0, HOSTS_MAX).map((origin) => ({ origin, host: hostOf(origin) }));
   const compiled = templates.map((template) => compileTrackerUrlTemplate(template, identifier, fail));
-  const urlPatterns = hosts.flatMap((host) => compiled.map((pattern) => Object.freeze(
-    pattern.query ? { host, path: pattern.path, query: Object.freeze({ ...pattern.query }) } : { host, path: pattern.path },
+  const urlPatterns = sites.flatMap(({ origin, host }) => compiled.map((pattern) => Object.freeze(
+    pattern.query
+      ? { host, path: pattern.path, query: Object.freeze({ ...pattern.query }), origin }
+      : { host, path: pattern.path, origin },
   ))).slice(0, TRACKER_URL_PATTERNS_MAX);
   const oauthMethods: TrackerAuthMethod[] = auth.oauth ? ['oauth'] : [];
   const tokenMethods: TrackerAuthMethod[] = auth.token ? ['token'] : [];

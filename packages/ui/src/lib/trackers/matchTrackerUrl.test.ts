@@ -38,6 +38,30 @@ describe('createTrackerUrlMatcher', () => {
     expect(jira('https://jira.example.com/jira/software/projects/OPS/boards/1')).toBeNull();
   });
 
+  test('resolves an accepted host alias to the one configured origin, and rejects an unverified site when two share a host', () => {
+    const alias = createTrackerUrlMatcher([acmeTrackerDescriptor({
+      id: 'ext-site',
+      urlPatterns: [{ host: 'yt.example.com', path: '^/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)', origin: 'https://www.yt.example.com' }],
+      identifierPattern: '^[A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16}$',
+    })]);
+    // The www host and its bare alias compile to one host; only the configured origin is trusted.
+    expect(alias('https://www.yt.example.com/issue/PROJ-7')).toEqual({ provider: 'ext-site', identifier: 'PROJ-7', instance: 'https://www.yt.example.com' });
+    expect(alias('https://yt.example.com/issue/PROJ-7')).toEqual({ provider: 'ext-site', identifier: 'PROJ-7', instance: 'https://www.yt.example.com' });
+
+    const ambiguous = createTrackerUrlMatcher([acmeTrackerDescriptor({
+      id: 'ext-site',
+      urlPatterns: [
+        { host: 'yt.example.com', path: '^/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)', origin: 'https://yt.example.com' },
+        { host: 'yt.example.com', path: '^/issue/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)', origin: 'https://www.yt.example.com' },
+      ],
+      identifierPattern: '^[A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16}$',
+    })]);
+    expect(ambiguous('https://yt.example.com/issue/PROJ-7')).toEqual({ provider: 'ext-site', identifier: 'PROJ-7', instance: 'https://yt.example.com' });
+    expect(ambiguous('https://www.yt.example.com/issue/PROJ-7')).toEqual({ provider: 'ext-site', identifier: 'PROJ-7', instance: 'https://www.yt.example.com' });
+    // A third origin on the same host matches the path but names no configured account.
+    expect(ambiguous('http://yt.example.com/issue/PROJ-7')).toBeNull();
+  });
+
   test('matches nothing without served trackers, and skips a pattern that does not compile', () => {
     expect(createTrackerUrlMatcher([])('https://linear.app/openchamber/issue/ENG-1')).toBeNull();
     const broken = createTrackerUrlMatcher([linearLikeTrackerDescriptor({ urlPatterns: [{ host: 'linear.app', path: '([' }] })]);

@@ -228,7 +228,9 @@ export function useReferenceBrowser({
     const previewSettled = Boolean(settledPreviewItem && previewItem
         && referencePickerItemKey(settledPreviewItem) === referencePickerItemKey(previewItem));
     const { detail: trackerDetail, refreshFromHost: refreshTrackerDetail } = useTrackerItemDetail(
-        previewItem?.source === 'tracker' ? { provider: previewItem.provider, id: previewItem.item.id, identifier: previewItem.item.identifier } : null,
+        previewItem?.source === 'tracker'
+            ? { provider: previewItem.provider, id: previewItem.item.id, identifier: previewItem.item.identifier, instance: previewItem.item.instance }
+            : null,
         previewSettled,
     );
     const shownTrackerItem = previewItem?.source === 'tracker'

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { TRACKER_CLIENTS_MAX, TRACKER_SESSION_RECORDS_MAX, createTrackerAccounts, trackerAccountKey, trackerAccountsPersistPath, trackerAccountsSnapshotPath } from './extension-accounts.js';
+import { TRACKER_SESSION_RECORDS_MAX, createTrackerAccounts, trackerAccountKey, trackerAccountsPersistPath, trackerAccountsSnapshotPath } from './extension-accounts.js';
 
 const dirs = [];
 const store = async () => {
@@ -29,6 +29,37 @@ const account = (id, login, name) => {
 const mona = account('u-1', 'mona', 'Mona');
 const token = (value) => ({ kind: 'token', token: value, login: null });
 const target = { authorizeUrl: 'https://yt.example.com/hub/auth', tokenUrl: 'https://yt.example.com/hub/token' };
+
+const legacyAccount = (id = 'u-1', login = 'mona') => ({
+  id,
+  login,
+  name: 'Mona',
+  revision: '11111111-1111-4111-8111-111111111111',
+  connectedAt: 900,
+  status: 'valid',
+  credential: token('a'),
+});
+
+/** What the previous release's reader returns from the v1 store for one tracker. */
+const readWithPreviousRelease = (raw, providerId = 'ext-yt') => {
+  const parsed = JSON.parse(raw);
+  if (parsed.version !== 1) throw new Error('expected a version 1 tracker accounts store');
+  const tracker = parsed.trackers[providerId];
+  return {
+    instance: tracker.instance,
+    accounts: tracker.accounts.map((entry) => ({
+      id: entry.id,
+      login: entry.login,
+      name: entry.name,
+      connectedAt: entry.connectedAt,
+      status: entry.status,
+      method: entry.credential.kind,
+    })),
+    client: tracker.client,
+    mapping: tracker.mapping,
+    preferences: tracker.preferences,
+  };
+};
 
 describe('tracker accounts', () => {
   it('stores accounts on one instance with their credentials, hands credentials to the reader alone, and keeps the file private', async () => {
@@ -72,7 +103,7 @@ describe('tracker accounts', () => {
     expect((await accounts.read('ext-yt')).accounts.find((entry) => entry.key === key('u-1')).credential.token).toBe('a2');
   });
 
-  it('keeps accounts of two servers side by side, each with its own credential and OAuth client', async () => {
+  it('keeps accounts of two servers side by side while one OAuth client follows an account server', async () => {
     const { accounts } = await store();
     const siteA = 'https://a.example.com';
     const siteB = 'https://b.example.com';
@@ -89,12 +120,14 @@ describe('tracker accounts', () => {
     expect((await accounts.publicView('ext-yt')).instance).toBe(siteA);
 
     await accounts.setClient('ext-yt', { instance: siteA, clientId: 'client-a', clientSecret: 'sa', target: targetA });
-    await accounts.setClient('ext-yt', { instance: siteB, clientId: 'client-b', clientSecret: 'sb', target: targetB });
     expect(await accounts.readClient('ext-yt', targetA)).toEqual({ id: 'client-a', secret: 'sa' });
-    expect(await accounts.readClient('ext-yt', targetB)).toEqual({ id: 'client-b', secret: 'sb' });
     expect(await accounts.readClient('ext-yt', { ...targetA, tokenUrl: 'https://a.example.com/moved' })).toBeNull();
+    // There is one browser sign-in client: saving it on another account server replaces the old one.
+    await accounts.setClient('ext-yt', { instance: siteB, clientId: 'client-b', clientSecret: 'sb', target: targetB });
+    expect(await accounts.readClient('ext-yt', targetA)).toBeNull();
+    expect(await accounts.readClient('ext-yt', targetB)).toEqual({ id: 'client-b', secret: 'sb' });
     view = await accounts.publicView('ext-yt');
-    expect(view.clients).toEqual([siteA, siteB]);
+    expect(view.clients).toEqual([siteB]);
     expect(view.hasClient).toBe(true);
   });
 
@@ -128,17 +161,81 @@ describe('tracker accounts', () => {
     const written = JSON.parse(await fs.readFile(trackerAccountsPersistPath(dir), 'utf8'));
     expect(written.version).toBe(2);
     expect(written.trackers['ext-yt'].instance).toBeUndefined();
-    expect(written.trackers['ext-yt'].client).toBeUndefined();
+    expect(written.trackers['ext-yt'].client).toEqual({ instance: site, id: 'client-1', secret: 'shh', target });
+    expect(written.trackers['ext-yt'].clients).toBeUndefined();
     expect(written.trackers['ext-yt'].accounts[0].instance).toBe(site);
-    expect(written.trackers['ext-yt'].clients).toEqual({ [site]: { id: 'client-1', secret: 'shh', target } });
 
     const snapshot = trackerAccountsSnapshotPath(trackerAccountsPersistPath(dir));
     expect(await fs.readFile(snapshot, 'utf8')).toBe(original);
     if (process.platform !== 'win32') expect((await fs.stat(snapshot)).mode & 0o777).toBe(0o600);
-    // A rollback restores the snapshot over the store: the previous release reads
-    // the same accounts, client and mapping without asking anyone to reconnect.
+    // A rollback restores the snapshot over the store: the previous release's
+    // reader reopens the same account, client and mapping without a reconnect.
     await fs.copyFile(snapshot, trackerAccountsPersistPath(dir));
-    expect(JSON.parse(await fs.readFile(trackerAccountsPersistPath(dir), 'utf8'))).toEqual(JSON.parse(original));
+    expect(readWithPreviousRelease(await fs.readFile(trackerAccountsPersistPath(dir), 'utf8'))).toEqual({
+      instance: site,
+      accounts: [{ id: 'u-1', login: 'mona', name: 'Mona', connectedAt: 900, status: 'valid', method: 'token' }],
+      client: { id: 'client-1', secret: 'shh', target },
+      mapping: { defaultProjectPath: '/repo', containerProjectPaths: {} },
+      preferences: { sessionComments: true },
+    });
+  });
+
+  it('writes the v1 snapshot completely before the v2 store, so an interrupted first write retries', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-tracker-accounts-'));
+    dirs.push(dir);
+    const persistPath = trackerAccountsPersistPath(dir);
+    const original = JSON.stringify({
+      version: 1,
+      trackers: {
+        'ext-yt': { instance: SITE, accounts: [legacyAccount()], activeAccountId: 'u-1' },
+      },
+    });
+    await fs.writeFile(persistPath, original);
+    let interrupt = true;
+    const faulty = {
+      ...fs,
+      rename: async (from, to) => {
+        if (interrupt && to === persistPath) {
+          interrupt = false;
+          throw new Error('interrupted before the v2 commit');
+        }
+        return fs.rename(from, to);
+      },
+    };
+    let clock = 1_000;
+    const accounts = createTrackerAccounts({ persistPath, now: () => (clock += 1), fsImpl: faulty });
+
+    await expect(accounts.setPreferences('ext-yt', { sessionComments: false })).rejects.toThrow('interrupted before the v2 commit');
+    const snapshot = trackerAccountsSnapshotPath(persistPath);
+    expect(JSON.parse(await fs.readFile(snapshot, 'utf8'))).toEqual(JSON.parse(original));
+    expect(await fs.readFile(persistPath, 'utf8')).toBe(original);
+    // The next attempt does not trust a filename alone: it rewrites the snapshot
+    // and commits the v2 store.
+    await accounts.setPreferences('ext-yt', { sessionComments: false });
+    expect(JSON.parse(await fs.readFile(persistPath, 'utf8')).version).toBe(2);
+    expect(JSON.parse(await fs.readFile(snapshot, 'utf8'))).toEqual(JSON.parse(original));
+  });
+
+  it('removes an uninstalled tracker from the v1 rollback copy', async () => {
+    const { accounts, dir } = await store();
+    const persistPath = trackerAccountsPersistPath(dir);
+    const other = { instance: 'https://other.example.com', accounts: [], activeAccountId: null, mapping: { defaultProjectPath: '/other', containerProjectPaths: {} } };
+    const original = JSON.stringify({
+      version: 1,
+      trackers: {
+        'ext-yt': { instance: SITE, accounts: [legacyAccount()], activeAccountId: 'u-1', preferences: { sessionComments: true } },
+        'ext-other': other,
+      },
+    });
+    await fs.writeFile(persistPath, original);
+    await accounts.setPreferences('ext-yt', { sessionComments: false });
+    const snapshot = trackerAccountsSnapshotPath(persistPath);
+    expect(JSON.parse(await fs.readFile(snapshot, 'utf8')).trackers['ext-yt']).toBeDefined();
+
+    expect(await accounts.remove('ext-yt')).toBe(true);
+    expect(await accounts.read('ext-yt')).toBeNull();
+    const after = JSON.parse(await fs.readFile(snapshot, 'utf8'));
+    expect(after).toEqual({ version: 1, trackers: { 'ext-other': other } });
   });
 
   it('disconnecting one account keeps the other account, its server and its client', async () => {
@@ -188,22 +285,28 @@ describe('tracker accounts', () => {
     expect((await accounts.read('ext-yt')).accounts[0].credential.token).toBe('b');
   });
 
-  it('keeps a bounded number of saved OAuth clients, one per server', async () => {
+  it('keeps one saved OAuth client, lets a user correct a mistyped site before any account, and refuses a third site once accounts exist', async () => {
     const { accounts } = await store();
-    for (let index = 0; index < TRACKER_CLIENTS_MAX; index += 1) {
-      const site = `https://s${index}.example.com`;
-      await accounts.setClient('ext-yt', { instance: site, clientId: `client-${index}`, target: { authorizeUrl: `${site}/auth`, tokenUrl: `${site}/token` } });
-    }
-    const overflow = 'https://overflow.example.com';
-    await expect(accounts.setClient('ext-yt', {
-      instance: overflow,
-      clientId: 'client-overflow',
-      target: { authorizeUrl: `${overflow}/auth`, tokenUrl: `${overflow}/token` },
-    })).rejects.toMatchObject({ code: 'CLIENTS_FULL' });
-    expect((await accounts.publicView('ext-yt')).clients).toHaveLength(TRACKER_CLIENTS_MAX);
-    // Replacing an existing server's client is still allowed at the bound.
-    await accounts.setClient('ext-yt', { instance: 'https://s0.example.com', clientId: 'client-0b', target: { authorizeUrl: 'https://s0.example.com/auth', tokenUrl: 'https://s0.example.com/token' } });
-    expect(await accounts.readClient('ext-yt', { authorizeUrl: 'https://s0.example.com/auth', tokenUrl: 'https://s0.example.com/token' })).toEqual({ id: 'client-0b', secret: '' });
+    const mistyped = 'https://typo.example.com';
+    const site = 'https://yt.example.com';
+    const other = 'https://other.example.com';
+    const targetOf = (origin) => ({ authorizeUrl: `${origin}/hub/auth`, tokenUrl: `${origin}/hub/token` });
+    await accounts.setClient('ext-yt', { instance: mistyped, clientId: 'client-1', clientSecret: 'shh', target: targetOf(mistyped) });
+    // No account lives anywhere yet: the saved site can be corrected.
+    await accounts.setClient('ext-yt', { instance: site, clientId: 'client-1', clientSecret: 'shh', target: targetOf(site) });
+    expect((await accounts.publicView('ext-yt')).clients).toEqual([site]);
+    expect(await accounts.readClient('ext-yt', targetOf(mistyped))).toBeNull();
+    expect(await accounts.readClient('ext-yt', targetOf(site))).toEqual({ id: 'client-1', secret: 'shh' });
+
+    await accounts.connect('ext-yt', { instance: site, account: mona, credential: token('a') });
+    // Accounts pin the browser sign-in to their own server.
+    await expect(accounts.setClient('ext-yt', { instance: other, clientId: 'client-2', target: targetOf(other) })).rejects.toMatchObject({ code: 'INSTANCE_MISMATCH' });
+    expect((await accounts.publicView('ext-yt')).clients).toEqual([site]);
+    // Re-saving on the account's server keeps the secret when the client did not change.
+    await accounts.setClient('ext-yt', { instance: site, clientId: 'client-1', target: targetOf(site) });
+    expect(await accounts.readClient('ext-yt', targetOf(site))).toEqual({ id: 'client-1', secret: 'shh' });
+    await accounts.setClient('ext-yt', { instance: site, clientId: 'client-2', target: targetOf(site) });
+    expect(await accounts.readClient('ext-yt', targetOf(site))).toEqual({ id: 'client-2', secret: '' });
   });
 
   it('a disconnect wins over a connect whose verification is still pending', async () => {

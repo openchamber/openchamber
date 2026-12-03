@@ -19,6 +19,8 @@ type PreferencesTracker = RegisteredTrackerImplementation & { preferences: NonNu
 type SessionStatusTracker = RegisteredTrackerImplementation & { sessionStatus: NonNullable<RegisteredTrackerImplementation['sessionStatus']> };
 
 const JSON_LIMIT = '16kb';
+const SHIPPED_URL_PATTERNS_MAX = 8;
+const FULL_PATTERNS = 'full';
 const PEOPLE_FILTERS: ReadonlySet<string> = new Set(['any', 'me', 'created']);
 const PRIORITY_FILTERS: ReadonlySet<string> = new Set(['all', 'none', 'urgent', 'high', 'medium', 'low']);
 const SESSION_STATUS_KINDS: ReadonlySet<string> = new Set(['started', 'completed', 'failure']);
@@ -62,6 +64,7 @@ function readListOptions(req: Request, descriptor: TrackerDescriptor) {
     people,
     priority,
     containerId: queryValue(req, 'containerId') || null,
+    instance: bounded(queryValue(req, 'instance'), BOUNDS.instance, 'instance') || undefined,
   };
 }
 
@@ -96,8 +99,14 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
 
   const readBody = (req: Request) => (isPlainObject(req.body) ? req.body : {});
 
-  app.get('/api/tracker/providers', (_req, res) => {
-    res.json({ providers: registry.descriptors() });
+  app.get('/api/tracker/providers', (req, res) => {
+    const full = queryValue(req, 'patterns') === FULL_PATTERNS;
+    const providers = registry.descriptors().map((descriptor) => (
+      full || descriptor.urlPatterns.length <= SHIPPED_URL_PATTERNS_MAX
+        ? descriptor
+        : { ...descriptor, urlPatterns: descriptor.urlPatterns.slice(0, SHIPPED_URL_PATTERNS_MAX) }
+    ));
+    res.json({ providers });
   });
 
   app.get('/api/tracker/:provider/auth/status', handle('read auth status', ({ req, tracker }) => tracker.auth.status({ origin: requestOrigin(req) || null })));
@@ -174,7 +183,8 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
   app.get('/api/tracker/:provider/items/get', handle('load item', ({ req, tracker }) => {
     const id = queryValue(req, 'id');
     if (!id) throw invalid('id is required');
-    return tracker.get(id);
+    const instance = bounded(queryValue(req, 'instance'), BOUNDS.instance, 'instance');
+    return instance ? tracker.get(id, instance) : tracker.get(id);
   }));
 
   app.post('/api/tracker/:provider/items/update', parseJsonBody, handle('update item', ({ req, tracker }) => {
@@ -182,13 +192,16 @@ export function registerTrackerRoutes(app: Application, { registry }: { registry
     const id = readString(body.id);
     const stateId = readString(body.stateId);
     if (!id || !stateId) throw invalid('id and stateId are required');
+    const instance = bounded(readString(body.instance), BOUNDS.instance, 'instance');
+    if (instance) return tracker.updateState({ id, stateId, instance });
     return tracker.updateState({ id, stateId });
   }, (descriptor) => descriptor.capabilities.stateUpdate));
 
   app.get('/api/tracker/:provider/states', handle('load workflow states', ({ req, tracker }) => {
     const containerId = queryValue(req, 'containerId');
     if (!containerId) throw invalid('containerId is required');
-    return tracker.states(containerId);
+    const instance = bounded(queryValue(req, 'instance'), BOUNDS.instance, 'instance');
+    return instance ? tracker.states(containerId, instance) : tracker.states(containerId);
   }, (descriptor) => descriptor.capabilities.stateUpdate));
 
   const hasMapping = (descriptor: TrackerDescriptor, tracker: RegisteredTrackerImplementation): tracker is MappingTracker => descriptor.capabilities.projectMapping && Boolean(tracker.mapping);

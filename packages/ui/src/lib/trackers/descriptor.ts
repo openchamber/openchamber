@@ -46,9 +46,10 @@ const descriptorSchema = z.object({
     host: z.string().min(1).max(256),
     path: patternSchema,
     query: z.object({ name: z.string().min(1).max(64) }).optional().catch(undefined),
+    origin: z.string().min(1).max(2_048).optional().catch(undefined),
   }).nullable().catch(null))
     .max(TRACKER_URL_PATTERNS_MAX)
-    .transform((patterns) => patterns.filter((pattern): pattern is { host: string; path: string; query?: { name: string } } => pattern !== null)),
+    .transform((patterns) => patterns.filter((pattern): pattern is { host: string; path: string; query?: { name: string }; origin?: string } => pattern !== null)),
   identifierPattern: patternSchema,
 }) satisfies z.ZodType<TrackerDescriptor>;
 

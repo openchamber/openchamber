@@ -368,6 +368,27 @@ describe('TrackerSettings', () => {
     expect(container.textContent).toContain('Waiting');
   });
 
+  test('a mistyped browser-sign-in site can be corrected and its client re-saved before any account exists', async () => {
+    status = { connected: false, connect: { ...connect, instance: 'https://typo.example.com', hasClient: true, clients: ['https://typo.example.com'] } };
+    await mount(youtrack({ authMethods: ['oauth'] }), extensionOf({ ...tokenAndOauth, authMethods: ['oauth'], token: undefined }));
+    // The saved client pins a site, but no account exists, so the address stays editable.
+    const address = inputs().find((input) => input.placeholder === 'https://youtrack.example.com');
+    if (!address) throw new Error('Missing server address field');
+    expect(container.textContent).not.toContain('Client ID');
+    await type(address, 'https://yt.example.com');
+    // A client saved for another site is not used for this one: the user re-saves it here.
+    expect(container.textContent).toContain('Client ID');
+    const [clientIdField, clientSecretField] = inputs().filter((input) => (input.type === 'text' || input.type === 'password')
+      && !input.readOnly && !input.hidden && !input.getAttribute('aria-hidden')
+      && input.placeholder !== 'https://youtrack.example.com');
+    if (!clientIdField || !clientSecretField) throw new Error('Missing client fields');
+    await type(clientIdField, 'client-1');
+    await type(clientSecretField, 'shh');
+    await click('Connect');
+    expect(calls).toContain('client:ext-youtrack:https://yt.example.com:client-1:shh');
+    expect(calls).toContain('start:ext-youtrack:web');
+  });
+
   test('another account\'s browser sign-in stops waiting on Cancel', async () => {
     status = { ...connectedStatus, connect: { ...connect, instance: 'https://yt.example.com' } };
     await mount(youtrack({ authMethods: ['oauth'] }), extensionOf({ ...tokenAndOauth, authMethods: ['oauth'], token: undefined }));

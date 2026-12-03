@@ -35,6 +35,9 @@ describe('tracked item readers', () => {
     await expect(createTrackedItemReaders({ trackers }).workItems({ provider: 'linear', identifiers: ['OPE-1'] }))
       .resolves.toEqual({ status: 'ok', items: [{ identifier: 'OPE-1', title: 'T', state: { name: 'Todo', category: 'todo' } }] });
     expect(liveSummaries).toHaveBeenCalledWith(['OPE-1']);
+    await expect(createTrackedItemReaders({ trackers }).workItems({ provider: 'linear', identifiers: ['OPE-1'], instance: 'https://a.example.com' }))
+      .resolves.toMatchObject({ status: 'ok' });
+    expect(liveSummaries).toHaveBeenLastCalledWith(['OPE-1'], 'https://a.example.com');
     const disconnected = trackersWith({ linear: { liveSummaries: async () => ({ connected: false }) } });
     await expect(createTrackedItemReaders({ trackers: disconnected }).workItems({ provider: 'linear', identifiers: ['OPE-1'] }))
       .resolves.toEqual({ status: 'disconnected' });

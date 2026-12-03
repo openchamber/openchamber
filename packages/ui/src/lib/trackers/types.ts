@@ -21,6 +21,7 @@ export type TrackerProgress = { total: number; done: number; more: boolean };
 
 export type TrackerItemSummary = {
   provider: TrackerProviderId;
+  instance?: string;
   id: string;
   identifier: string;
   title: string;
@@ -58,6 +59,7 @@ export type TrackerListOptions = {
   people?: TrackerPeopleFilter;
   priority?: TrackerPriorityFilter;
   containerId?: string | null;
+  instance?: string;
 };
 
 export type TrackerAccount = {
@@ -76,6 +78,7 @@ export type TrackerConnectInfo = {
   instance: string | null;
   instances: { kind: 'fixed'; origin: string } | { kind: 'user'; label: string; placeholder?: string };
   hasClient: boolean;
+  clients?: string[];
   redirectUri: string | null;
 };
 
@@ -86,6 +89,7 @@ export type TrackerAuthStatus =
 export type TrackerConnectFailureCode =
   | 'UNSUPPORTED'
   | 'INSTANCE_REQUIRED'
+  | 'INSTANCE_INVALID'
   | 'INSTANCE_MISMATCH'
   | 'UNSUPPORTED_INSTANCE'
   | 'TOKEN_REQUIRED'
@@ -111,7 +115,7 @@ type Connected<T> = { connected: false } | ({ connected: true } & T);
 export type TrackerListResult = Connected<{ items: TrackerItemSummary[]; cursor: string | null; hasMore: boolean }>;
 export type TrackerItemResult = Connected<{ item: TrackerItem | null }>;
 export type TrackerStatesResult = Connected<{ states: TrackerWorkflowState[] }>;
-export type TrackerStateUpdateInput = { id: string; stateId: string };
+export type TrackerStateUpdateInput = { id: string; stateId: string; instance?: string };
 
 export type TrackerAuthMethod = 'oauth' | 'token';
 
@@ -131,7 +135,7 @@ export type TrackerDescriptor = {
     hostAccess: boolean;
   };
   stateFilters: string[];
-  urlPatterns: { host: string; path: string; query?: { name: string } }[];
+  urlPatterns: { host: string; path: string; query?: { name: string }; origin?: string }[];
   identifierPattern: string;
 };
 
@@ -159,7 +163,7 @@ export type TrackerSessionStatusPostResult =
   | {
     connected: true;
     posted: false;
-    skipped: 'already-posted' | 'issue-not-found' | 'not-started' | 'disabled' | 'origin-not-public';
+    skipped: 'already-posted' | 'issue-not-found' | 'not-started' | 'disabled' | 'origin-not-public' | 'instance-unknown';
   };
 
 export interface TrackerAPI {
@@ -173,8 +177,8 @@ export interface TrackerAPI {
   list(provider: TrackerProviderId, options?: TrackerListOptions): Promise<TrackerListResult>;
   refreshListReads(provider: TrackerProviderId): Promise<void>;
   refreshItemReads(provider: TrackerProviderId, identifier: string): Promise<void>;
-  get(provider: TrackerProviderId, id: string): Promise<TrackerItemResult>;
-  states(provider: TrackerProviderId, containerId: string): Promise<TrackerStatesResult>;
+  get(provider: TrackerProviderId, id: string, instance?: string): Promise<TrackerItemResult>;
+  states(provider: TrackerProviderId, containerId: string, instance?: string): Promise<TrackerStatesResult>;
   updateState(provider: TrackerProviderId, input: TrackerStateUpdateInput): Promise<TrackerItemResult>;
   mappingGet(provider: TrackerProviderId): Promise<TrackerMappingResult>;
   mappingSet(provider: TrackerProviderId, mapping: TrackerMappingWrite): Promise<TrackerMappingResult>;

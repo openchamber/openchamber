@@ -110,7 +110,7 @@ describe('extension trackers follow the catalog', () => {
     await tracker.auth.connectToken({ instance: 'https://yt.example.com', token: 't' });
     // The adapter asked for a reconcile; wait for it.
     await h.trackers.reconcile();
-    expect(h.registry.descriptor('ext-youtrack').urlPatterns).toEqual([{ host: 'yt.example.com', path: expect.stringContaining('^/issue/') }]);
+    expect(h.registry.descriptor('ext-youtrack').urlPatterns).toEqual([{ host: 'yt.example.com', path: expect.stringContaining('^/issue/'), origin: 'https://yt.example.com' }]);
     expect((await h.registry.implementation('ext-youtrack')).matchUrl('https://yt.example.com/issue/PROJ-1')).toEqual({ identifier: 'PROJ-1', instance: 'https://yt.example.com' });
     expect(h.emitChanged).toHaveBeenCalledTimes(2);
   });

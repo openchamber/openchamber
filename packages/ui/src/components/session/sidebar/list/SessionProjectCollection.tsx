@@ -26,7 +26,7 @@ import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues, type RepositoryThreadRef } from '@/lib/linkedIssues';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useTrackedItems } from '@/lib/trackedItems/interest';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { repositoryThread, workItemFromUrl } from '@/lib/trackedItems/fromLinks';
 import type { TrackedItem } from '@/lib/trackedItems/model';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { SessionTreeItemProps } from '../sessions/SessionTreeItem';
@@ -781,7 +781,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const shownPrs = React.useMemo(() => {
     const targets = new Map<string, { directory: string; branch: string }>();
     const repositoryRefs = new Map<string, RepositoryThreadRef>();
-    const trackerItems = new Map<string, { provider: string; identifier: string }>();
+    const trackerItems = new Map<string, { provider: string; identifier: string; url: string }>();
     const addTarget = (directory: string | null, branch: string | null | undefined) => {
       const trimmed = branch?.trim();
       if (directory && trimmed) targets.set(getGitHubPrStatusKey(directory, trimmed), { directory, branch: trimmed });
@@ -796,7 +796,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
           if (issue.source === 'repository') repositoryRefs.set(issue.ref.key, issue.ref);
           else if (issue.source === 'tracker') {
             const identifier = issue.identifier.toUpperCase();
-            trackerItems.set(`${issue.provider}|${identifier}`, { provider: issue.provider, identifier });
+            trackerItems.set(`${issue.provider}|${issue.url}|${identifier}`, { provider: issue.provider, identifier, url: issue.url });
           }
         }
       }
@@ -1020,7 +1020,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const shownTrackedItems = React.useMemo((): TrackedItem[] => [
     ...branchPulls,
     ...shownPrs.repositoryRefs.map((ref) => repositoryThread(ref.thread, ref)),
-    ...shownPrs.trackerItems.map(({ provider, identifier }) => workItem(provider, identifier)),
+    ...shownPrs.trackerItems.map(({ provider, identifier, url }) => workItemFromUrl(provider, identifier, url)),
   ], [branchPulls, shownPrs]);
   useTrackedItems(shownTrackedItems);
 
