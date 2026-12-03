@@ -370,12 +370,20 @@ describe('settings registry', () => {
     expect(parseSettingsDocument({ chatWidth: 'wide' })).toEqual({});
   });
 
-  test('applies only the fields a snapshot carries and leaves the rest alone', () => {
+  test('an instance field the server omits shows the default, any other omitted field keeps its value', () => {
+    // The server treats a missing tool switch as its default, so a remembered "on" would claim a tool the agent lacks.
+    useUIStore.getState().setAgentMemoryToolEnabled(true);
+    useUIStore.getState().setAgentKnowledgeToolEnabled(false);
     useUIStore.getState().setTerminalShell('fish');
+    useUIStore.getState().setSelectionApprovalText('Keep this');
     useUIStore.getState().setShowReasoningTraces(true);
-    applySettingsToStores({ showReasoningTraces: false });
+    applySettingsToStores({ showReasoningTraces: false, terminalShell: 'zsh' });
     expect(useUIStore.getState().showReasoningTraces).toBe(false);
-    expect(useUIStore.getState().terminalShell).toBe('fish');
+    expect(useUIStore.getState().terminalShell).toBe('zsh');
+    expect(useUIStore.getState().agentMemoryToolEnabled).toBe(false);
+    expect(useUIStore.getState().agentKnowledgeToolEnabled).toBe(true);
+    expect(useUIStore.getState().selectionApprovalText).toBe('Keep this');
+    useUIStore.getState().setSelectionApprovalText('');
   });
 
   test('persists archived-only retention as an opt-in boolean and enforces its delete action', () => {
@@ -396,7 +404,10 @@ describe('settings registry', () => {
 
     applySettingsToStores({ sessionRetentionOnlyArchived: true, sessionRetentionAction: 'archive' });
     expect(useUIStore.getState().sessionRetentionAction).toBe('delete');
-    applySettingsToStores({ fontSize: 100 });
+    applySettingsToStores({});
+    expect(useUIStore.getState().sessionRetentionOnlyArchived).toBe(false);
+    expect(useUIStore.getState().sessionRetentionAction).toBe('archive');
+    applySettingsToStores({ sessionRetentionOnlyArchived: true, sessionRetentionAction: 'archive' });
     expect(useUIStore.getState().sessionRetentionOnlyArchived).toBe(true);
     applySettingsToStores({ sessionRetentionOnlyArchived: false, sessionRetentionAction: 'archive' });
     expect(useUIStore.getState().sessionRetentionOnlyArchived).toBe(false);
@@ -455,8 +466,8 @@ test('the server\'s message search value replaces whatever the client remembered
     useUIStore.setState({ messageSearchEnabled: false });
     applySettingsToStores({ messageSearchEnabled: true });
     expect(useUIStore.getState().messageSearchEnabled).toBe(true);
-    // A settings payload without the key (VS Code) leaves the client's value alone.
-    useUIStore.setState({ messageSearchEnabled: false });
+    // A settings payload without the key (VS Code has no message search) shows the default, off.
+    useUIStore.setState({ messageSearchEnabled: true });
     applySettingsToStores({});
     expect(useUIStore.getState().messageSearchEnabled).toBe(false);
   } finally {
