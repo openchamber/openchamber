@@ -18,7 +18,7 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, logF
   };
   const failBeforeQuit = (message) => `{ say ${quote(message)}; ${notify(message)}; exit 1; }`;
   const failAfterQuit = (message) => `{ say ${quote(message)}; reopen; ${notify(`${message}${seeLog}`)}; exit 1; }`;
-  const putBack = (what) => `if [ ! -d ${previous} ]; then ${failAfterQuit(`${what}.`)}; elif restore; then ${failAfterQuit(`${what}; the previous app is back and open again.`)}; else ${failAfterQuit(`${what}, and the previous app could not be put back: it is at ${installed}.previous.`)}; fi`;
+  const putBack = (what) => `if [ ! -d ${previous} ]; then rm -rf ${app}; ${failAfterQuit(`${what}, and there was no earlier app to put back, so OpenChamber is not installed. Fix the build, then run Rebuild desktop app again.`)}; elif restore; then ${failAfterQuit(`${what}; the previous app is back and open again.`)}; else ${failAfterQuit(`${what}, and the previous app could not be put back: it is at ${installed}.previous.`)}; fi`;
   return [
     `say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }`,
     `reopen() { if [ -d ${app}/Contents ]; then ${openCommand} ${app} 9>&- || say 'could not reopen the installed app'; fi; }`,
@@ -27,14 +27,14 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, logF
     `while kill -0 ${waitForPid} 2>/dev/null; do sleep 0.2; done`,
     `exec 9>>${quote(lock)}`,
     `${TAKE_LOCK} || ${failBeforeQuit('Another Rebuild desktop app is still installing. Wait for it to finish, then run Rebuild desktop app again.')}`,
-    `if [ -d ${previous} ] && [ ! -e ${app} ]; then say 'an earlier install left no app in place: restoring the previous one'; mv ${previous} ${app} || ${failBeforeQuit(`An earlier install left OpenChamber at ${installed}.previous and it could not be moved back. Move it back to ${installed}, then run Rebuild desktop app again.${seeLog}`)}; fi`,
-    `rm -rf ${fresh} ${previous}`,
-    `if [ -e ${fresh} ] || [ -e ${previous} ]; then ${failBeforeQuit(`Leftovers of an earlier install could not be removed (${installed}.new or .previous). Remove them, then run Rebuild desktop app again.${seeLog}`)}; fi`,
     `app_pids() { ps -axo pid=,ppid=,comm= | awk -v exe=${executable} '{ comm[$1] = $3; parent[$1] = $2 } END { for (pid in comm) if (comm[pid] == exe && comm[parent[pid]] != exe) print pid }'; }`,
     `pids=$(app_pids); if [ -n "$pids" ]; then say "asking OpenChamber to quit (pid $pids)"; kill -TERM $pids; fi`,
     `for i in $(seq 1 120); do [ -z "$(app_pids)" ] && break; sleep 1; done`,
     `if [ -n "$(app_pids)" ]; then ${failBeforeQuit(`OpenChamber did not quit within 2 minutes, so the new build was not installed. Quit it, then run Rebuild desktop app again.${seeLog}`)}; fi`,
     `if pgrep -x ShipIt >/dev/null; then ${failBeforeQuit(`An OpenChamber update is installing, so the new build was not installed. Run Rebuild desktop app again after it finishes.${seeLog}`)}; fi`,
+    `if [ -d ${previous} ]; then say 'an earlier install stopped before the new app opened: putting the previous app back'; restore || ${failAfterQuit(`An earlier install left OpenChamber at ${installed}.previous and it could not be moved back. Move it back to ${installed}, then run Rebuild desktop app again.`)}; fi`,
+    `rm -rf ${fresh}`,
+    `if [ -e ${fresh} ]; then ${failAfterQuit(`A leftover of an earlier install could not be removed (${installed}.new). Remove it, then run Rebuild desktop app again.`)}; fi`,
     `say 'copying the new build'`,
     `ditto ${quote(built)} ${fresh} || { rm -rf ${fresh}; ${failAfterQuit('Copying the new build failed; the installed app is unchanged and open again.')}; }`,
     `if [ -e ${app} ]; then mv ${app} ${previous} || ${failAfterQuit('Could not move the installed app aside; it is unchanged and open again.')}; fi`,

@@ -136,3 +136,24 @@ test('an app started from a terminal is found and stopped too', { skip: !hasComp
   assert.equal(signal ?? app.signalCode, 'SIGTERM');
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
 });
+
+test('an install that stopped before the new app opened gives the previous app back first', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.cpSync(paths.installed, `${paths.installed}.previous`, { recursive: true });
+  fs.writeFileSync(path.join(paths.installed, 'version'), 'unconfirmed');
+  const result = install({ ...paths, built: path.join(paths.dir, 'missing', 'OpenChamber.app') });
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
+  assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
+  assert.match(result.stdout, /putting the previous app back/);
+});
+
+test('a first install whose app does not open leaves nothing installed and says so', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.rmSync(paths.installed, { recursive: true });
+  fs.writeFileSync(paths.opener, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const result = install(paths);
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.existsSync(paths.installed), false);
+  assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /not installed/);
+});
