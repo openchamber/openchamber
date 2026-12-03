@@ -3887,6 +3887,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Öffne den Link und fahre dann fort.',
   'chat.permissionCard.title': 'Berechtigung erforderlich',
   'chat.permissionCard.summary.externalDirectory': "Zugriff auf Dateien außerhalb des Projekts",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Beliebiger Ordner außerhalb des Projekts",
   'chat.permissionCard.summary.read': "Datei lesen",
   'chat.permissionCard.summary.edit': "Dateien bearbeiten",
   'chat.permissionCard.summary.shell': "Befehl ausführen",

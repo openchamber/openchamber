@@ -3890,6 +3890,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.formDock.linkInfo': '打开链接后再继续。',
   'chat.permissionCard.title': '需要权限',
   'chat.permissionCard.summary.externalDirectory': "访问项目外的文件",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "项目外的任意文件夹",
   'chat.permissionCard.summary.read': "读取文件",
   'chat.permissionCard.summary.edit': "编辑文件",
   'chat.permissionCard.summary.shell': "运行命令",

@@ -3894,6 +3894,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.formDock.linkInfo': 'Otwórz link, a potem kontynuuj.',
   'chat.permissionCard.title': 'Wymagane uprawnienie',
   'chat.permissionCard.summary.externalDirectory': "Dostęp do plików poza projektem",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Dowolny folder poza projektem",
   'chat.permissionCard.summary.read': "Odczytaj plik",
   'chat.permissionCard.summary.edit': "Edytuj pliki",
   'chat.permissionCard.summary.shell': "Uruchom polecenie",

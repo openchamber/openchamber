@@ -3887,6 +3887,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Bağlantıyı açın, sonra devam edin.',
   'chat.permissionCard.title': 'İzin gerekli',
   'chat.permissionCard.summary.externalDirectory': "Proje dışındaki dosyalara erişim",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Proje dışındaki herhangi bir klasör",
   'chat.permissionCard.summary.read': "Dosya oku",
   'chat.permissionCard.summary.edit': "Dosyaları düzenle",
   'chat.permissionCard.summary.shell': "Komut çalıştır",

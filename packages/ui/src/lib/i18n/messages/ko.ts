@@ -3889,6 +3889,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.formDock.linkInfo': '링크를 연 다음 계속하세요.',
   'chat.permissionCard.title': '권한 필요',
   'chat.permissionCard.summary.externalDirectory': "프로젝트 외부 파일에 접근",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "프로젝트 외부의 모든 폴더",
   'chat.permissionCard.summary.read': "파일 읽기",
   'chat.permissionCard.summary.edit': "파일 편집",
   'chat.permissionCard.summary.shell': "명령 실행",

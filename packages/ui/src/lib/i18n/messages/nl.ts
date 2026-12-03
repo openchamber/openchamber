@@ -3870,6 +3870,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Open de link en ga dan verder.',
   'chat.permissionCard.title': 'Toestemming vereist',
   'chat.permissionCard.summary.externalDirectory': "Bestanden buiten het project benaderen",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Elke map buiten het project",
   'chat.permissionCard.summary.read': "Een bestand lezen",
   'chat.permissionCard.summary.edit': "Bestanden bewerken",
   'chat.permissionCard.summary.shell': "Een opdracht uitvoeren",
