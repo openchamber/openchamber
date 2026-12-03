@@ -24,7 +24,7 @@ describe('tracked items store', () => {
     expect(record?.type === 'pull' ? record.state?.state : null).toBe('merged');
   });
 
-  test('reads a discussion the way an issue badge does: resolved is done, outdated and duplicate are dropped', () => {
+  test('reads a discussion the way an issue badge does: resolved is done, outdated is not planned, duplicate is duplicate', () => {
     const discussion: TrackedThread<'discussion'> = { provider: 'github', instance: 'github.com', kind: 'discussion', owner: 'acme', repo: 'app', number: 5 };
     const record = (state: string, fetchedAt: number) => trackedItemRecordSchema.parse({
       key: trackedItemKey(discussion),
