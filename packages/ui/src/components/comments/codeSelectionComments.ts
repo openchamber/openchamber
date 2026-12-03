@@ -98,14 +98,22 @@ export class CodeSelectionComments {
     this.menu = element;
   };
 
+  private hasCommentText = false;
+
+  readonly setHasCommentText = (hasText: boolean) => {
+    this.hasCommentText = hasText;
+  };
+
   readonly openComment = () => {
     if (!this.state) return;
+    this.hasCommentText = false;
     this.publish({ ...this.state, commentMode: true });
     this.measure(this.state.view);
   };
 
   readonly hide = () => {
     if (!this.state) return;
+    this.hasCommentText = false;
     this.publish(null);
   };
 
@@ -167,6 +175,7 @@ export class CodeSelectionComments {
       const editorScrollbar = pressed?.closest('.overlay-scrollbar')?.parentElement?.parentElement?.contains(view.dom);
       if (fieldSuggestions || editorScrollbar) return;
       if (!this.state?.commentMode && view.contentDOM.contains(event.target)) return;
+      if (this.state?.commentMode && this.hasCommentText) return;
       this.hide();
     };
     const remeasure = () => this.measure(view);

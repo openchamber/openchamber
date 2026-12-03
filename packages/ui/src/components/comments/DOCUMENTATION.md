@@ -66,7 +66,11 @@ to [review](../review/DOCUMENTATION.md).
   copy nearest its old place; once the quoted text is gone, the field keeps
   its last place and no highlight.
 - Pressing the open field's suggestion list or its editor's scrollbar keeps the
-  field open; any other press outside the field closes it.
+  field open; any other press outside the field closes it only while the field
+  is empty. Once the user has typed a comment, outside clicks leave the floating
+  field open and a close button appears on the pill's top-start corner so
+  explicit close and Escape discard it without shifting controls or narrowing
+  the text area.
 - A selection whose ends are both off screen still offers Comment, anchored
   at the top of the screen.
 - The open comment field is placed by its own measured size inside the
