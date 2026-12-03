@@ -1,5 +1,6 @@
 import { collectWrappedTerminalLinkLine, extractTerminalLinks } from './terminalLinks';
 import { canvasFontFamilies, isMonospaceFamily } from './fonts';
+import { observeTerminalViewport } from './hiddenBitmap';
 import {
   GhosttyTerminalCore,
   type GhosttyScrollbar,
@@ -605,7 +606,7 @@ export class GhosttyTerminalSurface {
   private fontSize: number;
   private fontEpoch = 0;
   private pendingFontEpoch: number | null = null;
-  private readonly resizeObserver: ResizeObserver;
+  private readonly viewportObserver: ReturnType<typeof observeTerminalViewport>;
   private readonly scrollbarThumb: HTMLDivElement;
   private snapshot: GhosttySnapshot | null = null;
   private frame = 0;
@@ -692,14 +693,13 @@ export class GhosttyTerminalSurface {
     this.fontFamily = fontFamily;
     this.requestedFontFamily = options.font?.family;
     this.fontSize = terminalFontSize(options.font?.size);
-    this.resizeObserver = new ResizeObserver(() => this.fit());
+    this.viewportObserver = observeTerminalViewport(mount, canvas, () => this.visible, () => this.fit());
     this.stylePreedit();
     this.resetInput();
     this.installEvents();
     this.watchDevicePixelRatio();
     this.reducedMotionMedia?.addEventListener('change', this.onReducedMotionChange);
     document.fonts.addEventListener('loadingdone', this.onFontsLoaded);
-    this.resizeObserver.observe(mount);
   }
 
   static async create(
@@ -735,7 +735,7 @@ export class GhosttyTerminalSurface {
     scrollbar.append(scrollbarThumb);
     mount.replaceChildren(canvas, input, preedit, scrollbar);
     const initialRatio = window.devicePixelRatio || 1;
-    if (mount.clientWidth > 0 && mount.clientHeight > 0) {
+    if (options.visible !== false && mount.clientWidth > 0 && mount.clientHeight > 0) {
       canvas.width = Math.max(1, Math.round(mount.clientWidth * initialRatio));
       canvas.height = Math.max(1, Math.round(mount.clientHeight * initialRatio));
     }
@@ -777,7 +777,6 @@ export class GhosttyTerminalSurface {
     surface.fit();
     return surface;
   }
-
   setVisible(visible: boolean): void {
     if (this.disposed || this.visible === visible) return;
     this.visible = visible;
@@ -787,6 +786,7 @@ export class GhosttyTerminalSurface {
     if (!visible) {
       this.cancelRender();
       this.setSelectionAutoscroll(0);
+      this.viewportObserver.recheck();
       return;
     }
     this.fit();
@@ -1050,7 +1050,7 @@ export class GhosttyTerminalSurface {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.resizeObserver.disconnect();
+    this.viewportObserver.disconnect();
     document.fonts.removeEventListener('loadingdone', this.onFontsLoaded);
     this.dprMedia?.removeEventListener('change', this.onDevicePixelRatioChange);
     this.dprMedia = null;
