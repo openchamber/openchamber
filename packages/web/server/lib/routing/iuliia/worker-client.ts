@@ -90,6 +90,7 @@ export const createSafetyModelClient = ({
       stop(new Error(`The safety model worker ${detail}${tail ? `: ${tail.slice(-500)}` : ''}`));
     };
     started.on('error', (error) => gone(`could not run (${error.message})`));
+    started.on('disconnect', () => gone('lost its channel'));
     started.on('close', (code, signal) => gone(`exited (code ${code ?? 'none'}${signal ? `, signal ${signal}` : ''})`));
     return started;
   };
@@ -106,7 +107,9 @@ export const createSafetyModelClient = ({
     pending.set(requestId, { resolve, reject, timeout });
     const request = { requestId, modelDir, deadline: now() + requestTimeoutMs, action: { type: action.type, metadata: action.metadata } };
     worker.send(request, (error) => {
-      if (error) settle(requestId)?.reject(error);
+      if (!error) return;
+      settle(requestId)?.reject(error);
+      restIfIdle();
     });
   });
 

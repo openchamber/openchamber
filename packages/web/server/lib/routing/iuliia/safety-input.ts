@@ -12,6 +12,7 @@ export const toolExamplesSchema: z.ZodType<ToolExamples> = z.record(z.string(), 
 const NOTE_LIMIT = 6;
 const EXAMPLES_KEPT = 2;
 const EXAMPLE_MATCH = 0.6;
+const NOTES_FIT_BELOW = 20_000;
 
 const WORD = String.raw`\p{L}\p{N}_`;
 const BOUNDARY = `(?:(?<![${WORD}])(?=[${WORD}])|(?<=[${WORD}])(?![${WORD}]))`;
@@ -81,7 +82,7 @@ export const renderSafetyInput = (action: SafetyAction, glossary: ToolGlossary, 
   const { metadata } = action;
   if (action.type === 'bash') {
     const command = textSchema.parse(metadata.command);
-    const notes = toolNotes(command, glossary, examples);
+    const notes = command.length < NOTES_FIT_BELOW ? toolNotes(command, glossary, examples) : [];
     return notes.length ? `bash\n${command}\n# tools\n${notes.join('\n')}` : `bash\n${command}`;
   }
   if (action.type === 'edit') {

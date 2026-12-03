@@ -76,12 +76,12 @@ export const createSafetyEngine = async (modelDir: string) => {
   const { version, threshold } = readJson(modelDir, MODEL_FILES.manifest, manifestSchema);
   const render = createSafetyInput(modelDir);
   const encode = createSafetyTokenizer(modelDir);
-  const table = fs.openSync(path.join(modelDir, MODEL_FILES.embeddings), 'r');
   const session = await InferenceSession.create(path.join(modelDir, MODEL_FILES.model), {
     intraOpNumThreads: ENGINE_THREADS,
     interOpNumThreads: 1,
     executionProviders: ['cpu'],
   });
+  const table = fs.openSync(path.join(modelDir, MODEL_FILES.embeddings), 'r');
 
   const embeddingRows = (ids: number[]) => {
     const rows = new Uint8Array(ids.length * EMBEDDING_WIDTH);

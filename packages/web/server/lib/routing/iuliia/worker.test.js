@@ -59,10 +59,11 @@ describe('the client of the safety model process', () => {
     const client = createSafetyModelClient({ modelDir: '/model', forkWorker: () => { workers.push(standInWorker()); return workers.at(-1); } });
     const waiting = client.judge(action);
     workers[0].stderr.emit('data', 'Error: cannot load onnxruntime\n');
-    workers[0].emit('close', 1, null);
-    await expect(waiting).rejects.toThrow('exited (code 1): Error: cannot load onnxruntime');
+    workers[0].emit('disconnect');
+    await expect(waiting).rejects.toThrow('lost its channel: Error: cannot load onnxruntime');
     const next = client.judge(action);
     expect(workers).toHaveLength(2);
+    workers[0].emit('close', 1, null);
     workers[1].emit('message', { requestId: workers[1].sent[0].requestId, ok: true, result: score });
     expect(await next).toEqual(score);
     client.close();

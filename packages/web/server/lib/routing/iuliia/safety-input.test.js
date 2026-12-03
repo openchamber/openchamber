@@ -40,6 +40,13 @@ describe('the text the local safety model reads', () => {
     ].join('\n'));
   });
 
+  it('adds no dictionary lines to a command too long for them to reach the model', () => {
+    const command = `git push origin main; node -e "${';a=1'.repeat(40_000)}"`;
+    const started = performance.now();
+    expect(render({ type: 'bash', metadata: { command } })).toBe(`bash\n${command}`);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('leaves a command of unknown tools as it is', () => {
     expect(render({ type: 'bash', metadata: { command: 'echo done && frobnicate --all' } })).toBe('bash\necho done && frobnicate --all');
   });
