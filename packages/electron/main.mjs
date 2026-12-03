@@ -2140,7 +2140,8 @@ const backgroundWindowClose = createBackgroundWindowClose({
   restoreNormalBounds: (window) => { if (window === state.mainWindow) restoreNormalWindowFromQuake(); },
 });
 
-const handleQuakeModeGlobalShortcut = () => {
+const handleQuakeModeGlobalShortcut = async () => {
+  await backgroundWindowClose.waitForClose(state.mainWindow);
   const { heightFraction } = readQuakeModeSettings(readSettingsRoot());
   const mainWindow = state.mainWindow && !state.mainWindow.isDestroyed() ? state.mainWindow : null;
   const action = selectQuakeToggleAction({
@@ -5227,7 +5228,7 @@ const dispatchTrayAction = async (action) => {
     const target = (state.mainWindow && !state.mainWindow.isDestroyed())
       ? state.mainWindow
       : null;
-    if (target && target.isVisible() && !target.isMinimized() && !isWindowHidePending(target)) {
+    if (target && target.isVisible() && !target.isMinimized() && !isWindowHidePending(target) && !backgroundWindowClose.isClosing(target)) {
       debounceWindowStatePersist(target, true);
       hideWindow(target);
       return;
