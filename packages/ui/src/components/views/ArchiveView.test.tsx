@@ -20,7 +20,7 @@ const PROJECT = { id: createProjectIdFromPath('/workspace'), path: '/workspace' 
 let spaceArchives: SpaceArchive[] = [];
 // A settings save made while the stores load lands on a real timer, possibly mid-test. Its reply must
 // carry the projects the test registered, as a real server's would, or it replaces them with the fixture's.
-let registeredSettings = (): DesktopSettings => ({ projects: [PROJECT] });
+let registeredSettings = (): DesktopSettings => ({ projects: [PROJECT], messageSearchEnabled: true });
 let messageSearchRequests: URL[] = [];
 let messageSearchResponse: ((url: URL) => object) | null = null;
 let expandedRequests: URL[] = [];
@@ -56,7 +56,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
-registeredSettings = () => ({ projects: useProjectsStore.getState().projects });
+registeredSettings = () => ({ projects: useProjectsStore.getState().projects, messageSearchEnabled: true });
 const { useGlobalSyncStore } = await import('@/sync/global-sync-store');
 const { ArchiveSessionsView, ArchiveView } = await import('./ArchiveView');
 const { refreshSpaceArchives, useSpaceArchivesStore } = await import('@/lib/spaces/space-archives');
