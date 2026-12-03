@@ -7,6 +7,7 @@ const SAVED_AT = 'savedAt';
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const recordSchema = z.object({
     savedAt: z.number(),
+    deleted: z.boolean().optional(),
     files: z.array(z.looseObject({
         id: z.string(), file: z.instanceof(File), dataUrl: z.string(), mimeType: z.string(),
         filename: z.string(), size: z.number(), source: z.enum(['local', 'server', 'vscode']),
@@ -27,8 +28,21 @@ function openDatabase(): Promise<IDBDatabase> {
     });
 }
 
-export async function saveWindowAttachmentDrafts(drafts: ReadonlyMap<string, AttachedFile[]>): Promise<void> {
+export type WindowAttachmentEdit = { clear: boolean; files: ReadonlyMap<string, AttachedFile | null> };
+
+export async function discardWindowAttachmentDraft(key: string): Promise<void> {
     if (!isElectronShell()) return;
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+        const transaction = db.transaction(STORE, 'readwrite');
+        transaction.objectStore(STORE).put({ files: [], deleted: true, savedAt: Date.now() }, key);
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = () => reject(transaction.error);
+    });
+}
+
+export async function saveWindowAttachmentDrafts(drafts: ReadonlyMap<string, WindowAttachmentEdit>): Promise<void> {
+    if (!isElectronShell() || !drafts.size) return;
     const db = await openDatabase();
     await new Promise<void>((resolve, reject) => {
         const transaction = db.transaction(STORE, 'readwrite');
@@ -40,9 +54,30 @@ export async function saveWindowAttachmentDrafts(drafts: ReadonlyMap<string, Att
             store.delete(cursor.primaryKey);
             cursor.continue();
         };
-        for (const [key, files] of drafts) {
-            if (files.length) store.put({ files, savedAt: Date.now() }, key);
-            else store.delete(key);
+        for (const [key, edit] of drafts) {
+            const request = store.get(key);
+            request.onsuccess = () => {
+                const stored = recordSchema.safeParse(request.result).data;
+                if (stored?.deleted) return;
+                const files = new Map<string, AttachedFile>(!edit.clear && stored && stored.savedAt >= Date.now() - MAX_AGE_MS
+                    ? stored.files.map((file) => [file.id, file]) : []);
+                const idsByName = new Map([...files.values()].map((file) => [file.filename.toLowerCase(), file.id]));
+                for (const [id, file] of edit.files) {
+                    const current = files.get(id);
+                    if (current) idsByName.delete(current.filename.toLowerCase());
+                    if (!file) {
+                        files.delete(id);
+                        continue;
+                    }
+                    const name = file.filename.toLowerCase();
+                    const previousId = idsByName.get(name);
+                    if (previousId && previousId !== id) files.delete(previousId);
+                    idsByName.set(name, id);
+                    files.set(id, file);
+                }
+                if (files.size) store.put({ files: [...files.values()], savedAt: Date.now() }, key);
+                else store.delete(key);
+            };
         }
         transaction.oncomplete = () => resolve();
         transaction.onabort = () => reject(transaction.error);

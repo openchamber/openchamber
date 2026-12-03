@@ -53,6 +53,8 @@ if (currentOrigin === 'openchamber-ui://app') {
 }
 
 const relayHostId = readArgValue('--openchamber-relay-host-id');
+const runtimeKey = readArgValue('--openchamber-runtime-key');
+if (runtimeKey) contextBridge.exposeInMainWorld('__OPENCHAMBER_RUNTIME_KEY__', runtimeKey);
 if (relayHostId && isLocalPage) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_RELAY_HOST_ID__', relayHostId);
 }

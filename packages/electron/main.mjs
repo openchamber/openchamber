@@ -37,7 +37,7 @@ import { createBackgroundServer, createServerServiceCommands } from './server-se
 import { createMacLoginAgent, reconcileMacLoginItems } from './server-service/login-agent.mjs';
 import { createNativeNotifier, createPermissionRequest, requestPermissionWhilePresent } from './server-service/notifier.mjs';
 import { createNotificationClicks, NOTIFICATION_LINK_TYPE } from './notification-clicks.mjs';
-import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, requiresDesktopTrayListener } from './background-window-close.mjs';
+import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow, requiresDesktopTrayListener, retainWindowRuntimes, updateWindowRuntime } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
@@ -511,6 +511,7 @@ const performConfirmedQuit = async ({ relaunch = false, installOnQuit = true } =
   }
   if (state.quitInProgress) return;
   state.quitInProgress = true;
+  backgroundWindowNotifications.stop();
   log.info('[electron] quit started', { pid: process.pid, relaunch, installOnQuit });
   const installAfterQuit = !relaunch && installOnQuit && state.pendingUpdate?.downloaded === true && isDesktopAutoUpdateEnabled();
   if (installAfterQuit) state.stopServerOnQuit = true;
@@ -726,6 +727,7 @@ const writeDesktopHostsConfig = async (config) => {
       }
     }
   });
+  retainWindowRuntimes(readDesktopHostsConfig().hosts, BrowserWindow.getAllWindows(), backgroundWindowClose, backgroundWindowNotifications);
 };
 
 const writeWindowState = async (browserWindow) => {
@@ -2132,7 +2134,7 @@ const restoreNormalWindowFromQuake = () => {
   return target;
 };
 
-const backgroundWindowNotifications = createBackgroundWindowNotifications({ isLocal: (url) => sameOrigin(url, state.sidecarUrl), notify: maybeShowNativeNotification });
+const backgroundWindowNotifications = createBackgroundWindowNotifications({ isLocal: isLocalRuntimeUrl, notify: maybeShowNativeNotification });
 const backgroundWindowClose = createBackgroundWindowClose({
   flushTimeoutMs: RENDERER_STORAGE_FLUSH_TIMEOUT_MS, persistGeometry: debounceWindowStatePersist, onBackgroundClose: backgroundWindowNotifications.start,
   restoreNormalBounds: (window) => { if (window === state.mainWindow) restoreNormalWindowFromQuake(); },
@@ -2267,12 +2269,13 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
       requestHeaders: desktopRequestHeaders,
       bootOutcome: state.bootOutcome || null,
       relayHostId: rendererRuntimeConfig.relayHostId || '',
+      runtimeKey: runtimeConfig.runtimeKey,
       explicitRuntime: runtimeConfig.explicitRuntime === true,
       trayEnabled: isMacMenuBarEnabled(),
     }),
   }));
   browserWindow.__ocLabel = label || nextWindowLabel();
-  browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders };
+  browserWindow.__ocRuntimeConfig = { ...runtimeConfig, apiBaseUrl: desktopApiBaseUrl, clientToken: desktopClientToken, requestHeaders: desktopRequestHeaders, runtimeKey: runtimeConfig.runtimeKey || (label === 'main' && state.bootOutcome?.hostId ? `host:${state.bootOutcome.hostId}` : '') };
   browserWindow.__ocInitScript = buildInitScript(desktopLocalOrigin, state.bootOutcome, desktopApiBaseUrl, desktopClientToken, desktopRequestHeaders);
   browserWindow.__ocTitleBarOverlayEnabled = titleBarOverlayEnabled;
   browserWindow.on('app-command', (event, command) => {
@@ -2327,8 +2330,8 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
   browserWindow.on('close', (event) => {
     if (!state.quitRequested && (shouldHideMainWindowToTray(browserWindow) || shouldHideMainWindowToQuake(browserWindow)
       || isLastVisibleMacWindow(process.platform, browserWindow, BrowserWindow.getAllWindows(), isBrowserPanelPopup))) {
-      backgroundWindowClose.close(event, browserWindow, browserWindow === state.mainWindow);
-      return;
+      return backgroundWindowClose.close(event, browserWindow, browserWindow === state.mainWindow, browserWindow.__ocEffectiveRuntime || browserWindow.__ocRuntimeConfig, () =>
+        shouldHideMainWindowToQuake(browserWindow) ? hideQuakeWindow(browserWindow, { restoreFullScreen: false }) : hideWindow(browserWindow, process.platform, { restoreFullScreen: false }));
     }
     debounceWindowStatePersist(browserWindow, true);
   });
@@ -2473,14 +2476,15 @@ const applyMainRuntimeConfig = (url, localOrigin, bootOutcome, runtimeConfig) =>
   state.clientToken = typeof runtimeConfig.clientToken === 'string' ? runtimeConfig.clientToken : '';
   state.requestHeaders = sanitizeRuntimeRequestHeaders(runtimeConfig.requestHeaders || {});
   state.bootOutcome = bootOutcome ?? null;
-  const rendererRuntimeConfig = buildRendererRuntimeConfig(url, { apiBaseUrl: state.apiBaseUrl || '', clientToken: state.clientToken || '', requestHeaders: state.requestHeaders || {} });
+  const rendererRuntimeConfig = buildRendererRuntimeConfig(url, { ...runtimeConfig, apiBaseUrl: state.apiBaseUrl || '', clientToken: state.clientToken || '', requestHeaders: state.requestHeaders || {} });
   const { apiBaseUrl, clientToken, requestHeaders } = rendererRuntimeConfig;
   state.initScript = buildInitScript(localOrigin, state.bootOutcome, apiBaseUrl, clientToken, requestHeaders);
   void state.pushServerHostState?.();
   syncMainWindowInitScript(state.initScript);
   const mainWindow = state.mainWindow;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.__ocRuntimeConfig = rendererRuntimeConfig;
+    mainWindow.__ocRuntimeConfig = { ...runtimeConfig, ...rendererRuntimeConfig, runtimeKey: runtimeConfig.runtimeKey || (!isLocalRuntimeUrl(state.apiBaseUrl) && bootOutcome?.hostId ? `host:${bootOutcome.hostId}` : '') };
+    mainWindow.__ocEffectiveRuntime = null;
     mainWindow.__ocInitScript = state.initScript;
   }
   runtimeConfigGate.release();
@@ -2650,7 +2654,7 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
       requestHeaders: sanitizeRuntimeRequestHeaders(host.requestHeaders || {}),
     };
   }
-  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true });
+  const browserWindow = await createAdditionalWindow(withWindowRoute(windowUrl, route), { ...runtimeConfig, explicitRuntime: true, runtimeKey: `host:${host.id}` });
   if (browserWindow) {
     browserWindow.__ocHostWindowId = host.id;
     browserWindow.__ocHostWindowBaseUrl = windowUrl;
@@ -2770,7 +2774,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
     },
   });
   browserWindow.__ocLabel = nextWindowLabel();
-  browserWindow.__ocRuntimeConfig = effectiveRuntimeConfig;
+  browserWindow.__ocRuntimeConfig = { ...effectiveRuntimeConfig, explicitRuntime: true, runtimeKey: runtimeConfig.runtimeKey || (effectiveRuntimeConfig.relayHostId ? `host:${effectiveRuntimeConfig.relayHostId}` : '') };
   browserWindow.__ocInitScript = buildInitScript(desktopLocalOrigin, state.bootOutcome, desktopApiBaseUrl, desktopClientToken, desktopRequestHeaders);
   browserWindow.__ocMiniChat = true;
   browserWindow.__ocMiniChatSessionId = sessionWindowKey;
@@ -3970,12 +3974,9 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       return null;
     }
 
-    case 'desktop_set_window_runtime_key': {
-      if (browserWindow && !browserWindow.isDestroyed()) {
-        browserWindow.__ocRuntimeKey = readTrimmedString(args.runtimeKey);
-      }
+    case 'desktop_set_window_runtime_key':
+      updateWindowRuntime(browserWindow, args, hostRoutingContext, backgroundWindowNotifications.start);
       return null;
-    }
 
     case 'desktop_clear_session_notifications': {
       const sessionId = readTrimmedString(args?.sessionId);
@@ -3997,7 +3998,6 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
     case 'desktop_tray_actions_ready':
       if (browserWindow !== state.mainWindow || backgroundWindowClose.isClosing(browserWindow)) return null;
-      backgroundWindowNotifications.stop();
       mainWindowTrayActionsReady = true;
       if (pendingMarkAllRead) {
         pendingMarkAllRead = false;
@@ -4471,7 +4471,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
           && state.bootOutcome?.sshStartupFallbackHostId !== host.id) {
           targetUrl = shouldUsePackagedUi() ? buildPackagedUiUrl('/index.html') : host.url;
           runtimeConfig = {
-            apiBaseUrl: normalizeHostUrl(apiUrl),
+            apiBaseUrl: normalizeHostUrl(apiUrl), runtimeKey: `host:${host.id}`,
             clientToken: sanitizeClientTokenForStorage(host.clientToken),
             requestHeaders: sanitizeRuntimeRequestHeaders(host.requestHeaders),
           };
@@ -4501,7 +4501,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const hostForUrl = config.hosts.find((host) => normalizeHostUrl(host.apiUrl || host.url) === targetUrl);
       const requestHeaders = sanitizeRuntimeRequestHeaders(args.requestHeaders || hostForUrl?.requestHeaders || {});
       let windowUrl = targetUrl;
-      const runtimeConfig = { apiBaseUrl: targetUrl, clientToken, requestHeaders };
+      const runtimeConfig = { apiBaseUrl: targetUrl, clientToken, requestHeaders, runtimeKey: hostForUrl ? `host:${hostForUrl.id}` : '' };
       if (shouldUsePackagedUi()) {
         windowUrl = buildPackagedUiUrl('/index.html');
       }
@@ -4664,6 +4664,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
     case 'desktop_ssh_instances_set':
       await sshManager.setInstances(args.config || {});
+      retainWindowRuntimes(readDesktopHostsConfig().hosts, BrowserWindow.getAllWindows(), backgroundWindowClose, backgroundWindowNotifications);
       return null;
 
     case 'desktop_ssh_import_hosts':
@@ -5020,7 +5021,7 @@ ipcMain.on('openchamber:read-runtime-config', (event) => {
     localOrigin: state.localOrigin || state.sidecarUrl || '', apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',
     localServerStarted: Boolean(state.sidecarUrl),
     clientToken: windowConfig ? windowConfig.clientToken || '' : state.clientToken || '',
-    requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}),
+    requestHeaders: sanitizeRuntimeRequestHeaders(windowConfig?.requestHeaders || {}), runtimeKey: windowConfig?.runtimeKey || '', explicitRuntime: windowConfig?.explicitRuntime === true, relayHostId: windowConfig?.relayHostId || '',
     bootOutcome: !state.startupResolved && senderWindow === state.mainWindow ? state.bootOutcome ?? null : null,
     serverService: serverServiceEnabled(),
   } : null;
