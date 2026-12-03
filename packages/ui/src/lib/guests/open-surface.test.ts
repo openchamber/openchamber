@@ -15,11 +15,8 @@ describe('openGuestSurface', () => {
     useUIStore.setState({ agentWorkflowFeatureAvailable: false, agentWorkflowToolEnabled: false, contextPanelByDirectory: {} });
   });
 
-  for (const [label, flags] of [
-    ['without workflows (VS Code)', { agentWorkflowFeatureAvailable: false, agentWorkflowToolEnabled: true }],
-    ['with the workflow tool turned off', { agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: false }],
-  ] as const) test(`cannot open Workflows ${label}, so an extension never learns it exists`, () => {
-    useUIStore.setState(flags);
+  test('cannot open Workflows on a runtime without workflows', () => {
+    useUIStore.setState({ agentWorkflowFeatureAvailable: false, agentWorkflowToolEnabled: true });
     expect(openGuestSurface({ mode: 'workflows', directory: '/repo', supported: true })).toEqual({
       ok: false,
       code: 'UNSUPPORTED',
@@ -28,10 +25,13 @@ describe('openGuestSurface', () => {
     expect(useUIStore.getState().contextPanelByDirectory['/repo']).toBeUndefined();
   });
 
-  test('opens Workflows once the workflow tool is on', () => {
-    useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
-    expect(openGuestSurface({ mode: 'workflows', directory: '/repo', supported: true })).toEqual({ ok: true });
-  });
+  for (const agentWorkflowToolEnabled of [true, false]) {
+    test(`opens the available Workflows panel with the tool ${agentWorkflowToolEnabled ? 'on' : 'off'}`, () => {
+      useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled });
+      expect(openGuestSurface({ mode: 'workflows', directory: '/repo', supported: true })).toEqual({ ok: true });
+      expect(useUIStore.getState().contextPanelByDirectory['/repo']?.tabs.some((tab) => tab.mode === 'workflows')).toBe(true);
+    });
+  }
 
   test('closes an open Workflows tab when the workflow tool is turned off', () => {
     useUIStore.setState({ agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true });
