@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { rebuildServerVerdict, rebuildServerWarning, waitForIdleServer } from './rebuild-server-guard.mjs';
 
-const server = (buildId, workingSessions, keepsRunning = true) => ({ buildId, workingSessions, keepsRunning });
+const server = (buildId, workingSessions, survivesRelaunch = true) => ({ buildId, workingSessions, survivesRelaunch });
 
 test('a rebuild asks only when the server it would stop has running or unknown sessions', () => {
   const newBuildId = '2.9.0+new';
@@ -15,7 +15,7 @@ test('a rebuild asks only when the server it would stop has running or unknown s
   assert.deepEqual(rebuildServerVerdict({ running: server(null, null, null), newBuildId }), { kind: 'ask', workingSessions: null, reason: 'update' });
   assert.deepEqual(rebuildServerVerdict({ running: server(newBuildId, null, null), newBuildId }), { kind: 'ask', workingSessions: null, reason: 'quit' });
   assert.match(rebuildServerWarning({ workingSessions: 1, reason: 'update' }), /code changed.*1 running session will/);
-  assert.match(rebuildServerWarning({ workingSessions: 3, reason: 'quit' }), /Keep working after you quit is off.*3 running sessions will/);
+  assert.match(rebuildServerWarning({ workingSessions: 3, reason: 'quit' }), /will not keep the running server.*3 running sessions will/);
   assert.match(rebuildServerWarning({ workingSessions: null, reason: 'update' }), /could not tell/);
 });
 

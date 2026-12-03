@@ -61,15 +61,19 @@ is open, the updater and SSH stay in main.
   restart; main holds the window's requests to that address while the service
   is gone and releases them only after a service of this profile answered on it.
 - `oc-dev`'s Rebuild desktop app reads the running service before it replaces
-  the app (`probe.mjs`). It connects as an observer: the control server leaves
-  it out of the windows it routes to and runs no attach or detach hooks. It
-  reads `buildId` and asks `getWorkingSessions`: the number of sessions
-  working, waiting on the user or running a background job, and whether the
-  service outlives the app. A server that answers nothing about its work is
+  the app (`probe.mjs`). It connects as an observer, and only to a service
+  whose challenge says it takes observers: the control server leaves an
+  observer out of the windows it routes to, runs no attach or detach hooks,
+  and closes it on shutdown like a window. An older service gets no hello at
+  all. The probe reads `buildId` and asks `getWorkingSessions`: the number of
+  sessions working, waiting on the user or running a background job (jobs
+  read first, sessions after), and whether a relaunched app would keep this
+  service (Keep working on and the launch settings unchanged, the
+  `launchKey` main compares). A server that answers nothing about its work is
   "unknown", never "idle"; only a socket nobody listens on means "no server".
   It asks before installing when the new build replaces the server (another
   `buildId` from `build-id.mjs`, the one main and the login agent use) or the
-  quit stops it (Keep working off), and that number is not 0.
+  relaunch would not keep it, and that number is not 0.
 - Main reuses a running service only when it is the same build and reads the
   same settings file (`buildId`, `launchKey`); otherwise it stops it and starts
   its own. A service that is stopping is waited out, never reused.

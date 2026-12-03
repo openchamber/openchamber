@@ -18,9 +18,9 @@ import {
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const WORK_READ_TIMEOUT_MS = 20_000;
 const NOT_LISTENING = new Set(['ENOENT', 'ECONNREFUSED']);
-const workSchema = z.object({ count: z.number().int().nonnegative().nullable(), keepsRunning: z.boolean() });
+const workSchema = z.object({ count: z.number().int().nonnegative().nullable(), survivesRelaunch: z.boolean() });
 
-const unknownService = (buildId) => ({ buildId, workingSessions: null, keepsRunning: null });
+const unknownService = (buildId) => ({ buildId, workingSessions: null, survivesRelaunch: null });
 
 export const probeRunningService = ({ userDataDir, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS, workTimeoutMs = WORK_READ_TIMEOUT_MS }) => new Promise((resolve) => {
   let socket = null;
@@ -55,6 +55,10 @@ export const probeRunningService = ({ userDataDir, handshakeTimeoutMs = HANDSHAK
       return;
     }
     if (message.t === 'challenge') {
+      if (message.observers !== true) {
+        finish(unknownService(null));
+        return;
+      }
       try {
         key = fs.readFileSync(serviceKeyPath(userDataDir), 'utf8').trim();
       } catch {
@@ -74,7 +78,7 @@ export const probeRunningService = ({ userDataDir, handshakeTimeoutMs = HANDSHAK
     void requester.request('getWorkingSessions', null, { timeoutMs: workTimeoutMs }).then(
       (value) => {
         const work = workSchema.safeParse(value);
-        finish(work.success ? { buildId, workingSessions: work.data.count, keepsRunning: work.data.keepsRunning } : unknownService(buildId));
+        finish(work.success ? { buildId, workingSessions: work.data.count, survivesRelaunch: work.data.survivesRelaunch } : unknownService(buildId));
       },
       () => finish(unknownService(buildId)),
     );

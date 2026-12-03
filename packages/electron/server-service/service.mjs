@@ -123,7 +123,10 @@ const handlers = {
   mintOutsideFileGrant: ({ filePath, scopes }) => requireHandle().mintOutsideFileGrant(filePath, scopes),
   getQuitRiskStatus: () => requireHandle().getQuitRiskStatus(),
   getUpdateIdleStatus: () => (handle ? handle.getUpdateIdleStatus() : { state: 'unknown' }),
-  getWorkingSessions: async () => ({ count: handle ? await handle.getWorkingSessions() : null, keepsRunning: await keepsRunningWithoutWindow() }),
+  getWorkingSessions: async () => ({
+    count: handle ? await handle.getWorkingSessions() : null,
+    survivesRelaunch: await keepsRunningWithoutWindow() && launchKeyFor(launch.settingsPath, resolveLocalServerConfig(readSettings(), { isNetworkAccessBlocked })) === info().launchKey,
+  }),
   getManagedOpenCodePreflight: () => (handle ? handle.getManagedOpenCodePreflight() : false),
   getOpenCodeProcessInfo: () => handle?.getOpenCodeProcessInfo() ?? null,
   takeNotificationClick: ({ id }) => {

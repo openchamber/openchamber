@@ -3,13 +3,13 @@ export const SERVER_RECHECK_MS = 10_000;
 export const rebuildServerVerdict = ({ running, newBuildId }) => {
   if (!running) return { kind: 'install' };
   const sameServer = running.buildId === newBuildId;
-  if ((sameServer && running.keepsRunning === true) || running.workingSessions === 0) return { kind: 'install' };
+  if ((sameServer && running.survivesRelaunch === true) || running.workingSessions === 0) return { kind: 'install' };
   return { kind: 'ask', workingSessions: running.workingSessions, reason: sameServer ? 'quit' : 'update' };
 };
 
 const CAUSE = {
   update: 'The server code changed, so the new build restarts the server too',
-  quit: 'Keep working after you quit is off, so the server stops with the app',
+  quit: 'The reopened app will not keep the running server (Keep working after you quit is off, or its network settings changed)',
 };
 
 export const rebuildServerWarning = ({ workingSessions, reason }) => {

@@ -106,6 +106,7 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
   const runDir = ensureRunDirectory(userDataDir);
   const endpoint = controlEndpoint(userDataDir);
   const mains = new Set();
+  const observers = new Set();
   let key = null;
 
   const handleConnection = (socket) => {
@@ -127,7 +128,7 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
         }
         session = { socket, request: requester.request };
         const observer = message.role === 'observer';
-        if (!observer) mains.add(session);
+        (observer ? observers : mains).add(session);
         sendMessage(socket, { t: 'welcome', proof: proofFor(key, 'server', message.nonce), info: getInfo() });
         if (!observer) onMainAttached?.(session);
         return undefined;
@@ -143,9 +144,10 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
     socket.on('close', () => {
       clearTimeout(helloTimer);
       requester.failAll(new Error('control channel closed'));
+      if (session) observers.delete(session);
       if (session && mains.delete(session)) onMainDetached?.(session, mains.size);
     });
-    sendMessage(socket, { t: 'challenge', nonce: challenge });
+    sendMessage(socket, { t: 'challenge', nonce: challenge, observers: true });
   };
 
   const server = net.createServer(handleConnection);
@@ -177,7 +179,7 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
       return main.request(method, params, options);
     },
     close: () => new Promise((resolve) => {
-      for (const main of mains) main.socket.destroy();
+      for (const session of [...mains, ...observers]) session.socket.destroy();
       server.close(() => resolve());
     }),
   };
