@@ -38,6 +38,7 @@ interface JevEndpoint {
   model: string;
   headers: Record<string, string>;
   format?: 'gemini';
+  assertAllowed?: OpenAIDecisionsEndpoint['assertAllowed'];
 }
 export type ClassifierEndpoint = JevEndpoint | OpenAIDecisionsEndpoint;
 const FALLBACK_ORDER: Exclude<ClassifierSource, 'off'>[] = ['typesafe', 'custom', 'openrouter', 'vercel', 'zen-key'];

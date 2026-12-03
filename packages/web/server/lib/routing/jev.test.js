@@ -37,6 +37,20 @@ afterEach(() => {
 });
 
 describe('jev client timeout', () => {
+  it('does not dispatch if endpoint authorization finishes after the deadline', async () => {
+    vi.useFakeTimers();
+    const authorization = Promise.withResolvers();
+    const fetchImpl = vi.fn(async () => Response.json(ANSWER));
+    const failed = expect(client(fetchImpl).ask({}, { ...ENDPOINT, assertAllowed: () => authorization.promise }))
+      .rejects.toMatchObject({ code: 'timeout' });
+
+    await vi.advanceTimersByTimeAsync(4000);
+    await failed;
+    authorization.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('answers the turn as a timeout but lets the first timed-out request finish loading the model', async () => {
     vi.useFakeTimers();
     const { calls, fetchImpl } = pendingFetch();

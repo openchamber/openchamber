@@ -1,8 +1,11 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachmentHint, createRoutingRuntime, readOpenCodeKeys, requestTextOf, routingRequestTextOf } from './runtime.js';
 import { resolveEffectiveConfig } from './store.js';
 import { excerptHead, excerptHeadTail, turnsToHistory } from './history.js';
-import { createJevClient, decidePermission, decideRouting } from './jev.js';
+import { buildProbeRequest, createJevClient, decidePermission, decideRouting } from './jev.js';
 import { classifierEndpoint, parseCustomEndpointUrl, resolveClassifier } from './classifier.js';
 import { readOpenAIDecisionsCredential } from './openai-decisions.js';
 import { buildTurnEndRequest } from '../session-work/questions.js';
@@ -25,6 +28,7 @@ const makeRuntime = ({
   config = readyConfig(), token = 'key', classifierSource = null, customEndpoint = null, geminiKey = null, providerKeys = {}, zenPromotionActive = true,
   enterprise = false, pinned = null, catalog = [], answers, askError, lastAnswer = null, configEntries = [], nowMs = 1_000_000_000,
   warmSessions = [], readOpenAI = async () => ({ status: 'api_key_required' }), classifierFetch, readSessionHistory,
+  readProviderKeys = () => ({ zenKey: null, openrouterKey: null, vercelKey: null, geminiKey: null, ...providerKeys }),
   // The agent OpenCode holds per session; tests switch it the way a send does.
   sessionAgents = {},
 } = {}) => {
@@ -43,6 +47,7 @@ const makeRuntime = ({
     readGeminiKey: vi.fn(async () => geminiKey),
     writeGeminiKey: vi.fn(async () => undefined),
     clearGeminiKey: vi.fn(async () => undefined),
+    readClassifierSelection: async () => ({ source: await store.readClassifierSource(), endpoint: await store.readCustomEndpoint() }),
   };
   const jev = classifierFetch ? createJevClient({ fetchImpl: classifierFetch }) : {
     ask: vi.fn(async () => { if (askError) throw askError; return { answers, ms: 12 }; }),
@@ -58,11 +63,11 @@ const makeRuntime = ({
     broadcastGlobalUiEvent: (event) => events.push(event),
     store,
     jev,
-    readProviderKeys: () => ({ zenKey: null, openrouterKey: null, vercelKey: null, geminiKey: null, ...providerKeys }),
+    readProviderKeys,
     readOpenAI,
     zenPromotionActive,
     enterpriseMode: typeof enterprise === 'function' ? enterprise : () => enterprise,
-    readPinnedEndpoint: () => pinned,
+    readPinnedEndpoint: typeof pinned === 'function' ? pinned : () => pinned,
     listCatalogModels: async () => {
       if (catalog instanceof Error) throw catalog;
       return catalog;
@@ -308,6 +313,62 @@ describe('OpenAI Decisions runtime', () => {
     expect(routed.decision).toMatchObject({ reason: 'error', modelID: FALLBACK.model.modelID, variant: 'medium' });
   });
 
+  it('uses the fallback model without dispatching when Settings turns classification off during Auto access resolution', async () => {
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const keys = { zenKey: null, openrouterKey: null, vercelKey: null, geminiKey: null };
+    const readProviderKeys = vi.fn(async () => keys);
+    const classifierFetch = vi.fn(async () => Response.json({ answers: { category: { choice: 'hard', confidence: 0.95 } } }));
+    const { runtime, store } = makeRuntime({
+      classifierSource: 'typesafe',
+      classifierFetch,
+      readProviderKeys,
+      readSessionHistory: async () => {
+        readProviderKeys.mockImplementationOnce(() => {
+          started.resolve();
+          return resume.promise;
+        });
+        return { history: [], lastAnswer: null };
+      },
+    });
+    store.writeClassifierSource.mockImplementation(async (saved) => {
+      store.readClassifierSource.mockResolvedValue(saved);
+    });
+
+    const pending = runtime.resolveAutoSelection({
+      sessionId: 'auto', model: AUTO, directory: '/demo', requestText: 'Classify this synthetic prompt.',
+    });
+    await started.promise;
+    await expect(runtime.setClassifierSource('off')).resolves.toMatchObject({ classification: { selected: 'off' } });
+    resume.resolve(keys);
+
+    const routed = await pending;
+    expect(classifierFetch).not.toHaveBeenCalled();
+    expect(routed.decision).toMatchObject({ reason: 'error', modelID: FALLBACK.model.modelID, variant: 'medium' });
+  });
+
+  it('dispatches Auto to the provider selected before access is resolved again', async () => {
+    const classifierFetch = vi.fn(async () => reply(choice('category', 'hard')));
+    const readOpenAI = vi.fn(credential);
+    const { runtime, store } = makeRuntime({
+      classifierSource: 'typesafe',
+      classifierFetch,
+      readOpenAI,
+      readSessionHistory: async () => {
+        store.readClassifierSource.mockResolvedValue(source);
+        return { history: [], lastAnswer: null };
+      },
+    });
+
+    const routed = await runtime.resolveAutoSelection({
+      sessionId: 'auto', model: AUTO, directory: '/demo', requestText: 'Classify this synthetic prompt.',
+    });
+
+    expect(classifierFetch.mock.calls.map(([url]) => url)).toEqual(['https://api.openai.com/v1/decisions']);
+    expect(readOpenAI).toHaveBeenCalledExactlyOnceWith('/demo');
+    expect(routed.decision).toMatchObject({ reason: 'routed', modelID: 'gpt-6-astra', variant: 'high' });
+  });
+
   it('does not send a turn-end request through an OpenAI endpoint resolved before classification was turned off', async () => {
     const classifierFetch = vi.fn(async () => reply({ name: 'recap', type: 'predicate', probability: 0.2 }));
     const { runtime, store, jev } = makeRuntime({ classifierSource: source, readOpenAI: credential, classifierFetch });
@@ -370,6 +431,32 @@ describe('OpenAI Decisions runtime', () => {
 
     await expect(pending).resolves.toEqual({ action: 'hold', unavailable: true });
     expect(jev.ask).toHaveBeenCalledOnce();
+  });
+
+  it.each(['openai-decisions', 'off'])('keeps a permission local when Settings switches to %s while resolving Safety Net access', async (nextSource) => {
+    const classifierFetch = vi.fn(async () => Response.json({
+      answers: { ask: { noul: 0.01 }, kind: { choice: 'read_only' } },
+    }));
+    const { runtime, store } = makeRuntime({ classifierSource: 'typesafe', readOpenAI: credential, classifierFetch });
+    store.writeClassifierSource.mockImplementation(async (saved) => {
+      store.readClassifierSource.mockResolvedValue(saved);
+    });
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    store.readCustomEndpoint.mockImplementationOnce(() => {
+      started.resolve();
+      return resume.promise;
+    });
+
+    const pending = runtime.evaluatePermission(permission, '/demo');
+    await started.promise;
+    await expect(runtime.setClassifierSource(nextSource)).resolves.toMatchObject({
+      safetyNetAvailable: false, classification: { selected: nextSource },
+    });
+    resume.resolve(null);
+
+    await expect(pending).resolves.toEqual({ action: 'hold', unavailable: true });
+    expect(classifierFetch).not.toHaveBeenCalled();
   });
 });
 
@@ -1011,6 +1098,36 @@ describe('classifier pick', () => {
 
   describe('an endpoint pinned in the server environment', () => {
     const pinned = { url: 'https://jev.company.test/v1/systemone', model: 'jev-latest', key: 'org-secret' };
+
+    it('keeps a permission local if enterprise policy removes its pin before dispatch', async () => {
+      const accepted = () => Response.json({ answers: { ask: { noul: 0.01 }, kind: { choice: 'read_only' } } });
+      const classifierFetch = vi.fn(async () => accepted());
+      const permission = { id: 'permission', sessionID: 's1', action: 'read', resources: ['guide.txt'] };
+      let policyPin = pinned;
+      const pinRead = Promise.withResolvers();
+      const { runtime, store } = makeRuntime({
+        enterprise: true,
+        classifierSource: 'custom',
+        pinned: () => {
+          pinRead.resolve();
+          return policyPin;
+        },
+        classifierFetch,
+      });
+      const config = Promise.withResolvers();
+      store.readConfig.mockReturnValueOnce(config.promise);
+      const pending = runtime.evaluatePermission(permission, '/demo');
+      await pinRead.promise;
+      policyPin = null;
+      config.resolve(readyConfig());
+
+      await expect(pending).resolves.toEqual({ action: 'hold', unavailable: true });
+      expect(classifierFetch).not.toHaveBeenCalled();
+
+      policyPin = pinned;
+      await expect(runtime.evaluatePermission(permission, '/demo')).resolves.toMatchObject({ action: 'accept' });
+      expect(classifierFetch).toHaveBeenCalledOnce();
+    });
     const saved = { url: 'https://mine.example.com/v1/systemone', model: 'jev-latest' };
 
     it('replaces the saved one, cannot be edited, and never shows its key', async () => {
@@ -1211,6 +1328,26 @@ describe('testClassifier', () => {
     expect(store.writeClassifierSource).not.toHaveBeenCalled();
   });
 
+  it('does not probe the saved provider after Settings confirms Off during access resolution', async () => {
+    const classifierFetch = vi.fn(async () => Response.json({ answers: { probe } }));
+    const { runtime, store } = makeRuntime({ classifierSource: 'typesafe', classifierFetch });
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    store.readCustomEndpoint.mockImplementationOnce(() => {
+      started.resolve();
+      return resume.promise;
+    });
+    const pending = runtime.testClassifier();
+    await started.promise;
+    store.readClassifierSource.mockResolvedValue('off');
+    await runtime.setClassifierSource('off');
+    resume.resolve(null);
+
+    const result = await pending;
+    expect(classifierFetch).not.toHaveBeenCalled();
+    expect(result).toEqual({ ok: false, reason: 'unavailable' });
+  });
+
   it('names the failure: HTTP status, timeout, unparsable answer, nothing usable', async () => {
     const http = makeRuntime({ classifierSource: 'typesafe', askError: Object.assign(new Error('Jev responded 401'), { status: 401 }) });
     expect(await http.runtime.testClassifier()).toMatchObject({ ok: false, reason: 'http', status: 401, source: 'typesafe' });
@@ -1224,6 +1361,7 @@ describe('testClassifier', () => {
 
   it('tests typed custom endpoint fields without saving them, reusing the saved key when the field is empty', async () => {
     const { runtime, jev, store } = makeRuntime({
+      classifierSource: 'off',
       customEndpoint: { url: 'https://old.example/v1/decision', model: 'm', key: 'saved' },
       answers: { probe },
     });
@@ -1236,5 +1374,134 @@ describe('testClassifier', () => {
   it('refuses typed endpoints in enterprise mode', async () => {
     const { runtime } = makeRuntime({ enterprise: true });
     await expect(runtime.testClassifier({ url: 'https://x.example', model: 'm' })).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('saved custom endpoint authorization', () => {
+  const original = { url: 'https://old.example/decision', model: 'fixture' };
+  const replacement = { ...original, url: 'https://new.example/decision' };
+  const permission = { id: 'p1', action: 'read', resources: ['example.txt'] };
+  const approved = () => Response.json({ answers: { ask: { noul: 0.01 }, kind: { choice: 'read_only' } } });
+  const fixture = async (classifierFetch, run, options = {}) => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'routing-custom-test-'));
+    const jev = createJevClient({ fetchImpl: classifierFetch });
+    const runtime = createRoutingRuntime({
+      dataDir, jev,
+      buildOpenCodeUrl: () => 'http://localhost:1/',
+      getOpenCodeAuthHeaders: () => ({}),
+      enterpriseMode: () => false,
+      readPinnedEndpoint: () => null,
+      readOpenAI: async () => ({ status: 'api_key_required' }),
+      readProviderKeys: () => ({}),
+      ...options,
+    });
+    try {
+      await runtime.setCustomEndpoint(original);
+      await run(runtime, jev);
+    } finally {
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
+  };
+
+  it.each(['replace', 'delete'])('does not dispatch after Settings %ss the resolved endpoint without changing the pick', async (change) => {
+    const classifierFetch = vi.fn(async () => Response.json({ answers: { probe: { choice: 'blue', confidence: 0.9 } } }));
+    await fixture(classifierFetch, async (runtime, jev) => {
+      const endpoint = await runtime.classifierEndpoint();
+      const state = await (change === 'replace' ? runtime.setCustomEndpoint(replacement) : runtime.clearCustomEndpoint());
+      expect(state.classification.selected).toBe('custom');
+
+      const result = await jev.ask(buildProbeRequest(), endpoint).catch((error) => error.code);
+      expect(classifierFetch.mock.calls.length).toBe(0);
+      expect(result).toBe('classifier_unavailable');
+      if (change === 'replace') {
+        expect(await runtime.testClassifier()).toMatchObject({ ok: true });
+        expect(classifierFetch.mock.calls.map(([url]) => url)).toEqual([replacement.url]);
+      }
+    });
+  });
+
+  it.each(['delete', 'off'])('rejects dispatch when Settings confirms %s while authorization waits on the old endpoint file', async (change) => {
+    const classifierFetch = vi.fn(async () => Response.json({ answers: {} }));
+    await fixture(classifierFetch, async (runtime, jev) => {
+      const endpoint = await runtime.classifierEndpoint();
+      const previousRead = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const readFile = fs.readFile.bind(fs);
+      let delay = true;
+      const read = vi.spyOn(fs, 'readFile').mockImplementation(async (file, ...args) => {
+        const previous = await readFile(file, ...args);
+        if (delay && path.basename(file) === 'classifier-endpoint.json') {
+          delay = false;
+          previousRead.resolve();
+          await resume.promise;
+        }
+        return previous;
+      });
+      const pending = jev.ask(buildProbeRequest(), endpoint).catch((error) => error.code);
+      try {
+        await previousRead.promise;
+        if (change === 'delete') await runtime.clearCustomEndpoint();
+        else await runtime.setClassifierSource('off');
+      } finally {
+        resume.resolve();
+        read.mockRestore();
+      }
+      expect(await pending).toBe('classifier_unavailable');
+      expect(classifierFetch.mock.calls.length).toBe(0);
+    });
+  });
+
+  it('discards an approval returned by a custom endpoint replaced during the request', async () => {
+    const sent = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    const classifierFetch = vi.fn(async () => approved()).mockImplementationOnce(() => {
+      sent.resolve();
+      return response.promise;
+    });
+    await fixture(classifierFetch, async (runtime) => {
+      const pending = runtime.evaluatePermission(permission);
+      await sent.promise;
+      await runtime.setCustomEndpoint(replacement);
+      response.resolve(approved());
+
+      await expect(pending).resolves.toEqual({ action: 'hold', unavailable: true });
+      await expect(runtime.evaluatePermission(permission)).resolves.toMatchObject({ action: 'accept' });
+      expect(classifierFetch.mock.calls.map(([url]) => url)).toEqual([original.url, replacement.url]);
+    });
+  });
+
+  it('does not return a cached approval when the cached custom endpoint is deleted during access resolution', async () => {
+    const classifierFetch = vi.fn(async () => approved());
+    const readProviderKeys = vi.fn(async () => ({}));
+    await fixture(classifierFetch, async (runtime) => {
+      await expect(runtime.evaluatePermission(permission)).resolves.toMatchObject({ action: 'accept' });
+      const started = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      readProviderKeys.mockImplementationOnce(() => {
+        started.resolve();
+        return resume.promise;
+      });
+      const pending = runtime.evaluatePermission(permission);
+      await started.promise;
+      await runtime.clearCustomEndpoint();
+      resume.resolve({});
+
+      await expect(pending).resolves.toEqual({ action: 'hold', unavailable: true });
+      expect(classifierFetch).toHaveBeenCalledOnce();
+    }, { readProviderKeys });
+  });
+
+  it('asks again when only the saved custom endpoint credential changes', async () => {
+    const classifierFetch = vi.fn(async () => approved());
+    const accept = { action: 'accept' };
+    await fixture(classifierFetch, async (runtime) => {
+      await expect(runtime.evaluatePermission(permission)).resolves.toMatchObject(accept);
+      await expect(runtime.evaluatePermission(permission)).resolves.toMatchObject(accept);
+      expect(classifierFetch).toHaveBeenCalledOnce();
+
+      await runtime.setCustomEndpoint({ ...original, key: 'fictional-rotated-key' });
+      await expect(runtime.evaluatePermission(permission)).resolves.toMatchObject(accept);
+      expect(classifierFetch).toHaveBeenCalledTimes(2);
+    });
   });
 });

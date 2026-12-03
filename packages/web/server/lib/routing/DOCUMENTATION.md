@@ -97,13 +97,22 @@ Auto. There is no env gate — the feature shipped dark behind
 - Routing failures keep the user's own behaviour: a Jev error, timeout, unknown
   category or low confidence routes to the fallback model, and the decision
   carries the reason.
+- Auto resolves the classifier again after reading history, so a selection
+  made during that read applies to the send. If access changes after
+  resolution, Auto uses the fallback model without sending the excerpts.
+- An endpoint resolved from Settings carries a check of its saved pick,
+  enterprise policy and, for custom destinations, the effective URL, model
+  and credential. The Jev client checks it at dispatch for Auto, Safety Net,
+  the saved-provider probe, turn-end checks and goal audits. A probe of
+  explicitly entered custom fields does not use the saved provider selection.
 - A Jev call fails as a timeout whatever the endpoint does next: after
   `JEV_TIMEOUT_MS` (4 s) where a send or a permission waits for it, and after
   `JEV_BACKGROUND_TIMEOUT_MS` (15 s) in the checks after a turn (session work,
-  goals). At most one timed-out request per endpoint URL and model
-  stays open in the process, across routing, session work and goals, and it is
-  aborted at `JEV_LINGER_MS` (5 minutes) from its start. Its answer is never
-  used. Direct OpenAI requests abort at their own deadline, including the
+  goals). A request still waiting for authorization at its deadline never
+  goes out. At most one timed-out, already dispatched request per endpoint URL
+  and model stays open in the process, across routing, session work and goals.
+  It is aborted at `JEV_LINGER_MS` (5 minutes) from its start, and its answer is
+  never used. Direct OpenAI requests abort at their own deadline, including the
   response body, and never linger.
 - The routing and safety-net questions send `ROUTING_INSTRUCTIONS` and
   `SAFETY_INSTRUCTIONS` as one string each, the same form as the Test probe,
@@ -120,6 +129,14 @@ Auto. There is no env gate — the feature shipped dark behind
   `safetyNet.enabled` is no longer read except once, by
   `legacySafetyNetEnabled`, when the permission policy converts pre-modes
   entries. `safetyNet.threshold` still applies.
+- After resolving access, Safety Net rechecks the saved classifier pick and
+  enterprise policy before building or sending a permission payload. It checks
+  again before returning a new approval, and also checks before returning a
+  cached approval. Cached custom approvals are tied to the endpoint
+  configuration, including credential changes, without storing the credential
+  in the decision cache. An administrator's pin is checked against policy.
+  A change after dispatch can invalidate the approval but cannot recall the
+  request.
 - A category without a model uses the fallback model *and* variant; a variant
   only travels with the model it was chosen for. A category agent replaces the
   session's agent, and the runtime remembers which agent it replaced. A send
@@ -219,6 +236,13 @@ The classifier marks custom and Gemini usable only with an endpoint or usable
 key. Endpoint construction keeps those requirements in its argument union;
 the runtime narrows the resolved keys before calling it. Provider fallback order
 and the no-provider result remain unchanged.
+
+### Why dispatch checks read the custom selection together
+
+Open file reads can return a previous version after Settings replaces or
+deletes it. The store reconciles both the classifier pick and the custom
+endpoint with writes confirmed during either read. Checking each file on its
+own could miss a change to the first file while waiting for the second.
 
 Routing config and custom endpoint types come from the store's schemas. The
 SDK owns permission and form-answer shapes; `contracts.ts` owns runtime injection
@@ -404,10 +428,6 @@ Classification providers:
   Safety Net is unavailable while OpenAI Decisions is the selected classifier,
   even if another classifier is answering for Auto. It leaves requests for
   the user before building a permission payload or reusing a cached approval.
-  Before returning any approval, including a cached one, Safety Net checks
-  that the saved classifier pick and enterprise mode still match.
-  A classifier read that overlaps a save in the same store returns the
-  confirmed pick, since an open file read can finish after the file was replaced.
   This keeps permission details off the direct OpenAI endpoint and avoids a
   separate approval policy for one classifier.
   Enterprise mode blocks direct calls, including when OpenAI already serves

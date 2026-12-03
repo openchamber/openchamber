@@ -162,6 +162,34 @@ describe('routing store', () => {
     expect(await store.readToken()).toBe('ts-secret');
   });
 
+  it.each(['replace', 'delete'])('sees a confirmed endpoint %s even if a read captured the old file', async (change) => {
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    const original = { url: 'https://old.example/decision', model: 'fixture' };
+    const replacement = { ...original, url: 'https://new.example/decision' };
+    await store.writeCustomEndpoint(original);
+    const started = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const readFile = fs.readFile.bind(fs);
+    const read = vi.spyOn(fs, 'readFile').mockImplementationOnce(async (...args) => {
+      const previous = await readFile(...args);
+      started.resolve();
+      await resume.promise;
+      return previous;
+    });
+    try {
+      const pending = store.readCustomEndpoint();
+      await started.promise;
+      if (change === 'replace') await store.writeCustomEndpoint(replacement);
+      else await store.clearCustomEndpoint();
+      resume.resolve();
+      await expect(pending).resolves.toEqual(change === 'replace' ? replacement : null);
+    } finally {
+      read.mockRestore();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the Gemini key in its own 0600 file apart from the TypeSafe key, and reads a broken file as none', async () => {
     const dir = await tempDir();
     const store = createRoutingStore({ dataDir: dir });

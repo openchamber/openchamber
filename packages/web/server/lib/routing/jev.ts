@@ -121,13 +121,17 @@ export const createJevClient = ({
   ask: async (request: JevRequest, endpoint: ClassifierEndpoint) => {
     const abort = new AbortController();
     const started = Date.now();
+    let dispatched = false;
     const call = (async () => {
       if (endpoint.format === 'openai-decisions') {
         const answers = await askOpenAIDecisions(request, endpoint, fetchImpl, abort.signal);
         return { answers, ms: Date.now() - started };
       }
+      if (endpoint.assertAllowed) await endpoint.assertAllowed();
+      abort.signal.throwIfAborted();
       let response;
       try {
+        dispatched = true;
         response = await fetchImpl(endpoint.url, {
           method: 'POST',
           headers: { ...endpoint.headers, 'content-type': 'application/json' },
@@ -156,7 +160,7 @@ export const createJevClient = ({
     }
     call.catch(() => {});
     const key = `${endpoint.url}\n${endpoint.model}`;
-    if (endpoint.format === 'openai-decisions' || lingering.has(key)) {
+    if (endpoint.format === 'openai-decisions' || !dispatched || lingering.has(key)) {
       abort.abort();
     } else {
       lingering.add(key);

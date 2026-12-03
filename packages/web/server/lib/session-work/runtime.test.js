@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { decideAssist, decideWrapUp } from './questions.js';
@@ -5,6 +8,7 @@ import { createSessionWorkRuntime } from './runtime.js';
 import { createSessionLineage } from '../session-lineage.js';
 import { classifierEndpoint } from '../routing/classifier.js';
 import { createJevClient } from '../routing/jev.js';
+import { createRoutingRuntime } from '../routing/runtime.js';
 
 const ENDPOINT = { url: 'https://jev.test', model: 'jev', headers: {} };
 const OPEN_RETRY_DELAYS_MS = [5, 5];
@@ -22,12 +26,12 @@ const answeredTurn = [
   ...settledPair,
 ];
 
-const stubOpenCode = ({ session = {}, records = answeredTurn } = {}) => {
+const stubOpenCode = ({ session = {}, records = answeredTurn, readMessages = async () => records } = {}) => {
   const fetchMock = vi.fn(async (input) => {
     const url = new URL(String(input));
     let body;
     if (url.pathname === '/api/session/ses_1') body = { data: { id: 'ses_1', ...session } };
-    else if (url.pathname === '/api/session/ses_1/message') body = { data: records, cursor: {} };
+    else if (url.pathname === '/api/session/ses_1/message') body = { data: await readMessages(), cursor: {} };
     else throw new Error(`unexpected ${url.pathname}`);
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   });
@@ -41,6 +45,7 @@ const makeRuntime = ({
   askError = null,
   settings = {},
   endpoint = ENDPOINT,
+  resolveEndpoint = async () => endpoint,
   classifierFetch,
   lineage = null,
   isSessionArchived = async () => false,
@@ -71,7 +76,7 @@ const makeRuntime = ({
     buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
     getOpenCodeAuthHeaders: () => ({}),
     getSettings: () => ({ enabled: true, pinnedInWork: false, reviewOffer: true, ...settings }),
-    classifierEndpoint: async () => endpoint,
+    classifierEndpoint: resolveEndpoint,
     jev,
     readMetadata,
     updateMetadata,
@@ -111,6 +116,47 @@ afterEach(() => {
 });
 
 describe('session work decisions', () => {
+  it('does not send the turn when classification is turned off while reading history', async () => {
+    const reading = Promise.withResolvers();
+    const history = Promise.withResolvers();
+    stubOpenCode({
+      readMessages: () => {
+        reading.resolve();
+        return history.promise;
+      },
+    });
+    const dataDir = await mkdtemp(join(tmpdir(), 'session-work-classifier-'));
+    const routing = createRoutingRuntime({
+      dataDir,
+      buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      readProviderKeys: () => ({}),
+      readOpenAI: async () => ({ status: 'api_key_required' }),
+      enterpriseMode: () => false,
+      readPinnedEndpoint: () => null,
+    });
+    const classifierFetch = vi.fn(async () => Response.json({ answers: { recap: { noul: 0.8 } } }));
+    const { runtime } = makeRuntime({
+      settings: { enabled: false, reviewOffer: false },
+      resolveEndpoint: routing.classifierEndpoint,
+      classifierFetch,
+    });
+    try {
+      await routing.setToken('fictional-classifier-key');
+      const pending = runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: true, suggestion: false } });
+      await reading.promise;
+      await expect(routing.setClassifierSource('off')).resolves.toMatchObject({ classification: { selected: 'off' } });
+      history.resolve(answeredTurn);
+
+      const result = await pending;
+      expect(classifierFetch).not.toHaveBeenCalled();
+      expect(result).toBeNull();
+    } finally {
+      runtime.stop();
+      await rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it.each(['complete', 'incomplete'])('uses one OpenAI batch for the done hint and recap gate: %s', async (batch) => {
     vi.useFakeTimers();
     stubOpenCode();
