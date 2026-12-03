@@ -44,7 +44,7 @@ import {
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import { pinEndAtRest, resolvePageRevealTarget } from '@/components/chat/lib/scroll/followScroll';
-import { answeredIn, anchorAfterLastContent, dropTailAnchor, followsTurn, hasFailedAnswer, lastTurnHasPrompt, lastTurnId, notePointer, onOwnTurn, syncTurnAnchor, takeNewPromptTurn } from '@/components/chat/lib/scroll/turnAnchor';
+import { answeredIn, anchorAfterLastContent, dropTailAnchor, followsTurn, hasFailedAnswer, lastTurnHasPrompt, lastTurnId, holdAnchoredEnd, jumpTo, notePointer, onOwnTurn, stopJumpSlide, syncTurnAnchor, takeNewPromptTurn } from '@/components/chat/lib/scroll/turnAnchor';
 import {
     isFollowReleaseKey,
     isMiddleButtonPan,
@@ -192,7 +192,7 @@ export const useChatTimelineScroll = ({
     composerOverlayHeightRef.current = composerOverlayHeight;
     const followGlideRef = React.useRef<KeyboardFollowGlide | null>(null);
     const followGlideHeld = () => followGlideRef.current?.isHeld() === true;
-    const pendingSendRef = React.useRef<{ sessionKey: string | null; lastTurnId: string | null; queued: boolean; until: number } | null>(null);
+    const pendingSendRef = React.useRef<{ sessionKey: string | null; lastTurnId: string | null; busy: boolean; until: number } | null>(null);
     const followStoppedAtGenerationRef = React.useRef<number | null>(null);
     const rowExpandReleaseRef = React.useRef<{ generation: number; grew: boolean } | null>(null);
     const revealedPagesRef = React.useRef(new Set<string>());
@@ -235,6 +235,7 @@ export const useChatTimelineScroll = ({
     }, []);
 
     const onManualNavigation = React.useCallback(() => {
+        if (scrollRef.current) stopJumpSlide(scrollRef.current);
         userGenerationRef.current += 1;
         modeRef.current = 'free-scrolling';
         liveFollowGenerationRef.current = null;
@@ -329,7 +330,7 @@ export const useChatTimelineScroll = ({
         pendingSendRef.current = {
             sessionKey: node ? currentSessionKeyRef.current : null,
             lastTurnId: node ? lastTurnId(node) : null,
-            queued: sessionIsWorkingRef.current,
+            busy: sessionIsWorkingRef.current,
             until,
         };
     }, []);
@@ -343,33 +344,31 @@ export const useChatTimelineScroll = ({
         resumeFollow();
         const end = Math.max(0, node.scrollHeight - node.clientHeight);
         const target = Math.max(0, Math.min(end, anchorTop ?? end));
-        if (Math.abs(target - node.scrollTop) > 1) node.scrollTop = target;
+        if (Math.abs(target - node.scrollTop) > 1) jumpTo(node, target, !prefersReducedMotion());
     }, [clearGoToBottomReasserts, resumeFollow]);
+    const holdAnchoredTurn = React.useCallback(() => {
+        const node = scrollRef.current;
+        if (node && isLive() && !userOwnsScrollRef.current && isAtEndRef.current && modeRef.current === 'following-end' && !followGlideHeld()) holdAnchoredEnd(node);
+    }, []);
     const applyTurnAnchor = React.useCallback(() => {
         anchorTurnFrameRef.current = null;
         const node = scrollRef.current;
         if (!node) return;
         let pending = pendingSendRef.current;
-        if (pending && ((pending.sessionKey !== null && pending.sessionKey !== currentSessionKeyRef.current) || (!sessionIsWorkingRef.current && performance.now() > pending.until))) {
+        if (pending && ((pending.sessionKey !== null && pending.sessionKey !== currentSessionKeyRef.current) || (performance.now() > pending.until && (pending.busy || !sessionIsWorkingRef.current)))) {
             pendingSendRef.current = null;
             pending = null;
         }
         const sessionId = currentSessionIdRef.current;
         if (sessionId && hasFailedAnswer(sessionId)) dropTailAnchor(node, sessionId);
         const arrived = pending !== null && lastTurnId(node) !== pending.lastTurnId && followsTurn(node, pending.lastTurnId) && lastTurnHasPrompt(node);
-        const ownPrompt = takeNewPromptTurn(node) && isAtEndRef.current && !userOwnsScrollRef.current;
-        const sent = ownPrompt || (pending !== null && arrived && (!pending.queued || isAtEndRef.current));
+        const ownPrompt = takeNewPromptTurn(node) && ((isAtEndRef.current && !userOwnsScrollRef.current) || followStoppedAtGenerationRef.current === userGenerationRef.current);
+        const sent = ownPrompt || arrived;
         if (arrived) pendingSendRef.current = null;
         const anchorTop = syncTurnAnchor(node, sent);
-        if (!sent) {
-            if (anchorTop === null || !isLive() || userOwnsScrollRef.current || !isAtEndRef.current || modeRef.current !== 'following-end' || followGlideHeld()) return;
-            const end = Math.max(0, node.scrollHeight - node.clientHeight);
-            if (end - anchorTop > 1) return;
-            pinEndAtRest(node);
-            return;
-        }
-        placeTurnAtTop(node, anchorTop);
-    }, [placeTurnAtTop]);
+        if (sent) placeTurnAtTop(node, anchorTop);
+        else if (anchorTop !== null) holdAnchoredTurn();
+    }, [holdAnchoredTurn, placeTurnAtTop]);
     React.useEffect(() => onOwnTurn((sessionId, phase) => {
         const node = scrollRef.current;
         if (!node || sessionId !== currentSessionIdRef.current) return;
@@ -383,8 +382,9 @@ export const useChatTimelineScroll = ({
         return () => scrollNode.removeEventListener('pointerdown', note, { capture: true });
     }, [scrollNode]);
     const anchorTurn = React.useCallback(() => {
+        holdAnchoredTurn();
         anchorTurnFrameRef.current ??= window.requestAnimationFrame(applyTurnAnchor);
-    }, [applyTurnAnchor]);
+    }, [applyTurnAnchor, holdAnchoredTurn]);
     anchorTurnRef.current = anchorTurn;
 
     const holdRememberedPosition = React.useCallback(() => {
