@@ -60,6 +60,7 @@ const resetHarness = () => {
         return 0;
       },
       clearTimeout: () => undefined,
+      addEventListener: () => undefined,
     },
   });
 };

@@ -8,6 +8,7 @@ This module owns the session gate, password and passkey login orchestration, and
 
 - Retry bookkeeping survives re-renders. Pending retry timers clear on unmount, endpoint switches, and definitive session answers. Network failures do not establish a password requirement; a 401 does.
 - A successful session check marks the shared auth store authenticated even when the gate already has that state. Login in another tab can leave the gate state unchanged, so a state-change effect alone cannot clear expiry.
+- A desktop window adopts a client token that another window of the same app renewed for its server (`openchamber:client-token-renewed` from main, `packages/electron/DOCUMENTATION.md`) the same way the unlocking window applies its own, so the gate checks the session again and one unlock opens every window. A token for another server, or the one the window already holds, changes nothing. `desktopClientToken.ts` owns both sides: storing the token an unlock issued, marked with `renewedClientTokenServer` so main shares it, and adopting one another window stored.
 - Mid-session expiry leaves work visible and interactive. The banner's explicit login action requests a session check through `reauthenticating`; a genuine 401 enters the full locked flow, and successful authentication restores `ok`.
 
 ## Decisions
