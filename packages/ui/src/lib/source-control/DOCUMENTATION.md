@@ -200,7 +200,7 @@ have the same default-port identity. When nothing else matches, an SSH remote
 on the host of exactly one instance without a separate SSH address belongs to
 that instance whatever its SSH port: GitLab serves SSH on
 `gitlab_shell_ssh_port` (`ssh://git@host:2222/...`), and the server matches an
-SSH remote by hostname, compared as written. An HTTP(S) remote on an SSH-only host
+SSH remote by hostname, ignoring case but keeping a trailing dot. An HTTP(S) remote on an SSH-only host
 produces neither a provider identity nor a repository link.
 SCP detection excludes URLs with a scheme, because an HTTPS URL also has a
 colon-separated form that can otherwise look like SCP.
