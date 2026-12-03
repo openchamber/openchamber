@@ -66,6 +66,7 @@ export type TrackerAccountHealth = { state: 'needs-attention'; reason: string; c
 
 export type TrackerAccount = {
   id: string;
+  login?: string | null;
   name: string | null;
   user?: TrackerPerson | null;
   current: boolean;

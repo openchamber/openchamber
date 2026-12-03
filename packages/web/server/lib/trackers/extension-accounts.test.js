@@ -263,6 +263,27 @@ describe('tracker accounts', () => {
     expect(writeFile.mock.calls.length).toBe(writesAfterClear);
   });
 
+  it('fails an account change when the sidecar cannot be read and keeps every saved warning', async () => {
+    const { accounts, dir } = await store();
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });
+    await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: { id: 'u-2', login: 'bob' }, credential: token('b') });
+    await accounts.setHealth('ext-yt', 'u-1', { state: 'needs-attention', reason: 'first' });
+    await accounts.setHealth('ext-yt', 'u-2', { state: 'needs-attention', reason: 'second' });
+
+    const healthPath = trackerAccountsHealthPersistPath(dir);
+    const originalRead = fs.readFile.bind(fs);
+    const readFile = vi.spyOn(fs, 'readFile').mockImplementation((file, ...rest) => (
+      file === healthPath
+        ? Promise.reject(Object.assign(new Error('sidecar read failed'), { code: 'EIO' }))
+        : originalRead(file, ...rest)
+    ));
+    await expect(accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('fresh') })).rejects.toMatchObject({ code: 'INVALID_TRACKER_ACCOUNTS_STORE' });
+    readFile.mockRestore();
+
+    expect((await accounts.publicView('ext-yt')).accounts.map((entry) => entry.health?.reason)).toEqual(['first', 'second']);
+    expect((await accounts.read('ext-yt')).accounts.map((entry) => entry.credential)).toEqual([token('a'), token('b')]);
+  });
+
   it('drops a report that started before the same account was reactivated', async () => {
     const { accounts } = await store();
     await accounts.connect('ext-yt', { instance: 'https://yt.example.com', account: mona, credential: token('a') });

@@ -361,8 +361,65 @@ describe('TrackerSettings', () => {
     expect(container.textContent).toContain('The API token was revoked');
     expect(buttonLabels()).toContain('Reconnect');
     await click('Reconnect');
-    expect(calls).toContain('activate:linear:org-b');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
     expect(calls).toContain('start:linear:web');
+  });
+
+  test('reconnect opens the warned account\'s token form without activating it', async () => {
+    const health = { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 };
+    const account = { id: 'u-1', login: 'mona', name: 'Mona', user: { name: 'Mona', avatarUrl: null }, current: true, method: 'token' as const, health };
+    status = {
+      connected: true,
+      account,
+      accounts: [account],
+      connect: { ...connect, instance: 'https://yt.example.com' },
+    };
+    await mount(
+      youtrack({ authMethods: ['token'], capabilities: { ...acmeTrackerDescriptor().capabilities, multipleAccounts: false } }),
+      extensionOf({ ...tokenAndOauth, authMethods: ['token'], oauth: undefined, token: { scheme: 'basic', username: true, scopes: ['YouTrack'], createPath: '/tokens' } }),
+    );
+    expect(container.textContent).toContain('The API token was revoked');
+    await click('Reconnect');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+    // The single account's form opens even though it is not a new account.
+    expect(inputs().some((input) => input.type === 'password')).toBe(true);
+    expect(container.textContent).toContain('The API token was revoked');
+
+    const tokenField = inputs().find((input) => input.type === 'password');
+    if (!tokenField) throw new Error('Missing token field');
+    await type(tokenField, 'fresh');
+    await click('Connect');
+    expect(calls).toContain('token:ext-youtrack::fresh:mona');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+  });
+
+  test('reconnect for another account keeps it and its warning when cancelled or refused', async () => {
+    const accounts = [
+      { id: 'org-a', name: 'Acme Org', user: { name: 'Ada', avatarUrl: null }, current: true },
+      { id: 'org-b', login: 'ada-b', name: 'Beta Org', user: { name: 'Ada B', avatarUrl: null }, current: false, method: 'token' as const, health: { state: 'needs-attention' as const, reason: 'The API token was revoked', checkedAt: 1 } },
+    ];
+    status = { connected: true, account: accounts[0], accounts, connect: { ...connect, instance: 'https://yt.example.com' } };
+    await mount(
+      youtrack({ authMethods: ['token'] }),
+      extensionOf({ ...tokenAndOauth, authMethods: ['token'], oauth: undefined, token: { scheme: 'bearer', username: false, scopes: ['YouTrack'], createPath: '/tokens' } }),
+    );
+    await click('Reconnect');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+    expect(inputs().some((input) => input.type === 'password')).toBe(true);
+    await click('Cancel');
+    expect(inputs().some((input) => input.type === 'password')).toBe(false);
+    expect(container.textContent).toContain('The API token was revoked');
+
+    connectFailure = { ok: false, code: 'TOKEN_REFUSED', message: null };
+    await click('Reconnect');
+    const tokenField = inputs().find((input) => input.type === 'password');
+    if (!tokenField) throw new Error('Missing token field');
+    await type(tokenField, 'bad');
+    await click('Connect');
+    expect(calls).toContain('token:ext-youtrack::bad:');
+    expect(calls.some((call) => call.startsWith('activate:'))).toBe(false);
+    expect(container.textContent).toContain('The API token was revoked');
+    expect(container.textContent).toContain('Acme Org');
   });
 
   test('the browser sign-in saves the client the user typed before it starts', async () => {

@@ -95,6 +95,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const [copied, setCopied] = React.useState(false);
   const [method, setMethod] = React.useState<'oauth' | 'token'>(descriptor.authMethods.includes('oauth') ? 'oauth' : 'token');
   const [adding, setAdding] = React.useState(false);
+  const [reconnectFor, setReconnectFor] = React.useState<string | null>(null);
   const pollTimerRef = React.useRef<number | null>(null);
 
   const stopWaiting = React.useCallback(() => {
@@ -184,6 +185,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
             stopWaiting();
             setClientId('');
             setAdding(false);
+            setReconnectFor(null);
             toast.success(t(copy.toastConnected, { provider }));
             void focusDesktopWindow();
           }
@@ -227,6 +229,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
       setToken('');
       setUsername('');
       setAdding(false);
+      setReconnectFor(null);
       reportSettingsSaveState('saved');
       await refreshTrackerStatus(trackers, providerId, { force: true });
       toast.success(t(copy.toastConnected, { provider }));
@@ -254,6 +257,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     try {
       stopWaiting();
       await trackers.authDisconnect(providerId);
+      setReconnectFor(null);
       toast.success(t(copy.toastDisconnected, { provider }));
       await refreshTrackerStatus(trackers, providerId, { force: true });
     } catch {
@@ -300,7 +304,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           : t(copy.notConnected);
   const expanded = isWaiting || open;
   const settingsItem = `integrations.${providerId}`;
-  const showForms = Boolean(extension) && (!connected || (capabilities.multipleAccounts && adding));
+  const showForms = Boolean(extension) && (!connected || (capabilities.multipleAccounts && adding) || reconnectFor !== null);
   const bothMethods = takesOauth && takesToken;
   const formMethod: 'oauth' | 'token' = !takesToken ? 'oauth' : !takesOauth ? 'token' : method;
   const fieldClass = 'h-8 min-w-0 flex-1 rounded-md px-3';
@@ -396,11 +400,17 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   };
 
   const reconnect = (accountId?: string) => {
-    if (accountId && accountId !== account?.id) {
-      void activateAccount(accountId).then(addAccount);
+    if (!extension) {
+      void startConnect();
       return;
     }
-    addAccount();
+    const target = accountId ?? account?.id ?? writtenOff?.id ?? '';
+    const stored = storedAccounts.find((entry) => entry.id === target);
+    setReconnectFor(target);
+    setAdding(false);
+    if (bothMethods) setMethod(stored?.method === 'token' ? 'token' : 'oauth');
+    else if (takesToken) setMethod('token');
+    if (needsUsername) setUsername(stored?.login ?? '');
   };
 
   const connectButtons = (
@@ -436,7 +446,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
         </Button>
       ) : null}
       {connected && showForms ? (
-        <Button type="button" size="sm" variant="ghost" onClick={() => { stopWaiting(); setAdding(false); }} disabled={isBusy}>
+        <Button type="button" size="sm" variant="ghost" onClick={() => { stopWaiting(); setAdding(false); setReconnectFor(null); }} disabled={isBusy}>
           {t('settings.common.actions.cancel')}
         </Button>
       ) : null}
@@ -501,7 +511,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
               <>
                 <p className="typography-meta text-muted-foreground">{attentionHealth.reason}</p>
                 {canConnect ? (
-                  <Button type="button" size="sm" variant="outline" onClick={() => reconnect()} disabled={isBusy || isWaiting}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => reconnect(account?.id ?? writtenOff?.id)} disabled={isBusy || isWaiting}>
                     {t('settings.integrations.tracker.actions.reconnect')}
                   </Button>
                 ) : null}

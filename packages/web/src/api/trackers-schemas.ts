@@ -163,6 +163,7 @@ const accountHealthSchema = z.object({
 
 const accountSchema: z.ZodType<TrackerAccount> = z.object({
   id: text,
+  login: z.string().max(256).nullable().optional().catch(undefined),
   name: optionalText,
   user: personSchema.optional(),
   current: z.boolean().catch(false),
