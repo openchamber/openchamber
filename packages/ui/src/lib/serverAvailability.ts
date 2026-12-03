@@ -9,6 +9,7 @@ import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { withAbortDeadline } from '@/lib/timing/withAbortDeadline';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { warnWhenOpenCodeCannotUseProxy } from '@/lib/openCodeProxyNotice';
 
 export type ServerUnavailability = 'server' | 'opencode';
 
@@ -107,6 +108,7 @@ export const checkServerAvailability = (): Promise<void> => {
 
 function followConnection(connected: boolean): void {
   if (connected && isDesktopLocalOriginActive()) serverAnswered = true;
+  if (connected) void warnWhenOpenCodeCannotUseProxy();
   if (connected) settleConnected();
   else if (!cancelPending && !inFlight) scheduleCheck(GRACE_MS);
 }

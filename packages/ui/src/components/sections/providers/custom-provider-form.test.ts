@@ -12,6 +12,7 @@ import {
   storedProviderEntrySchema,
   resolveProviderConfigScope,
   validateCustomProvider,
+  withPickedProtocol,
   type CustomProviderConfig,
   type CustomProviderFormState,
 } from './custom-provider-form';
@@ -728,6 +729,47 @@ describe('edit form from the stored config entry', () => {
         changedProtocol === 'anthropic-messages' ? 'aisdk:@ai-sdk/anthropic' : 'aisdk:@ai-sdk/openai-compatible',
       );
     }
+  });
+
+  test('keeps a hand-written package the form has no protocol for until the user picks a protocol', () => {
+    const stored = storedProviderEntrySchema.parse({
+      name: 'Gemini Proxy',
+      package: '@opencode/ai/providers/google',
+      settings: { baseURL: 'https://gemini.example.com/v1beta' },
+      models: { pro: {
+        name: 'Pro',
+        limit: { context: 1000000 },
+        variants: [{ id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } }],
+      } },
+    });
+    const form = providerToEditFormState(live, stored);
+    const withContext = (contextWindow: string, variants = form.models[0].variants) => ({
+      ...form,
+      models: [{ ...form.models[0], contextWindow, variants }],
+    });
+
+    expect(editAndSave(withContext('900000'))).toMatchObject({
+      package: '@opencode/ai/providers/google',
+      models: { pro: {
+        limit: { context: 900000 },
+        variants: [{ id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } }],
+      } },
+    });
+    expect(editAndSave(withContext('1000000', 'high, low'))?.models.pro.variants).toEqual([
+      { id: 'high', settings: { thinkingConfig: { thinkingLevel: 'high' } } },
+      { id: 'low' },
+    ]);
+    expect(editAndSave(withPickedProtocol(form, 'anthropic-messages'))?.package).toBe('aisdk:@ai-sdk/anthropic');
+    // The picker shows Chat Completions for it, so picking that adapter back on purpose switches too.
+    const pickedBack = withPickedProtocol(withPickedProtocol(form, 'openai-responses'), 'openai-chat');
+    expect(editAndSave(pickedBack)?.package).toBe('aisdk:@ai-sdk/openai-compatible');
+
+    // The stored entry not read yet: the package OpenCode reports is the stored one.
+    const unread = providerToEditFormState({ ...live, package: '@opencode/ai/providers/google' }, null);
+    expect(editAndSave(unread)?.package).toBe('@opencode/ai/providers/google');
+
+    const broken = providerToEditFormState(live, { ...stored, package: 'aisdk:@opencode/ai/providers/anthropic-compatible' });
+    expect(editAndSave(broken)?.package).toBe('aisdk:@ai-sdk/openai-compatible');
   });
 
   test('keeps env and writes back only the levels the user stored', () => {

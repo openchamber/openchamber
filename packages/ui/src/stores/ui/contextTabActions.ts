@@ -1,6 +1,7 @@
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { discardFileDrafts, readFileDraft } from '@/lib/fileDrafts';
 import { commentComparisonScope } from '@/lib/commentLocation';
 import { forgetBrowserTabOpenedWithAddress, noteBrowserTabOpenedWithAddress, requestBrowserTabLoad } from '@/lib/browser/devServerWait';
 import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
@@ -45,9 +46,11 @@ const noteBrowserTabAddressRequested = (
 
 const openFileTab = (state: UIStore, directory: string, filePath: string, preview: boolean) => {
   const tabs = state.contextPanelByDirectory[directory]?.tabs ?? [];
-  const replacedPreviewPath = preview
-    ? tabs.find((tab) => tab.preview && tab.targetPath !== filePath)?.targetPath ?? null
-    : null;
+  const previewTab = preview ? tabs.find((tab) => tab.preview && tab.targetPath !== filePath) : undefined;
+  if (previewTab?.targetPath && readFileDraft(previewTab.targetPath)) {
+    state.pinContextPanelTab(directory, previewTab.id);
+  }
+  const replacedPreviewPath = previewTab?.targetPath && !readFileDraft(previewTab.targetPath) ? previewTab.targetPath : null;
   const alreadyOpen = tabs.some((tab) => tab.mode === 'file' && tab.targetPath === filePath);
   state.openContextPanelTab(directory, { mode: 'file', targetPath: filePath, preview });
   if (replacedPreviewPath && !alreadyOpen) {
@@ -564,6 +567,9 @@ export const createContextTabActions: UIStoreSlice<
       if (tab.mode === 'browser') forgetBrowserTabOpenedWithAddress(normalizedDirectory, tab.id);
       if (tab.mode === 'file' && tab.targetPath) {
         useFilesViewTabsStore.getState().removeOpenPath(normalizedDirectory, tab.targetPath);
+        const openElsewhere = Object.values(get().contextPanelByDirectory)
+          .some((panel) => panel.tabs.some((other) => other.mode === 'file' && other.targetPath === tab.targetPath));
+        if (!openElsewhere) discardFileDrafts([tab.targetPath]);
       }
     }
   },

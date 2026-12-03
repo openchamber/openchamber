@@ -1,6 +1,7 @@
 
 import { menuLabel, normalizeMenuLocale } from './menu-locales.mjs';
 import { trayLabel } from './tray-locales.mjs';
+import { serverServiceLabel } from './server-service/locales.mjs';
 
 const isLinux = process.platform === 'linux';
 
@@ -45,7 +46,7 @@ const approvalLabel = (approval, locale) => {
   return `${icon} ${who} — ${what}`;
 };
 
-export const buildTrayMenuTemplate = (snapshot, { onAction, statusIcons, locale = 'en' }) => {
+export const buildTrayMenuTemplate = (snapshot, { onAction, statusIcons, locale = 'en', serverService = false }) => {
   const t = (key, count) => trayLabel(locale, key, count);
   const sessions = Array.isArray(snapshot.sessions) ? snapshot.sessions : [];
   const approvals = Array.isArray(snapshot.approvals) ? snapshot.approvals : [];
@@ -149,12 +150,14 @@ export const buildTrayMenuTemplate = (snapshot, { onAction, statusIcons, locale 
       { label: t('hideWindow'), click: () => onAction({ type: 'hide-main-window' }) },
       { type: 'separator' },
       { label: menuLabel(locale, 'close'), click: () => onAction({ type: 'quit' }) },
+      { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverService, click: () => onAction({ type: 'quit-and-stop-server' }) },
     );
   } else {
     template.push(
       { label: t('showApp'), click: () => onAction({ type: 'show-main-window' }) },
       { type: 'separator' },
       { label: t('quitApp'), click: () => onAction({ type: 'quit' }) },
+      { label: serverServiceLabel(locale, 'quitAndStop'), visible: serverService, click: () => onAction({ type: 'quit-and-stop-server' }) },
     );
   }
 

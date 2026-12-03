@@ -245,7 +245,7 @@ const parserFor = (blocks: ExtensionBlocks): typeof parser => {
 
 export type UiBlockParse =
   | { kind: 'empty' }
-  | { kind: 'ready'; root: BlockValue; dropped: string[] }
+  | { kind: 'ready'; root: BlockValue; dropped: string[]; unused: string[] }
   | { kind: 'invalid'; errors: string[] };
 
 export function parseUiBlock(source: string, complete: boolean, salvage = false, extensions: ExtensionBlocks = NO_EXTENSION_BLOCKS): UiBlockParse {
@@ -283,9 +283,10 @@ function parseProgram(source: string, complete: boolean, salvage: boolean, exten
     .filter((error) => !(error.component === 'Details' && error.path === '/children' && error.code === 'missing-required'))
     .map((error) => [error.component, error.path].filter(Boolean).join(' ') + `: ${error.message}`);
   const namedError = complete ? namedArgumentError(source, result.meta) : null;
+  const unused: string[] = [];
   if (complete) {
     if (result.meta.unresolved.length) errors.push(`Undefined names: ${result.meta.unresolved.join(', ')}`);
-    if (result.meta.orphaned.length) errors.push(`Defined but never used: ${result.meta.orphaned.join(', ')}`);
+    unused.push(...result.meta.orphaned);
     const unusable: string[] = [];
     if (result.meta.incomplete) unusable.push(INCOMPLETE_ERROR);
     if (Object.keys(result.stateDeclarations).length || result.queryStatements.length || result.mutationStatements.length) {
@@ -297,7 +298,7 @@ function parseProgram(source: string, complete: boolean, salvage: boolean, exten
   }
   if (!result.root || result.root.typeName !== 'Stack') return { kind: 'empty' };
   if (!complete) {
-    return result.root.hasDynamicProps ? { kind: 'empty' } : { kind: 'ready', root: toBlockValue(result.root), dropped: [] };
+    return result.root.hasDynamicProps ? { kind: 'empty' } : { kind: 'ready', root: toBlockValue(result.root), dropped: [], unused };
   }
   let root = result.root;
   if (root.hasDynamicProps) {
@@ -315,10 +316,10 @@ function parseProgram(source: string, complete: boolean, salvage: boolean, exten
   const treeErrors: string[] = [];
   const kept = soundNode(tree, treeErrors, extensions);
   const problems = namedError ? errors : [...errors, ...treeErrors];
-  if (!problems.length) return { kind: 'ready', root: tree, dropped: [] };
+  if (!problems.length) return { kind: 'ready', root: tree, dropped: [], unused };
   // external: https://github.com/thesysdev/openui/tree/main/packages/lang-core Expressions over broken names can evaluate to invented values, so expression blocks cannot be salvaged.
   if (!salvage || !kept || result.root.hasDynamicProps || !canDropParts(source, kept)) return { kind: 'invalid', errors: problems };
-  return { kind: 'ready', root: kept, dropped: problems };
+  return { kind: 'ready', root: kept, dropped: problems, unused };
 }
 
 // external: https://github.com/thesysdev/openui/tree/main/packages/lang-core Token kinds are not exported; derive them with the tokenizer.

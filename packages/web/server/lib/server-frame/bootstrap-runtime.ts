@@ -108,6 +108,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getUiNotificationClients,
       writeSseEvent,
       sessionRuntime,
+      isSessionStatusComplete,
       setPushInitialized,
       fs,
       os,
@@ -213,6 +214,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getSessionStateSnapshot: sessionRuntime.getSessionStateSnapshot,
       getPendingBlockingRequestsSnapshot: sessionRuntime.getPendingBlockingRequestsSnapshot,
       getSessionContextSnapshot: sessionRuntime.getSessionContextSnapshot,
+      isSessionStatusComplete,
       setPushInitialized,
       isLocalOnlyPushRequest,
     });
@@ -232,6 +234,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getCachedZenModels,
       desktopUpdater,
       getOpenCodeCompatibility,
+      gracefulShutdown,
     });
 
     registerExternalBridgeRoutes?.(app);

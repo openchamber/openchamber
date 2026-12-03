@@ -322,7 +322,6 @@ describe('a reply salvaging a block', () => {
 
   const survives: [string, string[]][] = [
     ['an undefined name', ['root = Stack([a, gone])', 'a = Badge("ok")']],
-    ['an unused name', ['root = Stack([a])', 'a = Badge("ok")', 'b = Badge("left out")']],
     ['an unknown component', ['root = Stack([a, b])', 'a = Badge("ok")', 'b = Pie("x")']],
     ['a chart with the wrong number of values', ['root = Stack([a, b])', 'a = Badge("ok")', 'b = BarChart(["x", "y"], [Series("s", [1])])']],
   ];
@@ -367,6 +366,13 @@ describe('a reply salvaging a block', () => {
     expect(dropped(parsed)).toHaveLength(1);
   });
 
+  test('an unused name leaves nothing dropped and is named under the block', () => {
+    const parsed = salvaged('root = Stack([a])', 'a = Badge("ok")', 'b = Badge("left out")');
+    expect(childNames(parsed)).toEqual(['Badge']);
+    expect(dropped(parsed)).toEqual([]);
+    expect(parsed.kind === 'ready' ? parsed.unused : null).toEqual(['b']);
+  });
+
   test('keeps a whole block whole, with nothing dropped', () => {
     expect(dropped(salvaged('root = Stack([Badge("ok")])'))).toEqual([]);
   });
@@ -376,7 +382,6 @@ describe('a reply salvaging a block', () => {
     ['a lost field', ['root = Stack([a, c])', 'a = Badge("ok")', 'c = Choice("a")']],
     ['a lost button', ['root = Stack([a, b])', 'a = Badge("ok")', 'b = Button(1)']],
     ['a form under a broken parent', ['root = Stack([a, c])', 'a = Badge("ok")', 'c = Card(1, [Choice("pick", ["A", "B"])])']],
-    ['a form left unused', ['root = Stack([a])', 'a = Badge("ok")', 'c = Choice("pick", ["A", "B"])']],
     ['a field next to a string that names it', ['root = Stack([a, c, d])', 'a = Text("Button(")', 'c = Choice("pick", ["A"])', 'd = Pie("x")']],
     ['a form after a comment with a quote', ['root = Stack([a, c])', 'a = Badge("ok")', "# it's the form", 'c = Card(1, [Choice("pick", ["A", "B"])])']],
     ['a form after a line comment with a quote', ['root = Stack([a, c])', 'a = Badge("ok") // don\'t drop it', 'c = Card(1, [Choice("pick", ["A", "B"])])']],
@@ -397,6 +402,13 @@ describe('a reply salvaging a block', () => {
       expect(salvaged(...lines).kind).toBe('invalid');
     });
   }
+
+  test('a form left unused draws anyway and is named under the block', () => {
+    const parsed = salvaged('root = Stack([a])', 'a = Badge("ok")', 'c = Choice("pick", ["A", "B"])');
+    expect(parsed.kind).toBe('ready');
+    expect(childNames(parsed)).toEqual(['Badge']);
+    expect(parsed.kind === 'ready' ? parsed.unused : null).toEqual(['c']);
+  });
 
   test('a page keeps the whole block invalid', () => {
     expect(parseUiBlock('root = Stack([a, d])\na = Badge("ok")\nd = Callout()', true).kind).toBe('invalid');

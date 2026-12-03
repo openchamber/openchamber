@@ -12,6 +12,8 @@ Own filesystem API behavior for the web server runtime, including workspace-boun
 - `folder-change-watch.ts` owns signal-driven fingerprint/settle scheduling for extension packages, custom themes and settings files. Each root has one watcher, one 30-second safety interval and at most one pending fast check. Its first fingerprint starts at creation; stop closes the watcher, cancels timers and suppresses in-flight results. A changed fingerprint becomes reported only after its awaited notification succeeds, so a failed publication can be retried.
 - `git-directories.ts` is the walk behind `GET /api/fs/git-dirs`: it finds the git repositories below a folder and says whether it read every folder it meant to. The route in `routes.ts` resolves the workspace path and maps errors.
 - `text-write.ts` writes the Files panel's text saves for `POST /api/fs/write`: in place, one write per path at a time (see the decision on text writes below). It also creates New File's empty file for `POST /api/fs/create`, with `wx`, in the same per-path queue.
+- `text-read.ts` reads a file for `GET /api/fs/read`, retrying a read that comes back empty while `stat` reports bytes, and decodes it in its detected encoding.
+- `text-encoding.ts` decides which encoding a text file is in, for `GET /api/fs/read` and for saves: valid UTF-8 is UTF-8, other text that looks like Windows-1252 (which covers ISO-8859-1) is Windows-1252, and anything else is `unknown`. It decodes and encodes Windows-1252 with its own table (see the decision on file encodings below).
 - `text-file-routes.ts` registers `POST /api/fs/write` and `POST /api/fs/create`: the workspace checks, missing parent folders, and the order of requests to one path.
 - `packages/web/server/lib/fs/exec-command.ts`: runs one command in a workspace directory for `POST /api/fs/exec`. The timeout always answers and closes both output pipes; it signals the command's process group on POSIX and attempts a tree kill on Windows, falling back to the shell alone.
 
@@ -41,7 +43,7 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
   - Registers all filesystem routes:
     - `GET /api/fs/home`
     - `POST /api/fs/mkdir`
-    - `GET /api/fs/read`
+    - `GET /api/fs/read` sends the file as UTF-8 text and names the encoding it read in the `X-File-Encoding` header: `utf-8`, `windows-1252`, or `unknown` (shown with replacement characters; the Files view opens it read-only).
     - `GET /api/fs/raw`
     - `GET /api/fs/stat`
     - `GET /api/fs/directory-stat`
@@ -53,7 +55,7 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
       Add project dialog uses it to show a link to an added project as added.
     - `POST /api/fs/preview`
     - `GET /api/fs/preview/:grant/:path(*)`
-    - `POST /api/fs/write` saves `{ path, content }` in place.
+    - `POST /api/fs/write` saves `{ path, content, encoding? }` in place, in the encoding the file has on disk; `encoding` is the one the client read the file in (`X-File-Encoding`). A missing file is created in that encoding, UTF-8 when none is given. A file that is plain ASCII on disk takes the client's encoding, so a Windows-1252 file whose accents were all deleted and typed again stays Windows-1252. Refusals leave the file as it was: a character the encoding cannot store answers `422` with `reason: 'unencodable'`, `encoding` and `character`; a file of `unknown` encoding answers `422` with `reason: 'unknown-encoding'`; a file whose encoding on disk differs from the client's answers `409` with `reason: 'encoding-changed'`.
     - `POST /api/fs/create` creates the empty file `{ path }` for New File, with missing parent folders, and never replaces anything: an existing file, folder or link at that name answers `409` with `reason: 'already-exists'` and stays as it was. It checks that the entry itself lies in the workspace (canonical parent folder, final name not followed), unlike a save, which follows a link at the name to its target; a link pointing outside the workspace or nowhere is therefore a taken name, not a refusal. See the decision on New File below.
     - `POST /api/fs/upload`
     - `POST /api/fs/delete`
@@ -98,7 +100,14 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
       repositories stay listed. The root's own `.git` is never reported: the client
       decides whether the root or a discovered repository is the one a
       surface works in. `node_modules`, `dist`, `build`, `.venv`, `target`
-      and `.next` are skipped. Symlinked directories are followed, each real
+      and `.next` are skipped, and so is every folder the closest
+      repository holding it ignores (the root when it is a repository, or a
+      discovered one), read once per repository with
+      `git ls-files --others --ignored --exclude-standard --directory`. A
+      folder that is no repository applies no ignore rules. All reads of
+      one request share one check-ignore timeout (2500 ms by default), so a
+      slow mount delays the answer by that much at most; a failed read, or
+      one past that time, hides nothing. Symlinked directories are followed, each real
       directory is walked once, and repositories are reported under the link
       path. `complete` is `false` when either pass left folders unread
       because the budget ran out, when a folder below the root could not be
@@ -242,6 +251,10 @@ twelve children. Workspace search applies the same timeout and fallback to its
 
 A linked worktree inside the project (`.worktrees/feature`, with a `.git` file pointing back into the root's `.git/worktrees`) is another checkout of the root repository, so listing it gave the Changes panel a second group for the same repository under another name, with its own branch and commit box. The walk compares common git directories (the `commondir` a linked worktree's git directory names) and drops a match together with its subtree, whose submodules are copies of the root's. The check runs on the server, where the `.git` file can be read, rather than in the client, which only sees paths. The rejected alternative is hiding every `.git` file: submodules use one too and are real repositories to commit in. A linked worktree of another repository, or one inside a project folder that is no repository, stays listed: there it is the only checkout the project shows.
 
+### Why repository discovery skips folders a repository ignores
+
+Clones that tools and scripts leave in an ignored folder (`tmp/`, caches, vendored checkouts) are no work of the project, yet each one with changes got its own group in the Changes panel. The maintainer called that a bug, so the walk asks each repository it enters for its ignored folders and does not walk into them; a nested repository's own ignore rules apply below it. The answer comes from one `ls-files --directory` per repository (46 ms on this repository with a 17 GB ignored `tmp/`), which collapses wholly ignored folders and leaves the walk's folder budget for the rest; per-folder `check-ignore` would start a process for every listed folder. The rejected alternative is listing ignored repositories too, for a parent repository that ignores child clones on purpose: rare, and the child is still one click away as a project of its own. A folder that is no repository has no ignore rules to apply, so a plain folder of projects keeps every repository.
+
 ### Why repository discovery reads the folders outside repositories first
 
 The walk makes two passes over one folder budget. The first stops at every repository it finds and sets that repository's subfolders aside; the second reads the set-aside folders. A project with many repositories side by side has thousands of folders inside them: 55 repositories with 60 folders each hold 3,300. In a single breadth-first queue those folders come before a repository three levels down beside them (`work/client/project`), the budget ends first, and that repository is missing from the list. Two passes keep every repository outside the others in the answer, in the order the client's auto-select relies on, and the folders inside repositories get only the budget the first pass did not need. The rejected alternative is the single queue, which is shorter and loses a repository the user can see in the file tree. Both passes share one budget: a second budget would double the slowest request for no measured need.
@@ -340,6 +353,10 @@ The media viewer's consumers request single spans, so multi-range headers receiv
 ### Why text writes overwrite the file in place and not truncate it or rename a temporary file
 
 `/api/fs/write` saves files the user edits in the Files panel, so it writes the way an editor does: it opens the existing file, overwrites its bytes from the start, then truncates the old tail. A reader never sees the file empty, which is what the earlier `O_TRUNC` race broke. A same-directory temporary file renamed over the target was the previous design; it creates and renames entries in the folder, and watchers on the project (watchexec, dev servers) see that as a change of the folder itself, pass it through their extension filters and restart on every save. It also replaced the file with a new one, losing its mode (an executable script lost `+x`) and its hard links. A new file is created with `wx`, so a dangling link cannot create its target outside the workspace. Writes to one path run one after another inside the server, because two interleaved writes would let the later truncate pad or cut the other's bytes. The route also handles saves of one requested path in the order they arrived, path checks included: those checks take varying time, so without that a save could reach the write queue ahead of an earlier one, and the earlier content would end up on disk. The cost is that a reader in the middle of a write can see the new start with the old tail, and a crash or a full disk then leaves a partly written file, as in other editors; the Files panel keeps the draft and shows the save error, so saving again recovers it. The unchanged-content check runs inside the same queue, so it sees the result of every earlier save to that path. OpenChamber's own state files never go through this route and keep their atomic writers. Reads still retry an unexpectedly empty result when the preceding stat reports content, because other programs can truncate between stat and read. New uploads publish a flushed same-directory temporary file through a no-replace hard link so a racing destination remains intact.
+
+### Why a save keeps the file's encoding and not UTF-8
+
+A save that re-encodes a Windows-1252 file as UTF-8 rewrites every accented byte on lines the user never touched, and a file that was read with replacement characters loses those bytes for good. So the write reads the file again, detects its encoding the same way the read did, and encodes in it. Windows-1252 maps each byte it defines to one character and back, so untouched lines keep their bytes. Detection stays conservative: a file that is valid UTF-8 is always UTF-8, and Windows-1252 is rejected when the file has a byte Windows-1252 leaves undefined, a control byte other than tab, line breaks, form feed, end-of-file (`0x1A`) and escape, three non-ASCII letters in a row, which is how Cyrillic, Greek or Japanese text in a legacy code page reads as Windows-1252, or one of `£ ¥ ¯ ³ ¹ ¿` right after a letter, which is how the Polish letters `Ł Ą Ż ł ą ż` of Windows-1250 read (`za¿ó³æ`). Bytes would survive a save of such a file, but its text is shown wrong and its own letters cannot be typed, so it opens read-only. The cost is that a Windows-1252 file writing `m³` opens read-only too; Spanish `¿Qué` stays editable because the `¿` follows no letter. Such a file is `unknown`: shown, never written. The server detects on every write and compares with the encoding the client read the file in, refusing a mismatch: a file read while another program was writing it, or recoded on disk since, would otherwise have its decoded text written back in another encoding. A client that sends no encoding gets the detected one. The Files view's git change marks compare against `getFileDiff` in `../git/service.ts`, which decodes both sides with the same detection, so a Windows-1252 file shows no changed lines it does not have. The table is written here because Node's `TextDecoder` has no encoder for legacy code pages and the project adds no dependency for one.
 
 ### Why New File has its own route and not a flag on the save
 

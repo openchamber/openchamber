@@ -278,6 +278,7 @@ export type FilePart = PartBase & {
   mime: string
   filename?: string
   url: string
+  inlineImage?: Blob
 }
 
 type AgentPart = PartBase & {

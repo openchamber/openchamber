@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionTree } from './subagentCost';
-import { computeRollup } from './useSubagentCostRollup';
+import { computeRollup, mergeListedChildSession } from './useSubagentCostRollup';
 
 function makeSession(id: string, cost: number, parentID?: string): Session {
   return {
@@ -75,5 +75,32 @@ describe('computeRollup', () => {
     const childSum = Array.from(result.perChildCost.values()).reduce((sum, v) => sum + v, 0);
     const rootOwnCost = 1;
     expect(childSum + rootOwnCost).toBe(result.totalCost);
+  });
+});
+
+describe('mergeListedChildSession', () => {
+  test('fills missing agent, model and blank title independently from the listed record', () => {
+    const liveWithModel: Session = { ...makeSession('c1', 0, 'root'), title: '  ', model: { providerID: 'p', id: 'm' } };
+    const listedWithAgent: Session = { ...makeSession('c1', 0, 'root'), title: 'Worker', agent: 'build', model: { providerID: 'p2', id: 'm2' } };
+
+    expect(mergeListedChildSession(liveWithModel, listedWithAgent)).toMatchObject({
+      title: 'Worker',
+      agent: 'build',
+      model: { providerID: 'p', id: 'm' },
+    });
+
+    const liveWithAgent: Session = { ...makeSession('c2', 0, 'root'), agent: 'plan' };
+    const listedWithModel: Session = { ...makeSession('c2', 0, 'root'), model: { providerID: 'p', id: 'm' } };
+
+    expect(mergeListedChildSession(liveWithAgent, listedWithModel)).toMatchObject({
+      agent: 'plan',
+      model: { providerID: 'p', id: 'm' },
+    });
+
+    const complete: Session = { ...makeSession('c3', 0, 'root'), title: 'Done', agent: 'build', model: { providerID: 'p', id: 'm' }, time: { created: 0, updated: 5 } };
+    expect(mergeListedChildSession(complete, listedWithAgent)).toBe(complete);
+
+    const fresherListed: Session = { ...complete, title: 'Renamed Worker', time: { created: 0, updated: 10 } };
+    expect(mergeListedChildSession(complete, fresherListed).title).toBe('Renamed Worker');
   });
 });

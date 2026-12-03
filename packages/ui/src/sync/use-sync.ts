@@ -19,10 +19,20 @@ import {
   markRecordedInterruptedTurn,
 } from "./sync-context"
 import { stripSessionDiffSnapshots } from "./sanitize"
+import { shouldSkipStaleSessionEvent } from "./session-event-freshness"
 import type { ChildStoreManager } from "./child-store"
 import { getSessionMaterializationStatus } from "./materialization"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { seedTranscriptFromCache, settleSessionRead } from "./transcript-cache-sync"
+
+const syncFetchedSessionToGlobalStore = (baseline: Session | undefined, fetched: Session): void => {
+  if (!baseline || fetched.time?.archived) return
+  const store = useGlobalSessionsStore.getState()
+  const current = store.entityById.get(fetched.id)
+  if (!current || shouldSkipStaleSessionEvent(current, fetched)) return
+  const reconciled = reconcileFetchedRecord(baseline, current, fetched)
+  if (reconciled !== current) store.upsertSessions([reconciled])
+}
 
 const sessionReadDirectorySources: SessionReadDirectorySources = {
   knownDirectory: (sessionID) => {
@@ -129,6 +139,7 @@ export function useSync() {
       }
       const shouldLoadMessages = Boolean(!cachedReady || force)
       const shouldFetchSession = shouldFetchSessionForRenderableSync({ hasSession, shouldLoadMessages, force: Boolean(force) })
+      const globalBaseline = shouldFetchSession ? useGlobalSessionsStore.getState().entityById.get(sessionID) : undefined
       const promise = (async () => {
         await Promise.all([
           shouldFetchSession
@@ -142,6 +153,7 @@ export function useSync() {
                     if (sessions !== s.session && !isStale()) {
                       targetStore.setState({ session: sessions })
                     }
+                    if (!isStale()) syncFetchedSessionToGlobalStore(globalBaseline, nextSession)
                   }
                 } catch (e) {
                   console.error("[sync] failed to fetch session", sessionID, e)
@@ -324,6 +336,7 @@ export async function refreshSessionRecord({ childStores, sessionID, directory, 
   }
   const baseline = findShown(targetStore.getState().session)
   if (!baseline) return
+  const globalBaseline = useGlobalSessionsStore.getState().entityById.get(sessionID)
   const promise = (async () => {
     const session = await retry(() => opencodeClient.getSession(sessionID, targetDirectory)).catch(() => null)
     if (!session || !isCurrent() || childStores.children.get(targetDirectory) !== targetStore) return
@@ -332,8 +345,10 @@ export async function refreshSessionRecord({ childStores, sessionID, directory, 
     const current = targetStore.getState()
     const shown = findShown(current.session)
     if (!shown) return
-    const sessions = upsertSessionRecord(current.session, reconcileFetchedRecord(baseline, shown, fetched))
+    const reconciled = reconcileFetchedRecord(baseline, shown, fetched)
+    const sessions = upsertSessionRecord(current.session, reconciled)
     if (sessions !== current.session) targetStore.setState({ session: sessions })
+    syncFetchedSessionToGlobalStore(globalBaseline, fetched)
   })()
 
   sessionRecordRefreshInflightByKey.set(key, promise)

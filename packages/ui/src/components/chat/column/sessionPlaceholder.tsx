@@ -49,7 +49,7 @@ export const resolveSessionPlaceholder = ({
         return <DraftWelcome exiting={draftPresentationExiting} />;
     }
 
-    const showHydrationSkeleton = isSessionHydrating && !sessionIsWorking && (messageCount === 0 || (loadStatus === 'error' && !showsCachedRows));
+    const showHydrationSkeleton = isSessionHydrating && (messageCount === 0 || (loadStatus === 'error' && !showsCachedRows && !sessionIsWorking));
     if (showHydrationSkeleton) {
         if (spaceStopped && effectiveSessionDirectory) {
             return <SpaceChatPlaceholder directory={effectiveSessionDirectory} />;

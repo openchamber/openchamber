@@ -17,7 +17,7 @@ import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { useBackgroundWorkSessionIds, useGlobalSessionStatusStore } from '@/sync/global-session-status';
-import { useAllSessionStatuses, useDirectorySync } from '@/sync/sync-context';
+import { useAllSessionStatuses, useChildStoreManager, useDirectorySync } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { reportFirstLine } from './subagentActivity';
 import { useSessionsWithListedChildren, useSubagentCostRollup } from './useSubagentCostRollup';
@@ -59,7 +59,20 @@ export const subagentRowLook = (row: SubagentRow): SubagentRowLook => {
   return { icon: 'time', color: undefined, labelKey: null };
 };
 
+const readLastAssistantIdentity = (messages: State['message'][string] | undefined): { agent?: string; providerID?: string; modelID?: string } | null => {
+  if (!messages || messages.length === 0) return null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== 'assistant') continue;
+    const providerID = message.providerID && message.modelID ? message.providerID : undefined;
+    const modelID = providerID ? message.modelID : undefined;
+    if (message.agent || modelID) return { agent: message.agent || undefined, providerID, modelID };
+  }
+  return null;
+};
+
 export const useSubagentRows = (sessionId: string | null, directory: string | null): SubagentRow[] => {
+  const childStores = useChildStoreManager();
   const providers = useConfigStore((state) => state.providers);
   const projects = useProjectsStore((state) => state.projects);
   const worktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
@@ -107,9 +120,40 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
   const childIds = React.useMemo(() => children.map((child) => child.id), [children]);
   const childrenWithBackgroundWork = useBackgroundWorkSessionIds(childIds);
   const reports = useSubagentReports(sessionId, directory, children.length > 0);
+  const needsMessageFallback = React.useMemo(
+    () => children.some((child) => !child.agent || !child.model),
+    [children],
+  );
+  const messageFallbackSignature = React.useSyncExternalStore(
+    React.useCallback(
+      (notify: () => void) => (needsMessageFallback ? childStores.subscribeAllSelected((state) => state.message, notify) : () => undefined),
+      [childStores, needsMessageFallback],
+    ),
+    React.useCallback(() => {
+      if (!needsMessageFallback) return '';
+      const lines: string[] = [];
+      for (const child of children) {
+        if (child.agent && child.model) continue;
+        const dir = normalizePath(child.directory || directory);
+        const store = dir ? childStores.children.get(dir) : undefined;
+        const fallback = readLastAssistantIdentity(store?.getState().message[child.id]);
+        if (!fallback) continue;
+        lines.push(`${child.id}\t${fallback.agent ?? ''}\t${fallback.providerID ?? ''}\t${fallback.modelID ?? ''}`);
+      }
+      return lines.join('\n');
+    }, [childStores, children, directory, needsMessageFallback]),
+    () => '',
+  );
 
   return React.useMemo(() => {
     if (children.length === 0) return [];
+    const fallbackById = new Map<string, { agent?: string; providerID?: string; modelID?: string }>();
+    if (messageFallbackSignature) {
+      for (const line of messageFallbackSignature.split('\n')) {
+        const [id, agent, providerID, modelID] = line.split('\t');
+        if (id) fallbackById.set(id, { agent: agent || undefined, providerID: providerID || undefined, modelID: modelID || undefined });
+      }
+    }
     const observedById = new Map<string, string>();
     for (const line of observedChildren.split('\n')) {
       const [id, observed] = line.split('\t');
@@ -136,9 +180,13 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       const done = !failed && !busy && (status === 'idle' || (!status && (snapshotCovers || observed === 'settled')));
       const finished = !blocked && !asked && (done || failed);
       const rank = blocked || asked ? 0 : busy ? 1 : finished ? 3 : 2;
+      const fallback = fallbackById.get(child.id);
+      const effectiveAgent = child.agent || fallback?.agent;
+      const effectiveProviderId = child.model?.providerID || fallback?.providerID;
+      const effectiveModelId = child.model?.id || fallback?.modelID;
       const modelName = getProviderModelDisplayName(
-        providers.find((provider) => provider.id === child.model?.providerID),
-        child.model?.id,
+        providers.find((provider) => provider.id === effectiveProviderId),
+        effectiveModelId,
       );
       const run = reports.get(child.id) ?? null;
       const row: SubagentRow = {
@@ -151,7 +199,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
         done,
         finished,
         detached: !isSessionDirectoryAdmitted(resolveGlobalSessionDirectory(child), projects, worktrees),
-        identity: [child.agent, modelName].filter(Boolean).join(' · '),
+        identity: [effectiveAgent, modelName].filter(Boolean).join(' · '),
         cost: perChildCost.get(child.id) ?? 0,
         tokens: sessionTokenTotal(child),
         run,
@@ -162,5 +210,5 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
     rows.sort((left, right) => (left.rank - right.rank)
       || ((right.row.child.time?.created ?? 0) - (left.row.child.time?.created ?? 0)));
     return rows.map(({ row }) => row);
-  }, [children, childrenWithBackgroundWork, directory, forms, indexedRequests, observedChildren, perChildCost, reports, permissions, projects, providers, statusInvalidated, statusReady, statuses, worktrees]);
+  }, [children, childrenWithBackgroundWork, directory, forms, indexedRequests, messageFallbackSignature, observedChildren, perChildCost, reports, permissions, projects, providers, statusInvalidated, statusReady, statuses, worktrees]);
 };

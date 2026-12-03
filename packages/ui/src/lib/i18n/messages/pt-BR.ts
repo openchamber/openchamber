@@ -29,6 +29,7 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -247,6 +248,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n['pt-BR'],
   ...sessionCostI18n['pt-BR'],
   ...connectionHeartbeatI18n['pt-BR'],
+  ...openCodeProxyI18n['pt-BR'],
   ...compactionSettingsI18n['pt-BR'],
   ...heapSnapshotI18n['pt-BR'],
   ...consoleBudgetsI18n['pt-BR'],
@@ -1037,11 +1039,13 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.sessionDialogs.worktree.label": "Worktree",
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Caminho de worktree não disponível.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "As alterações sem commit serão perdidas.",
+  "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Não foi possível verificar as alterações sem commit. Elas serão perdidas.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Excluir branch remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Informações de branch remota indisponíveis",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Excluir branch local",
   "sessions.sidebar.sessionDialogs.actions.deleting": "Excluindo…",
   "sessions.sidebar.sessionDialogs.actions.deleteWorktree": "Excluir worktree",
+  "sessions.sidebar.sessionDialogs.actions.deleteAnyway": "Excluir mesmo assim",
   "gitView.branch.branchToMergeInto": "Branch de destino do merge",
   "gitView.branch.branchToRebaseOnto": "branch de destino do rebase",
   "gitView.branch.create": "Criar nova branch...",
@@ -1697,6 +1701,7 @@ export const dict: Record<I18nKey, string> = {
   "contextPanel.browser.annotate.commentPlaceholder": "Descreva a mudança...",
   "contextPanel.browser.annotate.submit": "Anexar",
   "contextPanel.tab.closeTabAria": "Fechar aba {label}",
+  "contextPanel.tab.menu.openInMainChat": "Abrir no chat principal",
   "contextPanel.tab.menu.close": "Fechar",
   "contextPanel.tab.menu.closeOthers": "Fechar outras",
   "contextPanel.tab.menu.closeToLeft": "Fechar abas à esquerda",
@@ -2560,6 +2565,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.revert.toast.redo": "Refeito",
   "chat.revert.toast.restored": "Todas as mensagens restauradas",
   "chat.revert.toast.filesUnchanged": "Chat revertido. Os arquivos não foram alterados.",
+  "chat.revert.toast.failed": "Não foi possível reverter para essa mensagem",
   "chat.toast.opencodeRestartInterrupted.title": "Conversa interrompida",
   "chat.toast.opencodeRestartInterrupted.description": "O OpenCode foi reiniciado enquanto uma resposta ainda estava em andamento. Envie uma mensagem para continuar.",
   "chat.toast.opencodeRestartInterrupted.autoResumeDescription": "O OpenCode foi reiniciado enquanto uma resposta ainda estava em andamento. O chat será retomado automaticamente; envie uma mensagem se não for.",
@@ -3514,6 +3520,7 @@ export const dict: Record<I18nKey, string> = {
   "updateDialog.actions.openMobileUpdate": "Abrir atualização",
   "updateDialog.status.updating": "Atualizando...",
   "updateDialog.error.updateFailed": "Não foi possível atualizar",
+  "updateDialog.error.installFailed": "A atualização falhou. O OpenChamber {version} continua em execução.",
   "updateDialog.error.takingLonger": "A atualização está demorando mais do que o esperado. Aguarde um pouco e atualize, ou execute: openchamber update",
   "updateDialog.error.signatureRejected": "A atualização baixada foi rejeitada: a assinatura de código não corresponde a esta instalação. Isso costuma significar que a cópia em execução não foi instalada a partir de uma versão oficial assinada. Instale o OpenChamber a partir de uma versão oficial e atualize novamente.",
   "updateDialog.error.updaterDisabled": "O atualizador parou após uma instalação com falha. Feche o OpenChamber, abra-o de novo e tente atualizar outra vez.",
@@ -3976,6 +3983,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': 'Manter {name}? A outra execução é arquivada e seu worktree removido. O trabalho dela continua recuperável.',
   'multirun.overview.keep.done': '{name} mantido',
   'multirun.overview.keep.failed': 'Não foi possível limpar as outras execuções.',
+  'multirun.overview.keep.inUsePlural': '{name} mantido. {count} worktrees continuam: ainda há chats abertos neles.',
+  'multirun.overview.keep.inUseSingle': '{name} mantido. O worktree de {other} continua: ainda há um chat aberto nele.',
   'multirun.overview.keep.partialPlural': '{name} mantido. {count} execuções não puderam ser limpas e ficaram como estavam.',
   'multirun.overview.keep.partialSingle': '{name} mantido. Uma execução não pôde ser limpa e ficou como estava.',
   'multirun.overview.keep.working': 'Limpando…',

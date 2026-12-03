@@ -117,6 +117,18 @@ OpenChamber birkaç herkese açık skill kataloğuyla gelir (Anthropic, OpenAI, 
 
 Ayarlar bundan sonra yalnızca kişilerin kendi eklediği katalogları sunar ve OpenChamber doğrudan istense bile yerleşik bir kataloğu yüklemez. Kullanıcı bunları kendisi ayarlayabildiği için bunun bir ortam değişkeni yoktur.
 
+### Masaüstü sunucusunun arka planda çalışmasını engelleme
+
+Masaüstü uygulaması kapatıldıktan sonra sunucusunu çalışır durumda bırakır; böylece ajanlar, zamanlanmış görevler ve uzaktan erişim devam eder. Sunucunun uygulamayla birlikte durması için bunu ilke dosyasında kapatın. Kurumsal mod açık olsun ya da olmasın çalışır.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Ayarlar bu seçeneği yönetici tarafından kapatılmış olarak gösterir ve uygulamadan çıkmak sunucuyu da durdurur. Kullanıcı bunu kendisi ayarlayabileceği için bir ortam değişkeni yoktur.
+
 ### Örnekler
 
 Politika dosyasını bir Mac'e koymak için Terminal'de yönetici olarak şunu çalıştırın:
@@ -165,6 +177,7 @@ environment:
 
 ### Neler değişir
 
+- Giden bağlantılar için vekil sunucu ayarı kullanılamaz. Sunucu, başlatma ortamında tanımlanan vekil sunucuyu kullanır.
 - Model sağlayıcıları yalnızca OpenCode yapılandırmanızdan gelir. OpenChamber'da sağlayıcı bağlamak, bir sağlayıcıda oturum açmak, anahtar eklemek ya da özel sağlayıcı oluşturmak kapalıdır; var olan hesapları kaldırmak veya aralarında geçiş yapmak çalışmaya devam eder. Bu yalnızca uygulama üzerinden girişi kapatır; asıl kilit aşağıda anlatılan OpenCode politikasıdır. OpenCode yapılandırmanızdaki bir MCP sunucusunda oturum açmak çalışmaya devam eder, çünkü bu bir model sağlayıcısına değil o sunucuya ulaşır.
 - [Sınıflandırma sağlayıcıları (Jev)](/tr/classification-providers/) kapalı kalır; birinin Ayarlar'a yazdığı özel bir uç nokta da buna dahildir. Güvenlik ağı ve Auto sunulmaz, devam eden oturumlarda "tamamlanmış görünüyor" ipucu da çıkmaz. Jev'i kendi altyapınız üzerinden kullanmak için politika dosyasındaki `jev` ile ya da `OPENCHAMBER_JEV_URL` ile bir uç nokta sabitleyin (ayrıca `OPENCHAMBER_JEV_MODEL` ve gerekiyorsa `OPENCHAMBER_JEV_API_KEY`). Bu uç nokta varsayılan olur, yine de kapatılabilir ve başka bir şey seçilemez.
 - OpenAI üzerinden sesli okuma kapalıdır. Özel bir konuşma sentezi ya da transkripsiyon sunucusu aynı makinede çalışmalıdır. Yerel sesler ve yerel dikte modelleri çalışmaya devam eder.

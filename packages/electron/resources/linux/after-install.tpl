@@ -4,6 +4,28 @@
 # `openchamber` on PATH is the CLI from @openchamber/web, and the link would
 # replace it. The desktop app starts from its launcher entry.
 
+# Stop the desktop server services still running from the files this package
+# replaced or removed; each starts again from the new files when its user opens
+# the app. SIGTERM lets the server stop its OpenCode cleanly. A service names
+# itself OpenChamber Server, so its command line is that title (or still
+# carries --title= before Node rewrites it).
+stop_server_services() {
+  for exe_link in /proc/[0-9]*/exe; do
+    pid=${exe_link#/proc/}
+    pid=${pid%/exe}
+    target=$(readlink "$exe_link" 2>/dev/null) || continue
+    case "$target" in
+      '/opt/${sanitizedProductName}/'*) ;;
+      *) continue ;;
+    esac
+    if tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qx -e 'OpenChamber Server' -e '--title=OpenChamber Server'; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+}
+
+stop_server_services
+
 # Check if user namespaces are supported by the kernel and working with a quick test:
 if ! { [[ -L /proc/self/ns/user ]] && unshare --user true; }; then
     # Use SUID chrome-sandbox only on systems without user namespaces:

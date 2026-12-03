@@ -89,7 +89,12 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   the content and written as one scroll offset 150 ms after the last scroll
   event; within two viewports of the start it is written at once.
 - A hidden list (an inactive KeepAlive entry) observes nothing and builds
-  nothing; it keeps its rows and resumes on show.
+  nothing; it keeps its rows and resumes on show. When the entry is evicted,
+  `useTranscriptList` disposes the list and renderer after React removes the
+  portals into its DOM. The row views then release their global subscriptions,
+  which would otherwise keep detached Markdown and its DOM alive. An insertion
+  effect distinguishes eviction from Activity hiding. If Fast Refresh reruns
+  the effect for the same instance, setup cancels that pending disposal.
 - A renderer writes only what changed: a view compares its input before it
   touches the DOM, and the live tail's publish reaches only the tail's rows.
 

@@ -11,6 +11,7 @@ import { savedWindowBoundsAreNormal } from './window-state.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
+import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const isDev = process.env.OPENCHAMBER_ELECTRON_DEV === '1' || !app.isPackaged;
@@ -84,7 +85,7 @@ export const settingsFilePath = () => {
 
 const readJsonFile = (filePath) => {
   try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parseJsonFileText(fs.readFileSync(filePath, 'utf8'));
   } catch (error) {
     if (error && error.code === 'ENOENT') return {};
     console.warn('[electron] failed to read JSON file', filePath, error);

@@ -24,7 +24,7 @@ const checksFromInstalledPackage = {
   'bun-pty': ['bun', ['-e', `
     const { spawn } = await import('bun-pty');
     // About 260 KB: more than the kernel PTY buffer, so the child blocks until
-    // the native reader drains it, and less than the 512 KB the patch keeps.
+    // the native reader drains it, and less than the 512 KB bun-pty keeps.
     const pty = spawn('/bin/sh', ['-c', 'yes early-output | head -n 20000'], { name: 'xterm', cols: 80, rows: 24, cwd: process.cwd(), env: process.env });
     // The read loop emits the bytes it read before the exit event, so once the
     // child has exited its output went out with no listener attached.
@@ -35,6 +35,7 @@ const checksFromInstalledPackage = {
     if (!exited) throw new Error('bun-pty child did not exit within 10 seconds: ' + import.meta.resolve('bun-pty'));
     let output = '';
     pty.onData((data) => { output += data; });
+    await Promise.resolve();
     if (!output.includes('early-output')) throw new Error('bun-pty dropped output written before its first listener: ' + import.meta.resolve('bun-pty'));
   `]],
 };
@@ -68,7 +69,7 @@ try {
     for (const [name, [checkCommand, args]] of Object.entries(checksFromInstalledPackage)) {
       try {
         execFileSync(checkCommand, args, { cwd: installed, stdio: ['ignore', 'inherit', 'pipe'] });
-        console.log(`${installer}: patched ${name} resolved from the installed package`);
+        console.log(`${installer}: ${name} passed its check in the installed package`);
       } catch (error) {
         const message = String(error.stderr ?? '').split('\n').map((line) => line.trim()).findLast((line) => /^\w*error:/i.test(line));
         failures.push(`${installer}: ${name}: ${message ?? error.message}`);

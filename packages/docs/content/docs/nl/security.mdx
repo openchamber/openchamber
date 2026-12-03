@@ -117,6 +117,18 @@ OpenChamber wordt geleverd met een paar openbare skillcatalogi (Anthropic, OpenA
 
 Instellingen biedt dan alleen catalogi aan die mensen zelf toevoegen, en OpenChamber laadt geen ingebouwde, ook niet op direct verzoek. Hier is geen omgevingsvariabele voor, omdat een gebruiker die zelf kan instellen.
 
+### De desktopserver niet op de achtergrond laten draaien
+
+De desktop-app laat zijn server doorlopen nadat je hem stopt, zodat agents, planningen en externe toegang doorgaan. Zet dit uit in het beleidsbestand om de server te laten stoppen zodra de app stopt. Dit werkt met en zonder enterprise-modus.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Instellingen toont de optie dan als uitgezet door de beheerder, en het stoppen van de app stopt ook de server. Er is geen omgevingsvariabele voor, omdat een gebruiker die zelf kan zetten.
+
 ### Voorbeelden
 
 Om het beleidsbestand op een Mac te plaatsen, voert u dit in Terminal uit als beheerder:
@@ -165,6 +177,7 @@ Open Instellingen → Providers om te controleren of het werkt: bovenaan verschi
 
 ### Wat verandert er?
 
+- De instelling voor de uitgaande proxy is niet beschikbaar. De server gebruikt de proxy uit zijn opstartomgeving.
 - Modelproviders komen alleen uit uw OpenCode-configuratie. Providers verbinden, aanmelden, sleutels toevoegen en aangepaste providers aanmaken zijn uitgeschakeld in OpenChamber. Bestaande accounts verwijderen of ertussen wisselen blijft mogelijk. Dit sluit alleen de toegang via de app af. De eigenlijke beperking wordt afgedwongen door het hieronder beschreven OpenCode-beleid. Aanmelden bij een MCP-server uit uw OpenCode-configuratie blijft werken, want dat bereikt die server en geen modelprovider.
 - [Classificatieproviders en Jev](/nl/classification-providers/) blijven uit, ook een aangepast adres dat iemand in Instellingen invoert. Het vangnet en Auto worden niet aangeboden en sessies in uitvoering krijgen geen aanwijzing dat het werk afgerond lijkt. Leg voor Jev via uw eigen infrastructuur een adres vast met `jev` in het beleidsbestand of met `OPENCHAMBER_JEV_URL`, plus `OPENCHAMBER_JEV_MODEL` en zo nodig `OPENCHAMBER_JEV_API_KEY`. Dit wordt de standaard. Gebruikers kunnen Jev nog uitschakelen, maar geen andere bron kiezen.
 - Voorlezen via OpenAI staat uit. Een aangepaste spraak- of transcriptieserver moet op dezelfde computer draaien. Lokale stemmen en lokale dicteermodellen blijven werken.

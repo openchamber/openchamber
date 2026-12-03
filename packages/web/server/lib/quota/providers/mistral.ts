@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
 import { asAuthFields } from './fields.js';
@@ -22,7 +23,7 @@ export const fetchQuota = async () => {
   }
 
   try {
-    const { windows, planLabel } = await fetchMistralUsage(`${apiKey}`);
+    const { windows, planLabel } = await fetchMistralUsage(`${apiKey}`, fetchWithOutboundProxy);
     return buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows }, planLabel });
   } catch (error) {
     return buildResult({

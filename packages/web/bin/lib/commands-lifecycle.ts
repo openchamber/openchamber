@@ -16,6 +16,7 @@ import {
   stopInstanceProcess,
   SERVER_SHUTDOWN_GRACE_MS,
 } from './cli-process.js';
+import { readLaunchEnv, withLaunchEnv } from './cli-launch-env.js';
 import {
   intro as clackIntro,
   outro as clackOutro,
@@ -386,7 +387,7 @@ async function restartCommand(this: RestartContext, options: RestartOptions, ser
 
         await new Promise((resolve) => setTimeout(resolve, 500));
 
-        const restartedPort = await runServe({
+        const restartedPort = await withLaunchEnv(readLaunchEnv(storedOptions.launchEnv), () => runServe({
           port: restartPort,
           host: instanceHost,
           explicitPort: true,
@@ -396,7 +397,7 @@ async function restartCommand(this: RestartContext, options: RestartOptions, ser
           quiet: true,
           suppressUiPasswordWarning: true,
           suppressQuietOutput: true,
-        });
+        }));
         restarted.push({ fromPort: instance.port, toPort: restartedPort, launchMode, ok: true });
         restartSpin?.stop(`Restarted OpenChamber on port ${restartedPort}`);
         if (showOutput && !restartSpin) {

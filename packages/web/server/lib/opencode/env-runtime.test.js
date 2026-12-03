@@ -187,9 +187,10 @@ describe('OpenCode env runtime', () => {
     const { runtime } = createRuntime({});
     expect(runtime.resolveManagedOpenCodeLaunchSpec(entry)).toEqual({
       binary: process.versions.bun ? expect.any(String) : process.execPath,
-      args: [entry],
+      args: ['--title=OpenCode', entry],
       env: { UV_THREADPOOL_SIZE: '32' },
       wrapperType: 'bundled-server',
+      nodeVersion: process.versions.bun ? expect.anything() : process.versions.node,
     });
     const binary = createExecutable('openchamber-plain-opencode-');
     expect(runtime.resolveManagedOpenCodeLaunchSpec(binary)).toEqual({ binary, args: [], wrapperType: null });

@@ -51,7 +51,15 @@ Behavior only normalizes the submitted prompt if the user has not changed it.
 
 Scope reconciliation to the selected entity and Settings directory. Selecting
 another entity hydrates its form, and an older save completion must not replace
-its baseline. Runtime endpoint changes remount Settings through the keyed
+its baseline. Until the newly selected agent's config has been read, its
+form stays disabled: the fields still show the previous agent, a save has no
+baseline to compare against, and the read would overwrite whatever was typed, so
+an edit made then was lost or written next to stale values (the
+`agents.edit.autosave` and `agents.model.override-clear` failures under load). The model picker is disabled with it, a save checks the same
+readiness, and opening a new-agent draft clears it, so coming back to an agent
+waits for that agent to be read again. A read that fails says so with Retry and
+keeps the form disabled: saving fields that were never read would overwrite the
+agent's file with whatever the form still showed. Runtime endpoint changes remount Settings through the keyed
 `SyncProvider` in `App.tsx`.
 
 ### Creating an entity
@@ -234,7 +242,7 @@ maintainer decision; never add a recurring refresh). Provider metadata wins
 field by field and models.dev fills the gaps. Discovery failure never removes
 rows or blocks saving.
 
-The custom-provider form recognizes the bundled OpenCode adapters for its three protocols, including `anthropic-compatible`. An edit keeps the stored bundled provider package while its protocol stays the same. Changing the protocol selects that protocol's default AI SDK package. The live catalog fills missing display fields but never supplies a package to persist; retained model packages belong to the server's merge.
+The custom-provider form recognizes the bundled OpenCode adapters for its three protocols, including `anthropic-compatible`. An edit keeps the stored bundled provider package while its protocol stays the same. A stored package the form has no protocol for, such as a hand-written `@opencode/ai/providers/google`, is kept the same way (the protocol field shows Chat Completions), and a reasoning level typed for it is saved as a bare id, since the form knows no settings spelled for that adapter; the server accepts such a package only as the value already stored. While the stored entry is unread, the form keeps such a package from the live provider too: OpenCode reports a built-in implementation for an `aisdk:` package, so a built-in live package says nothing about the stored one, but a package outside the form's list is the stored one. A bundled package spelled with `aisdk:` is a broken earlier save and is replaced by the protocol's adapter. Picking a protocol selects that protocol's default AI SDK package and drops a kept package the form has no protocol for, Chat Completions included, since the picker shows Chat Completions for it (`custom-provider-package.ts`). The live catalog fills missing display fields but never supplies a package to persist; retained model packages belong to the server's merge.
 
 The custom-provider form has a "Client certificate" section (certificate,
 private key, passphrase) for gateways that require mutual TLS; "Find models"
@@ -1045,7 +1053,8 @@ that deletes the tunnels the page never read.
 
 ### Desktop, models and status
 
-- Either desktop Save + restart action writes every pending restart draft together. Invalid network drafts block restart so another section's restart cannot discard them.
+- Either desktop restart action (the network section's Save + restart, Restart now under a changed app option) writes every pending restart draft together. Invalid network drafts block restart so another section's restart cannot discard them. Restart now appears only under the option that changed, so a section at rest shows no disabled button.
+- The Server section exists only while the desktop server runs as its own process; otherwise Start at login stays in Desktop app. Its status says loading, running since, restarting, not responding or unavailable, and an unanswered status read is "unavailable", never "running".
 - The network password is write-only and omitted when unchanged. LAN access requires a valid password draft, and enterprise restrictions remain server-enforced.
 - Global Mini Chat and Quake combos participate in in-app conflict checks. Replacement releases an in-app binding only after the global combo is stored, preserving the working action on failure.
 - Releasing a global combo stores it as unassigned because clearing the setting restores its default and takes the combo back.

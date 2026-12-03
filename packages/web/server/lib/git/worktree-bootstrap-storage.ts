@@ -127,7 +127,7 @@ const scrubBootstrapState = (bootstrapState: WorktreeBootstrapState) => {
 const isSafeDisplayEndpoint = (value: unknown): value is string => {
   if (!isText(value)) return false;
   if (!value.includes('://')) {
-    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     const checkoutPath = match?.[1];
     return Boolean(checkoutPath !== undefined && !/[?#]/.test(value) && !checkoutPath.startsWith('-')
       && checkoutPath.split('/').every((part) => part && part !== '.' && part !== '..'));

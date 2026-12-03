@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { parseDelimitedText, setDelimitedField, shiftDelimitedColumn, shiftDelimitedRow } from './delimitedText';
+import { parseDelimitedText, setDelimitedField, setDelimitedFields, shiftDelimitedColumn, shiftDelimitedRow } from './delimitedText';
 import { resolveDelimiter } from './tableDelimiter';
 
 describe('parseDelimitedText', () => {
@@ -127,6 +127,19 @@ describe('setDelimitedField', () => {
   test('emptying a one-column row keeps the row', () => {
     const emptied = setDelimitedField('h\na\nb\nc\n', ',', 1, 0, '');
     expect(parseDelimitedText(setDelimitedField(emptied, ',', 2, 0, ''), ',').rows).toEqual([[''], [''], ['c']]);
+  });
+
+  test('many cells at once, in row and column order, write what one cell at a time writes', () => {
+    const files = ['﻿a,"b, q"\r\n1,"x ""y"""\r\n\r\n3,4', 'h\na\nb\nc\n', 'a,b\n1\n2,3', 'a\tb'];
+    const cells = [
+      { record: 0, column: 1, value: '' }, { record: 1, column: 0, value: 'x,"y"' }, { record: 1, column: 3, value: 'pad' },
+      { record: 2, column: 0, value: '' }, { record: 3, column: 1, value: 'line\nbreak' }, { record: 6, column: 1, value: 'new' },
+    ];
+    for (const file of files) {
+      const delimiter = file.includes('\t') ? '\t' : ',';
+      const oneByOne = cells.reduce((text, cell) => setDelimitedField(text, delimiter, cell.record, cell.column, cell.value), file);
+      expect(setDelimitedFields(file, delimiter, cells)).toBe(oneByOne);
+    }
   });
 });
 

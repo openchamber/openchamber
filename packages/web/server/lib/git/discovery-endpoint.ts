@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const CONTROL_PATTERN = /[\0-\x20\x7f]/;
 const PATH_CONTROL_PATTERN = /[^\x20-\x7e\u0080-\uffff]/;
-const SCP_PATTERN = /^(?:([^@/:\s]+)@)?([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?):([^\\]+)$/;
+const SCP_PATTERN = /^(?:([^@/:\s]+)@)?([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?):([^\\]+)$/;
 
 interface EndpointOptions {
   ownRemote?: boolean;

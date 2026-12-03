@@ -7,6 +7,7 @@ import type { SettingsDocument, createSettingsHelpers } from './settings-helpers
 import type { FolderWatchTimer, FolderWatchTimers } from '../fs/folder-change-watch.js';
 import type fsModule from 'node:fs/promises';
 import type pathModule from 'node:path';
+import { parseJsonFileText } from '../shared/json-values.js';
 
 type SettingsFileSource = 'settings' | 'preferences';
 export class SettingsWriteConflict extends Error {}
@@ -60,7 +61,7 @@ export const createSettingsFileState = ({
     }
   };
   const parse = (source: SettingsFileSource, text: string) => {
-    const document: unknown = JSON.parse(text);
+    const document: unknown = parseJsonFileText(text);
     if (!isSettingsDocument(document)) {
       throw new Error('Invalid settings document');
     }

@@ -109,6 +109,7 @@ export async function runComposerActionCommand({
                     : getSubmitErrorMessage(error, t('chat.chatInput.toast.forkFailed')));
                 return;
             }
+            if (actionName === 'undo') return;
             if (actionName !== 'compact') throw error;
             toast.error(getSubmitErrorMessage(error, t('chat.chatInput.toast.compactFailed')));
         }

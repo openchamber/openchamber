@@ -80,24 +80,32 @@ accounts first, then moved to the fallback.
   forgets them and the next failure marks the account again.
 - Clients hear about a switch only after the plugin made it.
 - The failover plugin is the only failover writer of the active account, in
-  the managed plugin and the external bridge alike. An extension switch
-  (`../guests/provider-accounts.ts`) runs in `withAccountWrite`, so it never
+  the managed plugin and the external bridge alike. An extension switch and
+  any client's switch through the server, the one in Settings → Providers
+  included (`../guests/provider-accounts.ts`, `activate` and
+  `activateForUser`, which answers OpenCode's own
+  `POST /api/credential/:id/activate`), run in `withAccountWrite`, so neither
   lands between a decision and the plugin's write, and no decision runs while
-  an extension's read, comparison, write and confirmation are in progress.
-- A confirmed extension switch calls `noteAccountSwitch`, which gives the new
-  account the same one-retry grace as a failover switch.
+  their read, comparison, write and confirmation are in progress.
+- A confirmed extension or client switch calls `noteAccountSwitch`, which
+  gives the new account the same one-retry grace as a failover switch.
 - A report whose plugin left before the answer settles its ticket at once, so
   the queue does not wait out the lease for a write that will never come.
 - A ticket settled as failed forgets only the switch marker it set itself, so
   a late failure never erases the grace of a newer switch to that account.
-- An extension switch that waited `QUEUED_WRITE_GIVE_UP_MS` (15 s) for the
-  queue fails without writing, so it never lands after the SDK call (30 s)
-  has already reported a failure to the extension.
+- An extension or client switch that waited `QUEUED_WRITE_GIVE_UP_MS` (15 s)
+  for the queue fails without writing, so it never lands after the SDK call
+  (30 s) has already reported a failure to the extension. A client switch
+  also writes nothing once its client has left. Settings shows a failure as
+  its usual switch-failed toast.
 - With no stored account active (an environment key serves the provider),
   every stored account is a candidate.
 - The fallback model is never chosen for a session already on it, so a limit
   on the fallback ends in OpenCode's own error and not in a loop.
-- Decisions and extension switches run one at a time, in one queue.
+- Decisions, extension switches and client switches run one at a time, in
+  one queue. A writer that bypasses this server (OpenCode's own CLI or TUI,
+  or VS Code, which has no failover to race) writes the account directly; the
+  plugin's reread is the only guard against it.
 - `policy.ts` derives report input and parsed output types from the existing
   Zod schema. HTTP reports and provider error bodies still pass through those
   schemas; stored model selections still use the shared string parser.
@@ -158,7 +166,12 @@ extension switches for at most `ACCOUNT_LEASE_MS`. The plugin starts its write
 only within the first half of the lease, leaving the other half for the
 in-process write to finish before the queue moves on.
 
-Settings → Providers writes to OpenCode directly and is not in the queue.
+A client's switch, the one in Settings → Providers among them, joins the
+queue for the same reason: written straight to OpenCode it could land after a
+decision and be undone by the plugin's write, or undo the plugin's switch. The
+server takes over OpenCode's activation route for it rather than adding its
+own (`../guests/DOCUMENTATION.md`, *Why the server answers OpenCode's own
+activation route*).
 
 ### Why the plugin loads only while an option is on
 

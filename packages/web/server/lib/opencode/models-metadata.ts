@@ -1,4 +1,5 @@
 import { isString } from '../shared/object-guards.js';
+import { fetchWithOutboundProxy } from '../outbound-proxy.js';
 
 export interface ModelsMetadataOptions {
   url?: string;
@@ -15,7 +16,7 @@ let cachedAt = 0;
 let inflight: Promise<string> | null = null;
 
 const fetchCatalog = async (url: string, timeoutMs: number) => {
-  const response = await fetch(url, {
+  const response = await fetchWithOutboundProxy(url, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
   });

@@ -9,9 +9,10 @@ const LINK_WITHOUT_DIRECTORY_CODES = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
 
 const GITDIR_LINE = /^gitdir:\s*(.+?)\s*$/m;
 
-type Folder = { dir: string; depth: number };
+type Folder = { dir: string; depth: number; holdingRepository: string | null };
 type FsPromises = Pick<typeof nodeFsPromises, 'realpath' | 'readdir' | 'stat' | 'readFile'>;
-type PathApi = Pick<typeof nodePath, 'join' | 'dirname' | 'resolve'>;
+type PathApi = Pick<typeof nodePath, 'join' | 'dirname' | 'resolve' | 'relative' | 'sep'>;
+type ReadIgnoredFolders = (repository: string) => Promise<Set<string>>;
 
 const readCommonDirectory = async (gitDirectory: string, fsPromises: FsPromises, path: PathApi) => {
   const pointer = await fsPromises.readFile(path.join(gitDirectory, 'commondir'), 'utf8').catch(() => null);
@@ -34,16 +35,26 @@ const commonGitDirectoryOf = async (checkout: string, fsPromises: FsPromises, pa
   }
 };
 
-export const findGitDirectories = async ({ rootPath, fsPromises, path }: {
+export const findGitDirectories = async ({ rootPath, fsPromises, path, readIgnoredFolders }: {
   rootPath: string;
   fsPromises: FsPromises;
   path: PathApi;
+  readIgnoredFolders: ReadIgnoredFolders;
 }) => {
   const repositories: string[] = [];
   let rootCommonDirectory: Promise<string | null> | null = null;
   const walkedRealPaths = new Set<string>();
   let foldersLeft = MAX_LISTED_FOLDERS;
   let complete = true;
+  const ignoredByRepository = new Map<string, Promise<Set<string>>>();
+  const ignoredFoldersOf = (repository: string) => {
+    let ignored = ignoredByRepository.get(repository);
+    if (!ignored) {
+      ignored = readIgnoredFolders(repository);
+      ignoredByRepository.set(repository, ignored);
+    }
+    return ignored;
+  };
 
   const linksToDirectory = async (linkPath: string) => {
     try {
@@ -57,7 +68,7 @@ export const findGitDirectories = async ({ rootPath, fsPromises, path }: {
     }
   };
 
-  const listFolder = async ({ dir, depth }: Folder) => {
+  const listFolder = async ({ dir, depth, holdingRepository }: Folder) => {
     let dirents;
     try {
       const realPath = await fsPromises.realpath(dir);
@@ -83,24 +94,25 @@ export const findGitDirectories = async ({ rootPath, fsPromises, path }: {
       return null;
     }
 
+    const isRepository = Boolean(dotGit) && !isRoot;
+    const repository = dotGit ? dir : holdingRepository;
+    const candidates = depth >= MAX_DEPTH ? [] : dirents.filter((dirent) => dirent !== dotGit
+      && (dirent.isDirectory() || dirent.isSymbolicLink())
+      && !SKIPPED_FOLDER_NAMES.has(dirent.name));
+    const ignored = repository && candidates.length > 0 ? await ignoredFoldersOf(repository) : null;
     const names = [];
-    for (const dirent of dirents) {
-      if (dirent === dotGit) {
+    for (const dirent of candidates) {
+      const subfolder = path.join(dir, dirent.name);
+      if (ignored?.has(path.relative(repository ?? dir, subfolder).split(path.sep).join('/').normalize('NFC'))) {
         continue;
       }
-      if (!dirent.isDirectory() && !dirent.isSymbolicLink()) {
-        continue;
-      }
-      if (SKIPPED_FOLDER_NAMES.has(dirent.name) || depth >= MAX_DEPTH) {
-        continue;
-      }
-      if (dirent.isSymbolicLink() && !await linksToDirectory(path.join(dir, dirent.name))) {
+      if (dirent.isSymbolicLink() && !await linksToDirectory(subfolder)) {
         continue;
       }
       names.push(dirent.name);
     }
-    const subfolders = names.sort().map((name) => ({ dir: path.join(dir, name), depth: depth + 1 }));
-    return { isRepository: Boolean(dotGit) && !isRoot, subfolders };
+    const subfolders = names.sort().map((name) => ({ dir: path.join(dir, name), depth: depth + 1, holdingRepository: repository }));
+    return { isRepository, subfolders };
   };
 
   const isLinkedWorktreeOfRoot = async (dir: string) => {
@@ -130,7 +142,7 @@ export const findGitDirectories = async ({ rootPath, fsPromises, path }: {
   };
 
   const insideRepositories: Folder[] = [];
-  await walk([{ dir: rootPath, depth: 0 }], insideRepositories);
+  await walk([{ dir: rootPath, depth: 0, holdingRepository: null }], insideRepositories);
   await walk(insideRepositories, insideRepositories);
   return { repositories, complete };
 };

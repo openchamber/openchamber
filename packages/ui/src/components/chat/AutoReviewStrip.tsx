@@ -39,10 +39,12 @@ export const AutoReviewStrip = memo(() => {
   }
 
   const handleOpenReviewSession = () => {
+    const label = t('chat.autoReview.reviewSessionLabel');
     openContextPanelTab(run.directory, {
       mode: 'chat',
       dedupeKey: `session:${run.reviewSessionID}`,
-      label: t('chat.autoReview.reviewSessionLabel'),
+      label,
+      sessionTitleFallback: label,
       readOnly: true,
     });
   };

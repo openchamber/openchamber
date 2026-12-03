@@ -125,6 +125,20 @@ const mcpPoolCwdPlugin = (rewritten) => ({
   },
 });
 
+const CLIENT_TLS_AGENT = 'new Agent({ connect: {';
+
+const clientTlsHttp1Plugin = (rewritten) => ({
+  name: 'opencode-client-tls-http1',
+  setup(build) {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]effect[/\\]client-tls[/\\]client-tls\.node\.js$/ }, async (args) => {
+      const code = await Bun.file(args.path).text();
+      if (!code.includes(CLIENT_TLS_AGENT)) return undefined;
+      rewritten.add(args.path);
+      return { loader: 'js', contents: code.replace(CLIENT_TLS_AGENT, 'new Agent({ allowH2: false, connect: {') };
+    });
+  },
+});
+
 const workerUrlPlugin = (rewritten) => ({
   name: 'opencode-worker-urls',
   setup(build) {
@@ -219,6 +233,7 @@ export const bundleOpenCodeServer = async ({
   const headWatches = new Set();
   const mcpPoolCwds = new Set();
   const workerUrls = new Set();
+  const clientTlsAgents = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -238,6 +253,7 @@ export const bundleOpenCodeServer = async ({
       headWatchPlugin(headWatches),
       mcpPoolCwdPlugin(mcpPoolCwds),
       workerUrlPlugin(workerUrls),
+      clientTlsHttp1Plugin(clientTlsAgents),
       nativeLoaderPlugin,
     ],
   });
@@ -246,6 +262,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
+  if (clientTlsAgents.size === 0) throw new Error('Failed to keep the client-certificate agent on HTTP/1.1');
   for (const part of ['defaults', 'shared-directory', 'pool-key']) {
     if (!mcpPoolCwds.has(part)) throw new Error(`Failed to rewrite MCP pooling ${part}`);
   }

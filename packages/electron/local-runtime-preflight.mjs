@@ -72,8 +72,9 @@ export const createLocalRuntimePreflight = ({ getWebRequest, issueToken, isPortF
     },
     tokenFor: (storedToken) => (owned ? ownToken() : storedToken),
     choosePort,
-    predictOrigin: (storedPort, bindHost, buildUrl) => {
-      const probe = choosePort(storedPort, bindHost);
+    predictOrigin: (storedPort, bindHost, buildUrl, { storedPortServedByUs = false } = {}) => {
+      const ours = storedPortServedByUs && Number.isFinite(storedPort) && storedPort > 0;
+      const probe = ours ? Promise.resolve(storedPort) : choosePort(storedPort, bindHost);
       portProbe = probe.then(() => {}, () => {});
       return probe.then((port) => {
         const origin = new URL(buildUrl(port)).origin;

@@ -1275,15 +1275,15 @@ describe('createWebSourceControlAPI', () => {
       .mockResolvedValueOnce(Response.json({ connected: true, items: [{ id: 'octo', login: 'octo', avatarUrl: 'javascript:alert(1)' }] }));
     const project = { owner: 'openchamber', repo: 'openchamber' };
 
-    await api.changeRequestSetLabels({ ...mutationContext, labels: ['bug'] });
-    await api.issueSetLabels({ ...mutationContext, labels: [] });
+    await api.changeRequestSetLabels({ ...mutationContext, labels: ['bug'], add: ['bug'], remove: [] });
+    await api.issueSetLabels({ ...mutationContext, labels: [], add: [], remove: ['bug'] });
     await api.changeRequestSetReviewers({ ...mutationContext, reviewers: ['octo'] });
     await expect(api.referenceLabels(readContext, project)).resolves.toEqual([{ name: 'bug', color: 'd73a4a' }, { name: 'docs' }]);
     await expect(api.referenceReviewers(readContext, project)).resolves.toEqual([{ id: 'octo', login: 'octo', avatarUrl: 'https://avatars/octo' }]);
     await expect(api.referenceLabels(readContext, project)).rejects.toThrow('not connected');
     await expect(api.referenceReviewers(readContext, project)).rejects.toThrow('invalid user');
 
-    expect(runtimeFetchMock).toHaveBeenNthCalledWith(1, '/api/source-control/github/pr/labels', expect.objectContaining({ body: expect.stringContaining('"labels":["bug"]') }));
+    expect(runtimeFetchMock).toHaveBeenNthCalledWith(1, '/api/source-control/github/pr/labels', expect.objectContaining({ body: expect.stringContaining('"labels":["bug"],"add":["bug"],"remove":[]') }));
     expect(runtimeFetchMock).toHaveBeenNthCalledWith(2, '/api/source-control/github/issues/labels', expect.anything());
     expect(runtimeFetchMock).toHaveBeenNthCalledWith(3, '/api/source-control/github/pr/reviewers', expect.objectContaining({ body: expect.stringContaining('"reviewers":["octo"]') }));
     expect(runtimeFetchMock).toHaveBeenNthCalledWith(4, '/api/source-control/github/references/labels', expect.objectContaining({

@@ -35,6 +35,7 @@ import {
   modelRowFromDiscovery,
   storedClientCertificateOf,
   validateCustomProvider,
+  withPickedProtocol,
   type ClientCertificateFields,
   type DiscoveredModel,
   type CustomProviderFormState,
@@ -317,11 +318,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               if (!(protocol in CUSTOM_PROVIDER_PROTOCOLS)) {
                 return;
               }
-              setForm((prev) => ({
-                ...prev,
-                protocol,
-                models: prev.models.map((row) => (row.savedVariants ? { ...row, savedVariants: {} } : row)),
-              }));
+              setForm((prev) => withPickedProtocol(prev, protocol));
             }}
             disabled={busy}
           >

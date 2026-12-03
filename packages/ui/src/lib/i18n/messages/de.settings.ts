@@ -1,3 +1,4 @@
+import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
 import { extensionsSettingsI18n } from './extensions.settings.i18n';
@@ -1144,8 +1145,17 @@ export const settingsDict = {
   'settings.openchamber.desktopNetwork.option.windowControlsLeft': 'Links',
   'settings.openchamber.desktopNetwork.option.windowControlsRight': 'Rechts',
   'settings.openchamber.desktopNetwork.field.launchAtLoginAria': 'OpenChamber bei Anmeldung starten',
+  'settings.openchamber.desktopNetwork.field.keepWorking': 'Nach dem Beenden weiterarbeiten',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAria': 'Den OpenChamber-Server nach dem Beenden weiterlaufen lassen',
+  'settings.openchamber.desktopNetwork.field.keepWorkingDescription': 'Agenten, Zeitpläne, Terminals und der Fernzugriff laufen weiter, wenn OpenChamber geschlossen ist.',
+  'settings.openchamber.desktopNetwork.field.keepWorkingAppImage': 'Für AppImage-Builds nicht verfügbar',
+  'settings.openchamber.desktopNetwork.field.keepWorkingPolicy': 'Von deiner Administration deaktiviert',
+  'settings.openchamber.desktopNetwork.actions.quitAndStopServer': 'Beenden und Server stoppen',
+  'settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed': 'Die Einstellung für den Hintergrundserver konnte nicht gespeichert werden',
+  'settings.openchamber.desktopNetwork.error.restartServerFailed': 'Der Server konnte nicht neu gestartet werden',
   'settings.openchamber.desktopNetwork.field.launchAtLogin': 'OpenChamber beim Einloggen starten',
   'settings.openchamber.desktopNetwork.field.launchAtLoginDescription': 'Startet die App im Hintergrund ohne Öffnen eines Fensters. Verwenden Sie das Desktop-Statussymbol, um sie zu öffnen.',
+  'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription': 'Startet beim Anmelden nur den OpenChamber-Server, damit Agenten und Zeitpläne laufen, bevor du die App öffnest.',
   'settings.openchamber.desktopNetwork.field.minimizeToTrayAria': 'OpenChamber in die Systemleiste schließen',
   'settings.openchamber.desktopNetwork.field.minimizeToTray': 'In die Systemleiste schließen',
   'settings.openchamber.desktopNetwork.field.minimizeToTrayDescription': 'Lässt OpenChamber in der Systemleiste weiterlaufen, wenn das Hauptfenster geschlossen wird. Beim Minimieren bleibt das Fenster in der Taskleiste.',
@@ -2710,6 +2720,7 @@ export const settingsDict = {
   'settings.agents.page.permissionsEditor.actions.removeRuleAria': 'Regel entfernen',
   'settings.agents.page.permissionsEditor.actions.retry': 'Erneut versuchen',
   'settings.agents.page.permissionsEditor.state.loadFailed': 'Agenten-Berechtigungskonfiguration konnte nicht geladen werden.',
+  'settings.agents.page.state.loadFailed': 'Agentenkonfiguration konnte nicht geladen werden.',
   'settings.agents.page.permissionsEditor.toast.saveFailed': 'Berechtigungen konnten nicht gespeichert werden',
   'settings.openchamber.desktopNetwork.field.windowControls': 'Fenstersteuerungen',
   'settings.openchamber.desktopNetwork.field.windowControlsStyle': 'Stil',
@@ -2813,6 +2824,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.de,
   ...extensionsSettingsI18n.de,
   ...settingsLayoutI18n.de,
+  ...desktopServerSettingsI18n.de,
   ...mobileAppSettingsI18n.de,
   'settings.page.integrations.title': 'Integrationen',
   'settings.agents.page.field.steps': 'Max. Schritte',

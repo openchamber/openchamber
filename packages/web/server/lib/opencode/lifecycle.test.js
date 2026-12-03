@@ -885,6 +885,148 @@ describe('OpenCode lifecycle', () => {
       expect(runtime.scheduleBootstrapRetry(vi.fn())).toBe(false);
     });
 
+    describe('after a failed restart', () => {
+      const exitedProcess = () => ({ pid: null, exitCode: 1, signalCode: null, close: vi.fn(async () => {}) });
+      const failingSpawn = () => {
+        const child = createMockChild();
+        queueMicrotask(() => {
+          child.exitCode = 1;
+          child.emit('exit', 1, null);
+        });
+        return child;
+      };
+      const servingSpawn = () => {
+        const child = createMockChild();
+        queueMicrotask(() => child.stdout.emit('data', 'opencode server listening on http://127.0.0.1:45678\n'));
+        return child;
+      };
+      const crashedRuntime = (stateOverrides = {}) => {
+        globalThis.fetch = vi.fn(async () => ({ ok: false, json: async () => null }));
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        return createRuntime({}, { openCodeProcess: exitedProcess(), ...stateOverrides }, { ENV_EFFECTIVE_PORT: null });
+      };
+
+      it('keeps starting OpenCode at growing intervals until it comes up, then stops', async () => {
+        vi.useFakeTimers();
+        const outcomes = [false, false, false, false, false, false, true];
+        spawnMock.mockImplementation(() => (outcomes.shift() ? servingSpawn() : failingSpawn()));
+        const runtime = crashedRuntime();
+
+        // Each failed restart makes its two quick attempts 750 ms apart; the wait counts from its end.
+        const at = async (ms, spawns) => {
+          await vi.advanceTimersByTimeAsync(ms - Date.now());
+          expect(spawnMock).toHaveBeenCalledTimes(spawns);
+        };
+        vi.setSystemTime(0);
+        void runtime.triggerHealthCheck();
+        await at(2_000, 2);
+        expect(runtime.testState.openCodeProcess).toBeNull();
+        await at(5_500, 2);
+        await at(7_000, 4);
+        await at(21_000, 4);
+        await at(23_000, 6);
+        await at(52_000, 6);
+        await at(53_000, 7);
+        expect(runtime.testState.openCodeProcess).not.toBeNull();
+
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(spawnMock).toHaveBeenCalledTimes(7);
+        await runtime.testState.openCodeProcess.close();
+      });
+
+      it('starts the wait over at 5 seconds after OpenCode has come up once', async () => {
+        vi.useFakeTimers();
+        spawnMock.mockImplementation(failingSpawn);
+        const runtime = crashedRuntime();
+        void runtime.triggerHealthCheck();
+        await vi.advanceTimersByTimeAsync(23_000);
+        expect(spawnMock).toHaveBeenCalledTimes(6);
+
+        spawnMock.mockImplementation(servingSpawn);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(spawnMock).toHaveBeenCalledTimes(7);
+
+        spawnMock.mockImplementation(failingSpawn);
+        runtime.testState.openCodeProcess = exitedProcess();
+        runtime.testState.openCodePort = null;
+        void runtime.triggerHealthCheck();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(spawnMock).toHaveBeenCalledTimes(9);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(spawnMock).toHaveBeenCalledTimes(11);
+      });
+
+      it('lets Restart OpenCode start it during the wait without a second start when the wait ends', async () => {
+        vi.useFakeTimers();
+        spawnMock.mockImplementation(failingSpawn);
+        const runtime = crashedRuntime();
+        void runtime.triggerHealthCheck();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(spawnMock).toHaveBeenCalledTimes(2);
+
+        spawnMock.mockImplementation(servingSpawn);
+        const manual = runtime.restartOpenCode('user-restart');
+        await vi.advanceTimersByTimeAsync(1_000);
+        await manual;
+        expect(spawnMock).toHaveBeenCalledTimes(3);
+
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(spawnMock).toHaveBeenCalledTimes(3);
+        await runtime.testState.openCodeProcess.close();
+      });
+
+      it('stops trying once the server shuts down', async () => {
+        vi.useFakeTimers();
+        spawnMock.mockImplementation(failingSpawn);
+        const runtime = crashedRuntime();
+        void runtime.triggerHealthCheck();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(spawnMock).toHaveBeenCalledTimes(2);
+
+        runtime.testState.isShuttingDown = true;
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(spawnMock).toHaveBeenCalledTimes(2);
+      });
+
+      it('adds no second retry chain when the first start is already being retried', async () => {
+        vi.useFakeTimers();
+        spawnMock.mockImplementation(failingSpawn);
+        const runtime = crashedRuntime({ openCodeProcess: null });
+        const bootstrap = vi.fn(async () => {
+          await runtime.bootstrapOpenCodeAtStartup();
+          runtime.scheduleBootstrapRetry(bootstrap, vi.fn());
+        });
+        const startup = bootstrap();
+        await vi.advanceTimersByTimeAsync(2_000);
+        await startup;
+        expect(spawnMock).toHaveBeenCalledTimes(2);
+
+        const manual = expect(runtime.restartOpenCode('user-restart')).rejects.toThrow();
+        await vi.advanceTimersByTimeAsync(2_000);
+        await manual;
+        expect(spawnMock).toHaveBeenCalledTimes(4);
+
+        // Once the waits reach a minute, one chain starts OpenCode once a minute, two attempts each.
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        const before = spawnMock.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(spawnMock.mock.calls.length - before).toBe(10);
+      });
+
+      it('leaves an external OpenCode that stopped answering alone', async () => {
+        vi.useFakeTimers();
+        const runtime = crashedRuntime({ openCodeProcess: null, isExternalOpenCode: true, openCodePort: 4096 });
+        const restart = expect(runtime.restartOpenCode()).rejects.toThrow('is not responding');
+        await vi.advanceTimersByTimeAsync(5_000);
+        await restart;
+        const probes = globalThis.fetch.mock.calls.length;
+
+        await vi.advanceTimersByTimeAsync(5 * 60_000);
+        expect(globalThis.fetch).toHaveBeenCalledTimes(probes);
+        expect(spawnMock).not.toHaveBeenCalled();
+      });
+    });
+
     it('does not retry a binary the user has to change, an external server or a shutdown', async () => {
       const rejected = Object.assign(new Error('binary not found'), { code: 'OPENCODE_BINARY_INVALID' });
       const cases = [

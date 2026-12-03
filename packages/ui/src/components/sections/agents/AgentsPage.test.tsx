@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { plugin } from 'bun';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -40,8 +40,10 @@ plugin({
 const { AgentsPage } = await import('./AgentsPage');
 const container = document.createElement('div');
 document.body.appendChild(container);
-const root = createRoot(container);
-afterEach(async () => { await act(async () => root.unmount()); fetchSpy.mockRestore(); browser.close(); });
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => { root = createRoot(container); });
+afterEach(async () => { await act(async () => root.unmount()); });
+afterAll(() => { fetchSpy.mockRestore(); browser.close(); });
 
 test('an agent catalog refresh during save preserves the newer blurred draft', async () => {
   let system = 'initial';
@@ -85,4 +87,125 @@ test('an agent catalog refresh during save preserves the newer blurred draft', a
   });
   expect(field.value).toBe('older');
   await act(async () => { writes[1].finish(); });
+});
+
+test('a newly selected agent cannot be edited until its config is read, so an early edit is never overwritten', async () => {
+  const pending = new Map<string, (description: string) => void>();
+  const writes: Array<{ name: string; description?: string | null; mode?: string }> = [];
+  const agent = (name: string) => ({ id: name, name, displayName: name, mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] });
+  useAgentsStore.setState({
+    selectedAgentName: 'first', agentsByDirectory: { __default__: [agent('first'), agent('second')] },
+    getAgentByName: (name: string) => useAgentsStore.getState().agentsByDirectory.__default__?.find((entry) => entry.name === name),
+    fetchAgentEntity: async (name: string) => new Promise((resolve) => {
+      pending.set(name, (description) => resolve({ source: 'json', scope: 'user', path: `/${name}.md`, legacy: false, config: { description } }));
+    }),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'json', path: '/config.json' }),
+    updateAgent: async (name, config) => {
+      writes.push({ name, description: config.description, mode: config.mode });
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  const descriptionField = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]');
+  const editable = () => descriptionField()?.closest('fieldset')?.disabled === false;
+  await act(async () => { pending.get('first')?.('First agent'); });
+  expect(descriptionField()?.value).toBe('First agent');
+  expect(editable()).toBe(true);
+
+  await act(async () => { useAgentsStore.setState({ selectedAgentName: 'second' }); });
+  expect(editable()).toBe(false);
+
+  await act(async () => { pending.get('second')?.('Second agent'); });
+  const field = descriptionField();
+  expect(editable()).toBe(true);
+  expect(field?.value).toBe('Second agent');
+
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  if (!field || !setValue) throw new Error('Missing description field');
+  await act(async () => { setValue.call(field, 'Edited second'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(writes).toEqual([{ name: 'second', description: 'Edited second', mode: 'subagent' }]);
+});
+
+test('an agent whose config could not be read says so and reads it again on Retry', async () => {
+  let reads = 0;
+  const writes: string[] = [];
+  const agent = { id: 'flaky', name: 'flaky', displayName: 'flaky', mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] };
+  useAgentsStore.setState({
+    selectedAgentName: 'flaky', agentsByDirectory: { __default__: [agent] },
+    getAgentByName: () => agent,
+    fetchAgentEntity: async () => {
+      reads += 1;
+      return reads === 1 ? null : { source: 'json', scope: 'user', path: '/flaky.md', legacy: false, config: { description: 'Read on retry' } };
+    },
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'json', path: '/config.json' }),
+    updateAgent: async (name) => {
+      writes.push(name);
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  const description = () => container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]');
+  expect(container.textContent).toContain('Could not load the agent config.');
+  expect(description()?.closest('fieldset')?.disabled).toBe(true);
+  await act(async () => { description()?.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(writes).toEqual([]);
+
+  const retry = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Retry'
+    && button.closest('fieldset') === null && button.parentElement?.textContent?.includes('agent config'));
+  await act(async () => { retry?.click(); });
+  expect(reads).toBe(2);
+  expect(container.textContent).not.toContain('Could not load the agent config.');
+  expect(description()?.closest('fieldset')?.disabled).toBe(false);
+  expect(description()?.value).toBe('Read on retry');
+});
+
+test('coming back from a new-agent draft waits for the agent to be read again before it can be edited', async () => {
+  const pending: Array<() => void> = [];
+  const agent = { id: 'kept', name: 'kept', displayName: 'kept', mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] };
+  useAgentsStore.setState({
+    selectedAgentName: 'kept', agentDraft: null, agentsByDirectory: { __default__: [agent] },
+    getAgentByName: (name: string) => (name === 'kept' ? agent : undefined),
+    fetchAgentEntity: async () => new Promise((resolve) => {
+      pending.push(() => resolve({ source: 'json', scope: 'user', path: '/kept.md', legacy: false, config: { description: 'Kept agent' } }));
+    }),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'json', path: '/config.json' }),
+    updateAgent: async () => ({ ok: true }),
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  const editable = () => container.querySelector('textarea[rows="2"]')?.closest('fieldset')?.disabled === false;
+  await act(async () => { pending.shift()?.(); });
+  expect(editable()).toBe(true);
+
+  await act(async () => { useAgentsStore.setState({ agentDraft: { name: 'fresh', scope: 'user', description: 'Draft text' }, selectedAgentName: 'fresh' }); });
+  await act(async () => { useAgentsStore.setState({ agentDraft: null, selectedAgentName: 'kept' }); });
+  expect(editable()).toBe(false);
+  await act(async () => { pending.shift()?.(); });
+  expect(editable()).toBe(true);
+  expect(container.querySelector<HTMLTextAreaElement>('textarea[rows="2"]')?.value).toBe('Kept agent');
+});
+
+test('a permission change saves while the agent config is still being read', async () => {
+  const writes: Array<{ name: string; keys: string[] }> = [];
+  const agent = { id: 'slow', name: 'slow', displayName: 'slow', mode: 'subagent' as const,
+    request: { settings: {}, headers: {}, body: {} }, hidden: false, permissions: [] };
+  useAgentsStore.setState({
+    selectedAgentName: 'slow', agentDraft: null, agentsByDirectory: { __default__: [agent] },
+    getAgentByName: () => agent,
+    fetchAgentEntity: async () => new Promise(() => {}),
+    fetchAgentPermissions: async () => ({ global: [], agent: [], effective: [], source: 'json', path: '/config.json' }),
+    updateAgent: async (name, config) => {
+      writes.push({ name, keys: Object.keys(config) });
+      return { ok: true };
+    },
+  });
+  await act(async () => { root.render(<I18nProvider><AgentsPage /></I18nProvider>); });
+  expect(container.querySelector('textarea[rows="2"]')?.closest('fieldset')?.disabled).toBe(true);
+  const deny = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Deny' && button.closest('fieldset') === null);
+  if (!deny) throw new Error('Missing a Deny permission choice');
+  await act(async () => { deny.click(); });
+  expect(writes).toEqual([{ name: 'slow', keys: ['permissions'] }]);
 });

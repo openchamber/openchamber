@@ -28,7 +28,7 @@ This package owns the browser build, Vite plugins, development launchers and web
   `check:packed-install` installs the packed tarball outside the repository
   with bun and npm, runs its checks with the installed package as the working
   directory so bare imports resolve as they do for its server, fails when that
-  resolves an unpatched zod or bun-pty or when a patched dependency is missing
+  resolves an unpatched zod or a bun-pty that drops output written before its first listener, or when a patched dependency is missing
   from the list, and runs in release and canary before publishing. It packs the
   SDK too and points the install at that tarball, because the web package
   depends on an SDK version that may not be on npm yet. Patches of UI
@@ -76,7 +76,8 @@ install resolved zod and bun-pty from npm without the patches, so the server
 rejected absent object keys and lost early terminal output there while desktop,
 Docker and development worked. Rewriting the server to work without each patch
 was the alternative: for zod that is 19 schemas, and nothing would stop the
-next schema from relying on the patch again; bun-pty has no such rewrite.
+next schema from relying on the patch again. bun-pty's fix landed upstream in
+0.6.2, so it needs no patch now; it stays bundled, which costs nothing.
 
 ### Why locale imports are sliced and not bundled whole
 

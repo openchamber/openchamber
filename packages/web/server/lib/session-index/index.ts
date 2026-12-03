@@ -34,6 +34,7 @@ export interface SessionIndexDependencies {
   getSession: (sessionID: string) => Promise<JsonValue | null>;
   readArchiveOverlay: () => Promise<ArchiveOverlay>;
   onEntry?: (entry: IndexedSession) => void;
+  onStale?: () => void;
   refreshDelayMs?: number;
   refreshConcurrency?: number;
   maxPages?: number;
@@ -123,6 +124,7 @@ export function createSessionIndex({
   getSession,
   readArchiveOverlay,
   onEntry = () => {},
+  onStale = () => {},
   refreshDelayMs = 250,
   refreshConcurrency = 6,
   maxPages = 10_000,
@@ -199,7 +201,10 @@ export function createSessionIndex({
       const batch = [...dirty];
       dirty.clear();
       const complete = await refreshInto(entries, walk, batch);
-      if (!complete && walk === generation && state === 'ready') state = 'stale';
+      if (!complete && walk === generation && state === 'ready') {
+        state = 'stale';
+        onStale();
+      }
     }
   };
 

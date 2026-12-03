@@ -5,7 +5,7 @@ import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 // tsconfig does not load bun-test's mock matcher types, so existing tests track
 // calls via plain arrays rather than `toHaveBeenCalled*`).
 let resolveRootImpl: (directory: string) => string | Promise<string> = (directory) => directory;
-let statusImpl: (directory: string) => { current: string } = () => ({ current: 'HEAD' });
+let statusImpl: (directory: string) => { current?: string; isClean?: boolean } = () => ({ current: 'HEAD' });
 let checkoutsImpl: () => Array<{ path: string; branch: string }> = () => [];
 let defaultBranchesImpl: () => Record<string, string> | undefined = () => undefined;
 
@@ -25,7 +25,7 @@ mock.module('@/lib/gitApi', () => ({
   git: { worktree: { list: () => Promise.resolve(checkoutsImpl()) } },
 }));
 
-const { canDeleteWorktreeBranch, canDeleteWorktreeWithoutConfirm, getRootBranch, invalidateResolvedProjectRootCache } = await import('./worktreeStatus');
+const { canDeleteWorktreeBranch, canDeleteWorktreeWithoutConfirm, checkUncommittedChanges, getRootBranch, invalidateResolvedProjectRootCache } = await import('./worktreeStatus');
 
 describe('worktreeStatus.canDeleteWorktreeBranch', () => {
   const worktree = { path: '/repo-wt', branch: 'main' };
@@ -73,6 +73,24 @@ describe('worktreeStatus.canDeleteWorktreeWithoutConfirm', () => {
     expect(canDeleteWorktreeWithoutConfirm({ isDirty: false, ahead: 0, upstream: null })).toBe(false);
     expect(canDeleteWorktreeWithoutConfirm({ isDirty: false, upstream: 'origin/feature' })).toBe(false);
     expect(canDeleteWorktreeWithoutConfirm(undefined)).toBe(false);
+  });
+});
+
+describe('worktreeStatus.checkUncommittedChanges', () => {
+  test('reports a failed status read as failed, never as clean', async () => {
+    statusImpl = (directory) => {
+      if (directory === '/wt-b') throw new Error('connection dropped');
+      return { isClean: true };
+    };
+    const check = await checkUncommittedChanges(['/wt-a', '/wt-b']);
+    expect(check.outcome).toBe('failed');
+    expect(check.statusByPath.get('/wt-a')?.isDirty).toBe(false);
+  });
+
+  test('reports dirty when any worktree has uncommitted changes, clean otherwise', async () => {
+    statusImpl = (directory) => ({ isClean: directory !== '/wt-b' });
+    expect((await checkUncommittedChanges(['/wt-a', '/wt-b'])).outcome).toBe('dirty');
+    expect((await checkUncommittedChanges(['/wt-a'])).outcome).toBe('clean');
   });
 });
 

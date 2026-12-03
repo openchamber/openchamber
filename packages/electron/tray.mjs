@@ -55,7 +55,7 @@ export const createTrayLocaleRouter = (applyLocale) => {
   };
 };
 
-export const createTrayController = ({ idleIconPath, unseenIconPath, breathIconPaths, statusIconPaths, onAction, locale: initialLocale }) => {
+export const createTrayController = ({ idleIconPath, unseenIconPath, breathIconPaths, statusIconPaths, onAction, locale: initialLocale, serverService = () => false }) => {
   let tray = null;
   let locale = normalizeMenuLocale(initialLocale);
   let lastSnapshot = null;
@@ -126,7 +126,7 @@ export const createTrayController = ({ idleIconPath, unseenIconPath, breathIconP
   };
 
   const buildMenu = (snapshot) => {
-    const menu = Menu.buildFromTemplate(buildTrayMenuTemplate(snapshot, { onAction, statusIcons, locale }));
+    const menu = Menu.buildFromTemplate(buildTrayMenuTemplate(snapshot, { onAction, statusIcons, locale, serverService: serverService() }));
     menu.on('menu-will-show', () => onAction({ type: 'menu-opened' }));
     return menu;
   };

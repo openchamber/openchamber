@@ -40,6 +40,32 @@ export function registerSessionDirectory(sessionID: string, directory: string) {
   _registerSessionDirectory?.(sessionID, directory)
 }
 
+export function subscribeSyncSessionLists(listener: () => void): () => void {
+  const stores = _childStores
+  if (!stores) return () => {}
+  const watched = new Map<string, () => void>()
+  const attach = () => {
+    for (const [directory, store] of stores.children) {
+      if (watched.has(directory)) continue
+      let sessions = store.getState().session
+      watched.set(directory, store.subscribe((state) => {
+        if (state.session === sessions) return
+        sessions = state.session
+        listener()
+      }))
+    }
+  }
+  attach()
+  const stopRegistry = stores.subscribeRegistry(() => {
+    attach()
+    listener()
+  })
+  return () => {
+    stopRegistry()
+    for (const stop of watched.values()) stop()
+  }
+}
+
 export function getSyncChildStores(): ChildStoreManager {
   if (!_childStores) throw new Error("ChildStoreManager not initialized — is SyncProvider mounted?")
   return _childStores

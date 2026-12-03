@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isMessageSearchEnabled } from './settings-helpers.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
-import type { SettingsRuntimeDependencies } from './settings-runtime.js';
 import type { PreferenceFields } from './settings-files.js';
 import { SettingsWriteConflict } from './settings-file-state.js';
 import type { SettingsFileChange, createSettingsFileState } from './settings-file-state.js';
@@ -16,13 +15,18 @@ import {
 const MANAGED_PLUGIN_SETTING = /^agent[A-Z]\w*ToolEnabled$/;
 const MANAGED_PLUGIN_SETTINGS_KEYS = new Set(['fallbackModel', 'accountSwitchProviders']);
 
+export interface SettingsChangeHandlers {
+  onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;
+  onMessageSearchEnabledChanged?: (enabled: boolean) => void;
+  onPermissionDefaultModeChanged?: (mode: SettingsDocument[string]) => void;
+  onLastDirectoryChanged?: (directory: SettingsDocument[string]) => void;
+  onOutboundProxyChanged?: (url: SettingsDocument[string]) => void;
+}
+
 export const createRuntimeSettingsApplier = ({
   onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-  onPermissionDefaultModeChanged, onLastDirectoryChanged,
-}: Required<Pick<SettingsRuntimeDependencies,
-  'onManagedPluginSettingsChanged' | 'onMessageSearchEnabledChanged'
-  | 'onPermissionDefaultModeChanged' | 'onLastDirectoryChanged'
->>) => async (previous: SettingsDocument, next: SettingsDocument, changedKeys: string[]) => {
+  onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged,
+}: Required<SettingsChangeHandlers>) => async (previous: SettingsDocument, next: SettingsDocument, changedKeys: string[]) => {
   if (changedKeys.some((key) => MANAGED_PLUGIN_SETTING.test(key) || MANAGED_PLUGIN_SETTINGS_KEYS.has(key))) {
     await Promise.resolve(onManagedPluginSettingsChanged(next)).catch((error) => {
       console.warn('Failed to refresh the managed OpenCode config:', error?.message ?? error);
@@ -33,6 +37,7 @@ export const createRuntimeSettingsApplier = ({
     onPermissionDefaultModeChanged(next.permissionDefaultMode);
   }
   if (changedKeys.includes('lastDirectory') && next.lastDirectory !== previous.lastDirectory) onLastDirectoryChanged(next.lastDirectory);
+  if (changedKeys.includes('outboundProxyUrl')) onOutboundProxyChanged(next.outboundProxyUrl);
 };
 
 const SNAPSHOT_ATTEMPTS = 3;

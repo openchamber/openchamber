@@ -125,7 +125,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const fileEditorExtensions = useFileEditorExtensions({ editor, fileComments, fileLanguage, mobileKeyboard, scope, tabs, themes, files, git, isMobile, t });
   const fileAssets = useFileAssets({ draft, fileDocument, fileKinds, fileSaving, scope, tabs, viewModes, files, isMobile, runtime, t });
   const artifacts = useArtifactPreview({
-    draft, fileAssets, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes,
+    draft, fileAssets, fileSaving, fileDocument, fileFreshness, fileKinds, imageFullscreen, imageNavigation, layout, tabs, viewModes,
     files, t,
   });
   useFileImageLoading({ fileDocument, fileKinds, scope, tabs, files, t });
@@ -147,7 +147,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   });
   const htmlContent = () => renderFileHtmlPreview({ fileAssets, fileDocument, tabs, runtime, t });
   const sourceEditor = () => renderFileSourceEditor({
-    draft, editor, fileComments, fileDocument, fileEditorExtensions, fileKinds, filePreviewRendering, mobileKeyboard,
+    draft, editor, fileSaving, fileComments, fileDocument, fileEditorExtensions, fileKinds, filePreviewRendering, mobileKeyboard,
     navigationMask, isMobile, t, visible,
   });
   const extensionNotice = renderFileExtensionNotice({ fileCanvas, fileKinds, t });

@@ -43,6 +43,7 @@
     "ensure:electron": "node ./scripts/ensure-electron.mjs",
     "prepare:opencode-server": "bun ./scripts/prepare-opencode-server.mjs",
     "prepare:ripgrep": "node ./scripts/prepare-ripgrep.mjs",
+    "build:notifier": "node ./scripts/build-notifier.mjs",
     "verify:opencode-server": "node ./scripts/verify-opencode-server.mjs --staged",
     "verify:opencode-server:packaged": "node ./scripts/verify-opencode-server.mjs --packaged",
     "verify:linux-appimage": "node ./scripts/verify-linux-appimage.mjs",
@@ -55,7 +56,7 @@
     "test:linux-desktop": "node --test ./linux-autostart.test.mjs ./linux-desktop-entry.test.mjs && node ./scripts/smoke-linux-app-discovery.mjs && node ./scripts/smoke-path-open-utils.mjs",
     "updater:e2e:fixture": "node ./scripts/updater-e2e-fixture.mjs",
     "verify:update-manifest": "node ./scripts/verify-update-manifest.mjs",
-    "package": "bun run build:web-assets && bun run prepare:opencode-server && bun run prepare:ripgrep && bun run bundle:main && bun run rebuild:native && node ./scripts/package.mjs",
+    "package": "bun run build:web-assets && bun run prepare:opencode-server && bun run prepare:ripgrep && bun run build:notifier && bun run bundle:main && bun run rebuild:native && node ./scripts/package.mjs",
     "finalize:latest-yml": "node ./scripts/finalize-latest-yml.mjs",
     "type-check": "node --check ./entry.mjs && node --check ./early-startup.mjs && node --check ./main.mjs && node --check ./preload.cjs && node --check ./browser-panel-preload.cjs",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives --ignore-pattern 'resources/**' ."
@@ -78,6 +79,9 @@
       "dist-bundle/entry.mjs",
       "dist-bundle/main.mjs",
       "dist-bundle/early-startup.mjs",
+      "dist-bundle/service.mjs",
+      "dist-bundle/agent.mjs",
+      "dist-bundle/server-build.json",
       "preload.cjs",
       "browser-panel-preload.cjs",
       "!**/node_modules/**/*.{ts,mts,cts,tsx}",
@@ -126,6 +130,10 @@
       {
         "from": "resources/ripgrep",
         "to": "ripgrep"
+      },
+      {
+        "from": "resources/notifier",
+        "to": "notifier"
       }
     ],
     "afterPack": "scripts/after-pack.cjs",
@@ -137,6 +145,12 @@
     "npmRebuild": false,
     "mac": {
       "category": "public.app-category.developer-tools",
+      "extraFiles": [
+        {
+          "from": "resources/notifier-macos",
+          "to": "Helpers"
+        }
+      ],
       "icon": "resources/icons/icon.icns",
       "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
       "extendInfo": {

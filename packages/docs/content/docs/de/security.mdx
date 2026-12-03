@@ -117,6 +117,18 @@ OpenChamber bringt einige öffentliche Skill-Kataloge mit (Anthropic, OpenAI, Cu
 
 Die Einstellungen bieten dann nur Kataloge an, die Personen selbst hinzufügen, und OpenChamber lädt keinen integrierten, auch nicht auf direkte Anfrage. Eine Umgebungsvariable gibt es dafür nicht, da Nutzer diese selbst setzen können.
 
+### Den Desktop-Server nicht im Hintergrund laufen lassen
+
+Die Desktop-App lässt ihren Server weiterlaufen, wenn man sie beendet, damit Agenten, Zeitpläne und der Fernzugriff weiterarbeiten. Damit der Server mit der App endet, schalte das in der Richtliniendatei ab. Das funktioniert mit und ohne Enterprise-Modus.
+
+```json
+{
+  "desktopBackgroundServer": false
+}
+```
+
+Die Einstellungen zeigen die Option dann als von der Administration deaktiviert, und beim Beenden der App stoppt auch der Server. Eine Umgebungsvariable gibt es dafür nicht, weil Nutzer sie selbst setzen können.
+
 ### Beispiele
 
 Die Richtliniendatei auf einem Mac ablegen. Führen Sie im Terminal als Administrator aus:
@@ -165,6 +177,7 @@ Zur Kontrolle öffnen Sie Einstellungen → Anbieter: Oben erscheint ein Hinweis
 
 ### Was sich ändert
 
+- Die Einstellung für ausgehende Proxys ist nicht verfügbar. Der Server verwendet den Proxy aus seiner Startumgebung.
 - Modellanbieter kommen nur aus Ihrer OpenCode-Konfiguration. Einen Anbieter verbinden, sich bei einem anmelden, einen Schlüssel hinzufügen oder einen eigenen Anbieter anlegen ist in OpenChamber ausgeschaltet; bestehende Konten entfernen oder wechseln funktioniert weiter. Das schließt nur den Weg über die App; die eigentliche Sperre ist die unten beschriebene OpenCode-Richtlinie. Die Anmeldung bei einem MCP-Server aus Ihrer OpenCode-Konfiguration funktioniert weiter, denn sie erreicht diesen Server und keinen Modellanbieter.
 - [Klassifizierungsanbieter (Jev)](/de/classification-providers/) bleiben aus, auch ein eigener Endpunkt, den jemand in den Einstellungen einträgt. Sicherheitsnetz und Auto werden nicht angeboten, und Sitzungen in Arbeit bekommen keinen Hinweis „scheint erledigt“. Um Jev über Ihre eigene Infrastruktur zu nutzen, legen Sie einen Endpunkt mit `jev` in der Richtliniendatei oder mit `OPENCHAMBER_JEV_URL` fest (dazu `OPENCHAMBER_JEV_MODEL` und, falls er einen braucht, `OPENCHAMBER_JEV_API_KEY`). Er wird zur Voreinstellung, lässt sich weiterhin ausschalten, und etwas anderes kann nicht gewählt werden.
 - Vorlesen über OpenAI ist aus. Ein eigener Server für Sprachausgabe oder Transkription muss auf demselben Rechner laufen. Lokale Stimmen und lokale Diktiermodelle funktionieren weiter.
