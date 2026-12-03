@@ -161,7 +161,7 @@ const accountSchema: z.ZodType<TrackerAccount> = z.object({
 
   status: z.enum(['valid', 'invalid']).optional().catch(undefined),
   invalidReason: z.string().trim().min(1).max(256).optional().catch(undefined),
-  method: z.enum(['oauth', 'token']).optional().catch(undefined),
+  method: z.enum(['oauth', 'token', 'service']).optional().catch(undefined),
 });
 
 

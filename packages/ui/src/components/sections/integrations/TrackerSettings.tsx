@@ -105,9 +105,11 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
     setIsWaiting(false);
   }, []);
 
+  const signsInThroughService = Boolean(extension?.tracker.login);
+  const needsRead = signsInThroughService || !hasChecked;
   React.useEffect(() => {
-    if (trackers && !hasChecked) void refreshTrackerStatus(trackers, providerId);
-  }, [hasChecked, providerId, refreshTrackerStatus, trackers]);
+    if (trackers && needsRead) void refreshTrackerStatus(trackers, providerId, signsInThroughService ? { force: true } : undefined);
+  }, [needsRead, providerId, refreshTrackerStatus, signsInThroughService, trackers]);
 
   React.useEffect(() => stopWaiting, [stopWaiting]);
 
@@ -280,6 +282,15 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const account = status?.connected ? status.account ?? null : null;
   const user = account?.user;
   const storedAccounts = status?.accounts ?? [];
+  const removable = (connected && account?.method !== 'service') || storedAccounts.some((entry) => entry.method !== 'service');
+  const serviceLogin = extension?.tracker.login ?? null;
+  const serviceNote = !serviceLogin || connected
+    ? null
+    : status?.error
+      ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{status.error}</p>
+      : hasChecked && storedAccounts.length === 0
+        ? <p className="typography-meta text-muted-foreground">{serviceLogin.hint}</p>
+        : null;
   const needsAttention = account?.status === 'invalid' || (!connected && storedAccounts.some((entry) => entry.status === 'invalid'));
   const otherAccounts = capabilities.multipleAccounts && status?.connected
     ? (status.accounts ?? []).filter((entry) => !entry.current)
@@ -430,7 +441,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           {t('settings.common.actions.cancel')}
         </Button>
       ) : null}
-      {connected || storedAccounts.length > 0 ? (
+      {removable ? (
         <Button type="button" size="sm" variant="destructive" onClick={() => void disconnect()} disabled={isBusy}>
           {t(copy.disconnect)}
         </Button>
@@ -536,10 +547,11 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
           </div>
         ) : canConnect ? (
           <>
+            {serviceNote}
             {connectForms}
             {connectButtons}
           </>
-        ) : (
+        ) : serviceLogin ? serviceNote : (
           <p className="typography-meta text-muted-foreground">{t(copy.unsupportedSignIn, { provider })}</p>
         )}
       </div>

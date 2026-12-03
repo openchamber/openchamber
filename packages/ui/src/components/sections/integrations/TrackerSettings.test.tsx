@@ -366,4 +366,61 @@ describe('TrackerSettings', () => {
     expect(buttonLabels()).toContain('Add account');
     expect(pollTick).toBeNull();
   });
+
+  test('a tracker the extension signs in shows its hint while signed out, and its account without Disconnect', async () => {
+    const hint = 'Connect your account in the YouTrack panel';
+    const serviceOnly = extensionOf({ ...tokenAndOauth, authMethods: [], token: undefined, oauth: undefined, login: { hint } });
+    status = { connected: false, connect: { ...connect, instance: 'https://yt.example.com' } };
+    await mount(youtrack({ authMethods: [] }), serviceOnly);
+    expect(container.textContent).toContain(hint);
+    expect(container.textContent).not.toContain('Update OpenChamber');
+    expect(buttonLabels()).not.toContain('Connect');
+    expect(buttonLabels()).not.toContain('Disconnect');
+
+    await act(async () => { root?.unmount(); });
+    root = undefined;
+    useTrackerAuthStore.getState().resetForRuntimeSwitch();
+    // A status the service could not answer is no sign-out: the card says what failed instead of the hint.
+    statusFailures = 1;
+    await mount(youtrack({ authMethods: [] }), serviceOnly);
+    expect(container.textContent).toContain('offline');
+    expect(container.textContent).not.toContain(hint);
+    expect(container.textContent).not.toContain('Update OpenChamber');
+
+    await act(async () => { root?.unmount(); });
+    root = undefined;
+    useTrackerAuthStore.getState().resetForRuntimeSwitch();
+    await mount(youtrack({ authMethods: [] }), serviceOnly);
+    expect(container.textContent).toContain(hint);
+    // Signing in happens in the extension, so the card asks again each time it opens.
+    await act(async () => { root?.unmount(); });
+    root = undefined;
+    const signedIn = { id: 'u-9', name: 'Mona', user: { name: 'Mona', avatarUrl: null }, current: true, status: 'valid' as const, method: 'service' as const };
+    status = { connected: true, account: signedIn, accounts: [signedIn], connect: { ...connect, instance: 'https://yt.example.com' } };
+    await mount(youtrack({ authMethods: [] }), serviceOnly);
+    expect(container.textContent).toContain('Mona');
+    expect(container.textContent).not.toContain(hint);
+    expect(buttonLabels()).not.toContain('Disconnect');
+    expect(calls).toContain('mapping:ext-youtrack');
+
+    await act(async () => { root?.unmount(); });
+    root = undefined;
+    useTrackerAuthStore.getState().resetForRuntimeSwitch();
+    // A written-off token account beside the extension's sign-in is still removed here.
+    const writtenOff = { id: 'u-1', name: 'Old token', user: { name: 'Old token', avatarUrl: null }, current: false, status: 'invalid' as const, method: 'token' as const };
+    status = { connected: true, account: signedIn, accounts: [writtenOff, signedIn], connect: { ...connect, instance: 'https://yt.example.com' } };
+    const tokenAndLogin = extensionOf({ ...tokenAndOauth, authMethods: ['token'], oauth: undefined, login: { hint } });
+    await mount(youtrack({ authMethods: ['token'] }), tokenAndLogin);
+    await click('Disconnect');
+    expect(calls).toContain('disconnect:ext-youtrack');
+
+    await act(async () => { root?.unmount(); });
+    root = undefined;
+    useTrackerAuthStore.getState().resetForRuntimeSwitch();
+    // A card account pins the server, so signing in to the extension is not the way back: the hint stays off.
+    status = { connected: false, accounts: [writtenOff], connect: { ...connect, instance: 'https://yt.example.com' } };
+    await mount(youtrack({ authMethods: ['token'] }), tokenAndLogin);
+    expect(container.textContent).toContain('Account needs attention');
+    expect(container.textContent).not.toContain(hint);
+  });
 });

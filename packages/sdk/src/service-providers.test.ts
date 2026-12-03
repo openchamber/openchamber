@@ -456,10 +456,19 @@ describe('tracker provider contract', () => {
     expect(readTrackerProviderRequest(call({ input: [] }))).toBeNull();
   });
 
-  test('the nine methods, the two writes and their deadlines', () => {
+  test('only auth.status may come with no instance', () => {
+    const status = { method: 'auth.status', session: { ...session, instance: null, account: null }, input: {} };
+    expect(readTrackerProviderRequest(call(status))?.session).toEqual({ instance: null, handle: 'h-1', account: null });
+    expect(readTrackerProviderRequest(call({ ...status, session: { ...status.session, instance: 'https://youtrack.example.com' } }))?.session.instance).toBe('https://youtrack.example.com');
+    expect(readTrackerProviderRequest(call({ ...status, session: { ...status.session, instance: '' } }))).toBeNull();
+    expect(readTrackerProviderRequest(call({ session: { ...session, instance: null } }))).toBeNull();
+  });
+
+  test('the ten methods, the two writes and their deadlines', () => {
     expect(TRACKER_PROVIDER_METHODS).toEqual([
-      'auth.probe', 'auth.verify', 'items.list', 'items.get', 'items.updateState', 'items.liveSummaries', 'states.list', 'containers.list', 'comments.create',
+      'auth.probe', 'auth.verify', 'auth.status', 'items.list', 'items.get', 'items.updateState', 'items.liveSummaries', 'states.list', 'containers.list', 'comments.create',
     ]);
+    expect(trackerProviderTimeoutMs('auth.status')).toBe(15_000);
     expect(TRACKER_PROVIDER_WRITE_METHODS).toEqual(['items.updateState', 'comments.create']);
     expect(isTrackerProviderMethod('items.list')).toBe(true);
     expect(isTrackerProviderMethod('listIssues')).toBe(false);
@@ -507,6 +516,10 @@ describe('tracker provider contract', () => {
     };
     expect(schemas.data['auth.verify'].safeParse({ account: { id: 'u-1', login: 'mona', name: 'Mona' } }).success).toBe(true);
     expect(schemas.data['auth.verify'].safeParse({ account: { id: 'u-1', login: null } }).success).toBe(true);
+    expect(schemas.data['auth.status'].safeParse({ account: { id: 'u-1', login: 'mona' }, instance: 'https://youtrack.example.com' }).success).toBe(true);
+    expect(schemas.data['auth.status'].safeParse({ account: null }).success).toBe(true);
+    expect(schemas.data['auth.status'].safeParse({}).success).toBe(false);
+    expect(schemas.data['auth.status'].safeParse({ account: null, instance: '' }).success).toBe(false);
     expect(schemas.data['auth.verify'].safeParse({ account: { id: '', login: 'mona' } }).success).toBe(false);
     expect(schemas.data['auth.probe'].safeParse({ supported: false, message: 'Not a YouTrack server' }).success).toBe(true);
     expect(schemas.data['items.list'].safeParse({ items: [summary], cursor: null, hasMore: false }).success).toBe(true);
