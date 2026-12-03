@@ -54,6 +54,9 @@ turn projection and scroll-follow policy.
   neighbouring visible turns continuous. Linked-item display parts preserve
   their context identity and stay client-only; their backing data stays outside
   the ordinary file shape. Provider descriptor changes refresh chip labels.
+  File range deduplication compares against code comments when a message has
+  them. Hashing every attachment URL, even against an empty set, flattened
+  large inline image strings in V8 during session switches.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.
