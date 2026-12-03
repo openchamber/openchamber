@@ -1,5 +1,9 @@
 # Hosted surface selection
 
+Electron shell identity and the native alpha-channel capability are read by
+`desktopRuntime.ts`; shared theme rendering uses that capability without
+importing desktop settings or transport code.
+
 ## Ownership
 
 `runtimeSurface.ts` owns the choice between the mobile and desktop app shells in a hosted browser. It stamps the answer on `window` at boot, and every `isMobileSurfaceRuntime()` caller reads that answer. Capacitor, Electron and VS Code have fixed surfaces and skip the heuristic. The live tablet layout inside the mobile shell belongs to `useTabletLayout` in `device.ts`.

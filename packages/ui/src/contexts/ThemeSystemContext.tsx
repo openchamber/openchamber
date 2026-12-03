@@ -8,6 +8,8 @@ import React, {
 import { z } from 'zod';
 import type { Theme, ThemeMode } from '@/types/theme';
 import { isDesktopLocalOriginActive, isDesktopShell as detectDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
+import { isDesktopTransparentWindow } from '@/lib/desktopRuntime';
+import { hasWindowSurfaceAlpha, opaqueWindowTheme } from '@/lib/theme/transparency';
 import { setDesktopWindowTheme } from '@/lib/desktopNative';
 import { CSSVariableGenerator } from '@/lib/theme/cssGenerator';
 import { type SettingsSyncedDetail, getSettingsReadRevision, updateDesktopSettings } from '@/lib/persistence';
@@ -196,7 +198,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     [availableThemes, getThemeByIdFromAvailable],
   );
 
-  const currentTheme = useMemo(() => {
+  const selectedTheme = useMemo(() => {
     if (isVSCode && vscodeTheme) {
       return vscodeTheme;
     }
@@ -210,6 +212,13 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       ? ensureThemeById(preferences.darkThemeId, 'dark')
       : ensureThemeById(preferences.lightThemeId, 'light');
   }, [ensureThemeById, isVSCode, preferences, systemPrefersDark, vscodeTheme]);
+
+  const backgroundOpacity = !isVSCode && isDesktopTransparentWindow() ? selectedTheme.config?.backgroundOpacity ?? 1 : null;
+  const currentTheme = useMemo(() => (
+    backgroundOpacity !== null && (backgroundOpacity < 1 || hasWindowSurfaceAlpha(selectedTheme))
+      ? opaqueWindowTheme(selectedTheme)
+      : selectedTheme
+  ), [backgroundOpacity, selectedTheme]);
 
   const reloadCustomThemes = useCallback(async () => {
     if (typeof window === 'undefined' || isVSCode) {
@@ -357,7 +366,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       return;
     }
     const restoreTransitions = suppressTransitionsForThemeSwitch();
-    cssGenerator.apply(currentTheme);
+    cssGenerator.apply(currentTheme, backgroundOpacity);
     applyVSCodeRuntimeClass(isVSCode);
     updateBrowserChrome(currentTheme);
 
@@ -367,7 +376,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     root.style.setProperty('color-scheme', currentTheme.metadata.variant);
 
     return restoreTransitions;
-  }, [applyVSCodeRuntimeClass, cssGenerator, currentTheme, isVSCode, updateBrowserChrome]);
+  }, [applyVSCodeRuntimeClass, backgroundOpacity, cssGenerator, currentTheme, isVSCode, updateBrowserChrome]);
 
   useEffect(() => {
     if (preferences.themeMode !== 'system' || typeof window === 'undefined') {

@@ -64,6 +64,14 @@ export function toHexColor(value: string): string | null {
   return color.a < 1 ? `${hexColor(color)}${Math.round(color.a * 255).toString(16).padStart(2, '0')}` : hexColor(color);
 }
 
+export function opaqueColor(value: string): string {
+  if (/^rgb\(from .+ r g b \/ 1\)$/.test(value)) return value;
+  const color = parseColor(value);
+  if (color) return hexColor(color);
+  if (/^[a-z]+$/i.test(value) && value.toLowerCase() !== 'transparent') return value;
+  return `rgb(from ${value} r g b / 1)`;
+}
+
 export function withOpacity(value: string, alpha: number): string {
   const color = parseColor(value);
   return color ? `${hexColor(color)}${Math.round(alpha * 255).toString(16).padStart(2, '0')}` : `color-mix(in srgb, ${value} ${alpha * 100}%, transparent)`;
