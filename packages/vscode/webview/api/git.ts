@@ -299,7 +299,7 @@ export const createVSCodeGitAPI = (): GitAPI => ({
       directory,
       method: 'POST',
       ...(payload || {}),
-    }, payload.createCommand ? { timeoutMs: 0 } : undefined);
+    }, { timeoutMs: 0 });
   },
 
   deleteGitWorktree: async (directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> => removeWorktreeThroughBridge(directory, payload),
