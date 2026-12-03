@@ -57,6 +57,20 @@ describe('markdownToPlainText', () => {
     expect(kept).not.toContain('\uE000');
   });
 
+  test('closes a fence on a CRLF line and formats the prose after it', () => {
+    expect(markdownToPlainText('```\r\na_b\r\n```\r\n**Then** run.')).toBe('a_b Then run.');
+  });
+
+  test('drops fenced blocks before the source bound, keeping the prose around them', () => {
+    const longFence = `\`\`\`py\n${'value_x = load_config(user_id)\n'.repeat(400)}\`\`\``;
+    expect(markdownToPlainText(`Changed **/*.ts and snake_case_name.\n\n${longFence}\n\nAll **tests** pass.`, { fences: 'drop' }))
+      .toBe('Changed **/*.ts and snake_case_name. All tests pass.');
+    expect(markdownToPlainText('Kept `run_task_x`.\r\n~~~\r\ncode\r\n~~~\r\nDone.', { fences: 'drop' })).toBe('Kept run_task_x. Done.');
+    expect(markdownToPlainText('- ```sh\n  echo ok\n  ```\n**Then** run.', { fences: 'drop' })).toBe('Then run.');
+    expect(markdownToPlainText('intro\n```\nnever closed **x**', { fences: 'drop' })).toBe('intro');
+    expect(markdownToPlainText('~~~md\n```js\ninner_b\n```\n~~~\nafter', { fences: 'drop' })).toBe('after');
+  });
+
   test('keeps the body of a fence the source bound cut open', () => {
     expect(markdownToPlainText('```ts\nconst a_b = 1; // <!-- keep -->')).toBe('const a_b = 1; // <!-- keep -->');
     expect(markdownToPlainText('intro\n```\nbody_x **bold**')).toBe('intro body_x **bold**');
@@ -73,6 +87,8 @@ describe('markdownToPlainText', () => {
     expect(markdownToPlainText('Exit status:\n2. Retry only on timeout.')).toBe('Exit status: 2. Retry only on timeout.');
     expect(markdownToPlainText('    - indented code item')).toBe('- indented code item');
     expect(markdownToPlainText('* * *')).toBe('');
+    expect(markdownToPlainText('Summary:\n- parent\n    - child_one\n    - child two\n\t- tabbed')).toBe('Summary: parent child_one child two tabbed');
+    expect(markdownToPlainText('Intro line\n    - stays literal')).toBe('Intro line - stays literal');
   });
 
   test('keeps a private-use sentinel the text itself contains', () => {

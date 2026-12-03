@@ -3,6 +3,7 @@ import type { Part, Session } from '@openchamber/ui/lib/opencode/model';
 import { getBtwOriginalSessionID } from '@openchamber/ui/lib/sessionBtwMetadata';
 import type { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
 import type { SyncEvent } from '@openchamber/ui/lib/opencode/events';
+import { markdownToPlainText } from '@openchamber/ui/lib/markdownText';
 
 export type FindPageItem = typeof findMessagePageItem;
 
@@ -96,3 +97,12 @@ export async function findNotificationReply(
     return null;
   }
 }
+
+const DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH = 250;
+
+export const prepareNotificationLastMessage = (message: string, settings: { maxLastMessageLength: number }): string => {
+  const { maxLastMessageLength } = settings;
+  const maxLength = Number.isFinite(maxLastMessageLength) && maxLastMessageLength > 0 ? maxLastMessageLength : DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH;
+  const text = markdownToPlainText(message, { fences: 'drop' });
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength)}...`;
+};

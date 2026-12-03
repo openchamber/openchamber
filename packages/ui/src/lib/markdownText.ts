@@ -1,5 +1,6 @@
 export const PLAIN_TEXT_SOURCE_CHARS = 4000;
 
+const LINE_BREAK = /\r\n?/g;
 const CONTAINER_MARKER = /^[ \t]*(?:>[ \t]?|(?:[*+-]|\d{1,9}[.)])(?:[ \t]+|$))/;
 const FENCE_OPEN = /^[ \t]*(`{3,}(?!`)[^`]*|~{3,}(?!~).*)$/;
 const FENCE_CLOSE = /^[ \t]*(?:>[ \t]?)*[ \t]*(`{3,}|~{3,})[ \t]*$/;
@@ -14,6 +15,8 @@ const BLOCK_MARKERS = [
     /^ {0,3}[*+-][ \t]+/gm,
 ];
 const BLOCK_MARKER_PASSES = 3;
+const LIST_ITEM = /^[ \t]*(?:[*+-]|\d{1,9}[.)])[ \t]+/;
+const NESTED_BULLET = /^(?: {4,}| {0,3}\t)[ \t]*[*+-][ \t]+/;
 const EMPHASIS_RUN = /\*+|_+/g;
 const WHITESPACE = /\s/u;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
@@ -182,6 +185,20 @@ const unwrapEmphasis = (text: string): string => {
     return output + text.slice(cursor);
 };
 
+const unwrapNestedBullets = (text: string): string => {
+    let inList = false;
+    return text.split('\n').map((line) => {
+        if (!line.trim()) {
+            return line;
+        }
+        if (inList && NESTED_BULLET.test(line)) {
+            return line.replace(NESTED_BULLET, '');
+        }
+        inList = LIST_ITEM.test(line) || (inList && /^[ \t]/.test(line));
+        return line;
+    }).join('\n');
+};
+
 const restorePlaceholders = (text: string, sentinel: string, codeBlocks: string[]): string => {
     let restored = text;
     for (let pass = 0; pass <= codeBlocks.length; pass += 1) {
@@ -196,16 +213,20 @@ const restorePlaceholders = (text: string, sentinel: string, codeBlocks: string[
     return restored;
 };
 
-export const markdownToPlainText = (text: string): string => {
-    const sentinel = plainTextSentinel(text);
+export const markdownToPlainText = (text: string, options: { fences?: 'keep' | 'drop' } = {}): string => {
+    let source = text.replace(LINE_BREAK, '\n');
+    if (options.fences === 'drop') {
+        source = protectFences(source, () => '').slice(0, PLAIN_TEXT_SOURCE_CHARS);
+    }
+    const sentinel = plainTextSentinel(source);
     const codeBlocks: string[] = [];
     const protect = (block: string) => `${sentinel}${codeBlocks.push(block) - 1}${sentinel}`;
 
-    const prose = protectInlineCode(protectFences(text, protect), protect)
+    const prose = protectInlineCode(protectFences(source, protect), protect)
         .replace(HTML_COMMENT, '')
         .replace(LINK_OR_IMAGE, '$1');
 
-    let blocks = prose;
+    let blocks = unwrapNestedBullets(prose);
     for (let pass = 0; pass < BLOCK_MARKER_PASSES; pass += 1) {
         const next = BLOCK_MARKERS.reduce((value, marker) => value.replace(marker, ''), blocks);
         if (next === blocks) {
