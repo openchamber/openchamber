@@ -11,6 +11,7 @@ import {
   GUEST_RESOLVE_ERROR_MAX,
   GUEST_CLIPBOARD_TEXT_MAX,
   GUEST_TOAST_MAX,
+  GUEST_TRACKER_TIMEOUT_MS,
   type GuestMessage,
   type HostMessage,
   type SessionSnapshot,
@@ -1083,15 +1084,15 @@ describe('connectHost', () => {
     host.dispose();
   });
 
-  test('gives tracker reads a budget past the generic timeout', async () => {
+  test('gives a tracker read past forty-five seconds a budget that still answers', async () => {
     jest.useFakeTimers();
     const parent = createFrame();
     const guest = createFrame();
     guest.parent = parent.parent;
-    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5, trackerTimeoutMs: 50 });
+    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5 });
     try {
       const pending = host.tracker.list();
-      jest.advanceTimersByTime(15);
+      jest.advanceTimersByTime(46_000);
       const posted = parent.posted.find((message) => message.type === 'tracker');
       if (posted?.type !== 'tracker') throw new Error('expected a tracker request');
       guest.dispatch(new MessageEvent('message', {
@@ -1111,18 +1112,22 @@ describe('connectHost', () => {
     }
   });
 
-  test('times out a tracker read when the host never answers', async () => {
+  test('times out a tracker read at the documented deadline when the host never answers', async () => {
     jest.useFakeTimers();
     const parent = createFrame();
     const guest = createFrame();
     guest.parent = parent.parent;
-    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5, trackerTimeoutMs: 10 });
+    const host = connectHost({ target: guest, acceptSource: () => true, requestTimeoutMs: 5 });
     try {
+      let settled = false;
       const pending = host.tracker.list().then(
         () => null,
         (error: HostRequestError) => error,
-      );
-      jest.advanceTimersByTime(10);
+      ).finally(() => { settled = true; });
+      jest.advanceTimersByTime(45_000);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      jest.advanceTimersByTime(GUEST_TRACKER_TIMEOUT_MS - 45_000);
       const error = await pending;
       expect(error).toBeInstanceOf(HostRequestError);
       if (error instanceof HostRequestError) expect(error.code).toBe('HOST_TIMEOUT');

@@ -124,6 +124,21 @@ describe('guest tracker reads', () => {
     expect(sent[1].payload).toEqual({ op: 'list', options: { containerId: longId } });
   });
 
+  test('client rejects a present but incomplete matching-op item', async () => {
+    const client = createGuestTrackerReadClient({
+      envelope: { channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION },
+      nextId: () => 't1',
+      send: async () => ({ op: 'get', result: { connected: true, item: { ...item, url: 'not-a-url' } } }),
+    });
+    await expect(client.get('PROJ-1')).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+  });
+
+  test('keeps an empty title and an empty field value', () => {
+    const blank = { ...item, title: '', fields: [{ id: 'f1', label: 'Due date', value: '' }] };
+    expect(guestTrackerResultSchema.safeParse({ op: 'list', result: { connected: true, items: [blank], cursor: null, hasMore: false } }).success).toBe(true);
+    expect(guestTrackerResultSchema.safeParse({ op: 'get', result: { connected: true, item: { ...blank, children: [blank] } } }).success).toBe(true);
+  });
+
   test('guard answers on the operation and the result shape', () => {
     expect(isGuestTrackerResult(listResult)).toBe(true);
     expect(isGuestTrackerResult({ op: 'list', result: { connected: false } })).toBe(true);

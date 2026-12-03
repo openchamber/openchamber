@@ -42,7 +42,7 @@ import {
   type ToastRequest,
   type GuestTrackerRequest,
 } from '@openchamber/sdk';
-import { guestTrackerRequestSchema, guestTrackerResultSchema } from '@openchamber/sdk/schemas';
+import { guestTrackerEnvelopeSchema, guestTrackerRequestSchema, guestTrackerResultSchema } from '@openchamber/sdk/schemas';
 
 import type { GuestFileProxyResult, GuestFileRequest } from '@/lib/guests/files';
 import type { GuestGenerateProxyResult } from '@/lib/guests/generate';
@@ -258,6 +258,11 @@ const errorResult = (id: string, error: string, code: HostRequestErrorCode = 'HO
   error,
   code,
 });
+
+export const refuseTrackerMessage = (data: unknown): HostMessage | null => {
+  const parsed = guestTrackerEnvelopeSchema.safeParse(data);
+  return parsed.success ? errorResult(parsed.data.id, 'Invalid tracker request.') : null;
+};
 
 const fileResult = (id: string, result: GuestFileProxyResult): HostMessage => (
   result.ok ? okResult(id, result.result) : errorResult(id, result.message, result.code)

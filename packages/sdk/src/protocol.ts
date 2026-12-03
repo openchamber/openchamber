@@ -697,6 +697,12 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('microphone-close'), id: z.string().min(1) }),
 ]);
 
+export const guestTrackerEnvelopeSchema = z.object({
+  ...envelope,
+  type: z.literal('tracker'),
+  id: z.string().min(1),
+});
+
 type ParsedHostMessage = z.infer<typeof hostMessageSchema>;
 type ParsedGuestMessage = z.infer<typeof guestMessageSchema>;
 type HostWire = z.input<typeof hostMessageSchema>;

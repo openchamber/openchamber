@@ -686,7 +686,7 @@ export const TRACKER_PROVIDER_WRITE_TIMEOUT_MS = 30_000;
 export const TRACKER_PROVIDER_RESPONSE_MAX = 2_000_000;
 export const TRACKER_PROVIDER_ERROR_MESSAGE_MAX = 2_000;
 export const TRACKER_PROVIDER_IDLE_MS = 10 * 60_000;
-export const TRACKER_PROVIDER_LIST_MAX = 100;
+export { TRACKER_PROVIDER_LIST_MAX } from './tracker-provider-items.ts';
 export const TRACKER_PROVIDER_LIVE_SUMMARIES_MAX = 50;
 export const TRACKER_PROVIDER_CONTAINERS_MAX = 500;
 export const TRACKER_OUTBOUND_PATH = '/tracker/outbound';

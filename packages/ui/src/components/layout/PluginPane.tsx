@@ -39,6 +39,7 @@ import {
   pushGuestHostState,
   guestSessionLifecyclePhase,
   toGuestSessionSnapshot,
+  refuseTrackerMessage,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
@@ -567,7 +568,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       const frame = iframeRef.current;
       if (!frame || event.source !== frame.contentWindow) return;
       const parsed = guestMessageSchema.safeParse(event.data);
-      if (!parsed.success) return;
+      if (!parsed.success) {
+        const refusal = refuseTrackerMessage(event.data);
+        if (refusal) postToGuest(refusal);
+        return;
+      }
       if (disposed || getRuntimeKey() !== runtimeKey || (backgroundAction && !backgroundAction.isActive())
         || (isActiveRef.current && !isActiveRef.current())) return;
       const message = withOwnProviderId(parsed.data, guestIdRef.current);

@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
-import { TRACKER_PROVIDER_LIST_MAX } from './service-providers.ts';
-import { TRACKER_PROVIDER_FIELD_LABEL_MAX, TRACKER_PROVIDER_FIELD_VALUE_MAX, TRACKER_PROVIDER_FIELDS_MAX } from './tracker-provider-items.ts';
+import { TRACKER_PROVIDER_FIELD_LABEL_MAX, TRACKER_PROVIDER_FIELD_VALUE_MAX, TRACKER_PROVIDER_FIELDS_MAX, TRACKER_PROVIDER_LIST_MAX } from './tracker-provider-items.ts';
 import {
   GUEST_TRACKER_CURSOR_MAX,
   GUEST_TRACKER_ID_MAX,
@@ -29,7 +28,7 @@ const trackerContainer = z.object({ id: trackerText, key: z.string().max(64).nul
 const trackerState = z.object({ id: trackerText.nullable(), name: z.string().max(256), category: trackerCategory.nullable() }).strict();
 const trackerLabel = z.object({ id: trackerText, name: z.string().min(1).max(256), color: z.string().max(32).nullable() }).strict();
 const trackerProgress = z.object({ total: z.number().int().nonnegative(), done: z.number().int().nonnegative(), more: z.boolean() }).strict();
-const trackerField = z.object({ id: trackerText, label: z.string().min(1).max(TRACKER_PROVIDER_FIELD_LABEL_MAX), value: z.string().min(1).max(TRACKER_PROVIDER_FIELD_VALUE_MAX) }).strict();
+const trackerField = z.object({ id: trackerText, label: z.string().min(1).max(TRACKER_PROVIDER_FIELD_LABEL_MAX), value: z.string().max(TRACKER_PROVIDER_FIELD_VALUE_MAX) }).strict();
 
 const itemFields = {
   provider: z.string().min(1).max(256),

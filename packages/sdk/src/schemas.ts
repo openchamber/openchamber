@@ -18,6 +18,7 @@ export { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-r
 export { guestItemSchema } from './item-schemas.ts';
 export {
   guestMessageSchema,
+  guestTrackerEnvelopeSchema,
   hostMessageSchema,
   parseGuestMessage,
   parseHostMessage,

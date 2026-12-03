@@ -6,13 +6,13 @@ import express from 'express';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { TRACKER_PROVIDER_LIST_MAX, TRACKER_PROVIDER_RESPONSE_MAX, trackerProviderTimeoutMs } from '@openchamber/sdk';
+import { GUEST_TRACKER_TIMEOUT_MS, TRACKER_PROVIDER_LIST_MAX, TRACKER_PROVIDER_RESPONSE_MAX, trackerProviderTimeoutMs } from '@openchamber/sdk';
 
 import { createOutboundHandles } from '../source-control/outbound-handles.js';
 import { createTrackerAccounts, trackerAccountsPersistPath } from './extension-accounts.js';
 import { buildExtensionTrackerDescriptor } from './extension-descriptor.js';
 import { createTrackerOAuth } from './extension-oauth.js';
-import { createExtensionTracker, isTrackerGuest, normalizeTrackerInstance } from './extension-tracker.js';
+import { TRACKER_READ_BACKSTOP_MS, createExtensionTracker, isTrackerGuest, normalizeTrackerInstance } from './extension-tracker.js';
 import { createTrackerRegistry } from './registry.js';
 import { registerTrackerRoutes } from './routes.js';
 
@@ -675,6 +675,43 @@ describe('the browser sign-in of an extension tracker', () => {
     await h.tracker.list();
     expect((await h.accounts.read('ext-youtrack')).accounts[0].credential.accessToken).toBe('at-2');
     expect(h.warnings.join('\n')).toContain('could not be renewed');
+  });
+
+  it('a renewal, a failed lookup and the fallback list that pass forty-five seconds still answer', async () => {
+    expect(GUEST_TRACKER_TIMEOUT_MS).toBeGreaterThan(TRACKER_READ_BACKSTOP_MS);
+    expect(TRACKER_READ_BACKSTOP_MS).toBeGreaterThan(45_000);
+    const target = { authorizeUrl: `${INSTANCE}/hub/api/rest/oauth2/auth`, tokenUrl: `${INSTANCE}/hub/api/rest/oauth2/token` };
+    const stored = {
+      instance: INSTANCE,
+      activeAccountId: 'u-1',
+      accounts: [{
+        id: 'u-1', login: 'mona', status: 'valid', connectedAt: 1, revision: 1,
+        credential: { kind: 'oauth', accessToken: 'at-1', refreshToken: 'rt-1', expiresAt: 0, target },
+      }],
+    };
+    const h = await harness({
+      wrapAccounts: (accounts) => ({
+        ...accounts,
+        read: async () => stored,
+        readClient: async () => ({ id: 'client-1', secret: 's3' }),
+        updateCredential: async () => 2,
+      }),
+    });
+    const afterFakeTimer = (ms, value) => new Promise((resolve) => {
+      // oxlint-disable-next-line openchamber/no-real-waits-in-tests -- the test advances the fake clock itself
+      setTimeout(() => resolve(value), ms);
+    });
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('fetch', vi.fn(() => afterFakeTimer(20_000, new Response(JSON.stringify({ access_token: 'at-2', refresh_token: 'rt-2', token_type: 'bearer', expires_in: 3600 }), { status: 200, headers: { 'content-type': 'application/json' } }))));
+      h.answers['items.get'] = () => afterFakeTimer(20_000, { ok: true, data: { item: null } });
+      h.answers['items.list'] = () => afterFakeTimer(6_000, { ok: true, data: { items: [summary()], cursor: null, hasMore: false } });
+      const listing = h.tracker.list({ query: 'PROJ-1' });
+      for (let step = 0; step < 8; step += 1) await vi.advanceTimersByTimeAsync(10_000);
+      await expect(listing).resolves.toMatchObject({ connected: true, items: [{ identifier: 'PROJ-1' }] });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a renewal that lands after the account was replaced writes nothing: the newer credential stands', async () => {
