@@ -198,3 +198,21 @@ test('a finished install whose cleanup failed is not undone by the next run', { 
   assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
   assert.deepEqual(fs.readdirSync(path.dirname(paths.installed)).filter((name) => name.includes('.discard')), []);
 });
+
+test('a state that cannot be written stops the install before the app is moved aside', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.mkdirSync(path.join(paths.dir, 'install.state'));
+  const result = install(paths);
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
+  assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /Could not write/);
+});
+
+test('a missing state keeps the previous app instead of discarding it', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.cpSync(paths.installed, `${paths.installed}.previous`, { recursive: true });
+  fs.writeFileSync(path.join(paths.installed, 'version'), 'unconfirmed');
+  const result = install({ ...paths, built: path.join(paths.dir, 'missing', 'OpenChamber.app') });
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
+});
