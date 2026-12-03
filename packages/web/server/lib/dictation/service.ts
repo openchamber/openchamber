@@ -8,12 +8,15 @@ import { z } from 'zod';
 
 import { DictationWorkerClient, WorkerBackedTranscriptionSession } from './local/worker-client.js';
 import { OpenAICompatibleTranscriptionSession } from './openai-compatible-session.js';
+import { CrispServerManager } from './crisp-server.js';
+import { CrispParakeetTranscriptionSession } from './crisp-session.js';
 import {
   DEFAULT_LOCAL_STT_MODEL,
   DEFAULT_LOCAL_TTS_MODEL,
   PREVIOUS_DEFAULT_LOCAL_STT_MODEL,
   REPLACED_DEFAULT_LOCAL_STT_MODEL,
   getLocalTtsDefaultSpeaker,
+  getLocalSttModelSpec,
   resolveLocalTtsModelForLanguage,
   LOCAL_STT_MODEL_CATALOG,
   LOCAL_STT_MODEL_IDS,
@@ -25,7 +28,7 @@ import {
   isLocalSttModelId,
   isLocalTtsModelId,
 } from './local/model-catalog.js';
-import { ensureLocalSttModel, isLocalSttModelInstalled } from './local/model-downloader.js';
+import { ensureLocalSttModel, isLocalSttModelFilesInstalled, isLocalSttModelInstalled } from './local/model-downloader.js';
 import type { LocalModelCatalog } from './local/model-catalog.js';
 import type { DictationSessionResult, DictationStartOptions } from './stream-manager.js';
 
@@ -60,11 +63,17 @@ function hasMessage(value: unknown): value is { message?: unknown } {
   return value !== null && value !== undefined;
 }
 
-export function createDictationService({ modelsDir }: { modelsDir: string }) {
+export interface CrispServerLike {
+  ensureStarted(modelId: string): Promise<{ baseURL: string; release: () => void }>;
+  close(): void | Promise<void>;
+}
+
+export function createDictationService({ modelsDir, crispServer }: { modelsDir: string; crispServer?: CrispServerLike }) {
   for (const dir of RETIRED_LOCAL_MODEL_DIRS) {
     void rm(path.join(modelsDir, dir), { recursive: true, force: true }).catch(() => undefined);
   }
   const workerClient = new DictationWorkerClient();
+  const crisp = crispServer ?? new CrispServerManager(modelsDir);
   const downloadStates = new Map<string, 'downloading' | 'error'>();
   const downloadErrors = new Map<string, unknown>();
   const downloadPromises = new Map<string, Promise<void>>();
@@ -107,12 +116,12 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
     if (isLocalSttModelId(requested)) {
       return requested;
     }
-    if (await isLocalSttModelInstalled(modelsDir, PREVIOUS_DEFAULT_LOCAL_STT_MODEL)) {
+    if (await isLocalSttModelFilesInstalled(modelsDir, PREVIOUS_DEFAULT_LOCAL_STT_MODEL)) {
       return PREVIOUS_DEFAULT_LOCAL_STT_MODEL;
     }
     if (
-      !(await isLocalSttModelInstalled(modelsDir, DEFAULT_LOCAL_STT_MODEL))
-      && (await isLocalSttModelInstalled(modelsDir, REPLACED_DEFAULT_LOCAL_STT_MODEL))
+      !(await isLocalSttModelFilesInstalled(modelsDir, DEFAULT_LOCAL_STT_MODEL))
+      && (await isLocalSttModelFilesInstalled(modelsDir, REPLACED_DEFAULT_LOCAL_STT_MODEL))
     ) {
       return REPLACED_DEFAULT_LOCAL_STT_MODEL;
     }
@@ -173,6 +182,23 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
         retryable: true,
         reasonCode: 'model_download_in_progress',
       };
+    }
+
+    const spec = getLocalSttModelSpec(modelId);
+    if (spec.type === 'parakeet_gguf') {
+      try {
+        const lease = await crisp.ensureStarted(modelId);
+        const session = new CrispParakeetTranscriptionSession(lease);
+        await session.connect();
+        return { session };
+      } catch (error) {
+        const message = (hasMessage(error) && error.message) || String(error);
+        return {
+          error: message,
+          retryable: true,
+          reasonCode: 'stt_unavailable',
+        };
+      }
     }
 
     const session = new WorkerBackedTranscriptionSession(workerClient, {
@@ -331,6 +357,7 @@ export function createDictationService({ modelsDir }: { modelsDir: string }) {
   };
 
   const shutdown = () => {
+    crisp.close();
     workerClient.shutdown();
   };
 

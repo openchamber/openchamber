@@ -140,3 +140,11 @@ file, and `piper-phonemize-node` keeps its addon in the platform package, so
 its `espeak-ng-data` is listed in `asarUnpack` and the phonemizer initializes
 espeak-ng from the `app.asar.unpacked` path. The packaged-app check requires
 that data unpacked.
+
+### Why the local catalog has a direct-file model and a runtime archive
+
+The Q8_0 Parakeet Ultra entry is a single GGUF file, not a tar archive of ONNX files. Its catalog entry sets `directFile` and a SHA-256, and the downloader writes the file to `model.gguf` after the hash matches. The CrispASR runtime is a separate pinned archive with its own SHA-256, per platform and architecture. The runtime is shared by the models that name it, so deleting a model leaves the runtime in place.
+
+`isLocalSttModelFilesInstalled` checks only the model files. `isLocalSttModelInstalled` also checks the runtime. The model-choice fallback uses the files-only check so a legacy install is recognized before its new runtime has downloaded. Readiness uses the full check so a dictation never starts a server whose executable is missing.
+
+The runtime archive is extracted to `.runtime/crispasr/<version>/<platform>-<arch>/`. The extracted folder keeps its shared libraries, because the Windows build loads `openblas.dll` next to `crispasr.exe`. The launcher is not copied alone.

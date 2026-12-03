@@ -40,63 +40,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { CompatibleVoiceField, VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
 import { CompatibleKeyProviderField, SttKeyProviderField } from './KeyProviderField';
 import { VoiceApiKeyField } from './VoiceApiKeyField';
-
-const LOCAL_STT_MODELS = [
-    {
-        id: 'parakeet-tdt-0.6b-v2-int8',
-        labelKey: 'settings.voice.page.stt.model.parakeetV2',
-        badgeKey: 'settings.voice.page.stt.badge.bestForEnglish',
-        accuracy: 5,
-        speed: 5,
-        size: '460 MB',
-        languageHint: false,
-    },
-    {
-        id: 'parakeet-ultra-int8',
-        labelKey: 'settings.voice.page.stt.model.parakeetUltra',
-        badgeKey: 'settings.voice.page.stt.badge.bestForMultilingual',
-        accuracy: 5,
-        speed: 4,
-        size: '485 MB',
-        languageHint: false,
-    },
-    {
-        id: 'parakeet-tdt-0.6b-v3-int8',
-        labelKey: 'settings.voice.page.stt.model.parakeetV3',
-        badgeKey: null,
-        accuracy: 4,
-        speed: 4,
-        size: '465 MB',
-        languageHint: false,
-    },
-    {
-        id: 'whisper-large-v3-turbo-int8',
-        labelKey: 'settings.voice.page.stt.model.whisperTurbo',
-        badgeKey: null,
-        accuracy: 4,
-        speed: 1,
-        size: '1 GB',
-        languageHint: true,
-    },
-    {
-        id: 'qwen3-asr-0.6b-int8',
-        labelKey: 'settings.voice.page.stt.model.qwen3Asr',
-        badgeKey: null,
-        accuracy: 4,
-        speed: 3,
-        size: '1 GB',
-        languageHint: true,
-    },
-    {
-        id: 'whisper-tiny-int8',
-        labelKey: 'settings.voice.page.stt.model.whisperTiny',
-        badgeKey: null,
-        accuracy: 2,
-        speed: 4,
-        size: '115 MB',
-        languageHint: true,
-    },
-] as const;
+import { LOCAL_STT_MODELS } from './localSttModels';
 
 interface DictationModelState {
     id: string;

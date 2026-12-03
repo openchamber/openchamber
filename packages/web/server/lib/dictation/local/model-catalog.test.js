@@ -31,13 +31,28 @@ describe('local STT catalog', () => {
     nemo_transducer: ['encoder', 'decoder', 'joiner', 'tokens'],
     whisper: ['encoder', 'decoder', 'tokens'],
     qwen3_asr: ['convFrontend', 'encoder', 'decoder', 'tokenizer'],
+    parakeet_gguf: ['model'],
   };
 
   it('every entry has the files its model type loads', () => {
     for (const [id, spec] of Object.entries(LOCAL_STT_MODEL_CATALOG)) {
       expect(Object.keys(spec.files).sort(), id).toEqual([...filesByType[spec.type]].sort());
-      expect(spec.archiveUrl, id).toMatch(/^https:\/\/github\.com\/(k2-fsa\/sherpa-onnx|openchamber\/openchamber)\/releases\/download\/asr-models\//);
+      if (spec.type === 'parakeet_gguf') {
+        expect(spec.archiveUrl, id).toMatch(/^https:\/\/huggingface\.co\/cstr\/parakeet-ultra-GGUF\//);
+      } else {
+        expect(spec.archiveUrl, id).toMatch(/^https:\/\/github\.com\/(k2-fsa\/sherpa-onnx|openchamber\/openchamber)\/releases\/download\/asr-models\//);
+      }
     }
+  });
+
+  it('pins the Q8_0 model file and its CrispASR runtime', () => {
+    const spec = getLocalSttModelSpec('parakeet-ultra-q8_0');
+    expect(spec.type).toBe('parakeet_gguf');
+    expect(spec.directFile).toBe(true);
+    expect(spec.bytes).toBe(674342400);
+    expect(spec.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(spec.runtime).toBe('crispasr');
+    expect(spec.requiredFiles).toEqual(['model.gguf']);
   });
 
   it('defaults to a catalog model', () => {

@@ -470,3 +470,13 @@ who stopped to think.
 Idle shutdown releases the ONNX runtime's memory while speech is unused. TTS
 uses a longer request budget because long text on slow hardware can exceed the
 ordinary IPC deadline.
+
+### Why the Q8_0 Parakeet Ultra build runs in CrispASR and not sherpa-onnx
+
+sherpa-onnx loads the ONNX exports in the local catalog. The Q8_0 build is a GGUF file, so it needs a second engine. CrispASR reads the file, keeps the weights at 8 bits and the activations at higher precision, and serves the OpenAI-compatible `/v1/audio/transcriptions` route. parakeet.cpp cannot load the 674 MB CrispASR conversion; it rejects the file at load time. The built-in path therefore starts `crispasr --server --backend parakeet` on a loopback port and reuses `OpenAICompatibleTranscriptionSession` with a local base URL. The session sends the same WAV and multipart fields as the Server provider, so the two paths share one HTTP implementation.
+
+The installed size is the reason the Q8_0 build can be the default. The three int8 ONNX files total about 670 MB; the Q8_0 GGUF is 674,342,400 bytes, a difference of about 4 MB. The int8 archive is smaller to download at 486 MB compressed, but the installed footprint is effectively the same. Dynamic int8 quantizes activations as well as weights, which costs 1 to 3 WER points on ordinary multilingual sets and more on noisy or phone audio. Q8_0 matches fp32 transcript quality on the published sets, so the extra download buys accuracy without a meaningful storage cost.
+
+The model comes directly from Hugging Face and the runtime from the pinned CrispASR release. Both are downloaded on demand, checked against a SHA-256 in the catalog, and never executed before the check. The runtime archive is extracted under the speech-models directory, so an upgrade of the app does not overwrite it. The server listens on 127.0.0.1 on a free port, `/health` gates readiness, and the process stops after five idle minutes or when the dictation service shuts down. Each session holds a lease, so the idle timer cannot stop a server with a live dictation.
+
+The catalog keeps `parakeet-ultra-int8` and the other int8 models. Q8_0 is the default for someone who has not picked a model; a user with the old int8 default installed keeps dictating with it while Q8_0 downloads, then moves to Q8_0 on the next dictation. Parakeet v2 stays the fallback for an existing English-only install, as before. The split between `isLocalSttModelFilesInstalled` and `isLocalSttModelInstalled` exists for that migration: the first answers whether the user already has the old model's files, the second answers whether the model and its runtime are ready to load.

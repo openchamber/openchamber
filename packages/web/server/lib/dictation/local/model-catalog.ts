@@ -2,7 +2,7 @@
 import path from 'path';
 
 export interface LocalModelCatalogEntry {
-  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'kokoro' | 'vits';
+  type: 'nemo_transducer' | 'whisper' | 'qwen3_asr' | 'parakeet_gguf' | 'kokoro' | 'vits';
   archiveUrl: string;
   extractedDir: string;
   files: Record<string, string>;
@@ -10,6 +10,10 @@ export interface LocalModelCatalogEntry {
   languages?: string[];
   defaultSpeakerByLanguage?: Record<string, number>;
   lexicon?: string[];
+  directFile?: boolean;
+  bytes?: number;
+  sha256?: string;
+  runtime?: 'crispasr';
 }
 
 export interface LocalModelCatalog {
@@ -17,6 +21,20 @@ export interface LocalModelCatalog {
 }
 
 export const LOCAL_STT_MODEL_CATALOG: LocalModelCatalog = {
+  'parakeet-ultra-q8_0': {
+    type: 'parakeet_gguf',
+    archiveUrl:
+      'https://huggingface.co/cstr/parakeet-ultra-GGUF/resolve/main/parakeet-ultra-q8_0.gguf',
+    extractedDir: 'parakeet-ultra-q8_0',
+    files: {
+      model: 'model.gguf',
+    },
+    description: 'Moondream Parakeet Ultra Q8_0 (25 European languages, auto-detected)',
+    directFile: true,
+    bytes: 674342400,
+    sha256: 'ebf1186c3dc7e77f71877a5380a73e39d5c0aaf5cb55e65e56b077b1b2aacef1',
+    runtime: 'crispasr',
+  },
   'parakeet-tdt-0.6b-v2-int8': {
     type: 'nemo_transducer',
     archiveUrl:
@@ -286,11 +304,11 @@ export const LOCAL_TTS_MODEL_CATALOG: LocalModelCatalog = {
   },
 };
 
-export const DEFAULT_LOCAL_STT_MODEL = 'parakeet-ultra-int8';
+export const DEFAULT_LOCAL_STT_MODEL = 'parakeet-ultra-q8_0';
 
 export const PREVIOUS_DEFAULT_LOCAL_STT_MODEL = 'parakeet-tdt-0.6b-v2-int8';
 
-export const REPLACED_DEFAULT_LOCAL_STT_MODEL = 'parakeet-tdt-0.6b-v3-int8';
+export const REPLACED_DEFAULT_LOCAL_STT_MODEL = 'parakeet-ultra-int8';
 
 export const RETIRED_LOCAL_MODEL_DIRS = ['sherpa-onnx-whisper-base'];
 
