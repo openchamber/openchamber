@@ -167,7 +167,7 @@ const SCHEDULE_PARAMETER_NAMES = [...SCHEDULE_ONLY_PARAMETER_NAMES, 'projectId',
 
 const SCHEDULE_PARAMETER_OVERRIDES = {
   model: { type: 'string', description: 'provider/model; required unless targetSessionId is set. With targetSessionId, the task\'s model becomes that session\'s model; create the task without one to keep the session\'s own. A named model is checked against the catalog when the task is written' },
-  agent: { type: 'string', description: 'Only when the user asks. Default: build for a new session. With targetSessionId, the task\'s agent becomes that session\'s agent; without one the session keeps its own' },
+  agent: { type: 'string', description: 'Default for a new session: OpenCode\'s default_agent, which can be plan; pass build for a task that edits files, any other agent only when the user asks. With targetSessionId, the task\'s agent becomes that session\'s agent; without one the session keeps its own' },
 };
 
 const MEMORY_PARAMETER_OVERRIDES = {
@@ -196,7 +196,7 @@ const ALL_PARAMETER_PROPERTIES = {
   title: { type: 'string' },
   prompt: { type: 'string' },
   model: { type: 'string', description: "provider/model. session.create with an agent and no model runs that agent's bound model; with neither, it picks from models.list favorites or recents, or omits it; send and fork omit it to keep the session's model" },
-  agent: { type: 'string', description: 'Only when the user asks. Default: build for a new session, unchanged for an existing one' },
+  agent: { type: 'string', description: 'session.create without it takes the default agent from the user\'s settings or OpenCode config, which can be plan; pass build for a task that edits files, any other agent only when the user asks. send and fork without it keep the session\'s own' },
   variant: { type: 'string', description: 'Only when the user asks' },
   worktree: { type: 'string', description: 'Folder name of a new worktree, named after the task (fix-login-timeout). Required for session.moveToWorktree; on session.create only when the user asks, and uncommitted changes stay behind' },
   branch: { type: 'string', description: 'session.create: default the worktree name. work.name: the new name of a placeholder branch' },
