@@ -126,9 +126,10 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
           return socket.end();
         }
         session = { socket, request: requester.request };
-        mains.add(session);
+        const observer = message.role === 'observer';
+        if (!observer) mains.add(session);
         sendMessage(socket, { t: 'welcome', proof: proofFor(key, 'server', message.nonce), info: getInfo() });
-        onMainAttached?.(session);
+        if (!observer) onMainAttached?.(session);
         return undefined;
       }
       if (message.t === 'req') return void serveRequest(socket, message, handlers);

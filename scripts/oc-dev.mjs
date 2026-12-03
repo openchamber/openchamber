@@ -624,7 +624,7 @@ async function confirmServerReplacement(options) {
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     onStill: (count) => log.step(count === null ? 'Waiting: OpenChamber cannot tell right now whether sessions are running.' : `Waiting for ${count} running session${count === 1 ? '' : 's'} to finish.`),
   });
-  log.warn(rebuildServerWarning(verdict.workingSessions));
+  log.warn(rebuildServerWarning(verdict));
   if (!isTty) {
     if (verdict.workingSessions === null) throw new Error('Cannot tell whether sessions are running and there is no terminal to ask in. Run it from a terminal, or add --now to install anyway.');
     log.info('No terminal to ask in: installing once no session is running (Ctrl+C or --now to change that).');

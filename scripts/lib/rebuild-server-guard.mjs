@@ -1,17 +1,22 @@
 export const SERVER_RECHECK_MS = 10_000;
 
 export const rebuildServerVerdict = ({ running, newBuildId }) => {
-  if (!running || running.buildId === newBuildId || running.workingSessions === 0) return { kind: 'install' };
-  return { kind: 'ask', workingSessions: running.workingSessions };
+  if (!running) return { kind: 'install' };
+  const sameServer = running.buildId === newBuildId;
+  if ((sameServer && running.keepsRunning === true) || running.workingSessions === 0) return { kind: 'install' };
+  return { kind: 'ask', workingSessions: running.workingSessions, reason: sameServer ? 'quit' : 'update' };
 };
 
-export const rebuildServerWarning = (workingSessions) => {
-  if (workingSessions === null) {
-    return 'The server code changed, so the new build restarts the server too. OpenChamber could not tell whether sessions are running.';
-  }
+const CAUSE = {
+  update: 'The server code changed, so the new build restarts the server too',
+  quit: 'Keep working after you quit is off, so the server stops with the app',
+};
+
+export const rebuildServerWarning = ({ workingSessions, reason }) => {
+  if (workingSessions === null) return `${CAUSE[reason]}. OpenChamber could not tell whether sessions are running.`;
   return workingSessions === 1
-    ? 'The server code changed, so the new build restarts the server too: 1 running session will be interrupted.'
-    : `The server code changed, so the new build restarts the server too: ${workingSessions} running sessions will be interrupted.`;
+    ? `${CAUSE[reason]}: 1 running session will be interrupted.`
+    : `${CAUSE[reason]}: ${workingSessions} running sessions will be interrupted.`;
 };
 
 export const waitForIdleServer = async ({ probe, newBuildId, wait, onStill }) => {

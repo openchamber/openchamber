@@ -62,7 +62,7 @@ export const serviceInfoSchema = z.object({
 
 export const messageSchema = z.discriminatedUnion('t', [
   z.object({ t: z.literal('challenge'), nonce: z.string().min(1) }),
-  z.object({ t: z.literal('hello'), protocol: z.number().int(), nonce: z.string().min(1), proof: z.string().min(1) }),
+  z.object({ t: z.literal('hello'), protocol: z.number().int(), nonce: z.string().min(1), proof: z.string().min(1), role: z.enum(['main', 'observer']).optional() }),
   z.object({ t: z.literal('welcome'), proof: z.string().min(1), info: serviceInfoSchema }),
   z.object({ t: z.literal('refused'), reason: z.string() }),
   z.object({ t: z.literal('req'), id: z.number().int(), method: z.string().min(1), params: z.json().optional() }),

@@ -15,37 +15,41 @@ import {
   serviceKeyPath,
 } from './protocol.mjs';
 
-const PROBE_TIMEOUT_MS = 5_000;
-const workingSchema = z.object({ count: z.number().int().nonnegative().nullable() });
+const HANDSHAKE_TIMEOUT_MS = 5_000;
+const WORK_READ_TIMEOUT_MS = 20_000;
+const NOT_LISTENING = new Set(['ENOENT', 'ECONNREFUSED']);
+const workSchema = z.object({ count: z.number().int().nonnegative().nullable(), keepsRunning: z.boolean() });
 
-export const probeRunningService = ({ userDataDir, timeoutMs = PROBE_TIMEOUT_MS }) => new Promise((resolve) => {
+const unknownService = (buildId) => ({ buildId, workingSessions: null, keepsRunning: null });
+
+export const probeRunningService = ({ userDataDir, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS, workTimeoutMs = WORK_READ_TIMEOUT_MS }) => new Promise((resolve) => {
   let socket = null;
   let settled = false;
   const finish = (value) => {
     if (settled) return;
     settled = true;
-    clearTimeout(timer);
+    clearTimeout(handshakeTimer);
     socket?.destroy();
     resolve(value);
   };
-  const timer = setTimeout(() => finish(null), timeoutMs);
+  const handshakeTimer = setTimeout(() => finish(unknownService(null)), handshakeTimeoutMs);
   try {
     socket = net.connect(controlEndpoint(userDataDir));
   } catch {
-    finish(null);
+    finish(unknownService(null));
     return;
   }
   const requester = createRequester(socket);
   const clientNonce = newNonce();
   let key = null;
-  let welcomed = false;
-  socket.on('error', () => finish(null));
+  let buildId = null;
+  socket.on('error', (error) => finish(buildId === null && NOT_LISTENING.has(error?.code) ? null : unknownService(buildId)));
   socket.on('close', () => {
     requester.failAll(new Error('the server closed the control channel'));
-    finish(null);
+    finish(unknownService(buildId));
   });
   attachLineReader(socket, (message) => {
-    if (welcomed) {
+    if (buildId !== null) {
       if (message.t === 'res') requester.settle(message);
       else if (message.t === 'req') void serveRequest(socket, message, {});
       return;
@@ -54,24 +58,25 @@ export const probeRunningService = ({ userDataDir, timeoutMs = PROBE_TIMEOUT_MS 
       try {
         key = fs.readFileSync(serviceKeyPath(userDataDir), 'utf8').trim();
       } catch {
-        finish(null);
+        finish(unknownService(null));
         return;
       }
-      sendMessage(socket, { t: 'hello', protocol: PROTOCOL_VERSION, nonce: clientNonce, proof: proofFor(key, 'client', message.nonce) });
+      sendMessage(socket, { t: 'hello', protocol: PROTOCOL_VERSION, nonce: clientNonce, proof: proofFor(key, 'client', message.nonce), role: 'observer' });
       return;
     }
-    if (message.t !== 'welcome' || !key || !proofMatches(key, 'server', clientNonce, message.proof)) {
-      finish(null);
+    const info = message.t === 'welcome' && key && proofMatches(key, 'server', clientNonce, message.proof) ? serviceInfoSchema.safeParse(message.info) : null;
+    if (!info?.success) {
+      finish(unknownService(null));
       return;
     }
-    const info = serviceInfoSchema.safeParse(message.info);
-    if (!info.success) {
-      finish(null);
-      return;
-    }
-    welcomed = true;
-    void requester.request('getWorkingSessions', null, { timeoutMs })
-      .then((value) => workingSchema.safeParse(value).data?.count ?? null, () => null)
-      .then((workingSessions) => finish({ buildId: info.data.buildId, pid: info.data.pid, workingSessions }));
-  }, () => finish(null));
+    buildId = info.data.buildId;
+    clearTimeout(handshakeTimer);
+    void requester.request('getWorkingSessions', null, { timeoutMs: workTimeoutMs }).then(
+      (value) => {
+        const work = workSchema.safeParse(value);
+        finish(work.success ? { buildId, workingSessions: work.data.count, keepsRunning: work.data.keepsRunning } : unknownService(buildId));
+      },
+      () => finish(unknownService(buildId)),
+    );
+  }, () => finish(unknownService(buildId)));
 });

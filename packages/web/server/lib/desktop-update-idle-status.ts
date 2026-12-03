@@ -1,5 +1,5 @@
 import type { SessionActivityProbe } from './opencode/session-activity.js';
-import { countWorkingSessions, readSessionActivity, type SessionStateReader, type DesktopUpdateIdle } from './desktop-update-idle.js';
+import { readSessionActivity, workingSessionIds, type SessionStateReader, type DesktopUpdateIdle } from './desktop-update-idle.js';
 
 type DesktopUpdateTerminal = { status: string; mode?: string | null };
 
@@ -136,9 +136,14 @@ export const collectDesktopUpdateIdle = async (parts: DesktopUpdateIdleParts): P
   }
 };
 
-export const countDesktopWorkingSessions = async ({ canReadSessions, sessionRuntime }: Pick<DesktopUpdateIdleParts, 'canReadSessions' | 'sessionRuntime'>): Promise<number | null> => {
+export const countDesktopWorkingSessions = async ({ canReadSessions, sessionRuntime, readBackgroundJobs }: Pick<DesktopUpdateIdleParts, 'canReadSessions' | 'sessionRuntime' | 'readBackgroundJobs'>): Promise<number | null> => {
   try {
-    return await canReadSessions() ? countWorkingSessions(sessionRuntime) : null;
+    if (!(await canReadSessions())) return null;
+    const working = workingSessionIds(sessionRuntime);
+    const jobs = readBackgroundJobs ? await readBackgroundJobs() : [];
+    if (working === null || jobs === null) return null;
+    for (const job of jobs ?? []) working.add(job.sessionID);
+    return working.size;
   } catch {
     return null;
   }

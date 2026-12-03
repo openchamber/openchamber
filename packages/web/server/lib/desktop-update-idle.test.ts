@@ -192,5 +192,8 @@ describe('working sessions a desktop rebuild would interrupt', () => {
     const unclear = { ...sessionRuntime, getSessionStateSnapshot: () => ({ e: { status: 'compacting' } }) };
     expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime: unclear })).toBeNull();
     expect(await countDesktopWorkingSessions({ canReadSessions: () => { throw new Error('down'); }, sessionRuntime })).toBeNull();
+    const imaging = { kind: 'image', sessionID: 'b', command: undefined, startedAt: 0 };
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime, readBackgroundJobs: async () => [imaging, { ...imaging, sessionID: 'a' }] })).toBe(4);
+    expect(await countDesktopWorkingSessions({ canReadSessions: () => true, sessionRuntime, readBackgroundJobs: async () => null })).toBeNull();
   });
 });
