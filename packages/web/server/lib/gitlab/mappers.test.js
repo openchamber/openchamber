@@ -96,4 +96,26 @@ describe('GitLab provider mappers', () => {
     expect(ci.summary).toMatchObject({ state: 'success', failure: 0, success: 2 });
     expect(ci.runs[1].conclusion).toBe('failure');
   });
+
+  // Jobs as `GET /projects/:id/pipelines/:pid/jobs` returns them for a review-app pipeline (#8006).
+  const job = (id, name, status, allowFailure) => ({
+    id, name, status, stage: 'review', allow_failure: allowFailure, web_url: `https://gitlab.example.com/group/repo/-/jobs/${id}`,
+  });
+  const reviewJobs = (stopAllowFailure) => [
+    job(598242, 'unit tests', 'success', false),
+    job(598247, 'deploy:review', 'success', false),
+    job(598248, 'stop:review', 'manual', stopAllowFailure),
+  ];
+
+  it('reads a pipeline that only has optional manual jobs left as passed, as GitLab does', () => {
+    // GitLab ignores a manual job with allow_failure: true, so the pipeline itself reports `success`.
+    const ci = mapGitLabCI({ id: 9, status: 'success' }, reviewJobs(true), identity);
+    expect(ci.summary).toMatchObject({ state: 'success', total: 3, success: 3, failure: 0, pending: 0 });
+  });
+
+  it('keeps a pipeline blocked on a manual job in progress', () => {
+    // A blocking manual job (allow_failure: false) makes GitLab report the pipeline as `manual`, shown there as "Blocked".
+    const ci = mapGitLabCI({ id: 9, status: 'manual' }, reviewJobs(false), identity);
+    expect(ci.summary).toMatchObject({ state: 'pending', total: 3, success: 2, failure: 0, pending: 1 });
+  });
 });
