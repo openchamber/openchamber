@@ -1018,7 +1018,10 @@ resolved from their declaring config; discovered records include canonical
 `absolutePath`, preserving symlink aliases reported by OpenCode. The shared UI
 compares `resolvedPath` to hide redundant package
 cards. Editable local file cards remain visible even when declared in config.
-This metadata does not change registry validation or mutation targets.
+The shared UI asks registry validation about a local entry by `resolvedPath`,
+so two declarations of one relative spec keep separate results. A relative spec
+sent to the registry route itself resolves from the declaring config when the
+route knows the entry. Mutation targets still use the spec as written.
 
 A configured plugin spec is classified by `parsedKindForSpec`
 (`plugin-spec.js`): an OpenCode 2 control entry is `control`, a filesystem path
@@ -1202,6 +1205,19 @@ Two consequences worth knowing:
 - A v1 agent `color` may be a theme name (`primary`); v2 decodes only
   `#rrggbb` and OpenCode's migration maps anything else to `#aaaaaa`.
   `toAgentEntity` applies the same mapping so a rewritten file stays decodable.
+
+### Why local plugin registry checks use the resolved path
+
+A relative plugin spec is relative to the config file that declares it, so
+checking it against the selected project reports a valid plugin as missing.
+Local entries already carry `resolvedPath` from their declaring config, and the
+shared UI asks the registry about that path. The route also resolves a relative
+spec from its configured entry when a caller sends the spec as written, because
+another client may not have the entry metadata. A spec not found in a config,
+such as one being typed into the add dialog, keeps the request directory as its
+base. Results stay keyed by the queried spec, so asking by spec still gives one
+answer for a spec declared in two config files; asking by `resolvedPath` keeps
+those cards separate.
 
 ### Plugin specs written by the plugins page
 

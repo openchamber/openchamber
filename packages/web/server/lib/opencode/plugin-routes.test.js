@@ -192,6 +192,57 @@ describe('opencode plugin routes', () => {
     expect(response.body.results[0]).toEqual({ kind: 'path-ok', spec: tmpFile, absolutePath: tmpFile });
   });
 
+  test('GET /registry keeps a comma in a path spec', async () => {
+    createRegistryApp(mock(async () => ({ ok: true, latest: '1.0.0', versions: ['1.0.0'], distTags: { latest: '1.0.0' } })));
+    const tmpDir = fs.mkdtempSync(path.join(rootDir, 'plugin-comma-'));
+    const tmpFile = path.join(tmpDir, 'plugin, name.js');
+    fs.writeFileSync(tmpFile, '// plugin', 'utf8');
+
+    const response = await request(app)
+      .get('/api/config/plugins/registry')
+      .query({ spec: tmpFile })
+      .expect(200);
+
+    expect(response.body.results).toEqual([{ kind: 'path-ok', spec: tmpFile, absolutePath: fs.realpathSync(tmpFile) }]);
+  });
+
+  test('GET /registry resolves a relative path from its config file', async () => {
+    createRegistryApp(mock(async () => ({ ok: true, latest: '1.0.0', versions: ['1.0.0'], distTags: { latest: '1.0.0' } })));
+    const spec = './plugins/memory';
+    fs.writeFileSync(userConfigPath, JSON.stringify({ plugins: [spec] }), 'utf8');
+    const pluginPath = path.join(rootDir, 'plugins', 'memory');
+    fs.mkdirSync(pluginPath, { recursive: true });
+
+    const response = await request(app)
+      .get(`/api/config/plugins/registry?specs=${encodeURIComponent(spec)}`)
+      .expect(200);
+
+    expect(response.body.results[0]).toEqual({
+      kind: 'path-ok',
+      spec,
+      absolutePath: fs.realpathSync(pluginPath),
+    });
+  });
+
+  test('GET /registry checks every config that declares the same relative spec', async () => {
+    createRegistryApp(mock(async () => ({ ok: true, latest: '1.0.0', versions: ['1.0.0'], distTags: { latest: '1.0.0' } })));
+    const spec = './plugins/memory';
+    fs.writeFileSync(userConfigPath, JSON.stringify({ plugins: [spec] }), 'utf8');
+    fs.mkdirSync(path.join(rootDir, 'plugins', 'memory'), { recursive: true });
+    fs.mkdirSync(path.join(projectDir, '.opencode'), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, '.opencode', 'opencode.json'), JSON.stringify({ plugins: [spec] }), 'utf8');
+
+    const response = await request(app)
+      .get(`/api/config/plugins/registry?specs=${encodeURIComponent(spec)}`)
+      .expect(200);
+
+    expect(response.body.results[0]).toEqual({
+      kind: 'path-missing',
+      spec,
+      absolutePath: path.join(projectDir, '.opencode', 'plugins', 'memory'),
+    });
+  });
+
   test('GET /registry reports missing path plugin', async () => {
     createRegistryApp(mock(async () => ({ ok: true, latest: '1.0.0', versions: ['1.0.0'], distTags: { latest: '1.0.0' } })));
 
