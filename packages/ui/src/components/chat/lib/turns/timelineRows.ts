@@ -1,5 +1,7 @@
 import { isHiddenUserMessage } from '../../message/hiddenUserMessage';
 import { isActivityRowDrawn, segmentActivity, visibleMessageParts, type ActivitySegment } from './activityGroups';
+import { previewWindowDrawsPart } from './activityRows';
+import { questionCardState, questionPartSuppressed } from '../questionEntries';
 import { answerChunkCuts } from './answerChunks';
 import { getLiveFinalMessage, getShownPages, hasLiveActivity } from './liveActivity';
 import type { TimelineEntry } from './timelineEntries';
@@ -24,7 +26,7 @@ type GroupRef = { key: string; messageIds: string[] };
 export type TimelineRow =
     | { kind: 'ungrouped'; key: string; entry: UngroupedEntry }
     | ({ kind: 'turn-head'; key: string } & TurnRowFields)
-    | ({ kind: 'turn-fold'; key: string } & TurnRowFields)
+    | ({ kind: 'turn-fold'; key: string; liftedQuestionIds?: string[] } & TurnRowFields)
     | ({ kind: 'turn-pages'; key: string } & TurnRowFields)
     | ({ kind: 'turn-line'; key: string; open: boolean; unread: boolean; wake: boolean; groups: GroupRef[] } & TurnRowFields)
     | ({ kind: 'earlier-lines'; key: string; exchangeId: string; hiddenTurnIds: string[]; open: boolean; groups: GroupRef[] } & TurnRowFields)
@@ -35,6 +37,8 @@ export type TimelineRow =
         messageId: string;
         slice: MessageSlice | null;
         final: boolean;
+        questionPartId?: string;
+        questionSticks?: boolean;
     } & TurnRowFields);
 
 type TurnRowFields = {
@@ -59,6 +63,7 @@ export type TimelineRowsOptions = {
     superseded?: SupersededTurns;
     expandedTurns: ReadonlyMap<string, boolean>;
     showReasoningTraces: boolean;
+    questionsInChat?: boolean;
 };
 
 const isMessageCompleted = (message: ChatMessageEntry): boolean => (
@@ -67,22 +72,47 @@ const isMessageCompleted = (message: ChatMessageEntry): boolean => (
 
 const PARTS_PER_ROW = 24;
 
-const messageCuts = (message: ChatMessageEntry, showReasoningTraces: boolean): TextCut[] => {
+const drawnMessageParts = (message: ChatMessageEntry, showReasoningTraces: boolean, questionsInChat: boolean) => (
+    visibleMessageParts(message, showReasoningTraces).filter((part) => !questionPartSuppressed(part, questionsInChat))
+);
+
+type MessageCuts = {
+    cuts: TextCut[];
+    questionParts: string[];
+    answeredParts: string[];
+    firstPartId: string | undefined;
+};
+
+const messageCuts = (
+    message: ChatMessageEntry,
+    showReasoningTraces: boolean,
+    questionsInChat: boolean,
+): MessageCuts => {
     const completed = isMessageCompleted(message);
     const cuts: TextCut[] = [];
+    const questionParts: string[] = [];
+    const answeredParts: string[] = [];
+    let firstPartId: string | undefined;
     let partsInRow = 0;
-    for (const part of visibleMessageParts(message, showReasoningTraces)) {
-        if (partsInRow === PARTS_PER_ROW) {
+    let cutAfterQuestion = false;
+    for (const part of drawnMessageParts(message, showReasoningTraces, questionsInChat)) {
+        firstPartId ??= part.id;
+        const cardState = questionCardState(part);
+        const question = cardState !== null;
+        if (cardState === 'answered') answeredParts.push(part.id);
+        if (partsInRow === PARTS_PER_ROW || cutAfterQuestion || (question && partsInRow > 0)) {
             cuts.push({ partId: part.id, offset: 0 });
             partsInRow = 0;
         }
+        cutAfterQuestion = question;
+        if (question) questionParts.push(part.id);
         partsInRow += 1;
         if (!completed || part.type !== 'text' || part.time?.end === undefined) continue;
         const textCuts = answerChunkCuts(part.text);
         for (const offset of textCuts) cuts.push({ partId: part.id, offset });
         if (textCuts.length > 0) partsInRow = 1;
     }
-    return cuts;
+    return { cuts, questionParts, answeredParts, firstPartId };
 };
 
 const sliceKey = (cut: TextCut) => `${cut.partId}:${cut.offset}`;
@@ -97,9 +127,9 @@ export const AFTER_LAST_PART: TextCut = { partId: 'after-last-part', offset: 0 }
 
 type Piece = { from?: TextCut; to?: TextCut; segment: ActivitySegment | undefined; partIds: string[] };
 
-const messagePieces = (message: ChatMessageEntry, segmentByPart: ReadonlyMap<string, ActivitySegment>, showReasoningTraces: boolean): Piece[] => {
-    const parts = visibleMessageParts(message, showReasoningTraces);
-    const innerCuts = messageCuts(message, showReasoningTraces);
+const messagePieces = (message: ChatMessageEntry, segmentByPart: ReadonlyMap<string, ActivitySegment>, showReasoningTraces: boolean, questionsInChat: boolean): Piece[] => {
+    const parts = drawnMessageParts(message, showReasoningTraces, questionsInChat);
+    const innerCuts = messageCuts(message, showReasoningTraces, questionsInChat).cuts;
     const pieces: Piece[] = [];
     parts.forEach((part, index) => {
         const segment = segmentByPart.get(part.id);
@@ -134,7 +164,7 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
     assistantMessages.forEach((message, messageIndex) => {
         const messageId = message.info.id;
         const isLast = messageIndex === assistantMessages.length - 1;
-        const pieces = messagePieces(message, segmentByPart, options.showReasoningTraces);
+        const pieces = messagePieces(message, segmentByPart, options.showReasoningTraces, options.questionsInChat === true);
         const emitted: Array<{ row: Extract<TimelineRow, { kind: 'turn-message' }>; piece: Pick<Piece, 'from' | 'to'>; keyFrom?: TextCut }> = [];
         pieces.forEach((piece, index) => {
             const { segment } = piece;
@@ -173,44 +203,96 @@ const turnRows = (entry: TurnEntry, options: TimelineRowsOptions): TimelineRow[]
     const { turn } = entry;
     const underFold = options.collapsedActivity && hasLiveActivity(turn, options.showReasoningTraces);
     const finalMessage = underFold ? getLiveFinalMessage(turn.assistantMessages) : undefined;
-    const expanded = options.expandedTurns.get(turn.turnId) === true;
     const sessionPrompt = options.superseded?.plan.sessionPrompts.has(turn.turnId) === true;
     const fields = { entry, underFold, sessionPrompt, finalMessageId: finalMessage?.info.id, gapBelow: false, depth: 0 };
     const rows: TimelineRow[] = [{ kind: 'turn-head', key: entry.key, ...fields }];
+    const questionsInChat = options.questionsInChat === true;
     const addMessage = (message: ChatMessageEntry, final = false) => {
         const messageId = message.info.id;
-        const cuts = messageCuts(message, options.showReasoningTraces);
+        const { cuts, questionParts, answeredParts, firstPartId } = messageCuts(message, options.showReasoningTraces, questionsInChat);
+        const question = (startPartId: string | undefined) => (
+            startPartId !== undefined && questionParts.includes(startPartId)
+                ? { questionPartId: startPartId, questionSticks: answeredParts.includes(startPartId) }
+                : {}
+        );
+        const push = (key: string, slice: MessageSlice | null, startPartId: string | undefined) => {
+            const card = question(startPartId);
+            rows.push({
+                kind: 'turn-message',
+                key: card.questionSticks ? `${key}:answered` : key,
+                ...fields,
+                messageId,
+                slice,
+                final,
+                ...card,
+            });
+        };
         if (cuts.length === 0) {
-            rows.push({ kind: 'turn-message', key: `step:${messageId}`, ...fields, messageId, slice: null, final });
+            push(`step:${messageId}`, null, firstPartId);
             return;
         }
         cuts.forEach((cut, index) => {
             const from = index === 0 ? undefined : cuts[index - 1];
-            rows.push({
-                kind: 'turn-message',
-                key: from ? `step:${messageId}:${sliceKey(from)}` : `step:${messageId}`,
-                ...fields,
-                messageId,
-                slice: from ? { from, to: cut, index, count: cuts.length + 1 } : { to: cut, index, count: cuts.length + 1 },
-                final,
-            });
+            push(
+                from ? `step:${messageId}:${sliceKey(from)}` : `step:${messageId}`,
+                from ? { from, to: cut, index, count: cuts.length + 1 } : { to: cut, index, count: cuts.length + 1 },
+                from ? (from.offset === 0 ? from.partId : undefined) : firstPartId,
+            );
         });
         const last = cuts[cuts.length - 1];
-        rows.push({ kind: 'turn-message', key: `step:${messageId}:${sliceKey(last)}`, ...fields, messageId, slice: { from: last, index: cuts.length, count: cuts.length + 1 }, final });
+        push(`step:${messageId}:${sliceKey(last)}`, { from: last, index: cuts.length, count: cuts.length + 1 }, last.offset === 0 ? last.partId : undefined);
     };
 
     if (options.groupedActivity) {
-        rows.push(...groupedRows(entry, options, fields));
+        const cutsById = new Map(turn.assistantMessages.map((message) => [
+            message.info.id,
+            messageCuts(message, options.showReasoningTraces, questionsInChat),
+        ] as const));
+        rows.push(...groupedRows(entry, options, fields).map((row) => {
+            if (row.kind !== 'turn-message') return row;
+            const cuts = cutsById.get(row.messageId);
+            if (!cuts) return row;
+            const startPartId = row.slice?.from ? (row.slice.from.offset === 0 ? row.slice.from.partId : undefined) : cuts.firstPartId;
+            if (startPartId === undefined || !cuts.questionParts.includes(startPartId)) return row;
+            const questionSticks = cuts.answeredParts.includes(startPartId);
+            return {
+                ...row,
+                key: questionSticks ? `${row.key}:answered` : row.key,
+                questionPartId: startPartId,
+                questionSticks,
+            };
+        }));
     } else if (underFold) {
         const activityMessages = finalMessage ? turn.assistantMessages.filter((message) => message !== finalMessage) : turn.assistantMessages;
-        rows.push({ kind: 'turn-fold', key: `fold:${turn.turnId}`, ...fields });
-        if (expanded) {
+        const foldOpen = options.expandedTurns.get(turn.turnId) === true;
+        const settled = finalMessage !== undefined || entry.hasLaterAssistant === true;
+        const previewDraws = !foldOpen && !settled;
+        const pages = previewDraws ? getShownPages(turn.assistantMessages) : [];
+        const lifted = !foldOpen
+            ? activityMessages.flatMap((message) => message.parts
+                .filter((part) => questionCardState(part) === 'answered')
+                .map((part) => ({ message, part }))
+                .filter(({ part }) => !previewDraws || !previewWindowDrawsPart(activityMessages, pages, options.showReasoningTraces, part.id)))
+            : [];
+        rows.push({
+            kind: 'turn-fold', key: `fold:${turn.turnId}`, ...fields,
+            liftedQuestionIds: lifted.length > 0 ? lifted.map(({ part }) => part.id) : undefined,
+        });
+        if (foldOpen) {
             const pages = finalMessage ? [] : getShownPages(turn.assistantMessages);
             const lastPageMessageId = pages[pages.length - 1]?.messageID;
             const split = lastPageMessageId ? activityMessages.findIndex((message) => message.info.id === lastPageMessageId) + 1 : 0;
             activityMessages.slice(0, split > 0 ? split : activityMessages.length).forEach((message) => addMessage(message));
             if (pages.length > 0) rows.push({ kind: 'turn-pages', key: `pages:${turn.turnId}`, ...fields });
             if (split > 0) activityMessages.slice(split).forEach((message) => addMessage(message));
+        } else {
+            for (const { message, part } of lifted) {
+                rows.push({
+                    kind: 'turn-message', key: `lifted-question:${part.id}`, ...fields,
+                    messageId: message.info.id, slice: null, final: false,
+                    questionPartId: part.id, questionSticks: true,
+                });
+            }
         }
         if (finalMessage) addMessage(finalMessage, true);
     } else {
@@ -237,7 +319,12 @@ const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') return true;
     if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.underFold !== next.underFold || previous.sessionPrompt !== next.sessionPrompt || previous.finalMessageId !== next.finalMessageId) return false;
     if (previous.kind === 'turn-message' && next.kind === 'turn-message') {
-        return previous.messageId === next.messageId && previous.final === next.final && isSameSlice(previous.slice, next.slice);
+        return previous.messageId === next.messageId && previous.final === next.final
+            && previous.questionPartId === next.questionPartId && previous.questionSticks === next.questionSticks
+            && isSameSlice(previous.slice, next.slice);
+    }
+    if (previous.kind === 'turn-fold' && next.kind === 'turn-fold') {
+        return sameItems(previous.liftedQuestionIds ?? [], next.liftedQuestionIds ?? []);
     }
     if (previous.kind === 'turn-line' && next.kind === 'turn-line') {
         return previous.open === next.open && previous.unread === next.unread && previous.wake === next.wake;

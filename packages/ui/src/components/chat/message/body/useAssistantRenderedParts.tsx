@@ -12,9 +12,12 @@ import { readSessionNoticePart } from '@/lib/opencode/session-notices';
 import { StaticToolRow } from '../parts/ProgressiveGroup';
 import { isExpandableTool } from '../parts/toolRenderUtils';
 import { ShownPartCard, ShownToolCard } from '../parts/ShownToolCard';
-import { isShownInPlace } from '@/lib/opencode/tools';
+import { isQuestionTool, isShownInPlace } from '@/lib/opencode/tools';
 import { LiveActivityCollapse } from '../../components/LiveActivityCollapse';
-import { ActivityRowSkipContext, isActivityRowPart, isToolRowShown } from '../../lib/turns/activityRows';
+import { ActivityRowSkipContext, FoldPreviewContext, LiftedQuestionPartsContext, isActivityRowPart, isToolRowShown } from '../../lib/turns/activityRows';
+import { questionPartSuppressed } from '../../lib/questionEntries';
+import { FormDockModeContext } from '../../formsInChat';
+import { QuestionTurnHeader } from '../../components/QuestionTurnHeader';
 import { LiveFinalActivityContext, LiveTurnHoistedPagesContext } from '../../components/liveActivityContext';
 import { MessageSliceContext } from '../messageSliceContext';
 import { MessageSelectionMark } from '../../messageSelection/MessageSelectionMark';
@@ -61,6 +64,9 @@ export const useAssistantRenderedParts = ({
     const collapsibleThinkingBlocks = useUIStore((state) => state.collapsibleThinkingBlocks);
     const liveFinalActivity = React.useContext(LiveFinalActivityContext);
     const activityRowSkip = React.useContext(ActivityRowSkipContext);
+    const inFoldPreview = React.useContext(FoldPreviewContext);
+    const liftedQuestionParts = React.useContext(LiftedQuestionPartsContext);
+    const questionsInChat = React.useContext(FormDockModeContext) === 'in-chat';
     const hoistedPages = React.useContext(LiveTurnHoistedPagesContext);
     const slice = React.useContext(MessageSliceContext);
 
@@ -192,6 +198,24 @@ export const useAssistantRenderedParts = ({
                     continue;
                 }
 
+                if (isQuestionTool(toolName) && questionPartSuppressed(toolPart, questionsInChat)) {
+                    i++;
+                    continue;
+                }
+
+                if (inFoldPreview && isQuestionTool(toolName) && liftedQuestionParts?.has(toolPart.id)) {
+                    i++;
+                    continue;
+                }
+
+                if (inFoldPreview && isQuestionTool(toolName)) {
+                    rendered.push(
+                        <QuestionTurnHeader key={`question-${toolPart.id}`} part={toolPart} messageId={messageId} pinnable={false} placement="preview" />
+                    );
+                    i++;
+                    continue;
+                }
+
                 if (isShownInPlace(toolPart.tool, toolPart.state)) {
                     if (!hoistedPages?.has(toolPart.id)) {
                         rendered.push(<ShownToolCard key={`page-${toolPart.id}`} part={toolPart} onShowPopup={onShowPopup} />);
@@ -257,6 +281,9 @@ export const useAssistantRenderedParts = ({
         activityRowSkip,
         alwaysShowMessageActions,
         hoistedPages,
+        inFoldPreview,
+        liftedQuestionParts,
+        questionsInChat,
         collapsibleThinkingBlocks,
         expandedTools,
         isMobile,

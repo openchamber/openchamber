@@ -3,16 +3,28 @@ import type { AssistantMessage, Metadata, Part, ReasoningPart, TextPart, ToolPar
 import { projectTurnRecords } from './projectTurnRecords';
 import { estimateTimelineRowSize, type RowSizeMetrics } from './rowSizeEstimate';
 import { buildTimelineRows, type TimelineRow } from './timelineRows';
+import { writeQuestionOpen } from '../questionExpandedState';
 import type { TimelineEntry } from './timelineEntries';
 import type { ChatMessageEntry } from './types';
 
-const metrics: RowSizeMetrics = { columnWidth: 360, lineHeight: 36, showReasoningTraces: true, collapsibleThinkingBlocks: true };
+const metrics: RowSizeMetrics = { columnWidth: 360, lineHeight: 36, showReasoningTraces: true, collapsibleThinkingBlocks: true, autoExpandAnsweredQuestions: false, questionsInChat: false };
 
 const text = (id: string, value: string): TextPart => ({ type: 'text', id, text: value, sessionID: 'session', messageID: 'message', time: { start: 1, end: 2 } });
 const reasoning = (id: string, value: string): ReasoningPart => ({ type: 'reasoning', id, text: value, sessionID: 'session', messageID: 'message', time: { start: 1, end: 2 } });
 const tool = (id: string, name: string, metadata: Metadata = {}): ToolPart => ({
     type: 'tool', tool: name, id, callID: id, sessionID: 'session', messageID: 'message',
     state: { status: 'completed', input: {}, output: '', metadata, time: { start: 1, end: 2 } },
+});
+
+const questionTool = (id: string): ToolPart => ({
+    type: 'tool', tool: 'question', id, callID: id, sessionID: 'session', messageID: 'message',
+    state: {
+        status: 'completed',
+        input: { questions: [{ question: 'Ship it?', options: [{ label: 'Yes', description: 'Merge now' }, { label: 'No' }] }] },
+        output: 'User has answered your questions: "Ship it?"="Yes". You can now continue with the user\'s answers in mind.',
+        metadata: {},
+        time: { start: 1, end: 2 },
+    },
 });
 
 const assistant = (id: string, parts: Part[]): ChatMessageEntry => {
@@ -24,13 +36,13 @@ const assistant = (id: string, parts: Part[]): ChatMessageEntry => {
     return { info, parts };
 };
 
-const rowsOf = (messages: ChatMessageEntry[], prompt = 'Explain'): TimelineRow[] => {
+const rowsOf = (messages: ChatMessageEntry[], prompt = 'Explain', questionsInChat = false): TimelineRow[] => {
     const turn = projectTurnRecords([
         { info: { id: 'user', sessionID: 'session', role: 'user', time: { created: 1 } }, parts: prompt ? [text('prompt', prompt)] : [] },
         ...messages,
     ]).turns[0]!;
     const entry: TimelineEntry = { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true };
-    return buildTimelineRows([entry], { collapsedActivity: false, expandedTurns: new Map(), showReasoningTraces: true }, []);
+    return buildTimelineRows([entry], { collapsedActivity: false, expandedTurns: new Map(), showReasoningTraces: true, questionsInChat }, []);
 };
 
 const messageRow = (rows: TimelineRow[], messageId: string) => rows.find((row) => row.kind === 'turn-message' && row.messageId === messageId)!;
@@ -91,4 +103,52 @@ test('reasoning drawn as text when thinking blocks do not fold', () => {
     const open = estimateTimelineRowSize(messageRow(rows, 'step'), { ...metrics, collapsibleThinkingBlocks: false })!;
     expect(folded).toBe(72);
     expect(open).toBeGreaterThan(400);
+});
+
+test('a question card is sized from its own shape: the closed summary, then its options once open', () => {
+    const card = (rows: TimelineRow[], partId: string) => rows.find((row) => row.kind === 'turn-message' && row.questionPartId === partId)!;
+    const rows = rowsOf([assistant('question', [questionTool('q_size')]), assistant('answer', [text('done', 'Done.')])]);
+    // Row and card chrome, one question line, the answer: 70 + 18 + 2 + 19.
+    const closed = estimateTimelineRowSize(card(rows, 'q_size'), metrics)!;
+    expect(closed).toBe(109);
+    // The setting only decides the default; it lists the options and their
+    // descriptions under the question: a label and gap each, one description.
+    const open = estimateTimelineRowSize(card(rows, 'q_size'), { ...metrics, autoExpandAnsweredQuestions: true })!;
+    expect(open).toBe(closed + 51);
+});
+
+test('a closed card of several questions is sized as the rows it shows and the count of the rest', () => {
+    const asked = ['First?', 'Second?', 'Third?'];
+    const batch: ToolPart = {
+        type: 'tool', tool: 'question', id: 'q_batch', callID: 'q_batch', sessionID: 'session', messageID: 'message',
+        state: {
+            status: 'completed',
+            input: { questions: asked.map((question) => ({ question, options: [{ label: 'Yes' }, { label: 'No' }] })) },
+            output: `User has answered your questions: ${asked.map((question) => `"${question}"="Yes"`).join(', ')}. You can now continue with the user's answers in mind.`,
+            metadata: {}, time: { start: 1, end: 2 },
+        },
+    };
+    const rows = rowsOf([assistant('question', [batch]), assistant('answer', [text('done', 'Done.')])]);
+    const card = rows.find((row) => row.kind === 'turn-message' && row.questionPartId === 'q_batch')!;
+    // Chrome, two question-and-answer rows with the gap between them, and "+1 more": 70 + 2 * 39 + 10 + 24.
+    expect(estimateTimelineRowSize(card, metrics)).toBe(182);
+});
+
+test('with the question in the chat, a waiting call is not sized as a card it does not draw', () => {
+    const waiting: ToolPart = {
+        type: 'tool', tool: 'question', id: 'q_wait', callID: 'q_wait', sessionID: 'session', messageID: 'message',
+        state: { status: 'running', input: { questions: [{ question: 'Ship it?', options: [{ label: 'Yes' }, { label: 'No' }] }] }, time: { start: 1 } },
+    };
+    const row = messageRow(rowsOf([assistant('question', [waiting])], 'Explain', true), 'question');
+    expect(row.kind === 'turn-message' && row.questionPartId).toBeUndefined();
+    expect(estimateTimelineRowSize(row, { ...metrics, questionsInChat: true })).toBe(8);
+    const inDock = rowsOf([assistant('question', [waiting])]).find((candidate) => candidate.kind === 'turn-message' && candidate.questionPartId === 'q_wait')!;
+    expect(estimateTimelineRowSize(inDock, metrics)).toBeGreaterThan(100);
+});
+
+test('a question card the reader closed stays closed at its closed height while the setting is on', () => {
+    writeQuestionOpen('q_closed', false);
+    const rows = rowsOf([assistant('question', [questionTool('q_closed')]), assistant('answer', [text('done', 'Done.')])]);
+    const row = rows.find((candidate) => candidate.kind === 'turn-message' && candidate.questionPartId === 'q_closed')!;
+    expect(estimateTimelineRowSize(row, { ...metrics, autoExpandAnsweredQuestions: true })).toBe(109);
 });

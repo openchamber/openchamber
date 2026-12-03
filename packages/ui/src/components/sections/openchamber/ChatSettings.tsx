@@ -34,6 +34,7 @@ import { useMessageQueueStore, type FollowUpBehavior } from '@/stores/messageQue
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { DEFAULT_SELECTION_APPROVAL_TEXT, useUIStore, type ChatWidth, type DocumentAttachBehavior, type LargeTextPasteBehavior } from '@/stores/useUIStore';
 
+import { ChatQuestionsSettings } from './ChatQuestionsSettings';
 import { MessageSearchSettings } from './MessageSearchSettings';
 import { SessionGoalCheckerField, SessionGoalMaxTurnsField } from './SessionGoalCheckerField';
 import { chatSettingsTabAnchors, useChatSettingsTabStore, type ChatSettingsTab } from './chatSettingsTabs';
@@ -335,6 +336,8 @@ const MessagesTab: React.FC = () => {
           <SelectionApprovalField />
         </div>
       </SettingsSection>
+
+      <ChatQuestionsSettings />
 
       <SettingsSection title={t('settings.layout.chat.section.formatting')} contentClassName="space-y-3">
         <div>

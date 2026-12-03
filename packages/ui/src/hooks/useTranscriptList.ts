@@ -14,6 +14,8 @@ import type { IslandHub } from '@/components/chat/engine/native/islandHub';
 import { NativeRowRenderer } from '@/components/chat/engine/native/nativeRowRenderer';
 import type { NativeContext } from '@/components/chat/engine/native/types';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
+import { useUIStore } from '@/stores/useUIStore';
+import { FormDockModeContext } from '@/components/chat/formsInChat';
 
 type TranscriptListInput = {
     sessionKey: string;
@@ -71,8 +73,10 @@ export const useTranscriptList = ({
 
     const endPinningReleasedRef = React.useRef(endPinningReleased);
     endPinningReleasedRef.current = endPinningReleased;
-    const sizeMetricsRef = React.useRef({ showReasoningTraces, collapsibleThinkingBlocks });
-    sizeMetricsRef.current = { showReasoningTraces, collapsibleThinkingBlocks };
+    const autoExpandAnsweredQuestions = useUIStore((state) => state.autoExpandAnsweredQuestions);
+    const questionsInChat = React.useContext(FormDockModeContext) === 'in-chat';
+    const sizeMetricsRef = React.useRef({ showReasoningTraces, collapsibleThinkingBlocks, autoExpandAnsweredQuestions, questionsInChat });
+    sizeMetricsRef.current = { showReasoningTraces, collapsibleThinkingBlocks, autoExpandAnsweredQuestions, questionsInChat };
     const reportAtEnd = useStableEvent((isAtEnd: boolean) => onIsAtEndChange?.(isAtEnd));
     const reportMetrics = useStableEvent((metrics: ListMetrics) => onListMetricsChange?.(metrics));
     const reportData = useStableEvent(() => onTimelineDataChange?.());

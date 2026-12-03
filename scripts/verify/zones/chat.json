@@ -718,14 +718,13 @@
         {
           "id": "question",
           "kind": "path",
-          "title": "A question row shows the options while it waits and only the chosen answer after",
+          "title": "A waiting question's card shows the question, and only the chosen answer after",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Tools question"},
             {"do": "open", "session": "s"},
             {"do": "session.send", "session": "s", "prompt": "Ask me which verify mode to use.", "wait": false},
-            {"do": "click", "on": "chat.toolRow", "text": "Question"},
-            {"do": "see", "on": "chat.message", "text": "Which verify mode should run?"},
-            {"do": "see", "on": "chat.message", "text": "Full verify"},
+            {"do": "see", "on": "chat.questionCard", "text": "Which verify mode should run?"},
+            {"do": "see", "on": "dialog.button", "text": "Full verify"},
             {"do": "click", "on": "dialog.button", "text": "Quick verify"},
             {"do": "click", "on": "dialog.button", "text": "Submit"},
             {"do": "session.idle", "session": "s"},
@@ -754,16 +753,18 @@
         {
           "id": "question-dismissed",
           "kind": "break",
-          "title": "A question the user dismissed opens to the dismissal as its error",
+          "title": "A question the user dismissed reads Not answered, and its card still lists the options",
           "steps": [
             {"do": "session.create", "as": "s", "title": "Tools question dismissed"},
             {"do": "open", "session": "s"},
             {"do": "session.send", "session": "s", "prompt": "Ask me which verify mode to use.", "wait": false},
             {"do": "click", "on": "dialog.button", "text": "Dismiss"},
             {"do": "session.idle", "session": "s"},
-            {"do": "click", "on": "chat.toolRow", "text": "Question"},
-            {"do": "see", "on": "chat.message", "text": "The user dismissed this question"},
-            {"do": "gone", "on": "chat.message", "text": "Full verify"}
+            {"do": "see", "on": "chat.questionCard", "text": "Which verify mode should run?"},
+            {"do": "see", "on": "chat.questionCard", "text": "Not answered"},
+            {"do": "gone", "on": "chat.questionCard", "text": "Full verify"},
+            {"do": "click", "on": "chat.questionCardToggle", "text": "Show more"},
+            {"do": "see", "on": "chat.questionCard", "text": "Full verify"}
           ]
         }
       ]

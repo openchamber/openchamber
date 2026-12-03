@@ -140,7 +140,40 @@ height estimates.
   the source exactly. Row cutting and size estimation agree with the parts
   MessageBody actually renders, including hoisted pages and settled forms, so
   estimates describe the content the list measures. Only visible user prompts
-  supply sticky headers; notice-opened turns have no prompt to pin.
+  and answered question cards supply sticky headers; notice-opened turns have
+  no prompt to pin.
+- A question call is a row of its own (`questionPartId`). `messageCuts` cuts
+  before a question that does not open its message and after one that does not
+  close it, and Grouped activity gives it its own piece the same way, so the
+  card draws the question and none of the work around it. `questionSticks` is
+  set only once the call has an answer. The card is that row's body
+  (`ChatMessage`'s body slot), so the row keeps the message's anchor and draws
+  the message's error, actions and facts under the card. An answered question
+  inside a fold's steps is lifted out as a row of its own (`lifted-question:`,
+  keyed by the part) whenever the fold will not draw it: the turn has settled
+  (it has its reply, or a later reply took over), or the preview's newest rows
+  leave the question's step out (`previewWindowDrawsPart`). So the answer is
+  always visible and sticks under its prompt without the fold drawing it twice:
+  the preview skips a lifted part (`liftedQuestionIds`), and the messages below
+  a shown page, which render outside the collapse, pass those parts the same
+  way. An open fold draws the card among its steps and lifts nothing.
+- With questions in the chat (`questionsInChat`, from `FormDockModeContext`) a
+  waiting question is not a part the message draws: `messageCuts` and Grouped
+  activity's pieces skip it (`questionPartSuppressed`), so it is no card row
+  and no cut. Cut out anyway, it left an empty row estimated at a card's
+  height. The size estimate skips it the same way.
+- A question card's height estimate counts what the card draws, from its own
+  type scale measured in the app: 70 px of chrome (card border and padding, the
+  Show more line), 18 px per question line, 19 per answer line, 18 per option
+  description line. Closed, every question takes one question line and one
+  answer line, and the estimate assumes two rows before "+N more"; the card
+  itself measures how many fit its share of the screen. Open, every question
+  lists its options with their descriptions, plus one row for a typed answer or
+  the line saying it went unanswered. Whether it is open comes from
+  `isQuestionOpen`, the reader's decision before the setting. The card is the
+  body of the message's own row, so it reserves nothing for hover actions: the
+  message's facts and actions follow it, and the turn's end adds their height as
+  it does for a message.
 
 ## Decisions
 

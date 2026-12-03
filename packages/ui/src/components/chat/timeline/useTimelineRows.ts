@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { turnHeaderCanStick } from '../lib/turns/stickyPrompt';
+import { stickyRowIndicesOf } from '../lib/turns/stickyPrompt';
 import { getTurnsWithLaterAssistant } from '../lib/turns/liveActivity';
 import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
@@ -8,6 +8,7 @@ import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/tim
 import { useLiveRowEntry } from './useLiveRowEntry';
 import { useSupersededTurns } from './useSupersededTurns';
 import { buildTimelineRows } from '../lib/turns/timelineRows';
+import { FormDockModeContext } from '../formsInChat';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
 import type { RenderEntry, RenderRow } from './types';
@@ -103,6 +104,7 @@ export const useTimelineRows = (
     const superseded = useSupersededTurns(sessionKey, allEntries);
 
     const previousRowsRef = React.useRef<RenderRow[]>([]);
+    const questionsInChat = React.useContext(FormDockModeContext) === 'in-chat';
     const rows = React.useMemo(() => streamPerfMeasure('ui.message_list.render_rows_ms', () => {
         const next = buildTimelineRows(allEntries, {
             collapsedActivity: !defaultActivityExpanded,
@@ -111,18 +113,15 @@ export const useTimelineRows = (
             superseded,
             expandedTurns: turnExpansion,
             showReasoningTraces,
+            questionsInChat,
         }, previousRowsRef.current);
         previousRowsRef.current = next;
         return next;
-    }), [allEntries, defaultActivityExpanded, groupedActivity, sessionIsWorking, showReasoningTraces, superseded, turnExpansion]);
+    }), [allEntries, defaultActivityExpanded, groupedActivity, questionsInChat, sessionIsWorking, showReasoningTraces, superseded, turnExpansion]);
 
     const stickyRowIndices = React.useMemo(() => {
         if (!stickyUserHeader) return undefined;
-        const indices: number[] = [];
-        rows.forEach((row, index) => {
-            if (row.kind === 'turn-head' && !row.sessionPrompt && turnHeaderCanStick(row.entry.turn.userMessage)) indices.push(index);
-        });
-        return indices.length > 0 ? indices : undefined;
+        return stickyRowIndicesOf(rows);
     }, [rows, stickyUserHeader]);
 
     return { projection, allEntries, trailingStreamingEntry, rows, stickyRowIndices };

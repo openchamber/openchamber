@@ -26,9 +26,14 @@ const readFollowStop = (node: HTMLElement, element: HTMLElement): FollowStop => 
     const rect = element.getBoundingClientRect();
     const offset = node.scrollTop - node.getBoundingClientRect().top;
     const turnId = turnIdOf(element);
-    const header = turnId
+    const stuckQuestion = turnId
+        ? [...node.querySelectorAll<HTMLElement>(`[data-turn-row="${CSS.escape(turnId)}"] [data-question-sticky]`)]
+            .filter((card) => card.getBoundingClientRect().top < rect.top)
+            .at(-1)
+        : undefined;
+    const header = stuckQuestion ?? (turnId
         ? node.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"] > [data-turn-sticky-header]`)
-        : null;
+        : null);
     const headerHeight = header ? header.getBoundingClientRect().height : 0;
     return {
         element,

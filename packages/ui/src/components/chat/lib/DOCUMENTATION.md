@@ -54,6 +54,56 @@ remain with the OpenCode integration and sync modules.
   receive tile tones without requiring the app stylesheet; dark tile mixes
   stay smaller because the same mix is stronger near black.
 
+- Question entries (`questionEntries.ts`) are read from the call itself: the
+  options from its input and the answers from the picks the tool recorded
+  (`metadata.answers`, one array per question, read by `recordedAnswers` in
+  `message/parts/toolRow/questionOutput.ts`, which the stock row uses too).
+  The tool writes a typed quote into its reply text unescaped, so the text
+  alone cuts such an answer short. A call without recorded picks, and a blank
+  pick, fall back to the reply
+  (`User has answered your questions: "Q1"="A1", ... You can now`), with
+  backslash-escaped quotes on both sides. Reply answers are matched by position
+  first, because the tool writes them in the order it asked; matching by text
+  first handed the first answer to every entry of a call that asked the same
+  text twice. A call without readable input still lists the pairs its reply
+  names.
+- The tool appends ` (Recommended)` to the option it recommends in the
+  recorded reply, never to the label. Option matching ignores it, and every
+  place that shows an answer strips it from every pick of a multi-select
+  reply, which joins its labels with `, `. A single-select answer marks an
+  option only when it is that label exactly; a multi-select reply is parsed as
+  whole labels, longest first because a label may hold a comma, and a reply
+  with free text beside the picks marks only the labels it names as whole
+  segments. The free text is kept beside the marked options
+  (`answerChoices`): the form takes an option and an Other answer in one
+  multi-select question. Recorded picks need no parsing: each one is a label
+  or typed text.
+- Answered questions belong to the turn whose opening is the latest at or
+  before their message (`buildQuestionEntriesByTurnId`, over
+  `buildTurnWindowModel`): v2 assistant messages carry no parent id, and a
+  question asked after a mid-run compaction belongs to the turn the compaction
+  opened. A turn is in the prompt selector when its prompt has readable text or
+  it asked a question (`isPromptSelectorTurn`), and the selector's current
+  marker reads the same rule. Entries are cached by the parts they came from,
+  so a rebuild over unchanged messages returns the same arrays and the rail's
+  memo holds while a reply streams.
+- A card shows the question's last sentence ending in `?`
+  (`questionSentence`): models often lead with background.
+- A waiting question is suppressed from its call when the column's forms are in
+  the chat (`questionPartSuppressed`): the timeline's cuts, the size estimate
+  and every body that draws the part itself skip it, so it is no card row and
+  no empty row at the call. The form at the transcript's end takes the answer.
+- A question's own state is read per question (`unansweredQuestionState`), not
+  from the call: a call that got an answer for one of its questions and left
+  another blank reads the blank one as `Not answered`, never the call's reply
+  text and never `Stopped before an answer`. The call's state still decides
+  whether the card sticks.
+- A question row's open state is the reader's decision per part id
+  (`questionExpandedState.ts`), shared by every renderer and kept across
+  session switches until a reload or the 4000-entry trim. Without a decision
+  it follows `autoExpandAnsweredQuestions`. The expanded tool rows a message
+  opens with are cached by message id beside it, minus its question rows.
+
 ## Decisions
 
 ### Why pending background records wait for the user's answer

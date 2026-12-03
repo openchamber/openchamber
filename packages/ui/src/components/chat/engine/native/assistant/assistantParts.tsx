@@ -1,7 +1,7 @@
 import type { ContextType, ReactElement, RefObject } from 'react';
 import type { Part, ReasoningPart as ReasoningData, TextPart } from '@/lib/opencode/model';
 import { readSessionNoticePart } from '@/lib/opencode/session-notices';
-import { isShownInPlace } from '@/lib/opencode/tools';
+import { isQuestionTool, isShownInPlace } from '@/lib/opencode/tools';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
@@ -20,6 +20,8 @@ import { createActivityCollapse, syncActivityCollapse } from '../rows/activityCo
 import { createAssistantTextPart } from './assistantTextPart';
 import { createReasoningPart } from './reasoningPart';
 import { createSessionNotice } from './sessionNotice';
+import { QuestionTurnHeader } from '../../../components/QuestionTurnHeader';
+import { questionPartSuppressed } from '../../../lib/questionEntries';
 
 export type AssistantRowValues = {
     slice?: MessageSlice | null;
@@ -27,6 +29,9 @@ export type AssistantRowValues = {
     hoistedPages?: ReadonlySet<string> | null;
     shownPartStreamPhase?: ContextType<typeof ShownPartStreamPhaseContext>;
     activityRowSkip?: ContextType<typeof ActivityRowSkipContext>;
+    question?: { part: Part; messageId: string; placement: 'row' | 'preview' };
+    inFoldPreview?: boolean;
+    liftedQuestionParts?: ReadonlySet<string> | null;
 };
 
 type PartsInput = AssistantRowValues & {
@@ -93,7 +98,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
     return {
         textRef,
         update(input: PartsInput, context: NativeContext) {
-            const { messageId, sessionId, slice, streamPhase, turnGroupingContext, answerSelectionKey, liveFinalActivity, hoistedPages } = input;
+            const { messageId, sessionId, slice, streamPhase, turnGroupingContext, answerSelectionKey, liveFinalActivity, hoistedPages, inFoldPreview, liftedQuestionParts } = input;
             const finalActivity = liveFinalActivity?.messageId === messageId && input.hasStopFinish ? liveFinalActivity : null;
             const answer: ChildNode[] = [];
             const activity: ChildNode[] = [];
@@ -238,13 +243,21 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     continue;
                 }
                 if (!isToolRowShown(part)) continue;
+                const toolName = part.tool?.toLowerCase() ?? '';
+                if (isQuestionTool(toolName) && questionPartSuppressed(part, context.formsInChat)) continue;
+                if (inFoldPreview && isQuestionTool(toolName) && liftedQuestionParts?.has(part.id)) continue;
+                if (inFoldPreview && isQuestionTool(toolName)) {
+                    island(`question:${part.id}`, target, part, undefined, () => (
+                        <QuestionTurnHeader part={part} messageId={messageId} pinnable={false} placement="preview" />
+                    ));
+                    continue;
+                }
                 if (isShownInPlace(part.tool, part.state)) {
                     if (!hoistedPages?.has(part.id)) {
                         island(`shown-tool:${part.id}`, target, part, undefined, () => <ShownToolCard part={part} onShowPopup={onShowPopup} />);
                     }
                     continue;
                 }
-                const toolName = part.tool?.toLowerCase() ?? '';
                 if (isExpandableTool(toolName)) {
                     const props = { part, onShowPopup, animateTailText: false };
                     const view = place(`tool:${part.id}`, target, () => {

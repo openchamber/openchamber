@@ -28,6 +28,13 @@ turn projection and scroll-follow policy.
   frame answers reveals, and a page opens only popovers for its own marks.
   Full-screen menus and popovers portal inside the modal to escape its inert
   outside content.
+- The prompt bubble's shape lives in `body/userBubbleStyle.ts`: the fill, radii
+  with the tail at the inline end, padding and hairline. A card that reads as
+  the user's own row, such as an answered question, draws that bubble rather
+  than repeating its numbers. A tinted fill mixes a solid colour role into
+  `--chat-user-message-bg`, never into the role's translucent `-background`
+  tint, which would carry its alpha through and leave the transcript readable
+  through the card.
 - Only one page selection is active. Dropping the tracked selection clears its
   frame highlight without echoing another selection report. A column removing
   its marks leaves every other column's marks intact.

@@ -52,4 +52,28 @@ export const planActivityTrim = (rowsPerMessage: readonly number[], visibleRows:
     return NO_TRIM;
 };
 
+export const previewWindowDrawsPart = (
+    activityMessages: readonly { parts: Part[] }[],
+    pages: readonly { id: string }[],
+    showReasoning: boolean,
+    partId: string,
+): boolean => {
+    const hoisted = new Set(pages.map((page) => page.id));
+    const rowsOf = (message: { parts: Part[] }) => (
+        activityRowParts(message.parts, showReasoning).filter((part) => !hoisted.has(part.id))
+    );
+    const trim = planActivityTrim(activityMessages.map((message) => rowsOf(message).length), LIVE_ACTIVITY_VISIBLE_ROWS);
+    const shown = trim.hiddenMessages > 0 ? activityMessages.slice(trim.hiddenMessages) : activityMessages;
+    for (const [index, message] of shown.entries()) {
+        const row = rowsOf(message).findIndex((part) => part.id === partId);
+        if (row < 0) continue;
+        return row >= (index === 0 ? trim.skipRows : 0);
+    }
+    return false;
+};
+
+export const FoldPreviewContext = createContext(false);
+
+export const LiftedQuestionPartsContext = createContext<ReadonlySet<string> | null>(null);
+
 export const ActivityRowSkipContext = createContext<{ messageId: string; rows: number } | null>(null);

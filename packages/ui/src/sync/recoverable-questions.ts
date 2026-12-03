@@ -103,7 +103,7 @@ function forgetReleasedForm(sessionID: string, formID: string): void {
   })
 }
 
-const QUESTION_DISMISSED_ERROR = "The user dismissed this question"
+export const QUESTION_DISMISSED_ERROR = "The user dismissed this question"
 
 export function classifyQuestionToolError(error: string, errorType: string | undefined, local: boolean): QuestionAskOutcome {
   if (local) return error === "Interrupted" ? "turn-death" : "unresolved"

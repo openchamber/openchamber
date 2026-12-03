@@ -163,7 +163,7 @@ test('native tool rows match React markup and keep tool interactions on their or
         const toolRows = useNativeToolRowsEnvironment(directory);
         const showToolFileIcons = useUIStore((state) => state.showToolFileIcons);
         collected = {
-            islands: hub, i18n, directory, device, sessionId: 'session-parity',
+            islands: hub, formsInChat: false, i18n, directory, device, sessionId: 'session-parity',
             settings: { showToolFileIcons },
             toolRows: {
                 ...toolRows, runtime, mobileActions: null, openChatLink: () => {}, themeVariant: 'dark',

@@ -18,6 +18,7 @@ export type NativeContext = {
     readonly device: DeviceInfo;
     readonly directory: string | undefined;
     readonly sessionId: string;
+    readonly formsInChat: boolean;
     readonly settings?: {
         readonly showToolFileIcons?: boolean;
         readonly showReasoningTraces?: boolean;

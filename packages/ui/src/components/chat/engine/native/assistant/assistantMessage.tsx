@@ -22,6 +22,8 @@ import { createAssistantParts, type AssistantRowValues } from './assistantParts'
 import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
 import { createAssistantFiles } from './assistantFiles';
+import { QuestionTurnHeader } from '../../../components/QuestionTurnHeader';
+import type { IslandHandle } from '../islandHub';
 import { formatMinutesOrHours } from '@/lib/timeFormat';
 
 export type AssistantMessageInput = AssistantRowValues & {
@@ -44,7 +46,7 @@ function formatDuration(ms: number) {
 export function createNativeAssistantMessage(initial: AssistantMessageInput, initialContext: NativeContext): NativeView<AssistantMessageInput> {
     const element = el('div');
     const column = el('div', 'chat-message-column relative');
-    const position = el('div', 'relative');
+    const position = el('div', 'pointer-events-auto relative');
     const body = el('div', 'relative w-full group/message', { 'data-message-text-export-root': 'true', 'data-chat-quote-root': 'true' });
     body.style.contain = 'layout';
     const inner = el('div');
@@ -63,6 +65,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     const popup = createMessagePopup(element);
     const showPopup = popup.show;
     const parts = createAssistantParts(content, partsEnd, showPopup);
+    let questionView: { node: HTMLDivElement; handle: IslandHandle; part?: Part } | undefined;
     const actions = el('div', INLINE_MESSAGE_ACTIONS_CLASS_NAME, { 'data-message-actions': 'true' });
     const actionGroup = el('div', 'flex items-center gap-1.5', { 'data-message-action-group': 'true' });
     actions.append(actionGroup);
@@ -156,8 +159,27 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const showFooter = hasFooter && isSliceEnd;
         const showActions = Boolean(context.settings?.showSplitAssistantMessageActions && hasText && completed && surface !== 'peek' && !hasFooter);
         if (!showActions) actions.remove();
+        const question = input.question;
+        if (question) {
+            const card = () => (
+                <QuestionTurnHeader part={question.part} messageId={question.messageId} placement={question.placement} pinnable={question.placement === 'row'} />
+            );
+            if (!questionView) {
+                const node = el('div');
+                questionView = { node, handle: context.islands.mount(node, card()), part: question.part };
+                inner.insertBefore(node, content);
+            } else if (questionView.part !== question.part) {
+                questionView.part = question.part;
+                questionView.handle.update(card());
+            }
+            if (questionView.node.parentNode !== inner) inner.insertBefore(questionView.node, content);
+        } else if (questionView) {
+            questionView.handle.dispose();
+            questionView.node.remove();
+            questionView = undefined;
+        }
         const lastTextIndex = parts.update({
-            ...input, messageId: id, sessionId, parts: renderableParts, hasStopFinish: stop, streamPhase: stop ? 'completed' : streamPhase,
+            ...input, messageId: id, sessionId, parts: question ? emptyParts : renderableParts, hasStopFinish: stop, streamPhase: stop ? 'completed' : streamPhase,
             answerSelectionKey: turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
             actions: showActions ? actions : null,
         }, context);
@@ -224,6 +246,9 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         element,
         update,
         dispose() {
+            questionView?.handle.dispose();
+            questionView?.node.remove();
+            questionView = undefined;
             parts.dispose();
             footer?.dispose();
             controls.dispose();

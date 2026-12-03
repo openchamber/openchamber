@@ -1,5 +1,7 @@
 import type { TimelineRow } from '../lib/turns/timelineRows';
 import { estimateTimelineRowSize, type RowSizeMetrics } from '../lib/turns/rowSizeEstimate';
+import { publishStickyRowOffset } from '../lib/turns/stickyPrompt';
+import { publishStickyOffsets } from './stickyOffsets';
 import { readColumnWidth, readToolLineHeight } from '../timeline/timelineMetrics';
 import { readRememberedRowHeight, rememberRowHeight } from './rowHeightMemory';
 import { RowWindow } from './transcriptWindow';
@@ -62,7 +64,7 @@ export type TranscriptListOptions = {
     onTotalSize: () => void;
     onIsAtEndChange: (isAtEnd: boolean) => void;
     onMetricsChange: (metrics: ListMetrics) => void;
-    sizeMetrics: () => Pick<RowSizeMetrics, 'showReasoningTraces' | 'collapsibleThinkingBlocks'>;
+    sizeMetrics: () => Pick<RowSizeMetrics, 'showReasoningTraces' | 'collapsibleThinkingBlocks' | 'autoExpandAnsweredQuestions' | 'questionsInChat'>;
     touchLayout: () => boolean;
     rowsMoving: () => boolean;
 };
@@ -200,6 +202,7 @@ export class TranscriptList {
             if (slot.sticky !== shouldStick) {
                 slot.sticky = shouldStick;
                 slot.carrier.toggleAttribute('data-sticky-row', shouldStick);
+                if (!shouldStick) publishStickyRowOffset(slot.carrier, 0);
             }
             slot.index = index;
             next.push(slot);
@@ -337,6 +340,7 @@ export class TranscriptList {
             else this.captureAnchor();
         }
         this.reportAtEnd();
+        publishStickyOffsets(this.slots, scroller);
         if (Math.abs(top + this.deferredShift - this.windowTop) >= scroller.clientHeight * WINDOW_SLACK_VIEWPORTS) this.requestWindow();
     };
 

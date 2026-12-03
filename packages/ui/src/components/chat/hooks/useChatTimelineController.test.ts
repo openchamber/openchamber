@@ -263,7 +263,7 @@ describe('useChatTimelineController identity lifecycle', () => {
             captureViewportAnchor: () => null, restoreViewportAnchor: () => false, alignViewportAnchor: () => 'missing',
             hasMessageRow: () => false,
             isHistoryVirtualized: () => false, scrollToTurnId: () => false, scrollToMessageId: () => false,
-            holdViewportAnchor: () => {}, scrollToBottom: () => {},
+            holdViewportAnchor: () => {}, holdQuestionRow: () => {}, scrollToBottom: () => {},
         };
         const Harness = () => {
             controller = useChatTimelineController({

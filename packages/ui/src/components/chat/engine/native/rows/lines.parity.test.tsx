@@ -42,6 +42,7 @@ const context = (): NativeContext => {
     if (!i18n) throw new Error('The i18n value was not captured');
     return {
         islands: new IslandHub(),
+        formsInChat: false,
         i18n,
         device: getDeviceInfo(),
         directory: '/project',

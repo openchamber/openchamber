@@ -178,6 +178,8 @@
   "chat.sidePanelScroller": {"selector": "[data-chat-column=\"pinned\"] [data-scrollbar=\"chat\"]", "means": "The scrolling transcript of the chat in the context panel."},
   "chat.sidePanelAnswer": {"selector": "[data-chat-column=\"pinned\"] [data-message-select-unit^=\"answer:\"]", "means": "The text of an answer in the chat in the context panel."},
   "chat.formOption": {"selector": "[data-scrollbar=\"chat\"] button", "means": "An answer of a question the agent asks, shown as a card at the end of the transcript; pair it with its label."},
+  "chat.questionCard": {"selector": "[data-question-turn-header]", "means": "A question the agent asked, drawn as a card in the transcript; pair it with its question or its answer."},
+  "chat.questionCardToggle": {"selector": "[data-question-turn-header] button[aria-expanded]", "means": "The Show more / Show less link of a question card; it opens every option of the question."},
   "chat.formSubmit": {"selector": "[data-scrollbar=\"chat\"] button", "text": "Submit", "means": "The Submit button of a question card at the end of the transcript."},
   "settings.search": {"selector": "input[placeholder=\"Search settings\"]", "means": "The search field at the top of Settings."},
   "settings.chip": {"selector": "[data-settings-item=\"{item}\"] button[aria-pressed]", "means": "A choice of a Settings row that offers a few, by the row's search anchor; pair it with its label."},

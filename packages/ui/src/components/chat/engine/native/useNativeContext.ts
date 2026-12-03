@@ -10,6 +10,7 @@ import { useNativeToolRowsEnvironment } from './tools/useNativeToolRowsEnvironme
 import { useNativeUserEnvironment } from './user/userEnvironment';
 import { useNativeAssistantEnvironment } from './assistant/assistantEnvironment';
 import { useNoticeEnvironment } from './rows/noticeEnvironment';
+import { FormDockModeContext } from '../../formsInChat';
 
 export const useNativeContext = (hub: IslandHub, sessionId: string, directory: string | undefined): NativeContext => {
     const i18n = useI18n();
@@ -18,6 +19,7 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
     const user = useNativeUserEnvironment(directory);
     const assistant = useNativeAssistantEnvironment(sessionId);
     const notices = useNoticeEnvironment();
+    const formsInChat = React.useContext(FormDockModeContext) === 'in-chat';
     const settings = useUIStore(useShallow((state) => ({
         showToolFileIcons: state.showToolFileIcons,
         showReasoningTraces: state.showReasoningTraces,
@@ -36,10 +38,11 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
         device,
         directory,
         sessionId,
+        formsInChat,
         settings,
         toolRows,
         user,
         assistant,
         notices,
-    }), [assistant, device, directory, hub, i18n, notices, sessionId, settings, toolRows, user]);
+    }), [assistant, device, directory, formsInChat, hub, i18n, notices, sessionId, settings, toolRows, user]);
 };

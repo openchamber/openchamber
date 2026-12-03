@@ -19,6 +19,7 @@ import { filterVisibleParts, normalizeParts } from '../../../message/partUtils';
 import { steerOutlinePath, STEER_OUTLINE_DASHARRAY, STEER_OUTLINE_STROKE } from '../../../message/steerOutlinePath';
 import type { AgentMentionInfo } from '../../../message/types';
 import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from '../../../messageSelection/useMessageSelectionClicks';
+import { USER_BUBBLE_HAIRLINE_CLASS, USER_BUBBLE_SHELL_CLASS, userBubbleStyle } from '../../../message/body/userBubbleStyle';
 import { el, setAttributes, syncAttribute, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
@@ -91,9 +92,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     const shell = el('div');
     const width = el('div');
     const bubble = el('div', undefined, { 'data-user-message-bubble': '' });
-    bubble.style.backgroundColor = 'var(--chat-user-message-bg)';
-    bubble.style.borderRadius = 'var(--radius-xl)';
-    bubble.style.borderBottomRightRadius = 'var(--radius-sm)';
+    Object.assign(bubble.style, userBubbleStyle('var(--chat-user-message-bg)'));
     const status = el('span', 'sr-only', { role: 'status' });
     const popup = createMessagePopup(element);
     const body = createUserMessageBody(popup.show);
@@ -131,7 +130,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
 
     const syncWaiting = () => {
         const show = waiting && shown;
-        syncClass(bubble, `px-5 py-3 shadow-none border ${show ? 'relative border-transparent' : 'border-primary/5'}`);
+        syncClass(bubble, `${USER_BUBBLE_SHELL_CLASS} ${show ? 'relative border-transparent' : USER_BUBBLE_HAIRLINE_CLASS}`);
         syncAttribute(bubble, 'data-user-message-waiting', show ? '' : undefined);
         if (waiting) {
             if (!status.parentElement) width.prepend(status);

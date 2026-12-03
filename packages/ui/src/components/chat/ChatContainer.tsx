@@ -274,6 +274,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         hasRenderableSessionSnapshot,
         loadStatus: sessionMessageLoadState.status,
     });
+    const handlePromptNavigatorSelectQuestion = React.useCallback((messageId: string, toolPartId: string) => {
+        void timelineController.scrollToMessage(messageId, { questionPartId: toolPartId });
+    }, [timelineController.scrollToMessage]);
 
     const { attachComposerSlot, draftPresentationExiting, draftLayoutVisible, floatingComposer } = useComposerPresentation({
         currentSessionId,
@@ -359,6 +362,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             turnIds={timelineController.turnIds}
             activeTurnId={timelineController.activeTurnId}
             onSelectTurn={handlePromptNavigatorSelect}
+            onSelectQuestion={handlePromptNavigatorSelectQuestion}
             showPromptNavigator={showPromptNavigator}
             canLoadEarlierPrompts={canLoadEarlierPrompts}
             isLoadingOlderPrompts={timelineController.isLoadingOlder}
@@ -404,7 +408,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         registerParentSessionBack={registerParentSessionBack}
                     />
                     {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} sessionId={currentSessionId} directory={effectiveSessionDirectory} /> : null}
-                    {sessionSurface}
+                    <FormDockModeContext.Provider value={resolveFormDockMode(formsInChat, false)}>
+                        {sessionSurface}
+                    </FormDockModeContext.Provider>
                     {chatSearch.open && currentSessionId && messageSearchEnabled ? (
                         <div className="pointer-events-none absolute inset-e-3 top-2 z-20">
                             <ChatSearchBar

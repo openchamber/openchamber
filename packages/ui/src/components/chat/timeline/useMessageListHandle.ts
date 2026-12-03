@@ -211,6 +211,13 @@ export const useMessageListHandle = (
                 settleNavigationTarget(() => findAnchorElement(anchor), anchor.offsetTop);
             },
 
+            holdQuestionRow: (messageId, partId) => {
+                const findQuestionRow = () => resolveScrollContainer()?.querySelector<HTMLElement>(`[data-question-row-part="${CSS.escape(partId)}"]`) ?? null;
+                const index = rowIndexByKey.get(`step:${messageId}:${partId}:0`);
+                if (!findQuestionRow() && index !== undefined) scrollHistoryIndexIntoView(index);
+                settleNavigationTarget(findQuestionRow, 50);
+            },
+
             isHistoryVirtualized: () => true,
 
             captureViewportAnchor: () => {

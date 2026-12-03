@@ -23,6 +23,7 @@ export type TurnFoldInput = Pick<TurnPagesInput, 'shownPartStreamPhase'> & {
     expanded: boolean;
     closed: boolean;
     finalMessageId: string | undefined;
+    liftedQuestionIds?: readonly string[];
     onToggle: () => void;
     messageInputs: (message: ChatMessageEntry) => AssistantMessageInput;
 };

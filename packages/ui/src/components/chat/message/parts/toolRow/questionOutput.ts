@@ -26,7 +26,7 @@ const recordedAnswersSchema = z.object({ answers: z.array(z.array(z.string())) }
 
 const askedQuestionsSchema = z.object({ questions: z.array(z.object({ question: z.string() })) });
 
-const recordedAnswers = (metadata: Metadata | undefined): string[][] | null => {
+export const recordedAnswers = (metadata: Metadata | undefined): string[][] | null => {
     const parsed = recordedAnswersSchema.safeParse(metadata);
     return parsed.success ? parsed.data.answers : null;
 };

@@ -53,7 +53,7 @@ export interface UseChatTimelineControllerResult {
     resumeToBottom: () => void;
     resumeToBottomInstant: () => Promise<void>;
     scrollToTurn: (turnId: string, options?: { behavior?: ScrollBehavior }) => Promise<boolean>;
-    scrollToMessage: (messageId: string, options?: { behavior?: ScrollBehavior }) => Promise<boolean>;
+    scrollToMessage: (messageId: string, options?: { behavior?: ScrollBehavior; questionPartId?: string }) => Promise<boolean>;
     handleHistoryScroll: () => void;
     captureViewportAnchor: () => ViewportAnchor | null;
     restoreViewportAnchor: (anchor: ViewportAnchor) => boolean;
@@ -723,7 +723,7 @@ export const useChatTimelineController = ({
 
     const scrollToMessage = React.useCallback(async (
         messageId: string,
-        options?: { behavior?: ScrollBehavior },
+        options?: { behavior?: ScrollBehavior; questionPartId?: string },
     ): Promise<boolean> => {
         if (!messageId || !sessionIdRef.current || !timelineIdentityRef.current.key || !timelineIdentityRef.current.connected) {
             return false;
@@ -741,8 +741,12 @@ export const useChatTimelineController = ({
             const turnId = turnModelRef.current.messageToTurnId.get(messageId);
             const turnIndex = turnModelRef.current.messageToTurnIndex.get(messageId);
 
+            const reachQuestion = (reached: boolean) => {
+                if (reached && options?.questionPartId) messageListRef.current?.holdQuestionRow(messageId, options.questionPartId);
+                return reached;
+            };
             if (typeof turnIndex !== 'number') {
-                return false;
+                return reachQuestion(messageListRef.current?.scrollToMessageId(messageId, { behavior: options?.behavior ?? 'auto' }) ?? false);
             }
 
             const result = await new Promise<boolean>((resolve) => {
@@ -757,11 +761,7 @@ export const useChatTimelineController = ({
                 attemptPendingScrollRequest();
             });
 
-            if (result) {
-                return true;
-            }
-
-            return false;
+            return reachQuestion(result);
         } finally {
             if (timelineIdentityRef.current === targetIdentity) {
                 setPendingRevealWork(false);

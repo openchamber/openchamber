@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
 
 import MessageBody, { type MessageExtraAction } from './message/MessageBody';
+import { USER_BUBBLE_HAIRLINE_CLASS, USER_BUBBLE_SHELL_CLASS, userBubbleStyle } from './message/body/userBubbleStyle';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { buildGuestMessageItem, guestMessageActionsFor } from '@/lib/guests/actions';
@@ -54,13 +55,16 @@ import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from './messageSelection/useMessageSele
 import { useMessageSelectionEntry } from './messageSelection/useMessageSelectionEntry';
 import { useShownSteerWait } from '@/hooks/useShownSteerWait';
 import { SteerWaitOutline } from './message/SteerWaitOutline';
-import { useConsumeUserAnimation, useExpandedTools, useHasEverStreamedMessage, useStartedStreamingHeader, useStickyDisplayValue } from '@/hooks/useChatMessagePresentation';
+import { useConsumeUserAnimation, useHasEverStreamedMessage, useStartedStreamingHeader, useStickyDisplayValue } from '@/hooks/useChatMessagePresentation';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
+import { useMessageExpandedTools } from '@/hooks/useMessageExpandedTools';
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));
 
 const agentMentionSource = z.object({ value: z.string() });
+
+const USER_BUBBLE_STYLE = userBubbleStyle('var(--chat-user-message-bg)');
 
 interface ChatMessageProps {
     message: {
@@ -79,6 +83,7 @@ interface ChatMessageProps {
     animateUserOnMount?: boolean;
     onUserAnimationConsumed?: (messageId: string) => void;
     reviewTransferDirection?: ReviewTransferDirection | null;
+    body?: React.ReactNode;
 }
 
 const ChatMessage: React.FC<ChatMessageProps> = ({
@@ -91,6 +96,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     animateUserOnMount = false,
     onUserAnimationConsumed,
     reviewTransferDirection = null,
+    body,
 }) => {
     const { t } = useI18n();
     const { isMobile, isTablet, hasTouchInput } = useDeviceInfo();
@@ -114,13 +120,14 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
     const [copiedMessage, setCopiedMessage] = React.useState(false);
     const handleCopyLink = useCopyMessageLink(message.info.sessionID, message.info.id);
-    const sliceBounds = slice ? `${sliceName ?? ''}-${slice.to?.partId ?? ''}:${slice.to?.offset ?? ''}` : '';
-    const { expandedTools, toggleTool: handleToggleTool } = useExpandedTools(message.info.id, sliceBounds);
     const [popupContent, setPopupContent] = React.useState<ToolPopupContent>({
         open: false,
         title: '',
         content: '',
     });
+
+    const sliceBounds = slice ? `${sliceName ?? ''}-${slice.to?.partId ?? ''}:${slice.to?.offset ?? ''}` : '';
+    const { expandedTools, toggleTool: handleToggleTool } = useMessageExpandedTools(message.info.id, message.parts, sliceBounds);
 
     const messageRole = React.useMemo(() => deriveMessageRole(message.info), [message.info]);
     const isUser = messageRole.isUser;
@@ -285,6 +292,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     }, [isUser, normalizedParts]);
 
     const shouldHideUserMessage = isUser && !hasVisibleUserMessageContent(visibleParts, Boolean(promptOrigin));
+
+    const bodyParts = React.useMemo(
+        () => (!body ? visibleParts : slice ? visibleParts.filter((part) => part.type === 'text') : []),
+        [body, slice, visibleParts],
+    );
 
     const shouldAnimateMessage = React.useMemo(() => {
         if (isUser) return false;
@@ -482,14 +494,12 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         return null;
     }
 
-    const userMessageRadius = 'var(--radius-xl)';
-
     return (
         <>
             <div
                 className={cn(
                     'group w-full',
-                    isUser ? (isMobile ? 'pt-2' : 'pt-4') : 'pt-0',
+                    isUser || body ? (isMobile ? 'pt-2' : 'pt-4') : 'pt-0',
                     isUser || hasTurnGrouping || isFollowedByAssistant || nextIsHiddenUserMessage ? 'pb-0' : 'pb-2'
                 )}
                 id={sliceName ? undefined : `message-${message.info.id}`}
@@ -518,12 +528,8 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                             <span role="status" className="sr-only">{showSteerWait ? t('chat.messageBody.status.waitingForAgent') : null}</span>
                                         ) : null}
                                         <div
-                                            style={{
-                                                backgroundColor: 'var(--chat-user-message-bg)',
-                                                borderRadius: userMessageRadius,
-                                                borderBottomRightRadius: 'var(--radius-sm)',
-                                            }}
-                                            className={cn('px-5 py-3 shadow-none border', showSteerWait ? 'relative border-transparent' : 'border-primary/5')}
+                                            style={USER_BUBBLE_STYLE}
+                                            className={cn(USER_BUBBLE_SHELL_CLASS, showSteerWait ? 'relative border-transparent' : USER_BUBBLE_HAIRLINE_CLASS)}
                                             data-user-message-bubble=""
                                             data-user-message-waiting={showSteerWait ? '' : undefined}
                                         >
@@ -608,11 +614,12 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                             </FadeInOnReveal>
                         )
                     ) : (
-                        <div className="relative">
+                        <div className="pointer-events-auto relative">
+                            {body}
                             <MessageBody
                                 sessionId={message.info.sessionID}
                                 messageId={message.info.id}
-                                parts={visibleParts}
+                                parts={bodyParts}
                                 isUser={isUser}
                                 isMessageCompleted={isMessageCompleted}
                                 messageFinish={messageFinish}
@@ -681,6 +688,7 @@ export default React.memo(ChatMessage, (prev, next) => {
         && prev.assistantHeaderMessageId === next.assistantHeaderMessageId
         && prev.animateUserOnMount === next.animateUserOnMount
         && prev.onUserAnimationConsumed === next.onUserAnimationConsumed
+        && prev.body === next.body
         && areRelevantTurnGroupingContextsEqual(
             prev.turnGroupingContext,
             next.turnGroupingContext,

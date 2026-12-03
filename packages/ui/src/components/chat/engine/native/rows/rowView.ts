@@ -97,12 +97,18 @@ export class RowView {
             syncClass(this.wrapper, row.gapBelow ? 'relative w-full pb-2' : 'relative w-full');
             syncAttribute(this.wrapper, 'data-turn-row', entry.turn.turnId);
             syncAttribute(this.wrapper, 'data-row-key', row.key);
+            syncAttribute(this.wrapper, 'data-question-row-part', row.kind === 'turn-message' ? row.questionPartId : undefined);
         }
         const toggleRow = () => this.env.onToggleTurnActivity(row.key);
         if (row.kind === 'turn-message') {
             const assistant = assistantRowInput(row, entry, this.env, live);
             const message = assistant?.message ?? turnMessageState(entry.turn, live ? this.env.activeStreamingMessageId : null).assistantById.get(row.messageId);
-            if (message) this.renderMessage(message, assistant);
+            const questionPart = message && row.questionPartId
+                ? message.parts.find((part) => part.id === row.questionPartId)
+                : undefined;
+            if (message && assistant && questionPart) {
+                this.renderMessage(message, { ...assistant, question: { part: questionPart, messageId: message.info.id, placement: 'row' } });
+            } else if (message) this.renderMessage(message, assistant);
             else this.clearContent();
             return;
         }
@@ -140,10 +146,16 @@ export class RowView {
         if (row.kind === 'turn-fold') {
             const { turn } = entry;
             const expansion = this.env.turnExpansion.get(turn.turnId);
+            const liftedQuestionIds = row.liftedQuestionIds ?? [];
+            const lifted = new Set(liftedQuestionIds);
+            const foldMessageInputs = (message: ChatMessageEntry) => ({
+                ...messageInputs(message), inFoldPreview: true, liftedQuestionParts: lifted,
+            });
             const input = {
                 turn, expanded: expansion === true, closed: expansion === false,
                 hasLaterAssistant: entry.hasLaterAssistant === true, finalMessageId: row.finalMessageId,
-                onToggle: () => this.env.onToggleTurnActivity(turn.turnId), messageInputs, shownPartStreamPhase,
+                liftedQuestionIds,
+                onToggle: () => this.env.onToggleTurnActivity(turn.turnId), messageInputs: foldMessageInputs, shownPartStreamPhase,
             };
             if (this.content?.kind === 'fold') this.content.view.update(input, this.context);
             else this.setContent({ kind: 'fold', view: new TurnFoldView(input, this.context) });

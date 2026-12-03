@@ -129,3 +129,178 @@ describe('buildTimelineRows', () => {
         expect(opened[0]).toBe(first[0]);
     });
 });
+
+describe('answered questions as rows of their own', () => {
+    const question = (id: string, answer: string | null): ToolPart => ({
+        type: 'tool', tool: 'question', id, callID: id, sessionID: 'session', messageID: 'step',
+        state: answer === null
+            ? { status: 'running', input: { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }, { label: 'No' }] }] }, time: { start: 1 } }
+            : {
+                status: 'completed',
+                input: { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+                output: `User has answered your questions: "Ship it?"="${answer}". You can now continue with the user's answers in mind.`,
+                metadata: {}, time: { start: 1, end: 2 },
+            },
+    });
+    const messageRows = (rows: ReturnType<typeof buildTimelineRows>) => rows.filter((row) => row.kind === 'turn-message');
+
+    test('an answered question is cut out between the parts around it', () => {
+        const rows = buildTimelineRows([turnEntry([
+            assistant('step', [textPart('before', 'Looking first.'), question('ask', 'Yes'), readPart], 'stop'),
+        ])], summary, []);
+        const steps = messageRows(rows);
+        expect(steps).toHaveLength(3);
+        expect(steps.map((row) => row.kind === 'turn-message' && row.questionPartId)).toEqual([undefined, 'ask', undefined]);
+        const twice = messageRows(buildTimelineRows([turnEntry([
+            assistant('step', [textPart('before', 'Looking first.'), question('ask', 'Yes'), question('again', 'No'), readPart], 'stop'),
+        ])], summary, []));
+        expect(twice.map((row) => row.kind === 'turn-message' && row.questionPartId)).toEqual([undefined, 'ask', 'again', undefined]);
+        expect(new Set(twice.map((row) => row.key)).size).toBe(twice.length);
+    });
+
+    test('a message that is only an answered question is one question row', () => {
+        const rows = buildTimelineRows([turnEntry([assistant('step', [question('ask', 'No')], 'stop')])], summary, []);
+        const steps = messageRows(rows);
+        expect(steps).toHaveLength(1);
+        expect(steps[0]!.kind === 'turn-message' && steps[0]!.questionPartId).toBe('ask');
+    });
+
+    test('a question still waiting is a card row of its own that does not stick', () => {
+        const pending = [textPart('before', 'Looking first.'), question('ask', null)];
+        const steps = messageRows(buildTimelineRows([turnEntry([assistant('step', pending)])], summary, []));
+        expect(steps).toHaveLength(2);
+        const card = steps[1]!;
+        expect(card.kind === 'turn-message' && [card.questionPartId, card.questionSticks]).toEqual(['ask', false]);
+        // The list makes a row sticky only when it mounts it, so the answered card is a new row.
+        const answered = messageRows(buildTimelineRows([turnEntry([assistant('step', [textPart('before', 'Looking first.'), question('ask', 'Yes')])])], summary, []))[1]!;
+        expect(answered.kind === 'turn-message' && answered.questionSticks).toBe(true);
+        expect(answered.key).not.toBe(card.key);
+    });
+
+    test('grouped activity draws an answered question as its own sticking row', () => {
+        const grouped: TimelineRowsOptions = { ...summary, groupedActivity: true };
+        const rows = buildTimelineRows([turnEntry([
+            assistant('step', [textPart('before', 'Looking first.'), question('ask', 'Yes'), readPart], 'stop'),
+        ])], grouped, []);
+        const cards = messageRows(rows).filter((row) => row.kind === 'turn-message' && row.questionPartId === 'ask');
+        expect(cards).toHaveLength(1);
+        expect(cards[0]!.kind === 'turn-message' && cards[0]!.questionSticks).toBe(true);
+    });
+
+    test('with the question in the chat, a waiting one is no row at all, in either activity mode', () => {
+        const pending = [textPart('before', 'Looking first.'), question('ask', null), readPart];
+        for (const mode of [summary, { ...summary, groupedActivity: true }]) {
+            const inChat: TimelineRowsOptions = { ...mode, questionsInChat: true };
+            const steps = messageRows(buildTimelineRows([turnEntry([assistant('step', pending)])], inChat, []));
+            expect(steps.some((row) => row.kind === 'turn-message' && row.questionPartId !== undefined)).toBe(false);
+            expect(steps.some((row) => row.kind === 'turn-message' && row.slice?.from?.partId === 'ask')).toBe(false);
+            const answered = messageRows(buildTimelineRows([turnEntry([assistant('step', [question('ask', 'Yes')])])], inChat, []));
+            expect(answered[0]!.kind === 'turn-message' && answered[0]!.questionPartId).toBe('ask');
+        }
+    });
+});
+
+describe('sticky rows', () => {
+    const answered: ToolPart = {
+        type: 'tool', tool: 'question', id: 'ask', callID: 'ask', sessionID: 'session', messageID: 'step',
+        state: {
+            status: 'completed',
+            input: { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+            output: 'User has answered your questions: "Ship it?"="Yes". You can now continue with the user\'s answers in mind.',
+            metadata: {}, time: { start: 1, end: 2 },
+        },
+    };
+
+    test('the prompt and an answered question stick; the question ends the prompt\'s span', async () => {
+        const { endsStickySpan, stickyRowIndicesOf } = await import('./stickyPrompt');
+        const rows = buildTimelineRows([turnEntry([
+            assistant('step', [textPart('before', 'Looking first.'), answered, readPart], 'stop'),
+        ])], summary, []);
+        const indices = stickyRowIndicesOf(rows)!;
+        expect(indices.map((index) => rows[index]!.kind === 'turn-message' ? 'question' : rows[index]!.kind)).toEqual(['turn-head', 'question']);
+        expect(rows.filter(endsStickySpan)).toHaveLength(2);
+    });
+
+    test('an unanswered question gets a card but neither sticks nor ends the prompt\'s span', async () => {
+        const { endsStickySpan, stickyRowIndicesOf } = await import('./stickyPrompt');
+        const dismissed: ToolPart = {
+            ...answered,
+            state: {
+                status: 'error', input: answered.state.input, error: 'The user dismissed this question', errorType: 'QuestionRejectedError',
+                time: { start: 1, end: 2 },
+            },
+        };
+        const rows = buildTimelineRows([turnEntry([
+            assistant('step', [textPart('before', 'Looking first.'), dismissed, readPart], 'stop'),
+        ])], summary, []);
+        expect(rows.some((row) => row.kind === 'turn-message' && row.questionPartId === 'ask')).toBe(true);
+        expect(stickyRowIndicesOf(rows)!.map((index) => rows[index]!.kind)).toEqual(['turn-head']);
+        expect(rows.filter(endsStickySpan)).toHaveLength(1);
+    });
+});
+
+describe('answered questions under a closed fold', () => {
+    const answeredIn = (messageID: string): ToolPart => ({
+        type: 'tool', tool: 'question', id: 'ask', callID: 'ask', sessionID: 'session', messageID,
+        state: {
+            status: 'completed',
+            input: { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }, { label: 'No' }] }] },
+            output: 'User has answered your questions: "Ship it?"="Yes". You can now continue with the user\'s answers in mind.',
+            metadata: {}, time: { start: 1, end: 2 },
+        },
+    });
+
+    test('a finished turn lifts the answered card out of the closed fold as a row of its own', () => {
+        const rows = buildTimelineRows([turnEntry([
+            assistant('step', [answeredIn('step'), readPart], 'tool-calls'),
+            assistant('answer', [textPart('final', 'Done.')], 'stop'),
+        ])], collapsed, []);
+        const lifted = rows.filter((row) => row.key.startsWith('lifted-question:'));
+        expect(lifted).toHaveLength(1);
+        expect(rows.findIndex((row) => row.kind === 'turn-fold')).toBeLessThan(rows.indexOf(lifted[0]!));
+        const card = lifted[0]!;
+        expect(card.kind === 'turn-message' && card.questionSticks).toBe(true);
+    });
+
+    test('an opened fold draws the card among its steps instead, once', () => {
+        const entry = turnEntry([
+            assistant('step', [answeredIn('step'), readPart], 'tool-calls'),
+            assistant('answer', [textPart('final', 'Done.')], 'stop'),
+        ]);
+        const turnId = entry.kind === 'turn' ? entry.turn.turnId : '';
+        const rows = buildTimelineRows([entry], { ...collapsed, expandedTurns: new Map([[turnId, true]]) }, []);
+        const cards = rows.filter((row) => row.kind === 'turn-message' && row.questionPartId === 'ask');
+        expect(cards).toHaveLength(1);
+        expect(cards[0]!.key.startsWith('lifted-question:')).toBe(false);
+    });
+
+    test('a turn still working lifts nothing while its preview draws the card', () => {
+        const rows = buildTimelineRows([turnEntry([assistant('step', [answeredIn('step'), readPart])])], collapsed, []);
+        expect(rows.some((row) => row.key.startsWith('lifted-question:'))).toBe(false);
+    });
+
+    test('a turn that stopped without a reply keeps the card in its live preview, so it lifts nothing', () => {
+        const rows = buildTimelineRows([turnEntry([assistant('step', [answeredIn('step'), readPart], 'tool-calls')])], collapsed, []);
+        expect(rows.some((row) => row.key.startsWith('lifted-question:'))).toBe(false);
+        const fold = rows.find((row) => row.kind === 'turn-fold');
+        expect(fold?.kind === 'turn-fold' && fold.liftedQuestionIds).toBeUndefined();
+    });
+
+    test('a question the preview still draws stays in the fold, and one its rows leave out lifts', () => {
+        const reads = (count: number) => Array.from({ length: count }, (_, index) => ({ ...readPart, id: `read-${index}`, callID: `read-${index}` }));
+        const rowsWith = (count: number) => buildTimelineRows(
+            [turnEntry([assistant('step', [answeredIn('step'), ...reads(count)], 'tool-calls')])],
+            collapsed,
+            [],
+        );
+        expect(rowsWith(3).some((row) => row.key.startsWith('lifted-question:'))).toBe(false);
+        expect(rowsWith(8).filter((row) => row.key.startsWith('lifted-question:'))).toHaveLength(1);
+    });
+
+    test('a turn a later reply took over lifts the card, since its fold no longer previews', () => {
+        const entry = turnEntry([assistant('step', [answeredIn('step'), readPart], 'tool-calls')]);
+        const settled = entry.kind === 'turn' ? { ...entry, hasLaterAssistant: true } : entry;
+        const rows = buildTimelineRows([settled], collapsed, []);
+        expect(rows.filter((row) => row.key.startsWith('lifted-question:'))).toHaveLength(1);
+    });
+});

@@ -1595,7 +1595,9 @@ Rows that need the result (an expanded tool, an extension header that reads
 a failed or empty completion shows a retry, never an empty result. A page's
 shell never replaces a whole call the store already holds
 (`mergeMaterializedPart`), so a tail refresh cannot undo a completion or a
-live call. Every tool row opens on a click, so the client keeps no tool whole;
+live call. Every tool row opens on a click, so the client asks to keep only
+`question` whole (`v1,question`): its result holds the answers the collapsed
+question card, the prompt selector and the timeline show without opening it;
 file edits, subagent calls and the results the chat draws a card from (`workflow.run`, `image.generate`) are never shelled by the server. Single-message reads are
 always whole, and so are calls arriving by the event stream, except `read` and
 `skill`: their rows open the file in the app and never show the result, so the

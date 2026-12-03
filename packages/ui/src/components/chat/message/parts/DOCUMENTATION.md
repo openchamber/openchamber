@@ -778,6 +778,40 @@ not. Gating the result-diff branch back to edit and patch reopens the
 duplicate; `ToolPart.write-row-diff.test.tsx` pins the completed, running,
 native, unusable-patch and long-diagnostic cases.
 
+### Why an answered question is its own row and not a tool row
+
+The transcript cuts a question call out of its message (`timelineRows.ts`) and
+draws `QuestionTurnHeader` in its place. A question is the reader's turn in the
+conversation: it has to stay legible when Activity folds the call away, it
+sticks like their own prompt, and its answer is what a reader scrolls back for.
+Drawn inside a `ToolPart` it only ever appeared as one quiet line among the
+agent's tool rows, folded with them and unable to leave a bar. A message body
+drawn outside the row model (the BTW panel, a fold's preview) still shows the
+stock `ToolPart` question row; the entries, the open state and the
+recommendation stripping live in shared modules so the two stay in step.
+
+### Why the question card mixes the warning colour into the prompt's fill
+
+The card draws the prompt bubble's shape from one place (`message/body/userBubbleStyle.ts`), so a question sits beside the reader's prompt as the same bubble with a warning tint. Its fill mixes the solid `--status-warning` into `--chat-user-message-bg`. The earlier fill mixed the role's `-background` tint, which is already translucent, so the card came out near-clear: the transcript read through it and through the bar that covers the chat. The tail corner is `border-end-end-radius`, so in a right-to-left layout it stays the outer corner of a bubble aligned to the inline end.
+
+### Why the card is the body of the message's row
+
+The card replaced the row for a question call, so a message whose last part was a question drew the card and nothing else: its error banner, its actions and its `model · duration` facts were the row's, and the row was gone. A run that stopped while a question waited lost the text that said why. The card is now `ChatMessage`'s body slot: the row keeps its identity, anchor and slice end, and draws the message's error, actions and facts under the card. The card also stopped reserving a prompt's hover-action band, since those actions are drawn rather than revealed over it.
+
+### Why the bar keeps the control it was pressed as
+
+The batch's bar opened the card by replacing itself, so the button the reader pressed no longer existed and its `aria-expanded="false"` never changed: the state was never announced. It stays mounted as the disclosure, the card opens in the row's flow under it and the card's own Show less closes it, so whichever control closes it reports the same state. The card is in the row rather than in the bar's absolute overlay because an absolute card does not grow the row the list measures, so the reply below hid Show less.
+
+### Why one module map owns a question row's open state
+
+The reader's decision has to be the same wherever the part is drawn. Kept as
+per-renderer state, a card closed in the transcript opened again in a fold
+preview. One map in `lib/questionExpandedState.ts`, read through
+`useQuestionOpen`, gives every renderer the same answer and keeps it across
+session switches; `autoExpandAnsweredQuestions` is only the fallback when
+nothing was decided. The row's height estimate reads the same map rather than
+the setting, because the setting is a default, not the shape that is drawn.
+
 ### Message parts
 
 - Assistant Markdown treats raw HTML as inert visible text, including HTML
@@ -870,6 +904,13 @@ native, unusable-patch and long-diagnostic cases.
   (`openContextFile` with `expanded`). Only web and desktop show it: VS Code
   and mobile open files full size already, through the path itself.
 - Every other tool, including search/fetch, OpenCode built-ins, custom tools, plugins, and MCP tools, is **expandable** and renders through `ToolPart`.
+- A `question` call draws as its own transcript row, the question card (`components/QuestionTurnHeader.tsx`), not as a `ToolPart`: `lib/turns/timelineRows.ts` cuts a question call into a row of its own (`questionPartId`), so an answered card can stick like a prompt and a batch can leave a bar. Every card has one shape: collapsed, each question is one line with its answer under it, as many as fit before "+N more"; Show more lists every question's options with their descriptions and the chosen ones marked, a dot for single-select and a checkbox for multi-select. A click on collapsed text opens the card the way a long user message opens; a click that ends a text selection does not, and open text never closes on a click (Show less does). The card is the **body of the message's own row** (`ChatMessage`'s body slot): the row keeps its identity, anchor and slice end, and draws the message's error banner, hover actions and `model · duration` facts under the card. A message body drawn outside the row model that draws the part itself, such as the BTW panel, keeps the stock `ToolPart` question row.
+  - The row's open state has a single owner, `lib/questionExpandedState.ts`: the reader's own decision per part id, remembered across session switches until a reload or the 4000-entry trim, and `autoExpandAnsweredQuestions` only as the default. The transcript card and a `ToolPart` question row (`useMessageExpandedTools`) both read that one map, so a card the reader closed in the transcript cannot come back open elsewhere. Turning the setting off closes rows the reader did not open themselves; a row they opened stays open.
+  - Where a card stands comes from the app's classifier (`questionCardState` over `classifyQuestionToolError` in `sync/recoverable-questions.ts`): a completed call is answered, as the classifier reads it, and when neither its recorded picks nor its reply can be read the card shows the reply the tool returned, never a dismissal; `Not answered` when the classifier calls the call dismissed or OpenCode reports the reader's own dismissal (`The user dismissed this question`, which OpenCode 2 types `aborted`, so the classifier alone reads it as unresolved), and `Stopped before an answer` for a call that died with the turn or was aborted any other way. Only an answered card sticks (`questionSticks`).
+  - Each question of a call reads its own state (`unansweredQuestionState`): a question left blank in an answered call is `Not answered`, never the call's reply text and never `Stopped before an answer`. The reply text shows only when no question of an answered call has a readable answer.
+  - With questions in the chat (`FormDockModeContext` set to `in-chat`) a waiting question draws nothing at its call: no card, no row (`timelineRows.ts` skips it, `questionPartSuppressed`), and no stock tool row in a transcript body that draws the part itself, such as a fold's preview (`useAssistantRenderedParts`). The transcript reads the choice from its own `FormDockModeContext` provider in `ChatContainer`; with the provider only around the composer, the transcript always read `dock` and drew the waiting card beside the form. Bodies outside the transcript, such as the BTW panel, read `dock` and keep the stock row. The form at the transcript's end takes the answer, and the card appears once it is answered. Without it the waiting card shows as the stock question row did, while the dock above the composer takes the answer.
+  - A closed fold's preview of a working turn draws the question as the same card, in step order and never pinned (`FoldPreviewContext` from `TurnFold`, `QuestionTurnHeader` with `placement="preview"` and `pinnable={false}`), so the answer stays readable while the work around it folds. The lifted copy under a closed fold appears only once the turn settles and the preview stops (`timelineRows.ts`), so the card is never drawn twice.
+  - The prompt selector rail and the timeline nest the same entries under the turn that followed them (`buildQuestionEntriesByTurnId`; `isPromptSelectorTurn` decides which turns the selector lists and which one its marker names) and strip the tool's ` (Recommended)` marker from every pick of the answer (`withoutRecommendationPicks`; the card does the same for a multi-select answer), so one option is labelled the same way everywhere. Question results stay whole on history pages (`toolContentShells.ts`, `v1,question`), so answers render without a per-row fetch.
 - OpenChamber's own tools (`openchamber`, `openchamber_*`, and an `execute` script that made exactly one of their calls) use the expandable path. Their result is a versioned envelope (`{ ok, action, data }`, `openChamberToolEnvelope.ts`):
   - The row keeps the tool's name as its title. Once the envelope says the action succeeded, the description is the action's verb from the i18n map (`OPENCHAMBER_ACTION_VERB_KEYS`, "Remembered · Uses bun"); a running, failed, or unreadable call keeps the action's own name (`memory.save`). A history page leaves results out (`toolContentShells.ts`), so the row reads the action and outcome the server kept in the shell marker; without them every reloaded row fell back to `memory.save` until opened.
   - The expanded row draws the action's own view (`OpenChamberToolOutput.tsx`) when `hasOpenChamberView` finds a successful action it knows with the data that view reads; anything else keeps the neutral JSON views, so a changed answer never leaves the row empty. A failed call shows its error message as text. "Show the raw answer" switches to the JSON views.
@@ -1133,6 +1174,7 @@ Why: only navigation tools use the compact static path; all other tools need obs
   quote keeps expanding on click, and a whole-file comment with no quote still
   has it.
 - Tools: `ToolPart.tsx`, `toolRow/`, `ToolPartDiffPreview.tsx`, `PlainDiffFallback.tsx`, `ProgressiveGroup.tsx`, `toolPresentation.tsx`, `toolRenderUtils.ts`, `GuestToolTable.tsx`, `GuestToolCard.tsx`
+- Question rows: the card is `chat/components/QuestionTurnHeader.tsx` (row kind in `chat/lib/turns/timelineRows.ts`). Entries come from `chat/lib/questionEntries.ts` and the open state from `chat/lib/questionExpandedState.ts`
 - Reasoning: `ReasoningPart.tsx`
 - Status/placeholders: `WorkingPlaceholder.tsx`, `SessionActiveSpinner.tsx`, `MigratingPart.tsx`; the dots after a busy label are `components/ui/busy-dots.tsx`
 - Utility renderers: `VirtualizedCodeBlock.tsx`, `MinDurationShineText.tsx`

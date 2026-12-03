@@ -12,6 +12,7 @@ import { getSettingsPageMeta } from './metadata';
 import { OPENCHAMBER_TOOLS_SEARCH_ITEMS } from './search-openchamber-tools';
 import { GENERAL_ENVIRONMENT_SEARCH_ITEMS } from './search-general-environment';
 import { CHAT_ACTIVITY_SEARCH_ITEMS } from './search-chat-activity';
+import { CHAT_PROMPT_SEARCH_ITEMS } from './search-chat-prompts';
 import { CHAT_SENDING_SEARCH_ITEMS } from './search-chat-sending';
 import { CHAT_STREAMING_SEARCH_ITEMS } from './search-chat-streaming';
 import { SESSION_DEFAULTS_SEARCH_ITEMS } from './search-session-defaults';
@@ -384,18 +385,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['thinking', 'traces', 'collapse', 'expand', 'streaming'],
   },
   ...CHAT_STREAMING_SEARCH_ITEMS,
-  {
-    id: 'chat.sticky-user-header',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.stickyUserHeader',
-    keywords: ['sticky', 'pin', 'prompt', 'header', 'user messages'],
-  },
-  {
-    id: 'chat.prompt-navigator',
-    page: 'chat',
-    titleKey: 'settings.openchamber.visual.field.promptNavigatorEnabled',
-    keywords: ['prompt', 'navigator', 'navigation', 'timeline', 'scroll'],
-  },
+  ...CHAT_PROMPT_SEARCH_ITEMS,
   {
     id: 'chat.collapsible-user-messages',
     page: 'chat',

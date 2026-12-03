@@ -1,5 +1,7 @@
 import type { Part } from '@/lib/opencode/model';
 import { isShownInPlace } from '@/lib/opencode/tools';
+import { answerChoices, questionEntriesForPart, questionPartSuppressed, questionSentence } from '../questionEntries';
+import { isQuestionOpen } from '../questionExpandedState';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
 import { getShownPages, hasUiBlock, isSettledAsk, type ShownPart } from './liveActivity';
 import { AFTER_LAST_PART, type TimelineRow } from './timelineRows';
@@ -10,6 +12,8 @@ export type RowSizeMetrics = {
     lineHeight: number;
     showReasoningTraces: boolean;
     collapsibleThinkingBlocks: boolean;
+    autoExpandAnsweredQuestions: boolean;
+    questionsInChat: boolean;
 };
 
 const TEXT_LINE_PX = 26;
@@ -113,6 +117,7 @@ const messageRowHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetric
     let height = answerStartsHere ? hoistedHeight(hoisted, metrics) : 0;
     let hasText = false;
     for (const part of parts) {
+        if (questionPartSuppressed(part, metrics.questionsInChat)) continue;
         if (part.type === 'text') {
             if (hoisted.some((page) => page.id === part.id)) continue;
             hasText = true;
@@ -141,6 +146,45 @@ const promptHeight = (message: ChatMessageEntry, metrics: RowSizeMetrics): numbe
     return height > 0 ? PROMPT_CHROME_PX + height : EMPTY_PROMPT_PX;
 };
 
+const QUESTION_CARD_CHROME_PX = 70;
+const QUESTION_CARD_QUESTION_LINE_PX = 18;
+const QUESTION_CARD_ANSWER_LINE_PX = 19;
+const QUESTION_CARD_ENTRY_GAP_PX = 2;
+const QUESTION_CARD_ROWS = 2;
+const QUESTION_CARD_MORE_PX = 24;
+const QUESTION_CARD_GAP_PX = 10;
+const QUESTION_CARD_OPTIONS_TOP_PX = 4;
+const QUESTION_CARD_OPTION_PX = 19;
+const QUESTION_CARD_OPTION_GAP_PX = 6;
+const QUESTION_CARD_DESCRIPTION_LINE_PX = 18;
+
+const questionCardHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetrics): number | undefined => {
+    const message = row.entry.turn.assistantMessages.find((candidate) => candidate.info.id === row.messageId);
+    const part = message?.parts.find((candidate) => candidate.id === row.questionPartId);
+    if (part?.type !== 'tool') return undefined;
+    const entries = questionEntriesForPart(part, part.messageID);
+    const charsPerLine = Math.max(20, Math.floor(metrics.columnWidth / CHAR_WIDTH_PX));
+    const lines = (text: string) => textLines(text, charsPerLine);
+    const open = isQuestionOpen(part.id, metrics.autoExpandAnsweredQuestions);
+    const shown = open ? entries : entries.slice(0, QUESTION_CARD_ROWS);
+    let height = QUESTION_CARD_CHROME_PX;
+    for (const [index, entry] of shown.entries()) {
+        if (index > 0) height += QUESTION_CARD_GAP_PX;
+        if (!open) {
+            height += QUESTION_CARD_QUESTION_LINE_PX + QUESTION_CARD_ENTRY_GAP_PX + QUESTION_CARD_ANSWER_LINE_PX;
+            continue;
+        }
+        height += lines(questionSentence(entry.question)) * QUESTION_CARD_QUESTION_LINE_PX + QUESTION_CARD_OPTIONS_TOP_PX;
+        for (const option of entry.options) {
+            height += QUESTION_CARD_OPTION_PX + QUESTION_CARD_OPTION_GAP_PX;
+            if (option.description) height += lines(option.description) * QUESTION_CARD_DESCRIPTION_LINE_PX;
+        }
+        const other = answerChoices(entry).other;
+        if (!entry.answer || other) height += (other ? lines(other) : 1) * QUESTION_CARD_ANSWER_LINE_PX;
+    }
+    return height + (entries.length > shown.length ? QUESTION_CARD_MORE_PX : 0);
+};
+
 export const estimateTimelineRowSize = (row: TimelineRow, columnMetrics: RowSizeMetrics): number | undefined => {
     if (columnMetrics.columnWidth <= 0) return undefined;
     const metrics = row.kind === 'ungrouped' || row.depth === 0 ? columnMetrics : { ...columnMetrics, columnWidth: columnMetrics.columnWidth - row.depth * NESTED_INDENT_PX };
@@ -154,6 +198,13 @@ export const estimateTimelineRowSize = (row: TimelineRow, columnMetrics: RowSize
         case 'turn-head': height = promptHeight(row.entry.turn.userMessage, metrics); break;
         case 'turn-pages': height = hoistedHeight(hoistedPages(row), metrics); break;
         case 'turn-message': {
+            if (row.questionPartId) {
+                const card = questionCardHeight(row, metrics);
+                if (card === undefined) return undefined;
+                const message = row.entry.turn.assistantMessages.find((candidate) => candidate.info.id === row.messageId);
+                const hasText = message?.parts.some((part) => part.type === 'text' && !isEmptyTextPart(part)) ?? false;
+                return Math.round(card + (row.gapBelow ? (hasText ? TURN_END_PX : TURN_END_WITHOUT_ANSWER_PX) : 0));
+            }
             const message = messageRowHeight(row, metrics);
             return message === undefined ? undefined : Math.round(message);
         }

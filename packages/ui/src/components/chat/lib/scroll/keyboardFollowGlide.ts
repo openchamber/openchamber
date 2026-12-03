@@ -81,8 +81,9 @@ export function createKeyboardFollowGlide(options: KeyboardFollowGlideOptions): 
     };
 
     const turnExtent = (content: HTMLElement, header: HTMLElement): { top: number; bottom: number } | null => {
-        const head = header.closest<HTMLElement>('[data-turn-id]');
-        const turnId = head?.dataset.turnId;
+        const row = header.closest<HTMLElement>('[data-turn-row]');
+        const head = row ?? header.closest<HTMLElement>('[data-turn-id]');
+        const turnId = row?.dataset.turnRow ?? head?.dataset.turnId;
         if (!head || !turnId) return null;
         const headRect = head.getBoundingClientRect();
         const stuck = Math.abs(headRect.top - scrollNode.getBoundingClientRect().top) < 1;
