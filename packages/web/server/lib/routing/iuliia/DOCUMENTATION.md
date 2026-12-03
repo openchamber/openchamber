@@ -1,0 +1,62 @@
+# Local safety model
+
+Sections: *Ownership*, *Invariants*, *The model folder*, *Decisions*, *Checking it*.
+
+## Ownership
+
+This folder runs the local safety model: it turns a `SafetyAction` (`../safety-action.ts`) into the text the model was trained on, tokenizes it, runs the model in a helper process and answers with a score, a kind and whether the action should be held for the user.
+
+It owns the model input (`safety-input.ts`), the tokenizer and the inference (`engine.ts`), the helper process (`worker-process.js`, `worker-runtime.ts`, `worker-protocol.ts`), its client in the server (`worker-client.ts`) and the Windows power-throttling opt-out (`power-throttling.ts`).
+
+It does not own which classification provider answers, the merge rule, downloading the model files or anything in Settings. Nothing in the server calls `createSafetyModelClient` yet: the model becomes a classification provider in a later change, and until then it is reachable only from tests.
+
+## Invariants
+
+- The text is the lab's text, character for character. `renderSafetyInput` is a port of the training code's `render`; a change to it changes what the model sees and needs a new comparison against the lab (*Checking it*).
+- Tokens are the Python tokenizer's tokens. The JavaScript Metaspace pre-tokenizer keeps a run of spaces as one word where Python's cuts before every space mark, so `createSafetyTokenizer` cuts it the same way. An input longer than 1024 tokens keeps its first 1023 and the end token.
+- The server's main thread never runs the model and never reads the model files. `session.run` blocks its thread for the whole run (25 to 120 ms for a typical action, up to 0.9 s for the longest on a 2014 laptop).
+- One action at a time. The helper answers its requests in the order they came. A request carries a deadline, and one that waited past it is answered with an error without running, so a burst cannot make the helper work on answers nobody waits for.
+- Every failure is an error to the caller, never a score: missing or malformed model files, a native module that does not load (there is no build for Intel Macs), a helper that died, an answer later than the timeout. The caller turns an error into a card.
+- The helper holds the model only while it is used: it exits after five idle minutes and starts again on the next action. The first answer after a start took 1.8 s on an M5 (process, tokenizer and model), the following ones 5 to 30 ms.
+
+## The model folder
+
+`createSafetyModelClient({ modelDir })` reads these files from `modelDir`; nothing here downloads them.
+
+| File | What it is |
+|---|---|
+| `manifest.json` | `{ "version": "safety-v16", "threshold": 0.658 }`. The threshold travels with the model: it was fixed for this export and means nothing for another. |
+| `model-int8-split.onnx` | The model without its token table; its inputs are the table's rows for the tokens (`embedding_quantized`) and `attention_mask`. |
+| `embeddings.u8` | The token table, 256,000 rows of 384 bytes. The engine reads the rows an action needs from disk. |
+| `tokenizer.json`, `tokenizer_config.json` | The tokenizer of the base model. |
+| `glossary.json`, `examples.json` | One line per command-line tool and its documented examples, from tldr-pages (CC-BY 4.0). |
+
+The model answers eight numbers: the first is the logit of "ask the user", the other seven choose among `SAFETY_KINDS` (`../defaults.ts`) in their order there.
+
+## Decisions
+
+### Why a helper process and not a worker thread or the server itself
+
+Inside the server a burst of 64 actions held the event loop for 9 to 38 seconds in the lab's measurement; one action at a time still stalls it for the length of each run. A helper process keeps that off the server, gives the memory back when it exits (90 MB loaded, about 100 MB at a typical action, 310 to 370 MB at the longest input), and is the shape local dictation already has (`../../dictation/local/`). A worker thread would also keep the event loop free, but its memory stays in the server process after the model is released: onnxruntime's arena does not shrink.
+
+### Why the token table is read from disk
+
+The full vocabulary is needed: a vocabulary trimmed to the training tokens made one token in 27 unknown on another person's work and moved 11 of 200 answers across the threshold. Loaded, the full table is 94 MB. Taken out of the graph and read per action (at most 1024 rows, 0.2 to 0.4 ms), it costs no memory, and the scores are the same bit for bit.
+
+### Why Windows gets a power-throttling opt-out
+
+Windows slows the child processes of a minimized app: 64 actions took 9 to 39 s with the window minimized against 2.6 s in front. Raising the priority does not help there; switching power throttling off for the helper does (2.7 s). The call is `SetProcessInformation(ProcessPowerThrottling)` with the execution-speed control cleared, which needs no rights. Node has no way to call it, so the helper asks one hidden PowerShell to do it for the helper's pid when it starts. If that fails, the helper works on, slower while the app is minimized.
+
+### Why the text is built in the helper
+
+The dictionary of tools is 3 MB of JSON and the tokenizer file 34 MB. Loaded in the server they would stay there for good; in the helper they go with it.
+
+### Why onnxruntime is read through a type guard
+
+`onnxruntime-node` re-exports its API from `onnxruntime-common`, whose package types cannot be read from a CommonJS declaration under this server's module resolution, so the import is typed as almost empty. `engine.ts` checks at run time that the module has `InferenceSession` and `Tensor` and takes their types from `onnxruntime-common`.
+
+## Checking it
+
+`parity.test.js` is the comparison with the lab. `parity.fixture.json` holds permission events recorded live from OpenCode's `permission.evaluate` hook together with the tool calls they came from, and for each the text, the token ids, the score and the kind the lab's own Python code and its unsplit export give for that tool call. The test takes each event through `safetyActionFor`, the text, the tokenizer and the split model, in this process and through the helper, and expects the same text and ids and a score within 0.0001. It needs the model files, so it runs only with `OPENCHAMBER_IULIIA_MODEL_DIR` set to a model folder and is skipped otherwise. The other tests need no model.
+
+A number in a tool's arguments written as `1.0` reaches the model as `1`: JSON read in JavaScript does not keep the difference, and Python printed it as `1.0` in training.

@@ -73,7 +73,8 @@
       "node_modules/@openchamber/web/build/server/lib/git/ssh-wrapper-runtime.js",
       "node_modules/@openchamber/web/build/server/lib/git/repository-credential-helper.js",
       "node_modules/@openchamber/web/build/server/lib/git/repository-credential-helper-runtime.js",
-      "**/node_modules/piper-phonemize-node/espeak-ng-data/**/*"
+      "**/node_modules/piper-phonemize-node/espeak-ng-data/**/*",
+      "**/node_modules/onnxruntime-node/bin/**/*"
     ],
     "files": [
       "dist-bundle/entry.mjs",
@@ -98,6 +99,8 @@
       "!**/node_modules/7zip-bin/!(${os})/**/*",
       "!**/node_modules/7zip-bin/win/!(${arch}){,/**}",
       "!node_modules/node-pty/prebuilds/!(${platform}-${arch}){,/**}",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/!(${platform}){,/**}",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/${platform}/!(${arch}){,/**}",
       "!**/node_modules/@vscode/ripgrep-*{,/**}",
       "!**/node_modules/@lydell/node-pty*{,/**}",
       "!**/node_modules/@parcel/watcher*{,/**}",
