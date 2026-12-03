@@ -21,7 +21,11 @@ export const useTimelineReveal = ({
     endPinningReleasedRef.current = endPinningReleased;
     React.useLayoutEffect(() => {
         const root = timelineRootRef.current;
-        if (!root || !showingTranscript) return;
+        if (!showingTranscript) {
+            revealGate.reopen();
+            return;
+        }
+        if (!root) return;
         root.setAttribute('data-timeline-reveal', 'pending');
         let finished = false;
         let timer: number | null = null;

@@ -34,6 +34,10 @@ origin. The transcript owns the row, its position and its lifetime.
 
 ## Decisions
 
+### Why Electron remembers expanded prompts outside the row
+
+A desktop row is disposed when its transcript is replaced or it scrolls out of the window. Remember explicitly expanded prompts by runtime, directory, session, message and slice so a rebuilt row is already expanded when scroll restoration measures it. The memory holds up to 1,000 keys and contains no prompt text or DOM.
+
 ### Why the action strip opens React overlays
 
 Native buttons keep the existing visibility classes and send tooltip labels

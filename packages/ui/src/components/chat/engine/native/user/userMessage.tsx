@@ -281,7 +281,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         const checked = key && next.user?.selecting ? next.user.selectedKeys.has(key) : undefined;
         syncSelection(key, checked, input.showSelectionCheckbox ?? true, sessionID);
         setWaiting(pending);
-        body.update({ parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
+        body.update({ messageId: id, sliceName, parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
 
         actions ??= createUserActions(shell);
         actions.update({ message, text, createdAt: creation, pending, selectionKey: key,

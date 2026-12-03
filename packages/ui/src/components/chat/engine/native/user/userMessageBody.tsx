@@ -4,6 +4,8 @@ import { readContextPart } from '@/lib/messages/contextParts';
 import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
+import { isDesktopShell } from '@/lib/desktop';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
 import { MessageFilesDisplay } from '../../../FileAttachment';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
@@ -21,6 +23,8 @@ import { buildUserTextPart, type TextPartDependencies, type TextPartMeasure } fr
 
 const NO_REFERENCES: ReferenceLinkChips = new Map();
 const TITLE_SLOT = '\u0000';
+const MAX_EXPANDED_PROMPTS = 1_000;
+const expandedPrompts = new Set<string>();
 
 function promptOriginLabel(text: string): HTMLElement {
     const label = el('span', 'shrink-0');
@@ -29,6 +33,8 @@ function promptOriginLabel(text: string): HTMLElement {
 }
 
 type BodyInput = {
+    messageId: string;
+    sliceName?: string;
     parts: Part[];
     agentMention?: AgentMentionInfo;
     origin?: PromptOrigin;
@@ -64,6 +70,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
     let parts: Part[] = [];
     let rendered: RenderedPart[] = [];
     let expanded = false;
+    let disclosureKey: string | null = null;
     let filesHost: HTMLElement | undefined;
     let filesIsland: IslandHandle | undefined;
     let filesScrollbar: IslandHandle | undefined;
@@ -127,17 +134,29 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
         if (islandsChanged) context.islands.requestCommit?.();
     };
 
+    const setExpanded = (next: boolean) => {
+        expanded = next;
+        if (!disclosureKey) return;
+        expandedPrompts.delete(disclosureKey);
+        if (!next) return;
+        expandedPrompts.add(disclosureKey);
+        if (expandedPrompts.size > MAX_EXPANDED_PROMPTS) {
+            const oldest = expandedPrompts.values().next().value;
+            if (oldest !== undefined) expandedPrompts.delete(oldest);
+        }
+    };
+
     const expand = () => {
         if (expanded) return;
         if (!isInStuckTurnHeader(element)) dispatchRowExpand(element);
-        expanded = true;
+        setExpanded(true);
         syncCollapse();
     };
     toggle.onclick = (event) => {
         event.stopPropagation();
         if (!expanded) expand();
         else {
-            expanded = false;
+            setExpanded(false);
             syncCollapse();
         }
     };
@@ -268,6 +287,14 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             const old = previousContext;
             const oldUser = old?.user;
             const user = next.user;
+            const disclosureChanged = input.messageId !== previousInput?.messageId || input.sliceName !== previousInput?.sliceName
+                || next.sessionId !== old?.sessionId || next.directory !== old?.directory;
+            if (disclosureChanged) {
+                disclosureKey = isDesktopShell()
+                    ? JSON.stringify([getRuntimeKey(), next.directory, next.sessionId, input.messageId, input.sliceName])
+                    : null;
+                expanded = disclosureKey !== null && expandedPrompts.has(disclosureKey);
+            }
             const contentChanged = input.parts !== previousInput?.parts || input.agentMention !== previousInput?.agentMention
                 || next.i18n.t !== old?.i18n.t || next.settings?.userMessageRenderingMode !== old?.settings?.userMessageRenderingMode
                 || next.directory !== old?.directory || user?.urls !== oldUser?.urls || user?.trackerUrls !== oldUser?.trackerUrls
@@ -290,10 +317,10 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                 originChanged = true;
             }
             const collapseChanged = next.settings?.collapsibleUserMessages !== old?.settings?.collapsibleUserMessages;
-            if (collapseChanged && next.settings?.collapsibleUserMessages === false) expanded = false;
+            if ((collapseChanged || disclosureChanged) && next.settings?.collapsibleUserMessages === false) setExpanded(false);
             previousInput = input;
             previousContext = next;
-            if (contentChanged || collapseChanged || originChanged) syncCollapse();
+            if (contentChanged || collapseChanged || originChanged || disclosureChanged) syncCollapse();
         },
         dispose() {
             disposeParts();
@@ -303,6 +330,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             origin = undefined;
             originLink = undefined;
             expanded = false;
+            disclosureKey = null;
             previousInput = undefined;
             previousContext = undefined;
             footer.remove();

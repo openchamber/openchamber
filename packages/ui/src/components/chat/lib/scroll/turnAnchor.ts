@@ -1,3 +1,5 @@
+import { isDesktopShell } from '@/lib/desktop';
+
 const TURN = 'data-transcript-turn';
 const ANCHOR = 'data-anchor-turn';
 const SPACER = 'data-turn-spacer';
@@ -11,6 +13,7 @@ const ANSWER_PEEK_PX = 96;
 const SLIDE_MS = 280;
 const SLIDE_MAX_PX = 240;
 const SLIDE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const REMEMBERED_TURN_LIMIT = 100;
 
 const turnList = (scroller: HTMLElement): HTMLElement | null => {
     const list = scroller.firstElementChild?.children[1];
@@ -23,6 +26,78 @@ const lastGroup = (list: HTMLElement | null): HTMLElement | null => {
 };
 
 export const lastTurnId = (scroller: HTMLElement): string | null => lastGroup(turnList(scroller))?.getAttribute(TURN) ?? null;
+
+type TurnAnchorSnapshot = {
+    turnId: string | null;
+    lastTurnId: string;
+    tailRowKey: string | null;
+    followNewPrompt: boolean;
+};
+
+const captureTurnAnchor = (scroller: HTMLElement, followNewPrompt: boolean): TurnAnchorSnapshot | null => {
+    const list = turnList(scroller);
+    const lastId = lastTurnId(scroller);
+    if (!list || !lastId) return null;
+    const turnId = list.getAttribute(ANCHOR);
+    if (!turnId && !followNewPrompt) return null;
+    const tailRowKey = list.querySelector(`[${TAIL}]`)?.firstElementChild?.getAttribute('data-list-row') ?? null;
+    return { turnId, lastTurnId: lastId, tailRowKey, followNewPrompt };
+};
+
+const restoreTurnAnchor = (scroller: HTMLElement, snapshot: TurnAnchorSnapshot): void => {
+    const list = turnList(scroller);
+    if (!list || list.hasAttribute(ANCHOR)) return;
+    if (lastTurnId(scroller) !== snapshot.lastTurnId) {
+        if (!followsTurn(scroller, snapshot.lastTurnId)) return;
+        if (lastTurnHasPrompt(scroller) || lastGroup(list)?.hasAttribute(OWN_ANSWER_TURN)) {
+            if (snapshot.followNewPrompt) syncTurnAnchor(scroller, true);
+            return;
+        }
+    }
+    if (!snapshot.turnId) return;
+    const group = list.querySelector<HTMLElement>(`:scope > [${TURN}="${CSS.escape(snapshot.turnId)}"]`);
+    if (!group) return;
+    list.setAttribute(ANCHOR, snapshot.turnId);
+    if (snapshot.tailRowKey !== null) {
+        const tail = Array.from(group.children).find((row) => row.firstElementChild?.getAttribute('data-list-row') === snapshot.tailRowKey);
+        if (tail) {
+            tail.setAttribute(TAIL, '');
+            list.setAttribute(TAILED, '');
+        }
+    }
+    syncTurnAnchor(scroller, false);
+};
+
+export const createTurnAnchorMemory = () => {
+    const turns = new Map<string, TurnAnchorSnapshot>();
+    return {
+        capture(sessionKey: string, scroller: HTMLElement, followNewPrompt = false) {
+            if (!isDesktopShell() || scroller.clientHeight === 0) return;
+            const anchor = captureTurnAnchor(scroller, followNewPrompt);
+            turns.delete(sessionKey);
+            if (!anchor) return;
+            turns.set(sessionKey, anchor);
+            if (turns.size > REMEMBERED_TURN_LIMIT) {
+                const oldest = turns.keys().next().value;
+                if (oldest !== undefined) turns.delete(oldest);
+            }
+        },
+        restore(sessionKey: string, sessionId: string | null, scroller: HTMLElement) {
+            const anchor = turns.get(sessionKey);
+            if (!anchor || !sessionId) return;
+            if (anchor.tailRowKey !== null && hasFailedAnswer(sessionId)) {
+                turns.delete(sessionKey);
+                return;
+            }
+            restoreTurnAnchor(scroller, anchor);
+        },
+        fail(sessionKey: string | null, sessionId: string, scroller: HTMLElement) {
+            const anchor = sessionKey ? turns.get(sessionKey) : undefined;
+            if (sessionKey && anchor && anchor.tailRowKey !== null) turns.delete(sessionKey);
+            dropTailAnchor(scroller, sessionId);
+        },
+    };
+};
 
 const clearSpacer = (group: HTMLElement): void => {
     if (!group.hasAttribute(SPACER)) return;
