@@ -49,9 +49,9 @@ test('close uses the live host instead of the window creation endpoint', () => {
 });
 
 test('reopening refreshes the stored direct host credentials', () => {
-  const runtime = { runtimeKey: 'host:switched', apiBaseUrl: 'https://old.example', clientToken: 'fixture-revoked' };
+  const runtime = { runtimeKey: 'host:switched', apiBaseUrl: 'https://old.example:8443', clientToken: 'fixture-revoked' };
   const context = { hosts: [{ id: 'switched', url: 'https://new.example', clientToken: 'fixture-current' }] };
-  expect(targetForWindowReopen({ url: 'https://old.example/index.html?section=chat', runtime }, context)).toEqual({
+  expect(targetForWindowReopen({ url: 'https://old.example:8443/index.html?section=chat', runtime }, context)).toEqual({
     url: 'https://new.example/index.html?section=chat',
     runtime: {
       runtimeKey: 'host:switched',

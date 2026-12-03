@@ -106,7 +106,8 @@ export function targetForWindowReopen(previous, context) {
     return { url, runtime: nextRuntime };
   }
   previousPage.protocol = hostPage.protocol;
-  previousPage.host = hostPage.host;
+  previousPage.hostname = hostPage.hostname;
+  previousPage.port = hostPage.port;
   previousPage.username = hostPage.username;
   previousPage.password = hostPage.password;
   return { url: previousPage.href, runtime: nextRuntime };
