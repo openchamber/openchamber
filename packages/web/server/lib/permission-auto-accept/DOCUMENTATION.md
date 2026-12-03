@@ -53,6 +53,28 @@ A `held` or `failed` outcome is broadcast as `openchamber:permission-auto-accept
 
 Both broadcasts (`updated` and `left-for-user`) go to the main WebSocket, the legacy notification stream (an isolated space's host reads it) and the control stream (`broadcastPermissionUiEvent` in `server/index.js`). A window whose main event stream runs over SSE, by setting or after a WebSocket fallback, reads only the control stream; without it, such a window hid a held request for good and kept a mode another window had changed.
 
+## Permission hook
+
+`hook.ts` is the OpenCode plugin that applies a session's mode inside OpenCode, in its `permission.evaluate` hook, before a request exists. It reads the mode from the session's `metadata.permissions.mode`, else from the nearest ancestor by `parentID`, on every evaluation, so a change applies from the next action. Without a mode anywhere in the chain it changes nothing. OpenCode settles `deny` before the hook runs, so a configured deny stays a deny in every mode.
+
+- `ask`: nothing changes.
+- `auto`: `ask` becomes `allow`, without the server.
+- `safety`: shell, edit, webfetch and MCP calls (an event whose `metadata.input` is an object) always go to the server, any other action only when OpenCode would ask. The server's `allow` allows, anything else asks with the server's `message` on the request. A server that cannot be reached, a failure, an answer that is not JSON or the 6-second timeout ask.
+
+When a session in the chain cannot be read, the mode is unknown: shell, edit, webfetch and MCP calls ask, other actions keep the configured effect.
+
+The plugin forwards the event as OpenCode gave it, `source` included, to `POST /api/openchamber/permission-evaluate`, which checks the agent tool's callback token like the limit-failover route and hands it to the routing runtime's `evaluateHookPermission` (`../routing/DOCUMENTATION.md`). The managed OpenCode config always lists the plugin. The `openchamber` plugin for an OpenCode the user started (`../opencode/external-plugin-bridge.ts`) carries the same hook, active only while an OpenChamber server owns the bridge file, and reaches the route through the bridge file's address and token.
+
+Nothing writes `metadata.permissions` yet: the responder above still answers for modes stored in settings, and a session without the metadata behaves as before.
+
+### Why the plugin catches every failure and has its own timeout
+
+OpenCode gives the hook no timeout, and an error thrown in it fails the tool call. A Safety session that cannot reach its safety net asks the user instead. The timeout is 6 seconds and not the classifier's 4: the server reads the tool call (at most 1 second) before the classifier gets its own 4 seconds, and a plugin that gave up first would ask about an action the classifier allowed.
+
+### Why the server reads the tool call and not the plugin
+
+The hook's event carries the parts of a shell command OpenCode parsed (`git status`, `head -3`) without the connectors, and an edit's diff without the replaced text. The classifiers were measured on the full command. The plugin's session API cannot read a message; the server reads it through OpenCode's HTTP API within a few milliseconds while the call is still `running`.
+
 ## Routes
 
 - `GET /api/permission-auto-accept` answers `{ sessions, modes, revision }`. `modes` is the policy; `sessions` is its on/off view (`ask` is off) for clients from before the modes.
@@ -71,6 +93,8 @@ For forks initiated in the VS Code UI, the shared fork action refreshes the exte
 ## Tests
 
 `runtime.test.js` covers restart persistence, on/off requests, the one-time conversion of pre-modes policies, the default mode on new sessions, independent fork modes and nested forks, explicit fork choices during inheritance, failed fork reads and writes, nearest explicit subagent inheritance, missing-lineage lookup (including a subagent first seen through a partial update, and a failed lookup), retry/deduplication, reconnect reconciliation, the safety net's hold and accept, and which outcomes notifications may skip.
+
+`hook.test.js` loads the generated plugin against a fake plugin context: no mode, `ask`, `auto`, inheritance from an ancestor and a change between actions, which actions `safety` sends to the server, and every failure ending in `ask` without a throw; and the route's token, validation and failure answer.
 
 `modes.test.js` covers the ordered vocabulary, invalid external values, legacy booleans and the modes that auto-answer.
 

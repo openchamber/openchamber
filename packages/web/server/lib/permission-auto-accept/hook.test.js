@@ -1,0 +1,211 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import express from 'express';
+import request from 'supertest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { materializePermissionHookPlugin, registerPermissionEvaluateRoute } from './hook.js';
+
+const temporaryDirectories = [];
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
+});
+
+const shellEvent = (overrides = {}) => ({
+  sessionID: 'ses_child',
+  agent: 'build',
+  action: 'shell',
+  resources: ['git status', 'head -3'],
+  metadata: undefined,
+  source: { type: 'tool', messageID: 'msg_1', id: 'call_1' },
+  effect: 'allow',
+  ...overrides,
+});
+
+describe('permission hook plugin', () => {
+  const loadPlugin = async () => {
+    const instanceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-permission-hook-'));
+    temporaryDirectories.push(instanceDir);
+    const directory = await materializePermissionHookPlugin({ fsPromises: fs, path, instanceDir });
+    const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
+    expect(manifest.exports['.']).toBe('./index.js');
+    const module = await import(`${pathToFileURL(path.join(directory, 'index.js')).href}?t=${Date.now()}`);
+    return module.default;
+  };
+
+  // Sessions as OpenCode's plugin API returns them: { data: info } with metadata and parentID.
+  const setup = async (sessions) => {
+    const plugin = await loadPlugin();
+    const hooks = {};
+    const get = vi.fn(async ({ sessionID }) => {
+      const info = sessions[sessionID];
+      if (info instanceof Error) throw info;
+      return { data: { id: sessionID, ...info } };
+    });
+    await plugin.setup({ permission: { hook: async (name, callback) => { hooks[name] = callback; } }, session: { get } });
+    return { evaluate: hooks.evaluate, get };
+  };
+
+  const withCallbackEnv = async (run, present = true) => {
+    const saved = { url: process.env.OPENCHAMBER_AGENT_TOOL_URL, token: process.env.OPENCHAMBER_AGENT_TOOL_TOKEN };
+    if (present) {
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:4100/api/openchamber/agent-tool';
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = 'token';
+    } else {
+      delete process.env.OPENCHAMBER_AGENT_TOOL_URL;
+      delete process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    }
+    try {
+      await run();
+    } finally {
+      for (const [key, value] of [['OPENCHAMBER_AGENT_TOOL_URL', saved.url], ['OPENCHAMBER_AGENT_TOOL_TOKEN', saved.token]]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  };
+
+  const mode = (value) => ({ metadata: { permissions: { mode: value } } });
+
+  it('changes nothing for a session without a mode anywhere in its chain, or in ask', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { evaluate } = await setup({ ses_child: { parentID: 'ses_parent' }, ses_parent: {}, ses_ask: mode('ask') });
+    await withCallbackEnv(async () => {
+      for (const event of [shellEvent(), shellEvent({ effect: 'ask' }), shellEvent({ sessionID: 'ses_ask', effect: 'ask' })]) {
+        const before = event.effect;
+        await evaluate(event);
+        expect(event.effect).toBe(before);
+      }
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('allows what OpenCode would ask in auto, without the server', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { evaluate } = await setup({ ses_child: mode('auto') });
+    const event = shellEvent({ effect: 'ask' });
+    await evaluate(event);
+    expect(event.effect).toBe('allow');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('takes the mode of the nearest ancestor that has one, read again on every action', async () => {
+    const sessions = { ses_child: { parentID: 'ses_parent' }, ses_parent: mode('auto') };
+    const { evaluate } = await setup(sessions);
+    const first = shellEvent({ effect: 'ask' });
+    await evaluate(first);
+    expect(first.effect).toBe('allow');
+
+    sessions.ses_parent = mode('ask');
+    const second = shellEvent({ effect: 'ask' });
+    await evaluate(second);
+    expect(second.effect).toBe('ask');
+  });
+
+  it('in safety, sends shell, edit, webfetch and MCP to the server even when the rules allow them, with the event as it came', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ effect: 'ask', message: 'Held by safety net · git_history' })));
+    vi.stubGlobal('fetch', fetchMock);
+    const { evaluate } = await setup({ ses_child: mode('safety') });
+    await withCallbackEnv(async () => {
+      const event = shellEvent();
+      await evaluate(event);
+      expect(event).toMatchObject({ effect: 'ask', message: 'Held by safety net · git_history' });
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('http://127.0.0.1:4100/api/openchamber/permission-evaluate');
+      expect(init.headers.authorization).toBe('Bearer token');
+      expect(JSON.parse(init.body)).toEqual({
+        sessionID: 'ses_child', agent: 'build', action: 'shell', resources: ['git status', 'head -3'],
+        source: { type: 'tool', messageID: 'msg_1', id: 'call_1' }, effect: 'allow',
+      });
+
+      for (const other of [
+        shellEvent({ action: 'edit', resources: ['src/a.ts'] }),
+        shellEvent({ action: 'webfetch', resources: ['https://example.com'] }),
+        shellEvent({ action: 'lab_echo', resources: ['*'], metadata: { input: { text: 'hi' } } }),
+      ]) await evaluate(other);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+  });
+
+  it('in safety, leaves another allowed action alone and judges it only when OpenCode would ask', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ effect: 'allow' })));
+    vi.stubGlobal('fetch', fetchMock);
+    const { evaluate } = await setup({ ses_child: mode('safety') });
+    await withCallbackEnv(async () => {
+      const read = shellEvent({ action: 'read', resources: ['src/a.ts'] });
+      await evaluate(read);
+      expect(read.effect).toBe('allow');
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const asked = shellEvent({ action: 'external_directory', resources: ['/tmp/*'], effect: 'ask' });
+      await evaluate(asked);
+      expect(asked.effect).toBe('allow');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('in safety, asks when the server fails, answers badly or cannot be reached, and never throws', async () => {
+    const { evaluate } = await setup({ ses_child: mode('safety') });
+    const answers = [
+      () => Promise.reject(new Error('offline')),
+      () => Promise.resolve(new Response('nope', { status: 500 })),
+      () => Promise.resolve(new Response('not json')),
+    ];
+    await withCallbackEnv(async () => {
+      for (const answer of answers) {
+        vi.stubGlobal('fetch', vi.fn(answer));
+        const event = shellEvent();
+        await expect(evaluate(event)).resolves.toBeUndefined();
+        expect(event.effect).toBe('ask');
+      }
+    });
+
+    vi.stubGlobal('fetch', vi.fn());
+    const noServer = shellEvent();
+    await withCallbackEnv(() => evaluate(noServer), false);
+    expect(noServer.effect).toBe('ask');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('asks for what Safety would judge when the session cannot be read, and leaves other actions alone', async () => {
+    const { evaluate } = await setup({ ses_child: { parentID: 'ses_gone' }, ses_gone: new Error('session gone') });
+    const shell = shellEvent();
+    await expect(evaluate(shell)).resolves.toBeUndefined();
+    expect(shell.effect).toBe('ask');
+    const read = shellEvent({ action: 'read', resources: ['src/a.ts'] });
+    await evaluate(read);
+    expect(read.effect).toBe('allow');
+  });
+});
+
+describe('permission evaluate route', () => {
+  const createApp = (evaluate) => {
+    const app = express();
+    registerPermissionEvaluateRoute(app, express, { authorizeRequest: (req) => req.headers.authorization === 'Bearer token', evaluate });
+    return app;
+  };
+  const ROUTE = '/api/openchamber/permission-evaluate';
+
+  it('refuses a caller without the managed child token, and a malformed event', async () => {
+    const evaluate = vi.fn();
+    await request(createApp(evaluate)).post(ROUTE).send(shellEvent()).expect(401);
+    await request(createApp(evaluate)).post(ROUTE).set('authorization', 'Bearer token').send({ sessionID: 's' }).expect(400);
+    await request(createApp(evaluate)).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent({ effect: 'deny' })).expect(400);
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it('hands the event to the safety net and answers with its verdict, or asks when it fails', async () => {
+    const evaluate = vi.fn(async () => ({ effect: 'allow', reason: 'classifier', kind: 'read_only', score: 0.1 }));
+    const response = await request(createApp(evaluate)).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent()).expect(200);
+    expect(response.body).toMatchObject({ effect: 'allow' });
+    expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ action: 'shell', resources: ['git status', 'head -3'], source: { type: 'tool', messageID: 'msg_1', id: 'call_1' } }));
+
+    const failing = await request(createApp(async () => { throw new Error('boom'); })).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent()).expect(200);
+    expect(failing.body).toEqual({ effect: 'ask' });
+  });
+});

@@ -52,13 +52,28 @@ Auto. There is no env gate — the feature shipped dark behind
   endpoint a Jev request goes to now, or null; also used by
   `../session-work` and `../session-goal`), `noteModelSelection`,
   `isAutoSession`, `resolveAutoSelection`, `applySessionSelection`, `routeSend`,
-  `evaluatePermission`, `legacySafetyNetEnabled`, config, token, classifier and
+  `evaluatePermission`, `evaluateHookPermission` (the safety net for OpenCode's
+  `permission.evaluate` hook, below), `registerRoutes` (that hook's route,
+  mounted with the agent tool's callback routes before UI auth and checked
+  with the same token), `legacySafetyNetEnabled`, config, token, classifier and
   custom endpoint writes, event broadcasts, and `testClassifier` (one probe
   request from Settings' Test button, through the provider answering now or
   through custom endpoint fields as typed; stores nothing, and typed fields are
   refused in enterprise mode like a save). The classifier judges the user's
   text plus one attachment fact for sends with images (`attachmentHint`,
   `routingRequestTextOf`); that fact never reaches OpenCode.
+- `safety-action.ts` — the action the safety net judges for a hook event
+  (`SafetyAction`): `bash` with the full command, `edit` with a diff cut to
+  1500 characters a side, `webfetch` with the URL, `mcp` with the tool and its
+  arguments, other actions as OpenCode named them. The local safety model
+  was trained on this shape and the classifier comparisons were measured on
+  it. From the event alone, an action keeps that
+  shape only when its metadata holds nothing else; an automation's shell or
+  edit request carries its program in `metadata.code` and goes to the
+  classifier as OpenCode named it, metadata included.
+- `safety-rules.ts` — rules that answer before any classifier: merging a pull
+  or merge request always asks, in a shell command, an automation's program
+  or a tool named for it.
 - `routes.ts` — `/api/routing` (GET, PUT), `/api/routing/token` (PUT, DELETE),
   `/api/routing/classifier` (PUT), `/api/routing/classifier/custom` (PUT,
   DELETE), `/api/routing/classifier/gemini` (PUT, DELETE: the Gemini key),
@@ -116,6 +131,20 @@ Auto. There is no env gate — the feature shipped dark behind
   `safetyNet.enabled` is no longer read except once, by
   `legacySafetyNetEnabled`, when the permission policy converts pre-modes
   entries. `safetyNet.threshold` still applies.
+- `evaluateHookPermission` answers the `permission.evaluate` hook
+  (`../permission-auto-accept/hook.ts`), where no request id exists yet. It
+  reads the tool call the event's `source` names from its message
+  (`GET /api/session/:id/message/:messageID`, the call is `running` with its
+  full input while the hook waits) and judges that input, so Jev reads the
+  whole shell command where the event has only the parts OpenCode parsed out
+  of it. When the call is another tool (a fetch inside a Code Mode program, a
+  plugin tool running a command) or the message cannot be read, it judges the
+  event's own fields. The merge rule answers before the classifier. A
+  classifier verdict is kept for 60 seconds by what the action does, because
+  OpenCode evaluates one action several times, and dropped when the
+  classification provider or the routing config changes; a failure or a
+  missing provider answers `ask` and is not kept. It broadcasts nothing: the reason travels back
+  in the answer's `message`, which OpenCode puts on the request.
 - A category without a model uses the fallback model *and* variant; a variant
   only travels with the model it was chosen for. A category agent replaces the
   session's agent, and the runtime remembers which agent it replaced. A send
@@ -229,6 +258,17 @@ need a hard model. History resolves references and bare approvals to planned
 work; letting finished work influence a follow-up's category sends simple
 follow-ups to the fallback through low-confidence answers. Warm-context cost
 belongs to cache preservation and leaves classification unchanged.
+
+### Why a merge always asks, before any classifier
+
+A merge without a question is the costly mistake for every user. The local
+safety model learned from rules where GitHub work inside the task runs
+without asking and scored two merge actions 0.13 and 0.22, far under its
+0.658 threshold, so the rule answers first, whichever provider runs. It
+matches `gh pr merge`, `glab mr merge`, `hub merge` and the merge endpoints
+of `gh api`, with global flags before the subcommand (`gh -R owner/repo pr
+merge`), behind a path (`/usr/local/bin/gh`) and inside a quoted
+`sh -c` string, plus MCP tools named after merging a pull or merge request.
 
 ### Why the safety question asks for consent and not destructiveness
 
