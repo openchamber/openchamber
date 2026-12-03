@@ -47,6 +47,7 @@ export type InstalledGuest = {
   integration?: PublicIntegration;
   filesystem?: string[];
   origins?: string[];
+  urlSchemes?: string[];
   service?: PublicService;
   sourceControl?: PublicSourceControl;
   sessionEvents?: PublicSessionEvents;

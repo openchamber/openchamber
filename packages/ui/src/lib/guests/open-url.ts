@@ -1,5 +1,8 @@
+import { HostRequestError } from '@openchamber/sdk';
+
 import { isDesktopShell } from '@/lib/desktop';
-import { isLoopbackHttpUrl, openExternalUrl } from '@/lib/url';
+import type { InstalledGuest } from '@/lib/guests/types';
+import { getUrlScheme, isLoopbackHttpUrl, openConfirmedAppLinkUrl, openExternalUrl } from '@/lib/url';
 import { useUIStore } from '@/stores/useUIStore';
 
 type GuestUrlTarget = 'browser-panel' | 'system';
@@ -14,7 +17,23 @@ export const guestUrlTarget = (url: string, { panelAvailable, directory, linksIn
   panelAvailable && directory && (linksInPanel || isLoopbackHttpUrl(url)) ? 'browser-panel' : 'system'
 );
 
-export const openGuestUrl = async (url: string, directory: string | null, supported: boolean): Promise<boolean> => {
+type GuestUrlSchemeGrant = Pick<InstalledGuest, 'capabilities' | 'urlSchemes'>;
+
+export const grantedUrlSchemes = (guest: GuestUrlSchemeGrant): string[] => (
+  guest.capabilities.granted.includes('urlSchemes') ? guest.urlSchemes ?? [] : []
+);
+
+const openGuestAppUrl = (url: string, guest: GuestUrlSchemeGrant): Promise<boolean> => {
+  const scheme = getUrlScheme(url);
+  if (!scheme || !grantedUrlSchemes(guest).includes(scheme)) {
+    throw new HostRequestError('NOT_GRANTED', `Opening ${scheme ?? 'this'}: links is not approved. List the scheme in contributes.urlSchemes.`);
+  }
+  return openConfirmedAppLinkUrl(url);
+};
+
+export const openGuestUrl = async (url: string, directory: string | null, supported: boolean, guest?: GuestUrlSchemeGrant): Promise<boolean> => {
+  const scheme = getUrlScheme(url);
+  if (guest && scheme !== 'http' && scheme !== 'https') return openGuestAppUrl(url, guest);
   const { openLinksInBrowserPanel, openContextPreview } = useUIStore.getState();
   const target = guestUrlTarget(url, {
     panelAvailable: supported && isDesktopShell(),
