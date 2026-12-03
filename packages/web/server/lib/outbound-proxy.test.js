@@ -136,14 +136,16 @@ it('scopes the saved proxy to eligible Node requests and keeps the launch proxy 
     process.env.HTTPS_PROXY = inherited.url;
     applyOutboundProxyFromEnv();
     const probe = (fetchImpl = fetchWithOutboundProxy) =>
-      fetchImpl('https://upstream.invalid/', { signal: AbortSignal.timeout(2000) }).catch(() => {});
+      fetchImpl('https://upstream.invalid/', { signal: AbortSignal.timeout(10_000) }).catch(() => {});
     await probe();
     setOutboundProxyUrl(configured.url);
     await probe();
     // A plain request that starts while a proxied one is still open keeps the launch proxy.
     const release = new Promise((connected) => { held = { connected }; });
     const proxied = probe();
-    const refuseHeld = await release;
+    // The limit on a probe only bounds a hang: on a starved machine a short one fired before
+    // the request reached the proxy, and the wait below then never ended.
+    const refuseHeld = await Promise.race([release, proxied.then(() => assert.fail('the proxied request ended before it reached the settings proxy'))]);
     await probe(fetch);
     refuseHeld();
     await proxied;
@@ -151,12 +153,12 @@ it('scopes the saved proxy to eligible Node requests and keeps the launch proxy 
     await probe();
     delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
     setOutboundProxyUrl(dead.url);
-    await assert.rejects(() => fetchWithOutboundProxy('https://upstream.invalid/', { signal: AbortSignal.timeout(2000) }));
+    await assert.rejects(() => fetchWithOutboundProxy('https://upstream.invalid/', { signal: AbortSignal.timeout(10_000) }));
     setOutboundProxyUrl('');
     await probe();
     assert.deepEqual(seen, ['environment', 'settings', 'settings', 'environment', 'environment', 'environment']);
     process.exit(0);
-  `], { encoding: 'utf8', timeout: 15_000, windowsHide: true });
+  `], { encoding: 'utf8', timeout: 25_000, windowsHide: true });
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);
 });
 
