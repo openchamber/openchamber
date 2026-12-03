@@ -15,7 +15,7 @@ every source, the repository's provider, each tracker and each extension, as its
 
 - A close, reopen or merge through the app ends the item's label hold immediately, so the changed state can remove it from the list. A label hold restores a dropped item only in a label-filtered list; a drop from an unfiltered list is authoritative.
 - Repository cache keys include the binding revision and resolved read context. An in-flight answer for an earlier binding fills only its earlier key.
-- A forced value read waits for any read already running before asking again, so an answer from before a write cannot replace its follow-up.
+- A forced value read starts a new request at once instead of waiting for one already running; the older request's answer is dropped by generation so it cannot replace the follow-up.
 - A batch read supplies an outcome for every requested key. An omitted key becomes an error, so it cannot remain pending indefinitely.
 - The label panel reads once per opening even when the binding changes its reader's identity. Treating each new reader as another opening can loop reads.
 - Comment edits preserve leading whitespace because Markdown uses it for indented code blocks.
