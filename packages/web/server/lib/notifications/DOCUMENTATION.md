@@ -232,7 +232,7 @@ The relay has no route for it, and sends only ever start from this server's list
   - `validateZenModelAtStartup()` compatibility no-op
   - `summarizeText(text, targetLength, zenModel)` compatibility stub returning local fallback text
   - `extractLastMessageText(payload, maxLength?)`
-  - `fetchLastAssistantMessageText(sessionId, messageId, maxLength?, source?)`
+  - `fetchLastAssistantMessageText(sessionId, messageId, maxLength?, source?)`: without `maxLength` both return the whole reply text, because a notification cuts only after `prepareNotificationLastMessage` has removed its code blocks; a cut before that left a long block open and showed its code.
   - `maybeCacheSessionInfoFromEvent(payload, { spaceId }?)`: caches a host session's title; an event of a space (`spaceId` set) is not cached, and a space's chat is never read from these caches, so a session id a space names cannot set a host chat's title.
   - `buildTemplateVariables(payload, sessionId, source?)`: `source` (`{ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, isSpace? }`, the host's OpenCode by default) is where the session's title and messages are read; `runtime.js` passes the space's, with `isSpace: true`, for a chat of an isolated space. `isSpace` alone tells the two apart: a source without it is the host, whichever object it is, so it uses the title and session caches, matches host projects and runs git on the host. A new kind of source that reads anything but the host's OpenCode must set `isSpace`, or its session ids reach those caches and its paths reach the host filesystem. `{project_name}`, `{worktree}` and `{branch}` come from the event's `directory`, else the session record's `location.directory`; turn-end events carry no location, so they read the record. `{project_name}` is the label of the project the sidebar files that directory under: a directory registered as a project is that project, else its repository's primary worktree (`resolvePrimaryWorktreeRoot`) names it, so a session in a worktree shows its project; a directory under `chatRoots` is `Chats`, since a chat's folder name is a generated id; anything else is its folder name. The project open in the UI is used only when neither names one, as for a form owned by no session, and for a space's chat, whose directory is a path inside the space and is never matched against host projects or run git in on the host.
   - `getCachedZenModels()`
@@ -257,8 +257,8 @@ The `settings` parameter for `prepareNotificationLastMessage` supports `maxLastM
 ### `prepareNotificationLastMessage`
 - Returns empty string for empty/null message.
 - Returns truncated original message. Model-backed notification summarization is retired.
-- Normalizes markdown-like formatting to plain text before truncation.
-- Always applies `maxLastMessageLength` truncation to final result.
+- Turns markdown into the same one-line plain text as the chat's folded headers (`plainText.ts`, a copy of `packages/ui/src/lib/markdownText.ts`), with fenced code blocks removed, before truncation.
+- Always applies `maxLastMessageLength` truncation to final result, capped at 1,000 characters because the body rides in web push payloads (about 4 KB).
 
 ## Invariants
 
@@ -425,9 +425,9 @@ Each `notify.send` is its own message, so it gets its own banner and none replac
 
 Defaults must still render when template resolution fails. Missing, malformed or unknown locale tags use English so notifications retain text; error and question bodies preserve `{last_message}` because their purpose is to show the agent's detail.
 
-### Why plain-text emphasis matches word edges and not every marker
+### Why notification text reuses the chat's projection and not its own regexes
 
-Underscores inside identifiers and single stars in arithmetic are literal notification text. Word-edge matching preserves `user_id`, `snake_case` and `2 * 3` while removing emphasis.
+The old word-edge regexes paired the first star with the next one, so `**/*.ts` arrived as `*/.ts`. The chat's projection pairs delimiters by the renderer's rules and keeps `user_id`, `snake_case`, `2 * 3` and globs. The server may not import `packages/ui`, so `plainText.ts` is a copy and `plainText.test.js` fails when the two copies disagree; the reasons for the projection's rules live in `packages/ui/src/lib/DOCUMENTATION.md`.
 
 ### Why branch lookup permits custom binaries and not the default safety refusal
 

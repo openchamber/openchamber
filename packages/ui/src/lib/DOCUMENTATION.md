@@ -62,15 +62,17 @@ Image capture still needs the page after its source fallback succeeds, so detach
 
 ## Ownership
 
-`markdownText.ts` owns the one-line plain-text form of markdown shown where the source is not rendered: the folded reasoning and notice row header, through `getReasoningSummary` in `components/chat/message/parts/reasoningPresentation.ts`, which the React disclosure and the native assistant and notice rows share. The caller owns the length limit and passes at most `PLAIN_TEXT_SOURCE_CHARS` characters, the bound the module exports. Notification previews keep their own formatter.
+`markdownText.ts` owns the one-line plain-text form of markdown shown where the source is not rendered: the folded reasoning and notice row header, through `getReasoningSummary` in `components/chat/message/parts/reasoningPresentation.ts`, which the React disclosure and the native assistant and notice rows share. It also writes the body of the system notifications for a finished or failed turn: the VS Code webview calls it directly, and the web server, which may not import this package, runs a copy in `packages/web/server/lib/notifications/plainText.ts` that a parity test holds to the same output. The caller owns the length limit.
 
 ## Invariants
 
 - The result is a single whitespace-collapsed line. Code spans and fenced blocks are kept verbatim, without a fence's info string.
-- A delimiter pair is removed only where the renderer would apply it: an emphasis run opens only where it is left-flanking, closes only where it is right-flanking, and a closer takes delimiters from the nearest open run of the same character under the renderer's rule of three, so one run can close several (`**Resolve *the path*** first.`) and `Match **/*.ts, **then** run.` keeps the glob's stars; an underscore run is never intraword. A heading, quote, bullet or thematic-break marker counts only at a line start with at most three leading spaces, so an indented code line keeps its text. A number followed by a period stays: after a paragraph line it is text, not a list.
+- A delimiter pair is removed only where the renderer would apply it: an emphasis run opens only where it is left-flanking, closes only where it is right-flanking, and a closer takes delimiters from the nearest open run of the same character under the renderer's rule of three, so one run can close several (`**Resolve *the path*** first.`) and `Match **/*.ts, **then** run.` keeps the glob's stars; an underscore run is never intraword. A heading, quote, bullet or thematic-break marker counts only at a line start with at most three leading spaces, so an indented code line keeps its text; inside a list a bullet indented four spaces or a tab is a nested item and loses its marker too. A number followed by a period stays: after a paragraph line it is text, not a list.
 - Fences are read line by line in source order, also after a list or quote marker. A fence opens with a run that carries no delimiter after it (a backtick fence's info string may not contain a backtick) and closes at a line holding only a run of the same character at least as long. Its body, inner fences included, is kept verbatim, and prose after the closer is formatted again.
 - A fence the source bound cuts open owns everything after it, and that body is kept verbatim.
-- Every caller passes at most `PLAIN_TEXT_SOURCE_CHARS` (4,000) characters. That bound also guarantees the sentinel search finds a free private-use code point (6,400 exist). The projection is linear in the text and never throws.
+- Line endings are read as `\n`, so a fence closes on a CRLF line.
+- With `fences: 'drop'` (notification bodies) every fenced block is removed from the whole text first, and only then is the rest cut to `PLAIN_TEXT_SOURCE_CHARS`; prose after a long code block survives. Code spans stay.
+- The sentinel search runs on at most `PLAIN_TEXT_SOURCE_CHARS` (4,000) characters: a keep-mode caller passes no more, and drop mode cuts to it. That bound guarantees a free private-use code point (6,400 exist). The projection is linear in the text and never throws.
 
 ## Decisions
 
@@ -89,6 +91,14 @@ The regex form, `(`+)((?:(?!\1)[\s\S])*?)\1`, backtracks over combinations of op
 ### Why an unclosed fence owns the rest of the text
 
 The folded header projects a 4,000-character slice, so a code block can be cut before its closer. The renderer reads that opening fence as a block running to the end of its input, so the body is code: keeping it verbatim matches what the reader sees, where treating it as prose deleted the comments and underscores that code displays.
+
+### Why notification bodies drop fences before the bound and not after
+
+A notification shows about 250 characters of the reply. Cutting the reply to 4,000 characters first and projecting afterwards let a long code block fill the slice and leave it open, so the body lost every sentence after the block. Fences are found line by line in linear time, so drop mode removes them from the whole reply and cuts only the prose that remains.
+
+### Why the web server keeps a copy and not an import
+
+The server program may not load anything from `packages/ui` (`server-program-boundary.mjs` rejects even a type import), and the projection has no other shared home both programs load. `plainText.test.js` in the server runs both copies over fixed cases and 400 generated mixes in both fence modes, so an edit to one copy alone fails the server tests.
 
 ### Why emphasis is paired with a delimiter stack and not a regex
 

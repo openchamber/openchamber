@@ -55,6 +55,14 @@ describe('notification template message extraction', () => {
     })).toBe('final answer');
   });
 
+  // See issue #7651: a cut before formatting left a long code block open, so the notification showed code.
+  it('reads the whole reply so a notification cuts only its plain text', () => {
+    const runtime = createRuntime();
+    const reply = `Intro.\n\n\`\`\`py\n${'value_x = 1\n'.repeat(200)}\`\`\`\n\nAll tests pass.`;
+
+    expect(runtime.extractLastMessageText({ properties: { info: { parts: [{ type: 'text', text: reply }] } } })).toBe(reply);
+  });
+
   it('ignores untyped parts even when they contain text', () => {
     const runtime = createRuntime();
 
