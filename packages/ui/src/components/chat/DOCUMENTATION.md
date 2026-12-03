@@ -211,6 +211,11 @@ OpenCode access.
 - Permission shortcuts run in capture so the composer cannot consume Alt+Enter
   as a newline. The newest pending request owns its column's keys, and Always
   requires save patterns because an unsavable rule behaves like Allow once.
+- A permission card never shows a bare `*` as a folder: OpenCode asks for `*`
+  when it cannot tell which folders a shell command touches, and the card
+  names that in words. A non-shell request raised by a shell call shows the
+  command from the call its `source` names; a subagent's message is read from
+  OpenCode because its parent's view has not loaded it.
 - Form resets compare content, not object identity, so pending-list rebuilds
   cannot discard answers. A fading-out dock retains its mounted runtime key
   and cannot save old answers under a newly selected runtime.

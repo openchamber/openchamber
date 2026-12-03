@@ -3754,6 +3754,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'יש לפתוח את הקישור ואז להמשיך.',
   'chat.permissionCard.title': 'נדרשת הרשאה',
   'chat.permissionCard.summary.externalDirectory': 'גישה לקבצים מחוץ לפרויקט',
+  'chat.permissionCard.summary.anyFolderOutsideProject': "כל תיקייה מחוץ לפרויקט",
   'chat.permissionCard.summary.read': 'קריאת קובץ',
   'chat.permissionCard.summary.edit': 'עריכת קבצים',
   'chat.permissionCard.summary.shell': 'הרצת פקודה',

@@ -3889,6 +3889,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.formDock.linkInfo': 'リンクを開いてから続けてください。',
   'chat.permissionCard.title': '許可が必要です',
   'chat.permissionCard.summary.externalDirectory': "プロジェクト外のファイルにアクセス",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "プロジェクト外の任意のフォルダー",
   'chat.permissionCard.summary.read': "ファイルを読み取る",
   'chat.permissionCard.summary.edit': "ファイルを編集",
   'chat.permissionCard.summary.shell': "コマンドを実行",
