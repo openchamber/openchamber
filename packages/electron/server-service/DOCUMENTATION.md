@@ -85,6 +85,14 @@ is open, the updater and SSH stay in main.
   resources, so a rebuild that changed only the UI keeps the running server and
   its sessions, and one that changed the server replaces it even at the same
   version. Without that file (a development checkout) only `service.mjs` counts.
+  Both parts follow only what the service runs, so a rebuild of unchanged code
+  gives the same id: `service.mjs` is bundled on its own (built with the other
+  entries, Bun kept in it every export of a shared module any entry used, so a
+  change to `main.mjs` moved it), and the server hash skips type declarations,
+  source maps and `.tsbuildinfo`, which tsc emits differently from identical
+  sources. The skip is a list of build metadata, not a list of runtime files:
+  a runtime file type nobody listed must move the id, since missing a server
+  change leaves the app on old server code without a word.
 - Secrets never go on the command line. The login shell snapshot goes in a 0600
   file the service reads and deletes. The service removes every launch variable
   and `ELECTRON_RUN_AS_NODE` from its own environment before it starts children.

@@ -7,14 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const updaterE2eBuild = process.env.OPENCHAMBER_UPDATER_E2E_BUILD === '1';
 
-const result = await Bun.build({
-  entrypoints: [
-    path.join(root, 'entry.mjs'),
-    path.join(root, 'main.mjs'),
-    path.join(root, 'early-startup.mjs'),
-    path.join(root, 'server-service', 'service.mjs'),
-    path.join(root, 'server-service', 'agent.mjs'),
-  ],
+const buildOptions = {
   outdir: path.join(root, 'dist-bundle'),
   target: 'node',
   format: 'esm',
@@ -35,12 +28,27 @@ const result = await Bun.build({
   define: {
     __OPENCHAMBER_UPDATER_E2E_BUILD__: updaterE2eBuild ? 'true' : 'false',
   },
-});
+};
 
-if (!result.success) {
-  for (const msg of result.logs) console.error(msg);
+const builds = await Promise.all([
+  Bun.build({
+    ...buildOptions,
+    entrypoints: [
+      path.join(root, 'entry.mjs'),
+      path.join(root, 'main.mjs'),
+      path.join(root, 'early-startup.mjs'),
+      path.join(root, 'server-service', 'agent.mjs'),
+    ],
+  }),
+  Bun.build({ ...buildOptions, entrypoints: [path.join(root, 'server-service', 'service.mjs')] }),
+]);
+
+const failed = builds.find((build) => !build.success);
+if (failed) {
+  for (const msg of failed.logs) console.error(msg);
   process.exit(1);
 }
+const result = { outputs: builds.flatMap((build) => build.outputs) };
 
 const transpiler = new Bun.Transpiler({ loader: 'js' });
 for (const output of result.outputs) {

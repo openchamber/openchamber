@@ -28,3 +28,23 @@ test('the server build hash follows the server code and the lockfile, not the UI
   fs.writeFileSync(lock, 'lock v2');
   assert.notEqual(await hash(), second);
 });
+
+test('type declarations and source maps do not move the server build hash', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-server-build-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const server = path.join(dir, 'server');
+  fs.mkdirSync(path.join(server, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(server, 'lib', 'provider.js'), 'export const a = 1;');
+  fs.writeFileSync(path.join(server, 'lib', 'provider.d.ts'), 'export type A = { ok: true; error?: undefined };');
+  fs.writeFileSync(path.join(server, 'lib', 'provider.js.map'), '{"sources":["/Users/one/checkout/src/provider.ts"]}');
+  fs.writeFileSync(path.join(server, 'lib', 'provider.d.ts.map'), '{"sources":["/Users/one/checkout/src/provider.ts"]}');
+  const hash = () => serverBuildHash({ roots: [server], files: [] });
+
+  const first = await hash();
+  fs.writeFileSync(path.join(server, 'lib', 'provider.d.ts'), 'export type A = { error?: undefined; ok: true };');
+  fs.writeFileSync(path.join(server, 'lib', 'provider.js.map'), '{"sources":["/private/tmp/other/src/provider.ts"]}');
+  fs.writeFileSync(path.join(server, 'lib', 'provider.d.ts.map'), '{"sources":["/private/tmp/other/src/provider.ts"]}');
+  assert.equal(await hash(), first);
+  fs.writeFileSync(path.join(server, 'lib', 'provider.js'), 'export const a = 2;');
+  assert.notEqual(await hash(), first);
+});

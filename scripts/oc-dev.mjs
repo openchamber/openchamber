@@ -24,7 +24,7 @@
  * prompts for safety.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -604,6 +604,7 @@ const INSTALLED_APP = '/Applications/OpenChamber.app';
  * change) and replaces it when the code differs (`server-build.json`).
  */
 const INSTALLED_USER_DATA = path.join(os.homedir(), 'Library', 'Application Support', 'OpenChamber');
+const INSTALL_LOG = path.join(os.homedir(), 'Library', 'Logs', 'OpenChamber', 'rebuild-install.log');
 
 /**
  * A new build whose server code differs restarts the running server, which
@@ -665,10 +666,14 @@ async function installElectronApp(options) {
     installed: INSTALLED_APP,
     waitForPid: process.pid,
     lock: path.join(os.tmpdir(), 'oc-dev-install-electron.lock'),
+    logFile: INSTALL_LOG,
   });
-  const helper = spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' });
+  mkdirSync(path.dirname(INSTALL_LOG), { recursive: true });
+  const logFd = openSync(INSTALL_LOG, 'a');
+  const helper = spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', logFd, logFd] });
+  closeSync(logFd);
   helper.unref();
-  log.info('OpenChamber quits now, the new build replaces /Applications/OpenChamber.app and opens. The background server restarts only if its code changed.');
+  log.info(`OpenChamber quits now, the new build replaces /Applications/OpenChamber.app and opens. The background server restarts only if its code changed. Log: ${INSTALL_LOG}`);
 }
 
 function startVsCodeExtension() {

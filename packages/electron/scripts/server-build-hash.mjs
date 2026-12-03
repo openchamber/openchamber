@@ -3,10 +3,12 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+const BUILD_METADATA = /\.(?:d\.[cm]?ts|map|tsbuildinfo)$/;
+
 const filesUnder = async (root) => {
   const entries = await fs.readdir(root, { recursive: true, withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile())
+    .filter((entry) => entry.isFile() && !BUILD_METADATA.test(entry.name))
     .map((entry) => path.join(entry.parentPath ?? entry.path, entry.name))
     .sort();
 };

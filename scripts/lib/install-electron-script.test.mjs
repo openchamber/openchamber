@@ -17,7 +17,10 @@ const stand = (t) => {
   fs.mkdirSync(installed, { recursive: true });
   fs.writeFileSync(path.join(built, 'version'), 'new');
   fs.writeFileSync(path.join(installed, 'version'), 'old');
-  return { dir, built, installed, lock: path.join(dir, 'install.lock'), opened: path.join(dir, 'opened') };
+  const opened = path.join(dir, 'opened');
+  const opener = path.join(dir, 'open.sh');
+  fs.writeFileSync(opener, `#!/bin/sh\necho "$1" >> ${JSON.stringify(opened)}\n`, { mode: 0o755 });
+  return { dir, built, installed, lock: path.join(dir, 'install.lock'), opened, opener };
 };
 
 const install = (paths, extra = {}) => spawnSync('/bin/sh', ['-c', installElectronScript({
@@ -25,7 +28,8 @@ const install = (paths, extra = {}) => spawnSync('/bin/sh', ['-c', installElectr
   installed: paths.installed,
   waitForPid: 999999,
   lock: paths.lock,
-  openCommand: `touch ${JSON.stringify(paths.opened)} #`,
+  logFile: '/tmp/rebuild-install.log',
+  openCommand: JSON.stringify(paths.opener),
   notifyCommand: `echo >> ${JSON.stringify(path.join(paths.dir, 'notices'))}`,
   ...extra,
 })], { encoding: 'utf8' });
@@ -44,11 +48,36 @@ test('the new build replaces the installed app, opens it and leaves nothing behi
 test('a second install while one runs leaves the app alone', { skip: process.platform !== 'darwin' }, (t) => {
   const paths = stand(t);
   fs.mkdirSync(paths.lock);
+  fs.writeFileSync(path.join(paths.lock, 'pid'), String(process.pid));
   const result = install(paths);
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
   assert.equal(fs.existsSync(paths.opened), false);
-  assert.equal(fs.existsSync(path.join(paths.dir, 'notices')), true);
+  assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /still installing/);
+  assert.equal(fs.existsSync(paths.lock), true);
+});
+
+test('a lock left by a helper that died does not block the next install', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  const gone = spawnSync('/bin/sh', ['-c', 'echo $$']).stdout.toString().trim();
+  fs.mkdirSync(paths.lock);
+  fs.writeFileSync(path.join(paths.lock, 'pid'), gone);
+  const result = install(paths);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'new');
+  assert.match(result.stdout, /taking a lock left by a helper that is gone/);
+  assert.equal(fs.existsSync(paths.lock), false);
+});
+
+test('an earlier install that left no app in place gets the previous app back before it starts', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t);
+  fs.renameSync(paths.installed, `${paths.installed}.previous`);
+  fs.mkdirSync(`${paths.installed}.new`);
+  const result = install({ ...paths, built: path.join(paths.dir, 'missing', 'OpenChamber.app') });
+  assert.notEqual(result.status, 0);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
+  assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
+  assert.equal(fs.existsSync(paths.opened), true);
 });
 
 test('a build that cannot be copied leaves the installed app unchanged', { skip: process.platform !== 'darwin' }, (t) => {
@@ -57,6 +86,9 @@ test('a build that cannot be copied leaves the installed app unchanged', { skip:
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
   assert.equal(fs.existsSync(paths.lock), false);
+  assert.equal(fs.existsSync(paths.opened), true);
+  assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /Copying the new build failed.*open again.*Details: \/tmp\/rebuild-install.log/);
+  assert.match(result.stdout, /copying the new build/);
 });
 
 test('a first install needs no app already in place', { skip: process.platform !== 'darwin' }, (t) => {
@@ -69,10 +101,12 @@ test('a first install needs no app already in place', { skip: process.platform !
 
 test('a build that does not open puts the previous app back', { skip: process.platform !== 'darwin' }, (t) => {
   const paths = stand(t);
-  const result = install(paths, { openCommand: 'false' });
+  fs.writeFileSync(paths.opener, `#!/bin/sh\necho "$1" >> ${JSON.stringify(paths.opened)}\n[ $(wc -l < ${JSON.stringify(paths.opened)}) -gt 1 ]\n`, { mode: 0o755 });
+  const result = install(paths);
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
   assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
+  assert.equal(fs.readFileSync(paths.opened, 'utf8').trim().split('\n').length, 2);
 });
 
 const hasCompiler = process.platform === 'darwin' && spawnSync('cc', ['--version']).status === 0;
