@@ -13,13 +13,16 @@ const filesUnder = async (root) => {
     .sort();
 };
 
-export const serverBuildHash = async ({ roots, files }) => {
+export const serverBuildHash = async ({ roots, files, view = (_relative, content) => content }) => {
   const hash = crypto.createHash('sha256');
   for (const root of roots.filter((candidate) => existsSync(candidate))) {
     for (const file of await filesUnder(root)) {
-      hash.update(path.relative(root, file).split(path.sep).join('/'));
+      const relative = path.relative(root, file).split(path.sep).join('/');
+      const content = view(relative, await fs.readFile(file), root);
+      if (content === null) continue;
+      hash.update(relative);
       hash.update('\0');
-      hash.update(await fs.readFile(file));
+      hash.update(content);
       hash.update('\0');
     }
   }

@@ -59,18 +59,23 @@ for (const output of result.outputs) {
 
 console.log(`[electron] main process bundled -> dist-bundle/{entry,main,early-startup,service}.mjs (updater E2E=${updaterE2eBuild})`);
 
+const { serverBuildHash } = await import('./server-build-hash.mjs');
+const { unbundledServerView } = await import('./server-build-view.mjs');
+const webServer = path.resolve(root, '../web/build/server');
+const sdkDist = path.resolve(root, '../sdk/dist');
+const server = await serverBuildHash({
+  roots: [webServer, sdkDist, path.join(root, 'resources', 'opencode-server')],
+  files: [path.resolve(root, '../../bun.lock'), path.join(root, 'scripts', 'bundle-web-server.mjs')],
+  view: (relative, content, hashedRoot) => (hashedRoot === webServer ? unbundledServerView(relative, content) : content),
+});
+
 if (process.argv.includes('--bundle-web-server')) {
   const { bundleWebServer } = await import('./bundle-web-server.mjs');
   await bundleWebServer(
-    path.resolve(root, '../web/build/server'),
+    webServer,
     await Promise.all(result.outputs.map((output) => output.text())),
   );
 }
 
-const { serverBuildHash } = await import('./server-build-hash.mjs');
-const server = await serverBuildHash({
-  roots: [path.resolve(root, '../web/build/server'), path.resolve(root, '../sdk/dist'), path.join(root, 'resources', 'opencode-server')],
-  files: [path.resolve(root, '../../bun.lock')],
-});
 await fs.writeFile(path.join(root, 'dist-bundle', 'server-build.json'), `${JSON.stringify({ server })}\n`);
 console.log(`[electron] server build ${server} -> dist-bundle/server-build.json`);

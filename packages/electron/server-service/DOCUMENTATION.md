@@ -88,9 +88,16 @@ is open, the updater and SSH stay in main.
   Both parts follow only what the service runs, so a rebuild of unchanged code
   gives the same id: `service.mjs` is bundled on its own (built with the other
   entries, Bun kept in it every export of a shared module any entry used, so a
-  change to `main.mjs` moved it), and the server hash skips type declarations,
-  source maps and `.tsbuildinfo`, which tsc emits differently from identical
-  sources. The skip is a list of build metadata, not a list of runtime files:
+  change to `main.mjs` moved it), and the server hash is taken over the web
+  server as tsc built it, before `bundle-web-server.mjs` bundles it in place
+  (`server-build-view.mjs` leaves out the chunks a previous run left and reads
+  the entry's runtime import one way). The bundle's chunk names follow the
+  checkout path and its split follows what main imports, so hashing after it
+  moved the id between worktrees and on main-only changes; the bundler script
+  itself is hashed instead. The hash also skips type declarations, source maps
+  and `.tsbuildinfo`, which tsc emits differently from identical sources (a
+  Nix build's stack traces map through those maps; a rebuild that moves only
+  them keeps the running server and its older line numbers). The skip is a list of build metadata, not a list of runtime files:
   a runtime file type nobody listed must move the id, since missing a server
   change leaves the app on old server code without a word.
 - Secrets never go on the command line. The login shell snapshot goes in a 0600
