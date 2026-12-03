@@ -143,8 +143,10 @@ Auto. There is no env gate — the feature shipped dark behind
   classifier verdict is kept for 60 seconds by what the action does, because
   OpenCode evaluates one action several times, and dropped when the
   classification provider or the routing config changes; a failure or a
-  missing provider answers `ask` and is not kept. It broadcasts nothing: the reason travels back
-  in the answer's `message`, which OpenCode puts on the request.
+  missing provider answers `ask` and is not kept. A hold's reason travels back
+  in the answer's `message`, which OpenCode puts on the request; a check that
+  failed also broadcasts `openchamber:routing.safety-skipped`, which the composer
+  shows as a toast.
 - A category without a model uses the fallback model *and* variant; a variant
   only travels with the model it was chosen for. A category agent replaces the
   session's agent, and the runtime remembers which agent it replaced. A send
@@ -225,9 +227,9 @@ without changing the runtime's validation errors. Error guards preserve integer
 status codes and non-string message values on thrown objects and functions;
 missing fields keep their existing defaults.
 
-`RoutingPermission` models the fields forwarded by the event translator.
-Only ids are established as strings. Resource elements and metadata retain
-their JSON types; `buildPermissionRequest` serializes them unchanged.
+`PermissionState` is what the classifier is asked about: the action's type,
+its patterns and its metadata. Patterns and metadata keep their JSON types;
+`buildPermissionRequest` serializes them unchanged.
 
 The cache boundary accepts the SDK's complete `config.get()` result and
 parses it with the warming schema. Entries with no `info` field leave the
