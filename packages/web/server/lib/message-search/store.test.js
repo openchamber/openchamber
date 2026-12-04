@@ -204,11 +204,20 @@ describe.skipIf(!open)('message search store', () => {
     migrated.close();
   });
 
-  it('checkpoints WAL, optimizes FTS, and vacuums freed pages on close when above threshold', () => {
+  it('checkpoints WAL and runs optimize on close unless skipMaintenance is passed', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'message-search-close-'));
     temporaryDirectories.push(directory);
     const file = path.join(directory, 'message-search.sqlite');
-    const store = openMessageSearchStore(open(file), { shutdownVacuumBytes: 0 });
+    const connection = open(file);
+    const executed = [];
+    const tracked = {
+      ...connection,
+      exec: (sql) => {
+        executed.push(sql);
+        connection.exec(sql);
+      },
+    };
+    const store = openMessageSearchStore(tracked);
     seedSession(store, 's1');
     const payload = 'searchable '.repeat(400);
     store.putMessages(
@@ -222,21 +231,13 @@ describe.skipIf(!open)('message search store', () => {
     );
     store.deleteSession('s1');
     store.optimizeFts();
-
-    const preCloseCheck = open(file);
-    const freelistBefore = Number(preCloseCheck.get('PRAGMA freelist_count').freelist_count);
-    preCloseCheck.close();
-    expect(freelistBefore).toBeGreaterThan(0);
+    executed.length = 0;
 
     store.close();
 
     const walSize = fs.existsSync(`${file}-wal`) ? fs.statSync(`${file}-wal`).size : 0;
     expect(walSize).toBe(0);
-
-    const postCloseCheck = open(file);
-    const freelistAfter = Number(postCloseCheck.get('PRAGMA freelist_count').freelist_count);
-    postCloseCheck.close();
-    expect(freelistAfter).toBe(0);
+    expect(executed).toEqual(['PRAGMA wal_checkpoint(TRUNCATE)', 'PRAGMA optimize']);
   });
 
   it('skips close maintenance when skipMaintenance is passed', () => {
