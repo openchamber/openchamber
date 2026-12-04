@@ -34,7 +34,7 @@ export const WorkStatusSection: React.FC<{
   return (
     <section className={SECTION_CLASS}>
       <div data-work-status-heading className={cn('flex items-center gap-2', touch ? 'mb-1.5 min-h-6 px-2.5' : 'mb-0.5 h-6 px-1')}>
-        {touch ? null : <Icon name={icon} className="size-[13px] shrink-0 text-muted-foreground" />}
+        {touch ? null : <Icon name={icon} className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
         <h3 className={cn(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, 'min-w-0 flex-1 truncate')}>
           {title}
         </h3>
@@ -96,13 +96,13 @@ export const WorkStatusCollapsibleSection: React.FC<{
                 style={iconColor ? { color: iconColor } : undefined}
               />
             ) : null)) : (
-              <span className="relative inline-flex size-[13px] shrink-0 items-center justify-center">
+              <span className="relative inline-flex size-[0.8125rem] shrink-0 items-center justify-center">
                 {iconNode || icon ? (
                   <span className={cn('inline-flex transition-opacity', expanded ? 'opacity-0' : 'group-has-[>[aria-expanded]:hover]/section:opacity-0 group-has-[>[aria-expanded]:focus-visible]/section:opacity-0')}>
                     {iconNode ?? (icon ? (
                       <Icon
                         name={icon}
-                        className={cn('size-[13px] shrink-0', !iconColor && 'text-muted-foreground')}
+                        className={cn('size-[0.8125rem] shrink-0', !iconColor && 'text-muted-foreground')}
                         style={iconColor ? { color: iconColor } : undefined}
                       />
                     ) : null)}
@@ -111,7 +111,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
                 <Icon
                   name={expanded ? 'arrow-down-s' : 'arrow-right-s'}
                   className={cn(
-                    'absolute inset-0 size-[13px] text-muted-foreground transition-opacity rtl:-scale-x-100',
+                    'absolute inset-0 size-[0.8125rem] text-muted-foreground transition-opacity rtl:-scale-x-100',
                     !(iconNode || icon) || expanded ? 'opacity-100' : 'opacity-0 group-has-[>[aria-expanded]:hover]/section:opacity-100 group-has-[>[aria-expanded]:focus-visible]/section:opacity-100',
                   )}
                 />
@@ -184,7 +184,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   const leadingNode = leading ?? (icon ? (
     <Icon
       name={icon}
-      className={cn('size-[13px] shrink-0', !iconColor && 'text-muted-foreground')}
+      className={cn('size-[0.8125rem] shrink-0', !iconColor && 'text-muted-foreground')}
       style={iconColor ? { color: iconColor } : undefined}
     />
   ) : null);
@@ -349,7 +349,7 @@ export const WorkStatusCallout: React.FC<{ children: React.ReactNode }> = ({ chi
       )}
       style={{ backgroundColor: 'var(--status-warning-background)', color: 'var(--status-warning)' }}
     >
-      <Icon name="alert" className={cn('shrink-0', touch ? 'size-4' : 'size-[13px]')} />
+      <Icon name="alert" className={cn('shrink-0', touch ? 'size-4' : 'size-[0.8125rem]')} />
       <span className="min-w-0 truncate">{children}</span>
     </div>
   );

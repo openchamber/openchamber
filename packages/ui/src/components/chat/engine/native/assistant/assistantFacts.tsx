@@ -11,7 +11,7 @@ import { el, iconElement, islandHost, syncAttribute, syncChildren, syncText } fr
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 
-const logoClass = 'h-[13px] w-[13px] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60';
+const logoClass = 'size-[0.8125rem] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60';
 
 export function createAssistantFacts(root: HTMLElement) {
     const model = el('span', 'flex min-w-0 shrink items-center gap-1.5', { 'data-slot': 'tooltip-trigger' });
@@ -46,7 +46,7 @@ export function createAssistantFacts(root: HTMLElement) {
         logoIsland?.dispose();
         logoIsland = undefined;
         const fallback = () => {
-            const icon = iconElement('brain-ai-3', 'h-[13px] w-[13px] flex-shrink-0');
+            const icon = iconElement('brain-ai-3', 'size-[0.8125rem] flex-shrink-0');
             if (color) icon.style.color = color;
             return [icon];
         };

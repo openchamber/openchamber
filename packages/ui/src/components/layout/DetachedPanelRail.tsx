@@ -19,7 +19,7 @@ const RailButton: React.FC<{ icon: IconName; label: string; pressed?: boolean; o
           pressed ? 'oc-selected text-interactive-selection-foreground' : 'text-muted-foreground hover:text-foreground',
         )}
       >
-        <Icon name={icon} className="h-[17px] w-[17px]" />
+        <Icon name={icon} className="size-[1.0625rem]" />
       </button>
     </TooltipTrigger>
     <TooltipContent side="left" sideOffset={8}>{label}</TooltipContent>

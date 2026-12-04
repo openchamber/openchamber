@@ -34,7 +34,7 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
     <>
       <WorkStatusRow
         className={className}
-        leading={<QuotaProviderLogo providerId={group.providerId} className="size-[13px] shrink-0 text-muted-foreground" tint />}
+        leading={<QuotaProviderLogo providerId={group.providerId} className="size-[0.8125rem] shrink-0 text-muted-foreground" tint />}
         label={status ? (
           <span className="flex min-w-0 items-center gap-2">
             <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
@@ -52,7 +52,7 @@ const UsageProviderRows: React.FC<React.PropsWithChildren<{
         onClick={hasRows ? () => setExpanded(sectionId, !expanded) : undefined}
         expanded={hasRows ? expanded : undefined}
         controlsId={hasRows ? bodyId : undefined}
-        value={hasRows ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[13px]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
+        value={hasRows ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[0.8125rem]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
       />
       {hasRows ? <div id={bodyId} hidden={!expanded}>{children}</div> : null}
     </>
@@ -124,7 +124,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
                 aria-label={t('settings.usage.sidebar.actions.refreshAria')}
                 disabled={isLoading}
               >
-                <Icon name="refresh" className={cn('size-[13px]', isLoading && 'animate-spin')} />
+                <Icon name="refresh" className={cn('size-[0.8125rem]', isLoading && 'animate-spin')} />
               </Button>
             </span>
           </TooltipTrigger>
@@ -153,7 +153,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean }> = ({ visibl
             return (
               <WorkStatusRow
                 key={`${group.providerId}-${row.key}`}
-                leading={<span aria-hidden className="size-[13px] shrink-0" />}
+                leading={<span aria-hidden className="size-[0.8125rem] shrink-0" />}
                 muted
                 label={(
                   <span className="inline-flex min-w-0 items-baseline gap-1.5">
