@@ -135,7 +135,13 @@ export const useVirtualFileTree = ({
     const index = treeRowIndexByPath.get(path);
     if (index === undefined || treeScrollElement.offsetParent === null) return;
     pendingRevealPathRef.current = null;
-    treeVirtualizer.scrollToIndex(index, { align: 'auto' });
+    const row = Array.from(treeListElement.children).find(
+      (child): child is HTMLElement => child instanceof HTMLElement && child.dataset.treeRowPath === path,
+    );
+    const viewport = treeScrollElement.getBoundingClientRect();
+    const rowRect = row?.getBoundingClientRect();
+    const offScreen = rowRect === undefined || rowRect.bottom <= viewport.top || rowRect.top >= viewport.bottom;
+    treeVirtualizer.scrollToIndex(index, { align: offScreen ? 'center' : 'auto' });
   });
 
   return {
