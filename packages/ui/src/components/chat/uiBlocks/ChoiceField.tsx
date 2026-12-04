@@ -4,6 +4,7 @@ import { Button as UiButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Radio } from '@/components/ui/radio';
 import { useI18n } from '@/lib/i18n';
+import { dominantTextDirection } from '@/lib/i18n/textDirection';
 import { cn } from '@/lib/utils';
 import { blockProps, choiceOption } from './catalog';
 import { FormContext, useBlockProps, type NodeProps } from './blockForm';
@@ -45,8 +46,10 @@ export function Choice({ props }: NodeProps) {
     }
     form.setValue(value.name, chosen.includes(option) ? chosen.filter((item) => item !== option) : [...chosen, option]);
   };
+  const options = value.options.map((entry) => choiceOption.parse(entry));
+  const dir = dominantTextDirection(value.label, ...options.flatMap((option) => [option.label, option.description]));
   return (
-    <div className="flex flex-col gap-0.5">
+    <div dir={dir} className="flex flex-col gap-0.5">
       {(value.label || noteToggle) && (
         <div className="flex items-center gap-1">
           {value.label && <span className="min-w-0 typography-meta font-medium text-foreground">{value.label}</span>}
@@ -54,8 +57,7 @@ export function Choice({ props }: NodeProps) {
         </div>
       )}
       <div className="flex flex-col" role={value.multiple ? 'group' : 'radiogroup'} aria-label={question}>
-        {value.options.map((entry) => {
-          const { label: option, description } = choiceOption.parse(entry);
+        {options.map(({ label: option, description }) => {
           const selected = chosen.includes(option);
           return (
             <div
