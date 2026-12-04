@@ -69,7 +69,7 @@ const LeadDigestBody: React.FC<{ data: unknown; input: ToolInput | undefined }> 
                     <ul className="min-w-0 space-y-1">
                         {digest.questions.map(({ id, closed, title, question, options, recommended }) => (
                             <li key={id} className="min-w-0 typography-meta">
-                                {closed ? <div className="break-words text-muted-foreground">{t('chat.toolPart.openchamber.lead.strandClosed', { id })}</div> : (
+                                {closed ? <div className="break-words text-muted-foreground">{t('chat.toolPart.openchamber.lead.digestItemClosed', { id })}</div> : (
                                     <>
                                         <div className="break-words text-foreground">{title}</div>
                                         {question ? <div className="break-words text-foreground">{question}</div> : null}
@@ -87,12 +87,12 @@ const LeadDigestBody: React.FC<{ data: unknown; input: ToolInput | undefined }> 
             ) : null}
             <DigestLines label={t('chat.leadDigest.suggestions')} items={digest.suggestions} />
             <DigestLines label={t('chat.leadDigest.news')} items={digest.news} />
-            {digest.strands.length > 0 ? (
+            {digest.tracks.length > 0 ? (
                 <Section label={t('chat.leadDigest.now')}>
                     <ul className="min-w-0 space-y-0.5">
-                        {digest.strands.map(({ id, closed, title, line }) => (
+                        {digest.tracks.map(({ id, closed, title, line }) => (
                             <li key={id} className="typography-meta break-words">
-                                {closed ? <span className="text-muted-foreground">{t('chat.toolPart.openchamber.lead.strandClosed', { id })}</span> : (
+                                {closed ? <span className="text-muted-foreground">{t('chat.toolPart.openchamber.lead.digestItemClosed', { id })}</span> : (
                                     <>
                                         {title ? <span className="text-foreground">{title}</span> : null}
                                         {title && line ? ' ' : null}

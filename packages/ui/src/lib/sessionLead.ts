@@ -18,14 +18,14 @@ const questionSchema = z.object({
 
 export type LeadQuestion = z.infer<typeof questionSchema>;
 
-const strandSchema = z.object({
+const trackSchema = z.object({
   id: z.string(),
   title: z.string().catch(''),
   line: z.string().catch(''),
   sessionId: z.string().optional().catch(undefined),
 });
 
-export type LeadStrand = z.infer<typeof strandSchema>;
+export type LeadTrack = z.infer<typeof trackSchema>;
 
 const newsSchema = z.object({ text: z.string(), at: z.number().finite() });
 
@@ -50,14 +50,14 @@ const questionFromBeforeCards = ({ question, options, recommended }: z.infer<typ
 const digestSchema = z.object({
   questions: z.array(questionSchema).optional().catch(undefined),
   needsYou: z.array(questionBeforeCardsSchema).optional().catch(undefined),
-  strands: z.array(strandSchema).optional().catch(undefined),
+  tracks: z.array(trackSchema).optional().catch(undefined),
   now: z.array(z.string()).optional().catch(undefined),
   news: z.array(z.union([z.string().transform((text) => ({ text, at: undefined })), newsSchema])).catch([]),
   suggestions: z.array(z.string()).catch([]),
   updatedAt: z.number().finite(),
-}).transform(({ questions, needsYou, strands, now, news, suggestions, updatedAt }) => ({
+}).transform(({ questions, needsYou, tracks, now, news, suggestions, updatedAt }) => ({
   questions: questions ?? (needsYou ?? []).map((item) => questionFromBeforeCards(item, updatedAt)),
-  strands: strands ?? (now ?? []).map((line, index): LeadStrand => ({ id: `s-${index + 1}`, title: '', line, sessionId: undefined })),
+  tracks: tracks ?? (now ?? []).map((line, index): LeadTrack => ({ id: `s-${index + 1}`, title: '', line, sessionId: undefined })),
   news: news.map(({ text, at }) => ({ text, at: at ?? updatedAt })),
   suggestions,
   updatedAt,
@@ -150,7 +150,7 @@ export const getLeadDigest = (session: Session | null | undefined): LeadDigest |
     questions: digest.questions.filter((item) => !answered.has(answeredQuestionKey(item))),
     suggestions: digest.suggestions.filter((item) => !dismissed.has(sameText(item))),
   };
-  if (visible.questions.length + visible.strands.length + visible.news.length + visible.suggestions.length === 0) return null;
+  if (visible.questions.length + visible.tracks.length + visible.news.length + visible.suggestions.length === 0) return null;
   return visible;
 };
 

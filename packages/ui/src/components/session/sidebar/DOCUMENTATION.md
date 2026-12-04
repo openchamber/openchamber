@@ -511,9 +511,9 @@ session and lead and keep what was typed. The session menu
 makes an existing session a lead and turns it back. Hand to a lead in the session menu (a submenu of the project's leads on desktop, one item per lead on the phone) gives an ordinary top-level session to a lead as its own `ownWork` child; the server does the hand-over (`lead.handover`). VS Code
 has neither start, because its agent has no `openchamber` tool, but shows
 existing leads.
-The digest popover above a lead's chat draws each strand's state with these
+The digest popover above a lead's chat draws each track's state with these
 rows' marks (`SessionActivityIndicator`, `PendingRequestBadges`, the failed and
-finished icons; `components/chat/column/LeadStrandRow.tsx`), so a change to a
+finished icons; `components/chat/column/LeadTrackRow.tsx`), so a change to a
 mark here changes it there.
 
 ### Why a running worker asks before Done and not after

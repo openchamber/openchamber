@@ -79,6 +79,7 @@ export interface ControlInput {
   brief?: unknown;
   edits?: unknown;
   strands?: unknown;
+  tracks?: unknown;
   questions?: unknown;
   news?: unknown;
   suggestions?: unknown;

@@ -6,7 +6,7 @@ import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests'
 import { useBackgroundWorkSessionIds, useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useSessionsByIds } from '@/sync/live-session-hooks';
 
-export type StrandState =
+export type TrackState =
   | { kind: 'asksYou'; permission: boolean; form: boolean }
   | { kind: 'working' }
   | { kind: 'waiting'; waitingFor: string | undefined; at: number; minutes: number | undefined }
@@ -14,11 +14,11 @@ export type StrandState =
   | { kind: 'failed' }
   | { kind: 'done' };
 
-export type LeadChild = { session: Session; state: StrandState | null };
+export type LeadChild = { session: Session; state: TrackState | null };
 
 const ASKS_NOTHING = '';
 
-export const strandState = (report: SessionReport | null, working: boolean, asks: { permission: boolean; form: boolean } | null): StrandState | null => {
+export const trackState = (report: SessionReport | null, working: boolean, asks: { permission: boolean; form: boolean } | null): TrackState | null => {
   if (asks) return { kind: 'asksYou', ...asks };
   if (working) return { kind: 'working' };
   if (!report) return null;
@@ -27,10 +27,10 @@ export const strandState = (report: SessionReport | null, working: boolean, asks
   return { kind: report.state };
 };
 
-const STRAND_STATE_ORDER = ['asksYou', 'working', 'waiting', 'needsLead', 'failed', 'done'] as const satisfies readonly StrandState['kind'][];
+const TRACK_STATE_ORDER = ['asksYou', 'working', 'waiting', 'needsLead', 'failed', 'done'] as const satisfies readonly TrackState['kind'][];
 
-export const countStrandStates = (states: readonly (StrandState | null | undefined)[]): Array<{ kind: StrandState['kind']; count: number }> => (
-  STRAND_STATE_ORDER.flatMap((kind) => {
+export const countTrackStates = (states: readonly (TrackState | null | undefined)[]): Array<{ kind: TrackState['kind']; count: number }> => (
+  TRACK_STATE_ORDER.flatMap((kind) => {
     const count = states.filter((state) => state?.kind === kind).length;
     return count > 0 ? [{ kind, count }] : [];
   })
@@ -57,7 +57,7 @@ export function useLeadChildren(sessionIds: readonly string[]): ReadonlyMap<stri
       const ask = asks[index] ?? ASKS_NOTHING;
       children.set(id, {
         session,
-        state: strandState(
+        state: trackState(
           readSessionReport(session),
           runningIds.has(id) || background.has(id),
           ask ? { permission: ask.includes('p'), form: ask.includes('f') } : null,

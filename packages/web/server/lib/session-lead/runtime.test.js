@@ -38,12 +38,12 @@ describe('lead digest input', () => {
   it('reads lists, JSON-encoded lists and one item per line', () => {
     const parsed = parseDigestInput({
       questions: JSON.stringify([{ ...question('relay'), options: ['Yes, until 2.5', 'Drop it now'], sessionId: 'ses_a' }]),
-      strands: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
+      tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
       news: '- relay landed\n\n- mobile green',
     });
     expect(parsed).toEqual({ changes: {
       questions: [{ ...question('relay'), options: [{ label: 'Yes, until 2.5' }, { label: 'Drop it now' }], sessionId: 'ses_a' }],
-      strands: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
+      tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
       news: ['relay landed', 'mobile green'],
       suggestions: null,
     } });
@@ -65,14 +65,14 @@ describe('lead digest input', () => {
     expect(refusal({ options: [{ label: 'a', effect: 'x'.repeat(201) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 200');
     expect(parseDigestInput({ questions: [question('Relay protocol')] }).error).toContain('is not an id');
     expect(parseDigestInput({ questions: [question('relay'), { id: 'relay', close: true }] }).error).toContain('named twice');
-    expect(parseDigestInput({ strands: [{ id: 'git', title: 'x'.repeat(61), line: 'a' }] }).error).toContain('the limit is 60');
-    expect(parseDigestInput({ strands: [{ id: 'git', title: 'Git panel', line: 'x'.repeat(201) }] }).error).toContain('the limit is 200');
-    expect(parseDigestInput({ strands: [{ id: 'git', text: 'Git panel: green' }] }).error).toContain('has no title');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'x'.repeat(61), line: 'a' }] }).error).toContain('the limit is 60');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'Git panel', line: 'x'.repeat(201) }] }).error).toContain('the limit is 200');
+    expect(parseDigestInput({ tracks: [{ id: 'git', text: 'Git panel: green' }] }).error).toContain('has no title');
     expect(parseDigestInput({ news: ['x'.repeat(401)] }).error).toContain('the limit is 400');
     expect(parseDigestInput({ suggestions: ['a', 'b', 'c', 'd'] }).error).toContain('at most 3');
   });
 
-  it('reads a digest stored as lines as questions, strands and dated news', () => {
+  it('reads a digest stored as lines as questions, tracks and dated news', () => {
     const stored = { needsYou: ['Keep it? Yes', { question: 'Drop v1?', options: ['Yes', 'No'], recommended: 'No' }], now: ['git: green', 'relay: review'], news: ['relay landed'], suggestions: ['Speed up CI'], updatedAt: 7 };
     const { digest } = readLead({ openchamber: { lead: { at: 1, digest: stored } } });
     expect(digest).toEqual({
@@ -80,7 +80,7 @@ describe('lead digest input', () => {
         { id: expect.stringMatching(/^q-[a-z0-9]+$/), title: 'Keep it? Yes', about: '', question: '', options: [], at: 7 },
         { id: expect.stringMatching(/^q-[a-z0-9]+$/), title: 'Drop v1?', about: '', question: '', options: [{ label: 'Yes' }, { label: 'No' }], recommended: 'No', at: 7 },
       ],
-      strands: [{ id: 's-1', title: '', line: 'git: green' }, { id: 's-2', title: '', line: 'relay: review' }],
+      tracks: [{ id: 's-1', title: '', line: 'git: green' }, { id: 's-2', title: '', line: 'relay: review' }],
       news: [{ text: 'relay landed', at: 7 }],
       suggestions: ['Speed up CI'],
       updatedAt: 7,
@@ -210,8 +210,15 @@ describe('lead actions', () => {
     await expect(actions.execute('lead.brief', { brief: '# Goal', body: 'more' }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
     expect(await briefs.read('ses_lead')).toBeNull();
     await actions.execute('lead.brief', { action: 'lead.brief', brief: '# Goal', sessionId: 'ses_lead', directory: '/repo', title: '', all: false, args: {}, carry: [] }, 'ses_lead');
-    await expect(actions.execute('lead.digest', { news: ['x'], summary: 'y' }, 'ses_lead')).rejects.toThrow('lead.digest has no summary; it takes questions, strands, news, suggestions. Nothing');
-    await expect(actions.execute('lead.digest', { needsYou: ['Keep it?'], now: ['git: green'] }, 'ses_lead')).rejects.toThrow(/has no needsYou, now; .*goes in questions.*goes in strands.*Nothing was saved\.$/);
+    await expect(actions.execute('lead.digest', { news: ['x'], summary: 'y' }, 'ses_lead')).rejects.toThrow('lead.digest has no summary; it takes questions, tracks, news, suggestions. Nothing');
+    await expect(actions.execute('lead.digest', { needsYou: ['Keep it?'], now: ['git: green'] }, 'ses_lead')).rejects.toThrow(/has no needsYou, now; .*goes in questions.*goes in tracks.*Nothing was saved\.$/);
+    expect(writes).toEqual([]);
+  });
+
+  it('refuses strands in a digest call and points to tracks', async () => {
+    const { actions, writes } = await setup();
+    await expect(actions.execute('lead.digest', { strands: [{ id: 'ci', title: 'CI', line: 'Green' }] }, 'ses_lead'))
+      .rejects.toThrow(/lead\.digest has no strands; .*Digest rows go in tracks\. strands belongs to lead\.brief\./);
     expect(writes).toEqual([]);
   });
 
@@ -231,24 +238,24 @@ describe('lead actions', () => {
 
   const digestOf = (state) => readLead(state.stored).digest;
 
-  it('sets, replaces and closes questions and strands by id and leaves the rest of the digest as it is', async () => {
+  it('sets, replaces and closes questions and tracks by id and leaves the rest of the digest as it is', async () => {
     const { actions, briefs, state, updateMetadata } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
     expect(await actions.execute('lead.digest', {}, 'ses_lead')).toEqual({ sessionId: 'ses_lead', empty: true, digest: null });
     const first = await actions.execute('lead.digest', {
       questions: [question('relay'), question('models', { title: 'Which models do the work?' })],
-      strands: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'ci', title: 'CI', line: 'Green on main' }],
+      tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'ci', title: 'CI', line: 'Green on main' }],
       suggestions: ['Speed up CI'],
     }, 'ses_lead');
-    expect(first).toEqual({ sessionId: 'ses_lead', saved: true, questions: ['relay', 'models'], strands: ['git', 'ci'], news: 0 });
+    expect(first).toEqual({ sessionId: 'ses_lead', saved: true, questions: ['relay', 'models'], tracks: ['git', 'ci'], news: 0 });
     const second = await actions.execute('lead.digest', {
       questions: [{ id: 'models', close: true }, question('relay', { title: 'Keep the old relay protocol for old phones?' })],
-      strands: '[{"id":"ci","close":true},{"id":"git","title":"Git panel","line":"All 9 modules moved"}]',
+      tracks: '[{"id":"ci","close":true},{"id":"git","title":"Git panel","line":"All 9 modules moved"}]',
     }, 'ses_lead');
-    expect(second).toMatchObject({ questions: ['relay'], strands: ['git'] });
+    expect(second).toMatchObject({ questions: ['relay'], tracks: ['git'] });
     expect(digestOf(state)).toEqual({
       questions: [{ ...question('relay', { title: 'Keep the old relay protocol for old phones?' }), at: 42 }],
-      strands: [{ id: 'git', title: 'Git panel', line: 'All 9 modules moved' }],
+      tracks: [{ id: 'git', title: 'Git panel', line: 'All 9 modules moved' }],
       news: [],
       suggestions: ['Speed up CI'],
       updatedAt: 42,
@@ -302,13 +309,13 @@ describe('lead actions', () => {
     const { actions, briefs, state, writes } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
     const many = (count, from = 0) => Array.from({ length: count }, (_, index) => `item-${from + index}`);
-    await actions.execute('lead.digest', { questions: many(12).map((id) => question(id)), strands: many(12).map((id) => ({ id, title: 'Git panel', line: 'Moved' })) }, 'ses_lead');
+    await actions.execute('lead.digest', { questions: many(12).map((id) => question(id)), tracks: many(12).map((id) => ({ id, title: 'Git panel', line: 'Moved' })) }, 'ses_lead');
     const before = digestOf(state);
     for (const [input, message] of [
       [{ news: ['Landed'], questions: [{ id: 'typo', close: true }] }, 'There is no question typo. Open questions: item-0'],
-      [{ news: ['Landed'], strands: [{ id: 'typo', close: true }] }, 'There is no strand typo'],
+      [{ news: ['Landed'], tracks: [{ id: 'typo', close: true }] }, 'There is no track typo'],
       [{ news: ['Landed'], questions: [question('one-more')] }, 'at most 12'],
-      [{ news: ['Landed'], strands: [{ id: 'one-more', title: 'CI', line: 'Green' }] }, 'at most 12'],
+      [{ news: ['Landed'], tracks: [{ id: 'one-more', title: 'CI', line: 'Green' }] }, 'at most 12'],
       [{ news: ['Landed'], questions: [question('item-0', { about: 'short' })] }, 'Nothing was saved'],
     ]) {
       await expect(actions.execute('lead.digest', input, 'ses_lead')).rejects.toThrow(message);
@@ -320,7 +327,7 @@ describe('lead actions', () => {
   });
 
   it('drops the revision of a question the user answered, and an answer to an older revision hides nothing', async () => {
-    const stored = { questions: ['relay', 'models', 'ci', 'docs'].map((id) => ({ ...question(id), at: 1 })), strands: [], news: [], suggestions: [], updatedAt: 1 };
+    const stored = { questions: ['relay', 'models', 'ci', 'docs'].map((id) => ({ ...question(id), at: 1 })), tracks: [], news: [], suggestions: [], updatedAt: 1 };
     const { actions, briefs, state } = await setup({ openchamber: { lead: { at: 1, digest: stored } } });
     await briefs.write('ses_lead', '# Goal\n');
     state.stored = mergeMetadataPatch(state.stored, { openchamber: { lead: { answered: ['relay@1', 'models@1', 'ci@0', 'gone@1'] } } });
@@ -344,7 +351,7 @@ describe('lead actions', () => {
   });
 
   it('records answers for the user only, merges them with what is stored, and an unchanged card asked again after an answer shows again', async () => {
-    const stored = { questions: ['relay', 'models', 'ci'].map((id) => ({ ...question(id), at: 1 })), strands: [], news: [], suggestions: [], updatedAt: 1 };
+    const stored = { questions: ['relay', 'models', 'ci'].map((id) => ({ ...question(id), at: 1 })), tracks: [], news: [], suggestions: [], updatedAt: 1 };
     const { actions, briefs, state } = await setup({ openchamber: { lead: { at: 1, digest: stored } } });
     await briefs.write('ses_lead', '# Goal\n');
     await expect(actions.execute('lead.answer', { sessionId: 'ses_lead', add: ['relay@1'] }, 'ses_lead')).rejects.toMatchObject({ status: 403 });
@@ -364,11 +371,11 @@ describe('lead actions', () => {
     const legacy = { openchamber: { lead: { at: 1, digest: { needsYou: ['Keep it? Yes'], now: ['git: green'], news: ['relay landed'], suggestions: [], updatedAt: 7 } } } };
     const { actions, briefs, state } = await setup(legacy);
     await briefs.write('ses_lead', '# Goal\n');
-    const result = await actions.execute('lead.digest', { strands: [{ id: 's-1', close: true }, { id: 'git', title: 'Git panel', line: 'Green' }] }, 'ses_lead');
-    expect(result).toMatchObject({ questions: [expect.stringMatching(/^q-/)], strands: ['git'], news: 1 });
+    const result = await actions.execute('lead.digest', { tracks: [{ id: 's-1', close: true }, { id: 'git', title: 'Git panel', line: 'Green' }] }, 'ses_lead');
+    expect(result).toMatchObject({ questions: [expect.stringMatching(/^q-/)], tracks: ['git'], news: 1 });
     expect(state.stored.openchamber.lead.digest).not.toHaveProperty('needsYou');
     expect(state.stored.openchamber.lead.digest).not.toHaveProperty('now');
-    expect(digestOf(state)).toMatchObject({ questions: [{ title: 'Keep it? Yes', at: 7 }], strands: [{ id: 'git' }], news: [{ text: 'relay landed', at: 7 }] });
+    expect(digestOf(state)).toMatchObject({ questions: [{ title: 'Keep it? Yes', at: 7 }], tracks: [{ id: 'git' }], news: [{ text: 'relay landed', at: 7 }] });
   });
 
   it('filters what the user dismissed by the time the digest is written, not when the call began', async () => {

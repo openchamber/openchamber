@@ -72,21 +72,22 @@ entries (`../session-knowledge/`), the control service routes the actions
   `/lead-compaction` on each one) brings it up to the current brief. A
   compaction of a session that is no lead drops the copy, so marking it again
   starts from the current brief.
-- The digest is `{ questions, strands, news, suggestions, updatedAt }` in
+- The digest is `{ questions, tracks, news, suggestions, updatedAt }` in
   session metadata, so every client gets it through the metadata broadcast. A
   question is `{ id, title, about, question, options: [{ label, effect? }],
-  recommended?, sessionId?, at }`, a strand `{ id, title, line, sessionId? }`,
+  recommended?, sessionId?, at }`, a track `{ id, title, line, sessionId? }`,
   a news line `{ text, at }`. The UI reads this shape
   (`packages/ui/src/lib/sessionLead.ts`); the limits are `DIGEST_LIMITS`.
 - `lead.digest` changes parts of the digest and keeps what the call leaves
-  out: `questions` and `strands` set or replace one by id or close it with
+  out: `questions` and `tracks` set or replace one by id or close it with
   `{ id, close: true }`, `news` appends lines (a line equal to a stored one,
   ignoring case and spacing, is skipped; the newest 30 stay), `suggestions`
-  replaces the list. Without any of the four it returns the open digest and
+  replaces the list. `strands` is refused here; it belongs to `lead.brief`.
+  Without any of the four the call returns the open digest and
   writes nothing. One call is one write: a question without `about` or with
   one under 40 characters, fewer than 2 options, a recommendation that is no
   option label, a field over its limit, an id named twice, a close of an
-  unknown id or more than 12 open questions or strands refuses the whole call.
+  unknown id or more than 12 open questions or tracks refuses the whole call.
   A lead without a brief file gets `409` and nothing is written, so the
   context a lead wakes up with never rests on the digest alone.
 - The server sets a question's `at` when its id is first stored and keeps it
@@ -111,7 +112,7 @@ entries (`../session-knowledge/`), the control service routes the actions
 - A digest stored as lines (`needsYou`, `now`, `news` as strings) still
   reads: each `needsYou` item is a question with `id` `q-` plus an FNV-1a
   hash of its text in base 36, the text as `title`, empty `about` and
-  `question` and the options as labels; each `now` line is a strand
+  `question` and the options as labels; each `now` line is a track
   `s-<n>` with an empty title; each news string takes `updatedAt` as `at`.
   The UI derives the same ids. The next write stores the new shape and
   removes the two old keys.
@@ -237,7 +238,7 @@ as one list of equal paragraphs left models to work out which applied;
 sections per wake say what to do in each, and limits and schemas stay in the
 tool descriptions, which enforce them.
 
-### Why questions and strands are patched by id and not replaced whole
+### Why questions and tracks are patched by id and not replaced whole
 
 A lead after a compaction does not remember its queue. While a call replaced
 the whole digest, such a lead wrote the one question it had in mind and the
@@ -271,10 +272,10 @@ reads a card hours later with none of that context, so a card that does not
 say which part of the product it is about is refused where it is written,
 with the reason, while the lead still knows the answer.
 
-### Why a strand's state comes from the child and not from the lead's text
+### Why a track's state comes from the child and not from the lead's text
 
-A lead writes only during its own turns, so "running" in a strand's line was
-stale as soon as the child stopped. The strand carries the child's session
+A lead writes only during its own turns, so "running" in a track's line was
+stale as soon as the child stopped. The track carries the child's session
 id, and the UI reads that session's own status, which is live. The line holds
 what the lead alone knows: what is reached and what comes next.
 
