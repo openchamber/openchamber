@@ -5,6 +5,7 @@ import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
 import { materializePermissionHookPlugin } from '../permission-auto-accept/hook.js';
+import { policyFilePaths } from '../enterprise-mode.js';
 import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
 export { retireClaudePlugin } from './retired-plugins.js';
 import { collectSkillEntriesFromRoots, createExternalPluginBridgeRuntime, registerExternalPluginBridgeRoutes } from './external-plugin-bridge.js';
@@ -81,6 +82,8 @@ export const createManagedConfigRuntime = ({
   readPluginDenials = () => [],
   getOpenCodePluginDelivery,
 }: ManagedConfigDependencies) => {
+  const spacePermissionDefaultFile = env.OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE;
+  const permissionLimitFiles = spacePermissionDefaultFile ? [...policyFilePaths(), spacePermissionDefaultFile] : undefined;
   let managedDir = instanceDir;
 
   const materializeAuthoring = async (targetDir: string) => {
@@ -151,7 +154,7 @@ export const createManagedConfigRuntime = ({
     if (agentToolRuntime && limitFailoverRuntime && isLimitFailoverConfigured(settings)) {
       directories.push(await limitFailoverRuntime.materializePlugin(targetDir));
     }
-    directories.push(await materializePermissionHookPlugin({ fsPromises, path, instanceDir: targetDir }));
+    directories.push(await materializePermissionHookPlugin({ fsPromises, path, instanceDir: targetDir, limitFiles: permissionLimitFiles }));
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir: targetDir }));
     directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir: targetDir }));
     const disabled = [

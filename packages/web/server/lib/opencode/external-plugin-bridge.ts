@@ -3,7 +3,7 @@ import type { OpenCodeClient } from '@opencode/client';
 import { createDynamicAgentToolPluginFragment } from '../agent-tool/external-plugin-fragment.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
-import { PERMISSION_HOOK_PLUGIN_HELPERS, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
+import { createPermissionHookPluginHelpers, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
 import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../environment/agent-shell.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { isRecord } from '../shared/guards.js';
@@ -221,7 +221,7 @@ const commandsFingerprint = (connection) => {
 
 ${agentTool.helpers}
 ${LIMIT_FAILOVER_PLUGIN_HELPERS}
-${PERMISSION_HOOK_PLUGIN_HELPERS}
+${createPermissionHookPluginHelpers()}
 ${AGENT_SHELL_PLUGIN_HELPERS}
 ${SESSION_TITLE_PLUGIN_HELPERS}
 export default {

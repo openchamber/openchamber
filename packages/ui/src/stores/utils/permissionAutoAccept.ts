@@ -22,14 +22,16 @@ export const withSessionPermissionMode = (metadata: SessionMetadataRecord, mode:
   permissions: { mode },
 });
 
-export const displayedPermissionMode = (mode: PermissionMode, safetyAvailable: boolean): PermissionMode =>
-  mode === "safety" && !safetyAvailable ? "ask" : mode;
+export const offeredPermissionModes = (safetyAvailable: boolean, allowed: readonly PermissionMode[] | null = null): PermissionMode[] =>
+  permissionModeSchema.options.filter((mode) => mode === "ask" || ((mode !== "safety" || safetyAvailable) && (!allowed || allowed.includes(mode))));
 
-export const nextPermissionMode = (mode: PermissionMode, safetyAvailable: boolean): PermissionMode => {
-  const shown = displayedPermissionMode(mode, safetyAvailable);
-  if (shown === "ask") return safetyAvailable ? "safety" : "auto";
-  if (shown === "safety") return "auto";
-  return "ask";
+export const displayedPermissionMode = (mode: PermissionMode, safetyAvailable: boolean, allowed: readonly PermissionMode[] | null = null): PermissionMode =>
+  offeredPermissionModes(safetyAvailable, allowed).includes(mode) ? mode : "ask";
+
+export const nextPermissionMode = (mode: PermissionMode, safetyAvailable: boolean, allowed: readonly PermissionMode[] | null = null): PermissionMode => {
+  const offered = offeredPermissionModes(safetyAvailable, allowed);
+  const shown = displayedPermissionMode(mode, safetyAvailable, allowed);
+  return offered[(offered.indexOf(shown) + 1) % offered.length] ?? "ask";
 };
 
 export const permissionModeForNewSession = (

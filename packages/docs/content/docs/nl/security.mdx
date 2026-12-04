@@ -129,6 +129,30 @@ De desktop-app laat zijn server doorlopen nadat je hem stopt, zodat agents, plan
 
 Instellingen toont de optie dan als uitgezet door de beheerder, en het stoppen van de app stopt ook de server. Er is geen omgevingsvariabele voor, omdat een gebruiker die zelf kan zetten.
 
+### Beperken wat agents doen zonder te vragen
+
+De toestemmingsmodus van een sessie bepaalt welke `ask`-regels van OpenCode nog vragen: Telkens vragen houdt ze allemaal, Vangnet laat het vangnet sommige beantwoorden, en Alles accepteren staat alles toe behalve een `deny`. Workflows kunnen ook zonder goedkeuring starten. Stel het volgende in het beleidsbestand in om uw `ask`-regels van OpenCode van kracht te houden. Dit werkt met of zonder enterprisemodus.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` somt de modi op die een sessie mag gebruiken: `ask`, `safety`, `auto`. Telkens vragen is altijd toegestaan. Een sessie die al op een andere modus staat, draait als Telkens vragen, en de moduskeuze biedt alleen de opgesomde modi aan.
+- `permissionDefaultMode` is de modus waarin elke nieuwe sessie start, wat Instellingen ook zegt. Het moet een van de `permissionModes` zijn.
+- `workflows.enabled: false` zet de workflowtool uit. Met `true` of zonder deze sleutel beslissen mensen zelf in Instellingen.
+- `workflows.autoApprove` bepaalt wanneer de workflow van een agent zonder goedkeuring start: `never`, `leads` (alleen vanuit een leadsessie) of `always`. Zonder deze sleutel beslissen mensen zelf in Instellingen.
+- `workflows.webhooksReadOnly: true` voert elke workflow die een webhook start alleen-lezen uit, wat de eigen `readOnly` van de workflow ook zegt.
+
+OpenChamber past deze waarden toe op de plek waar het elke instelling leest, dus een wijziging in `settings.json`, door een persoon of door een agent, heeft geen effect. Instellingen toont ze als beheerd door uw organisatie. De toestemmingshook in OpenCode leest `permissionModes` bij elke actie zelf uit het beleidsbestand. Is het bestand kapot, dan draaien sessies als Telkens vragen, starten nieuwe sessies in Telkens vragen en staan workflows uit. Hier is geen omgevingsvariabele voor, omdat een gebruiker die zelf kan instellen.
+
 ### Voorbeelden
 
 Om het beleidsbestand op een Mac te plaatsen, voert u dit in Terminal uit als beheerder:

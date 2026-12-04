@@ -28,7 +28,7 @@ import {
   isUnsafeUnauthenticatedLanAllowed,
   readAdvertisedLanUrl,
 } from './lib/security/bind-host.js';
-import { isEnterpriseMode, isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR, readEnterprisePolicy, watchEnterprisePolicy } from './lib/enterprise-mode.js';
+import { isEnterpriseMode, isNetworkAccessBlocked, NETWORK_ACCESS_BLOCKED_ERROR, readEnterprisePolicy, watchEnterprisePolicy, withAgentPolicy } from './lib/enterprise-mode.js';
 import {
   TUNNEL_MODE_MANAGED_LOCAL,
   TUNNEL_MODE_MANAGED_REMOTE,
@@ -69,7 +69,7 @@ import { createOpenCodeAuthStateRuntime } from './lib/opencode/auth-state-runtim
 import { createProjectDirectoryRuntime } from './lib/projects/project-directory-runtime.js';
 import { createServerCanonicalPaths } from './lib/settings/canonical-paths.js';
 import { createSettingsNormalizationRuntime } from './lib/settings/settings-normalization-runtime.js';
-import { createSettingsHelpers, isMessageSearchEnabled } from './lib/settings/settings-helpers.js';
+import { createSettingsHelpers, isMessageSearchEnabled, type SettingsDocument } from './lib/settings/settings-helpers.js';
 import { createThemeRuntime } from './lib/appearance/theme-runtime.js';
 import { createFeatureRoutesRuntime } from './lib/server-frame/feature-routes-runtime.js';
 import { createPluginSwitchStore } from './lib/opencode/plugin-switches.js';
@@ -1370,7 +1370,7 @@ const mergeFollowRuntime = createMergeFollowRuntime({
 });
 
 const getSessionDirectoryCanonicalizer = createSessionDirectoryCanonicalizer({ sharesFilesystem: () => openCodePluginDelivery({ external: isExternalOpenCode || ENV_SKIP_OPENCODE_START, origin: ENV_CONFIGURED_OPENCODE_HOST?.origin || openCodeBaseUrl || null, ownsConfigFile: true }) !== 'remote' });
-const readWorkflowSettings = () => readSettingsFromDiskMigrated().catch(() => null);
+const readWorkflowSettings = async () => withAgentPolicy(await readSettingsFromDiskMigrated().catch((): SettingsDocument => ({})));
 const isWorkflowToolEnabled = async () => (await readWorkflowSettings())?.agentWorkflowToolEnabled === true;
 const workflowAgentSessions = createWorkflowAgentSessions({
   getSessionDirectoryCanonicalizer,
@@ -2394,7 +2394,7 @@ async function main(options: WebUiServerOptions = {}) {
     env: process.env,
     agentToolRuntime,
     limitFailoverRuntime,
-    readSettings: () => readSettingsFromDiskMigrated(),
+    readSettings: async () => withAgentPolicy(await readSettingsFromDiskMigrated()),
     listExtensionSkillDirectories: guestAgentContext.skillDirectories,
     listExtensionPluginDirectories: guestAgentContext.pluginDirectories,
     openchamberVersion: OPENCHAMBER_VERSION,

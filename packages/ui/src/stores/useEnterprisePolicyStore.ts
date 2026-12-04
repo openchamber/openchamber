@@ -4,6 +4,16 @@ import { create } from 'zustand';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useRoutingStore } from '@/stores/useRoutingStore';
 
+const permissionModeSchema = z.enum(['ask', 'safety', 'auto']);
+
+const workflowPolicySchema = z.object({
+  enabled: z.boolean(),
+  autoApprove: z.enum(['never', 'leads', 'always']).nullable(),
+  webhooksReadOnly: z.boolean(),
+});
+
+const NO_WORKFLOW_POLICY: z.infer<typeof workflowPolicySchema> = { enabled: true, autoApprove: null, webhooksReadOnly: false };
+
 const enterprisePolicySchema = z.object({
   enterpriseMode: z.boolean(),
   source: z.enum(['policy-file', 'environment']).nullable(),
@@ -12,6 +22,9 @@ const enterprisePolicySchema = z.object({
   networkAccessBlocked: z.boolean().default(false),
   opencodeBinary: z.string().min(1).nullable().default(null),
   doNotTrack: z.boolean().default(false),
+  permissionModes: z.array(permissionModeSchema).nullable().default(null),
+  permissionDefaultMode: permissionModeSchema.nullable().default(null),
+  workflows: workflowPolicySchema.default(NO_WORKFLOW_POLICY),
 });
 
 type EnterprisePolicy = z.infer<typeof enterprisePolicySchema>;
@@ -24,6 +37,9 @@ const NO_POLICY: EnterprisePolicy = {
   networkAccessBlocked: false,
   opencodeBinary: null,
   doNotTrack: false,
+  permissionModes: null,
+  permissionDefaultMode: null,
+  workflows: NO_WORKFLOW_POLICY,
 };
 
 const fetchEnterprisePolicy = async (): Promise<EnterprisePolicy | null> => {

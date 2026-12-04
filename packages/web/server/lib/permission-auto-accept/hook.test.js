@@ -26,10 +26,10 @@ const shellEvent = (overrides = {}) => ({
 });
 
 describe('permission hook plugin', () => {
-  const loadPlugin = async () => {
+  const loadPlugin = async (limitFiles = [], readPolicy = () => ({ policyError: null })) => {
     const instanceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-permission-hook-'));
     temporaryDirectories.push(instanceDir);
-    const directory = await materializePermissionHookPlugin({ fsPromises: fs, path, instanceDir });
+    const directory = await materializePermissionHookPlugin({ fsPromises: fs, path, instanceDir, limitFiles, readPolicy });
     const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
     expect(manifest.exports['.']).toBe('./index.js');
     const module = await import(`${pathToFileURL(path.join(directory, 'index.js')).href}?t=${Date.now()}`);
@@ -37,8 +37,8 @@ describe('permission hook plugin', () => {
   };
 
   // Sessions as OpenCode's plugin API returns them: { data: info } with metadata and parentID.
-  const setup = async (sessions) => {
-    const plugin = await loadPlugin();
+  const setup = async (sessions, limitFiles, readPolicy) => {
+    const plugin = await loadPlugin(limitFiles, readPolicy);
     const hooks = {};
     const get = vi.fn(async ({ sessionID }) => {
       const info = sessions[sessionID];
@@ -92,6 +92,39 @@ describe('permission hook plugin', () => {
     await evaluate(event);
     expect(event.effect).toBe('allow');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('runs a mode the policy file does not allow as Ask, reads the file on every action, and allows only Ask when it is broken', async () => {
+    const limitsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-permission-limits-'));
+    temporaryDirectories.push(limitsDir);
+    const policyFile = path.join(limitsDir, 'policy.json');
+    const spaceFile = path.join(limitsDir, 'permission-default.json');
+    const { evaluate } = await setup({ ses_child: mode('auto') }, [policyFile, spaceFile]);
+    const effectOf = async () => {
+      const event = shellEvent({ effect: 'ask' });
+      await evaluate(event);
+      return event.effect;
+    };
+
+    expect(await effectOf()).toBe('allow');
+    await fs.writeFile(policyFile, '{"enterpriseMode": true, "permissionModes": ["ask", "safety"]}');
+    expect(await effectOf()).toBe('ask');
+    await fs.writeFile(policyFile, '{"permissionModes": ["auto"]}');
+    expect(await effectOf()).toBe('allow');
+    await fs.writeFile(spaceFile, '{"mode": "ask", "permissionModes": ["safety"]}');
+    expect(await effectOf()).toBe('ask');
+    await fs.rm(spaceFile);
+    await fs.writeFile(policyFile, '{"permissionModes": "auto"');
+    expect(await effectOf()).toBe('ask');
+    await fs.rm(policyFile);
+    expect(await effectOf()).toBe('allow');
+  });
+
+  it('runs every mode as Ask when the server found the policy file broken, even where the hook cannot tell', async () => {
+    const { evaluate } = await setup({ ses_child: mode('auto') }, [], () => ({ policyError: 'policy.json: "jev" needs a "url"' }));
+    const event = shellEvent({ effect: 'ask' });
+    await evaluate(event);
+    expect(event.effect).toBe('ask');
   });
 
   it('takes the mode of the nearest ancestor that has one, read again on every action', async () => {

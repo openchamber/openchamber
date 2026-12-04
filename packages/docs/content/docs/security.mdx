@@ -129,6 +129,30 @@ The desktop app keeps its server running after people quit it, so agents, schedu
 
 Settings then shows the option as turned off by the administrator, and quitting the app stops the server. There's no environment variable for this, since a user can set those themselves.
 
+### Limit what agents do without asking
+
+The permission mode of a session decides which OpenCode `ask` rules still ask: Ask keeps all of them, Safety lets the safety net answer some, and Accept everything allows everything except a `deny`. Workflows can also start without approval. To keep your OpenCode `ask` rules in force, set these in the policy file. This works with or without enterprise mode.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` lists the modes a session may use: `ask`, `safety`, `auto`. Ask is always allowed. A session already set to another mode runs as Ask, and the mode picker offers only the listed modes.
+- `permissionDefaultMode` is the mode every new session starts in, whatever Settings says. It has to be one of `permissionModes`.
+- `workflows.enabled: false` turns the workflow tool off. With `true` or without it, people decide in Settings.
+- `workflows.autoApprove` decides when an agent's workflow starts without approval: `never`, `leads` (only from a lead session) or `always`. Without it, people decide in Settings.
+- `workflows.webhooksReadOnly: true` runs every workflow a webhook starts read-only, whatever the workflow's own `readOnly` says.
+
+OpenChamber applies these where it reads each setting, so a change to `settings.json`, by a person or by an agent, has no effect. Settings shows them as managed by your organization. The permission hook inside OpenCode reads `permissionModes` from the policy file itself, on every action. If the file is broken, sessions run as Ask, new sessions start in Ask, and workflows are off. There's no environment variable for these, since a user can set those themselves.
+
 ### Examples
 
 Put the policy file on a Mac. Run in Terminal as an administrator:

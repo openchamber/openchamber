@@ -129,6 +129,30 @@ La app de escritorio deja su servidor en marcha cuando se cierra, para que los a
 
 Los ajustes muestran entonces la opción como desactivada por el administrador, y al salir de la app también se detiene el servidor. No hay variable de entorno para esto, porque un usuario puede definirla por su cuenta.
 
+### Limitar lo que hacen los agentes sin preguntar
+
+El modo de permisos de una sesión decide qué reglas `ask` de OpenCode siguen preguntando: Preguntar siempre las mantiene todas, Red de seguridad deja que la red de seguridad responda algunas, y Aceptar todo permite todo salvo un `deny`. Los workflows también pueden empezar sin aprobación. Para que tus reglas `ask` de OpenCode sigan vigentes, define esto en el archivo de políticas. Funciona con o sin el modo empresa.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` enumera los modos que puede usar una sesión: `ask`, `safety`, `auto`. Preguntar siempre está permitido siempre. Una sesión que ya tenga otro modo funciona como Preguntar siempre, y el selector de modo solo ofrece los modos de la lista.
+- `permissionDefaultMode` es el modo con el que empieza cada sesión nueva, diga lo que diga Ajustes. Tiene que ser uno de `permissionModes`.
+- `workflows.enabled: false` desactiva la herramienta de workflows. Con `true` o sin la clave, cada persona decide en Ajustes.
+- `workflows.autoApprove` decide cuándo el workflow de un agente empieza sin aprobación: `never`, `leads` (solo desde una sesión lead) o `always`. Sin la clave, cada persona decide en Ajustes.
+- `workflows.webhooksReadOnly: true` ejecuta en solo lectura cada workflow que inicia un webhook, diga lo que diga el `readOnly` del propio workflow.
+
+OpenChamber aplica estos valores allí donde lee cada ajuste, así que un cambio en `settings.json`, lo haga una persona o un agente, no tiene efecto. Ajustes los muestra como gestionados por tu organización. El hook de permisos dentro de OpenCode lee `permissionModes` del archivo de políticas por su cuenta, en cada acción. Si el archivo está roto, las sesiones funcionan como Preguntar siempre, las sesiones nuevas empiezan en Preguntar siempre y los workflows quedan desactivados. No hay variable de entorno para esto, porque un usuario puede definirlas por su cuenta.
+
 ### Ejemplos
 
 Para poner el archivo de políticas en un Mac, ejecuta en Terminal como administrador:
