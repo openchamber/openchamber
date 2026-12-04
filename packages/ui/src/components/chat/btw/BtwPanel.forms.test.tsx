@@ -126,6 +126,7 @@ beforeEach(() => {
     getComputedStyle: happyWindow.getComputedStyle.bind(happyWindow),
     ResizeObserver: happyWindow.ResizeObserver,
     MutationObserver: happyWindow.MutationObserver,
+    CSS: happyWindow.CSS,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   previous = Object.keys(globals).map(
