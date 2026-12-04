@@ -2,7 +2,7 @@ const EXCLUDED_APP_SCHEMES = new Set([
   'tel', 'sms', 'callto', 'cid', 'xmpp', 'irc', 'news', 'nntp', 'feed', 'webcal',
   'javascript', 'data', 'vbscript', 'blob', 'filesystem', 'about',
   'chrome', 'chrome-extension', 'devtools', 'moz-extension', 'ms-browser-extension',
-  'file', 'ws', 'wss', 'ftp', 'ftps', 'intent', 'ms-msdt', 'search-ms', 'shell',
+  'file', 'ws', 'wss', 'ftp', 'ftps', 'intent', 'ms-msdt', 'search-ms', 'search', 'shell',
   'openchamber', 'openchamber-ui', 'capacitor',
 ]);
 

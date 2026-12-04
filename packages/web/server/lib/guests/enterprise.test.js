@@ -37,6 +37,12 @@ describe('enterpriseBlockedCapabilities', () => {
     expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/other/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual(['origins']);
   });
 
+  test('refuses app links, which can carry data out, from any source but an allowed repository', () => {
+    const guest = { urlSchemes: ['slack'] };
+    expect(enterpriseBlockedCapabilities(guest, { source: 'zip' }, enterprise())).toEqual(['urlSchemes']);
+    expect(enterpriseBlockedCapabilities(guest, { source: 'git', gitUrl: 'https://github.com/acme/ext' }, enterprise(['https://github.com/acme/ext']))).toEqual([]);
+  });
+
   test('allows a listed repository however its URL is spelled', () => {
     const guest = { origins: ['https://api.acme.test'] };
     const policy = enterprise(['https://github.com/acme/ext']);
