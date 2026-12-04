@@ -18,6 +18,8 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => Response.json({ data: [], project: { directory: '/project' } });
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { createWebAPIs } = await import('../../../web/src/api/index');
 const { getEffectiveShortcutCombo, shortcutRegistry, ShortcutDispatcher } = await import('@/lib/shortcuts');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { usePaletteShortcuts } = await import('./usePaletteShortcuts');
@@ -49,7 +51,7 @@ test('a saved Overview sequence lets its first key through while Overview is off
   });
   try {
     useUIStore.setState({ overviewFeatureAvailable: false, isOverviewOpen: false, shortcutOverrides: { open_overview: 'g o' } });
-    await act(async () => root.render(<I18nProvider><PaletteShortcutOwner /></I18nProvider>));
+    await act(async () => root.render(<RuntimeAPIContext.Provider value={createWebAPIs()}><I18nProvider><PaletteShortcutOwner /></I18nProvider></RuntimeAPIContext.Provider>));
 
     expect(dispatcher.dispatch(key('g'))).toBe(false);
     expect(dispatcher.hasActivePrefix()).toBe(false);
