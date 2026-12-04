@@ -188,7 +188,7 @@ export const FileTree = React.memo<FileTreeProps>(({
                                 <div
                                     className={cn(
                                         'pointer-events-none sticky end-0 z-[2] -ms-8 flex w-8 shrink-0 items-center justify-end self-stretch pe-2 transition-opacity',
-                                        !isReviewed && 'opacity-0 focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
+                                        !isReviewed && 'opacity-0 has-[:focus-visible]:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
                                     )}
                                 >
                                     <FileReviewedButton

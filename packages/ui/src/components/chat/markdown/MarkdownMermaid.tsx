@@ -180,7 +180,7 @@ export function MarkdownMermaid({ code, isIncomplete }: CustomRendererProps) {
         <div
           data-streamdown="mermaid-toolbar"
           data-export-ignore
-          className="flex h-6 items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/mermaid:opacity-100 pointer-coarse:opacity-100"
+          className="flex h-6 items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 has-[:focus-visible]:opacity-100 group-hover/mermaid:opacity-100 pointer-coarse:opacity-100"
         >
           {buttons}
         </div>

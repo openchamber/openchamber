@@ -53,6 +53,7 @@ export interface ChangesGroupConfig {
   reverting?: { paths: ReadonlySet<string>; everything: boolean };
   diffStats?: GitStatus['diffStats'];
   repositoryName?: string;
+  review?: { isReviewed: (path: string) => boolean; onToggle: (path: string) => void };
 }
 
 export type ChangesPanelExtraRow = { key: string; node: React.ReactNode };
@@ -477,7 +478,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
           <span
             className={cn(
               'flex shrink-0 items-center gap-2 transition-opacity',
-              !isDirectoryReverting && 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+              !isDirectoryReverting && 'md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100'
             )}
           >
             {group.showRevertActions !== false && onRevertDirectory ? (
@@ -556,6 +557,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
       const reverting = revertingOf(group);
       const isReverting = reverting.paths.has(file.path) || reverting.everything;
       if (alwaysTree) {
+        const review = group.review;
         return (
           <ChangesTreeFileRow
             file={file}
@@ -573,6 +575,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 onRevert: () => void requestRevertFile(group, file.path),
                 reverting: isReverting,
               } : null,
+              review: review ? { reviewed: review.isReviewed(file.path), onToggle: () => review.onToggle(file.path) } : undefined,
             }}
           />
         );

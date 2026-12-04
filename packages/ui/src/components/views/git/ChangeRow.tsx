@@ -179,7 +179,7 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
             <span
               className={cn(
                 'md:col-start-1 md:row-start-1',
-                isReverting ? 'md:invisible' : 'md:group-hover:invisible md:group-focus-within:invisible'
+                isReverting ? 'md:invisible' : 'md:group-hover:invisible md:group-has-[:focus-visible]:invisible'
               )}
             >
               {statsLabel}
@@ -187,7 +187,7 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
             <span
               className={cn(
                 'flex items-center gap-2 md:col-start-1 md:row-start-1',
-                !isReverting && 'md:invisible md:group-hover:visible md:group-focus-within:visible'
+                !isReverting && 'md:invisible md:group-hover:visible md:group-has-[:focus-visible]:visible'
               )}
             >
               {revertButton}

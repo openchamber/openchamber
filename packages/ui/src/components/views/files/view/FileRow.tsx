@@ -252,7 +252,7 @@ export const FileRow: React.FC<FileRowProps> = ({
         <div className={cn(
           "oc-file-tree-row-end -ms-7 w-7 pe-1 transition-opacity pointer-fine:hidden",
           fileTreeRowMenuFillClassName(isActive),
-          alwaysShowActions ? "opacity-100" : "opacity-0 focus-within:opacity-100 group-hover:opacity-100"
+          alwaysShowActions ? "opacity-100" : "opacity-0 has-[:focus-visible]:opacity-100 group-hover:opacity-100"
         )}>
           <DropdownMenu
             open={contextMenuPath === node.path}
