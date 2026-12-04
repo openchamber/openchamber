@@ -17,6 +17,7 @@ test('emits server and CLI with declarations, inline source maps and runtime sib
       'server/lib/settings/settings-registry.json',
       'server/lib/spaces/gatekeeper-program.cjs',
       'server/lib/guests/authoring/skill.txt',
+      'server/lib/appearance/authoring/theme-skill.txt',
       'server/lib/gitea/fixtures/api.json',
       'server/lib/gerrit/fixtures/api.json',
       'server/built-in-extensions/registry.json',

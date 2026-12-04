@@ -370,6 +370,7 @@ export const MobileSessionRow: React.FC<{
       onRevealedChange={setRevealed}
       dataActiveSession={highlighted}
       sessionId={session.id}
+      sessionActivity={waitingOnUser ? 'waiting' : isStreaming ? 'busy' : isFailed ? 'failed' : 'idle'}
       contentClassName={cn('relative flex w-full items-center bg-background transition-colors', highlighted && !row.repeat && MOBILE_ACTIVE_ROW_CLASS)}
       actions={(
         <MobileSessionRowActions

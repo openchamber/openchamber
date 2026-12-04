@@ -6,11 +6,22 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { importVSCodeTheme } from '@/lib/theme/vscode/import';
-import { MAX_THEME_IMPORT_BYTES, ThemeImportError } from '@/lib/theme/importErrors';
+import { MAX_THEME_IMPORT_BYTES, ThemeImportError, type ThemeImportErrorCode } from '@/lib/theme/importErrors';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { isThemePackageFile } from '@/lib/theme/themePackage';
 import { ThemeCatalogDialog } from './ThemeCatalogDialog';
+import type { ThemePackageInstaller } from './useThemePackageInstaller';
 
-export function ThemeImportButton() {
+const definitionErrorKey = (code: ThemeImportErrorCode) => {
+  switch (code) {
+    case 'invalid': case 'include': case 'size': case 'background': case 'connection': case 'unsupported': case 'conflict':
+      return `settings.themeImport.error.${code}` as const;
+    default:
+      return 'settings.themeImport.error.save';
+  }
+};
+
+export function ThemeImportButton({ installer }: { installer: ThemePackageInstaller }) {
   const { t } = useI18n();
   const { importTheme, customThemesLoading } = useThemeSystem();
   const apis = useRuntimeAPIs();
@@ -19,10 +30,18 @@ export function ThemeImportButton() {
   const inputRef = React.useRef<HTMLInputElement>(null);
   const runtimeGenerationRef = React.useRef(0);
   const pickerRuntimeRef = React.useRef<{ key: string; generation: number } | null>(null);
-  const [busy, setBusy] = React.useState(false);
+  const [importing, setImporting] = React.useState(false);
+  const busy = importing || installer.busy;
+  const setBusy = setImporting;
   React.useEffect(() => subscribeRuntimeEndpointChanged(() => { runtimeGenerationRef.current += 1; setOpen(false); }), []);
 
-  const importFile = async (file: { name: string; size: number; text: () => Promise<string> }, scope: { key: string; generation: number }) => {
+  const importFile = async (file: Blob & { name: string } | { name: string; size: number; text: () => Promise<string> }, scope: { key: string; generation: number }) => {
+    if (isThemePackageFile(file.name)) {
+      if (!(file instanceof Blob)) return;
+      if (scope.key !== getRuntimeKey() || scope.generation !== runtimeGenerationRef.current) return;
+      if (await installer.install(file)) setOpen(false);
+      return;
+    }
     setBusy(true);
     try {
       if (file.size > MAX_THEME_IMPORT_BYTES) throw new ThemeImportError('size');
@@ -32,8 +51,7 @@ export function ThemeImportButton() {
       toast.success(t('settings.themeImport.success', { name: theme.metadata.name }));
       setOpen(false);
     } catch (error) {
-      const code = error instanceof ThemeImportError ? error.code : 'invalid';
-      toast.error(t(`settings.themeImport.error.${code}`));
+      toast.error(t(definitionErrorKey(error instanceof ThemeImportError ? error.code : 'invalid')));
     } finally {
       setBusy(false);
     }
@@ -50,7 +68,11 @@ export function ThemeImportButton() {
       if (result?.status === 'picked') {
         if (result.file) {
           const file = result.file;
-          await importFile({ name: file.name, size: file.size, text: async () => file.text }, scope);
+          if (isThemePackageFile(file.name) && !file.bytes) {
+            toast.error(t('settings.themePackage.error.size'));
+            return;
+          }
+          await importFile(file.bytes ? new File([file.bytes.slice()], file.name) : { name: file.name, size: file.size, text: async () => file.text ?? '' }, scope);
         }
         return;
       }
@@ -78,7 +100,7 @@ export function ThemeImportButton() {
         <Icon name={busy ? 'loader' : 'search'} className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} />
         <span className="hidden @xl:inline">{t(busy ? 'settings.themeImport.busy' : 'settings.themeImport.action')}</span>
       </Button>
-      <input ref={inputRef} type="file" accept=".json,.jsonc" className="hidden" aria-label={t('settings.themeImport.chooseFile')} onChange={handleFile} />
+      <input ref={inputRef} type="file" accept=".json,.jsonc,.octheme" className="hidden" aria-label={t('settings.themeImport.chooseFile')} onChange={handleFile} />
       {open && <ThemeCatalogDialog pickFile={() => void pickFile()} fileBusy={busy} onClose={close} />}
     </div>
   );

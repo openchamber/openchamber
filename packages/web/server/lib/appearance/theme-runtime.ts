@@ -5,9 +5,12 @@ import type nodePath from 'node:path';
 import type { JsonValue } from '../shared/json-values.js';
 import type { Request } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
+import { THEME_AUTHORING_COMMAND, materializeThemeAuthoringSkill } from './theme-authoring.js';
+import { BACKGROUND_IMAGE, FONT_FILE, createThemeAssets, themeBackgroundImage, type ThemeFontSlot } from './theme-assets.js';
+import { createThemePackages } from './theme-package.js';
 
 export interface ThemeRuntimeDependencies {
-  fsPromises: Pick<typeof fs, 'stat' | 'lstat' | 'readFile' | 'readdir' | 'mkdir' | 'writeFile' | 'link' | 'unlink'>;
+  fsPromises: Pick<typeof fs, 'stat' | 'lstat' | 'open' | 'readFile' | 'readdir' | 'mkdir' | 'writeFile' | 'link' | 'unlink' | 'rename'>;
   path: Pick<typeof nodePath, 'join'>;
   themesDir: string;
   maxThemeJsonBytes: number;
@@ -16,6 +19,10 @@ export interface ThemeRuntimeDependencies {
 
 export interface NormalizedTheme {
   colors?: unknown;
+  background?: unknown;
+  backgroundImageRevision?: string;
+  fontFiles?: unknown;
+  fontFileRevisions?: Partial<Record<ThemeFontSlot, string>>;
   metadata: {
     id: string;
     name: string;
@@ -91,6 +98,7 @@ const importedThemeSchema = z.object({
   colors: z.record(role, z.record(role, z.union([color, z.record(role, color)]))),
 });
 const fileErrorSchema = z.object({ code: z.string() });
+const fontFilesSchema = z.object({ ui: z.string().optional(), code: z.string().optional() });
 
 export class ThemeImportStorageError extends Error {
   code: string;
@@ -190,6 +198,26 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
 
   const lastValidThemes = new Map<string, NormalizedTheme>();
 
+  const assets = createThemeAssets({ fsPromises, path, themesDir });
+
+  const withAssetRevisions = async (theme: NormalizedTheme): Promise<NormalizedTheme> => {
+    const rest = { ...theme };
+    delete rest.backgroundImageRevision;
+    delete rest.fontFileRevisions;
+    const image = themeBackgroundImage(theme);
+    if (image !== undefined) {
+      const file = await assets.assetFile(image, BACKGROUND_IMAGE);
+      if (file) rest.backgroundImageRevision = file.revision;
+      else logger.warn(`[themes] ${theme.metadata.id}: background.image must name a PNG, JPEG or WebP file of at most 16 MB beside the theme file`);
+    }
+    if (theme.fontFiles !== undefined) {
+      const { revisions, missing } = await assets.fontFileRevisions((fontFilesSchema.safeParse(theme.fontFiles).data ?? {}));
+      if (Object.keys(revisions).length > 0) rest.fontFileRevisions = revisions;
+      if (missing.length > 0) logger.warn(`[themes] ${theme.metadata.id}: fontFiles.${missing.join(', fontFiles.')} must name a WOFF2, WOFF, TTF or OTF file of at most 8 MB beside the theme file`);
+    }
+    return rest;
+  };
+
   const readThemeFile = async (name: string) => {
     const filePath = path.join(themesDir, name);
     try {
@@ -234,7 +262,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
         }
 
         seen.add(id);
-        themes.push(theme);
+        themes.push(await withAssetRevisions(theme));
       }
 
       for (const name of lastValidThemes.keys()) {
@@ -282,11 +310,42 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
     }
   };
 
+  const findTheme = async (id: string) => (await readCustomThemesFromDisk()).find((candidate) => candidate.metadata.id === id);
+
+  const readThemeBackgroundImage = async (id: string) => {
+    const theme = await findTheme(id);
+    return theme ? assets.readAsset(themeBackgroundImage(theme), BACKGROUND_IMAGE) : null;
+  };
+
+  const readThemeFont = async (id: string, slot: ThemeFontSlot) => {
+    const theme = await findTheme(id);
+    return theme ? assets.readAsset((fontFilesSchema.safeParse(theme.fontFiles).data ?? {})[slot], FONT_FILE) : null;
+  };
+
+  const packages = createThemePackages({
+    fsPromises, path, themesDir, maxThemeJsonBytes, normalizeThemeJson,
+    listThemes: readCustomThemesFromDisk,
+    readAsset: assets.readAsset,
+  });
+
+  const installThemePackage = (bytes: Buffer, options: { digest: string; replace: { id: string; revision: string } | null }) => packages.install(bytes, options);
+
+  const materializeAuthoringCommands = async (instanceDir: string) => ({
+    [THEME_AUTHORING_COMMAND]: await materializeThemeAuthoringSkill({ fsPromises, path, instanceDir, themesDir }),
+  });
+
   return {
     normalizeThemeJson,
     readCustomThemesFromDisk,
+    readThemeBackgroundImage,
+    readThemeFont,
+    installThemePackage,
+    inspectThemePackage: packages.inspect,
+    downloadThemePackage: packages.download,
+    exportThemePackage: packages.exportPackage,
+    materializeAuthoringCommands,
     saveImportedTheme,
-    async deleteImportedTheme(id: string | undefined) {
+    deleteImportedTheme: (id: string | undefined) => packages.serialize(async () => {
       if (!z.string().trim().min(1).max(256).safeParse(id).success) throw new ThemeImportStorageError('invalid', 400);
       const matches: string[] = [];
       let readFailure;
@@ -321,6 +380,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
         return;
       }
       await fsPromises.unlink(match);
-    },
+      if (id !== undefined) await packages.removePackageAssets(id);
+    }),
   };
 };

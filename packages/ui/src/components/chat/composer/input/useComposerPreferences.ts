@@ -31,7 +31,7 @@ export function useComposerPreferences() {
     ), [cycleAgentShortcutOverride]);
 
     const { currentTheme } = useThemeSystem();
-    const chatInputRadius = isMobile ? '1.25rem' : 'var(--radius-xl)';
+    const chatInputRadius = isMobile ? 'calc(1.25rem * var(--oc-corners, 1))' : 'var(--radius-xl)';
 
     return {
     isMobile, hasHardwareKeyboard, enterToSend, enterToSendConfigured, mobileReturnKeySends,

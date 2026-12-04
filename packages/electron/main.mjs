@@ -168,6 +168,7 @@ import { isSpaceId, spaceIdOfPreviewPartition, spacePreviewPartition, spacePrevi
 import { attachWindowNavigationGuards } from './window-navigation-guards.mjs';
 import { createRelayDevTunnelBridge } from './relay-dev-tunnel.mjs';
 import { parsePairingDeepLink } from './pairing-deep-link.mjs';
+import { INSTALL_LINK_TYPES, installLinkEvent, installLinkUrl, takePendingInstalls } from './install-links.mjs';
 import { attachRendererRecovery, takeSafeStart } from './renderer-recovery.mjs';
 import { initializeMainProcessLog } from './main-process-log.mjs';
 import { openWindowsFolder } from '@openchamber/web/server/lib/fs/windows-shell-open.js';
@@ -1667,29 +1668,6 @@ const takePendingSessionDeepLinks = () => {
   return taken;
 };
 
-const extensionInstallUrl = (link) => {
-  if (link.value !== 'install') return null;
-  const value = readDeepLinkQueryParam(link.raw, 'url');
-  try {
-    const url = new URL(value ?? '');
-    return url.protocol === 'https:' ? url.href : null;
-  } catch {
-    return null;
-  }
-};
-
-const takePendingExtensionInstalls = () => {
-  const taken = [];
-  for (let index = pendingDeepLinks.length - 1; index >= 0; index -= 1) {
-    const link = pendingDeepLinks[index];
-    if (link.type !== 'extensions') continue;
-    pendingDeepLinks.splice(index, 1);
-    const url = extensionInstallUrl(link);
-    if (url) taken.unshift(url);
-  }
-  return taken;
-};
-
 const parseDeepLink = (raw) => {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -1854,14 +1832,14 @@ const dispatchDeepLink = (link) => {
     void workflowRunClicks.open(workflowRunLinkTarget(link));
     return;
   }
-  if (link.type === 'extensions') {
-    const url = extensionInstallUrl(link);
+  if (INSTALL_LINK_TYPES.has(link.type)) {
+    const url = installLinkUrl(link);
     if (!url) {
-      log.warn('[electron] invalid extension install link');
+      log.warn('[electron] invalid install link', { type: link.type });
       return;
     }
     focusForegroundWindow();
-    emitToPrimaryWindow('openchamber:install-extension', { url });
+    emitToPrimaryWindow(installLinkEvent(link.type), { url });
     return;
   }
   if (link.type === 'host' && link.value) {
@@ -1875,7 +1853,7 @@ const flushPendingDeepLinks = ({ includeSessions }) => {
   const kept = [];
   while (pendingDeepLinks.length > 0) {
     const link = pendingDeepLinks.shift();
-    if ((link.type === 'session' || link.type === 'extensions') && !includeSessions) {
+    if ((link.type === 'session' || INSTALL_LINK_TYPES.has(link.type)) && !includeSessions) {
       kept.push(link);
       continue;
     }
@@ -1903,7 +1881,7 @@ const handleDeepLinks = (urls) => {
       dispatchDeepLink(parsed);
       continue;
     }
-    if (isMainWindowReadyForDeepLink() && ((parsed.type !== 'session' && parsed.type !== 'extensions') || mainWindowSessionLinkGate.isListening())) {
+    if (isMainWindowReadyForDeepLink() && ((parsed.type !== 'session' && !INSTALL_LINK_TYPES.has(parsed.type)) || mainWindowSessionLinkGate.isListening())) {
       dispatchDeepLink(parsed);
     } else {
       pendingDeepLinks.push(parsed);
@@ -4550,7 +4528,10 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
 
     case 'desktop_take_pending_extension_installs':
       if (!browserWindow || !state.mainWindow || browserWindow.id !== state.mainWindow.id) return [];
-      return takePendingExtensionInstalls();
+      return takePendingInstalls(pendingDeepLinks, 'extensions');
+    case 'desktop_take_pending_theme_installs':
+      if (!browserWindow || !state.mainWindow || browserWindow.id !== state.mainWindow.id) return [];
+      return takePendingInstalls(pendingDeepLinks, 'themes');
     case 'desktop_take_pending_tracker_item':
       return trackerItemClicks.take(browserWindow);
     case 'desktop_take_pending_session_links':

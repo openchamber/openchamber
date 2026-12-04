@@ -104,7 +104,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: 
         <div
             data-mobile-comment-composer="true"
             data-composer-transient=""
-            className="relative flex flex-col rounded-[1.25rem] border border-edge shadow-[0_4px_16px_-4px_rgb(0_0_0_/_0.12)]"
+            className="relative flex flex-col rounded-[calc(1.25rem*var(--oc-corners,1))] border border-edge shadow-[0_4px_16px_-4px_rgb(0_0_0_/_0.12)]"
             style={{ backgroundColor: currentTheme?.colors?.surface?.subtle }}
         >
             <div className="flex items-center gap-2 ps-3.5 pe-1.5 pt-2">

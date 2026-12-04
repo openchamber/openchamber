@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createManagedConfigRuntime, MANAGED_CONFIG_FILE_NAME } from './managed-config-file.js';
+import { createThemeRuntime } from '../appearance/theme-runtime.js';
 
 const temporaryDirectories = [];
 
@@ -14,7 +15,7 @@ afterEach(async () => {
 
 const DENIAL = { action: 'integration.use', resource: 'plugin:leakshield', effect: 'deny' };
 
-const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, openchamberVersion, readPluginDenials, fsPromises = fs, getOpenCodePluginDelivery } = {}) => {
+const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirectories, listExtensionPluginDirectories, openchamberVersion, readPluginDenials, fsPromises = fs, getOpenCodePluginDelivery, materializeAuthoringCommands } = {}) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-managed-config-'));
   temporaryDirectories.push(dataDir);
   const agentToolRuntime = {
@@ -44,6 +45,7 @@ const createHarness = async ({ settings = {}, env = {}, listExtensionSkillDirect
     listExtensionSkillDirectories,
     listExtensionPluginDirectories,
     openchamberVersion,
+    materializeAuthoringCommands,
     readPluginDenials,
     getOpenCodePluginDelivery,
   });
@@ -69,6 +71,18 @@ describe('managed OpenCode config file', () => {
       // The report tool is denied everywhere; a session another agent runs allows it.
       permissions: [{ action: 'openchamber_report', resource: '*', effect: 'deny' }],
     });
+  });
+
+  it('adds the theme command, whose skill names this server\'s themes folder', async () => {
+    const themesDir = path.join(os.tmpdir(), 'oc-themes-folder');
+    const themes = createThemeRuntime({ fsPromises: fs, path, themesDir, maxThemeJsonBytes: 512 * 1024, logger: console });
+    const { dataDir, runtime, readConfigFile } = await createHarness({ materializeAuthoringCommands: themes.materializeAuthoringCommands });
+    await runtime.buildManagedChildEnv();
+    const skillPath = path.join(dataDir, 'skills', 'openchamber-themes', 'SKILL.md');
+    expect((await readConfigFile()).commands['new-theme']).toEqual({ description: expect.any(String), template: expect.stringContaining(skillPath) });
+    const skill = await fs.readFile(skillPath, 'utf8');
+    expect(skill).toContain(themesDir);
+    expect(skill).not.toContain('{{');
   });
 
   it('compares the generated config and refreshes the surviving worker files', async () => {

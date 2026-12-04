@@ -376,6 +376,7 @@ export function renderComposerForm({
                     )}
                     style={{ borderRadius: chatInputRadius }}
                     ref={dropZoneRef}
+                    data-theme-part="composer"
                     data-composer-box={isMobile ? 'true' : undefined}
                     data-dictating={desktopDictating && !isMobile && !isBtwActive ? 'true' : undefined}
                     onDropCapture={handleDropCapture}

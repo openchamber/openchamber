@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { takePendingDesktopExtensionInstalls } from '@/lib/desktop';
+import { takePendingDesktopExtensionInstalls } from '@/lib/desktopInstallLinks';
 import { requestGuestInstall } from '@/lib/guests/install-request';
 
 const LINK_EVENT = 'openchamber:install-extension';

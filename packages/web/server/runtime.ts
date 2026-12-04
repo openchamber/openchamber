@@ -458,9 +458,6 @@ const themeRuntime = createThemeRuntime({
   logger: console,
 });
 
-const readCustomThemesFromDisk: typeof themeRuntime.readCustomThemesFromDisk = (...args) => themeRuntime.readCustomThemesFromDisk(...args);
-const saveImportedTheme: typeof themeRuntime.saveImportedTheme = (...args) => themeRuntime.saveImportedTheme(...args);
-const deleteImportedTheme: typeof themeRuntime.deleteImportedTheme = (...args) => themeRuntime.deleteImportedTheme(...args);
 
 let agentToolRuntime: ReturnType<typeof createAgentToolRuntime> | null = null;
 let limitFailoverRuntime: ReturnType<typeof createLimitFailoverRuntime> | null = null;
@@ -2401,6 +2398,7 @@ async function main(options: WebUiServerOptions = {}) {
     listExtensionSkillDirectories: guestAgentContext.skillDirectories,
     listExtensionPluginDirectories: guestAgentContext.pluginDirectories,
     openchamberVersion: OPENCHAMBER_VERSION,
+    materializeAuthoringCommands: themeRuntime.materializeAuthoringCommands,
     readPluginDenials: () => pluginSwitchStore.denials(),
     getOpenCodePluginDelivery,
   });
@@ -2890,9 +2888,7 @@ async function main(options: WebUiServerOptions = {}) {
     resolveOptionalProjectDirectory,
     validateDirectoryPath,
     customThemesDir: OPENCHAMBER_USER_THEMES_DIR,
-    readCustomThemesFromDisk,
-    saveImportedTheme,
-    deleteImportedTheme,
+    themeRuntime,
     refreshOpenCodeAfterConfigChange,
     getOpenCodeResolutionSnapshot,
     getOpenCodeUpgradeCapability,

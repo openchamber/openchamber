@@ -46,7 +46,7 @@ export const settingsDict = {
   'settings.themeImport.empty': 'Geen thema\'s gevonden in Open VSX.',
   'settings.themeImport.noReadableThemes': 'Geen van de kleurthema\'s in dit pakket kon worden gelezen.',
   'settings.themeImport.back': 'Terug naar zoeken',
-  'settings.themeImport.chooseFile': 'JSON-bestand kiezen',
+  'settings.themeImport.chooseFile': 'Themabestand kiezen',
   'settings.themeImport.importSelected': 'Geselecteerde varianten importeren',
   'settings.themeImport.installed': 'Geïmporteerd',
   'settings.themeImport.partialError': 'Sommige thema\'s konden niet worden opgeslagen. Geslaagde imports zijn behouden. U kunt de resterende varianten opnieuw proberen.',

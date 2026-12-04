@@ -190,7 +190,7 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         data-lead-digest=""
-        className="group/digest relative z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1.5 bg-background px-4 text-start typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
+        className="group/digest relative z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1.5 px-4 text-start typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
       >
         <Icon name="arrow-right-s" className="size-3.5 shrink-0 transition-transform group-data-[popup-open]/digest:rotate-90 rtl:group-data-[popup-open]/digest:-rotate-90" />
         {waiting > 0 ? (

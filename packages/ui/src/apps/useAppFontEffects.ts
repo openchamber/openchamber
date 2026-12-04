@@ -4,6 +4,8 @@ import { CODE_FONT_OPTION_MAP, CUSTOM_FONT_ID, DEFAULT_MONO_FONT, DEFAULT_UI_FON
 import { loadMonoFont, loadUiFont } from '@/lib/fontLoader';
 import { useUIStore } from '@/stores/useUIStore';
 
+const withThemeFont = (variable: string, stack: string) => `var(${variable}, ${stack}), ${stack}`;
+
 export function useAppFontEffects() {
   const { uiFont, monoFont, customUiFont, customMonoFont } = useFontPreferences();
   const uiFontWeight = useUIStore((state) => state.uiFontWeight);
@@ -16,12 +18,14 @@ export function useAppFontEffects() {
     const root = document.documentElement;
     const defaultUiStack = UI_FONT_OPTION_MAP[DEFAULT_UI_FONT].stack;
     const defaultMonoStack = CODE_FONT_OPTION_MAP[DEFAULT_MONO_FONT].stack;
-    const uiStack = uiFont === CUSTOM_FONT_ID
+    const chosenUiStack = uiFont === CUSTOM_FONT_ID
       ? customFontStack(customUiFont, defaultUiStack)
       : UI_FONT_OPTION_MAP[uiFont]?.stack ?? defaultUiStack;
-    const monoStack = monoFont === CUSTOM_FONT_ID
+    const chosenMonoStack = monoFont === CUSTOM_FONT_ID
       ? customFontStack(customMonoFont, defaultMonoStack)
       : CODE_FONT_OPTION_MAP[monoFont]?.stack ?? defaultMonoStack;
+    const uiStack = uiFont === DEFAULT_UI_FONT ? withThemeFont('--theme-font-ui', chosenUiStack) : chosenUiStack;
+    const monoStack = monoFont === DEFAULT_MONO_FONT ? withThemeFont('--theme-font-code', chosenMonoStack) : chosenMonoStack;
     void loadUiFont(uiFont);
     void loadMonoFont(monoFont);
 

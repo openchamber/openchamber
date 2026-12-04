@@ -1,23 +1,44 @@
 ---
 title: テーマ
-description: 組み込みテーマとユーザー定義テーマで OpenChamber をカスタマイズします。
+description: 組み込みテーマと自作のテーマで OpenChamber をカスタマイズします。
 ---
 
 # テーマ
 
-OpenChamber は組み込みテーマとカスタムテーマ JSON ファイルに対応しています。
+OpenChamber には組み込みテーマがあり、VS Code テーマをインポートでき、自分で作ったテーマや他の人からもらったテーマも読み込めます。テーマは **設定 → 外観** で選びます。VS Code 拡張機能は VS Code 自体のテーマに従います。
+
+## テーマファイルをインストールする
+
+共有されたテーマは 1 つの `.octheme` ファイルとして届き、テーマ本体と画像、フォントがまとめて入っています。インストールするには次のどちらかを行います。
+
+- **設定 → 外観** のテーマ一覧にファイルをドロップする
+- **テーマを探す** を開き、**テーマファイルを選択** を押してファイルを選ぶ
+
+ウェブサイト上のインストールボタンはデスクトップアプリを開き、アプリがインストール前に確認します。インストールリンクが使えるのは `openchamber.dev` 上のテーマだけです。
+
+インストールが終わると、OpenChamber はそのテーマに切り替えます。同じ ID のテーマがすでにインストールされている場合は、置き換える前に確認します。
+
+## 自分のテーマを共有する
+
+**設定 → 外観** で自分のテーマの横にあるダウンロードボタンを押すと、画像とフォントを含めて `.octheme` ファイルとして保存されます。このファイルを誰にでも送れば、相手は上の手順でインストールできます。
+
+その横のごみ箱ボタンはテーマを削除し、そのファイルと一緒に入ってきた画像とフォントも削除します。
 
 ## VS Code テーマをインポートする
 
-**設定 → 外観 → VS Code テーマをインポート**で Open VSX を検索できます。結果にはアイコン、名前、作者が表示されます。パッケージを選び、色のプレビューを比較して必要なバリエーションをインポートしてください。一括インポートでは現在のテーマを維持します。Microsoft Marketplace のみに公開されたテーマは Open VSX にない場合があります。
+**設定 → 外観 → テーマを探す** で Open VSX を検索できます。結果にはアイコン、名前、作者が表示されます。パッケージを選び、色のプレビューを比較して必要なバリエーションをインポートしてください。一括インポートでは現在のテーマを維持します。Open VSX は別のカタログなので、Microsoft Marketplace のみに公開されたテーマは表示されない場合があります。
 
-ローカルの 512 KiB 以下の `.json` または `.jsonc` には **JSON ファイルを選択**を使います。デスクトップでは `~/.vscode/extensions` があればそこから開きます。ファイルの UI、構文、差分の色を変換し、テーマを有効にします。ドロップダウンのインポート済みテーマ横のごみ箱で接続先サーバーから削除できます。選択中のテーマを削除すると、そのモードの既定テーマに戻ります。
+**テーマファイルを選択** では、512 KiB 以下のローカルの VS Code `.json` または `.jsonc` ファイルも読み込めます。デスクトップでは `~/.vscode/extensions` があればそこから開きます。OpenChamber は UI、一般的な構文、差分の色を変換し、ファイルのテーマとそのライトまたはダークモードを選択します。選択中のテーマを削除すると、そのモードの既定テーマに戻ります。
 
-テーマは、デスクトップやモバイルからのインポートでも接続先の OpenChamber サーバーに保存されます。同じファイルを再度インポートしても重複は作られず、サーバー上で編集されたテーマも上書きされません。VS Code 拡張機能は VS Code 自体のテーマに従います。
+テーマは、デスクトップやモバイルからのインポートでも接続先の OpenChamber サーバーに保存されます。同じファイルを再度インポートしても重複は作られず、サーバー上で編集されたテーマも上書きされません。
 
-ファイルが `include` や別のトークンファイルを参照している場合は、VS Code のコマンドパレットで **Developer: Generate Color Theme From Current Settings** を実行し、生成された JSON をインポートしてください。
+ファイルが `include` を使っているか別のトークンファイルを参照している場合は、VS Code のコマンドパレットで **Developer: Generate Color Theme From Current Settings** を実行し、生成された JSON をインポートしてください。
 
-## カスタムテーマを追加する
+## 自分のテーマを作る
+
+一番早いのはエージェントに頼む方法です。チャットで `/new-theme` に続けて希望を入力します。例: `/new-theme 温かみのあるダークテーマ、チャットの背景に ~/Pictures/forest.jpg`。エージェントがテーマフォルダーにテーマを書き込みます。**設定 → 外観** でそのテーマを選ぶと、その後の編集がその場で反映されます。
+
+手で書く場合:
 
 1. テーマディレクトリを作成します。
 
@@ -25,13 +46,109 @@ OpenChamber は組み込みテーマとカスタムテーマ JSON ファイル�
 mkdir -p ~/.config/openchamber/themes
 ```
 
-2. そのディレクトリに JSON ファイルを追加します（例: `my-theme.json`）。
-3. OpenChamber を開き、**Settings -> Theme -> Reload themes** に移動します。
-4. ドロップダウンからテーマを選びます。すぐに適用されます。
+2. [組み込みテーマの JSON](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes) か[スターターの例](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme)を、そのディレクトリに `my-theme.json` としてコピーします。一意の `metadata.id` と独自の `metadata.name` を付け、色を編集します。
+3. **設定 → 外観** を開きます。OpenChamber は数秒以内に新しいファイルを検出します。
+4. 一覧からテーマを選びます。すぐに適用されます。
+
+保存した編集も同じように、開いているすべてのウィンドウに反映されます。ライト/ダークのペアを作るには、ID の異なるファイルを 2 つ作成し、`metadata.variant` を `light` または `dark` に設定します。
+
+まず背景、本文テキスト、アクセントカラーから決めましょう。境界線や選択行は控えめにし、インラインコードには読みやすい専用の色を付けます。チャット、設定、差分でパレットを確認してください。色は書いたとおりに使われます。VS Code のインポートで使われる自動調整は、これらのファイルには適用されません。
+
+## 背景、角、各部分
+
+テーマファイルでは色以外も設定できます。中身はすべて OpenChamber 自身が Web、デスクトップ、モバイルで適用する値で、テーマには CSS もコードも含まれません。
+
+### 背景画像
+
+画像（PNG、JPEG、WebP、16 MB まで）をテーマファイルの隣に置き、`background` で指定します。
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+パネルを開閉しても、画像はチャットの背後で動きません。`dim`（0〜1）は `dimColor`（指定しなければチャットの背景色）で画像を暗くし、文字を読みやすく保ちます。`fit` には `cover`、`contain`、`tile` を、`position` には `center`、`top`、`bottom`、`left`、`right`、または `top-left` のような角を指定できます。上に `grid` の線や `dots` の `pattern` を重ねることもでき、画像なしでも使えます。
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### 角
+
+`"corners": 0` ですべての角が四角になり、`1` で OpenChamber 本来の角のまま、`2` で丸みが 2 倍になります。
+
+### 各部分
+
+`parts` はアプリの各部分にオプションを設定します。
+
+| 部分 | オプション |
+|---|---|
+| `header` | チャット上部のバーの `background` |
+| `iconRail` | ウィンドウ端にあるパネルアイコンの `background` |
+| `sidebar` | `background`、チャット側の `edge` |
+| `chat` | チャット列の `background` |
+| `contextPanel` | サイドパネルまたは下部パネルの `background` |
+| `workStatus` | チャット横の作業ステータスパネルの `background` |
+| `userMessage` | `background`、`foreground`、`border`、`accentEdge`、`corners`（`round`、`square`） |
+| `composer` | `background`、`border`、`shadow`、入力中の `focusBorderColor` と `focusShadow` |
+| `sessionRow` | `selectedBackground`、`selectedForeground`、`selectedEdge`、および `busy`、`waiting`、`failed` の行の見た目 |
+
+たとえば、光るメッセージ欄と明るい縁のメッセージは次のようになります。
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+[完全な形式リファレンス](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts) に、すべてのオプションとその値が載っています。
+
+### アプリの状態に反応する
+
+`states` は、ある状態が続く間テーマを変えます。
+
+| グループ | 状態 |
+|---|---|
+| `activity` | 開いているセッション：エージェントの作業中は `busy`、権限リクエストや質問があなたを待っている間は `waiting`、エラーで終わった実行の後は `failed`、それ以外は `idle` |
+| `agent` | メッセージ欄で選んでいるエージェント（`build`、`plan` など） |
+| `daypart` | ローカル時刻で 5:00 から `morning`、12:00 から `day`、17:00 から `evening`、22:00 から `night` |
+
+各状態では、色、背景の `dim` と `pattern`、各部分のオプションを変えられます。次の例は、エージェントの作業中にメッセージ欄に色を付け、夜に画像を暗くします。
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### フォント
+
+テーマにはフォントファイルを 2 つまで含められます（WOFF2、WOFF、TTF、OTF、各 8 MB まで）。テーマファイルと同じ場所に置き、`fontFiles` で指定します。`ui` はインターフェース用、`code` はコード用です。
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+これらがインターフェースとコードのフォントになります。ただし **設定 → 外観** でフォントを選んでいる場合は、そちらが優先されます。テーマを他の人に送る前に、フォントのライセンスで共有が認められているか確認してください。
+
+オプションが効いていないように見えるときは、名前と値を確認してください。OpenChamber は使えない値を飛ばし、テーマの残りを適用します。
 
 ## テーマの場所
 
 - macOS/Linux: `~/.config/openchamber/themes/`
+
+このフォルダーは OpenChamber サーバーが動いているマシン上にあります。リモートサーバーに接続している場合は、そのサーバーにファイルを保存してください。カスタムの OpenChamber データディレクトリでは、その中の `themes` フォルダーが使われます。
 
 ## 完全な JSON 形式リファレンス
 

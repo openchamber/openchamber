@@ -5,19 +5,40 @@ description: Customize OpenChamber with built-in and user-defined themes.
 
 # Themes
 
-OpenChamber supports built-in themes and custom theme JSON files.
+OpenChamber comes with built-in themes, imports VS Code themes, and loads themes you make yourself or get from someone else. Pick one in **Settings → Appearance**. The VS Code extension follows VS Code's own theme instead.
+
+## Install a theme file
+
+A shared theme comes as one `.octheme` file that holds the theme with its picture and fonts. To install it:
+
+- drop the file on the theme list in **Settings → Appearance**, or
+- open **Browse themes**, press **Choose theme file** and pick it.
+
+On a website, an install button opens the desktop app, which asks before installing. Install links work only for themes on `openchamber.dev`.
+
+OpenChamber switches to the theme once it is installed. If a theme with the same ID is already installed, it asks before replacing it.
+
+## Share your theme
+
+The download button beside one of your themes in **Settings → Appearance** saves it as a `.octheme` file, picture and fonts included. Send that file to anyone, and they install it as described above.
+
+The trash button beside it deletes the theme, together with the picture and fonts that came with its file.
 
 ## Import a VS Code theme
 
-Open **Settings → Appearance → Import VS Code theme** to search Open VSX. Results show the icon, name and author. Choose a package, compare its color previews, and import the variants you want. Batch import keeps your current theme active. Open VSX is a separate catalog; themes published only in Microsoft Marketplace may not appear.
+Open **Settings → Appearance → Browse themes** to search Open VSX. Results show the icon, name and author. Choose a package, compare its color previews, and import the variants you want. Batch import keeps your current theme active. Open VSX is a separate catalog; themes published only in Microsoft Marketplace may not appear.
 
-Use **Choose JSON file** for a local `.json` or `.jsonc` file up to 512 KiB. Desktop opens the local `~/.vscode/extensions` folder when it exists. OpenChamber converts UI, general syntax and diff colors, then selects the file's theme and light or dark mode. The trash icon beside an imported theme in the dropdown deletes it from the connected server. Deleting a selected theme restores the default for that mode.
+**Choose theme file** also takes a local VS Code `.json` or `.jsonc` file up to 512 KiB. Desktop opens the local `~/.vscode/extensions` folder when it exists. OpenChamber converts UI, general syntax and diff colors, then selects the file's theme and light or dark mode. Deleting a selected theme restores the default for that mode.
 
-The theme is saved on the connected OpenChamber server, including when importing from desktop or mobile. Importing the same file again does not create a duplicate or overwrite a theme edited on the server. The VS Code extension follows VS Code's own theme instead.
+The theme is saved on the connected OpenChamber server, including when importing from desktop or mobile. Importing the same file again does not create a duplicate or overwrite a theme edited on the server.
 
 If the file uses `include` or references a separate token file, run **Developer: Generate Color Theme From Current Settings** in VS Code's command palette and import the generated JSON.
 
-## Add a custom theme
+## Make your own theme
+
+The quickest way is to ask an agent: type `/new-theme` in a chat with what you want, such as `/new-theme warm dark theme with ~/Pictures/forest.jpg behind the chat`. The agent writes the theme into your themes folder. Pick it in **Settings → Appearance**, and its later edits apply live.
+
+To write one by hand:
 
 1. Create the themes directory:
 
@@ -27,11 +48,101 @@ mkdir -p ~/.config/openchamber/themes
 
 2. Copy a [built-in theme JSON](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes) or the [starter example](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme) into that directory as `my-theme.json`. Give it a unique `metadata.id` and your own `metadata.name`, then edit the colors.
 3. Open **Settings → Appearance**. OpenChamber picks up the new file within a couple of seconds.
-4. Pick your theme from the dropdown. It applies right away.
+4. Pick your theme from the list. It applies right away.
 
-Saved edits show up the same way, in every open window. **Reload themes** reads the folder at once. For a light/dark pair, create two files with different IDs and set `metadata.variant` to `light` or `dark`. Select each in its matching dropdown.
+Saved edits show up the same way, in every open window. For a light/dark pair, create two files with different IDs and set `metadata.variant` to `light` or `dark`.
 
-Start with the backgrounds, body text and accent. Keep borders and selected rows subtle, and give inline code a readable color of its own. Check your palette in chat, settings and diffs. Custom JSON keeps your explicit colors; the automatic adjustments used for VS Code imports do not run on these files.
+Start with the backgrounds, body text and accent. Keep borders and selected rows subtle, and give inline code a readable color of its own. Check your palette in chat, settings and diffs. Your colors are used as written; the automatic adjustments used for VS Code imports do not run on these files.
+
+## Background, corners and parts
+
+A theme file can do more than colors. Everything in it is a value that OpenChamber applies itself, on web, desktop and mobile; a theme holds no CSS and no code.
+
+### A background picture
+
+Put the picture (PNG, JPEG or WebP, up to 16 MB) next to the theme file and name it in `background`:
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+The picture stays still behind the chat while panels open and close. `dim`, from 0 to 1, darkens it with `dimColor` (the chat background color unless you set one), so text stays readable. `fit` takes `cover`, `contain` or `tile`, and `position` takes `center`, `top`, `bottom`, `left`, `right` or a corner such as `top-left`. A `pattern` of `grid` lines or `dots` can go on top, with no picture at all if you like:
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### Corners
+
+`"corners": 0` makes every corner square, `1` keeps OpenChamber's own corners, and `2` makes them twice as round.
+
+### Parts
+
+`parts` sets options on parts of the app:
+
+| Part | Options |
+|---|---|
+| `header` | `background` of the bar above the chat |
+| `iconRail` | `background` of the panel icons at the window's edge |
+| `sidebar` | `background`, `edge` on the side facing the chat |
+| `chat` | `background` of the chat column |
+| `contextPanel` | `background` of a side or bottom panel |
+| `workStatus` | `background` of the work status panel beside the chat |
+| `userMessage` | `background`, `foreground`, `border`, `accentEdge`, `corners` (`round` or `square`) |
+| `composer` | `background`, `border`, `shadow`, and `focusBorderColor` and `focusShadow` while you type |
+| `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge`, and a look for rows that are `busy`, `waiting` or `failed` |
+
+For example, a glowing message box and messages with a bright edge:
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+The [full format reference](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts) lists every option with its values.
+
+### React to what the app is doing
+
+`states` changes the theme while something holds:
+
+| Group | States |
+|---|---|
+| `activity` | The open session: `busy` while the agent works, `waiting` while a permission or a question waits on you, `failed` after a run that ended in an error, `idle` otherwise |
+| `agent` | The agent selected in the message box, such as `build` or `plan` |
+| `daypart` | `morning` from 5:00, `day` from 12:00, `evening` from 17:00, `night` from 22:00, your local time |
+
+Each state can change colors, the background's `dim` and `pattern`, and part options. This colors the message box while the agent works and darkens the picture at night:
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### Fonts
+
+A theme can bring up to two font files (WOFF2, WOFF, TTF or OTF, up to 8 MB each). Put them next to the theme file and name them in `fontFiles`, `ui` for the interface and `code` for code:
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+They become the interface and code fonts, unless you picked a font in **Settings → Appearance**, which wins. Check that a font's license lets you share it before you send the theme to others.
+
+If an option seems to do nothing, check its name and value: OpenChamber skips a value it cannot use and applies the rest of the theme.
 
 ## Theme location
 

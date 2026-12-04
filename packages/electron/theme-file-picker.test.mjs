@@ -18,7 +18,7 @@ test('uses the local VS Code folder only when present and returns bounded conten
     await fs.writeFile(file, '// theme');
     const picked = await pickThemeFile({ home, showDialog: async (options) => {
       assert.equal(options.defaultPath, extensions);
-      assert.deepEqual(options.filters[0].extensions, ['json', 'jsonc']);
+      assert.deepEqual(options.filters[0].extensions, ['json', 'jsonc', 'octheme']);
       return { canceled: false, filePaths: [file] };
     } });
     assert.deepEqual(picked, { name: 'theme.jsonc', size: 8, text: '// theme' });
@@ -26,5 +26,9 @@ test('uses the local VS Code folder only when present and returns bounded conten
     const large = await pickThemeFile({ home, showDialog: async () => ({ canceled: false, filePaths: [file] }) });
     assert.equal(large.text, '');
     assert.equal(large.size, 512 * 1024 + 1);
+    const pack = path.join(home, 'forest.octheme');
+    await fs.writeFile(pack, Buffer.from([0x50, 0x4b, 5, 6]));
+    const packed = await pickThemeFile({ home, showDialog: async () => ({ canceled: false, filePaths: [pack] }) });
+    assert.deepEqual({ ...packed, bytes: [...packed.bytes] }, { name: 'forest.octheme', size: 4, bytes: [0x50, 0x4b, 5, 6] });
   } finally { await fs.rm(home, { recursive: true, force: true }); }
 });

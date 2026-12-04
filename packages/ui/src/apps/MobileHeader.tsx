@@ -86,6 +86,7 @@ export const MobileHeader: React.FC<{
   return (
     <>
       <header
+        data-theme-part="header"
         className="oc-mobile-header relative z-30 flex shrink-0 items-center gap-1 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
         style={{ paddingTop: 'var(--oc-safe-area-top, 0px)' }}
       >
