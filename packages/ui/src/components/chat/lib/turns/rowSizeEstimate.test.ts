@@ -73,7 +73,7 @@ test('text grows with its length at the column width', () => {
 });
 
 test('a long prompt is as tall as its collapsed text while prompts collapse', () => {
-    const [head] = rowsOf([], 'A line of a long prompt that wraps on a phone. '.repeat(40));
+    const [head] = rowsOf([assistant('answer', [text('done', 'Done.')])], 'A line of a long prompt that wraps on a phone. '.repeat(40));
     const collapsed = estimateTimelineRowSize(head, metrics)!;
     const open = estimateTimelineRowSize(head, { ...metrics, collapsibleUserMessages: false })!;
     expect(collapsed).toBeLessThan(200);
