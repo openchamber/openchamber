@@ -26,6 +26,15 @@ export class ProviderAccountsError extends Error {
 
 const integrationId = (provider: ProviderInfo) => provider.integrationID ?? provider.id;
 
+const GO_PROVIDER_ID = 'opencode-go';
+const CONSOLE_INTEGRATION_ID = 'opencode';
+const strandedGoKey = (credential: CredentialEntry) => (
+  credential.integrationID === GO_PROVIDER_ID && credential.value.type === 'key' ? credential.value.key : null
+);
+const consoleServesGo = (providers: ProviderInfo[]) => (
+  providers.some((provider) => provider.id === GO_PROVIDER_ID && provider.integrationID === CONSOLE_INTEGRATION_ID)
+);
+
 const accountGroups = (providers: ProviderInfo[], credentials: CredentialEntry[]): ServiceProviderAccounts[] => {
   const byIntegration = new Map<string, ServiceProviderAccounts['accounts']>();
   for (const { id, integrationID, label, active } of credentials) {
@@ -97,13 +106,30 @@ export const createProviderAccounts = ({ buildOpenCodeUrl, getOpenCodeAuthHeader
 
   const activateForUser = async (accountId: string, cancelled: AbortSignal) => {
     const calledAt = Date.now();
-    return inAccountQueue(calledAt, baseUrl(), async ({ credential, check, signal }, accountWrites) => {
+    return inAccountQueue(calledAt, baseUrl(), async ({ credential, providers, check, signal }, accountWrites) => {
       cancelled.throwIfAborted();
       const read = async () => (await credential.list({ signal })).find(({ id }) => id === accountId);
       const before = await read();
       check();
       cancelled.throwIfAborted();
       if (!before) return 'missing';
+      const strandedKey = strandedGoKey(before);
+      const stored = strandedKey === null ? [] : await credential.list({ signal });
+      const consoleSignedIn = stored.some((entry) => entry.integrationID === CONSOLE_INTEGRATION_ID);
+      if (strandedKey !== null && consoleSignedIn && consoleServesGo(await providers())) {
+        cancelled.throwIfAborted();
+        const moved = stored.find((entry) => (
+          entry.integrationID === CONSOLE_INTEGRATION_ID && entry.value.type === 'key' && entry.value.key === strandedKey
+        )) ?? await credential.create(
+          { integrationID: CONSOLE_INTEGRATION_ID, label: before.label, value: before.value, activate: true },
+          { signal },
+        );
+        if (!moved.active) await credential.activate({ credentialID: moved.id }, { signal });
+        accountWrites.noteAccountSwitch(moved.id);
+        await credential.remove({ credentialID: accountId }, { signal: AbortSignal.timeout(10_000) })
+          .catch(() => console.warn('[provider-accounts] A moved Go key is still stored in its old place'));
+        return 'switched';
+      }
       if (before.active) return 'unchanged';
       await credential.activate({ credentialID: accountId }, { signal });
       const after = await read();

@@ -43,3 +43,14 @@ const timeSortableId = (prefix: string, descending: boolean): string => {
 export const ascendingId = (prefix: "msg"): string => timeSortableId(prefix, false)
 
 export const descendingId = (prefix: "ses"): string => timeSortableId(prefix, true)
+
+const ID_TIME_SPAN = 2 ** 36
+const DAY_MS = 86_400_000
+
+export const ascendingIdCreatedAt = (id: string, now = Date.now()): number | null => {
+  const hex = /^[a-z]+_([0-9a-f]{12})/.exec(id)?.[1]
+  if (!hex) return null
+  const time = Number(BigInt(`0x${hex}`) >> BigInt(12))
+  const latest = Math.floor(now / ID_TIME_SPAN) * ID_TIME_SPAN + time
+  return latest > now + DAY_MS ? latest - ID_TIME_SPAN : latest
+}
