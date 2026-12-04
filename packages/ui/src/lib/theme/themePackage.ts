@@ -3,8 +3,8 @@ import { isDesktopLocalOriginActive } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { ThemeImportError } from './importErrors';
 
-export const THEME_PACKAGE_EXTENSION = '.octheme';
-export const MAX_THEME_PACKAGE_BYTES = 48 * 1024 * 1024;
+const THEME_PACKAGE_EXTENSION = '.octheme';
+const MAX_THEME_PACKAGE_BYTES = 48 * 1024 * 1024;
 
 type PackageInput = Blob | { url: string };
 

@@ -22,7 +22,7 @@ export const withSessionPermissionMode = (metadata: SessionMetadataRecord, mode:
   permissions: { mode },
 });
 
-export const offeredPermissionModes = (safetyAvailable: boolean, allowed: readonly PermissionMode[] | null = null): PermissionMode[] =>
+const offeredPermissionModes = (safetyAvailable: boolean, allowed: readonly PermissionMode[] | null = null): PermissionMode[] =>
   permissionModeSchema.options.filter((mode) => mode === "ask" || ((mode !== "safety" || safetyAvailable) && (!allowed || allowed.includes(mode))));
 
 export const displayedPermissionMode = (mode: PermissionMode, safetyAvailable: boolean, allowed: readonly PermissionMode[] | null = null): PermissionMode =>
