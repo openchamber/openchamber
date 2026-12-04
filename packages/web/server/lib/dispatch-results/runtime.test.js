@@ -984,4 +984,261 @@ describe('dispatch results runtime', () => {
     const { runtime } = await createRuntime();
     await expect(runtime.register({ parentSessionId: 'ses_same', sessionId: 'ses_same', dispatchedAt: 1 })).rejects.toThrow('itself');
   });
+
+  it('evicts the oldest idle-delivered follower when full so a new registration succeeds', async () => {
+    const dataDir = await makeDataDir();
+    const stored = Array.from({ length: 200 }, (_, index) => ({
+      id: `dispatch-follow-${index}`,
+      parentSessionId: 'ses_parent',
+      sessionId: `ses_old_${index}`,
+      dispatchedAt: 1_000 + index,
+      afterIdleId: 'msg_i1',
+      follow: true,
+    }));
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: stored }));
+    const openCode = createOpenCode();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { runtime } = await createRuntime({ dataDir, openCode });
+      const registered = await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_new', dispatchedAt: 5_000 });
+      expect(registered.id).toBeTruthy();
+      const pending = runtime.pending();
+      expect(pending).toHaveLength(200);
+      expect(pending.some((entry) => entry.sessionId === 'ses_new')).toBe(true);
+      expect(pending.some((entry) => entry.sessionId === 'ses_old_0')).toBe(false);
+      expect(pending.some((entry) => entry.sessionId === 'ses_old_1')).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('evicting idle follower ses_old_0'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('trims an oversized file down to 200 entries by evicting the oldest idle followers', async () => {
+    const dataDir = await makeDataDir();
+    const stored = Array.from({ length: 203 }, (_, index) => ({
+      id: `dispatch-follow-${index}`,
+      parentSessionId: 'ses_parent',
+      sessionId: `ses_old_${index}`,
+      dispatchedAt: 1_000 + index,
+      afterIdleId: 'msg_i1',
+      follow: true,
+    }));
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: stored }));
+    const openCode = createOpenCode();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { runtime } = await createRuntime({ dataDir, openCode });
+      const registered = await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_new', dispatchedAt: 5_000 });
+      expect(registered.id).toBeTruthy();
+      const pending = runtime.pending();
+      expect(pending).toHaveLength(200);
+      expect(pending.some((entry) => entry.sessionId === 'ses_new')).toBe(true);
+      for (const dropped of ['ses_old_0', 'ses_old_1', 'ses_old_2', 'ses_old_3']) {
+        expect(pending.some((entry) => entry.sessionId === dropped)).toBe(false);
+      }
+      expect(pending.some((entry) => entry.sessionId === 'ses_old_4')).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each([
+    ['one-shot entry with afterIdleId', { afterIdleId: 'msg_i1' }, false],
+    ['follower with afterIdleId: null', { follow: true, afterIdleId: null }, false],
+    ['follower with awaitingTurn: true', { follow: true, afterIdleId: 'msg_i1', awaitingTurn: true }, false],
+    ['follower with held turns', { follow: true, afterIdleId: 'msg_i1', held: { since: 100, bodies: ['held'] } }, false],
+    ['follower with messageId', { follow: true, afterIdleId: 'msg_i1', messageId: 'msg_000000000001aaaaaaaaaaaaaa' }, false],
+    ['follower with outgoing message', {
+      follow: true,
+      afterIdleId: 'msg_i1',
+      outgoing: { text: 'out', description: 'desc', metadata: { source: 'openchamber-session', sessionID: 'ses_protected', state: 'completed' } },
+    }, false],
+    ['follower with targetIdleId', { follow: true, afterIdleId: 'msg_i1', targetIdleId: 'msg_i2' }, false],
+    ['follower with watching: true', { follow: true, afterIdleId: 'msg_i1', watching: true }, false],
+    ['active follower', { follow: true, afterIdleId: 'msg_i1' }, true],
+  ])('never evicts a %s when at capacity', async (_label, candidateFields, markActive) => {
+    const dataDir = await makeDataDir();
+    const openCode = createOpenCode();
+    const candidate = {
+      id: 'dispatch-protected',
+      parentSessionId: 'ses_parent',
+      sessionId: 'ses_protected',
+      dispatchedAt: 1,
+      ...candidateFields,
+    };
+    if (markActive) openCode.state.active.ses_protected = { type: 'running' };
+    const fillers = Array.from({ length: 199 }, (_, index) => ({
+      id: `dispatch-busy-${index}`,
+      parentSessionId: 'ses_parent',
+      sessionId: `ses_busy_${index}`,
+      dispatchedAt: 1_000 + index,
+      follow: true,
+      afterIdleId: null,
+    }));
+    const stored = [candidate, ...fillers];
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: stored }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { runtime } = await createRuntime({ dataDir, openCode });
+      await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_new', dispatchedAt: 5_000 }))
+        .rejects.toThrow('too many sessions are reporting back already');
+      const pending = runtime.pending();
+      expect(pending).toHaveLength(200);
+      expect(pending.some((entry) => entry.sessionId === 'ses_new')).toBe(false);
+      expect(pending.map((entry) => entry.id)).toEqual(stored.map((entry) => entry.id));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('cannot register ses_new'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('marks an existing follower awaitingTurn on re-register so it cannot be evicted until its turn is delivered', async () => {
+    const dataDir = await makeDataDir();
+    const openCode = createOpenCode();
+    openCode.state.sessions.ses_followed = {
+      id: 'ses_followed',
+      title: 'Followed',
+      metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } },
+    };
+    openCode.state.records.ses_followed = [idle('succeeded', 1)];
+    const fillers = Array.from({ length: 199 }, (_, index) => ({
+      id: `dispatch-busy-${index}`,
+      parentSessionId: 'ses_parent',
+      sessionId: `ses_busy_${index}`,
+      dispatchedAt: 1_000 + index,
+      follow: true,
+      afterIdleId: null,
+    }));
+    const stored = [
+      { id: 'dispatch-followed', parentSessionId: 'ses_parent', sessionId: 'ses_followed', dispatchedAt: 1, afterIdleId: 'msg_i1', follow: true },
+      ...fillers,
+    ];
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: stored }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { runtime, emit } = await createRuntime({ dataDir, openCode, settleRecheckMs: 1 });
+      // A new session.send to the already-followed child marks it awaitingTurn and protects it from eviction.
+      await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_followed', dispatchedAt: 2_000 });
+      expect(runtime.pending().find((entry) => entry.sessionId === 'ses_followed')?.awaitingTurn).toBe(true);
+      // Let the initial tick and settle rechecks finish so no timer is armed; only awaitingTurn protects it.
+      await settle();
+      await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_new', dispatchedAt: 5_000 }))
+        .rejects.toThrow('too many sessions are reporting back already');
+
+      // Once the promised turn is delivered, awaitingTurn is cleared and the idle follower can be evicted.
+      openCode.state.records.ses_followed.push(user(2), assistant('Follow-up done', 3), idle('succeeded', 4));
+      emit({ type: 'session.status', properties: { sessionID: 'ses_followed', status: { type: 'idle' } } });
+      await vi.waitFor(() => {
+        expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Follow-up done') })]);
+        expect(runtime.pending().find((entry) => entry.sessionId === 'ses_followed')?.awaitingTurn).toBeUndefined();
+      });
+
+      const registered = await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_new', dispatchedAt: 6_000 });
+      expect(registered.id).toBeTruthy();
+      expect(runtime.pending().some((entry) => entry.sessionId === 'ses_followed')).toBe(false);
+      expect(runtime.pending().some((entry) => entry.sessionId === 'ses_new')).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('restores evicted idle followers and logs no eviction warning if persist fails at capacity', async () => {
+    const dataDir = await makeDataDir();
+    const stored = Array.from({ length: 200 }, (_, index) => ({
+      id: `dispatch-follow-${index}`,
+      parentSessionId: 'ses_parent',
+      sessionId: `ses_old_${index}`,
+      dispatchedAt: 1_000 + index,
+      afterIdleId: 'msg_i1',
+      follow: true,
+    }));
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: stored }));
+    const openCode = createOpenCode();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { runtime } = await createRuntime({ dataDir, openCode });
+      await runtime.load();
+      await fs.rm(path.join(dataDir, 'dispatch-results.json'));
+      await fs.mkdir(path.join(dataDir, 'dispatch-results.json'));
+
+      await expect(runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_new', dispatchedAt: 5_000 })).rejects.toThrow();
+      const pending = runtime.pending();
+      expect(pending).toHaveLength(200);
+      expect(pending.some((entry) => entry.sessionId === 'ses_old_0')).toBe(true);
+      expect(pending.some((entry) => entry.sessionId === 'ses_new')).toBe(false);
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('evicting idle follower'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('drops a followed child immediately on session.archived and flushes held turns before dropping', async () => {
+    const dataDir = await makeDataDir();
+    const { runtime, openCode, listeners } = await createRuntime({ dataDir, archiveSweepMs: 0 });
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    openCode.state.jobs.push({ kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun test', time: { started: 1 } });
+    openCode.state.records.ses_child.push(user(11), assistant('Started tests', 12), idle('succeeded', 13));
+    runtime.start();
+
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null });
+    await vi.waitFor(() => {
+      expect(runtime.pending()).toEqual([expect.objectContaining({ follow: true, held: expect.objectContaining({ bodies: ['Started tests'] }) })]);
+    });
+    expect(openCode.state.synthetic).toEqual([]);
+
+    openCode.state.sessions.ses_child.time = { archived: 500 };
+    for (const listener of listeners.event) {
+      listener({ translated: () => [{ type: 'session.archived', properties: { sessionID: 'ses_child' } }] });
+    }
+
+    await vi.waitFor(() => {
+      expect(runtime.pending()).toEqual([]);
+      expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Started tests') })]);
+    });
+    await runtime.flush();
+    const persisted = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8'));
+    expect(persisted.entries).toEqual([]);
+  });
+
+  it('sweeps archived child followers periodically and flushes held turns before dropping', async () => {
+    const dataDir = await makeDataDir();
+    const openCode = createOpenCode();
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    openCode.state.jobs.push({ kind: 'shell', sessionID: 'ses_child', status: 'running', command: 'bun test', time: { started: 1 } });
+    openCode.state.records.ses_child.push(user(11), assistant('Held before archive', 12), idle('succeeded', 13));
+
+    const { runtime } = await createRuntime({ dataDir, openCode, archiveSweepMs: 25 });
+    runtime.start();
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10, afterIdleId: null });
+    await vi.waitFor(() => {
+      expect(runtime.pending()).toEqual([expect.objectContaining({ follow: true, afterIdleId: 'msg_i13', held: expect.objectContaining({ bodies: ['Held before archive'] }) })]);
+    });
+    expect(openCode.state.synthetic).toEqual([]);
+
+    openCode.state.sessions.ses_child.time = { archived: 500 };
+    await vi.waitFor(() => {
+      expect(runtime.pending()).toEqual([]);
+      expect(openCode.state.synthetic).toEqual([expect.objectContaining({ sessionID: 'ses_parent', text: expect.stringContaining('Held before archive') })]);
+    });
+    await runtime.flush();
+    const persisted = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8'));
+    expect(persisted.entries).toEqual([]);
+  });
+
+  it('stops the periodic archive sweep when stop() is called', async () => {
+    const dataDir = await makeDataDir();
+    const isSessionArchived = vi.fn().mockResolvedValue(false);
+    const { runtime, openCode } = await createRuntime({ dataDir, quietMs: 5, settleRecheckMs: 5, archiveSweepMs: 25, isSessionArchived });
+    openCode.state.sessions.ses_child.metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } };
+    openCode.state.records.ses_child = [user(1), assistant('Done', 2), idle('succeeded', 3)];
+    runtime.start();
+
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 1, afterIdleId: null });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toHaveLength(1));
+
+    runtime.stop();
+    const callsAfterStop = isSessionArchived.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(isSessionArchived.mock.calls.length).toBe(callsAfterStop);
+  });
 });

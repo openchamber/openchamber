@@ -9,6 +9,8 @@ interface StoreOptions {
   readFile: () => Promise<DispatchEntry[]>;
   version: number;
   maxEntries: number;
+  isLocallyBusy?: (sessionId: string) => boolean;
+  resolveActive?: () => Promise<ReadonlySet<string> | null>;
 }
 
 interface Change {
@@ -20,7 +22,15 @@ interface Change {
 const samePair = (left: DispatchEntry, right: DispatchEntry) =>
   left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId;
 
-export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries }: StoreOptions) {
+export function createDispatchResultStore({
+  filePath,
+  entries,
+  readFile,
+  version,
+  maxEntries,
+  isLocallyBusy,
+  resolveActive,
+}: StoreOptions) {
   const saved = new Map<string, DispatchEntry>();
   const planned = new Map<string, Change>();
   let loadPromise: Promise<void> | undefined;
@@ -83,22 +93,73 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
     return write;
   };
 
+  const isEvictableIdleFollower = (candidate: DispatchEntry, active: ReadonlySet<string>) =>
+    Boolean(candidate.follow)
+    && !candidate.awaitingTurn
+    && !candidate.messageId
+    && !candidate.held
+    && !candidate.outgoing
+    && !candidate.targetIdleId
+    && !candidate.watching
+    && candidate.afterIdleId != null
+    && !(isLocallyBusy?.(candidate.sessionId))
+    && !active.has(candidate.sessionId);
+
   const register = (entry: DispatchEntry) => enqueue(async () => {
-    const { follower, evicted } = await update((latest, next) => {
+    const hasLocalFollower = Array.from(entries.values()).some((candidate) => candidate.follow && samePair(candidate, entry));
+    let active: ReadonlySet<string> | null | undefined = !hasLocalFollower && entries.size >= maxEntries
+      ? (resolveActive ? await resolveActive() : new Set<string>())
+      : undefined;
+
+    type RegisterOutcome =
+      | { kind: 'needs-probe' }
+      | { kind: 'done'; follower: DispatchEntry; evicted: DispatchEntry[] };
+
+    const tryRegister = (activeSet: ReadonlySet<string> | null | undefined): Promise<RegisterOutcome> => update((latest, next): RegisterOutcome => {
       const follower = Array.from(latest.values()).find((candidate) => candidate.follow && samePair(candidate, entry));
-      if (follower) return { follower, evicted: [] };
+      if (follower) {
+        const updated = follower.awaitingTurn ? follower : { ...follower, awaitingTurn: true as const };
+        if (updated !== follower) next.set(follower.id, updated);
+        return { kind: 'done', follower: updated, evicted: [] };
+      }
+      const needed = latest.size - maxEntries + 1;
+      if (needed > 0) {
+        if (activeSet === undefined) return { kind: 'needs-probe' };
+        const evictable = activeSet === null
+          ? []
+          : Array.from(latest.values())
+              .filter((candidate) => isEvictableIdleFollower(candidate, activeSet))
+              .sort((left, right) => left.dispatchedAt - right.dispatchedAt);
+        if (evictable.length < needed) {
+          console.warn(`[dispatch-results] cannot register ${entry.sessionId} for ${entry.parentSessionId}: ${latest.size}/${maxEntries} entries are active or awaiting delivery (${evictable.length} idle follower(s) evictable, need ${needed}${activeSet === null ? ', activity probe unavailable' : ''})`);
+          throw new Error('too many sessions are reporting back already');
+        }
+        const evicted = evictable.slice(0, needed);
+        for (const stale of evicted) next.delete(stale.id);
+        next.set(entry.id, entry);
+        return { kind: 'done', follower: entry, evicted };
+      }
       next.set(entry.id, entry);
-      const evicted = Array.from(next.values())
-        .sort((left, right) => Number(Boolean(left.follow)) - Number(Boolean(right.follow)) || left.dispatchedAt - right.dispatchedAt)
-        .slice(0, Math.max(0, next.size - maxEntries));
-      if (evicted.includes(entry)) throw new Error('too many sessions are reporting back already');
-      for (const stale of evicted) next.delete(stale.id);
-      return { follower: entry, evicted };
+      return { kind: 'done', follower: entry, evicted: [] };
     });
-    if (!entries.has(follower.id)) adopt(follower.id, follower);
+
+    let outcome = await tryRegister(active);
+    if (outcome.kind === 'needs-probe') {
+      active = resolveActive ? await resolveActive() : new Set<string>();
+      outcome = await tryRegister(active);
+    }
+    if (outcome.kind !== 'done') throw new Error('Dispatch results registration did not complete');
+
+    const { follower, evicted } = outcome;
+    if (!entries.has(follower.id) || isDeepStrictEqual(entries.get(follower.id), saved.get(follower.id))) {
+      adopt(follower.id, follower);
+    } else {
+      remember(follower.id, follower);
+    }
     for (const stale of evicted) {
       if (isDeepStrictEqual(entries.get(stale.id), saved.get(stale.id))) adopt(stale.id, undefined);
-      console.warn(`[dispatch-results] too many pending results; no longer waiting on ${stale.sessionId} for ${stale.parentSessionId}`);
+      else remember(stale.id, undefined);
+      console.warn(`[dispatch-results] evicting idle follower ${stale.sessionId} for ${stale.parentSessionId} (dispatchedAt=${stale.dispatchedAt}) to stay within ${maxEntries} entries`);
     }
     return { id: follower.id };
   });

@@ -21,6 +21,7 @@ const MESSAGE_PAGE_LIMIT = 50;
 const MAX_FOLLOWED_DELIVERIES = 5;
 const WAIT_CHECK_MS = 60_000;
 const WAIT_GRACE_MS = 30_000;
+const ARCHIVE_SWEEP_MS = 5 * 60_000;
 
 const DISPATCH_RESULT_SOURCE = 'openchamber-session';
 
@@ -40,6 +41,7 @@ const entrySchema = z.object({
   afterIdleId: afterIdleSchema.optional(),
   messageId: messageIdSchema.optional(),
   follow: z.literal(true).optional(),
+  awaitingTurn: z.literal(true).optional(),
   targetIdleId: z.string().min(1).optional(),
   held: z.object({ since: timeSchema, bodies: z.array(z.string()).min(1) }).optional(),
   watching: z.literal(true).optional(),
@@ -88,7 +90,12 @@ const deletedEventSchema = z.object({
   properties: z.object({ sessionID: z.string().min(1) }),
 });
 
-const dispatchEventSchema = z.union([deletedEventSchema, statusEventSchema]);
+const archivedEventSchema = z.object({
+  type: z.literal('session.archived'),
+  properties: z.object({ sessionID: z.string().min(1) }),
+});
+
+const dispatchEventSchema = z.union([deletedEventSchema, archivedEventSchema, statusEventSchema]);
 const errorCodeSchema = z.object({ code: z.string() });
 
 export type DispatchEntry = z.infer<typeof entrySchema>;
@@ -133,6 +140,7 @@ export interface DispatchResultsOptions {
   settleRecheckMs?: number;
   waitCheckMs?: number;
   waitGraceMs?: number;
+  archiveSweepMs?: number;
   ownWorkSources?: () => OwnWorkSources;
 }
 
@@ -264,6 +272,7 @@ export function createDispatchResultsRuntime({
   settleRecheckMs = SETTLE_RECHECK_MS,
   waitCheckMs = WAIT_CHECK_MS,
   waitGraceMs = WAIT_GRACE_MS,
+  archiveSweepMs = ARCHIVE_SWEEP_MS,
   ownWorkSources,
 }: DispatchResultsOptions) {
   const filePath = path.join(dataDir, FILE_NAME);
@@ -275,6 +284,8 @@ export function createDispatchResultsRuntime({
   const failures = new Map<string, number>();
   const settleChecks = new Map<string, number>();
   const ticking = new Set<string>();
+  let sweepTimer: ReturnType<typeof setInterval> | null = null;
+  let sweeping = false;
 
   const readFile = async () => {
     let raw;
@@ -300,7 +311,20 @@ export function createDispatchResultsRuntime({
     return stored.entries.map((entry) => parsedData(entrySchema.safeParse(entry))).filter((entry) => entry !== null);
   };
 
-  const { load, register: saveRegistration, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES });
+  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
+
+  const { load, register: saveRegistration, persist, flush } = createDispatchResultStore({
+    filePath,
+    entries,
+    readFile,
+    version: FILE_VERSION,
+    maxEntries: MAX_ENTRIES,
+    isLocallyBusy: (sessionId) => timers.has(sessionId) || ticking.has(sessionId),
+    resolveActive: async () => {
+      const statuses = await activityProbe.fetchActiveSessionStatuses();
+      return statuses === null ? null : new Set(Object.keys(statuses));
+    },
+  });
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;
@@ -323,24 +347,34 @@ export function createDispatchResultsRuntime({
     return parsedData(schema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null))));
   };
 
-  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
+  const readSessionOwner = async (sessionId: string): Promise<{ archived: boolean; ownerId: string | null; title: string } | 'deleted' | null> => {
+    const archivedLocally = (await Promise.resolve(isSessionArchived(sessionId)).catch(() => false)) === true;
+    try {
+      const session = await openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}`, sessionRecordSchema);
+      if (!session) return null;
+      const archived = archivedLocally || Boolean(session.time?.archived);
+      const ownerId = archived ? null : ownerLinkSchema.safeParse(session.metadata).data?.openchamber.parentID ?? null;
+      return { archived, ownerId, title: session.title?.trim() ?? '' };
+    } catch (error) {
+      if (hasStatus(error) && error.status === 404) return 'deleted';
+      return null;
+    }
+  };
 
   const readWatchedSession = async (sessionId: string): Promise<WatchedSession | null> => {
     const statuses = await activityProbe.fetchActiveSessionStatuses();
     if (!statuses) return null;
-    const encoded = encodeURIComponent(sessionId);
+    const owner = await readSessionOwner(sessionId);
+    if (owner === 'deleted') return { kind: 'deleted' };
+    if (!owner) return null;
+    const active = new Set(Object.keys(statuses));
+    if (statuses[sessionId]) return { kind: 'running', title: owner.title, ownerId: owner.ownerId, active };
     try {
-      const session = await openCodeRequest(`/api/session/${encoded}`, sessionRecordSchema);
-      if (!session) return null;
-      const ownerId = session.time?.archived ? null : ownerLinkSchema.safeParse(session.metadata).data?.openchamber.parentID ?? null;
-      const title = session.title?.trim() ?? '';
-      const active = new Set(Object.keys(statuses));
-      if (statuses[sessionId]) return { kind: 'running', title, ownerId, active };
-      const page = await openCodeRequest(`/api/session/${encoded}/message`, messagePageSchema, {
+      const page = await openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/message`, messagePageSchema, {
         query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
       });
       if (!page) return null;
-      return { kind: 'ended', title, records: page.data, ownerId, active };
+      return { kind: 'ended', title: owner.title, records: page.data, ownerId: owner.ownerId, active };
     } catch (error) {
       if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
       return null;
@@ -463,6 +497,10 @@ export function createDispatchResultsRuntime({
       }
       const follower = kept.get(entry.parentSessionId);
       if (follower) {
+        if (entry.awaitingTurn && !follower.awaitingTurn) {
+          follower.awaitingTurn = true;
+          if (!changed.includes(follower.id)) changed.push(follower.id);
+        }
         entries.delete(entry.id);
         changed.push(entry.id);
         continue;
@@ -486,6 +524,7 @@ export function createDispatchResultsRuntime({
       entries.delete(entry.id);
     } else {
       entry.afterIdleId = cursor;
+      delete entry.awaitingTurn;
       delete entry.messageId;
       delete entry.targetIdleId;
       delete entry.held;
@@ -646,7 +685,7 @@ export function createDispatchResultsRuntime({
     const at = parsedData(timeSchema.safeParse(dispatchedAt));
     if (at === null) throw new TypeError('dispatchedAt must be a timestamp');
     await load();
-    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at };
+    const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at, awaitingTurn: true };
     const baseline = afterIdleSchema.safeParse(afterIdleId);
     if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
     const registration = await saveRegistration(entry);
@@ -672,6 +711,13 @@ export function createDispatchResultsRuntime({
       return;
     }
 
+    const archived = parsedData(archivedEventSchema.safeParse(payload));
+    if (archived) {
+      const archivedSessionId = archived.properties.sessionID;
+      if (pendingFor(archivedSessionId).length > 0) arm(archivedSessionId);
+      return;
+    }
+
     const status = parsedData(statusEventSchema.safeParse(payload));
     if (!status) return;
     const sessionId = status.properties.sessionID;
@@ -694,11 +740,52 @@ export function createDispatchResultsRuntime({
     }
   };
 
+  const clearSweep = () => {
+    if (sweepTimer) {
+      clearInterval(sweepTimer);
+      sweepTimer = null;
+    }
+  };
+
+  const sweepArchivedFollowers = async () => {
+    if (stopped || sweeping) return;
+    sweeping = true;
+    try {
+      const followerSessions = new Set<string>();
+      for (const entry of entries.values()) {
+        if (entry.follow && !ticking.has(entry.sessionId)) {
+          followerSessions.add(entry.sessionId);
+        }
+      }
+      for (const sessionId of followerSessions) {
+        if (stopped) return;
+        if (ticking.has(sessionId)) continue;
+        const followers = pendingFor(sessionId).filter((entry) => entry.follow);
+        if (followers.length === 0) continue;
+        const owner = await readSessionOwner(sessionId);
+        if (owner === 'deleted' || (owner !== null && (owner.archived || followers.some((entry) => entry.parentSessionId !== owner.ownerId)))) {
+          arm(sessionId);
+        }
+      }
+    } finally {
+      sweeping = false;
+    }
+  };
+
   const start = () => {
     const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
     const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
       if (status?.type === 'connect') reconcileAll();
     });
+    if (archiveSweepMs > 0 && !stopped) {
+      clearSweep();
+      sweepTimer = setInterval(() => {
+        sweepArchivedFollowers().catch((cause: unknown) => {
+          console.warn('[dispatch-results] archive sweep failed:', (hasMessage(cause) ? cause.message : undefined) ?? cause);
+        });
+      }, archiveSweepMs);
+      sweepTimer.unref?.();
+    }
     void load()
       .then(() => {
         if (entries.size > 0) console.log(`[dispatch-results] restored ${entries.size} pending result(s)`);
@@ -708,6 +795,7 @@ export function createDispatchResultsRuntime({
         console.warn('[dispatch-results] failed to load pending results:', (hasMessage(cause) ? cause.message : undefined) ?? cause);
       });
     return () => {
+      clearSweep();
       unsubscribeEvent();
       unsubscribeStatus();
     };
@@ -715,6 +803,7 @@ export function createDispatchResultsRuntime({
 
   const stop = () => {
     stopped = true;
+    clearSweep();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
   };

@@ -694,9 +694,11 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       await dispatchResults.register(registration);
       return { status: 'pending', note: RESULT_PENDING_NOTE };
     } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.warn(`[openchamber-control] failed to schedule result delivery from ${result.sessionId} to ${parentSessionID}: ${detail}`);
       return {
         status: 'not-scheduled',
-        reason: `The session runs, but its result will not be delivered: ${error instanceof Error ? error.message : String(error)}. Read it later with session.messages if the user asks.`,
+        reason: `The session runs, but automatic result delivery was NOT scheduled (${detail}). You will NOT be resumed automatically; the earlier do-not-poll rule does not apply here — check its status with session.status and read its result with session.messages when needed.`,
       };
     }
   };

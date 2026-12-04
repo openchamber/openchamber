@@ -70,7 +70,7 @@ its optional runtime behavior; passing `undefined` preserves the existing timeou
 
 ## Entry and persistence
 
-`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, follow?, targetIdleId?, held?, watching?, outgoing? }` in
+`{ id, parentSessionId, sessionId, dispatchedAt, afterIdleId?, messageId?, follow?, awaitingTurn?, targetIdleId?, held?, watching?, outgoing? }` in
 `<data-dir>/dispatch-results.json`, written atomically through a serialized
 write chain, owner-readable only. A file lock serializes writers across server
 processes. Each write updates only the entries changed by that operation and
@@ -83,7 +83,11 @@ coming. A failed write leaves the chain running for the next one. A missing file
 is nothing pending; a file that is not JSON or has no `entries` array is moved
 aside as `dispatch-results.json.corrupt-<timestamp>`; a failed read keeps writes off
 until a load succeeds; one malformed entry is dropped alone. At most 200
-entries, oldest dropped with a warning.
+entries: when full, only idle followers that have already delivered their turn
+and have no pending delivery, hold, watch, or active work are evicted (oldest
+first, logged with a warning after persistence succeeds); new entries, one-shot
+entries, active sessions, and entries awaiting delivery are never evicted, and
+registration is refused when no idle follower can be evicted.
 
 Timers, retry counts and the in-flight guard are memory only: after a restart
 `start()` re-arms every watched session from a fresh tick.
@@ -184,14 +188,26 @@ idle record it covers (`targetIdleId`); a retry after a crash resends exactly
 those turns under that id, so OpenCode's 409 acknowledges them, and newer
 turns follow under a new id in the same tick. When the link goes (the user
 took the session over) or the session is archived, the follower is dropped
-without sending what came after; a parent that answers 404 drops it too; a
-deleted session still reports that it stopped. A session record that does
+without sending what came after (any held turns are flushed first); a parent
+that answers 404 drops it too; a deleted session still reports that it stopped.
+A `session.archived` hub event arms the session immediately so its follower is
+flushed and dropped without waiting for another turn; a periodic archive sweep
+(`archiveSweepMs`, default 5 minutes) also checks idle followers against local
+archive state and OpenCode session metadata so archived, unlinked, or deleted
+children do not linger. A session record that does
 not parse is a failed read and retries, never a lost link. A hand-over
 registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
-began is the baseline). Over 200 entries, one-answer entries, the new one
-included, are evicted before followers; a registration that does not survive
-that is refused and the tool says no result is coming. An entry stored before
+began is the baseline). Every registration sets `awaitingTurn` on the new entry
+(or on an existing follower for that parent and session), and `sendFollowed`
+clears `awaitingTurn` once the turn is delivered. Over 200 entries, only idle
+followers that are not `awaitingTurn`, have delivered at least one turn
+(`afterIdleId != null`), have no `messageId`, `targetIdleId`, `held`, `watching`,
+or `outgoing` state, have no pending timer or in-flight tick, and are not active
+in OpenCode are evicted (oldest first); new entries, one-shot entries, and
+entries awaiting delivery or active are never evicted, and when all 200 entries
+are busy or pending, registration is refused and the tool says no result is
+coming. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.

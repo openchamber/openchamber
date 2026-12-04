@@ -2193,10 +2193,19 @@ describe('returning a dispatched session result', () => {
   it('reports a failed registration instead of claiming the result is coming', async () => {
     const { service, dispatchResults } = createReturningService();
     dispatchResults.register.mockRejectedValue(new Error('disk full'));
-    const result = await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Again', returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await service.execute('session.send', { sessionId: 'ses_child', prompt: 'Again', returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });
 
-    expect(result.resultDelivery).toEqual({ status: 'not-scheduled', reason: expect.stringContaining('disk full') });
-    expect(result).not.toHaveProperty('baselineAssistantMessageId');
+      expect(result.resultDelivery).toEqual({ status: 'not-scheduled', reason: expect.stringContaining('disk full') });
+      expect(result.resultDelivery.reason).toContain('NOT be resumed automatically');
+      expect(result.resultDelivery.reason).toContain('the earlier do-not-poll rule does not apply here');
+      expect(result.resultDelivery.reason).toContain('session.messages');
+      expect(warn).toHaveBeenCalledWith('[openchamber-control] failed to schedule result delivery from ses_child to ses_parent: disk full');
+      expect(result).not.toHaveProperty('baselineAssistantMessageId');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it.each([
