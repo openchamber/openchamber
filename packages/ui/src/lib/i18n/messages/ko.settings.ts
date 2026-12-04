@@ -1412,6 +1412,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label': '추론 변형 순환',
   'settings.openchamber.keyboardShortcuts.action.save_file.label': '파일 저장',
   'settings.openchamber.keyboardShortcuts.action.find_in_file.label': '찾기',
+  'settings.openchamber.keyboardShortcuts.action.find_in_files.label': '파일에서 찾기',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_once.label': '권한 한 번 허용',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_always.label': '권한 항상 허용',
   'settings.openchamber.keyboardShortcuts.action.permission_deny.label': '권한 거부',

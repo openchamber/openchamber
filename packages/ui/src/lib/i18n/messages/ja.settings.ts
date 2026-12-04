@@ -1445,6 +1445,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label': '思考バリアント切り替え',
   'settings.openchamber.keyboardShortcuts.action.save_file.label': 'ファイルを保存',
   'settings.openchamber.keyboardShortcuts.action.find_in_file.label': '検索',
+  'settings.openchamber.keyboardShortcuts.action.find_in_files.label': 'ファイル内を検索',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_once.label': '権限を今回のみ許可',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_always.label': '権限を常に許可',
   'settings.openchamber.keyboardShortcuts.action.permission_deny.label': '権限を拒否',

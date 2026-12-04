@@ -1407,6 +1407,7 @@ export const settingsDict = {
   'settings.openchamber.keyboardShortcuts.action.cycle_thinking_variant.label': 'Düşünme varyantını değiştir',
   'settings.openchamber.keyboardShortcuts.action.save_file.label': 'Dosyayı kaydet',
   'settings.openchamber.keyboardShortcuts.action.find_in_file.label': 'Bul',
+  'settings.openchamber.keyboardShortcuts.action.find_in_files.label': 'Dosyalarda ara',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_once.label': 'İzne bir kez onay ver',
   'settings.openchamber.keyboardShortcuts.action.permission_allow_always.label': 'İzne her zaman onay ver',
   'settings.openchamber.keyboardShortcuts.action.permission_deny.label': 'İzni reddet',

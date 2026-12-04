@@ -43,6 +43,11 @@ This folder owns runtime-independent controls and their Base UI integration, inc
   group with its own paging.
 - An archived session or message hit opens through `openSessionLink`, which
   selects the session and leaves it archived.
+- The find-in-files palette (`FileContentSearchPalette`, `mod+k f`) is its own
+  overlay and does not open the Files tab. It searches the current session's
+  effective directory and opens a hit at its line in the context panel. Its own
+  input-row toggles add hidden files, gitignored files and regular-expression
+  matching; those choices start off and do not follow the Files tree's settings.
 - Icon actions over a document (the Files editor, a plan, a page, image or diagram in the chat, diff headers) use `ToolbarButton` from `action-toolbar.tsx`: 24px, a 14px icon, colour-only hover, the selection fill while a toggle is on, faded while disabled. A toggle keeps one icon and one label naming the option; the fill says whether it is on.
 - `ActionToolbar` takes the actions a document has, which depend on what the document is and never on its mode, so a mode switch moves no button. Its groups sit apart by space; with `fold`, unpinned actions move into "More actions" from the end of the row while it does not fit, after `start` gave up its width.
 - `Textarea` offers emoji on `:` in both modes (`components/emoji/`, placed by `components/inline-picker/`); its forwarded ref is the textarea element itself.
@@ -176,6 +181,10 @@ Commands, Settings pages and projects match word starts, and English Settings ti
 ### Why palette file search excludes nested worktree copies
 
 Nested worktrees hold duplicate project files that usually lead to the wrong copy. Filtering them consumes result slots, so the request limit increases when exclusions exist; without a query, already-open files come first because switching between them is the common use.
+
+### Why find in files owns its scope instead of following the Files tree
+
+Those toggles describe what the user wants to browse, and a repository showing hidden and ignored folders can hold gigabytes of build output and dependency trees. The palette starts from tracked, non-hidden files and offers its own hidden and ignored toggles, so a search from any surface does not inherit a multi-gigabyte scan unless the user asks for it. Browsing those folders stays in the Files tab, where the same toggles already control its own search.
 
 ### Why message search avoids unsupported empty claims
 

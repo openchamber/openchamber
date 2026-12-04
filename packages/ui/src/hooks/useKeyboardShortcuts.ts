@@ -70,11 +70,13 @@ const dropdownTargetSelector = [
 function hasOverlayOpen(): boolean {
   const state = useUIStore.getState();
   return state.isCommandPaletteOpen
+    || state.isFileContentSearchOpen
     || state.isHelpDialogOpen
     || state.isProjectActionsDialogOpen
     || state.isSessionSwitcherOpen
     || state.isAboutDialogOpen
     || state.isSettingsDialogOpen
+    || state.isTimelineDialogOpen
     || state.runOverviewKey !== null
     || state.isImagePreviewOpen;
 }
@@ -165,19 +167,7 @@ export const useKeyboardShortcuts = () => {
     },
     toggle_prompt_navigator: () => {
       const state = useUIStore.getState();
-      const hasOverlay = state.isSettingsDialogOpen
-        || state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen
-        || state.isTimelineDialogOpen
-        || state.runOverviewKey !== null
-        || state.isImagePreviewOpen;
-      if (
-        !state.promptNavigatorEnabled
-        || state.isMobile
-        || hasOverlay
-      ) {
+      if (!state.promptNavigatorEnabled || state.isMobile || hasOverlayOpen()) {
         return false;
       }
       state.togglePromptNavigatorPanel();
@@ -257,14 +247,9 @@ export const useKeyboardShortcuts = () => {
     cycle_agent: (event) => {
       if (hasActiveBtwComposer()) return false;
       const state = useUIStore.getState();
-      const hasOverlay = state.isSettingsDialogOpen
-        || state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen;
       const isChatInputTarget = event.target instanceof Element
         && Boolean(event.target.closest('[data-chat-input="true"]'));
-      if (hasOverlay || !isChatInputTarget) return false;
+      if (hasOverlayOpen() || !isChatInputTarget) return false;
       const combo = getEffectiveShortcutCombo('cycle_agent', state.shortcutOverrides);
       const backward = combo && !combo.includes('shift') ? normalizeCombo(`shift+${combo}`) : '';
       const direction = backward && eventMatchesShortcut(event, backward) ? -1 : 1;
@@ -290,21 +275,12 @@ export const useKeyboardShortcuts = () => {
     open_model_selector: () => {
       if (hasActiveBtwComposer()) return false;
       const state = useUIStore.getState();
-      const hasOverlay = state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen;
-      if (state.isSettingsDialogOpen || hasOverlay) return false;
+      if (hasOverlayOpen()) return false;
       state.setModelSelectorOpen(!state.isModelSelectorOpen);
     },
     cycle_thinking_variant: () => {
       if (hasActiveBtwComposer()) return false;
-      const state = useUIStore.getState();
-      const hasOverlay = state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isAboutDialogOpen;
-      if (state.isSettingsDialogOpen || hasOverlay) return false;
+      if (hasOverlayOpen()) return false;
       if (!cycleThinkingVariant(useSessionUIStore.getState().currentSessionId)) return false;
     },
     cycle_favorite_model_forward: () => cycleFavoriteModel(1),
@@ -316,15 +292,7 @@ export const useKeyboardShortcuts = () => {
     },
     toggle_dictation: () => {
       if (hasActiveBtwComposer()) return false;
-      const state = useUIStore.getState();
-      if (
-        state.isCommandPaletteOpen
-        || state.isHelpDialogOpen
-        || state.isSessionSwitcherOpen
-        || state.isSettingsDialogOpen
-      ) {
-        return false;
-      }
+      if (hasOverlayOpen()) return false;
       window.dispatchEvent(new CustomEvent('openchamber:dictation-toggle'));
     },
     abort_run: () => {
@@ -341,11 +309,7 @@ export const useKeyboardShortcuts = () => {
   function cycleFavoriteModel(delta: number): boolean | void {
     if (hasActiveBtwComposer()) return false;
     const state = useUIStore.getState();
-    const hasOverlay = state.isCommandPaletteOpen
-      || state.isHelpDialogOpen
-      || state.isSessionSwitcherOpen
-      || state.isAboutDialogOpen;
-    if (state.isSettingsDialogOpen || hasOverlay) return false;
+    if (hasOverlayOpen()) return false;
     const config = useConfigStore.getState();
     const next = getNextFavoriteModel(
       state.favoriteModels,

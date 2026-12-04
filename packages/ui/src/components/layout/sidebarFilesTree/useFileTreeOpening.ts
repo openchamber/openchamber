@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { INTERNAL_FILE_PATH_TYPE } from '@/components/chat/composer/attachments/dataTransfer';
+import { openFileContentSearchMatch } from '@/components/views/files/openFileContentSearchMatch';
 import { fileContentMatchKey } from '@/components/views/files/useFileContentSearch';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { FileContentSearchMatch } from '@/lib/api/types';
@@ -36,16 +37,19 @@ export const useFileTreeOpening = ({ root, panelRoot }: { root: string; panelRoo
   const handleOpenMatch = React.useCallback(async (match: FileContentSearchMatch, options?: { pin?: boolean }) => {
     if (!root) return;
 
-    const openValidation = await validateContextFileOpen(files, match.path, { directory: root });
-    if (!openValidation.ok) {
-      toastContextFileOpenFailure(match.path, openValidation);
-      return;
-    }
+    const opened = await openFileContentSearchMatch({
+      files,
+      directory: root,
+      panelDirectory: panelRoot,
+      match,
+      preview: !options?.pin && !useUIStore.getState().isMobile,
+      openContextFileAtLine,
+    });
+    if (!opened) return;
 
     setSelectedPath(root, match.path);
     addOpenPath(root, match.path);
     setOpenedMatch({ path: match.path, key: fileContentMatchKey(match) });
-    openContextFileAtLine(panelRoot, match.path, match.line, match.column, { preview: !options?.pin && !useUIStore.getState().isMobile });
   }, [addOpenPath, files, openContextFileAtLine, panelRoot, root, setSelectedPath]);
 
   const handleMatchDragStart = React.useCallback((event: React.DragEvent<HTMLButtonElement>, match: FileContentSearchMatch) => {

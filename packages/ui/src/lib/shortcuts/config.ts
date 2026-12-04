@@ -437,6 +437,12 @@ const SHORTCUT_GROUPS = {
         'settings.openchamber.keyboardShortcuts.action.open_command_palette.label',
     },
     {
+      id: 'find_in_files',
+      defaultBinding: 'mod+k f',
+      customizable: true,
+      settingsLabelKey: 'settings.openchamber.keyboardShortcuts.action.find_in_files.label',
+    },
+    {
       id: 'open_settings',
       defaultBinding: 'mod+comma',
       customizable: true,
