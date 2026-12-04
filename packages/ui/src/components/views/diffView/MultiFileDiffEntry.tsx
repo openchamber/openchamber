@@ -30,6 +30,8 @@ import { useWholeFileComment, WholeFileCommentButton } from '@/components/commen
 import type { FileEntry, DiffContextMode, DiffData, DiffLoadFailure, ComparisonDiffResult, DiffFindReveal } from './types';
 import { toAbsolutePath, createTextDiffDataFromPatch, comparisonResultDiffData, formatDiffTotals } from './diffData';
 import { InlineDiffViewer } from './InlineDiffViewer';
+import { isDesktopShell } from '@/lib/desktop';
+import { ZoneClosingContext } from '@/components/layout/zoneInteractiveContext';
 import { NestedRepositoryChanges } from './NestedRepositoryChanges';
 import { LARGE_DIFF_CHANGED_LINES, FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
 
@@ -164,6 +166,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     const fullAwaitsApproval = comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' && approvedFull !== comparisonDiff;
     const renderLarge = comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' ? !fullAwaitsApproval : forceRenderLarge;
     const [hasUnsavedComment, setHasUnsavedComment] = React.useState(false);
+    const zoneClosing = React.useContext(ZoneClosingContext);
     const [localDiffData, setLocalDiffData] = React.useState<DiffData | null>(null);
     const [stagedDiffData, setStagedDiffData] = React.useState<DiffData | null>(null);
     const [contextExpansion, setContextExpansion] = React.useState<ContextExpansionRequest | null>(null);
@@ -712,6 +715,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                                 renderSideBySide={renderSideBySide}
                                 wrapLines={wrapLines}
                                 hideWhitespace={hideWhitespace}
+                                suspended={isDesktopShell() ? !visible && !zoneClosing && !hasUnsavedComment : undefined}
                                 hunkActions={diffHunkActions}
                                 onExpandContextRequest={canLoadFullFile ? setContextExpansion : undefined}
                                 pendingContextExpansion={contextExpansion}

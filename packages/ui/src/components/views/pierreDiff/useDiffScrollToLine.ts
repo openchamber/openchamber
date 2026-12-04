@@ -12,6 +12,7 @@ import type { SharedVirtualizer } from './sharedVirtualizer';
 import type { DiffAnnotation } from './types';
 
 interface ScrollToLineInput {
+  pendingCodeScrollRef: RefObject<number | null>;
   fileDiff: FileDiffMetadata | undefined;
   diffInstanceRef: RefObject<PierreFileDiff<DiffAnnotation> | null>;
   diffContainerRef: RefObject<HTMLDivElement | null>;
@@ -20,6 +21,7 @@ interface ScrollToLineInput {
 }
 
 export const useDiffScrollToLine = ({
+  pendingCodeScrollRef,
   fileDiff,
   diffInstanceRef,
   diffContainerRef,
@@ -45,6 +47,7 @@ export const useDiffScrollToLine = ({
       const root = getDiffShadowRoot(diffContainerRef.current);
       for (const row of root?.querySelectorAll(`[data-line="${lineNumber}"]`) ?? []) {
         if (!(row instanceof HTMLElement) || !rowMatchesSide(row, side)) continue;
+        pendingCodeScrollRef.current = null;
         const target = row.querySelector(`mark[${FIND_CURRENT_ATTR}]`) ?? row;
         target.scrollIntoView({ block: align === 'center' ? 'center' : 'start', inline: 'nearest' });
         return true;
@@ -64,7 +67,7 @@ export const useDiffScrollToLine = ({
     if (isRenderable()) return scrollNow();
     if (!fileDiff?.isPartial && oracleLine !== undefined) instance.revealLine(oracleLine);
     return false;
-  }, [diffContainerRef, diffInstanceRef, fileDiff, instanceVirtualizerRef, sharedVirtualizerRef]);
+  }, [diffContainerRef, diffInstanceRef, fileDiff, instanceVirtualizerRef, pendingCodeScrollRef, sharedVirtualizerRef]);
 
   return scrollToLine;
 };

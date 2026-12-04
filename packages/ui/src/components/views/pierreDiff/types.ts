@@ -30,6 +30,7 @@ export interface PierreDiffViewerProps {
   renderSideBySide: boolean;
   wrapLines?: boolean;
   layout?: 'fill' | 'inline';
+  suspended?: boolean;
   enableComments?: boolean;
   hideWhitespace?: boolean;
   hunkActions?: DiffHunkActions;
