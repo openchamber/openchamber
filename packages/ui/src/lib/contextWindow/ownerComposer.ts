@@ -1,7 +1,7 @@
 import type { ComposerReference } from '@/components/chat/composer/composerReferences';
 import type { ComposerReferenceHandoff } from '@/components/chat/composer/pendingComposerReferences';
 
-export type OwnerComposerWrite =
+type OwnerComposerWrite =
   | { kind: 'text'; text: string }
   | { kind: 'references'; references: ComposerReference[]; target: ComposerReferenceHandoff };
 

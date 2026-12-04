@@ -1,7 +1,7 @@
 import { commandPreview } from '@/lib/opencode/toolRowPreview';
 import { normalizeDisplayPath } from './toolPaths';
 
-export type ShellTokenKind =
+type ShellTokenKind =
     | 'plain'
     | 'command'
     | 'keyword'

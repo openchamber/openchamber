@@ -44,7 +44,7 @@ export const LEAD_NO_COLOR = 'none';
 
 const isLeadColorKey = (value: string): value is LeadColorKey => LEAD_COLOR_KEYS.some((key) => key === value);
 
-export const isLeadColor = (value: string): boolean => isLeadColorKey(value) || isHexColor(value);
+const isLeadColor = (value: string): boolean => isLeadColorKey(value) || isHexColor(value);
 
 export const leadColorValue = (color: string): string => (isLeadColorKey(color) ? `var(--syntax-${color})` : color);
 
