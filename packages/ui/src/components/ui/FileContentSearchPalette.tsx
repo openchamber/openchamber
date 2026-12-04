@@ -65,10 +65,11 @@ export const FileContentSearchPalette: React.FC = () => {
     setOpen(next);
   }, [setOpen]);
   const debouncedQuery = useDebouncedValue(query, 200);
+  const searchQuery = query === debouncedQuery ? debouncedQuery : '';
   const state = useFileContentSearch({
     searchContents: files.searchContents,
     directory,
-    query: debouncedQuery,
+    query: searchQuery,
     regex,
     includeHidden,
     respectGitignore: !includeIgnored,
