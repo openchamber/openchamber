@@ -18,7 +18,7 @@ import { z } from 'zod';
 import { ElectronSshManager } from './ssh-manager.mjs';
 import { collectLocalFileDiagnostics, collectSshBufferDiagnostics } from '@openchamber/web/server/lib/diagnostics/local-files.js';
 import { mutateDesktopSettings } from './settings-writer.mjs';
-import { captureQuakeRestoreState, persistMainWindowState } from './window-state.mjs';
+import { captureQuakeRestoreState, clearQuakeState, persistMainWindowState, quakeCloseSnapshot } from './window-state.mjs';
 import { createContextWindowController } from './context-window-controller.mjs';
 import { createClientTokenSharing } from './client-token-sharing.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
@@ -734,7 +734,7 @@ const writeWindowState = async (browserWindow) => {
   await persistMainWindowState({
     browserWindow,
     mainWindowId: state.mainWindow?.id,
-    quakeActive: state.quakeActive,
+    quakeActive: state.quakeActive, quakeSnapshot: quakeCloseSnapshot(browserWindow, state),
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     mutateSettingsRoot,
@@ -1995,7 +1995,8 @@ const ensureMiniChatFocusStampListener = () => {
   app.on('browser-window-focus', state.miniChatFocusListener);
 };
 
-const handleMiniChatGlobalShortcut = () => {
+const handleMiniChatGlobalShortcut = async () => {
+  await Promise.all(BrowserWindow.getAllWindows().map(backgroundWindowClose.waitForClose));
   const action = selectMiniChatGlobalShortcutAction(
     BrowserWindow.getAllWindows().map((browserWindow) => ({
       id: browserWindow.id,
@@ -2137,7 +2138,7 @@ const restoreNormalWindowFromQuake = () => {
 const backgroundWindowNotifications = createBackgroundWindowNotifications({ isLocal: isLocalRuntimeUrl, notify: maybeShowNativeNotification });
 const backgroundWindowClose = createBackgroundWindowClose({
   flushTimeoutMs: RENDERER_STORAGE_FLUSH_TIMEOUT_MS, persistGeometry: debounceWindowStatePersist, onBackgroundClose: backgroundWindowNotifications.start,
-  restoreNormalBounds: (window) => { if (window === state.mainWindow) restoreNormalWindowFromQuake(); },
+  shouldKeepApp: (closing) => BrowserWindow.getAllWindows().every((window) => window === closing || window.__ocIdleUpdate || window.__ocContextWindowOwnerId),
 });
 
 const handleQuakeModeGlobalShortcut = async () => {
@@ -2345,6 +2346,7 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
       mainWindowTrayActionsReady = false;
       mainWindowSessionLinkGate.documentReplaced();
       state.mainWindow = null;
+      clearQuakeState(state);
     }
     if (!backgroundWindowClose.keepsApp() && BrowserWindow.getAllWindows().every((window) => window.__ocIdleUpdate)) {
       if (process.platform !== 'darwin') {
@@ -2535,7 +2537,7 @@ const openMainWindow = async () => {
     return activateMainWindow(initialUrl, localOrigin, bootOutcome, { apiBaseUrl, clientToken, requestHeaders });
   }
 
-  const previous = backgroundWindowClose.keepsApp() ? backgroundWindowClose.previousMain() : null;
+  const previous = backgroundWindowClose.previousMain();
   if (previous?.url) {
     const { url, runtime } = targetForWindowReopen(previous, hostRoutingContext());
     return activateMainWindow(url, state.localOrigin, state.bootOutcome, runtime);
@@ -2668,7 +2670,7 @@ const openHostWindow = async (host, route = null, { reuseOpenWindow = false } = 
 };
 
 const clickDependencies = {
-  app, getMainWindow: () => state.mainWindow, showWindow, emitToWindow, openMainWindow, openHostWindow, hostRoutingContext, log,
+  app, getMainWindow: () => backgroundWindowClose.isClosing(state.mainWindow) ? null : state.mainWindow, showWindow, emitToWindow, openMainWindow: () => revealMainWindow(), openHostWindow, hostRoutingContext, log,
   isMainWindowReady: isMainWindowReadyForDeepLink,
 };
 const trackerItemClicks = createTrackerItemClicks(clickDependencies);
@@ -3983,7 +3985,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     }
 
     case 'desktop_set_window_runtime_key':
-      updateWindowRuntime(browserWindow, args, hostRoutingContext, backgroundWindowNotifications.start);
+      updateWindowRuntime(browserWindow, args, hostRoutingContext, backgroundWindowNotifications);
       return null;
 
     case 'desktop_clear_session_notifications': {
@@ -5224,7 +5226,8 @@ const dispatchTrayAction = async (action) => {
     return;
   }
 
-  if (action.type === 'toggle-main-window') {
+  if (action.type === 'toggle-main-window') return backgroundWindowClose.toggleTray(async () => {
+    await backgroundWindowClose.waitForClose(state.mainWindow);
     const target = (state.mainWindow && !state.mainWindow.isDestroyed())
       ? state.mainWindow
       : null;
@@ -5235,7 +5238,7 @@ const dispatchTrayAction = async (action) => {
     }
     await revealMainWindow();
     return;
-  }
+  });
 
   if (action.type === 'respond-permission' || action.type === 'mark-all-read') {
     const target = (state.mainWindow && !state.mainWindow.isDestroyed())

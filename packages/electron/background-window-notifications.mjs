@@ -32,8 +32,16 @@ async function readNotifications(stream, notify, ready) {
 
 export function createBackgroundWindowNotifications({ isLocal, notify }) {
   const connections = new Map();
+  const release = (owner, except) => {
+    for (const [key, entry] of connections) {
+      if (key === except || !entry.owners.delete(owner) || entry.owners.size || entry.retained) continue;
+      entry.controller.abort();
+      connections.delete(key);
+    }
+  };
   let configuredHosts = null;
   return {
+    release,
     stop() {
       for (const entry of connections.values()) entry.controller.abort();
       connections.clear();
@@ -46,15 +54,22 @@ export function createBackgroundWindowNotifications({ isLocal, notify }) {
         connections.delete(key);
       }
     },
-    start({ runtime, storage, runtimeKey }) {
-      if (!runtime?.apiBaseUrl || runtime.relayHostId || isLocal(runtime.apiBaseUrl)) return;
-      if (configuredHosts && isRemovedHost(runtimeKey, configuredHosts)) return;
+    start({ runtime, storage, runtimeKey, owner, retain = false }) {
+      if (!runtime?.apiBaseUrl || runtime.relayHostId || isLocal(runtime.apiBaseUrl)
+        || (configuredHosts && isRemovedHost(runtimeKey, configuredHosts))) return release(owner);
       const origin = URL.parse(runtime.apiBaseUrl);
-      if (!origin || !['http:', 'https:'].includes(origin.protocol)) return;
+      if (!origin || !['http:', 'https:'].includes(origin.protocol)) return release(owner);
       const key = runtimeKey || origin.href;
+      release(owner, key);
       const identity = JSON.stringify([runtime.apiBaseUrl, runtime.clientToken, runtime.requestHeaders]);
       const existing = connections.get(key);
-      if (existing?.identity === identity) return existing.ready.promise;
+      const owners = existing?.owners ?? new Set();
+      if (owner) owners.add(owner);
+      const retained = retain || (!owner && existing?.retained === true);
+      if (existing?.identity === identity) {
+        existing.retained = retained;
+        return existing.ready.promise;
+      }
       existing?.controller.abort();
       origin.pathname = `${origin.pathname.replace(/\/+$/, '')}/api/notifications/stream`;
       origin.search = '';
@@ -62,7 +77,7 @@ export function createBackgroundWindowNotifications({ isLocal, notify }) {
       const headers = new Headers(runtime.requestHeaders);
       if (runtime.clientToken) headers.set('authorization', `Bearer ${runtime.clientToken}`);
       headers.set('accept', 'text/event-stream');
-      const entry = { controller: new AbortController(), identity, ready: Promise.withResolvers(), live: false };
+      const entry = { controller: new AbortController(), identity, ready: Promise.withResolvers(), live: false, owners, retained };
       connections.set(key, entry);
       const { signal } = entry.controller;
       signal.addEventListener('abort', () => entry.ready.resolve(), { once: true });

@@ -7,7 +7,6 @@ test('closing flushes the renderer once and keeps the app alive before destroyin
   const close = createBackgroundWindowClose({
     flushTimeoutMs: 500,
     persistGeometry: () => calls.push('geometry'),
-    restoreNormalBounds: () => calls.push('bounds'),
   });
   let finishFlush;
   let finishDestroy;
@@ -27,7 +26,7 @@ test('closing flushes the renderer once and keeps the app alive before destroyin
   const event = { preventDefault: () => calls.push('prevent') };
   close.close(event, window);
   close.close(event, window);
-  expect(calls).toEqual(['prevent', 'bounds', 'geometry', 'prevent']);
+  expect(calls).toEqual(['prevent', 'geometry', 'prevent']);
   finishFlush();
   await destroyed;
   expect(calls.slice(-2)).toEqual(['storage', 'destroy']);
@@ -68,12 +67,14 @@ test('the direct notification stream is reused and becomes ready only after regi
   const encoder = new TextEncoder();
   let controller;
   let calls = 0;
+  let signal;
   const notifications = createBackgroundWindowNotifications({ isLocal: () => false, notify: delivered.resolve });
   const input = {
     runtime: { apiBaseUrl: 'https://new.example/prefix' },
     runtimeKey: 'host:switched',
     storage: {
-      fetch(url, { signal }) {
+      fetch(url, options) {
+        signal = options.signal;
         calls++;
         expect(url).toBe('https://new.example/prefix/api/notifications/stream');
         const body = new ReadableStream({
@@ -96,6 +97,10 @@ test('the direct notification stream is reused and becomes ready only after regi
     await ready;
     controller.enqueue(encoder.encode('data: {"type":"openchamber:notification","properties":{"title":"Question","sessionId":"ses_fixture"}}\n\n'));
     expect(await delivered.promise).toMatchObject({ title: 'Question', sessionId: 'ses_fixture', runtimeKey: 'host:switched' });
+    const owner = {};
+    expect(notifications.start({ ...input, owner })).toBe(ready);
+    notifications.start({ owner, runtime: null });
+    expect(signal.aborted).toBe(true);
   } finally {
     notifications.stop();
   }

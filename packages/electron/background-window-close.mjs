@@ -8,17 +8,23 @@ export const FLUSH_WINDOW_STATE = `(() => {
   return Promise.allSettled(pending).then(() => undefined);
 })()`;
 
-export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, restoreNormalBounds, onBackgroundClose }) => {
+export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, onBackgroundClose, shouldKeepApp = () => true }) => {
   const closing = new WeakMap();
   const deferredActions = [];
   let previousMain = null;
   let configuredHosts = null;
   let keepingApp = false;
+  let trayToggle = Promise.resolve();
 
   return {
     keepsApp: () => keepingApp,
     isClosing: (window) => closing.has(window),
     waitForClose: (window) => closing.get(window),
+    toggleTray(action) {
+      const next = trayToggle.then(action);
+      trayToggle = next.catch(() => {});
+      return next;
+    },
     openedMainWindow: () => { keepingApp = false; previousMain = null; },
     previousMain: () => previousMain,
     retainHosts(hosts) {
@@ -41,7 +47,7 @@ export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, r
       }
       if (closing.has(window)) return;
       if (keepApp) {
-        restoreNormalBounds(window);
+        window.__ocBackgroundClosing = true;
         persistGeometry(window, true);
       }
       const contents = window.webContents;
@@ -50,7 +56,7 @@ export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, r
       if (isMain) previousMain = configuredHosts && isRemovedHost(runtimeKey, configuredHosts) ? null : {
         url: contents.getURL(), runtime: { ...runtime, runtimeKey, explicitRuntime: true },
       };
-      const ready = keepApp && onBackgroundClose?.({ runtime, runtimeKey, storage });
+      const ready = keepApp && onBackgroundClose?.({ runtime, runtimeKey, storage, retain: true });
       let timeout;
       closing.set(window, Promise.race([
         Promise.allSettled([contents.executeJavaScript(FLUSH_WINDOW_STATE), ready]),
@@ -61,10 +67,7 @@ export const createBackgroundWindowClose = ({ flushTimeoutMs, persistGeometry, r
         try {
           storage.flushStorageData();
         } finally {
-          if (keepApp) {
-            keepingApp = true;
-            window.__ocBackgroundClosing = true;
-          }
+          if (keepApp) keepingApp ||= shouldKeepApp(window);
           window.destroy();
         }
       }).catch(() => undefined));
@@ -125,10 +128,14 @@ export function retainWindowRuntimes(hosts, windows, close, notifications) {
   }
 }
 
-export function updateWindowRuntime(window, args, context, startNotifications) {
+export function updateWindowRuntime(window, args, context, notifications) {
   if (!window || window.isDestroyed()) return;
+  if (!window.__ocNotificationOwner) {
+    window.__ocNotificationOwner = true;
+    window.once('closed', () => notifications.release(window));
+  }
   window.__ocRuntimeKey = readTrimmedString(args.runtimeKey);
   window.__ocPrivateRelay = args.privateRelay === true;
   window.__ocEffectiveRuntime = resolveClosingRuntime(window, context());
-  startNotifications({ runtime: window.__ocEffectiveRuntime, runtimeKey: window.__ocRuntimeKey, storage: window.webContents.session });
+  notifications.start({ runtime: window.__ocEffectiveRuntime, runtimeKey: window.__ocRuntimeKey, storage: window.webContents.session, owner: window });
 }
