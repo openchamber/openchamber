@@ -4,10 +4,9 @@ import { GUEST_BLOCK_HEIGHT_DEFAULT, GUEST_BLOCK_HEIGHT_MAX, type GuestBlockCall
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { useI18n } from '@/lib/i18n';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
+import { LazyPluginPaneWithOwnFallback } from '@/components/layout/LazyPluginPane';
 
 import type { ExtensionBlock } from './catalog';
-
-const PluginPane = React.lazy(() => import('@/components/layout/PluginPane').then((module) => ({ default: module.PluginPane })));
 
 const MIN_HEIGHT = 24;
 const REMEMBERED_MAX = 500;
@@ -71,7 +70,7 @@ export function ExtensionBlockFrame({ block, args, complete, answered, answer }:
       {complete && onScreen ? (
         <ErrorBoundary fallback={<BlockUnavailable />}>
           <React.Suspense fallback={null}>
-            <PluginPane mode={pluginModeFromId(block.guestId)} surface="block" block={pane} onResize={handleResize} />
+            <LazyPluginPaneWithOwnFallback mode={pluginModeFromId(block.guestId)} surface="block" block={pane} onResize={handleResize} />
           </React.Suspense>
         </ErrorBoundary>
       ) : null}

@@ -15,10 +15,11 @@ import { useI18n } from '@/lib/i18n';
 import { PROJECT_NOTE_BODY_MAX_LENGTH, type ProjectNote, type ProjectRef } from '@/lib/projectContextApi';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 
 const NOTE_SAVE_DEBOUNCE_MS = 400;
 
-const NoteEditor = React.lazy(() => import('./NoteEditor').then((module) => ({ default: module.NoteEditor })));
+const NoteEditor = lazyWithChunkRecovery(() => import('./NoteEditor').then((module) => ({ default: module.NoteEditor })));
 
 const PREVIEW_FADE_MIN_CHARS = 180;
 const PREVIEW_FADE_MIN_LINES = 4;
