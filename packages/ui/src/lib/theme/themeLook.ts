@@ -166,15 +166,15 @@ export function themeLookCss(theme: Theme, generate: (theme: Theme) => string): 
   return blocks.join('\n\n');
 }
 
-let lookSheet: CSSStyleSheet | null = null;
-let appliedCss: string | null = null;
+let look: { document: Document; sheet: CSSStyleSheet; css: string | null } | null = null;
 
 export function applyThemeLook(theme: Theme, generate: (theme: Theme) => string): void {
-  if (!('adoptedStyleSheets' in document)) return;
+  const view = document.defaultView;
+  if (!view || !('adoptedStyleSheets' in document)) return;
+  if (look?.document !== document) look = { document, sheet: new view.CSSStyleSheet(), css: null };
   const css = themeLookCss(theme, generate);
-  if (css === appliedCss) return;
-  appliedCss = css;
-  if (!lookSheet) lookSheet = new CSSStyleSheet();
-  lookSheet.replaceSync(css);
-  if (!document.adoptedStyleSheets.includes(lookSheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, lookSheet];
+  if (css === look.css) return;
+  look.css = css;
+  look.sheet.replaceSync(css);
+  if (!document.adoptedStyleSheets.includes(look.sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, look.sheet];
 }
