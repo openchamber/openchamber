@@ -505,7 +505,8 @@ phone's row (`MobileSessionRow`) puts it right before the title too, in its
 one-line and detailed layouts alike. A worktree's or space's work row with a
 lead in it shows that lead's face right before its title the same way, keeping
 the worktree icon in its slot, because a folded work row hides the lead's own
-row; a click on the work row opens the lead.
+row; a click on the work row opens the lead, and the row's menu has the
+lead's Appearance.
 The row's states are any session's: no count of workers. The face's color
 is the lead's identity, never a state: the row's state marks (running,
 unread, waiting on you, failed) keep their own slots and colors and never
@@ -712,9 +713,11 @@ its number (one line has no room for it; the mark's tooltip names it and a
 click opens it). It shows no date and no session
 count, like the rows around it: the room goes to the title. Every icon before a one-line title
 moves the hover mask in by its width (`--oc-actions-inset`), or the title's
-tail shows through the hover actions. A click opens the latest
-session that is not a review or a fork, else the latest of any kind, else a
-draft in the worktree (`works/workActions.ts`). Its hover actions are Track /
+tail shows through the hover actions. A click opens the work's lead when it
+has one, nested or not, else the latest session that is not a review or a
+fork, else the latest of any kind, else a draft in the worktree
+(`works/workActions.ts`). Track keeps the latest session as its target, so a
+pinned lead does not swallow it. Its hover actions are Track /
 Done, New chat and a menu with Rename task, Move to folder and Delete
 worktree. The row is highlighted while folded if the open session or draft is
 inside it, and also unfolded while the open draft there has no row yet (a

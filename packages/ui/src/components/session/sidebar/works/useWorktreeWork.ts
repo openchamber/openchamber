@@ -21,7 +21,7 @@ import { formatProjectLabel, isPathWithinProject, normalizePath } from '../utils
 import { refreshSpacesJourney, useSpaceTakesNoNewSession } from '@/lib/spaces/spaces-store';
 import { setSpaceTaskTitle } from '@/lib/spaces/spaces-api';
 import { spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
-import { collectWorkSessions, finishSpaceWork, finishWorktreeWork, isWorkInWork, pickWorkSessionToOpen, trackWork, type FinishWorktreeWorkOutcome } from './workActions';
+import { collectWorkSessions, finishSpaceWork, finishWorktreeWork, findWorkLead, isWorkInWork, pickLatestWorkSession, trackWork, type FinishWorktreeWorkOutcome } from './workActions';
 
 const CURRENT_SESSION = '\u0000session';
 
@@ -99,8 +99,10 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const ownName = space ? spaceName : branch;
   const label = (nameByBranch ? ownName ?? title : title ?? ownName) ?? group.label;
   const secondName = [title, ownName].find((name) => name && name !== label) ?? null;
-  const sessionToOpen = React.useMemo(() => pickWorkSessionToOpen(group.sessions), [group.sessions]);
-  const leadAvatar = getLeadAvatar(sessionToOpen);
+  const latestSession = React.useMemo(() => pickLatestWorkSession(group.sessions), [group.sessions]);
+  const leadSession = React.useMemo(() => findWorkLead(group.sessions), [group.sessions]);
+  const leadAvatar = getLeadAvatar(leadSession);
+  const sessionToOpen = leadSession ?? latestSession;
   const canRename = true;
   const canNewChat = !spaceTakesNoNewSession;
 
@@ -174,7 +176,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
       void finish(archiveOnDone && !pinned);
       return;
     }
-    const session = sessionToOpen;
+    const session = latestSession;
     if (!session) return;
     void trackWork(session).catch(() => toast.error(t('sessions.sidebar.work.track.failed')));
   };
@@ -219,7 +221,7 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
     canNewChat,
     directory,
     openDirectory,
-    lead: sessionToOpen && leadAvatar ? { id: sessionToOpen.id, avatar: leadAvatar } : null,
+    lead: leadSession && leadAvatar ? { session: leadSession, avatar: leadAvatar } : null,
     worktreeRemoving,
     sessions,
     project,

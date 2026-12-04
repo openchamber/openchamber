@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/context-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
+import { LeadAppearanceMenuItem } from '../sessions/HandToLeadMenu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
@@ -349,6 +350,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
           onUnpin={() => { void work.setPin(false); }}
         />
       ) : null}
+      {workLead ? <LeadAppearanceMenuItem session={workLead.session} avatar={workLead.avatar} Item={Slots.Item} /> : null}
       {worktree ? <TakeOverWorktreeItem path={directory} Item={Slots.Item} /> : null}
       {canFile ? (
         <Slots.Sub>
@@ -440,7 +442,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   ) : (<>
     {workLead ? (
       <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">
-        <LeadAvatarIcon sessionId={workLead.id} avatar={workLead.avatar} className="size-3" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+        <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
       </span>
     ) : null}
     <span

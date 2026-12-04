@@ -52,11 +52,12 @@ export const collectWorkSessions = (nodes: readonly SessionNode[]): Session[] =>
 
 const isOffshoot = (session: Session): boolean => isReviewSession(session) || Boolean(session.fork?.sessionID);
 
-export const pickWorkSessionToOpen = (nodes: readonly SessionNode[]): Session | null => (
-  nodes.find((node) => isLeadSession(node.session))?.session
-  ?? nodes.find((node) => !isOffshoot(node.session))?.session
-  ?? nodes[0]?.session
-  ?? null
+export const pickLatestWorkSession = (nodes: readonly SessionNode[]): Session | null => (
+  nodes.find((node) => !isOffshoot(node.session))?.session ?? nodes[0]?.session ?? null
+);
+
+export const findWorkLead = (nodes: readonly SessionNode[]): Session | null => (
+  collectWorkSessions(nodes).find(isLeadSession) ?? null
 );
 
 export const isWorkInWork = (sessions: readonly Session[]): boolean => sessions.some(isSessionInWork);
