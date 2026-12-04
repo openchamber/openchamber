@@ -69,3 +69,10 @@ font scale.
 
 The injected diff styles omit `will-change` and `contain: paint` because those
 hints break resizing.
+
+### Why hidden desktop diffs recycle Pierre's views
+
+Stacked diffs keep each row's height while hidden so the shared scroller keeps
+its position. Pierre's recyclable cleanup drops the rendered DOM while
+preserving expanded context. The React viewer keeps the line selection and
+restores it, along with the code scroll offset, when Pierre renders again.
