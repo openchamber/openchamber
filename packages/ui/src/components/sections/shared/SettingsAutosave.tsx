@@ -21,16 +21,20 @@ const isTextEntry = (target: EventTarget | null): boolean => {
   return target.matches('input, textarea, [contenteditable="true"]');
 };
 
-export const useAutosave = (save: () => Promise<AutosaveResult>): Autosave => {
+type SaveRoutine = () => Promise<AutosaveResult>;
+
+export const useAutosave = (save: SaveRoutine, scope?: string): Autosave => {
   const { t } = useI18n();
   const [requestCount, setRequestCount] = React.useState(0);
 
   const saveRef = React.useRef(save);
   saveRef.current = save;
+  const scopeRef = React.useRef(scope);
+  scopeRef.current = scope;
   const tRef = React.useRef(t);
   tRef.current = t;
   const inFlightRef = React.useRef(false);
-  const followUpRef = React.useRef(false);
+  const followUpsRef = React.useRef(new Map<string | undefined, SaveRoutine>());
   const mountedRef = React.useRef(false);
 
   const requestSave = React.useCallback(() => {
@@ -44,21 +48,28 @@ export const useAutosave = (save: () => Promise<AutosaveResult>): Autosave => {
 
   const drain = React.useCallback(async () => {
     inFlightRef.current = true;
+    const followUps = followUpsRef.current;
     try {
+      let scope = scopeRef.current;
+      let run = saveRef.current;
       while (true) {
-        followUpRef.current = false;
         let result: AutosaveResult;
         try {
-          result = await saveRef.current();
+          result = await run();
         } catch (error) {
           result = { ok: false, reason: error instanceof Error ? error.message : String(error) };
         }
         if (!mountedRef.current) return;
-        if (followUpRef.current) continue;
-        if (!result.ok) {
+        const superseded = followUps.has(scope);
+        if (!result.ok && !superseded) {
           toast.error(tRef.current('settings.common.status.saveFailedReason', { reason: result.reason }));
         }
-        return;
+        const next = followUps.entries().next();
+        if (next.done) return;
+        const [nextScope, routine] = next.value;
+        followUps.delete(nextScope);
+        scope = nextScope;
+        run = routine;
       }
     } finally {
       inFlightRef.current = false;
@@ -75,7 +86,7 @@ export const useAutosave = (save: () => Promise<AutosaveResult>): Autosave => {
   React.useEffect(() => {
     if (requestCount === 0) return;
     if (inFlightRef.current) {
-      followUpRef.current = true;
+      followUpsRef.current.set(scopeRef.current, saveRef.current);
       return;
     }
     void drain();

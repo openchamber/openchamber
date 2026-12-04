@@ -64,11 +64,12 @@ afterEach(async () => {
 
 interface HarnessProps {
   save: () => Promise<AutosaveResult>;
+  scope?: string;
   onReady: (autosave: Autosave) => void;
 }
 
-const Harness: React.FC<HarnessProps> = ({ save, onReady }) => {
-  const autosave = useAutosave(save);
+const Harness: React.FC<HarnessProps> = ({ save, scope, onReady }) => {
+  const autosave = useAutosave(save, scope);
   onReady(autosave);
   return (
     <div onBlurCapture={autosave.onBlurCapture}>
@@ -78,12 +79,12 @@ const Harness: React.FC<HarnessProps> = ({ save, onReady }) => {
   );
 };
 
-const render = async (save: () => Promise<AutosaveResult>) => {
+const render = async (save: () => Promise<AutosaveResult>, scope?: string) => {
   let latest: Autosave | null = null;
   await act(async () => {
     root.render(
       <I18nProvider>
-        <Harness save={save} onReady={(autosave) => { latest = autosave; }} />
+        <Harness save={save} scope={scope} onReady={(autosave) => { latest = autosave; }} />
       </I18nProvider>,
     );
     await Promise.resolve();
@@ -241,6 +242,43 @@ describe('useAutosave', () => {
     expect(pending).toHaveLength(2);
     expect(toastErrors).toHaveLength(1);
     expect(toastErrors[0]).toContain('second write refused');
+  });
+
+  test('an edit queued on one entity is written to it after the page moves to another', async () => {
+    // Agents page shape (#8163): a save is in flight for one agent, the user
+    // changes another field there and clicks the next agent before it lands.
+    const writes: Array<{ entity: string; value: string; resolve: () => void }> = [];
+    const routine = (entity: string, value: string) => async (): Promise<AutosaveResult> => {
+      await new Promise<void>((resolve) => writes.push({ entity, value, resolve }));
+      return AUTOSAVE_SAVED;
+    };
+
+    const first = await render(routine('helper', 'description'), 'helper');
+    await act(async () => { first.autosave.requestSave(); });
+    await flush();
+    const helperPrompt = await render(routine('helper', 'prompt'), 'helper');
+    await act(async () => { helperPrompt.autosave.requestSave(); });
+    await flush();
+    const other = await render(routine('other', 'description'), 'other');
+    await act(async () => { other.autosave.requestSave(); });
+    await flush();
+    // Back on the first entity before its write lands: the form there was
+    // re-read from the file and no longer holds the queued edit.
+    await render(routine('helper', 'stale re-read'), 'helper');
+
+    await act(async () => { writes[0].resolve(); });
+    await flush();
+    await act(async () => { writes[1].resolve(); });
+    await flush();
+    await act(async () => { writes[2]?.resolve(); });
+    await flush();
+
+    expect(writes.map(({ entity, value }) => `${entity}:${value}`)).toEqual([
+      'helper:description',
+      'helper:prompt',
+      'other:description',
+    ]);
+    expect(toastErrors).toEqual([]);
   });
 
   test('a follow-up save does not start after the page unmounts', async () => {
