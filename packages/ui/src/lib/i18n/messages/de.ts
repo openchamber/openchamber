@@ -3263,6 +3263,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'Warten auf Server...',
   'updateDialog.status.autoReloadHint': 'Die Seite wird automatisch neu geladen, wenn das Update abgeschlossen ist.',
   'updateDialog.fallback.updateViaTerminal': 'Oder aktualisieren über Terminal:',
+  'updateDialog.fallback.runAsRoot': 'Auf dem Server als root ausführen:',
+  'updateDialog.error.npmPermissionDenied': 'Kein Schreibzugriff auf {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} ist verfügbar. Aktualisiere es auf dem Computer, auf dem es läuft.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} benötigt OpenCode {required}. Dieser Server hat {current}. Aktualisiere zuerst OpenCode.',
   'updateDialog.actions.copyCommand': 'Befehl kopieren',

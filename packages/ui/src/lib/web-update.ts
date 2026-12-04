@@ -13,11 +13,15 @@ const checkResponse = z.object({
   error: z.string().optional(),
 });
 const errorResponse = z.object({ error: z.string(), code: z.string().optional(), currentVersion: z.string().optional() });
+const npmPermissionResponse = errorResponse.extend({
+  code: z.literal('UPDATE_NPM_PERMISSION_DENIED'),
+  directory: z.string().min(1),
+});
 
 type UpdateTarget = { owner: 'electron'; version: string } | { owner: 'package-manager' };
 type InstallResult =
   | { success: true; autoRestart: boolean; target: UpdateTarget }
-  | { success: false; error?: string };
+  | { success: false; error?: string; unwritableDirectory?: string };
 type AppliedResult =
   | { status: 'applied' }
   | { status: 'timeout' }
@@ -32,6 +36,10 @@ export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<Inst
     });
     const payload = await response.json();
     if (!response.ok) {
+      const denied = npmPermissionResponse.safeParse(payload);
+      if (denied.success) {
+        return { success: false, error: denied.data.error, unwritableDirectory: denied.data.directory };
+      }
       const error = errorResponse.safeParse(payload);
       return { success: false, error: error.success ? error.data.error : undefined };
     }

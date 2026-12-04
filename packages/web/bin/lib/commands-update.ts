@@ -28,7 +28,7 @@ import type { JsonValue } from '../../server/lib/shared/json-values.js';
 export type RunningInstance = Awaited<ReturnType<typeof discoverRunningInstances>>[number];
 
 export interface UpdateDependencies {
-  importFromFilePath: (filePath: string) => Promise<Pick<typeof import('../../server/lib/package-manager.js'), 'checkForUpdates' | 'executeUpdate' | 'detectPackageManager' | 'getCurrentVersion'>>;
+  importFromFilePath: (filePath: string) => Promise<Pick<typeof import('../../server/lib/package-manager.js'), 'checkForUpdates' | 'executeUpdate' | 'detectPackageManager' | 'getCurrentVersion' | 'getNpmUpdatePermissionError'>>;
   packageManagerPath: string;
   serveCommand: (options: ServeOptions) => Promise<number>;
   discoverInstances?: () => Promise<RunningInstance[]>;
@@ -76,6 +76,7 @@ function createUpdateCommand({
       executeUpdate,
       detectPackageManager,
       getCurrentVersion,
+      getNpmUpdatePermissionError,
     } = await importFromFilePath(packageManagerPath);
 
     const runningInstances = await discoverInstances();
@@ -118,6 +119,16 @@ function createUpdateCommand({
         process.stdout.write(`up-to-date ${currentVersion}\n`);
       }
       return;
+    }
+
+    const pm = detectPackageManager();
+    const permissionError = getNpmUpdatePermissionError(pm);
+    if (permissionError) {
+      updateSpin?.error('Update stopped');
+      if (showOutput) {
+        clackOutro('update failed');
+      }
+      throw new Error(permissionError.message);
     }
 
     if (showOutput && !updateSpin) {
@@ -169,7 +180,6 @@ function createUpdateCommand({
       }));
     };
 
-    const pm = detectPackageManager();
     const result = executeUpdate(pm, {
       targetVersion: updateInfo.version,
       silent: isJsonMode(options) || isQuietMode(options),
