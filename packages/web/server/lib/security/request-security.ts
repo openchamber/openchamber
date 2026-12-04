@@ -1,4 +1,7 @@
+import type http from 'node:http';
 import { sessionCookieNameForRequest } from '../ui-auth/session-cookie.js';
+import { readAdvertisedLanUrl } from './bind-host.js';
+import { guardServerHosts } from './host-guard.js';
 import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 
@@ -227,9 +230,19 @@ export const createRequestSecurityRuntime = (deps: RequestSecurityDependencies) 
     return candidates.origins.has(origin.origin) || candidates.hosts.has(origin.host.toLowerCase());
   };
 
+  const guardPasswordlessHosts = (server: http.Server, hasUiPassword: () => boolean) => {
+    const lanUrl = readAdvertisedLanUrl(process.env, { warn: () => undefined });
+    return guardServerHosts(server, {
+      isActive: () => !hasUiPassword(),
+      trustedHostnames: new Set(lanUrl ? [new URL(lanUrl).hostname] : []),
+      rejectUpgrade: rejectWebSocketUpgrade,
+    });
+  };
+
   return {
     getUiSessionTokenFromRequest,
     rejectWebSocketUpgrade,
     isRequestOriginAllowed,
+    guardPasswordlessHosts,
   };
 };

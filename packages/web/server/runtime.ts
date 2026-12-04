@@ -2608,7 +2608,7 @@ async function main(options: WebUiServerOptions = {}) {
     threshold: 1024,
   }));
   expressApp = app;
-  server = http.createServer(app);
+  server = requestSecurityRuntime.guardPasswordlessHosts(http.createServer(app), () => uiAuthController?.enabled === true);
   server.keepAliveTimeout = 125_000;
   server.headersTimeout = 126_000;
   gracefulShutdownRuntime.trackServerConnections(server);
