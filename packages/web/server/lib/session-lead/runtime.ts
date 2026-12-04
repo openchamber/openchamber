@@ -40,6 +40,7 @@ export interface SessionLeadRuntimeOptions {
   buildOpenCodeUrl: (route: string, directory: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   readModel: (sessionId: string, directory: string) => Promise<LeadModel | null>;
+  readAutoCompact?: (() => Promise<boolean>) | undefined;
   isSessionWarm?: ((sessionId: string, cacheLifetimeMs: number) => boolean) | undefined;
   listChildren: (sessionId: string) => Promise<LeadChild[]>;
   listLeads: (signal: AbortSignal) => Promise<{ id: string; directory: string }[]>;
@@ -120,6 +121,7 @@ export const createSessionLeadRuntime = ({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   readModel,
+  readAutoCompact = async () => true,
   isSessionWarm,
   listChildren,
   listLeads,
@@ -187,6 +189,7 @@ export const createSessionLeadRuntime = ({
   );
 
   const sleep = async (sessionId: string, directory: string, cacheLifetimeMs: number, generation: number) => {
+    if (!(await readAutoCompact().catch(() => true))) return;
     const model = await readModel(sessionId, directory).catch(() => null);
     if ((await lastTurn(sessionId, directory)).tokens < sleepThreshold(model?.window ?? null)) return;
     if (!isCurrent(sessionId, generation) || isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
