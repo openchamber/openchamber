@@ -349,6 +349,8 @@ Quand le Code Mode d'OpenCode est activé, l'agent appelle les outils depuis un 
 
 Une extension qui ne fait que styliser des outils n'a besoin d'aucune page : omettez `panel.entry` et elle n'aura pas d'icône dans la barre latérale, juste une carte dans Paramètres → Extensions. Sans page, elle peut déclarer `tools` et `providerLogos`, et rien d'autre. L'autre exception est une section Work Status, un éditeur de fichiers ou une page plein écran avec son propre `entry`, voir plus haut.
 
+Pour afficher l'entrée `script` en JavaScript avec la coloration syntaxique, ajoutez `"inputCode": { "field": "script", "language": "javascript" }` à la règle de l'outil. Utilisez le nom exact d'un champ d'entrée de premier niveau. Si la valeur est absente, vide ou n'est pas du texte, le bloc de code ne s'affiche pas. Ajoutez `"hideInputPreview": true` pour masquer l'aperçu par défaut, même lorsqu'il n'y a aucun code à afficher. L'outil et le modèle reçoivent toujours les mêmes données.
+
 ### Une carte pour un seul élément
 
 Quand un outil répond avec un seul objet, comme une issue, `output: "card"` le dessine sous forme de carte au lieu de JSON brut. `card` indique quelle partie de la sortie va où :

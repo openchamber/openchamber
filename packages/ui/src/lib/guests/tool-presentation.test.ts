@@ -12,6 +12,7 @@ import {
   renderGuestToolLinkUrl,
   renderTemplate,
   resolveGuestToolCard,
+  resolveGuestToolInputCode,
   resolveGuestToolPresentation,
   safeHttpsAddress,
   stringifyTemplateValue,
@@ -83,6 +84,29 @@ describe('readPath', () => {
     expect(readPath(value, 'constructor')).toBeUndefined();
     expect(readPath(value, '__proto__.polluted')).toBeUndefined();
     expect(readPath('text', 'a')).toBeUndefined();
+  });
+});
+
+describe('resolveGuestToolInputCode', () => {
+  const rule = { field: 'payload.script', language: 'typescript' };
+  const code = '  const name = "Menu";\n\n  return name;\n';
+
+  test('uses the exact field name and preserves code whitespace and language', () => {
+    expect(resolveGuestToolInputCode(rule, { 'payload.script': code, payload: { script: 'nested value' } }))
+      .toEqual({ code, language: 'typescript' });
+    expect(resolveGuestToolInputCode({ ...rule, field: ' script ' }, { ' script ': code, script: 'different field' }))
+      .toEqual({ code, language: 'typescript' });
+  });
+
+  test('skips omitted rules and fields that do not contain their own nonblank string', () => {
+    expect(resolveGuestToolInputCode(undefined, { 'payload.script': code })).toBeNull();
+    for (const input of [
+      undefined, { payload: { script: code } }, { 'payload.script': '\n  ' },
+      { 'payload.script': 1 }, { 'payload.script': ['code'] }, { 'payload.script': { code } },
+      Object.setPrototypeOf({}, { 'payload.script': code }),
+    ]) {
+      expect(resolveGuestToolInputCode(rule, input)).toBeNull();
+    }
   });
 });
 

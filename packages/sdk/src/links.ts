@@ -3,6 +3,15 @@ import { isTrackerUrlTemplate } from './manifest.ts';
 const WILDCARD_PREFIX = 'https://*.';
 const NAMED_HOST_LABEL = /^[a-z0-9_-]+$/;
 
+export const isHttpsUrl = (value: string): boolean => {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '';
+  } catch {
+    return false;
+  }
+};
+
 export const isBuildableLinkTemplate = (template: string): boolean => (
   isTrackerUrlTemplate(template) && !template.includes('{segment}') && !template.includes('{segments+}')
 );

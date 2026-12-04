@@ -1,4 +1,5 @@
 import React from 'react';
+import { z } from 'zod';
 import {
   GUEST_TOOL_CARD_TEMPLATE_ROOTS,
   GUEST_TOOL_CARD_URL_MAX,
@@ -81,6 +82,16 @@ export const useGuestToolPresentation = (fullToolName: string | undefined | null
     const rules = rulesForCatalog(guests);
     return rules.length === 0 ? null : matchGuestToolRule(rules, fullToolName);
   }, [guests, fullToolName]);
+};
+
+const toolInputCode = z.string();
+
+export const resolveGuestToolInputCode = (rule: GuestToolContribution['inputCode'], input: ToolInput | undefined) => {
+  if (!rule || !input || !Object.hasOwn(input, rule.field)) return null;
+  const code = toolInputCode.safeParse(input[rule.field]);
+  if (!code.success || !code.data.trim()) return null;
+  const language = rule.language.toLowerCase() === 'ansi' ? 'text' : rule.language;
+  return { code: code.data, language };
 };
 
 type TemplateValue = JsonValue | undefined;
