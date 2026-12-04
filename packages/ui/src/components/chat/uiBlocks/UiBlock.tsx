@@ -10,7 +10,7 @@ import { Input as FieldInput } from '@/components/ui/input';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { useI18n } from '@/lib/i18n';
-import { KIT_SHARED_CSS, kitVariables, seriesColor } from '../lib/visualKit';
+import { ensureKitStyles, kitVariables, seriesColor } from '../lib/visualKit';
 import { cn } from '@/lib/utils';
 import { MarkdownContent } from '../MarkdownRenderer';
 import { MarkdownPresentationContext } from '../markdown/MarkdownPresentationContext';
@@ -1225,14 +1225,6 @@ class BlockErrorBoundary extends React.Component<
   }
 }
 
-function addKitStyles() {
-  if (document.querySelector('style[data-oc-visual-kit]')) return;
-  const style = document.createElement('style');
-  style.dataset.ocVisualKit = '';
-  style.textContent = KIT_SHARED_CSS;
-  document.head.append(style);
-}
-
 export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, draft }: {
   source: string;
   complete: boolean;
@@ -1251,7 +1243,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const extensionBlocks = presentation?.purpose === 'image' ? NO_EXTENSION_BLOCKS : availableExtensions;
   const parsed = React.useMemo(() => parseUiBlock(source, complete, salvage, extensionBlocks), [source, complete, salvage, extensionBlocks]);
   const blockRef = React.useRef<HTMLDivElement>(null);
-  React.useInsertionEffect(addKitStyles, []);
+  React.useInsertionEffect(ensureKitStyles, []);
   React.useLayoutEffect(() => {
     const element = blockRef.current;
     if (!element) return;

@@ -48,6 +48,7 @@ const createMockPluginContext = (initialTools = []) => {
   let toolReloads = 0;
   let agentReloads = 0;
   let sessionPermissions = [];
+  let sessionParentID;
   let sessionMetadata;
   let permissionHook = null;
 
@@ -93,7 +94,11 @@ const createMockPluginContext = (initialTools = []) => {
         (requestHooks[name] ??= []).push(fn);
         if (name === 'title') titleHook = fn;
       },
-      get: async () => ({ permissions: sessionPermissions, metadata: sessionMetadata }),
+      get: async () => {
+        const session = { permissions: sessionPermissions, metadata: sessionMetadata };
+        if (sessionParentID) session.parentID = sessionParentID;
+        return session;
+      },
       context: async () => [],
     },
     permission: {
@@ -134,6 +139,7 @@ const createMockPluginContext = (initialTools = []) => {
       return draft;
     },
     setSessionPermissions: (rules) => { sessionPermissions = rules; },
+    setSessionParentID: (id) => { sessionParentID = id; },
     setSessionMetadata: (metadata) => { sessionMetadata = metadata; },
     getPermissionHook: () => permissionHook,
     getReloadCounts: () => ({ toolReloads, agentReloads }),
@@ -601,9 +607,22 @@ describe('external-plugin-bridge', () => {
       expect(ordinaryDraft.tools).toHaveProperty('openchamber_workflow');
 
       mock.setSessionPermissions([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'allow' }]);
-      const workflowDraft = { sessionID: 'ses_workflow', messages: [], tools: { openchamber_workflow_answer: { description: 'x' } } };
+      const workflowDraft = { sessionID: 'ses_workflow', messages: [], tools: { openchamber_workflow_answer: { description: 'x' }, openchamber_report: { description: 'z' } } };
       await contextHook(workflowDraft);
       expect(workflowDraft.tools).toHaveProperty('openchamber_workflow_answer');
+      expect(workflowDraft.tools).not.toHaveProperty('openchamber_report');
+
+      // The report tool shows only in a session another agent runs.
+      mock.setSessionPermissions([{ action: 'openchamber_report', resource: '*', effect: 'allow' }]);
+      const childDraft = { sessionID: 'ses_child', messages: [], tools: { openchamber_report: { description: 'z' }, openchamber_workflow_answer: { description: 'x' } } };
+      await contextHook(childDraft);
+      expect(Object.keys(childDraft.tools)).toEqual(['openchamber_report']);
+
+      // A subagent of that session inherits its allow rule but reports to it, not here.
+      mock.setSessionParentID('ses_child');
+      const subagentDraft = { sessionID: 'ses_sub', messages: [], tools: { openchamber_report: { description: 'z' } } };
+      await contextHook(subagentDraft);
+      expect(subagentDraft.tools).not.toHaveProperty('openchamber_report');
     } finally {
       await cleanup?.();
     }
