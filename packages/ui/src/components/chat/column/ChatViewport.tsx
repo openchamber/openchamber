@@ -73,6 +73,7 @@ type ChatViewportProps = {
     onLoadEarlierPrompts: () => void;
 };
 
+const TAIL_RESERVE_HEIGHT: React.CSSProperties = { height: 'var(--chat-tail-reserve)' };
 const retainedTimelines = () => (isMobileSurfaceRuntime() ? 1 : 4);
 
 export const ChatViewport = React.memo(({
@@ -162,17 +163,7 @@ export const ChatViewport = React.memo(({
             <SessionErrorNotice sessionId={currentSessionId} directory={directory} />
             {formsInChat && currentSessionId ? <TranscriptForms sessionId={currentSessionId} directory={directory} /> : null}
 
-            <div
-                ref={registerComposerInsetReader}
-                className="relative flex-shrink-0"
-                style={{
-                    height: floatingComposer
-                        ? `calc(${sessionIsWorking
-                            ? `max(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px), var(--chat-composer-inset, 0px) + ${FLOATING_COMPOSER_GAP_PX}px)`
-                            : `var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px)`} + var(--chat-floating-panel-reserve, 0px))`
-                        : (isMobile ? '40px' : '10vh'),
-                }}
-            >
+            <div className="relative flex-shrink-0" data-tail-reserve="" style={TAIL_RESERVE_HEIGHT}>
                 {floatingComposer && currentSessionId ? (
                     <div className="oc-recap-hint pointer-events-none absolute inset-x-0 top-0 transition-opacity duration-300 ease-out">
                         <div className="chat-message-column">
@@ -182,13 +173,29 @@ export const ChatViewport = React.memo(({
                 ) : null}
             </div>
         </>
-    ), [currentSessionId, directory, floatingComposer, formsInChat, isMobile, sessionIsWorking]);
+    ), [currentSessionId, directory, floatingComposer, formsInChat, isMobile]);
 
     const endFadeStyle: React.CSSProperties & Record<'--chat-status-row-clearance', string> = {
         '--chat-status-row-clearance': `${statusRowClearance}px`,
     };
 
     const timelineRootRef = React.useRef<HTMLDivElement | null>(null);
+    const attachTimelineRoot = React.useCallback((node: HTMLDivElement | null) => {
+        timelineRootRef.current = node;
+        const release = registerComposerInsetReader(node);
+        return () => {
+            timelineRootRef.current = null;
+            release?.();
+        };
+    }, []);
+    const timelineRootStyle = React.useMemo((): React.CSSProperties & Record<'--chat-tail-reserve', string> => ({
+        '--chat-tail-reserve': floatingComposer
+            ? `calc(${sessionIsWorking
+                ? `max(var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px), var(--chat-composer-inset, 0px) + ${FLOATING_COMPOSER_GAP_PX}px)`
+                : `var(--chat-composer-tail-inset, ${FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX}px)`} + var(--chat-floating-panel-reserve, 0px))`
+            : (isMobile ? '40px' : '10vh'),
+        display: showingTranscript ? undefined : 'none',
+    }), [floatingComposer, isMobile, sessionIsWorking, showingTranscript]);
     useTimelineReveal({ timelineRootRef, scrollRef, revealGate, showingTranscript: transcriptVisible, endPinningReleased });
 
     const scrollContainerProps = React.useMemo(() => ({
@@ -211,8 +218,8 @@ export const ChatViewport = React.memo(({
                         ? 'absolute inset-0 opacity-0 pointer-events-none'
                         : 'flex-1',
                 )}
-                ref={timelineRootRef}
-                style={showingTranscript ? undefined : { display: 'none' }}
+                ref={attachTimelineRoot}
+                style={timelineRootStyle}
                 aria-hidden={isDesktopExpandedInput}
                 data-message-selecting={messageSelection.selecting ? '' : undefined}
                 onClickCapture={messageSelection.onClickCapture}
@@ -253,7 +260,6 @@ export const ChatViewport = React.memo(({
                     </KeepAlive>
                     <div aria-hidden="true" className="chat-scroll-fade chat-scroll-fade--top" />
                     <div
-                        ref={registerComposerInsetReader}
                         aria-hidden="true"
                         className="chat-scroll-fade chat-scroll-fade--end"
                         style={endFadeStyle}

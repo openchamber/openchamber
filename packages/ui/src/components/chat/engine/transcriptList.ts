@@ -328,6 +328,10 @@ export class TranscriptList {
         return true;
     }
 
+    takeAnchor(): void {
+        if (this.connected) this.captureAnchor();
+    }
+
     readMetrics(): ListMetrics {
         return { headerSize: this.headerSize, footerSize: this.footerSize };
     }
