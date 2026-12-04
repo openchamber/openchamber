@@ -31,6 +31,8 @@ Rendering each tail message through `ChatMessage` skipped the main chat's turn p
 
 The shared `MessageList` already owns streaming growth, the row window, the fold and tail scrolling. The panel supplies the tail records, the footer cards and the body height, and keeps its own at-end state: a streaming answer follows only while the reader is at the end, because the main chat itself never follows a running turn.
 
+The scroller is therefore the transcript's own, not a `ScrollableOverlay`: the panel keeps a native scrollbar with its gutter and has no edge fade, and the body carries `data-selection-menu-boundary` so the text selection menu still clamps and hides within the panel. Changing either means changing `MessageList`, not adding a wrapper here.
+
 ### Why measured mobile room and not a viewport-height cap
 
 The on-screen keyboard raises the composer anchor, so a viewport-height cap can push the panel under the app header. The frame's max height is the measured room above the anchor, bounded by the lead digest row when it is on screen and by the app header otherwise; it only tightens the scroll body's `min(55vh, 520px)` cap. The scroll body has no minimum height: when room runs short it shrinks first, and when even the header has no room the frame clips from the bottom, so the close button's top stays below the digest instead of sliding under it (the digest stacks above the composer slot). Resize observers on the transcript and the composer slot keep that bound current: the panel is memoized, so a digest that appears after mount or a draft that grows the floating composer does not re-render it.

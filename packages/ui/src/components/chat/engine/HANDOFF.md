@@ -472,14 +472,15 @@ answer.
 ## Parity oracle units (VM workers)
 
 A parity test draws a row with today's React component and with the native
-view and compares the DOM (`native/testing/parity.ts`). Six of the nine
-compare against React components the product still renders: `ChatMessage`
-(the BTW panel, `btw/BtwPanel.tsx`), `ToolPart`, `MarkdownRendererImpl`,
-`FileAttachment`, `ShownToolCard`, `ToolOutputDialog` (islands). Those keep
-their live React oracle: while both renderers ship, the oracle is what
-catches them drifting apart. Leave `assistantMessage`, `userMessage`,
-`messagePopup`, `nativeMarkdown`, `assistantFiles` and `toolRows` parity
-tests as they are.
+view and compares the DOM (`native/testing/parity.ts`). Five of the nine
+compare against React components the product still renders: `ToolPart`,
+`MarkdownRendererImpl`, `FileAttachment`, `ShownToolCard`, `ToolOutputDialog`
+(islands). Those keep their live React oracle: while both renderers ship, the
+oracle is what catches them drifting apart. `ChatMessage` lost its last
+product render when the BTW panel moved to the shared transcript, so its
+oracle is test-only until the stored-fixture conversion lands. Leave
+`assistantMessage`, `userMessage`, `messagePopup`, `nativeMarkdown`,
+`assistantFiles` and `toolRows` parity tests as they are.
 
 Three parity tests are the only reason seven React components still exist:
 `components/TurnItem.tsx`, `components/TurnLine.tsx`,

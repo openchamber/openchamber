@@ -430,7 +430,7 @@ const BtwMessages: React.FC<{
     );
 
     return (
-        <div ref={bodyRef} className="min-h-0" style={{ maxHeight: 'min(55vh, 520px)' }}>
+        <div ref={bodyRef} data-selection-menu-boundary="true" className="min-h-0" style={{ maxHeight: 'min(55vh, 520px)' }}>
             <MessageList
                 ref={messageListRef}
                 sessionKey={sessionRef.btwSessionId}
