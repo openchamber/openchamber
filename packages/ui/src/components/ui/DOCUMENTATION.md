@@ -48,6 +48,9 @@ This folder owns runtime-independent controls and their Base UI integration, inc
   effective directory and opens a hit at its line in the context panel. Its own
   input-row toggles add hidden files, gitignored files and regular-expression
   matching; those choices start off and do not follow the Files tree's settings.
+  While a query is being typed or searched, the leading magnifier turns into a
+  spinner and the previous hits stay in the list, so typing never blanks it and
+  no separate searching row appears.
 - Icon actions over a document (the Files editor, a plan, a page, image or diagram in the chat, diff headers) use `ToolbarButton` from `action-toolbar.tsx`: 24px, a 14px icon, colour-only hover, the selection fill while a toggle is on, faded while disabled. A toggle keeps one icon and one label naming the option; the fill says whether it is on.
 - `ActionToolbar` takes the actions a document has, which depend on what the document is and never on its mode, so a mode switch moves no button. Its groups sit apart by space; with `fold`, unpinned actions move into "More actions" from the end of the row while it does not fit, after `start` gave up its width.
 - `Textarea` offers emoji on `:` in both modes (`components/emoji/`, placed by `components/inline-picker/`); its forwarded ref is the textarea element itself.

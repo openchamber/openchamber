@@ -15,7 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Icon } from '@/components/icon/Icon';
 import { FileContentMatchSummary } from '@/components/views/files/FileContentMatchSummary';
 import { openFileContentSearchMatch } from '@/components/views/files/openFileContentSearchMatch';
-import { fileContentMatchKey, useFileContentSearch } from '@/components/views/files/useFileContentSearch';
+import { fileContentMatchKey, useFileContentSearch, type FileContentSearchState } from '@/components/views/files/useFileContentSearch';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
@@ -53,12 +53,14 @@ export const FileContentSearchPalette: React.FC = () => {
   const [regex, setRegex] = React.useState(false);
   const [includeHidden, setIncludeHidden] = React.useState(false);
   const [includeIgnored, setIncludeIgnored] = React.useState(false);
+  const [lastResults, setLastResults] = React.useState<Extract<FileContentSearchState, { status: 'results' }> | null>(null);
   const setOpenAndReset = React.useCallback((next: boolean) => {
     if (!next) {
       setQuery('');
       setRegex(false);
       setIncludeHidden(false);
       setIncludeIgnored(false);
+      setLastResults(null);
     }
     setOpen(next);
   }, [setOpen]);
@@ -102,20 +104,19 @@ export const FileContentSearchPalette: React.FC = () => {
   const waitingForDebounce = open
     && directory.length > 0
     && query.trim().length > 0
-    && state.status === 'idle'
+    && query !== debouncedQuery
     && Boolean(files.searchContents);
+  const busy = waitingForDebounce || state.status === 'searching';
+  if (open && state.status === 'results' && lastResults !== state) setLastResults(state);
+  const shownMatches = state.status === 'results'
+    ? state.matches
+    : busy
+      ? lastResults?.matches ?? null
+      : null;
 
   const renderSearchStatus = () => {
     if (!files.searchContents) return renderNote(t('sidebarFilesTree.contentSearch.unavailable'));
     if (state.status === 'unavailable') return renderNote(t('sidebarFilesTree.contentSearch.unavailable'));
-    if (state.status === 'searching' || waitingForDebounce) {
-      return (
-        <div className="flex items-center gap-1.5 px-4 py-2 typography-meta text-muted-foreground" role="status">
-          <Icon name="loader-4" className="h-4 w-4 animate-spin" />
-          {t('sidebarFilesTree.state.searching')}
-        </div>
-      );
-    }
     if (state.status === 'invalid-pattern') {
       return (
         <div className="flex flex-col gap-0.5 px-4 py-2 typography-meta" role="status">
@@ -156,6 +157,11 @@ export const FileContentSearchPalette: React.FC = () => {
             value={query}
             onValueChange={setQuery}
             placeholder={t('sidebarFilesTree.search.contentsPlaceholder')}
+            leading={busy ? (
+              <span role="status" aria-label={t('sidebarFilesTree.state.searching')}>
+                <Icon name="loader-4" className="size-4 shrink-0 animate-spin opacity-50" />
+              </span>
+            ) : undefined}
             trailing={(
               <span className="flex items-center gap-0.5">
                 <Tooltip>
@@ -198,7 +204,7 @@ export const FileContentSearchPalette: React.FC = () => {
           />
           <div className="h-[min(440px,60vh)] min-h-0">
             <CommandList>
-              {state.status === 'results' ? state.matches.map((match) => (
+              {shownMatches ? shownMatches.map((match) => (
                 <CommandItem
                   key={fileContentMatchKey(match)}
                   value={fileContentMatchKey(match)}
