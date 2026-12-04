@@ -114,9 +114,11 @@ export const createProviderAccounts = ({ buildOpenCodeUrl, getOpenCodeAuthHeader
       cancelled.throwIfAborted();
       if (!before) return 'missing';
       const strandedKey = strandedGoKey(before);
-      if (strandedKey !== null && consoleServesGo(await providers().catch(() => []))) {
+      const stored = strandedKey === null ? [] : await credential.list({ signal });
+      const consoleSignedIn = stored.some((entry) => entry.integrationID === CONSOLE_INTEGRATION_ID);
+      if (strandedKey !== null && consoleSignedIn && consoleServesGo(await providers())) {
         cancelled.throwIfAborted();
-        const moved = (await credential.list({ signal })).find((entry) => (
+        const moved = stored.find((entry) => (
           entry.integrationID === CONSOLE_INTEGRATION_ID && entry.value.type === 'key' && entry.value.key === strandedKey
         )) ?? await credential.create(
           { integrationID: CONSOLE_INTEGRATION_ID, label: before.label, value: before.value, activate: true },

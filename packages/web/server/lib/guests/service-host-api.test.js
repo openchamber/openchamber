@@ -363,8 +363,8 @@ describe('a Go key picked in Settings', () => {
   const goKey = { id: 'cred_go_key', label: 'Go key', integrationID: 'opencode-go', value: { type: 'key', key: 'go-secret' } };
 
   // An OpenCode with one Console sign-in and one Go key stored under Go's own integration.
-  const setup = ({ goServedBy }) => {
-    const stored = [{ ...signIn, active: true }, { ...goKey, active: true }];
+  const setup = ({ goServedBy, signedIn = true }) => {
+    const stored = [...(signedIn ? [{ ...signIn, active: true }] : []), { ...goKey, active: false }, { ...goKey, id: 'cred_go_other', active: true }];
     const activate = (id) => {
       const picked = stored.find((entry) => entry.id === id);
       for (const entry of stored) if (entry.integrationID === picked.integrationID) entry.active = entry === picked;
@@ -373,7 +373,10 @@ describe('a Go key picked in Settings', () => {
       const request = new Request(input, init);
       const [, , group, id, action] = new URL(request.url).pathname.split('/');
       if (group === 'plugin') return Response.json({ location: {}, data: [{ id: 'ready' }] });
-      if (group === 'provider') return Response.json({ location: {}, data: [{ id: 'opencode-go', name: 'OpenCode Go', integrationID: goServedBy }] });
+      if (group === 'provider') {
+        if (goServedBy === null) return new Response(null, { status: 500 });
+        return Response.json({ location: {}, data: [{ id: 'opencode-go', name: 'OpenCode Go', integrationID: goServedBy }] });
+      }
       if (group !== 'credential') return new Response(null, { status: 404 });
       if (request.method === 'GET') return Response.json({ data: stored });
       if (request.method === 'DELETE') {
@@ -410,19 +413,29 @@ describe('a Go key picked in Settings', () => {
     // OpenCode reads Go's credentials from the Console integration now, so the key moved there with its name.
     expect(accounts(stored)).toEqual([
       { id: signIn.id, integrationID: 'opencode', label: 'Default', active: false },
+      { id: 'cred_go_other', integrationID: 'opencode-go', label: 'Go key', active: true },
       { id: 'cred_moved', integrationID: 'opencode', label: 'Go key', active: true },
     ]);
-    expect(stored[1].value).toEqual(goKey.value);
+    expect(stored[2].value).toEqual(goKey.value);
     expect(failover.noteAccountSwitch.mock.calls).toEqual([['cred_moved']]);
   });
 
-  test('stays where it is while OpenCode Go reads its own integration', async () => {
-    const { stored, pick } = setup({ goServedBy: 'opencode-go' });
-    expect(await pick(goKey.id)).toBe('unchanged');
-    expect(accounts(stored)).toEqual([
-      { id: signIn.id, integrationID: 'opencode', label: 'Default', active: true },
-      { id: goKey.id, integrationID: 'opencode-go', label: 'Go key', active: true },
-    ]);
+  test('switches among Go\'s own keys while OpenCode Go reads its own integration, signed in to the Console or not', async () => {
+    for (const signedIn of [true, false]) {
+      // With no Console sign-in the answer needs no provider list, so an OpenCode that cannot give one still switches.
+      const { stored, pick } = setup({ goServedBy: signedIn ? 'opencode-go' : null, signedIn });
+      expect(await pick(goKey.id)).toBe('switched');
+      expect(accounts(stored).filter(({ integrationID }) => integrationID === 'opencode-go')).toEqual([
+        { id: goKey.id, integrationID: 'opencode-go', label: 'Go key', active: true },
+        { id: 'cred_go_other', integrationID: 'opencode-go', label: 'Go key', active: false },
+      ]);
+    }
+  });
+
+  test('fails the pick, and does not call it switched, when OpenCode cannot say who serves Go', async () => {
+    const { stored, pick } = setup({ goServedBy: null });
+    await expect(pick(goKey.id)).rejects.toThrow();
+    expect(accounts(stored).find(({ id }) => id === goKey.id)).toMatchObject({ integrationID: 'opencode-go', active: false });
   });
 });
 
