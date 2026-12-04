@@ -735,7 +735,7 @@ export const useChatTimelineScroll = ({
 
     const offerEndIfLeftBehind = React.useCallback(() => {
         const list = listRef.current;
-        if (!list) return;
+        if (!list || pinnedThroughAnimationRef.current) return;
         const state = list.getState();
         const below = state.contentLength - state.scroll - state.scrollLength;
         const hidden = lastRowBelowView(state, composerOverlayHeightRef.current);
