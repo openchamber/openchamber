@@ -40,10 +40,7 @@ import { guestActionsWhere, type GuestActionEntry } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
 import { rangeToMarkdown, trimSelectionValue, wrapMarkdownSelectionForChat } from './selectionMarkdown';
 import { resolveShadowSelectionRange } from './shadowSelection';
-import { registerActiveSelectionToolbar } from '@/lib/addSelectionToChat';
-import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
+import { registerActiveSelectionToolbar } from '@/lib/selectionToolbarScope';
 import { frameRectInApp, onFrameSelection } from './frameSelection';
 import { answerRootOfSelection, ownsSelection } from './selectionOwner';
 import { captureChatQuoteAnchor, findChatQuoteRoots, type ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
@@ -113,15 +110,13 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
   const openRafRef = React.useRef<number | null>(null);
   const mouseUpTimeoutRef = React.useRef<number | null>(null);
   const isMenuVisibleRef = React.useRef(false);
-  const activeAddToChatCleanupRef = React.useRef<(() => void) | null>(null);
+  const selectionToolbarCleanupRef = React.useRef<(() => void) | null>(null);
   const currentSessionId = useChatSessionSelection().sessionId;
-  const { focusInput: focusColumnInput, pinned: columnPinned } = useChatColumnActions();
+  const { focusInput: focusColumnInput } = useChatColumnActions();
   const newSessionDraftOpen = useSessionUIStore((state) => state.newSessionDraft?.open);
   const addContextDraft = useInlineCommentDraftStore((state) => state.addDraft);
-  const setPendingInputText = useInputStore((state) => state.setPendingInputText);
   const requestBtwComposer = useInputStore((state) => state.requestBtwComposer);
   const isMobile = useUIStore((state) => state.isMobile);
-  const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const projects = useProjectsStore((state) => state.projects);
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const effectiveDirectory = useEffectiveDirectory();
@@ -136,8 +131,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
 
   React.useEffect(() => {
     return () => {
-      activeAddToChatCleanupRef.current?.();
-      activeAddToChatCleanupRef.current = null;
+      selectionToolbarCleanupRef.current?.();
+      selectionToolbarCleanupRef.current = null;
       if (openRafRef.current !== null) {
         window.cancelAnimationFrame(openRafRef.current);
         openRafRef.current = null;
@@ -153,8 +148,8 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     const ended = pendingSelectionRef.current;
     pendingSelectionRef.current = null;
     anchorRectRef.current = null;
-    activeAddToChatCleanupRef.current?.();
-    activeAddToChatCleanupRef.current = null;
+    selectionToolbarCleanupRef.current?.();
+    selectionToolbarCleanupRef.current = null;
     setCommentRects(null);
     ended?.clear?.();
 
@@ -218,29 +213,14 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
     },
   });
 
-  const addMarkdownToChat = React.useCallback((markdownText: string) => {
-    const markdownBlock = wrapMarkdownSelectionForChat(markdownText);
-    setPendingInputText(markdownBlock, 'append', columnPinned ? currentSessionId : null);
-
-    hideMenu();
-
-    window.getSelection()?.removeAllRanges();
-    queueMicrotask(() => {
-      focusColumnInput();
-    });
-  }, [columnPinned, currentSessionId, focusColumnInput, hideMenu, setPendingInputText]);
-
   const showMenu = React.useCallback(() => {
     if (!pendingSelectionRef.current) return;
 
     const { plainText, markdownText, rect, messageId } = pendingSelectionRef.current;
     const shouldAnimateIn = !position.show;
 
-    activeAddToChatCleanupRef.current?.();
-    activeAddToChatCleanupRef.current = registerActiveSelectionToolbar({
-      addToChat: () => addMarkdownToChat(markdownText),
-      dismiss: hideMenu,
-    });
+    selectionToolbarCleanupRef.current?.();
+    selectionToolbarCleanupRef.current = registerActiveSelectionToolbar(hideMenu);
 
     anchorRectRef.current = rect;
 
@@ -262,7 +242,7 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
         openRafRef.current = null;
       });
     }
-  }, [addMarkdownToChat, getDesktopPosition, hideMenu, isMobile, position.show]);
+  }, [getDesktopPosition, hideMenu, isMobile, position.show]);
 
   React.useLayoutEffect(() => {
     if (!position.show || isMobile || !menuRef.current) {
@@ -490,11 +470,6 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
       showMenu();
     });
   }, [commentModeRef, containerRef, frameSelections, hideMenu, isCommentProtected, readingKey, showMenu]);
-
-  const handleAddToChat = React.useCallback(() => {
-    if (!selectedTextMarkdown) return;
-    addMarkdownToChat(selectedTextMarkdown);
-  }, [addMarkdownToChat, selectedTextMarkdown]);
 
   const handleAskOpenChamber = React.useCallback(() => {
     if (!currentSessionId || !selectedTextMarkdown) return;
@@ -757,124 +732,99 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
           bottom: 'calc(0.5rem + env(safe-area-inset-bottom, 0px))',
         }}
       >
-        <div className="flex flex-col gap-2">
-          <div className={cn('gap-2', canReadAloud ? 'flex' : 'grid grid-cols-2')}>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={handleOpenMobileComment}
+            className={cn(
+              'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
+              'text-sm font-medium leading-tight',
+              'bg-foreground/[0.04] text-foreground',
+              'active:opacity-80',
+              'transition-opacity duration-150'
+            )}
+            title={t('chat.textSelection.title.commentOnSelection')}
+            type="button"
+          >
+            <Icon name="chat-1" className="h-5 w-5 flex-shrink-0" />
+            <span className="whitespace-normal hyphens-auto">{t('chat.textSelection.actions.comment')}</span>
+          </button>
+
+          {canReadAloud ? (
             <button
-              onClick={handleOpenMobileComment}
+              onClick={handleReadAloud}
               className={cn(
-                'flex flex-auto items-center gap-2 rounded-xl px-3 py-2.5 text-start',
+                'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
                 'text-sm font-medium leading-tight',
                 'bg-foreground/[0.04] text-foreground',
                 'active:opacity-80',
                 'transition-opacity duration-150'
               )}
-              title={t('chat.textSelection.title.commentOnSelection')}
+              title={readAloudLabel}
               type="button"
             >
-              <Icon name="chat-1" className="h-5 w-5 flex-shrink-0" />
-              <span className="whitespace-normal hyphens-auto">{t('chat.textSelection.actions.comment')}</span>
+              <Icon name="volume-up" className={cn('h-5 w-5 flex-shrink-0', isReading && 'text-[var(--primary-text)]')} />
+              <span className="whitespace-normal hyphens-auto">
+                {isReading ? t('chat.textSelection.actions.stopReading') : t('chat.textSelection.actions.read')}
+              </span>
             </button>
+          ) : null}
 
-            <Tooltip>
-            <TooltipTrigger asChild>
+          {currentSessionId ? (
             <button
-              onClick={handleAddToChat}
+              onClick={handleAskOpenChamber}
               className={cn(
-                'flex flex-[1_0_auto] items-center gap-2 rounded-xl px-3 py-2.5 text-start',
+                'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
                 'text-sm font-medium leading-tight',
-                'bg-[var(--primary-base)] text-[var(--primary-foreground)]',
+                'bg-foreground/[0.04] text-foreground',
                 'active:opacity-80',
                 'transition-opacity duration-150'
               )}
-              aria-label={t('chat.textSelection.title.addToCurrentChat')}
+              title={t('chat.textSelection.title.askOpenChamber')}
               type="button"
             >
-              <Icon name="add" className="h-5 w-5 flex-shrink-0" />
-              <span className="whitespace-normal hyphens-auto">{t('chat.textSelection.actions.addToInput')}</span>
+              <Icon name="chat-ai-3" className="h-5 w-5 flex-shrink-0" />
+              <span className="min-w-0 whitespace-normal">{t('chat.textSelection.actions.askOpenChamber')}</span>
             </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}><TooltipLabelWithShortcut label={t('chat.textSelection.title.addToCurrentChat')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('add_selection_to_chat', shortcutOverrides), '')} /></TooltipContent>
-            </Tooltip>
+          ) : null}
 
-            {canReadAloud ? (
-              <button
-                onClick={handleReadAloud}
-                className={cn(
-                  'flex flex-[1_0_auto] items-center gap-2 rounded-xl px-3 py-2.5 text-start',
-                  'text-sm font-medium leading-tight',
-                  'bg-foreground/[0.04] text-foreground',
-                  'active:opacity-80',
-                  'transition-opacity duration-150'
-                )}
-                title={readAloudLabel}
-                type="button"
-              >
-                <Icon name="volume-up" className={cn('h-5 w-5 flex-shrink-0', isReading && 'text-[var(--primary-text)]')} />
-                <span className="whitespace-normal hyphens-auto">
-                  {isReading ? t('chat.textSelection.actions.stopReading') : t('chat.textSelection.actions.read')}
-                </span>
-              </button>
-            ) : null}
-          </div>
+          {!isVSCodeRuntime() ? (
+            <button
+              onClick={handleAddToNotes}
+              disabled={isAddingToNotes}
+              className={cn(
+                'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
+                'text-sm font-medium leading-tight',
+                'bg-foreground/[0.04] text-foreground',
+                'active:opacity-80 disabled:opacity-60 disabled:cursor-not-allowed',
+                'transition-opacity duration-150'
+              )}
+              title={t('chat.textSelection.title.saveInsightToNotes')}
+              type="button"
+            >
+              {isAddingToNotes ? <Icon name="loader-4" className="h-5 w-5 flex-shrink-0 animate-spin" /> : <Icon name="booklet" className="h-5 w-5 flex-shrink-0" />}
+              <span className="min-w-0 whitespace-normal">{t('chat.textSelection.actions.addToNotes')}</span>
+            </button>
+          ) : null}
 
-          <div className="flex flex-wrap gap-2 [&>button]:flex-[1_1_40%]">
-            {currentSessionId ? (
-              <button
-                onClick={handleAskOpenChamber}
-                className={cn(
-                  'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
-                  'text-sm font-medium leading-tight',
-                  'bg-foreground/[0.04] text-foreground',
-                  'active:opacity-80',
-                  'transition-opacity duration-150'
-                )}
-                title={t('chat.textSelection.title.askOpenChamber')}
-                type="button"
-              >
-                <Icon name="chat-ai-3" className="h-5 w-5 flex-shrink-0" />
-                <span className="min-w-0 whitespace-normal">{t('chat.textSelection.actions.askOpenChamber')}</span>
-              </button>
-            ) : null}
+          {selectionActions.map((entry) => (
+            <button
+              key={`${entry.guest.id}:${entry.action.id}`}
+              onClick={() => runSelectionAction(entry)}
+              className={cn(
+                'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
+                'text-sm font-medium leading-tight',
+                'bg-foreground/[0.04] text-foreground',
+                'active:opacity-80',
+                'transition-opacity duration-150'
+              )}
+              type="button"
+            >
+              <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} className="h-5 w-5 flex-shrink-0" />
+              <span className="min-w-0 whitespace-normal wrap-anywhere">{entry.action.label}</span>
+            </button>
+          ))}
 
-            {!isVSCodeRuntime() ? (
-              <button
-                onClick={handleAddToNotes}
-                disabled={isAddingToNotes}
-                className={cn(
-                  'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
-                  'text-sm font-medium leading-tight',
-                  'bg-foreground/[0.04] text-foreground',
-                  'active:opacity-80 disabled:opacity-60 disabled:cursor-not-allowed',
-                  'transition-opacity duration-150'
-                )}
-                title={t('chat.textSelection.title.saveInsightToNotes')}
-                type="button"
-              >
-                {isAddingToNotes ? <Icon name="loader-4" className="h-5 w-5 flex-shrink-0 animate-spin" /> : <Icon name="booklet" className="h-5 w-5 flex-shrink-0" />}
-                <span className="min-w-0 whitespace-normal">{t('chat.textSelection.actions.addToNotes')}</span>
-              </button>
-            ) : null}
-
-            {selectionActions.map((entry) => (
-              <button
-                key={`${entry.guest.id}:${entry.action.id}`}
-                onClick={() => runSelectionAction(entry)}
-                className={cn(
-                  'flex min-w-0 items-center gap-2 rounded-xl px-3 py-2.5 text-start',
-                  'text-sm font-medium leading-tight',
-                  'bg-foreground/[0.04] text-foreground',
-                  'active:opacity-80',
-                  'transition-opacity duration-150'
-                )}
-                type="button"
-              >
-                <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} className="h-5 w-5 flex-shrink-0" />
-                <span className="min-w-0 whitespace-normal">{entry.action.label}</span>
-              </button>
-            ))}
-
-            {approvalButton}
-          </div>
+          {approvalButton}
         </div>
       </div>,
       document.body

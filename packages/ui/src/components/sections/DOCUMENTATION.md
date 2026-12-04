@@ -1060,7 +1060,7 @@ that deletes the tunnels the page never read.
 - Releasing a global combo stores it as unassigned because clearing the setting restores its default and takes the combo back.
 - Shortcut recording suspends the registry and cancels armed sequences because window capture dispatches before field handlers. Recorded Escape stays in the recorder rather than closing Settings.
 - Global shortcuts allow one chord with all 4 modifiers and a key. In-app shortcuts allow sequences with a smaller simultaneous-key limit. macOS Control and Command remain distinct; `mod` means Command there and Control elsewhere, while non-macOS Meta is `super`.
-- The reset dialog stays mounted when its trigger disappears after reset so it can finish closing.
+- Reset all appears when a customizable shortcut has an override, including a temporarily hidden action. Retired shortcut IDs in saved settings do not count. The reset dialog stays mounted when its trigger disappears after reset so it can finish closing.
 - Binary selection owns OpenCode restart because other configuration is watched live. Process environment changes reach OpenCode on restart and Git, terminals and project actions on their next run.
 - Project environment never reaches shared managed OpenCode because it serves every project. A changed environment command runs immediately to expose its result.
 - Passkeys are web-only because the other shells do not display the login screen. Capacitor uses native notification permission, suppresses focused notifications and uses generic notification text.

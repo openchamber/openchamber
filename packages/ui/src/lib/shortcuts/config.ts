@@ -19,13 +19,6 @@ type ShortcutConfig = {
 const SHORTCUT_GROUPS = {
   session: [
     {
-      id: 'add_selection_to_chat',
-      defaultBinding: 'mod+l',
-      customizable: true,
-      settingsLabelKey:
-        'settings.openchamber.keyboardShortcuts.action.add_selection_to_chat.label',
-    },
-    {
       id: 'focus_input',
       defaultBinding: 'mod+i',
       customizable: true,
