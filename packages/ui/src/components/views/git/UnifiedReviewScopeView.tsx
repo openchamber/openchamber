@@ -298,6 +298,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     nestedRepos,
     repositoryOptions,
     files,
+    git,
     reveal: revealRequestedFile,
   });
 

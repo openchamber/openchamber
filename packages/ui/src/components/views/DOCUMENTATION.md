@@ -709,13 +709,13 @@ selected turn's state the view shows loading; a failed read keeps its error
 and retry. A listed file is expanded and scrolled to on every click, since
 the chip's absolute path only matches the relative list through this request.
 
-On desktop, a file missing from the turn diff opens Changed in the repository
-holding it, read afresh and expanded. Only a file inside a project that is not a
-repository, once discovery finds no repository in the project holding it, opens
-in the editor instead (`files/openChangedFileWithoutRepository.ts`): there is no
-working-tree diff for it. Unknown or failed discovery, a file outside the
-project and a repository-owned file the list misses (a staged-only entry) keep
-the Changed path. The open checks the file with a stat first, since the
+On desktop, a file missing from the turn diff opens Changed if the fresh
+status from its repository still lists it. If that status succeeds and
+omits the file, the chip opens the file in the editor. A file inside a project
+that is not a repository also opens in the editor after discovery finds no
+repository holding it. Unknown or failed discovery, a failed status read and
+a file outside the project keep the Changed path. Both editor paths use
+`files/openChangedFileWithoutRepository.ts`. The open checks the file with a stat first, since the
 optional read answers a deleted file with an empty success: a deleted file
 shows the not-found toast, an empty one opens. The read belongs to the click
 that started it, from the click through discovery to the read: a newer chip
