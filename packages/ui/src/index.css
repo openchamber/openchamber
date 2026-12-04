@@ -2627,6 +2627,14 @@ diffs-container {
   }
 }
 
+.oc-sh-cmd { color: color-mix(in oklab, var(--syntax-function) 40%, var(--tools-title)); }
+.oc-sh-kw { color: color-mix(in oklab, var(--syntax-keyword) 40%, var(--tools-title)); }
+.oc-sh-str { color: color-mix(in oklab, var(--syntax-string) 38%, var(--tools-title)); }
+.oc-sh-var { color: color-mix(in oklab, var(--syntax-variable) 38%, var(--tools-title)); }
+.oc-sh-flag { color: color-mix(in oklab, var(--tools-title) 58%, var(--tools-description)); }
+.oc-sh-op,
+.oc-sh-comment { color: var(--tools-description); }
+
 [data-message-image-export="true"] [data-streamdown="code-block-body"] {
   overflow: visible !important;
 }
