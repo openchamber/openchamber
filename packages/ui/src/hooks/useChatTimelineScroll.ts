@@ -355,7 +355,7 @@ export const useChatTimelineScroll = ({
         const ownPrompt = takeNewPromptTurn(node) && ((isAtEndRef.current && !userOwnsScrollRef.current) || followStoppedAtGenerationRef.current === userGenerationRef.current);
         const sent = ownPrompt || arrived;
         if (arrived) pendingSendRef.current = null;
-        const anchorTop = syncTurnAnchor(node, sent, sessionIsWorkingRef.current && !widthResizingRef.current);
+        const anchorTop = syncTurnAnchor(node, sent, sessionIsWorkingRef.current && !widthResizingRef.current, followGlideHeld());
         if (sent) placeTurnAtTop(node, anchorTop);
         else if (anchorTop !== null) holdAnchoredTurn();
     }, [holdAnchoredTurn, placeTurnAtTop, turnAnchorMemory]);

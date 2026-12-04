@@ -1,4 +1,5 @@
 import { isDesktopShell } from '@/lib/desktop';
+import { adoptMobileKeyboardReader } from '@/lib/mobileKeyboardInsets';
 
 const TURN = 'data-transcript-turn';
 const ANCHOR = 'data-anchor-turn';
@@ -109,10 +110,13 @@ const clearSpacer = (group: HTMLElement): void => {
     if (!group.hasAttribute(SPACER)) return;
     group.removeAttribute(SPACER);
     group.style.minHeight = '';
+    group.style.removeProperty(KEYBOARD_INSET_VAR);
 };
 
 const TAIL_RESERVE = 'data-tail-reserve';
 const TAIL_RESERVE_VAR = '--chat-tail-reserve';
+const KEYBOARD_INSET_VAR = '--oc-kb-scroll-inset';
+const KEYBOARD_SHELL = '.oc-mobile-app-shell';
 
 const tailRoom = (scroller: HTMLElement) => {
     const footer = scroller.firstElementChild?.children[2];
@@ -210,7 +214,7 @@ const anchorLine = (list: HTMLElement, anchor: HTMLElement) => {
     };
 };
 
-export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean, keepReaderEnd = false): number | null => {
+export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean, keepReaderEnd = false, holdRoom = false): number | null => {
     const list = turnList(scroller);
     if (!list) return null;
     const last = lastGroup(list);
@@ -232,7 +236,8 @@ export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean, keepR
     const { fixed, reserve } = tailRoom(scroller);
     const lastRect = last.getBoundingClientRect();
     const lastTop = lastRect.top + (list.getBoundingClientRect().bottom - lastRect.bottom);
-    let room = keepReaderEnd && slides.get(scroller)?.playState !== 'running' ? Math.floor(fixed - (lastTop - scrollerTop)) : 0;
+    const readerRoom = holdRoom ? Number(last.getAttribute(SPACER)) || 0 : Math.floor(fixed - (lastTop - scrollerTop));
+    let room = keepReaderEnd && slides.get(scroller)?.playState !== 'running' ? readerRoom : 0;
     let anchorTop: number | null = null;
     if (anchor) {
         if (list.hasAttribute(TAILED) && !anchor.querySelector(`:scope > [${TAIL}]`)) list.removeAttribute(TAILED);
@@ -241,11 +246,27 @@ export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean, keepR
         anchorTop = y - scrollerTop + scroller.scrollTop - gap;
     }
     const height = Math.max(0, room - (reserve ?? 0));
-    const value = height <= 0 ? '' : reserve === null ? `${height}px` : `calc(${room}px - var(${TAIL_RESERVE_VAR}, ${reserve}px))`;
+    const full = reserve === null ? `${height}px` : `calc(${room}px - var(${TAIL_RESERVE_VAR}, ${reserve}px))`;
+    const value = height <= 0 ? '' : scroller.closest(KEYBOARD_SHELL) ? `max(0px, ${full} - var(${KEYBOARD_INSET_VAR}, 0px))` : full;
     if (last.style.minHeight !== value) last.style.minHeight = value;
-    if (height > 0) last.setAttribute(SPACER, '');
-    else last.removeAttribute(SPACER);
+    if (height > 0) {
+        last.setAttribute(SPACER, String(room));
+        adoptMobileKeyboardReader(last, KEYBOARD_INSET_VAR);
+    } else {
+        clearSpacer(last);
+    }
     return anchorTop;
+};
+
+export const spacerGrowthAfterKeyboard = (scroller: HTMLElement, inset: number, reserveShrink: number): number => {
+    const last = lastGroup(turnList(scroller));
+    const room = Number(last?.getAttribute(SPACER) ?? Number.NaN);
+    if (!last || !Number.isFinite(room)) return 0;
+    const top = last.getBoundingClientRect().top;
+    const content = (last.lastElementChild?.getBoundingClientRect().bottom ?? top) - top;
+    const reserve = tailRoom(scroller).reserve ?? 0;
+    const height = (minHeight: number) => Math.max(content, minHeight, 0);
+    return height(room - reserve + reserveShrink) - height(room - reserve - inset);
 };
 
 const turnAnchorTop = (scroller: HTMLElement): number | null => {

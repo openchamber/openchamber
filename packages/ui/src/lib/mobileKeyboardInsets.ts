@@ -3,7 +3,7 @@ const READERS = {
     '--oc-keyboard-inset': '.oc-keyboard-inset-snap, .pwa-overlay-panel, .oc-keyboard-fill-screen, [data-keyboard-inset-reader]',
     '--oc-kb-layout': '.oc-mobile-app-shell, .oc-mobile-app-shell .chat-scroll, .oc-mobile-app-shell .chat-scroll-fade--end, .oc-mobile-app-shell .oc-ipad-sidebar',
     '--oc-kb-surface': '.oc-keyboard-inset-surface',
-    '--oc-kb-scroll-inset': '.oc-mobile-app-shell .chat-scroll',
+    '--oc-kb-scroll-inset': '.oc-mobile-app-shell .chat-scroll, .oc-mobile-app-shell .chat-scroll [data-turn-spacer]',
 } as const satisfies Record<string, string>;
 
 type MobileKeyboardVar = keyof typeof READERS;
@@ -22,6 +22,10 @@ const applyWithin = (root: Element): void => {
         if (root instanceof HTMLElement && root.matches(READERS[name])) applyTo(root, name);
         for (const element of root.querySelectorAll<HTMLElement>(READERS[name])) applyTo(element, name);
     }
+};
+
+export const adoptMobileKeyboardReader = (element: HTMLElement, name: MobileKeyboardVar): void => {
+    if (element.matches(READERS[name])) applyTo(element, name);
 };
 
 let lateReaders: MutationObserver | null = null;
