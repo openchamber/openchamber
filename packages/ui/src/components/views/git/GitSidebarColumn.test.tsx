@@ -98,3 +98,23 @@ test('a Git sidebar drag ends when the window loses focus before the release', a
   expect(column.style.width).toBe('400px');
   expect(separator.classList.contains('bg-[var(--interactive-border)]')).toBe(false);
 }, 30_000);
+
+// Under WSLg the press and release come from the mouse, but the motion between them from a
+// primary pen pointer with another id, which the grip's pointer capture does not cover.
+test('a Git sidebar drag follows the pen motion WSLg sends between a mouse press and release', async () => {
+  const { installPenDragRelay } = await import('@/lib/penDragRelay');
+  Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36' });
+  installPenDragRelay(window);
+  const { separator, column, storedWidth } = await renderSidebar(360);
+  const captured = new Set<number>();
+  separator.setPointerCapture = (id) => { captured.add(id); };
+  separator.hasPointerCapture = (id) => captured.has(id);
+  separator.releasePointerCapture = (id) => { captured.delete(id); };
+  const mouse = (type: string, clientX: number) => new window.PointerEvent(type, { bubbles: true, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX });
+
+  await act(async () => separator.dispatchEvent(mouse('pointerdown', 360)));
+  await act(async () => document.body.dispatchEvent(new window.PointerEvent('pointermove', { bubbles: true, pointerId: 7, pointerType: 'pen', isPrimary: true, clientX: 420 })));
+  expect(column.style.width).toBe('420px');
+  await act(async () => document.body.dispatchEvent(mouse('pointerup', 420)));
+  expect(storedWidth()).toBe(420);
+}, 30_000);
