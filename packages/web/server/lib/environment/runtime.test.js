@@ -76,6 +76,25 @@ describe('environment runtime', () => {
     expect(runtime.projectStatus('path_project')).toMatchObject({ state: 'applied', count: 2 });
   });
 
+  it('gives an agent command the project layer, runs the command for it, and nothing when the project or enterprise mode says no', async () => {
+    await store.updateUser({ variables: { ONLY_USER: 'u' } });
+    await store.updateProject('path_project', { variables: { SHARED: 'project' }, command: 'direnv export json' });
+    const spawn = vi.fn(() => fakeChild({ stdout: '{"SHARED":"command","FROM_COMMAND":"1"}' }));
+    const runtime = createRuntime({ spawn });
+
+    expect(await runtime.forAgentShell(path.join(projectPath, 'src'))).toEqual({ SHARED: 'project', FROM_COMMAND: '1' });
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(await runtime.forAgentShell(path.join(root, 'elsewhere'))).toBeNull();
+
+    await store.updateProject('path_project', { agents: false });
+    expect(await runtime.forAgentShell(projectPath)).toBeNull();
+    expect(store.describeProject('path_project')).toMatchObject({ names: ['SHARED'], agents: false });
+
+    await store.updateProject('path_project', { agents: true });
+    expect(store.describeProject('path_project').agents).toBe(true);
+    expect(await createRuntime({ spawn, isEnterpriseMode: () => true }).forAgentShell(projectPath)).toBeNull();
+  });
+
   it('gives a directory outside every project only the user variables', async () => {
     await store.updateUser({ variables: { A: '1' } });
     await store.updateProject('path_project', { variables: { B: '2' } });

@@ -5,6 +5,7 @@ import { toast } from '@/components/ui';
 import { EnvironmentVariablesEditor } from '@/components/sections/shared/EnvironmentVariablesEditor';
 import { SavedSecretsList } from '@/components/sections/shared/SavedSecretsList';
 import {
+  SettingsCheckboxRow,
   SettingsSection,
   SETTINGS_FIELD_LABEL_CLASS,
   SETTINGS_HELPER_CLASS,
@@ -21,6 +22,7 @@ import {
 import type { ProjectRef } from '@/lib/openchamberConfig';
 import { reportSettingsSaveState } from '@/lib/persistence';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 
 type LoadState =
   | { state: 'loading' }
@@ -55,6 +57,7 @@ const useStatusText = (status: EnvironmentCommandStatus | null): string | null =
 
 export const ProjectEnvironmentSection: React.FC<{ projectRef: ProjectRef }> = ({ projectRef }) => {
   const { t } = useI18n();
+  const enterpriseMode = useEnterpriseMode();
   const [load, setLoad] = React.useState<LoadState>({ state: 'loading' });
   const [commandDraft, setCommandDraft] = React.useState('');
   const [busy, setBusy] = React.useState(false);
@@ -129,7 +132,7 @@ export const ProjectEnvironmentSection: React.FC<{ projectRef: ProjectRef }> = (
   return (
     <SettingsSection
       title={t('settings.projects.environment.title')}
-      info={t('settings.projects.environment.info')}
+      info={t(enterpriseMode ? 'settings.projects.environment.infoEnterprise' : 'settings.projects.environment.info')}
       settingsItem="projects.environment"
     >
       {load.state === 'failed' ? (
@@ -190,6 +193,16 @@ export const ProjectEnvironmentSection: React.FC<{ projectRef: ProjectRef }> = (
               </p>
             ) : null}
           </div>
+
+          {enterpriseMode ? null : (
+            <SettingsCheckboxRow
+              checked={load.state === 'ready' ? load.environment.agents : true}
+              onChange={(checked) => void save({ agents: checked })}
+              label={t('settings.projects.environment.agents.label')}
+              description={t('settings.projects.environment.agents.description')}
+              disabled={disabled}
+            />
+          )}
 
           <SavedSecretsList
             names={load.state === 'ready' ? load.environment.secrets : []}

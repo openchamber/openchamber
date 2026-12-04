@@ -4,6 +4,7 @@ import { createDynamicAgentToolPluginFragment } from '../agent-tool/external-plu
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
 import { PERMISSION_HOOK_PLUGIN_HELPERS, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
+import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../environment/agent-shell.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { isRecord } from '../shared/guards.js';
 import { isString } from '../shared/object-guards.js';
@@ -197,6 +198,12 @@ const permissionCallback = () => {
   return { url: new URL(PERMISSION_EVALUATE_ROUTE, connection.url).href, token: connection.token }
 }
 
+const agentShellCallback = () => {
+  const connection = resolveConnection()
+  if (!connection) return null
+  return { url: new URL(AGENT_SHELL_ENVIRONMENT_ROUTE, connection.url).href, token: connection.token }
+}
+
 const toolsFingerprint = (connection) => {
   if (!connection) return "inactive"
   return JSON.stringify(connection.tools)
@@ -215,6 +222,7 @@ const commandsFingerprint = (connection) => {
 ${agentTool.helpers}
 ${LIMIT_FAILOVER_PLUGIN_HELPERS}
 ${PERMISSION_HOOK_PLUGIN_HELPERS}
+${AGENT_SHELL_PLUGIN_HELPERS}
 ${SESSION_TITLE_PLUGIN_HELPERS}
 export default {
   id: ${JSON.stringify(EXTERNAL_PLUGIN_ID)},
@@ -326,6 +334,7 @@ ${agentTool.hooksSetup}
 ${createLimitFailoverSetupCode({ callbackExpr: 'failoverCallback()' })}
 ${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActiveExpr: '!process.env.OPENCHAMBER_AGENT_TOOL_URL' })}
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
+${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()' })}
 
     let startupReorderTimer = null
     if (lastActive && toolRegistration && typeof toolRegistration.dispose === "function") {

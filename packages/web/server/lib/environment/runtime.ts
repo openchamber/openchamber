@@ -140,7 +140,7 @@ export const createEnvironmentRuntime = ({
     } catch (error) {
       if (!hasReadableMessage(error)) throw new TypeError(`Cannot read properties of ${error} (reading 'message')`);
       warnOnce(`[environment] project variables not applied: ${error.message}`);
-      return { variables: {}, command: null };
+      return { variables: {}, command: null, agents: false };
     }
   };
 
@@ -256,6 +256,25 @@ export const createEnvironmentRuntime = ({
     return Object.keys(variables).length > 0 ? variables : null;
   };
 
+  const forAgentShell = async (directory: string) => {
+    if (isEnterpriseMode()) return null;
+    try {
+      if (!store.hasProjectEntries()) return null;
+      const target = await targetFor(path.resolve(directory));
+      if (!target) return null;
+      const entry = readProjectEntry(target.projectId);
+      if (!entry.agents) return null;
+      const fromCommand = entry.command ? await commandVariables(target.projectId, target.root, entry.command, true) : {};
+      const current = readProjectEntry(target.projectId);
+      if (!current.agents || isEnterpriseMode() || current.command !== entry.command) return null;
+      const variables = { ...fromCommand, ...current.variables };
+      return Object.keys(variables).length > 0 ? variables : null;
+    } catch (error) {
+      warnOnce(`[environment] project variables not applied to an agent command: ${error instanceof Error ? error.message : 'unknown error'}`);
+      return null;
+    }
+  };
+
   const forOpenCode = () => {
     if (isEnterpriseMode()) return {};
     let serviceVariables: EnvironmentVariables = {};
@@ -304,5 +323,5 @@ export const createEnvironmentRuntime = ({
     return variables ? overlayEnvironment(env, variables) : env;
   };
 
-  return { forDirectory, applyToDirectory, forOpenCode, forClaudeQuota, projectIdFor, projectStatus, invalidateProject, reloadProject };
+  return { forDirectory, applyToDirectory, forAgentShell, forOpenCode, forClaudeQuota, projectIdFor, projectStatus, invalidateProject, reloadProject };
 };
