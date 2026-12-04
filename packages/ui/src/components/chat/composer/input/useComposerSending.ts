@@ -22,6 +22,7 @@ import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useGitQuickPushStore } from '@/stores/useGitQuickPushStore';
 import type { SubmitOptions, ChatInputProps } from './chatInputProps';
 import { useComposerQueueActions } from './useComposerQueueActions';
 import { useComposerSubmission } from './useComposerSubmission';
@@ -55,9 +56,14 @@ export function useComposerSending(dependencies: Dependencies) {
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
     const handleQueueMessageRef = React.useRef<(startedInDraft?: string | null) => Promise<void>>(async () => {});
     const sendHandlers = { handleSubmitRef, handleQueueMessageRef };
-    const sendMessage = React.useRef<ReturnType<typeof useSessionUIStore.getState>['sendMessage']>((...args) =>
-        Promise.resolve(useSessionUIStore.getState().sendMessage(...args)),
-    ).current;
+    const sendMessage = React.useRef<ReturnType<typeof useSessionUIStore.getState>['sendMessage']>((...args) => {
+        const sessionId = useSessionUIStore.getState().currentSessionId;
+        const quickPushTask = sessionId ? useGitQuickPushStore.getState().tasks[sessionId] : undefined;
+        if (sessionId && quickPushTask && (quickPushTask.stage === 'success' || quickPushTask.stage === 'noop')) {
+            useGitQuickPushStore.getState().clearTask(sessionId);
+        }
+        return Promise.resolve(useSessionUIStore.getState().sendMessage(...args));
+    }).current;
     const queueActions = useComposerQueueActions({ ...dependencies, sendHandlers });
     handleQueueMessageRef.current = queueActions.handleQueueMessage;
     const submission = useComposerSubmission({ ...dependencies, sendHandlers, sending: { sendMessage }, queueActions });

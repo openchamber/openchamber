@@ -79,6 +79,36 @@ interface ComposerFooterProps {
     onRunInParallel?: () => void;
     parallelRun?: { runCount: number; launching: boolean; onLaunch: () => void } | null;
     waitingForOpenCode: boolean;
+    quickPush?: { show: boolean; busy: boolean; onClick: () => void };
+}
+
+function QuickPushButton({
+    footerIconButtonClass, iconSizeClass, busy, onClick, label,
+}: {
+    footerIconButtonClass: string;
+    iconSizeClass: string;
+    busy: boolean;
+    onClick: () => void;
+    label: string;
+}) {
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <button
+                    type="button"
+                    className={footerIconButtonClass}
+                    onClick={onClick}
+                    disabled={busy}
+                    aria-label={label}
+                >
+                    {busy
+                        ? <Icon name="loader-4" className={cn(iconSizeClass, 'animate-spin text-current')} />
+                        : <Icon name="upload-cloud-2" className={cn(iconSizeClass, 'text-current')} />}
+                </button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{label}</TooltipContent>
+        </Tooltip>
+    );
 }
 
 function OpenCodeStartupNote({ className }: { className?: string }) {
@@ -147,6 +177,7 @@ function ComposerFooterView(props: ComposerFooterProps) {
         onRunInParallel,
         parallelRun = null,
         waitingForOpenCode,
+        quickPush,
     } = props;
 
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
@@ -203,6 +234,13 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 iconSizeClass={iconSizeClass}
                             /> : null}
                             {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
+                            {!isBtw && quickPush?.show ? <QuickPushButton
+                                footerIconButtonClass={footerIconButtonClass}
+                                iconSizeClass={iconSizeClass}
+                                busy={quickPush.busy}
+                                onClick={quickPush.onClick}
+                                label={t('gitView.quickPush.tooltip')}
+                            /> : null}
                         </div>
                         <div className="flex items-center min-w-0 gap-x-1 justify-end">
                             {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
@@ -275,6 +313,13 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             withTooltip
                         /> : null}
                         {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
+                        {!isBtw && quickPush?.show ? <QuickPushButton
+                            footerIconButtonClass={footerIconButtonClass}
+                            iconSizeClass={iconSizeClass}
+                            busy={quickPush.busy}
+                            onClick={quickPush.onClick}
+                            label={t('gitView.quickPush.tooltip')}
+                        /> : null}
                     </div>
                     <div className={cn('flex items-center flex-1 justify-end', isVSCode ? cn(footerGapClass, 'md:gap-x-3') : 'gap-x-2')} data-dictation-chain="true">
                         {waitingForOpenCode ? <OpenCodeStartupNote className="flex-shrink-0" /> : null}

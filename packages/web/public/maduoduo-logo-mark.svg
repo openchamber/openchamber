@@ -1,0 +1,28 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="18" cy="18" r="18" fill="white"/>
+  <path opacity="0.92" fill-rule="evenodd" clip-rule="evenodd" d="M11.4385 9.45136L20.7388 18.4353C21.2439 18.9232 21.2239 19.3884 20.679 19.831L12.6324 26.3669C12.0875 26.8094 11.5467 26.8044 11.0101 26.3519L7.44729 23.3471C6.91067 22.8945 6.74018 22.3303 6.93584 21.6543L10.3874 9.73339C10.5831 9.05744 10.9334 8.96343 11.4385 9.45136Z" fill="url(#paint0_linear_15244_18138)"/>
+  <path opacity="0.92" fill-rule="evenodd" clip-rule="evenodd" d="M25.5636 9.73287L29.159 21.6605C29.3621 22.3342 29.197 22.8996 28.6639 23.3565L25.1736 26.348C24.6405 26.805 24.1003 26.8137 23.5529 26.3742L15.4028 19.8293C14.8555 19.3898 14.8328 18.9243 15.3348 18.4331L24.5061 9.45918C25.0081 8.96791 25.3606 9.05915 25.5636 9.73287Z" fill="url(#paint1_linear_15244_18138)"/>
+  <g filter="url(#filter0_f_15244_18138)">
+    <path d="M17.0869 20.7589L19.399 22.7051L20.8878 19.745L19.5361 18.8867L17.0869 20.7589Z" fill="#24D5FE" fill-opacity="0.2"/>
+  </g>
+  <path d="M15.2205 18.5118L18.0159 15.8008L20.8586 18.5169C21.2266 18.8685 21.2003 19.4639 20.8026 19.7816L18.0684 21.9662L15.2858 19.776C14.8859 19.4612 14.8552 18.8662 15.2205 18.5118Z" fill="url(#paint2_linear_15244_18138)"/>
+  <defs>
+    <filter id="filter0_f_15244_18138" x="14.2844" y="16.0842" width="9.40575" height="9.42138" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+      <feGaussianBlur stdDeviation="1.40124" result="effect1_foregroundBlur_15244_18138"/>
+    </filter>
+    <linearGradient id="paint0_linear_15244_18138" x1="8.35735" y1="9.44191" x2="20.0471" y2="26.6205" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#41E5FE"/>
+      <stop offset="1" stop-color="#22D1FE"/>
+    </linearGradient>
+    <linearGradient id="paint1_linear_15244_18138" x1="18.7162" y1="17.9401" x2="29.2812" y2="26.7646" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#026FFA"/>
+      <stop offset="0.971154" stop-color="#0055FC"/>
+    </linearGradient>
+    <linearGradient id="paint2_linear_15244_18138" x1="15.7213" y1="19.6542" x2="20.8534" y2="19.3564" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2889FA"/>
+      <stop offset="1" stop-color="#268DFF"/>
+    </linearGradient>
+  </defs>
+</svg>

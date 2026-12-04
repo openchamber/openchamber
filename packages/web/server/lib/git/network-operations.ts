@@ -2588,6 +2588,12 @@ export function createNetworkOperations({
     }
     return registerWithAudit(plans);
   };
+  const planWithInternalPlans = async (request: JsonValue, deadline: number) => {
+    let plans: AuditPlans = await awaitPhase(() => planner.planNetworkOperation(request), undefined, deadline);
+    plans = await prepareHydrationPlans(plans, deadline);
+    await registerWithAudit(plans);
+    return plans;
+  };
   const plan = (request: JsonValue) => planWithDeadline(request, Date.now() + timeoutMs);
   const auditedStarts = new Map();
   const auditedExecutions = new Map();
@@ -2658,6 +2664,7 @@ export function createNetworkOperations({
 
   return Object.freeze({
     plan,
+    planWithInternals: (request: JsonValue) => planWithInternalPlans(request, Date.now() + timeoutMs),
     issueContributorDestination: planner.issueContributorDestination,
     async transferContributorHead({ directory, sourceRequest, source, credentialId, destinationRef }: {
       directory: string; sourceRequest: SourceRequest; source: ContributorTransferSource; credentialId: string; destinationRef: string;

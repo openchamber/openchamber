@@ -1,0 +1,22 @@
+# 自动处理文本文件，统一换行符为 LF
+* text=auto eol=lf
+
+# 二进制文件（Git 不修改）
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.svg binary
+*.pdf binary
+*.zip binary
+*.rar binary
+*.gz binary
+*.7z binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.mp3 binary
+*.mp4 binary
+*.mov binary

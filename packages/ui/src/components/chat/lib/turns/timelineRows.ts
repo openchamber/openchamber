@@ -9,6 +9,7 @@ import type { Part } from '@/lib/opencode/model';
 
 type TurnEntry = Extract<TimelineEntry, { kind: 'turn' }>;
 type UngroupedEntry = Extract<TimelineEntry, { kind: 'ungrouped' }>;
+type QuickPushRecordEntry = Extract<TimelineEntry, { kind: 'quick-push-record' }>;
 
 export type TextCut = { partId: string; offset: number };
 
@@ -23,6 +24,7 @@ type GroupRef = { key: string; messageIds: string[] };
 
 export type TimelineRow =
     | { kind: 'ungrouped'; key: string; entry: UngroupedEntry }
+    | { kind: 'quick-push-record'; key: string; entry: QuickPushRecordEntry }
     | ({ kind: 'turn-head'; key: string } & TurnRowFields)
     | ({ kind: 'turn-fold'; key: string; hiddenItems?: number; live: boolean } & TurnRowFields)
     | ({ kind: 'turn-line'; key: string; open: boolean; unread: boolean; wake: boolean; groups: GroupRef[] } & TurnRowFields)
@@ -262,6 +264,7 @@ const sameItems = <T,>(previous: readonly T[], next: readonly T[]): boolean => (
 const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     if (previous.kind !== next.kind || previous.entry !== next.entry) return false;
     if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') return true;
+    if (previous.kind === 'quick-push-record' || next.kind === 'quick-push-record') return true;
     if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt) return false;
     if (previous.kind === 'turn-message' && next.kind === 'turn-message') {
         return previous.messageId === next.messageId && isSameSlice(previous.slice, next.slice);
@@ -302,7 +305,7 @@ const lineRows = (entry: TurnEntry, rows: TimelineRow[], options: TimelineRowsOp
     const { turnId } = entry.turn;
     const line = superseded.plan.superseded.get(turnId);
     const head = rows[0];
-    if (!line || !head || head.kind === 'ungrouped') return rows;
+    if (!line || !head || head.kind === 'ungrouped' || head.kind === 'quick-push-record') return rows;
     const fields: TurnRowFields = { entry, sessionPrompt: head.sessionPrompt, gapBelow: false, depth: 0 };
     const { wake } = line;
     const groups = rows.flatMap((row) => (row.kind === 'turn-group' && !row.open ? [{ key: row.key, messageIds: row.messageIds }] : []));
@@ -322,7 +325,7 @@ const lineRows = (entry: TurnEntry, rows: TimelineRow[], options: TimelineRowsOp
     const unread = superseded.unreadSince !== undefined && (line.answeredAt ?? 0) > superseded.unreadSince;
     built.push({ kind: 'turn-line', ...fields, key: lineKey(turnId), open, unread, wake, groups });
     if (open) {
-        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : { ...row, depth: row.depth + 1 });
+        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' || row.kind === 'quick-push-record' ? row : { ...row, depth: row.depth + 1 });
     }
     return built;
 };
@@ -344,7 +347,10 @@ export const buildTimelineRows = (
         return previous.flatMap((row) => (row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.kind !== 'turn-fold' && row.entry.turn.turnId === turnId ? [row.key] : []));
     };
     for (const entry of entries) {
-        let built: TimelineRow[] = entry.kind === 'turn' ? turnRows(entry, options, heldKeys(entry)) : [{ kind: 'ungrouped', key: entry.key, entry }];
+        let built: TimelineRow[];
+        if (entry.kind === 'turn') built = turnRows(entry, options, heldKeys(entry));
+        else if (entry.kind === 'quick-push-record') built = [{ kind: 'quick-push-record', key: entry.key, entry }];
+        else built = [{ kind: 'ungrouped', key: entry.key, entry }];
         if (superseded && entry.kind === 'turn' && superseded.folded.has(entry.turn.turnId)) built = lineRows(entry, built, options, superseded, hidden, hiddenGroups);
         for (const row of built) {
             const reusable = previousByKey.get(row.key);

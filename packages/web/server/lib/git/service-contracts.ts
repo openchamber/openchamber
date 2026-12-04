@@ -18,6 +18,7 @@ export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   input?: string;
+  maxBuffer?: number;
 }
 export interface GitCommandResult {
   success: boolean;
@@ -27,6 +28,7 @@ export interface GitCommandResult {
   message?: string;
   timedOut?: boolean;
   spawnFailed?: boolean;
+  maxBufferExceeded?: boolean;
 }
 export interface WorktreeEntry {
   worktree: string;

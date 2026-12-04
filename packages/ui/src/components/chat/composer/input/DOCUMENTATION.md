@@ -23,6 +23,13 @@ preferences are inputs to these owners.
   Extracted action and failure handlers receive that same captured state.
 - Dependency types select the fields a module consumes. Type-only imports do
   not introduce runtime dependencies between the composing hooks.
+- `useComposerQuickPush` owns the quick-push entry and its send lock. The entry
+  appears only when a runtime supplies `quickPush`, a session or draft exists,
+  the directory is resolved and it is a Git repository. A draft click
+  materializes a real session before any Git work; a running/reconciling/
+  conflict/failed/blocked task pins a card and locks sending, while `noop` and
+  `success` do not. `useComposerSendAvailability` applies that lock to the
+  button and every keyboard submit path.
 - `useComposerSending` creates and publishes both outgoing handler refs. Queue
   and submission mechanics receive those refs, and external submit requests
   follow draft restoration. Dictation handles only recorded transcripts.

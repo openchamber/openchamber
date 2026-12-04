@@ -9,6 +9,7 @@ import { assistantRowInput } from '../assistant/assistantRowInput';
 import { createNativeUserMessage, type NativeUserMessage } from '../user/userMessage';
 import { groupAllKey } from '../../../lib/turns/timelineRows';
 import { EarlierLinesView, GroupLineView, TurnLineView } from './lines';
+import { QuickPushRecordIslandView } from './quickPushRecord';
 import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { TurnFoldView } from './turnFold';
 import { TurnItemView } from './turnItem';
@@ -46,7 +47,8 @@ type Content =
     | { kind: 'assistant'; view: NativeView<AssistantMessageInput> }
     | { kind: 'user'; view: NativeUserMessage }
     | { kind: 'fold'; view: TurnFoldView }
-    | { kind: 'notice'; view: TimelineNoticeView };
+    | { kind: 'notice'; view: TimelineNoticeView }
+    | { kind: 'quick-push'; view: QuickPushRecordIslandView };
 
 export class RowView {
     private depth = -1;
@@ -89,6 +91,15 @@ export class RowView {
         }
         if (row.kind === 'ungrouped') {
             this.clearContent();
+            return;
+        }
+        if (row.kind === 'quick-push-record' || entry.kind === 'quick-push-record') {
+            if (row.kind === 'quick-push-record' && entry.kind === 'quick-push-record') {
+                this.ensureShell(-1, false);
+                const input = { record: entry.record, isLastInFlow: entry.isLastInFlow === true };
+                if (this.content?.kind === 'quick-push') this.content.view.update(input, this.context);
+                else this.setContent({ kind: 'quick-push', view: new QuickPushRecordIslandView(input, this.context) });
+            } else this.clearContent();
             return;
         }
         this.ensureShell(row.depth, row.kind !== 'turn-head');

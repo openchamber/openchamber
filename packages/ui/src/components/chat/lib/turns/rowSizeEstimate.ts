@@ -136,10 +136,13 @@ const promptHeight = (message: ChatMessageEntry, metrics: RowSizeMetrics): numbe
 
 export const estimateTimelineRowSize = (row: TimelineRow, columnMetrics: RowSizeMetrics): number | undefined => {
     if (columnMetrics.columnWidth <= 0) return undefined;
-    const metrics = row.kind === 'ungrouped' || row.depth === 0 ? columnMetrics : { ...columnMetrics, columnWidth: columnMetrics.columnWidth - row.depth * NESTED_INDENT_PX };
+    const metrics = row.kind === 'ungrouped' || row.kind === 'quick-push-record' || row.depth === 0
+        ? columnMetrics
+        : { ...columnMetrics, columnWidth: columnMetrics.columnWidth - row.depth * NESTED_INDENT_PX };
     let height: number;
     switch (row.kind) {
         case 'ungrouped': return UNGROUPED_PX;
+        case 'quick-push-record': return 180;
         case 'turn-fold':
         case 'turn-line':
         case 'earlier-lines':

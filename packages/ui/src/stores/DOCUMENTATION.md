@@ -25,6 +25,10 @@ It returns the folder the server confirmed. If registration requires approval, t
 
 The server serializes this append with settings saves. A failed request leaves the list and current navigation unchanged. VS Code workspace-list updates with an unchanged active project do not reset the selected directory.
 
+`useGitConflictStore` owns the per-directory conflict session: files, per-file hunk progress keyed by the `headInfo` round, the editor path/detail, and resolved paths. A new round clears progress; resolved files remain visible until a later state refresh drops them.
+
+`useGitQuickPushStore` owns the live quick-push task per session. Running tasks persist in `sessionStorage`; a reload downgrades them to `failed/interrupted`, and `reconciling` restores as `blocked/reconciliationRequired` so no spinner or blind retry survives. Draft-keyed tasks and records without a status key are discarded. `isQuickPushCardPinned` is the single definition of the send lock and card visibility, and `shouldShowQuickPushCard` keeps `noop` off the composer and hides a dismissed success card. `normalizePersistedGitQuickPushTasks` is exported so restore rules stay testable.
+
 A confirmed append also joins the current projects array to the existing
 debounced settings mutation queue. This replaces an older pending manual-add
 snapshot and records newer intent before an in-flight settings response can

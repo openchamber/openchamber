@@ -1,0 +1,7 @@
+{
+  "name": "@opencode/cli-darwin-arm64",
+  "version": "2.4.3",
+  "platform": "darwin",
+  "arch": "arm64",
+  "binary": "opencode"
+}

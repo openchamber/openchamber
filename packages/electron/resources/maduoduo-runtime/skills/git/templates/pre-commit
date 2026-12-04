@@ -1,0 +1,68 @@
+#!/bin/bash
+# 提交前自动检查：行数限制、ruff lint + format、complexipy 复杂度、eslint
+exit_code=0
+echo "🔍 运行 pre-commit 检查..."
+
+CODE_EXTENSIONS="ts|js|jsx|tsx|py|java|go|rs|rb|kt|swift|c|cpp|cc|cxx|h|hpp|cs|php|vue|html|css|scss|sh"
+PYTHON_EXTENSION="\.py$"
+
+# 检查文件行数
+for file in $(git diff --cached --name-only --diff-filter=ACM); do
+  [ -f "$file" ] || continue
+  if [[ "$file" =~ \.($CODE_EXTENSIONS)$ ]]; then
+    lines=$(wc -l < "$file")
+    if [ "$lines" -gt 1000 ]; then
+      echo "ERROR: $file 超过 1000 行 ($lines 行)"
+      exit_code=1
+    fi
+  fi
+done
+
+# 检查 .py
+py_files=$(git diff --cached --name-only --diff-filter=ACM | grep "$PYTHON_EXTENSION")
+if [ -n "$py_files" ]; then
+  if ! command -v ruff &>/dev/null; then
+    echo "ERROR: ruff 未安装"
+    exit_code=1
+  else
+    if ! ruff check --fix $py_files; then
+      echo "ERROR: ruff 检查失败（存在无法自动修复的问题）"
+      exit_code=1
+    fi
+    if ! ruff format $py_files; then
+      echo "ERROR: ruff format 失败"
+      exit_code=1
+    fi
+    if ! command -v complexipy &>/dev/null; then
+      echo "ERROR: complexipy 未安装"
+      exit_code=1
+    else
+      if ! complexipy --failed --suggest-refactors -mx 25 $py_files; then
+        echo "ERROR: complexipy 检查失败（复杂度 > 25）"
+        exit_code=1
+      fi
+    fi
+    git add $py_files
+  fi
+fi
+
+# 检查 .ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts
+TSJS_EXTENSIONS="\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$"
+tsjs_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E "$TSJS_EXTENSIONS")
+if [ -n "$tsjs_files" ]; then
+  if ! command -v npx &>/dev/null; then
+    echo "ERROR: npx 未安装"
+    exit_code=1
+  elif ! npx eslint --version &>/dev/null 2>&1; then
+    echo "ERROR: eslint 未安装"
+    exit_code=1
+  else
+    if ! npx eslint --cache --fix $tsjs_files; then
+      echo "ERROR: eslint 检查失败"
+      exit_code=1
+    fi
+    git add $tsjs_files
+  fi
+fi
+
+exit $exit_code

@@ -78,7 +78,7 @@ describe('buildTimelineRows', () => {
             assistant('answer', [textPart('final', 'Done')], 'stop'),
         ])], summary, []);
         expect(rows.map((row) => row.key)).toEqual(['turn:user', 'step:step', 'step:answer']);
-        expect(rows.map((row) => row.kind !== 'ungrouped' && row.gapBelow)).toEqual([false, false, true]);
+        expect(rows.map((row) => (row.kind === 'ungrouped' || row.kind === 'quick-push-record' ? false : row.gapBelow))).toEqual([false, false, true]);
     });
 
     test('cuts a finished long answer into rows that name their slice', () => {

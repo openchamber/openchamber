@@ -1,8 +1,10 @@
 import { readSessionNotice } from '@/lib/opencode/session-notices';
 import { isSkippedTimelineMessage } from '../timelineRoles';
 import type { ChatMessageEntry, TurnRecord } from './types';
+import type { TimelineQuickPushRecordEntry } from './quickPushEntries';
 
 export type TimelineEntry =
+    | TimelineQuickPushRecordEntry
     | {
         kind: 'ungrouped';
         key: string;
@@ -35,7 +37,9 @@ export const findFirstVisibleMessageId = (messages: readonly ChatMessageEntry[])
     messages.find((message) => !isSkippedTimelineMessage(message.info) || readSessionNotice(message.info))?.info.id
 );
 
-const entryFirstMessage = (entry: TimelineEntry): ChatMessageEntry => (
+type NonRecordEntry = Exclude<TimelineEntry, { kind: 'quick-push-record' }>;
+
+const entryFirstMessage = (entry: NonRecordEntry): ChatMessageEntry => (
     entry.kind === 'turn' ? entry.turn.userMessage : entry.message
 );
 
@@ -47,7 +51,7 @@ const orderHistoryEntries = ({
     ungroupedMessageIds,
     hasStreamingTurn,
 }: HistoryEntriesInput): TimelineEntry[] => {
-    const turnEntries: TimelineEntry[] = staticTurns.map((turn) => ({
+    const turnEntries: Array<Extract<TimelineEntry, { kind: 'turn' }>> = staticTurns.map((turn) => ({
         kind: 'turn',
         key: `turn:${turn.turnId}`,
         turn,
@@ -56,7 +60,7 @@ const orderHistoryEntries = ({
     }));
     if (ungroupedMessageIds.size === 0) return turnEntries;
 
-    const turnEntryByUserMessageId = new Map<string, TimelineEntry>();
+    const turnEntryByUserMessageId = new Map<string, Extract<TimelineEntry, { kind: 'turn' }>>();
     for (const entry of turnEntries) {
         turnEntryByUserMessageId.set(entryFirstMessage(entry).info.id, entry);
     }
@@ -116,7 +120,7 @@ export const buildHistoryEntries = (
         let next = entry;
         if (entry.kind === 'turn') {
             const following = ordered[index + 1];
-            const nextEntryFirstMessage = following ? entryFirstMessage(following) : input.trailingEntryFirstMessage;
+            const nextEntryFirstMessage = following && following.kind !== 'quick-push-record' ? entryFirstMessage(following) : input.trailingEntryFirstMessage;
             const carriesOn = !following && input.trailingTurnAwaitsAnswer === true && nextEntryFirstMessage?.info.role === 'user' && endsBetweenSteps(entry.turn);
             if (nextEntryFirstMessage) next = { ...entry, nextEntryFirstMessage, ...(carriesOn ? { carriesOn } : {}) };
         }

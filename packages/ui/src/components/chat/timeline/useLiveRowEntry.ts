@@ -7,7 +7,7 @@ import { EMPTY_ROW_MESSAGE_IDS } from './emptyCollections';
 import type { RenderEntry } from './types';
 
 export const useLiveRowEntry = (
-    entry: RenderEntry | undefined,
+    entry: Exclude<RenderEntry, { kind: 'quick-push-record' }> | undefined,
     { enabled, directory, showTurnChangedFiles }: { enabled: boolean; directory?: string; showTurnChangedFiles: boolean },
 ): RenderEntry | undefined => {
     const messageIds = enabled && entry?.kind === 'turn' ? entry.turn.assistantMessageIds : EMPTY_ROW_MESSAGE_IDS;

@@ -1,0 +1,84 @@
+# 系统自动生成文件
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# 编辑器 / IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.iml
+*.iws
+*.ipr
+
+# 构建 / 编译输出
+dist/
+build/
+out/
+output/
+bin/
+obj/
+target/
+*.o
+*.exe
+*.dll
+*.so
+*.dylib
+__pycache__
+.eslintcache
+
+# Next.js
+.next/
+next-env.d.ts
+
+# 环境变量 / 密钥
+.env
+.env.local
+.env.*.local
+.htpasswd
+*.pem
+*.key
+*.pub
+
+# 依赖包目录
+node_modules/
+vendor/
+venv/
+.venv/
+
+# 日志
+logs/
+log/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# 临时文件
+tmp/
+temp/
+*.tmp
+*.temp
+
+# 测试 / 覆盖率
+coverage/
+.nyc_output/
+
+# 云服务 / 部署
+.elasticbeanstalk/
+.firebase/
+.now
+.temp
+
+# SQLite
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Drizzle
+drizzle/meta/

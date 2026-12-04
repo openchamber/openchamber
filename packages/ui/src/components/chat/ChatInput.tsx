@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import type { ChatInputProps } from './composer/input/chatInputProps';
 import { createComposerKeyHandler } from './composer/input/createComposerKeyHandler';
 import { renderComposerDialogs } from './composer/input/renderComposerDialogs';
+import { GitQuickPushPanel } from './GitQuickPushPanel';
 import { renderComposerForm } from './composer/input/renderComposerForm';
 import { useComposerAbortPrompt } from './composer/input/useComposerAbortPrompt';
 import { useComposerAttachmentCompatibility } from './composer/input/useComposerAttachmentCompatibility';
@@ -45,6 +46,7 @@ import { useComposerPaste } from './composer/input/useComposerPaste';
 import { useComposerPermissionSettings } from './composer/input/useComposerPermissionSettings';
 import { useComposerPreferences } from './composer/input/useComposerPreferences';
 import { useComposerQueueState } from './composer/input/useComposerQueueState';
+import { useComposerQuickPush } from './composer/input/useComposerQuickPush';
 import { useComposerReferenceActions } from './composer/input/useComposerReferenceActions';
 import { useComposerReferenceDrafts } from './composer/input/useComposerReferenceDrafts';
 import { useComposerReferencePicker } from './composer/input/useComposerReferencePicker';
@@ -77,6 +79,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const largePasteState = useComposerLargePasteState();
     const dictationState = useComposerDictationState();
     const sessionScope = useComposerSessionScope({ column, draftText });
+    const quickPush = useComposerQuickPush({ sessionScope });
     const selection = useComposerSelection({ column, editorState, sessionScope });
     const preferences = useComposerPreferences();
     const largePasteScope = useComposerLargePasteScope({
@@ -118,6 +121,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     });
     const sendAvailability = useComposerSendAvailability({
         draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle,
+        quickPushLocked: quickPush.locked,
     });
     const referencePicker = useComposerReferencePicker({
         mobilePanels, referencePickerState, language, sessionScope, referenceDrafts,
@@ -209,13 +213,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     });
     return (
         <>
+            <GitQuickPushPanel sessionId={quickPush.sessionKey} directory={quickPush.directory} />
             {renderComposerForm({
                 historySearchState, largePasteState, column, autocompleteState, dropState, i18n,
                 editorState, draftText, mobilePanels, sessionScope, sessionLifecycle, draftHistory,
                 mobileActions, inlineContext, sendActions, expansion, preferences, draftTarget,
                 controls, props, mobileShell, language, sendAvailability, runtime, referenceActions,
                 rows, filePicker, referencePicker, editorActions, completions, fileDrop, parallelRun,
-                editorHandlers, paste, dictation, selection,
+                editorHandlers, paste, dictation, selection, quickPush,
             })}
             {renderComposerDialogs({
                 referencePickerState, mobileShell, language, referencePicker, referenceDrafts,

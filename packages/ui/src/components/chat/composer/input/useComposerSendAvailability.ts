@@ -17,10 +17,11 @@ type Dependencies = {
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'hasDrafts'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'queuedMessages'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase'>;
+    quickPushLocked: boolean;
 };
 
 export function useComposerSendAvailability({
-    draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle,
+    draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle, quickPushLocked,
 }: Dependencies) {
     const { hasText, composerText } = draftText;
     const { composerRef } = editorState;
@@ -39,7 +40,10 @@ export function useComposerSendAvailability({
 
     const pendingFirstSend = useSessionUIStore((s) => (currentSessionId ? s.pendingDraftSends.get(currentSessionId) ?? null : null));
 
-    const canSend = (hasContent || hasQueuedMessages) && !(isBtwActive && (btwPanel.creating || preparingBtwSend)) && !pendingFirstSend;
+    const canSend = (hasContent || hasQueuedMessages)
+        && !(isBtwActive && (btwPanel.creating || preparingBtwSend))
+        && !pendingFirstSend
+        && !quickPushLocked;
 
     const canAbort = sessionPhase !== 'idle' && !pendingFirstSend;
 

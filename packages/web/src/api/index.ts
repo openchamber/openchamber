@@ -17,6 +17,7 @@ import { createWebPushAPI } from './push';
 import { createWebTrackerAPI } from './trackers';
 import { createWebClientAuthAPI } from './clientAuth';
 import { createWebSourceControlAPI } from './source-control';
+import { createWebQuickPushAPI } from './quick-push';
 
 interface WebAPIsOptions {
   urls?: RuntimeUrlResolver;
@@ -51,6 +52,7 @@ export const createWebAPIs = (options: WebAPIsOptions = {}): RuntimeAPIs => {
   sourceControl: createWebSourceControlAPI(),
   trackers: createWebTrackerAPI(),
   push: createWebPushAPI(),
+  quickPush: createWebQuickPushAPI(),
   clientAuth: createWebClientAuthAPI(),
   };
 };

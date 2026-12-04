@@ -101,6 +101,7 @@ type Dependencies = {
     paste: Pick<ReturnType<typeof useComposerPaste>, 'handlePaste'>;
     dictation: Pick<ReturnType<typeof useComposerDictation>, 'handleDictationInsert' | 'handleDictationInsertAndSend' | 'markDictationStart' | 'recordingActive'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'effectiveBtwSelection' | 'btwModelSelectorOpen' | 'setBtwModelSelectorOpen' | 'pinnedComposerSelection'>;
+    quickPush: { show: boolean; busy: boolean; onClick: () => void };
 };
 
 export function renderComposerForm({
@@ -109,6 +110,7 @@ export function renderComposerForm({
     sendActions, expansion, preferences, draftTarget, controls, props, mobileShell: mobile, language,
     sendAvailability, runtime, referenceActions, rows, filePicker, referencePicker, editorActions,
     completions, fileDrop, parallelRun: parallelControls, editorHandlers, paste, dictation, selection,
+    quickPush,
 }: Dependencies) {
     const { setPromptHistorySearchForm, promptHistorySearch } = historySearchState;
     const { largeTextPasteGesture, largeTextPasteOffer } = largePasteState;
@@ -542,6 +544,7 @@ export function renderComposerForm({
                         onRunInParallel={!isMobile && !isBtwActive && !columnPinned ? handleRunInParallel : undefined}
                         parallelRun={parallelRun}
                         waitingForOpenCode={waitingForOpenCode}
+                        quickPush={quickPush}
                     />
                     {mobileModelAgentRow}
                     </div>

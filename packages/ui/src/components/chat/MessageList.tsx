@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { useUIStore } from '@/stores/useUIStore';
+import { useGitQuickPushStore } from '@/stores/useGitQuickPushStore';
 import { FadeInDisabledProvider } from './message/FadeInOnReveal';
 import { streamPerfCount, streamPerfMark } from '@/stores/utils/streamDebug';
 import type { StreamPhase } from './message/types';
@@ -98,7 +99,9 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         directory,
         retryOverlay,
     );
+    const quickPushRecords = useGitQuickPushStore((state) => state.records[sessionKey]);
     const { allEntries, trailingStreamingEntry, rows, stickyRowIndices, unreadSince, expandedTurns } = useTimelineRows(sessionKey, displayMessages, {
+        quickPushRecords,
         showTurnChangedFiles,
         showReasoningTraces,
         stickyUserHeader,

@@ -1,0 +1,16 @@
+[lint]
+extend-select = [
+  "C901",
+  "PLR0913",
+  "PLR0915",
+  "PLR1702",
+]
+preview = true
+
+[lint.mccabe]
+max-complexity = 20
+
+[lint.pylint]
+max-args = 5
+max-nested-blocks = 5
+max-statements = 200

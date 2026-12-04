@@ -9,7 +9,7 @@ export const useApprovalFooter = (
     sessionKey: string,
     directory: string | undefined,
     baseDisplayMessages: ChatMessageEntry[],
-    trailingStreamingEntry: RenderEntry | undefined,
+    trailingStreamingEntry: Exclude<RenderEntry, { kind: 'quick-push-record' }> | undefined,
     listFooter: React.ReactNode,
 ) => {
     const approvalLiveMessageIds = React.useMemo(() => {

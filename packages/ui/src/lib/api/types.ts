@@ -11,6 +11,7 @@ import type { PushAPI } from './push';
 import type { FilesAPI } from './files-api';
 import type { RemoteClientRecord } from './remote-client-record';
 export type { RemoteClientRecord } from './remote-client-record';
+import type { QuickPushAPI } from './quick-push';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type { RepositoryReferenceDetail } from './repository-reference-detail';
 import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mutation-writes';
@@ -1704,6 +1705,7 @@ export interface RuntimeAPIs {
   sourceControl: SourceControlAPI;
   trackers?: TrackerAPI;
   push?: PushAPI;
+  quickPush?: QuickPushAPI;
   diagnostics?: DiagnosticsAPI;
   clientAuth?: ClientAuthAPI;
   editor?: EditorAPI;

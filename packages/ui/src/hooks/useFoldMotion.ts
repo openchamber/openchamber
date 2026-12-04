@@ -16,10 +16,10 @@ const rowsInFold = (rows: readonly RenderRow[], key: string): ReadonlySet<string
     const index = rows.findIndex((row) => row.key === key);
     const fold = rows[index];
     const inside = new Set<string>();
-    if (!fold || fold.kind === 'ungrouped') return inside;
+    if (!fold || fold.kind === 'ungrouped' || fold.kind === 'quick-push-record') return inside;
     const hidden = fold.kind === 'earlier-lines' ? fold.hiddenTurnIds : [];
     for (const row of rows.slice(index + 1)) {
-        if (row.kind === 'ungrouped' || (row.depth <= fold.depth && !hidden.includes(row.entry.turn.turnId))) break;
+        if (row.kind === 'ungrouped' || row.kind === 'quick-push-record' || (row.depth <= fold.depth && !hidden.includes(row.entry.turn.turnId))) break;
         inside.add(row.key);
     }
     return inside;

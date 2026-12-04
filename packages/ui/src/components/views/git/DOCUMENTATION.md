@@ -11,6 +11,13 @@ operation contracts belong to the runtime APIs and source-control modules.
 
 ## Invariants
 
+### Quick-push conflict manager
+
+- The manager reads the unmerged list and each file's stages through the quick-push runtime API; it never resolves a file from stale state. A detail response is applied only while the session still points at the same editor path, so a slow load cannot overwrite a newly selected file.
+- A conflict round is identified by `headInfo`. Changing rounds clears cached hunk progress; locally resolved files stay listed after Git stops reporting them unmerged so the progress count is stable.
+- The merge editor keeps three panes (ours, editable result, theirs) and one accept/ignore pair per hunk. Hunks with an empty base keep a zero-length anchor instead of disappearing. Whole-side choices and deletion require explicit confirmation, and a result that still contains conflict markers is refused by the server, not silently saved.
+- When every file is resolved, the original quick-push card moves from `conflict` to `ready-to-continue`; continuing starts a fresh check round rather than resuming the old task id.
+
 ### Comparison references
 
 - A comparison base must resolve to an existing ref and must differ from both

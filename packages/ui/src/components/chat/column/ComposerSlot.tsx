@@ -227,7 +227,7 @@ export const ComposerSlot: React.FC<{
             {!promptReadOnly || keepComposerMounted ? (
                 <ComposerRecordingSlotContext.Provider value={recordingSlot}>
                     <ComposerPromptReadOnlyContext.Provider value={promptReadOnly}>
-                        <div className={promptReadOnly ? 'hidden' : 'contents'}>
+                        <div className={promptReadOnly ? 'hidden' : 'flex w-full min-w-0 flex-col'}>
                             <ChatInput
                                 active={active}
                                 scrollToBottom={scrollToBottomOnSend}

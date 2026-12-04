@@ -5,6 +5,8 @@ import { getLiveFinalMessage, getTurnsWithLaterAssistant } from '../lib/turns/li
 import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
+import { mergeQuickPushRecordEntries } from '../lib/turns/quickPushEntries';
+import type { GitQuickPushRecord } from '@/stores/useGitQuickPushStore';
 import { useLiveRowEntry } from './useLiveRowEntry';
 import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
 import { withAllStepsOpen } from '../lib/turns/stepExpansion';
@@ -24,9 +26,10 @@ export const useTimelineRows = (
         sessionIsWorking: boolean;
         directory?: string;
         turnExpansion: Map<string, boolean>;
+        quickPushRecords?: readonly GitQuickPushRecord[];
     },
 ) => {
-    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, sessionIsWorking, directory, turnExpansion } = options;
+    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, sessionIsWorking, directory, turnExpansion, quickPushRecords } = options;
     const { projection, staticTurns, streamingTurn, waitingTurns } = useTurnRecords(displayMessages, {
         sessionKey,
         showTurnChangedFiles,
@@ -42,7 +45,7 @@ export const useTimelineRows = (
     }, [staticTurns, tailHasAssistant]);
     const staticEntryMessages = hasUngroupedStaticEntries ? displayMessages : EMPTY_STATIC_ENTRY_MESSAGES;
     const staticEntryUngroupedIds = hasUngroupedStaticEntries ? projection.ungroupedMessageIds : EMPTY_UNGROUPED_MESSAGE_IDS;
-    const trailingStreamingEntry = React.useMemo<RenderEntry | undefined>(() => {
+    const trailingStreamingEntry = React.useMemo<Exclude<RenderEntry, { kind: 'quick-push-record' }> | undefined>(() => {
         if (streamingTurn) {
             return {
                 kind: 'turn',
@@ -104,16 +107,38 @@ export const useTimelineRows = (
 
     const displayMessagesRef = React.useRef(displayMessages);
     displayMessagesRef.current = displayMessages;
+
+    const mergedEntries = React.useMemo(
+        () => mergeQuickPushRecordEntries(
+            liveRowEntry ? [...historyEntries, liveRowEntry] : historyEntries,
+            quickPushRecords ?? [],
+        ),
+        [historyEntries, liveRowEntry, quickPushRecords],
+    );
+
     const allEntries = React.useMemo(() => {
-        if (!liveRowEntry) return historyEntries;
-        if (waitingEntries.length === 0 || liveRowEntry.kind !== 'turn') return [...historyEntries, liveRowEntry];
+        if (!liveRowEntry) return mergedEntries;
+        if (waitingEntries.length === 0 || liveRowEntry.kind !== 'turn') {
+            const tailIndex = mergedEntries.findIndex((entry) => entry.key === liveRowEntry.key);
+            if (tailIndex < 0) return mergedEntries;
+            const trailing = mergedEntries.slice(tailIndex + 1);
+            if (trailing.length === 0) return mergedEntries;
+            return [
+                ...mergedEntries.slice(0, tailIndex + 1),
+                ...trailing.map((entry, index) => (
+                    entry.kind === 'quick-push-record'
+                        ? { ...entry, isLastInFlow: index === trailing.length - 1 }
+                        : entry
+                )),
+            ];
+        }
         const position = new Map(displayMessagesRef.current.map((message, index) => [message.info.id, index] as const));
         const at = (entry: RenderEntry) => position.get(entry.kind === 'turn' ? entry.turn.userMessageId : entry.message.info.id) ?? 0;
         const liveAt = at(liveRowEntry);
         const isAfterLive = (entry: RenderEntry) => entry.kind === 'ungrouped' && at(entry) > liveAt;
-        const after = [...historyEntries.filter(isAfterLive), ...waitingEntries].sort((a, b) => at(a) - at(b));
-        return [...historyEntries.filter((entry) => !isAfterLive(entry)), liveRowEntry, ...after];
-    }, [historyEntries, liveRowEntry, waitingEntries]);
+        const after = [...mergedEntries.filter(isAfterLive), ...waitingEntries].sort((a, b) => at(a) - at(b));
+        return [...mergedEntries.filter((entry) => !isAfterLive(entry)), liveRowEntry, ...after];
+    }, [liveRowEntry, mergedEntries, waitingEntries]);
 
     const superseded = useSupersededTurns(sessionKey, directory, allEntries);
 

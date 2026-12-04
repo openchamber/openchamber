@@ -364,6 +364,16 @@ button,
   color: var(--interactive-selection-foreground);
 }
 
+.oc-cm-conflict-line {
+  background: color-mix(in srgb, var(--status-warning) 16%, transparent);
+  box-shadow: inset 3px 0 var(--status-warning);
+}
+
+.oc-cm-conflict-line-applied {
+  background: color-mix(in srgb, var(--status-success) 12%, transparent);
+  box-shadow: inset 3px 0 var(--status-success);
+}
+
 /* These rectangles sit above glyphs, so the fill must remain translucent. */
 .oc-chat-comment-rect {
   background-color: color-mix(in srgb, var(--interactive-selection) 35%, transparent);

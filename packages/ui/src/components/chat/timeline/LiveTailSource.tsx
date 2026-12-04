@@ -7,7 +7,7 @@ import type { RenderEntry } from './types';
 import type { LiveTailStore } from './liveTailStore';
 
 export const LiveTailSource: React.FC<{
-    entry: RenderEntry | undefined;
+    entry: Exclude<RenderEntry, { kind: 'quick-push-record' }> | undefined;
     directory?: string;
     showTurnChangedFiles: boolean;
     store: LiveTailStore;

@@ -562,7 +562,7 @@ const getGitIndexMutationQueueKey = (directory: string) => {
   return path.resolve(normalized);
 };
 
-const withGitIndexMutationQueue = async <Result>(directory: string, task: () => Promise<Result>) => {
+export const withGitIndexMutationQueue = async <Result>(directory: string, task: () => Promise<Result>) => {
   let key = getGitIndexMutationQueueKey(directory);
   try {
     const directoryPath = normalizeDirectoryPath(directory);
@@ -1054,14 +1054,14 @@ const isMissingDirectoryError = <Failure>(error: Failure) => {
   return /directory that does not exist|does not exist|no such file or directory/i.test(text);
 };
 
-export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0, input }: GitCommandOptions = {}): Promise<GitCommandResult> => {
+export const runGitCommand = async (cwd: string, args: string[], { env: envOverride, timeoutMs = 0, input, maxBuffer = 20 * 1024 * 1024 }: GitCommandOptions = {}): Promise<GitCommandResult> => {
   try {
     await directoryReachability.assertReachable(cwd);
     const options: GitExecOptions & { encoding?: BufferEncoding } = {
       cwd,
       env: envOverride || await buildGitEnv(cwd),
       windowsHide: true,
-      maxBuffer: 20 * 1024 * 1024,
+      maxBuffer,
     };
     if (input !== undefined) options.input = input;
     if (timeoutMs > 0) {
@@ -1074,6 +1074,7 @@ export const runGitCommand = async (cwd: string, args: string[], { env: envOverr
       exitCode: 0,
       stdout: String(stdout || ''),
       stderr: String(stderr || ''),
+      maxBufferExceeded: false,
     };
   } catch (error) {
     const code = errorField(error, 'code');
@@ -1085,6 +1086,7 @@ export const runGitCommand = async (cwd: string, args: string[], { env: envOverr
       message: parseGitErrorText(error),
       timedOut: errorField(error, 'killed') === true,
       spawnFailed: code === 'ENOENT' || code === 'EACCES',
+      maxBufferExceeded: code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
     };
   }
 };
