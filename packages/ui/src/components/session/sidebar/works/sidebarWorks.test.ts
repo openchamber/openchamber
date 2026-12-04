@@ -196,10 +196,12 @@ describe('sidebar works', () => {
       .toEqual(['p:empty-wt', 'session:orphan', 'p:wt', 'session:root']);
   });
 
-  test('a click opens the latest session that is not a review or fork, else the latest, else nothing', () => {
+  test('a click opens the lead, else the latest session that is not a review or fork, else the latest, else nothing', () => {
     const review = node('review', [], { metadata: { openchamber: { kind: 'review', originalSessionID: 'x' } } });
     // SAFETY: only the fork's source id is read.
     const fork = node('fork', [], { fork: { sessionID: 'x' } as Session['fork'] });
+    const lead = node('lead', [], { metadata: { openchamber: { lead: { at: 1 } } } });
+    expect(pickWorkSessionToOpen([review, node('work'), lead])?.id).toBe('lead');
     expect(pickWorkSessionToOpen([review, fork, node('work')])?.id).toBe('work');
     expect(pickWorkSessionToOpen([review, fork])?.id).toBe('review');
     expect(pickWorkSessionToOpen([])).toBeNull();

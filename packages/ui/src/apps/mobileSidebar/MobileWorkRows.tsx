@@ -16,6 +16,7 @@ import { useWorktreeWork } from '@/components/session/sidebar/works/useWorktreeW
 import { useWorkRowGuestMarks } from '@/components/session/sidebar/sessions/useRowGuestMarks';
 import { MobileGuestMarks } from './MobileGuestMarks';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
+import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useI18n } from '@/lib/i18n';
@@ -120,6 +121,9 @@ export const MobileWorktreeRow: React.FC<{
       {label}
     </span>
   );
+  const leadMark = work.lead
+    ? <LeadAvatarIcon sessionId={work.lead.id} avatar={work.lead.avatar} className="-me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+    : null;
   const renameForm = (indent: number, className?: string) => (
     <MobileSessionRenameForm
       initialTitle={title ?? ''}
@@ -153,7 +157,7 @@ export const MobileWorktreeRow: React.FC<{
         chevron={toggle ? <MobileRowChevron expanded={expanded} kind="work" label={label} onToggle={toggle} /> : null}
         firstLine={renaming
           ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
-          : <>{titleText}{missing}{pinMark}{directoryIndicator}{stateMark}{duration}</>}
+          : <>{leadMark}{titleText}{missing}{pinMark}{directoryIndicator}{stateMark}{duration}</>}
         secondLine={<>
           {mixedProject ? <MobileProjectIcon project={mixedProject} size="xs" /> : null}
           {mixedProject && projectNamed ? <TimelineProjectName project={mixedProject} separated={false} /> : null}
@@ -176,6 +180,7 @@ export const MobileWorktreeRow: React.FC<{
           aria-label={t('sessions.sidebar.work.openAria', { label })}
           onClick={select}
         >
+          {leadMark}
           {titleText}
           {missing}
           {pinMark}

@@ -502,7 +502,10 @@ Two-line rows show the mark on the first line right before the title
 (`titleMark` of `SessionTimelineRowBody`), as the session tab does, and moves
 the title's hover mask in by its width (`--oc-actions-inset`). The
 phone's row (`MobileSessionRow`) puts it right before the title too, in its
-one-line and detailed layouts alike.
+one-line and detailed layouts alike. A worktree's or space's work row with a
+lead in it shows that lead's face right before its title the same way, keeping
+the worktree icon in its slot, because a folded work row hides the lead's own
+row; a click on the work row opens the lead.
 The row's states are any session's: no count of workers. The face's color
 is the lead's identity, never a state: the row's state marks (running,
 unread, waiting on you, failed) keep their own slots and colors and never
