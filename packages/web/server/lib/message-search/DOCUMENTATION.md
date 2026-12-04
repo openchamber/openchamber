@@ -290,3 +290,7 @@ take.
 ## Storage hygiene
 
 When backfill in `indexer.ts` deletes dropped sessions, it calls `optimizeFts()` (`INSERT INTO messages_fts(messages_fts) VALUES('optimize')`) once after the deletion pass. When `store.ts` closes, it checkpoints WAL (`PRAGMA wal_checkpoint(TRUNCATE)`) and runs `PRAGMA optimize` unless `skipMaintenance` is set (used by `deleteIndex()` right before unlinking the database).
+
+### Why close does not vacuum
+
+`store.close()` runs on server shutdown, when search is toggled off, and after ten quiet minutes in `createIdleClosingStore`. Rewriting a multi-hundred-megabyte trigram index during `close()` can block shutdown and the transition queue. Rebuild already resets the index file when a user wants to reclaim freed pages.
