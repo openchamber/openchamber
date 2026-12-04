@@ -492,8 +492,9 @@ one session the user may want to open.
 
 A lead (`metadata.openchamber.lead`, `lib/sessionLead.ts`, server side in
 `packages/web/server/lib/session-lead/`) is a session the user marked to run
-a direction through its own workers. Its one mark is an agent's head
-branching to three sessions (`lead`) in the one-line row's chevron slot, the way the worktree icon
+a direction through its own workers. Its one mark is its face, one of 24 bots
+(`lead-bot-*`, `lib/leadAvatar.ts`, drawn by `LeadAvatarIcon`) in a color, in
+the one-line row's chevron slot, the way the worktree icon
 sits in a group header: the title starts where every row's title starts, and
 with workers under it the mark gives way to the chevron on hover or focus
 (`SessionLeadSlot`); on touch the mark stays and a tap on it still toggles.
@@ -502,7 +503,57 @@ Two-line rows show the mark on the first line right before the title
 the title's hover mask in by its width (`--oc-actions-inset`). The
 phone's row (`MobileSessionRow`) puts it right before the title too, in its
 one-line and detailed layouts alike.
-The row's states are any session's: no count of workers. A lead starts from
+The row's states are any session's: no count of workers. The face's color
+is the lead's identity, never a state: the row's state marks (running,
+unread, waiting on you, failed) keep their own slots and colors and never
+tint the face, and a face color never stands in for one. The generic `lead`
+icon stays where no particular lead is meant: New lead, the Make lead toggle,
+Hand to a lead's own trigger, the digest track waiting on its lead.
+
+- Without a pick the face is derived from `lead.at`, the time of the mark
+  (`derivedLeadAvatar`): the same lead shows the same face on every client,
+  with no write.
+- `lead.avatar = { icon, color }` is stored only when the user picks in
+  Appearance, always whole. `color` is `none` for the muted default; a
+  missing color also reads as none. A stored bot this build does not know
+  falls back to the derived bot and keeps the stored color.
+- A color is a theme token stored by key, or a hex the user chose by hand;
+  random colors are theme tokens only. The keys are `keyword`, `string`,
+  `number`, `function`, `type` (`LEAD_COLOR_KEYS`), painted as
+  `var(--syntax-<key>)`; a hex paints as itself and does not follow the theme.
+  Any other stored value falls back to the derived key. `variable` stays out:
+  most themes draw it close to the foreground.
+- Turning a lead back into an ordinary session drops `lead` whole, so making
+  it a lead again starts from a new mark time and a new face.
+
+Appearance in a lead's session menu (desktop, header tab, phone) opens the
+picker (`components/session/LeadAppearance.tsx`): the project Appearance color
+field with the theme colors as its presets (none, the five swatches, a custom
+color), a grid of the 24 bots and Shuffle. Its hex field is always shown
+there, so picking a custom color does not change the popover's height. On
+desktop it is a popover beside the session it edits (`leadAppearanceRequest.ts`):
+at the inline end of the session's sidebar row, or under its header tab,
+whichever is nearer the click (the menu item, for a keyboard pick). The anchor
+is the element, so the popover follows it. With neither on screen it opens at
+the click's coordinates, or below the menu item for a keyboard pick. The
+positioner's collision handling keeps it on screen. The
+focus-out of the menu handing focus back to its row is the one focus-out that
+keeps it open; after that, focus leaving it closes it, and closing returns
+focus to that row or tab. On touch it is a bottom sheet. One host serves both,
+mounted in `MainLayout` and in the phone sidebar, and it closes when the
+runtime changes.
+
+A pick saves through the server's `lead.avatar` action
+(`packages/web/server/lib/session-lead/`), with the `lead.at` the user saw.
+While writes for a lead are in flight, its newest pick shows over the stored
+face (`sync/lead-avatar-picks.ts`, scoped to the runtime instance). Writes for
+one lead run one at a time, and a pick made meanwhile replaces any pick still
+waiting, so only the newest is sent. When the last write succeeds the stored
+face takes over; when it fails the overlay goes and an error toast shows. Hand
+to a lead lists each lead with its face. VS Code shows faces but has no
+Appearance item, as it has no lead start points.
+
+A lead starts from
 New lead (a draft with its own welcome heading): in the project menu, and in
 the menu of the project's "+" (right click on desktop, long press on the
 phone; a plain click or tap still opens an ordinary draft), and the `new_lead`
@@ -515,6 +566,39 @@ The digest popover above a lead's chat draws each track's state with these
 rows' marks (`SessionActivityIndicator`, `PendingRequestBadges`, the failed and
 finished icons; `components/chat/column/LeadTrackRow.tsx`), so a change to a
 mark here changes it there.
+
+### Why the face is derived from the mark's time and not stored at creation
+
+Leads already exist, and agents create leads through the server without the
+UI, so a face written at creation would need a migration and a write on every
+create path. Hashing `lead.at`, which every lead already has, gives existing
+and agent-created leads a face with no write, and every client computes the
+same one; a write happens only when the user picks.
+
+### Why the colors are theme tokens and not fixed hex values
+
+A face has to fit every theme and follow a theme switch, and a fixed hex
+reads well in some themes and poorly in others. Storing a token key and
+painting its syntax variable lets each theme decide the hue, the way Git
+identity colors work. A hue also cannot be excluded by value when each theme
+defines its own, so the palette is chosen by role rather than by excluding
+status colors. A hex stays available as the user's own choice, the way the
+project color offers one; it is never picked at random.
+
+### Why the server writes the face and not the UI
+
+A metadata merge patch from the UI deletes a key set to null, diffs against
+what the UI shows, and lands on whatever `lead` is there when it arrives. The
+server's `lead.avatar` writes the whole avatar under the lock the digest
+writes use, only for the mark the user saw, so no color survives, an avatar
+is never stored without its bot, and a pick never lands on a lead that was
+removed or made again.
+
+### Why all faces are one bot family
+
+The face replaces the lead mark, so it still has to say "this is a lead" at
+12px. Every face is the same bot body with a different headpiece; a free
+choice of symbols would make a lead row look like any project or folder row.
 
 ### Why a running worker asks before Done and not after
 

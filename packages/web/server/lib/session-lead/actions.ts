@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BRIEF_MAX_LENGTH, briefFill, changeStrands, holdsStrandsSection, readBriefDocument, writeBriefDocument } from './brief-document.js';
-import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
+import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest } from './metadata.js';
 import { createOneAtATime } from './one-at-a-time.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
@@ -22,7 +22,7 @@ export interface LeadActionDependencies {
   now?: () => number;
 }
 
-type LeadActionInput = Pick<ControlInput, 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove'>;
+type LeadActionInput = Pick<ControlInput, 'brief' | 'edits' | 'strands' | 'tracks' | 'questions' | 'news' | 'suggestions' | 'sessionId' | 'leadId' | 'add' | 'remove' | 'at' | 'icon' | 'color'>;
 
 type DigestWriteOutcome = { applied: AppliedDigest | { error: string } | null };
 type AnswerWriteOutcome = { answered: string[] | null };
@@ -54,6 +54,12 @@ const listOrJson = <Item extends z.ZodType>(item: Item) => z.union([
 const briefInputSchema = z.object({ brief: z.string().optional(), edits: listOrJson(editSchema).optional(), strands: listOrJson(strandSchema).optional() });
 const handoverInputSchema = z.object({ sessionId: z.string().min(1), leadId: z.string().min(1) });
 const answerInputSchema = z.object({ sessionId: z.string().min(1), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() });
+const avatarInputSchema = z.object({
+  sessionId: z.string().min(1),
+  at: z.number().finite(),
+  icon: z.enum(LEAD_BOT_KEYS),
+  color: z.union([z.enum(LEAD_COLOR_KEYS), z.string().regex(LEAD_HEX_COLOR).transform((hex) => hex.toLowerCase())]).nullable(),
+});
 const digestInputSchema = z.object({ questions: sectionInputSchema, tracks: sectionInputSchema, news: sectionInputSchema, suggestions: sectionInputSchema });
 
 const BRIEF_FIELDS = briefInputSchema.keyof().options;
@@ -208,9 +214,26 @@ export const createLeadActions = ({ getSession, updateMetadata, briefs, handOver
     return { sessionId: session.id, answered: outcome.answered };
   };
 
+  const avatar = async (input: LeadActionInput, contextSessionId: string | null) => {
+    if (contextSessionId) throw createError("Only the user picks a lead's face", 403);
+    const parsed = avatarInputSchema.safeParse(input);
+    if (!parsed.success) throw createError(`sessionId, at, icon (one of ${LEAD_BOT_KEYS.join(', ')}) and color (one of ${LEAD_COLOR_KEYS.join(', ')}, a #rrggbb color or null) are required`, 400);
+    const { sessionId: id, at, icon, color } = parsed.data;
+    const session = await requireLead(id);
+    const outcome = { written: false };
+    await updateMetadata(session.id, (current) => {
+      if (readLead(current)?.at !== at) return null;
+      outcome.written = true;
+      return { openchamber: { lead: { avatar: { icon, color: color ?? LEAD_NO_COLOR } } } };
+    }, session.directory);
+    if (!outcome.written) throw createError('This session stopped being that lead just now. Nothing was saved.', 409);
+    return { sessionId: session.id, avatar: { icon, color } };
+  };
+
   const execute = async (action: string, input: LeadActionInput, contextSessionId: string | null) => {
     if (action === 'lead.handover') return handover(input, contextSessionId);
     if (action === 'lead.answer') return answer(input, contextSessionId);
+    if (action === 'lead.avatar') return avatar(input, contextSessionId);
     if (action === 'lead.brief' || action === 'lead.digest') {
       const error = unknownFieldError(action, action === 'lead.brief' ? BRIEF_FIELDS : DIGEST_SECTIONS, input);
       if (error) throw createError(error, 400);

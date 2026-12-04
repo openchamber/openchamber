@@ -323,7 +323,7 @@ export const resolveAgentToolAction = (requested: string | null, toolName: strin
   };
 };
 
-export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover', 'lead.answer']);
+export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover', 'lead.answer', 'lead.avatar']);
 
 export const OPENCHAMBER_ALL_ACTIONS = Object.freeze([
   ...OPENCHAMBER_USER_ACTIONS,

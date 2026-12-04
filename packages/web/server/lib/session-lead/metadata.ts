@@ -90,6 +90,18 @@ const digestSchema = z.object({
   updatedAt,
 }));
 
+export const LEAD_BOT_KEYS = Object.freeze([
+  'antenna', 'wizard', 'crown', 'halo', 'flag', 'bowler', 'horns', 'cat',
+  'headphones', 'sprout', 'visor', 'cyclops', 'heart', 'bolt', 'antlers', 'tophat',
+  'bear', 'bunny', 'chef', 'graduate', 'cowboy', 'signal', 'shades', 'glasses',
+] as const);
+
+export const LEAD_COLOR_KEYS = Object.freeze(['keyword', 'string', 'number', 'function', 'type'] as const);
+
+export const LEAD_NO_COLOR = 'none';
+
+export const LEAD_HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
 export const leadMarkSchema = z.object({
   at: z.number().finite(),
 });
@@ -98,6 +110,7 @@ const leadSchema = leadMarkSchema.extend({
   digest: digestSchema.optional().catch(undefined),
   dismissed: z.array(z.string()).catch([]).optional(),
   answered: z.array(z.string()).catch([]).optional(),
+  avatar: z.object({ icon: z.string(), color: z.string().optional().catch(undefined) }).optional().catch(undefined),
 });
 
 const metadataSchema = z.object({ openchamber: z.object({ lead: leadSchema }) });

@@ -5,9 +5,12 @@ import { ascendingId } from "@/lib/opencode/ids"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import type { Metadata, Session } from "@/lib/opencode/model"
-import { answeredQuestionKey, LEAD_ANSWER_METADATA_KEY, leadReplyText, withDismissedSuggestions, withSessionLead, type LeadReply } from "@/lib/sessionLead"
+import { withSessionMetadata } from "@/lib/opencode/projection"
+import { answeredQuestionKey, LEAD_ANSWER_METADATA_KEY, leadReplyText, withDismissedSuggestions, withLeadAvatar, withSessionLead, type LeadReply } from "@/lib/sessionLead"
 import { syncSessionKnowledge } from "@/lib/sessionKnowledgeApi"
-import { commitStagedRevert, patchSessionMetadata } from "./session-actions"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { commitStagedRevert, mirrorSessionIntoLiveStores, patchSessionMetadata } from "./session-actions"
+import { createLeadAvatarPicks, type LeadAvatarPick } from "./lead-avatar-picks"
 import { useSessionUIStore } from "./session-ui-store"
 
 export async function setSessionLead(
@@ -82,7 +85,7 @@ export function dismissLeadSuggestions(sessionId: string, directory: string, ite
 
 const controlErrorSchema = z.object({ error: z.string() })
 
-async function runLeadAction(action: string, input: Record<string, string | readonly string[]>): Promise<void> {
+async function runLeadAction(action: string, input: Record<string, string | number | null | readonly string[]>): Promise<void> {
   const response = await runtimeFetch("/api/openchamber/control", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -100,3 +103,14 @@ function recordLeadAnswers(sessionId: string, change: { add: readonly string[] }
 export function handSessionToLead(sessionId: string, leadId: string): Promise<void> {
   return runLeadAction("lead.handover", { sessionId, leadId })
 }
+
+async function sendLeadAvatar(sessionId: string, { at, avatar }: LeadAvatarPick, isCurrent: () => boolean): Promise<void> {
+  await runLeadAction("lead.avatar", { sessionId, at, icon: avatar.icon, color: avatar.color })
+  const held = useGlobalSessionsStore.getState().entityById.get(sessionId)
+  if (!held || !isCurrent()) return
+  const updated = withSessionMetadata(held, withLeadAvatar(held.metadata ?? {}, at, avatar))
+  useGlobalSessionsStore.getState().upsertSession(updated)
+  mirrorSessionIntoLiveStores(updated, updated.directory)
+}
+
+export const pickLeadAvatar = createLeadAvatarPicks(sendLeadAvatar)

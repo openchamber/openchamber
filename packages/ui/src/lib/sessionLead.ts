@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { LEAD_NO_COLOR, resolveLeadAvatar, type LeadAvatar } from '@/lib/leadAvatar';
 import { parseMetadata } from '@/lib/metadataParse';
 import type { Metadata, Session } from '@/lib/opencode/model';
 
@@ -72,6 +73,7 @@ const leadSchema = z.object({
       digest: digestSchema.optional().catch(undefined),
       dismissed: z.array(z.string()).optional().catch(undefined),
       answered: z.array(z.string()).optional().catch(undefined),
+      avatar: z.object({ icon: z.string(), color: z.string().optional().catch(undefined) }).optional().catch(undefined),
     }),
   }),
 });
@@ -135,6 +137,13 @@ const readSessionLead = (session: Session | null | undefined) => (session?.paren
 
 export const isLeadSession = (session: Session | null | undefined): boolean => readSessionLead(session) !== null;
 
+export const getLeadMarkAt = (session: Session | null | undefined): number | null => readSessionLead(session)?.at ?? null;
+
+export const getLeadAvatar = (session: Session | null | undefined): LeadAvatar | null => {
+  const lead = readSessionLead(session);
+  return lead ? resolveLeadAvatar(lead.at, lead.avatar) : null;
+};
+
 export const answeredQuestionKey = ({ id, at }: Pick<LeadQuestion, 'id' | 'at'>): string => `${id}@${at}`;
 
 const sameText = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -185,6 +194,12 @@ export const withDismissedSuggestions = (metadata: Metadata, items: readonly str
   const added = new Set(items.map(sameText));
   const dismissed = [...(lead.dismissed ?? []).filter((entry) => !added.has(sameText(entry))), ...items].slice(-DISMISSED_LIMIT);
   return { ...metadata, openchamber: { ...namespace, lead: { ...stored, dismissed } } };
+};
+
+export const withLeadAvatar = (metadata: Metadata, at: number, avatar: LeadAvatar): Metadata => {
+  if (readLead(metadata)?.at !== at) return metadata;
+  const { namespace, stored } = storedLead(metadata);
+  return { ...metadata, openchamber: { ...namespace, lead: { ...stored, avatar: { icon: avatar.icon, color: avatar.color ?? LEAD_NO_COLOR } } } };
 };
 
 export const newLeadMarker = (now: number) => ({ at: now });

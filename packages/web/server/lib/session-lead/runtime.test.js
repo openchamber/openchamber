@@ -6,7 +6,9 @@ import { createLeadActions } from './actions.js';
 import { createLeadBriefEntry } from './brief-entry.js';
 import { createLeadBriefStore } from './brief-store.js';
 import { createLeadHandover } from './handover.js';
-import { parseDigestInput, readLead } from './metadata.js';
+import { LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, parseDigestInput, readLead } from './metadata.js';
+import { LEAD_BOT_KEYS as UI_LEAD_BOT_KEYS, LEAD_COLOR_KEYS as UI_LEAD_COLOR_KEYS, LEAD_NO_COLOR as UI_LEAD_NO_COLOR } from '../../../../ui/src/lib/leadAvatar.ts';
+import { isHexColor } from '../../../../ui/src/lib/colorPresets.ts';
 import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { createSessionLeadRuntime, SLEEP_COMPACTION_MIN_TOKENS } from './runtime.js';
 
@@ -365,6 +367,38 @@ describe('lead actions', () => {
     await actions.execute('lead.digest', { questions: [question('models')] }, 'ses_lead');
     expect(digestOf(state).questions.map(({ id, at }) => [id, at])).toEqual([['relay', 1], ['models', 42], ['ci', 1]]);
     expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.questions.map(({ id }) => id)).toEqual(['relay', 'models', 'ci']);
+  });
+
+  it('writes the face the user picked whole, for the mark they saw, and keeps no color across a merge', async () => {
+    const { actions, state, updateMetadata } = await setup({ openchamber: { lead: { at: 1, answered: ['relay@1'] } } });
+    await expect(actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'cat', color: 'string' }, 'ses_lead')).rejects.toMatchObject({ status: 403 });
+    for (const input of [{ icon: 'dragon', color: null }, { icon: 'cat', color: 'variable' }, { icon: 'cat', color: '#e548' }, { icon: 'cat' }]) {
+      await expect(actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, ...input }, null)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(updateMetadata).not.toHaveBeenCalled();
+
+    await actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'cat', color: 'string' }, null);
+    await actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'cat', color: '#E5484D' }, null);
+    expect(state.stored.openchamber.lead.avatar).toEqual({ icon: 'cat', color: '#e5484d' });
+    await actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'bear', color: null }, null);
+    expect(state.stored.openchamber.lead).toEqual({ at: 1, answered: ['relay@1'], avatar: { icon: 'bear', color: 'none' } });
+    expect(readLead(state.stored).avatar).toEqual({ icon: 'bear', color: 'none' });
+
+    await expect(actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 2, icon: 'cat', color: 'type' }, null)).rejects.toMatchObject({ status: 409 });
+    expect(state.stored.openchamber.lead.avatar).toEqual({ icon: 'bear', color: 'none' });
+  });
+
+  it('refuses a face for a session that is no lead and writes nothing', async () => {
+    const { actions, updateMetadata } = await setup({});
+    await expect(actions.execute('lead.avatar', { sessionId: 'ses_plain', at: 1, icon: 'cat', color: null }, null)).rejects.toMatchObject({ status: 409 });
+    expect(updateMetadata).not.toHaveBeenCalled();
+  });
+
+  it('offers the same bots and colors as the UI, and stores no color the way the UI reads it', () => {
+    expect([...LEAD_BOT_KEYS]).toEqual([...UI_LEAD_BOT_KEYS]);
+    expect([...LEAD_COLOR_KEYS]).toEqual([...UI_LEAD_COLOR_KEYS]);
+    expect(LEAD_NO_COLOR).toBe(UI_LEAD_NO_COLOR);
+    for (const color of ['#e5484d', '#ABCDEF', '#abc', 'e5484d', 'keyword']) expect(LEAD_HEX_COLOR.test(color)).toBe(isHexColor(color));
   });
 
   it('writes a digest stored as lines in the new shape on the next change', async () => {

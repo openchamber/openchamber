@@ -80,9 +80,11 @@ new-session draft decline it.
 - The running or unread mark sits at the tab's end and takes room only while
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
-- A lead session's tab carries the sidebar's muted lead mark between the
+- A lead session's tab carries the lead's face, the sidebar's lead mark in
+  the lead's color (`LeadAvatarIcon`, see the sidebar's *Leads*), between the
   project icon and the title, so the working set shows which of its sessions
-  are leads.
+  are leads and which lead each is. The tab's state mark at its end keeps its
+  own color.
 - The session menu opens on right-click only, without changing the active
   tab. It is the sidebar row's session menu (`SessionActionsMenuItems` in
   `components/session/sidebar/sessions/`, through
