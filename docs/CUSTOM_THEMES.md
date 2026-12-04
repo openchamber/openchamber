@@ -193,6 +193,8 @@ Panels, cards, the composer and menus have a hairline edge. `colors.surface.edge
 }
 ```
 
+The composer, panels, cards and menus already draw a hairline edge in `colors.surface.edge`; a `border` on the composer adds a second line beside it, which reads as one thick line. Recolor the edge instead, and give the composer a `border` only for a deliberately heavy frame.
+
 Keep what floats over the scrolling chat opaque, such as the composer and the work status panel: messages scrolling behind a translucent panel show through it. Message bubbles sit over the background only, so they can be translucent.
 
 ### Change with what the app is doing

@@ -89,6 +89,8 @@ Replacing the image file updates open windows. Remove `image` and the file to dr
 - `composer`: `background`, `border`, `shadow`; `focusBorderColor` and `focusShadow` while the user types.
 - `sessionRow`: `selectedBackground`, `selectedForeground`, `selectedEdge` for the open session's row; `busy`, `waiting`, `failed`, each `{ "background", "foreground" }`, for rows whose session is in that state.
 
+The composer, panels, cards and menus already draw a hairline edge in `colors.surface.edge`. A composer `border` adds a second line beside it and reads as one thick line: recolor the edge instead, and use `border` only for a deliberately heavy frame.
+
 Keep what floats over the scrolling chat opaque (the composer, the work status panel): messages scrolling behind a translucent panel show through it. Message bubbles sit over the background only, so a translucent bubble is fine.
 
 ## States
