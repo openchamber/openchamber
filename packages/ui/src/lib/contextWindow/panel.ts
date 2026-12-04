@@ -6,6 +6,9 @@ import { generateUuid } from '@/lib/uuid';
 import { openDetachedGuestSurface, type GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { HostRequestError, resolveHostRequestErrorCode } from '@openchamber/sdk';
+import { setComposerFocusForwarder } from '@/components/chat/composer/editor/dom';
+import { isElectronShell } from '@/lib/desktop';
+import { setOwnerComposerForwarder } from './ownerComposer';
 import { contextWindowOwnerId } from './role';
 import { setSharedFieldsListener } from './storage';
 import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowFollowState, type ContextWindowMessage } from './protocol';
@@ -122,6 +125,9 @@ export const startContextWindowPanel = (): (() => void) => {
   openInOwner = sessionOpens.open;
   const localAddAttachedFile = useInputStore.getState().addAttachedFile;
   useInputStore.setState({ addAttachedFile: attachments.addAttachedFile });
+  setOwnerComposerForwarder((write) => post(write.kind === 'text'
+    ? { kind: 'pending-text', ownerId, text: write.text }
+    : { kind: 'pending-references', ownerId, references: write.references, target: write.target }));
 
   let cancelClose: (() => void) | null = null;
   const ownerBack = () => {
@@ -178,6 +184,11 @@ export const startContextWindowPanel = (): (() => void) => {
   };
 
   post({ kind: 'panel-hello', ownerId });
+  setComposerFocusForwarder(() => {
+    if (!document.hasFocus()) return;
+    post({ kind: 'focus-composer', ownerId });
+    if (!isElectronShell()) window.opener?.focus();
+  });
   sendReturned = () => post({ kind: 'panel-returned', ownerId });
   setSharedFieldsListener((fields) => post({ kind: 'prefs', ownerId, fields }));
   const onPageHide = () => post({ kind: 'panel-gone', ownerId });
@@ -186,10 +197,12 @@ export const startContextWindowPanel = (): (() => void) => {
   return () => {
     sendReturned = null;
     openInOwner = null;
+    setComposerFocusForwarder(null);
     setSharedFieldsListener(null);
     ownerBack();
     window.removeEventListener('pagehide', onPageHide);
     useInputStore.setState({ addAttachedFile: localAddAttachedFile });
+    setOwnerComposerForwarder(null);
     channel.close();
   };
 };
