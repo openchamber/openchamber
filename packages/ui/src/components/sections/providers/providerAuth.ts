@@ -7,6 +7,8 @@ import type {
   IntegrationOAuthMethod,
 } from '@/lib/opencode/model';
 import { z } from 'zod';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { isCapacitorApp } from '@/lib/platform';
 import type { Provider } from '@/lib/opencode/model';
 
 export type CredentialConnection = Extract<ConnectionInfo, { type: 'credential' }>;
@@ -27,8 +29,33 @@ export const findIntegrationForProvider = (
   providerId: string,
 ): IntegrationInfo | undefined => integrations.find((integration) => integration.id === providerId);
 
+const CONSOLE_INTEGRATION_ID = 'opencode';
+
 export const getSignInIntegrationId = (providerId: string): string =>
-  providerId === 'opencode-go' ? 'opencode' : providerId;
+  providerId === 'opencode-go' ? CONSOLE_INTEGRATION_ID : providerId;
+
+export const borrowsAccountsOnLimit = (integrationId: string): boolean => integrationId === CONSOLE_INTEGRATION_ID;
+
+export const getKeyIntegrationId = (provider: Pick<Provider, 'id' | 'integrationID'>): string => {
+  const signInId = getSignInIntegrationId(provider.id);
+  return provider.integrationID === signInId ? signInId : provider.id;
+};
+
+export const serverMovesStrandedKeys = (): boolean => !isVSCodeRuntime() && !isCapacitorApp();
+
+export const getUnusedAccountIds = (
+  connections: readonly ConnectionInfo[],
+  used: readonly CredentialConnection[],
+  strandedKeysUsable: boolean,
+): Set<string> => new Set(
+  connections.flatMap((connection) => (
+    connection.type === 'credential'
+      && !used.some((credential) => credential.id === connection.id)
+      && !(strandedKeysUsable && connection.method === 'key')
+      ? [connection.id]
+      : []
+  )),
+);
 
 export const getProviderConnections = (
   integrations: readonly IntegrationInfo[],
