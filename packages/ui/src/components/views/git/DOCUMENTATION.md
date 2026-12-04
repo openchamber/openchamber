@@ -434,6 +434,12 @@ operation contracts belong to the runtime APIs and source-control modules.
 
 ## Decisions
 
+### Why a fresh Git status decides a turn chip's fallback
+
+The chip records a past edit. A commit outside the app can remove its working
+diff while the cached Changes list still has a row for it. The click asks the
+file's repository for the current list before choosing the editor.
+
 ### Why qualified remote bases and not bare local names
 
 The range API uses refs literally, so a bare base resolves to the bound remote's

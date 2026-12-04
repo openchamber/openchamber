@@ -891,10 +891,10 @@
     {
       "id": "reveal",
       "name": "Opening a file in the Git panel from the chat",
-      "sources": ["packages/ui/src/components/views/GitView.tsx", "packages/ui/src/components/views/git/UnifiedWorkingChangesBody.tsx", "packages/ui/src/components/views/git/useWorkingFocus.ts", "packages/ui/src/components/views/git/UnifiedReviewScopeView.tsx", "packages/ui/src/components/views/diffView/", "packages/ui/src/components/chat/message/body/TurnChangedFilePills.tsx", "packages/ui/src/components/views/git/useGitPanelRepositories.ts", "packages/ui/src/components/views/git/useRepositoryChangeGroups.ts", "packages/ui/src/components/views/git/useWorkingChangeActions.ts", "packages/ui/src/components/views/git/workingChangeGroups.ts", "packages/ui/src/components/views/git/workingEntry.ts", "packages/ui/src/components/views/git/useCommitBox.ts", "packages/ui/src/hooks/useProjectRepositories.ts", "packages/ui/src/lib/projectRepositories.ts", "packages/ui/src/apps/MobileChangesSurface.tsx", "packages/ui/src/apps/MobileDiffDetail.tsx", "packages/ui/src/hooks/useMobileChangesNavigation.ts"],
-      "what": "A file named in the chat (an edit tool's Open file diff, a changed file under the answer) opens the Git panel at that file with its diff open.",
+      "sources": ["packages/ui/src/components/views/GitView.tsx", "packages/ui/src/components/views/git/UnifiedWorkingChangesBody.tsx", "packages/ui/src/components/views/git/useWorkingFocus.ts", "packages/ui/src/components/views/git/useTurnChipNavigation.ts", "packages/ui/src/components/views/git/UnifiedReviewScopeView.tsx", "packages/ui/src/components/views/diffView/", "packages/ui/src/components/chat/message/body/TurnChangedFilePills.tsx", "packages/ui/src/components/views/git/useGitPanelRepositories.ts", "packages/ui/src/components/views/git/useRepositoryChangeGroups.ts", "packages/ui/src/components/views/git/useWorkingChangeActions.ts", "packages/ui/src/components/views/git/workingChangeGroups.ts", "packages/ui/src/components/views/git/workingEntry.ts", "packages/ui/src/components/views/git/useCommitBox.ts", "packages/ui/src/hooks/useProjectRepositories.ts", "packages/ui/src/lib/projectRepositories.ts", "packages/ui/src/apps/MobileChangesSurface.tsx", "packages/ui/src/apps/MobileDiffDetail.tsx", "packages/ui/src/hooks/useMobileChangesNavigation.ts"],
+      "what": "A file named in the chat opens its diff. A changed file under the answer opens in the editor when neither the turn nor the working tree has its diff.",
       "reach": "In a session where the agent edited a file, click Open file diff on the edit row, or the changed file under the answer.",
-      "proof": "The Git panel opens with that file's diff expanded, without a click in the panel. Chips under two replies that changed the same file open the patch from each reply: the latest as Last turn, the older as its own selection.",
+      "proof": "The Git panel opens with that file's diff expanded. With snapshots off, the same chip opens the working diff before commit and the file after commit. Chips under two replies that changed the same file open the patch from each reply: the latest as Last turn, the older as its own selection.",
       "scenarios": [
         {
           "id": "tool-row",
@@ -927,6 +927,33 @@
             {"do": "see", "on": "panel.surfaceOn", "surface": "git"},
             {"do": "see", "on": "diff.mode", "text": "Last turn: 1"},
             {"do": "see", "on": "diff.added", "text": "const isAbortError"}
+          ]
+        },
+        {
+          "id": "committed-turn-file",
+          "kind": "path",
+          "title": "With snapshots off, a chip opens the working diff before commit and the file after commit",
+          "steps": [
+            {"do": "file.write", "path": ".git/config", "content": "[core]\nrepositoryformatversion = 0\nbare = false\n[user]\nname = Relay Desk\nemail = dev@relay-desk.test\n"},
+            {"do": "file.write", "path": "opencode.json", "content": "{\"snapshots\":false}"},
+            {"do": "settings", "values": {"showTurnChangedFiles": true}},
+            {"do": "session.create", "as": "s", "title": "Diff reveal committed file"},
+            {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
+            {"do": "open", "session": "s"},
+            {"do": "click", "on": "chat.changedFile", "path": "src/api/retry.ts"},
+            {"do": "see", "on": "diff.mode", "text": "Changed:"},
+            {"do": "see", "on": "diff.added", "text": "const isAbortError"},
+            {"do": "file.delete", "path": "opencode.json"},
+            {"do": "click", "on": "git.action", "label": "Stage src/api/retry.ts"},
+            {"do": "see", "on": "git.action", "label": "Unstage src/api/retry.ts"},
+            {"do": "click", "on": "git.message"},
+            {"do": "type", "text": "Fix retry handling"},
+            {"do": "see", "on": "git.action", "label": "Commit", "disabled": false},
+            {"do": "press", "key": "Enter", "mods": ["mod"]},
+            {"do": "see", "on": "panel", "text": "Working tree clean"},
+            {"do": "click", "on": "chat.changedFile", "path": "src/api/retry.ts"},
+            {"do": "see", "on": "files.tab", "text": "retry.ts"},
+            {"do": "see", "on": "files.line", "text": "const isAbortError"}
           ]
         },
         {
