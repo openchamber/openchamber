@@ -4,6 +4,7 @@ import React from 'react';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 import { useTranscriptSelectionHold } from '@/hooks/useTranscriptSelectionHold';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { useUIStore } from '@/stores/useUIStore';
 import type { TimelineRow } from '@/components/chat/lib/turns/timelineRows';
 import type { ListMetrics } from '@/components/chat/timeline/types';
 import type { TimelineRowContextValue } from '@/components/chat/timeline/timelineRowContext';
@@ -76,8 +77,9 @@ export const useTranscriptList = ({
     React.useLayoutEffect(() => {
         releasedAheadRef.current = false;
     }, [endPinningReleased]);
-    const sizeMetricsRef = React.useRef({ showReasoningTraces, collapsibleThinkingBlocks });
-    sizeMetricsRef.current = { showReasoningTraces, collapsibleThinkingBlocks };
+    const collapsibleUserMessages = useUIStore((state) => state.collapsibleUserMessages);
+    const sizeMetricsRef = React.useRef({ showReasoningTraces, collapsibleThinkingBlocks, collapsibleUserMessages });
+    sizeMetricsRef.current = { showReasoningTraces, collapsibleThinkingBlocks, collapsibleUserMessages };
     const reportAtEnd = useStableEvent((isAtEnd: boolean) => onIsAtEndChange?.(isAtEnd));
     const reportMetrics = useStableEvent((metrics: ListMetrics) => onListMetricsChange?.(metrics));
     const reportData = useStableEvent(() => onTimelineDataChange?.());
@@ -148,6 +150,8 @@ export const useTranscriptList = ({
         engine.connect();
         const disconnectBlur = connectCodeActionBlur(scroller);
         const connected = engine;
+        const settleAnchor = () => connected.settleAnchor();
+        scroller.addEventListener('pointerdown', settleAnchor, { capture: true, passive: true });
         hub.setRowHolder((anchor) => {
             const key = connected.rowKeyOfNode(anchor);
             return key === null ? () => {} : connected.hold([key]);
@@ -155,6 +159,7 @@ export const useTranscriptList = ({
         registerList?.(listRef.current);
         if (created) reportData();
         return () => {
+            scroller.removeEventListener('pointerdown', settleAnchor, { capture: true });
             disconnectBlur();
             hub.setRowHolder(null);
             engine.disconnect();
