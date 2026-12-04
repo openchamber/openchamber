@@ -60,3 +60,23 @@ export function spawnPackageManagerProbe(command: string, args: string[], option
   }
   return spawnSync(command, args, options);
 }
+
+export function getCommandOutput(command: string, args: string[]) {
+  try {
+    const result = spawnPackageManagerProbe(command, args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 10000,
+      ...getSpawnSyncBaseOptions(),
+    });
+
+    if (result.status !== 0) {
+      return null;
+    }
+
+    const stdout = result.stdout.trim();
+    return stdout || null;
+  } catch {
+    return null;
+  }
+}

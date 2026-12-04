@@ -15,6 +15,7 @@ vi.mock('../package-manager.js', () => ({
   checkForUpdates: vi.fn(),
   getUpdateCommand: vi.fn(),
   detectPackageManagerDetails: vi.fn(),
+  getNpmUpdatePermissionError: vi.fn(),
   isUnmanagedInstall: vi.fn(),
   fetchRequiredOpenCodeVersion: vi.fn(),
   getCurrentVersion: vi.fn(),
@@ -98,6 +99,7 @@ beforeEach(() => {
     packageManager: 'npm',
   });
   packageManager.getUpdateCommand.mockReturnValue('npm install -g @openchamber/web@latest');
+  packageManager.getNpmUpdatePermissionError.mockReturnValue(null);
   packageManager.isUnmanagedInstall.mockReturnValue(false);
   packageManager.fetchRequiredOpenCodeVersion.mockResolvedValue(null);
   packageManager.getCurrentVersion.mockReturnValue('1.17.0');
@@ -108,6 +110,21 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it('returns npm permission guidance before touching the previous update status or queuing an install', async () => {
+  const directory = '/usr/local/bin';
+  const message = `Can't write to ${directory}.\nRun the update as root: sudo openchamber update`;
+  packageManager.getNpmUpdatePermissionError.mockReturnValueOnce({ directory, message });
+  const { app, dependencies } = createApp({ storedOptions: { launchMode: 'daemon' } });
+
+  await request(app).post('/api/openchamber/update-install').expect(409, {
+    code: 'UPDATE_NPM_PERMISSION_DENIED', directory, error: message,
+  });
+  expect(dependencies.fs.rmSync).not.toHaveBeenCalled();
+  expect(childProcess.spawn).not.toHaveBeenCalled();
+  expect(childProcess.spawnSync).not.toHaveBeenCalled();
+  expect(dependencies.process.exit).not.toHaveBeenCalled();
 });
 
 describe('OpenChamber desktop host update route', () => {

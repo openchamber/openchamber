@@ -23,6 +23,42 @@ async function withTempOpenChamberDataDir(fn) {
 }
 
 describe('update command', () => {
+  it('reports the denied folder before trying to stop a running server', async () => {
+    const message = "Can't write to /usr/local/bin.\nRun the update as root: sudo openchamber update";
+    const executeUpdate = vi.fn();
+    const serveCommand = vi.fn();
+    let shutdownRequests = 0;
+    const server = http.createServer((_req, res) => {
+      shutdownRequests += 1;
+      res.writeHead(503).end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address();
+      const updateCommand = createUpdateCommand({
+        packageManagerPath: '/fake/package-manager.js',
+        serveCommand,
+        // A null pid lets a regression reach the HTTP shutdown path without
+        // signalling any process on the machine.
+        discoverInstances: async () => [{ port, pid: null, host: '127.0.0.1' }],
+        startupService: { findInstance: () => null, restart: vi.fn() },
+        importFromFilePath: async () => ({
+          checkForUpdates: async () => ({ available: true, version: '2.8.2' }),
+          detectPackageManager: () => 'npm',
+          getNpmUpdatePermissionError: () => ({ directory: '/usr/local/bin', message }),
+          getCurrentVersion: () => '2.8.1',
+          executeUpdate,
+        }),
+      });
+      await expect(updateCommand({ json: true })).rejects.toThrow(message);
+      expect(shutdownRequests).toBe(0);
+      expect(executeUpdate).not.toHaveBeenCalled();
+      expect(serveCommand).not.toHaveBeenCalled();
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   it('uses the package-manager helpers on the update-available path', async () => {
     await withTempOpenChamberDataDir(async () => {
       const originalWrite = process.stdout.write;
@@ -34,6 +70,7 @@ describe('update command', () => {
         importFromFilePath: vi.fn(async () => ({
           checkForUpdates: vi.fn(async () => ({ available: true, version: '9.9.9' })),
           detectPackageManager: vi.fn(() => 'npm'),
+          getNpmUpdatePermissionError: () => null,
           executeUpdate,
           getCurrentVersion: vi.fn(() => '1.0.0'),
         })),
@@ -91,6 +128,7 @@ describe('update command', () => {
         importFromFilePath: vi.fn(async () => ({
           checkForUpdates: vi.fn(async () => ({ available: true, version: '9.9.9' })),
           detectPackageManager: vi.fn(() => 'pnpm'),
+          getNpmUpdatePermissionError: () => null,
           executeUpdate: vi.fn(() => {
             calls.push('install');
             return installResult;
@@ -290,6 +328,7 @@ describe('update command', () => {
         importFromFilePath: vi.fn(async () => ({
           checkForUpdates: vi.fn(async () => ({ available: true, version: '9.9.9' })),
           detectPackageManager: vi.fn(() => 'npm'),
+          getNpmUpdatePermissionError: () => null,
           executeUpdate,
           getCurrentVersion: vi.fn(() => '1.0.0'),
         })),
