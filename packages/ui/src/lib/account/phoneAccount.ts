@@ -1,3 +1,4 @@
+import { connectReadiness, keepSignedRelayRoutes, type DeviceKeyAccess } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { KEYCHAIN_ACCESS_WHEN_UNLOCKED, MOBILE_SECURE_STORAGE_PREFIX, nativeSecure } from '@/apps/mobileSecureStorage';
@@ -182,8 +183,8 @@ export const readPhoneAccountCredentials = async (): Promise<{ accountId: string
     .map((entry) => ({ accountId: entry.accountId, apiUrl: entry.apiUrl, token: entry.token, deviceId: entry.deviceId }));
 };
 
-export const createPhoneAccountBackend = ({ enterprise, notificationsEnabled }: {
-
+export const createPhoneAccountBackend = ({ keys, enterprise, notificationsEnabled }: {
+  keys: () => Promise<DeviceKeyAccess>;
   enterprise: { known: () => boolean; confirm: () => Promise<boolean | null> };
   notificationsEnabled: () => boolean;
 }): AccountBackend => {
@@ -552,21 +553,27 @@ export const createPhoneAccountBackend = ({ enterprise, notificationsEnabled }: 
       const parsedInstances = apiInstancesSchema.safeParse(instances?.payload);
       const parsedDevices = apiDevicesSchema.safeParse(devices?.payload);
       if (!parsedInstances.success || !parsedDevices.success) throw new AccountActionError({ kind: 'unreachable' });
-      return toAccountMachines(parsedInstances.data.instances, parsedDevices.data.devices, entry.deviceId);
+      const machines = toAccountMachines(parsedInstances.data.instances, parsedDevices.data.devices, entry.deviceId);
+      return keepSignedRelayRoutes(await (await keys()).members(accountId), machines);
     },
 
-    async connectGrant(accountId, instanceId) {
+    async connectGrant(accountId, target) {
       const apiUrl = await allowedApiUrl();
       const entry = (await readAccounts()).accounts.find((item) => item.accountId === accountId && item.apiUrl === apiUrl);
       if (!apiUrl || !entry) return { status: 'not_signed_in' };
-      const answer = await callApi(apiUrl, '/v1/connect-grants', { method: 'POST', token: entry.token, body: { instanceId } });
+      const readiness = await connectReadiness(await keys(), accountId, target, Date.now);
+      if (readiness.status !== 'ready') return { status: readiness.status };
+      const answer = await callApi(apiUrl, '/v1/connect-grants', { method: 'POST', token: entry.token, body: { instanceId: target.instanceId } });
       if (answer === null) throw new AccountActionError({ kind: 'unreachable' });
       if (answer.status === 401) {
         void check();
         return { status: 'not_signed_in' };
       }
       const granted = z.object({ grant: z.string().startsWith('oc_grant_'), expiresIn: z.number().catch(120) }).safeParse(answer.payload);
-      if (answer.status === 200 && granted.success) return { status: 'ok', ...granted.data };
+      if (answer.status === 200 && granted.success) {
+        const proof = await readiness.prove(granted.data.grant);
+        return proof ? { status: 'ok', ...granted.data, proof } : { status: 'needs_enrolment' };
+      }
       const refused = z.object({ error: z.string(), approvalUrl: z.string().url().optional() }).safeParse(answer.payload);
       return { status: 'rejected', code: refused.success ? refused.data.error : `http_${answer.status}`, approvalUrl: refused.success ? refused.data.approvalUrl ?? null : null };
     },

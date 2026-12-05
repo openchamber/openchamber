@@ -1,6 +1,8 @@
 import express from 'express';
 import { z } from 'zod';
 
+import { connectReadiness, keepSignedRelayRoutes, type DeviceKeyAccess } from '@openchamber/account-core';
+
 import type { Application, Request, Response } from '../shared/http-contracts.js';
 import { AccountUnavailableError, type OpenChamberAccountRuntime } from './runtime.js';
 
@@ -9,6 +11,7 @@ const BASE = '/api/openchamber-account';
 const signInBodySchema = z.object({ installId: z.string().trim().min(8).max(128).nullish() }).catch({ installId: null });
 const accountIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const instanceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const deviceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 const ENTERPRISE_ERROR = 'Enterprise mode turns OpenChamber accounts off on this server.';
 
@@ -34,7 +37,20 @@ const accountIdOf = (req: Request) => {
   return parsed.success ? parsed.data : null;
 };
 
-export const registerOpenChamberAccountRoutes = (app: Application, runtime: OpenChamberAccountRuntime, mayRequestGrant: (req: Request, accountId: string) => boolean) => {
+export const connectAsThisDevice = async (
+  runtime: Pick<OpenChamberAccountRuntime, 'connectGrant'>, keys: DeviceKeyAccess, accountId: string, target: { instanceId: string; machineDeviceId: string },
+) => {
+  const readiness = await connectReadiness(keys, accountId, target, Date.now);
+  if (readiness.status !== 'ready') return { status: readiness.status };
+  const granted = await runtime.connectGrant(accountId, target.instanceId);
+  if (granted.status !== 'ok') return granted;
+  const proof = await readiness.prove(granted.grant);
+  return proof ? { ...granted, proof } : { status: 'needs_enrolment' as const };
+};
+
+export const registerOpenChamberAccountRoutes = (
+  app: Application, runtime: OpenChamberAccountRuntime, keys: DeviceKeyAccess, mayRequestGrant: (req: Request, accountId: string) => boolean,
+) => {
   app.get(`${BASE}/status`, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     return res.json(runtime.status());
@@ -76,7 +92,7 @@ export const registerOpenChamberAccountRoutes = (app: Application, runtime: Open
       const machines = await runtime.machines(accountId);
       if (!machines) return res.status(404).json({ error: 'Not signed in to this account', code: 'not_signed_in' });
       res.setHeader('Cache-Control', 'no-store');
-      return res.json({ machines });
+      return res.json({ machines: await keepSignedRelayRoutes(await keys.members(accountId), machines) });
     } catch (error) {
       return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Could not read the machines of this account');
     }
@@ -84,12 +100,12 @@ export const registerOpenChamberAccountRoutes = (app: Application, runtime: Open
 
   app.post(`${BASE}/accounts/:accountId/connect-grant`, express.json({ limit: '4kb' }), async (req, res) => {
     const accountId = accountIdOf(req);
-    const body = z.object({ instanceId: instanceIdSchema }).safeParse(req.body);
+    const body = z.object({ instanceId: instanceIdSchema, machineDeviceId: deviceIdSchema }).safeParse(req.body);
     if (!accountId || !body.success) return res.status(400).json({ error: 'Unknown account or machine' });
     if (!mayRequestGrant(req, accountId)) return res.status(403).json({ error: 'Sign in with this account to connect to its machines.', code: 'account_session_required' });
     try {
       res.setHeader('Cache-Control', 'no-store');
-      return res.json(await runtime.connectGrant(accountId, body.data.instanceId));
+      return res.json(await connectAsThisDevice(runtime, keys, accountId, body.data));
     } catch (error) {
       return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Could not ask for a connection');
     }

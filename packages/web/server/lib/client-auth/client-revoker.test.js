@@ -80,6 +80,22 @@ describe('client revoker', () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('revokes account-grant clients minted before the device proof, and keeps proven and paired ones', async () => {
+    const { dir, remoteClients, revoker } = await setup();
+    try {
+      const unproven = await remoteClients.createClient({ label: 'Old phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1' });
+      const proven = await remoteClients.createClient({ label: 'Phone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_2', proofDeviceId: 'dev_2' });
+      const paired = await remoteClients.createClient({ label: 'Paired', authMethod: 'pairing' });
+
+      expect(await revoker.revokeUnprovenAccountClients()).toEqual([unproven.client.id]);
+      expect(await remoteClients.authenticateBearerToken(unproven.token)).toBeNull();
+      for (const { token } of [proven, paired]) expect((await remoteClients.authenticateBearerToken(token))?.ok).toBe(true);
+      expect(await revoker.revokeUnprovenAccountClients()).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('client connections', () => {

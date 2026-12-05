@@ -58,7 +58,9 @@ export const registerAccountGrantRoutes = (app: Application, dependencies: Accou
         appVersion: body?.appVersion,
         usesRelay: body?.usesRelay,
         dedupeKey: body?.dedupeKey,
+        proof: body?.proof,
       });
+      if (result.status === 'refused') return res.status(403).json({ error: 'device_proof_refused', code: result.code });
       if (result.status !== 'ok') {
         const failure = ACCOUNT_GRANT_FAILURES[result.status];
         return res.status(failure.status).json({ error: failure.error });

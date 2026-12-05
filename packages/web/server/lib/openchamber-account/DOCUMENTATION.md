@@ -92,6 +92,26 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   has no targets and sends nothing without a lease; `accountGrantVerifier`
   checks the owner and the lease before and again after the account service
   answers, so a sign-out while the check is pending refuses the grant.
+- The account service's word on a grant is an address book and a rate limit,
+  never the authority. After the service verifies a grant, `accountGrantVerifier`
+  reads this machine's account-storage members (`keys.members(owner, true)`,
+  the head chain this machine pinned) and checks the redeem's `proof` with
+  `verifyConnectProof` against this machine's instance id and its own device
+  id. It refuses `machine_not_enrolled` while this machine holds no unlocked
+  keys, `device_not_member` when the proving device is not in the head or is
+  revoked there, and `bad_proof` for a missing, stale (more than five minutes
+  off), replayed (nonce seen in the last ten minutes, kept in memory) or wrongly
+  signed proof, or one whose device is not the device the grant was issued to.
+- The relay route this machine heartbeats carries `sig`, the owner device's
+  signature over `relayRouteMessage` (keyspace, incarnation, instance id, this
+  device id, relay server id, relay URL, host encryption key). Without unlocked
+  keys or before the API assigned an instance id the route is left out, so
+  the first heartbeat that learns the instance id beats once more, and a keys
+  transition (`keys.onKeys`) beats again. The machine list
+  (`GET /accounts/:accountId/machines`) keeps a relay route only when its
+  signature verifies with that machine's key in this device's own members
+  (`keepSignedRelayRoutes`); with no keys here every relay route is dropped.
+  Direct routes stay: the machine checks the proof on them anyway.
 - When the lease stops holding without the account being removed (enterprise
   mode turns on, seven days pass without an accepted heartbeat, the owner
   changes), the runtime emits `lapsed` for the account that held it. It checks
@@ -110,7 +130,13 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   `ui-auth` and `tunnel-auth` when the session authenticates). Everyone else,
   paired devices and password sessions included, gets 403
   `code: 'account_session_required'`. Reading the machine list stays open to
-  any authenticated caller.
+  any authenticated caller. The body is `{ instanceId, machineDeviceId }`; this
+  server is the requesting device, so before spending a grant it checks its own
+  keys (`connectReadiness`) and answers `{ status: 'needs_setup' }` when the
+  account has no storage keys yet or `{ status: 'needs_enrolment' }` when this
+  device holds none, without asking the API. A granted answer is
+  `{ status: 'ok', grant, expiresIn, proof }`, the proof signed by this
+  device's storage key for that grant, instance and machine device.
 - The relay claim is skipped only after the account service confirmed it
   (`claimed`) for this server id. A `conflict` is asked again at most once per
   five minutes for the same owner token, so beat bursts do not repeat it, and
@@ -205,6 +231,19 @@ window is the owner at their own machine, and an account session proves a
 fresh sign-in of the same account; nothing else proves that the person is the
 account. A server without a UI password has no session claims, so there only
 the desktop window can ask for a grant.
+
+### Why machine access rests on device keys and not on the account service
+
+A connect grant only says the account service thinks the caller is a device of
+the account. A compromised or coerced service could mint one for a device it
+invented and point a phone at a relay route it chose. The machine therefore
+trusts the membership chain it pinned itself (the head that only enrolled
+devices sign) and lets in only a device that signs for this grant with a key in
+that chain; the requester in turn takes a relay route only when the machine's
+own key in the requester's chain signed it. The grant keeps its job as an
+address book and a rate limit. A machine without keys refuses every account
+connection instead of falling back to the service's word, because a fallback
+is exactly what a hostile service would arrange.
 
 ### Why a signed-in machine does not hold the relay open
 

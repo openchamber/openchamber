@@ -4,7 +4,7 @@ const ONLINE_WINDOW_SEC = 15 * 60;
 
 export type MachineRoute =
   | { kind: 'direct'; label: 'lan'; url: string }
-  | { kind: 'relay'; relayUrl: string; serverId: string; hostEncPubJwk: PublicJwk };
+  | { kind: 'relay'; relayUrl: string; serverId: string; hostEncPubJwk: PublicJwk; sig: string | null };
 
 export type AccountMachine = {
   source: 'account';
@@ -31,7 +31,7 @@ const routesOf = (instance: AccountInstance): MachineRoute[] => {
   const routes: MachineRoute[] = [];
   if (instance.endpoints.lanUrl) routes.push({ kind: 'direct', label: 'lan', url: instance.endpoints.lanUrl });
   const relay = instance.endpoints.relayRoute;
-  if (relay && instance.relayServerId) routes.push({ kind: 'relay', relayUrl: relay.relayUrl, serverId: instance.relayServerId, hostEncPubJwk: relay.hostEncPubJwk });
+  if (relay && instance.relayServerId) routes.push({ kind: 'relay', relayUrl: relay.relayUrl, serverId: instance.relayServerId, hostEncPubJwk: relay.hostEncPubJwk, sig: relay.sig });
   return routes;
 };
 

@@ -528,7 +528,7 @@ describe('mobile connection storage', () => {
       source: 'account', id: 'm', instanceId: 'instance-1', serverId: testRelay.serverId, name: 'Studio Mac',
       surface: 'desktop', platform: null, version: null, online: true, lastSeenAt: null, relay: 'connected', current: false,
       routes: [
-        { kind: 'relay', relayUrl: testRelay.relayUrl, serverId: testRelay.serverId, hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eHhY', y: 'eVlZ' } },
+        { kind: 'relay', relayUrl: testRelay.relayUrl, serverId: testRelay.serverId, hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eHhY', y: 'eVlZ' }, sig: null },
         { kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606/' },
         { kind: 'direct', label: 'lan', url: 'ftp://files.example' },
         { kind: 'direct', label: 'lan', url: 'https://studio.example/' },

@@ -1,4 +1,4 @@
-import type { AccountMachine, ConnectGrantResult } from './machines';
+import type { AccountMachine, ConnectGrantResult, MachineTarget } from './machines';
 import type { AccountStatus, SignInState } from './status';
 
 export type AccountRequestError =
@@ -16,7 +16,7 @@ export interface AccountBackend {
   signOut(accountId: string): Promise<{ revoked: boolean }>;
   avatar(accountId: string): Promise<{ url: string; revoke: boolean } | null>;
   machines(accountId: string): Promise<AccountMachine[]>;
-  connectGrant(accountId: string, instanceId: string): Promise<ConnectGrantResult>;
+  connectGrant(accountId: string, target: MachineTarget): Promise<ConnectGrantResult>;
   wake(instanceId: string): Promise<boolean>;
   deviceIds?(): Promise<string[]>;
   registerPush?(device: { token: string; platform: 'ios' | 'android'; apnsEnv?: 'sandbox' | 'production' }): Promise<number | undefined>;

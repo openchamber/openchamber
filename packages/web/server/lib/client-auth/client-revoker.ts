@@ -53,6 +53,13 @@ export const createClientRevoker = ({
 
   const revokeAllAccountClients = (accountId: string) => revokeAccountClients({ accountId, liveDeviceIds: [] });
 
+  const revokeUnprovenAccountClients = async (): Promise<string[]> => {
+    const clients = await remoteClients.listClients();
+    const ids = clients.filter((client) => client.authMethod === 'account-grant' && !client.proofDeviceId && !client.revokedAt).map((client) => client.id);
+    const revoked = await revoke(ids, 'account client without a device proof');
+    return revoked.map((client) => client.id);
+  };
+
   const closeAccountClientStreams = async (accountId: string) => {
     const clients = await remoteClients.listClients();
     for (const client of clients) {
@@ -60,7 +67,7 @@ export const createClientRevoker = ({
     }
   };
 
-  return { revoke, revokeAccountClients, revokeAllAccountClients, closeAccountClientStreams };
+  return { revoke, revokeAccountClients, revokeAllAccountClients, revokeUnprovenAccountClients, closeAccountClientStreams };
 };
 
 export type ClientRevoker = ReturnType<typeof createClientRevoker>;

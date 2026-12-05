@@ -1,3 +1,4 @@
+import { signRelayRoute, verifyConnectProof, type AccountKeysRuntime, type ConnectProof } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { isEnterpriseMode, watchEnterprisePolicy } from '../enterprise-mode.js';
@@ -9,13 +10,13 @@ import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl } from './endpoint.js'
 import { createOpenChamberAccountRuntime, type AccountAccessEvent, type AccountChangedEvent, type OpenChamberAccountRuntime } from './runtime.js';
 import { createHostEndpoints } from './host-endpoints.js';
 import { createAccountPush, type AccountPush } from './push.js';
-import { publicJwkSchema } from './api-client.js';
+import { publicJwkSchema, type PublicJwk, type SignedRelayRoute } from './api-client.js';
 import type { RelayPairingCandidate, RelayStatus } from '../relay/service.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
 import { parseConnectNotice, type AccountChannels } from './channel.js';
 import { createRelayWake } from './wake.js';
 import type { Application, Request } from '../shared/http-contracts.js';
-import type { VerifyAccountGrant } from '../client-auth/account-grant.js';
+import type { ProofRefusal, VerifyAccountGrant } from '../client-auth/account-grant.js';
 import type { ClientRevoker } from '../client-auth/client-revoker.js';
 import { clientConnections, requestAccountOf } from '../client-auth/client-connections.js';
 import { isDesktopLocalClientRequest } from '../client-auth/desktop-local-token.js';
@@ -109,10 +110,11 @@ export const attachAccountWake = ({ account, relayService, channels }: {
 
 const settingsOriginSchema = z.object({ publicOrigin: z.string() });
 
-export const attachServerAccount = ({ app, account, channels, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
+export const attachServerAccount = ({ app, account, keys, channels, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
   app: Application;
   channels: Pick<AccountChannels, 'subscribe'>;
   account: OpenChamberAccountRuntime;
+  keys: MachineKeys;
   clientRevoker: ClientRevoker;
   relayService: RelayServiceView;
   lanUrls: () => string[];
@@ -120,10 +122,12 @@ export const attachServerAccount = ({ app, account, channels, clientRevoker, rel
   readSettings: () => Promise<object>;
   localPort: () => number;
 }) => {
-  registerOpenChamberAccountRoutes(app, account, mayRequestConnectGrant(accountLoginFor(() => account)));
+  registerOpenChamberAccountRoutes(app, account, keys, mayRequestConnectGrant(accountLoginFor(() => account)));
+  void clientRevoker.revokeUnprovenAccountClients().catch((error) => console.warn('[openchamber-account] could not revoke account clients without a device proof:', error instanceof Error ? error.message : error));
   const accountWake = attachAccountWake({ account, relayService, channels });
   const stopEndingAccess = account.onAccess(endAccountAccess({ clientRevoker, connections: clientConnections }));
   const stopRelayState = relayService.subscribeState(() => account.endpointsChanged());
+  const stopKeys = onKeysChanged(keys, () => account.endpointsChanged());
   account.setHostEndpoints(createHostEndpoints({
     lanUrls,
     tunnelUrl,
@@ -135,9 +139,12 @@ export const attachServerAccount = ({ app, account, channels, clientRevoker, rel
     relay: async () => {
       const [status, candidate] = await Promise.all([relayService.getStatus(), relayService.getRouteCandidate()]);
       const hostEncPubJwk = publicJwkSchema.safeParse(candidate?.hostEncPubJwk);
+      const owner = account.ownerApi();
       return {
         connected: status.state === 'connected',
-        route: candidate && hostEncPubJwk.success ? { relayUrl: candidate.relayUrl, hostEncPubJwk: hostEncPubJwk.data } : null,
+        route: candidate && hostEncPubJwk.success && owner
+          ? await signedRelayRoute(keys, owner, { relayUrl: candidate.relayUrl, serverId: candidate.serverId, hostEncPubJwk: hostEncPubJwk.data })
+          : null,
       };
     },
   }));
@@ -147,8 +154,33 @@ export const attachServerAccount = ({ app, account, channels, clientRevoker, rel
       accountWake.dispose();
       stopEndingAccess();
       stopRelayState();
+      stopKeys();
     },
   };
+};
+
+export type MachineKeys = Pick<AccountKeysRuntime, 'members' | 'sign' | 'status' | 'onKeys'>;
+
+const onKeysChanged = (keys: Pick<MachineKeys, 'onKeys'>, onChange: () => void) => {
+  let subscribed = false;
+  const unsubscribe = keys.onKeys(() => {
+    if (subscribed) onChange();
+  });
+  subscribed = true;
+  return () => { unsubscribe(); };
+};
+
+export const signedRelayRoute = async (
+  keys: Pick<MachineKeys, 'members' | 'sign'>,
+  owner: { accountId: string; deviceId: string; instanceId: string | null },
+  route: { relayUrl: string; serverId: string; hostEncPubJwk: PublicJwk },
+): Promise<SignedRelayRoute | null> => {
+  const members = await keys.members(owner.accountId);
+  if (!members || !owner.instanceId) return null;
+  const sig = await signRelayRoute((message) => keys.sign(owner.accountId, message), {
+    keyspace: members.keyspace, incarnation: members.incarnation, instanceId: owner.instanceId, machineDeviceId: owner.deviceId, ...route,
+  });
+  return sig ? { relayUrl: route.relayUrl, hostEncPubJwk: route.hostEncPubJwk, sig } : null;
 };
 
 export const endAccountAccess = ({ clientRevoker, connections }: {
@@ -182,13 +214,48 @@ export const accountPushFor = (account: () => LeasedAccount): AccountPush => cre
 const ownerStillHolds = (account: LeasedAccount, token: string, accountId: string) =>
   account.ownerApi()?.token === token && account.lease()?.accountId === accountId;
 
-export const accountGrantVerifier = (account: () => LeasedAccount): VerifyAccountGrant => async (grant) => {
+const NONCE_TTL_MS = 10 * 60_000;
+
+export const createNonceCache = (now: () => number = Date.now) => {
+  const seen = new Map<string, number>();
+  return (deviceId: string, nonce: string) => {
+    const at = now();
+    for (const [key, expiresAt] of seen) if (expiresAt <= at) seen.delete(key);
+    const key = `${deviceId}:${nonce}`;
+    if (seen.has(key)) return true;
+    seen.set(key, at + NONCE_TTL_MS);
+    return false;
+  };
+};
+
+const proofRefusal = async ({ keys, seenNonce, owner, grant, proof, requesterDeviceId }: {
+  keys: Pick<MachineKeys, 'members'>;
+  seenNonce: (deviceId: string, nonce: string) => boolean;
+  owner: { accountId: string; deviceId: string; instanceId: string | null };
+  grant: string;
+  proof: ConnectProof | null;
+  requesterDeviceId: string;
+}): Promise<ProofRefusal | null> => {
+  const members = await keys.members(owner.accountId, true);
+  if (!members) return 'machine_not_enrolled';
+  if (!proof || !owner.instanceId || proof.deviceId !== requesterDeviceId) return 'bad_proof';
+  const checked = await verifyConnectProof({ members, proof, grant, instanceId: owner.instanceId, machineDeviceId: owner.deviceId, now: Date.now(), seenNonce });
+  if (checked.ok) return null;
+  return checked.reason === 'not_member' || checked.reason === 'revoked' ? 'device_not_member' : 'bad_proof';
+};
+
+export const accountGrantVerifier = (
+  account: () => LeasedAccount, keys: Pick<MachineKeys, 'members'>, seenNonce = createNonceCache(),
+): VerifyAccountGrant => async (grant, proof) => {
   const owner = account().ownerApi();
   if (!owner || !ownerStillHolds(account(), owner.token, owner.accountId)) return { status: 'not_signed_in' };
   const result = await owner.client.verifyGrant(owner.token, grant);
   if (!ownerStillHolds(account(), owner.token, owner.accountId)) return { status: 'not_signed_in' };
   if (result.status === 'ok' && result.verification.account.id !== owner.accountId) return { status: 'rejected', reason: 'account_mismatch' };
-  if (result.status === 'ok') return { status: 'ok', ...result.verification };
+  if (result.status === 'ok') {
+    const refusal = await proofRefusal({ keys, seenNonce, owner, grant, proof, requesterDeviceId: result.verification.device.id });
+    return refusal ? { status: 'refused', code: refusal } : { status: 'ok', ...result.verification };
+  }
   if (result.status === 'rejected') return { status: 'rejected', reason: result.code };
   if (result.status === 'revoked') return { status: 'not_signed_in' };
   return { status: 'unreachable' };

@@ -41,6 +41,8 @@ export const publicJwkSchema = z.object({ kty: z.literal('EC'), crv: z.literal('
 
 export type PublicJwk = z.infer<typeof publicJwkSchema>;
 
+export type SignedRelayRoute = { relayUrl: string; hostEncPubJwk: PublicJwk; sig: string };
+
 const heartbeatAnswerSchema = z.object({
   instance: z.object({ id: z.string().min(1) }),
   nextHeartbeatSec: z.number().int().positive().catch(300),
@@ -53,7 +55,7 @@ export type HeartbeatAnswer = z.infer<typeof heartbeatAnswerSchema>;
 
 export type HeartbeatBody = {
   name: string;
-  endpoints: { lanUrl?: string; tunnelUrl?: string; relay?: boolean; relayRoute?: { relayUrl: string; hostEncPubJwk: PublicJwk }; loginCallbacks?: string[] };
+  endpoints: { lanUrl?: string; tunnelUrl?: string; relay?: boolean; relayRoute?: SignedRelayRoute; loginCallbacks?: string[] };
   version: string;
   platform: string;
   installId?: string;
@@ -71,7 +73,7 @@ const instanceSchema = z.object({
     lanUrl: z.string().optional(),
     tunnelUrl: z.string().optional(),
     relay: z.boolean().optional(),
-    relayRoute: z.object({ relayUrl: z.string(), hostEncPubJwk: publicJwkSchema }).optional().catch(undefined),
+    relayRoute: z.object({ relayUrl: z.string(), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }).optional().catch(undefined),
   }).catch({}),
   deviceId: z.string(),
   self: z.boolean().catch(false),

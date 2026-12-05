@@ -1,10 +1,11 @@
+import { connectProofSchema, type ConnectProof } from '@openchamber/account-core';
 import { z } from 'zod';
 
 const publicJwkSchema = z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string(), y: z.string() });
 
 const machineRouteSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('direct'), label: z.literal('lan'), url: z.string().url() }),
-  z.object({ kind: z.literal('relay'), relayUrl: z.string().url(), serverId: z.string().min(1), hostEncPubJwk: publicJwkSchema }),
+  z.object({ kind: z.literal('relay'), relayUrl: z.string().url(), serverId: z.string().min(1), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }),
 ]);
 
 export const accountMachineSchema = z.object({
@@ -28,15 +29,19 @@ export type AccountMachineRoute = z.infer<typeof machineRouteSchema>;
 
 export const machinesAnswerSchema = z.object({ machines: z.array(accountMachineSchema) });
 
+export type MachineGrant = { grant: string; proof: ConnectProof };
+
+export type MachineTarget = { instanceId: string; machineDeviceId: string };
+
 export type ConnectGrantResult =
-  | { status: 'ok'; grant: string; expiresIn: number }
+  | ({ status: 'ok'; expiresIn: number } & MachineGrant)
   | { status: 'rejected'; code: string; approvalUrl: string | null }
-  | { status: 'not_signed_in' };
+  | { status: 'not_signed_in' | 'needs_setup' | 'needs_enrolment' };
 
 export const connectGrantResultSchema: z.ZodType<ConnectGrantResult> = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('ok'), grant: z.string().startsWith('oc_grant_'), expiresIn: z.number() }),
+  z.object({ status: z.literal('ok'), grant: z.string().startsWith('oc_grant_'), expiresIn: z.number(), proof: connectProofSchema }),
   z.object({ status: z.literal('rejected'), code: z.string(), approvalUrl: z.string().url().nullable() }),
-  z.object({ status: z.literal('not_signed_in') }),
+  z.object({ status: z.enum(['not_signed_in', 'needs_setup', 'needs_enrolment']) }),
 ]);
 
 export const isConnectable = (machine: AccountMachine): boolean =>
@@ -56,7 +61,7 @@ const apiInstanceSchema = z.object({
     lanUrl: z.string().url().optional().catch(undefined),
     tunnelUrl: z.string().url().optional().catch(undefined),
     relay: z.boolean().optional().catch(undefined),
-    relayRoute: z.object({ relayUrl: z.string().url(), hostEncPubJwk: publicJwkSchema }).optional().catch(undefined),
+    relayRoute: z.object({ relayUrl: z.string().url(), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }).optional().catch(undefined),
   }).catch({}),
   deviceId: z.string(),
 });
@@ -92,7 +97,7 @@ export const toAccountMachines = (
     const routes: AccountMachineRoute[] = [];
     if (instance?.endpoints.lanUrl) routes.push({ kind: 'direct', label: 'lan', url: instance.endpoints.lanUrl });
     if (instance?.endpoints.relayRoute && instance.relayServerId) {
-      routes.push({ kind: 'relay', relayUrl: instance.endpoints.relayRoute.relayUrl, serverId: instance.relayServerId, hostEncPubJwk: instance.endpoints.relayRoute.hostEncPubJwk });
+      routes.push({ kind: 'relay', relayUrl: instance.endpoints.relayRoute.relayUrl, serverId: instance.relayServerId, hostEncPubJwk: instance.endpoints.relayRoute.hostEncPubJwk, sig: instance.endpoints.relayRoute.sig });
     }
     return {
       source: 'account',

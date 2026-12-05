@@ -116,7 +116,10 @@ export const createMachineRuntime = ({ store, now, device, activeApi, getRelayId
       pushDevicesVersion: answer.pushDevicesVersion,
     }));
     onReconcile({ accountId: entry.accountId, liveDeviceIds: answer.liveDeviceIds, accessEpoch: answer.owner.accessEpoch });
-    if (changedInstance) onChange();
+    if (changedInstance) {
+      onChange();
+      beatAgain = true;
+    }
     const latest = store.read().accounts.find((item) => item.token === entry.token);
     if (latest) await claimRelay(api, latest);
     schedule(answer.nextHeartbeatSec * 1000);

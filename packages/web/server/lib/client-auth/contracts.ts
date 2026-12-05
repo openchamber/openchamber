@@ -30,6 +30,7 @@ export interface ClientInput {
   localOnly?: unknown;
   accountId?: unknown;
   accountDeviceId?: unknown;
+  proofDeviceId?: unknown;
 }
 
 export interface RemoteClient {
@@ -51,6 +52,7 @@ export interface RemoteClient {
   lastTransport: 'relay' | 'direct' | null;
   accountId: string | null;
   accountDeviceId: string | null;
+  proofDeviceId: string | null;
 }
 
 export interface StoredClient extends Omit<RemoteClient, 'lastTransport'> {

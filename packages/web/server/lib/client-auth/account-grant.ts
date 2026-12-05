@@ -1,3 +1,5 @@
+import { connectProofSchema, type ConnectProof } from '@openchamber/account-core';
+
 import type { ClientInput, CreatedClient } from './contracts.js';
 import { isString } from './inputs.js';
 import { normalizePairingClientKind } from './pairing.js';
@@ -17,9 +19,12 @@ export type VerifyAccountGrantResult =
   }
   | { status: 'not_signed_in' }
   | { status: 'rejected'; reason: string }
+  | { status: 'refused'; code: ProofRefusal }
   | { status: 'unreachable' };
 
-export type VerifyAccountGrant = (grant: string) => Promise<VerifyAccountGrantResult>;
+export type ProofRefusal = 'machine_not_enrolled' | 'device_not_member' | 'bad_proof';
+
+export type VerifyAccountGrant = (grant: string, proof: ConnectProof | null) => Promise<VerifyAccountGrantResult>;
 
 export interface AccountGrantRedemptionInput {
   grant?: unknown;
@@ -31,10 +36,12 @@ export interface AccountGrantRedemptionInput {
   appVersion?: unknown;
   usesRelay?: unknown;
   dedupeKey?: unknown;
+  proof?: unknown;
 }
 
 type AccountGrantRedemption =
   | { status: 'ok'; created: CreatedClient }
+  | { status: 'refused'; code: ProofRefusal }
   | { status: 'invalid_grant' | 'not_signed_in' | 'rejected' | 'unreachable' | 'no_access' };
 
 interface AccountGrantRedeemerDependencies {
@@ -59,8 +66,10 @@ const notSignedIn: VerifyAccountGrant = async () => ({ status: 'not_signed_in' }
 export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = notSignedIn }: AccountGrantRedeemerDependencies) =>
   async (input: AccountGrantRedemptionInput): Promise<AccountGrantRedemption> => {
     if (!isAccountGrant(input.grant)) return { status: 'invalid_grant' };
-    const verified = await verifyAccountGrant(input.grant)
+    const proof = connectProofSchema.safeParse(input.proof);
+    const verified = await verifyAccountGrant(input.grant, proof.success ? proof.data : null)
       .catch((): VerifyAccountGrantResult => ({ status: 'unreachable' }));
+    if (verified.status === 'refused') return verified;
     if (verified.status !== 'ok') return { status: verified.status };
     if (verified.access !== 'owner') return { status: 'no_access' };
 
@@ -77,6 +86,7 @@ export const createAccountGrantRedeemer = ({ createClient, verifyAccountGrant = 
       usesRelay: input.usesRelay === true,
       accountId: account.id,
       accountDeviceId: device.id,
+      proofDeviceId: device.id,
     });
     return { status: 'ok', created };
   };

@@ -12,11 +12,11 @@ const connectThroughAccount = async (instanceId: string): Promise<SavedInstanceS
     const machines = await accountActions.machines(account.id);
     const machine = machines.ok ? machines.value.find((entry) => entry.instanceId === instanceId) : undefined;
     if (!machine) continue;
-    const granted = await accountActions.connectGrant(account.id, instanceId);
+    const granted = await accountActions.connectGrant(account.id, { instanceId, machineDeviceId: machine.id });
     if (!granted.ok) return 'unavailable';
     if (granted.value.status === 'rejected' && granted.value.approvalUrl) void openExternalUrl(granted.value.approvalUrl);
     if (granted.value.status !== 'ok') return 'unavailable';
-    return await connectAccountMachineWithGrant(machine, granted.value.grant) === 'connected' ? 'switched' : 'unavailable';
+    return await connectAccountMachineWithGrant(machine, granted.value) === 'connected' ? 'switched' : 'unavailable';
   }
   return 'unavailable';
 };

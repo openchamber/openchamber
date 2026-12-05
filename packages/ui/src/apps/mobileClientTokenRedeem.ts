@@ -1,3 +1,4 @@
+import type { ConnectProof } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
@@ -13,6 +14,7 @@ export type ClientTokenRedeemBody = {
   pairingId?: string;
   secret?: string;
   grant?: string;
+  proof?: ConnectProof;
   clientLabel: string;
   clientKind: 'mobile';
   deviceName: string;

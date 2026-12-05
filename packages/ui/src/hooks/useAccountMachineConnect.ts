@@ -1,10 +1,10 @@
 import React from 'react';
 
-import type { AccountMachine, MachineConnectOutcome } from '@/lib/account/machines';
+import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
 import { openExternalUrl } from '@/lib/url';
 import { accountActions } from '@/stores/useOpenChamberAccountStore';
 
-export type MachineConnector = (machine: AccountMachine, grant: string) => Promise<MachineConnectOutcome>;
+export type MachineConnector = (machine: AccountMachine, granted: MachineGrant) => Promise<MachineConnectOutcome>;
 
 export type MachineConnectState = { machineId: string; phase: 'connecting' | 'approval' | 'failed' } | null;
 
@@ -19,8 +19,8 @@ export function useAccountMachineConnect(accountId: string, connector: MachineCo
     const fail = () => setConnectState({ machineId: machine.id, phase: 'failed' });
     setConnectState({ machineId: machine.id, phase: 'connecting' });
     void (async () => {
-      const granted = await accountActions.connectGrant(accountId, instanceId);
-      if (!granted.ok || granted.value.status === 'not_signed_in') return fail();
+      const granted = await accountActions.connectGrant(accountId, { instanceId, machineDeviceId: machine.id });
+      if (!granted.ok) return fail();
       if (granted.value.status === 'rejected') {
         if (!granted.value.approvalUrl) {
           fail();
@@ -31,7 +31,8 @@ export function useAccountMachineConnect(accountId: string, connector: MachineCo
         setConnectState({ machineId: machine.id, phase: 'approval' });
         return;
       }
-      const outcome = await connector(machine, granted.value.grant).catch((): MachineConnectOutcome => 'unreachable');
+      if (granted.value.status !== 'ok') return fail();
+      const outcome = await connector(machine, granted.value).catch((): MachineConnectOutcome => 'unreachable');
       if (outcome === 'connected') setConnectState(null);
       else fail();
     })();

@@ -120,7 +120,7 @@ test('an account machine connects with a one-time grant and is saved under its i
   const connectMachine = async () => {
     if (!controller) throw new Error('Connection controller not mounted');
     let outcome: string | undefined;
-    await act(async () => { outcome = await controller?.connectAccountMachine(machine, 'oc_grant_abc'); });
+    await act(async () => { outcome = await controller?.connectAccountMachine(machine, { grant: 'oc_grant_abc', proof: { deviceId: 'dev_1', nonce: 'AAAAAAAAAAAAAAAAAAAAAA', at: 1, sig: 'A'.repeat(86) } }); });
     return outcome;
   };
   try {

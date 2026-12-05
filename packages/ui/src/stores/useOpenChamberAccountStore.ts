@@ -5,7 +5,7 @@ import { createPhoneAccountBackend } from '@/lib/account/phoneAccount';
 import { confirmPhoneEnterpriseMode } from '@/lib/account/phoneEnterprise';
 import { createServerAccountBackend } from '@/lib/account/serverAccount';
 import type { AccountStatus } from '@/lib/account/status';
-import type { AccountMachine, ConnectGrantResult } from '@/lib/account/machines';
+import type { AccountMachine, ConnectGrantResult, MachineTarget } from '@/lib/account/machines';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -30,6 +30,7 @@ const getBackend = (): AccountBackend | null => {
   if (isVSCodeRuntime()) backend = null;
   else if (isCapacitorApp()) {
     backend = createPhoneAccountBackend({
+      keys: async () => (await import('@/lib/account/phoneKeys')).phoneKeysRuntime(),
       enterprise: { known: () => useEnterprisePolicyStore.getState().enterpriseMode, confirm: () => confirmPhoneEnterpriseMode(readEnterpriseModeNow) },
       notificationsEnabled: () => useUIStore.getState().nativeNotificationsEnabled,
     });
@@ -89,11 +90,11 @@ export const accountActions = {
     getBackend()?.registerPush?.(device).catch(() => undefined) ?? Promise.resolve(undefined),
   unregisterPush: (): Promise<void> => getBackend()?.unregisterPush?.().catch(() => undefined) ?? Promise.resolve(),
   wake: (instanceId: string): Promise<boolean> => getBackend()?.wake(instanceId).catch(() => false) ?? Promise.resolve(false),
-  connectGrant: async (accountId: string, instanceId: string): Promise<AccountActionResult<ConnectGrantResult>> => {
+  connectGrant: async (accountId: string, machine: MachineTarget): Promise<AccountActionResult<ConnectGrantResult>> => {
     const target = getBackend();
     if (!target) return { ok: false, reason: { kind: 'unavailable' } };
     try {
-      return { ok: true, value: await target.connectGrant(accountId, instanceId) };
+      return { ok: true, value: await target.connectGrant(accountId, machine) };
     } catch (error) {
       return { ok: false, reason: error instanceof AccountActionError ? error.reason : { kind: 'failed', message: null } };
     }

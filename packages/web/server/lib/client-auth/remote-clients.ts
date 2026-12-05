@@ -39,6 +39,7 @@ const normalizeMetadata = (client: ClientInput) => ({
   appVersion: normalizeOptionalString(isString(client.appVersion) ? client.appVersion : null),
   accountId: normalizeOptionalString(isString(client.accountId) ? client.accountId : null),
   accountDeviceId: normalizeOptionalString(isString(client.accountDeviceId) ? client.accountDeviceId : null),
+  proofDeviceId: normalizeOptionalString(isString(client.proofDeviceId) ? client.proofDeviceId : null),
 });
 
 const safeJsonParse = (raw: string) => {
@@ -145,6 +146,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     lastTransport: client.lastTransport ?? null,
     accountId: client.accountId,
     accountDeviceId: client.accountDeviceId,
+    proofDeviceId: client.proofDeviceId,
   });
 
   const listClients = async () => {
@@ -178,6 +180,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     localOnly,
     accountId,
     accountDeviceId,
+    proofDeviceId,
   }: ClientInput = {}): Promise<CreatedClient> => {
     return withStoreMutation(async () => {
       const store = await readStore();
@@ -196,7 +199,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         expiresAt: normalizeTimestamp(isString(expiresAt) ? expiresAt : null),
         clientKind: normalizeOptionalString(isString(clientKind) ? clientKind : null),
         dedupeKey: normalizedDedupeKey,
-        ...normalizeMetadata({ authMethod, pairingId, deviceName, devicePlatform, deviceModel, appVersion, accountId, accountDeviceId }),
+        ...normalizeMetadata({ authMethod, pairingId, deviceName, devicePlatform, deviceModel, appVersion, accountId, accountDeviceId, proofDeviceId }),
         usesRelay: usesRelay === true,
         localOnly: localOnly === true,
       };

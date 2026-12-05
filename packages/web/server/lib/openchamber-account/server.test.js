@@ -6,6 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { buildConnectProof, generateEcdhPair, generateEcdsaPair, keepSignedRelayRoutes, softwareDeviceKeys, toBase64Url } from '@openchamber/account-core';
 
 import { createClientConnections, rememberRequestAccount, rememberRequestClient, trackRequestClientConnection } from '../client-auth/client-connections.js';
 import { createClientRevoker } from '../client-auth/client-revoker.js';
@@ -13,26 +14,46 @@ import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js'
 import { createDesktopLocalClientToken, trustDesktopLocalClientToken } from '../client-auth/desktop-local-token.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
 import { createAccountChannels } from './channel.js';
-import { accountGrantVerifier, accountPushFor, attachAccountWake, endAccountAccess, mayRequestConnectGrant } from './server.js';
+import { accountGrantVerifier, accountPushFor, attachAccountWake, endAccountAccess, mayRequestConnectGrant, signedRelayRoute } from './server.js';
 
 const lease = { accountId: 'acc_1', accessEpoch: 3 };
 const login = { isCurrent: (accountId, accessEpoch) => lease !== null && accountId === lease.accountId && accessEpoch >= lease.accessEpoch };
 
-const grantApp = ({ sessionAccount = null } = {}) => {
+const newDevice = async () => softwareDeviceKeys(await generateEcdhPair(false), await generateEcdsaPair(false));
+
+const accountKeys = async () => {
+  const machine = await newDevice();
+  const phone = await newDevice();
+  const member = (id, keys, revoked = false) => ({ id, kind: 'desktop', encPub: toBase64Url(keys.encPublicKey), signPub: toBase64Url(keys.signPublicKey), revoked });
+  const state = { enrolled: true, phoneRevoked: false, keyState: 'ready' };
+  const membersOf = (deviceId) => ({
+    deviceId, keyspace: 'acct:acc_1', incarnation: 'inc_1', head: { seq: 2, digest: 'd' },
+    devices: [member('dev_1', machine), member('dev_2', phone, state.phoneRevoked)],
+  });
+  const keysFor = (deviceId, device) => ({
+    members: vi.fn(async () => (state.enrolled ? membersOf(deviceId) : null)),
+    sign: vi.fn(async (_accountId, message) => (state.enrolled ? device.sign(message) : null)),
+    status: () => [{ accountId: 'acc_1', keys: state.keyState }],
+  });
+  return { state, machineKeys: keysFor('dev_1', machine), phoneKeys: keysFor('dev_2', phone), membersOf };
+};
+
+const grantApp = async ({ sessionAccount = null } = {}) => {
   const runtime = { connectGrant: vi.fn(async () => ({ status: 'ok', grant: 'oc_grant_x', expiresIn: 60 })) };
+  const keys = await accountKeys();
   const app = express();
   app.use((req, _res, next) => {
     if (sessionAccount) rememberRequestAccount(req, sessionAccount);
     next();
   });
-  registerOpenChamberAccountRoutes(app, runtime, mayRequestConnectGrant(login));
-  const ask = (headers = {}) => request(app).post('/api/openchamber-account/accounts/acc_1/connect-grant').set(headers).send({ instanceId: 'inst_2' });
-  return { runtime, ask };
+  registerOpenChamberAccountRoutes(app, runtime, keys.machineKeys, mayRequestConnectGrant(login));
+  const ask = (headers = {}) => request(app).post('/api/openchamber-account/accounts/acc_1/connect-grant').set(headers).send({ instanceId: 'inst_2', machineDeviceId: 'dev_2' });
+  return { runtime, ask, keys };
 };
 
 describe('connect grants', () => {
   it('are refused to callers without the desktop window token or a session of that account', async () => {
-    const { runtime, ask } = grantApp();
+    const { runtime, ask } = await grantApp();
     const response = await ask({ Authorization: 'Bearer oc_client_paired_phone' });
     expect(response.status).toBe(403);
     expect(response.body.code).toBe('account_session_required');
@@ -40,15 +61,25 @@ describe('connect grants', () => {
   });
 
   it('are refused to a session of another account or an epoch the owner moved past', async () => {
-    expect((await grantApp({ sessionAccount: { accountId: 'acc_2', accessEpoch: 3 } }).ask()).status).toBe(403);
-    expect((await grantApp({ sessionAccount: { accountId: 'acc_1', accessEpoch: 2 } }).ask()).status).toBe(403);
+    expect((await (await grantApp({ sessionAccount: { accountId: 'acc_2', accessEpoch: 3 } })).ask()).status).toBe(403);
+    expect((await (await grantApp({ sessionAccount: { accountId: 'acc_1', accessEpoch: 2 } })).ask()).status).toBe(403);
   });
 
   it('are made for a current session of the account and for the desktop window', async () => {
-    expect((await grantApp({ sessionAccount: { accountId: 'acc_1', accessEpoch: 3 } }).ask()).body).toMatchObject({ status: 'ok' });
+    const granted = (await (await grantApp({ sessionAccount: { accountId: 'acc_1', accessEpoch: 3 } })).ask()).body;
+    expect(granted).toMatchObject({ status: 'ok', grant: 'oc_grant_x', proof: { deviceId: 'dev_1' } });
     const token = createDesktopLocalClientToken();
     trustDesktopLocalClientToken(token);
-    expect((await grantApp().ask({ Authorization: `Bearer ${token}` })).body).toMatchObject({ status: 'ok' });
+    expect((await (await grantApp()).ask({ Authorization: `Bearer ${token}` })).body).toMatchObject({ status: 'ok' });
+  });
+
+  it('are not asked for while this device holds no account keys', async () => {
+    const { runtime, ask, keys } = await grantApp({ sessionAccount: { accountId: 'acc_1', accessEpoch: 3 } });
+    keys.state.enrolled = false;
+    expect((await ask()).body).toEqual({ status: 'needs_enrolment' });
+    keys.state.keyState = 'needs-setup';
+    expect((await ask()).body).toEqual({ status: 'needs_setup' });
+    expect(runtime.connectGrant).not.toHaveBeenCalled();
   });
 });
 
@@ -120,7 +151,7 @@ const ownerAccount = ({ withLease = true } = {}) => {
     verifyGrant: vi.fn(async () => ({ status: 'ok', verification: { account: { id: 'acc_1', email: 'a@x', name: 'A' }, device: { id: 'dev_2', name: null, kind: 'mobile', platform: null }, access: 'owner' } })),
   };
   const state = {
-    owner: { client, token: 'oc_app_1', accountId: 'acc_1', instanceId: 'inst_1', pushDevicesVersion: 'v1' },
+    owner: { client, token: 'oc_app_1', accountId: 'acc_1', deviceId: 'dev_1', instanceId: 'inst_1', pushDevicesVersion: 'v1' },
     lease: withLease ? { accountId: 'acc_1', accessEpoch: 3 } : null,
   };
   const account = { ownerApi: () => state.owner, lease: () => state.lease };
@@ -146,15 +177,59 @@ describe('grant verification', () => {
       state.lease = null;
       return { status: 'ok', verification: { account: { id: 'acc_1' }, device: { id: 'dev_2' }, access: 'owner' } };
     });
-    expect(await accountGrantVerifier(() => account)('oc_grant_x')).toEqual({ status: 'not_signed_in' });
+    const { machineKeys } = await accountKeys();
+    expect(await accountGrantVerifier(() => account, machineKeys)('oc_grant_x', null)).toEqual({ status: 'not_signed_in' });
   });
 
-  it('refuses a grant without a lease and accepts one while the lease holds', async () => {
+  const phoneProof = async (keys, { grant = 'oc_grant_x', instanceId = 'inst_1' } = {}) => buildConnectProof({
+    grant, instanceId, machineDeviceId: 'dev_1', members: keys.membersOf('dev_2'), sign: (message) => keys.phoneKeys.sign('acc_1', message), now: Date.now(),
+  });
+
+  it('refuses a grant without a lease and accepts one while the lease holds and the device proves itself', async () => {
+    const keys = await accountKeys();
     const offline = ownerAccount({ withLease: false });
-    expect(await accountGrantVerifier(() => offline.account)('oc_grant_x')).toEqual({ status: 'not_signed_in' });
+    expect(await accountGrantVerifier(() => offline.account, keys.machineKeys)('oc_grant_x', null)).toEqual({ status: 'not_signed_in' });
     expect(offline.client.verifyGrant).not.toHaveBeenCalled();
     const { account } = ownerAccount();
-    expect(await accountGrantVerifier(() => account)('oc_grant_x')).toMatchObject({ status: 'ok', access: 'owner' });
+    expect(await accountGrantVerifier(() => account, keys.machineKeys)('oc_grant_x', await phoneProof(keys))).toMatchObject({ status: 'ok', access: 'owner' });
+    expect(keys.machineKeys.members).toHaveBeenCalledWith('acc_1', true);
+  });
+
+  it('takes the device proof, not the account service, as the word on who may connect', async () => {
+    const keys = await accountKeys();
+    const { account } = ownerAccount();
+    const verify = accountGrantVerifier(() => account, keys.machineKeys);
+    const proof = await phoneProof(keys);
+
+    expect(await verify('oc_grant_x', null)).toEqual({ status: 'refused', code: 'bad_proof' });
+    expect(await verify('oc_grant_x', await phoneProof(keys, { instanceId: 'inst_other' }))).toEqual({ status: 'refused', code: 'bad_proof' });
+    expect(await verify('oc_grant_x', { ...proof, deviceId: 'dev_1' })).toEqual({ status: 'refused', code: 'bad_proof' });
+    expect(await verify('oc_grant_x', proof)).toMatchObject({ status: 'ok' });
+    expect(await verify('oc_grant_x', proof)).toEqual({ status: 'refused', code: 'bad_proof' });
+    keys.state.phoneRevoked = true;
+    expect(await verify('oc_grant_x', await phoneProof(keys))).toEqual({ status: 'refused', code: 'device_not_member' });
+    keys.state.enrolled = false;
+    expect(await verify('oc_grant_x', proof)).toEqual({ status: 'refused', code: 'machine_not_enrolled' });
+  });
+});
+
+describe('the relay route this machine offers', () => {
+  const route = { relayUrl: 'wss://relay.example', serverId: 'srv_1', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } };
+  const owner = { accountId: 'acc_1', deviceId: 'dev_1', instanceId: 'inst_1' };
+
+  it('is signed by this machine\'s account key so a member device can check it', async () => {
+    const keys = await accountKeys();
+    const signed = await signedRelayRoute(keys.machineKeys, owner, route);
+    expect(signed).toMatchObject({ relayUrl: route.relayUrl, hostEncPubJwk: route.hostEncPubJwk, sig: expect.any(String) });
+    const listed = [{ id: 'dev_1', instanceId: 'inst_1', routes: [{ kind: 'relay', relayUrl: route.relayUrl, serverId: 'srv_1', hostEncPubJwk: route.hostEncPubJwk, sig: signed.sig }] }];
+    expect((await keepSignedRelayRoutes(keys.membersOf('dev_2'), listed))[0].routes).toHaveLength(1);
+  });
+
+  it('is not offered before the machine has account keys or an instance', async () => {
+    const keys = await accountKeys();
+    expect(await signedRelayRoute(keys.machineKeys, { ...owner, instanceId: null }, route)).toBeNull();
+    keys.state.enrolled = false;
+    expect(await signedRelayRoute(keys.machineKeys, owner, route)).toBeNull();
   });
 });
 

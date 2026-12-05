@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { AccountMachine } from '@/lib/account/machines';
+import type { ConnectProof } from '@openchamber/account-core';
+import type { AccountMachine, MachineGrant } from '@/lib/account/machines';
 import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
 import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel-client';
 import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
@@ -91,6 +92,7 @@ type DesktopRedeemBody = {
   pairingId?: string;
   secret?: string;
   grant?: string;
+  proof?: ConnectProof;
   clientLabel: string;
   clientKind: 'desktop';
   deviceName: string;
@@ -251,12 +253,12 @@ const accountMachineRedeemCandidates = (machine: AccountMachine): DesktopRedeemC
 
 export const importDesktopHostFromAccount = async (
   machine: AccountMachine,
-  grant: string,
+  { grant, proof }: MachineGrant,
   hosts: DesktopHost[],
 ): Promise<DesktopHostImport> => {
   const candidates = accountMachineRedeemCandidates(machine);
   const usesRelay = candidates.some((candidate) => candidate.kind === 'relay');
-  const body = { ...await desktopRedeemDevice('OpenChamber Desktop'), grant, usesRelay };
+  const body = { ...await desktopRedeemDevice('OpenChamber Desktop'), grant, proof, usesRelay };
   const redeemed = await redeemDesktopHostToken(candidates, '/api/client-auth/account-grant/redeem', body, machine.serverId);
   if (redeemed.status !== 'ok') {
     const rejected = redeemed.answeredStatuses.some((status) => status < 500);

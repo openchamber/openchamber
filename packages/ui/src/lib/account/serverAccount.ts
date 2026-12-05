@@ -75,11 +75,11 @@ export const createServerAccountBackend = (): AccountBackend => ({
     return machinesAnswerSchema.parse(await response.json()).machines;
   },
 
-  async connectGrant(accountId, instanceId) {
+  async connectGrant(accountId, target) {
     const response = await runtimeFetch(`${BASE}/accounts/${encodeURIComponent(accountId)}/connect-grant`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instanceId }),
+      body: JSON.stringify(target),
     });
     if (!response.ok) throw new AccountActionError(await describeFailure(response));
     return connectGrantResultSchema.parse(await response.json());

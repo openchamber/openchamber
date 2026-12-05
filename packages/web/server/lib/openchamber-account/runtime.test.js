@@ -313,7 +313,7 @@ describe('the machine and its owner', () => {
   it('signs the owner out when the heartbeat is refused', async () => {
     const ctx = setup();
     await signIn(ctx);
-    await vi.waitFor(() => expect(ctx.api.state.heartbeats).toHaveLength(1));
+    await vi.waitFor(() => expect(ctx.api.state.heartbeats).toHaveLength(2));
     ctx.api.state.revoked.add('oc_app_token1');
     await ctx.runtime.refresh();
     expect(ctx.runtime.status().accounts).toEqual([]);
@@ -366,13 +366,13 @@ describe('the machine and its owner', () => {
     ctx.runtime.start();
     ctx.options.enterprise = false;
     await signIn(ctx);
-    await vi.waitFor(() => expect(ctx.api.state.heartbeats).toHaveLength(1));
+    await vi.waitFor(() => expect(ctx.api.state.heartbeats).toHaveLength(2));
     ctx.options.enterprise = true;
     await ctx.runtime.refresh();
-    expect(ctx.api.state.heartbeats).toHaveLength(1);
+    expect(ctx.api.state.heartbeats).toHaveLength(2);
     ctx.options.enterprise = false;
     ctx.options.policyChanged();
-    await vi.waitFor(() => expect(ctx.api.state.heartbeats).toHaveLength(2));
+    await vi.waitFor(() => expect(ctx.api.state.heartbeats).toHaveLength(3));
     ctx.runtime.stop();
   });
 

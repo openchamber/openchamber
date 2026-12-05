@@ -1,5 +1,5 @@
 import type { HostEndpoints } from './machine.js';
-import type { PublicJwk } from './api-client.js';
+import type { SignedRelayRoute } from './api-client.js';
 
 export const ACCOUNT_LOGIN_CALLBACK_PATH = '/auth/account/callback';
 const MAX_CALLBACKS = 8;
@@ -16,7 +16,7 @@ export const createHostEndpoints = ({ lanUrls, tunnelUrl, publicOrigin, localPor
   tunnelUrl: () => string | null;
   publicOrigin: () => Promise<string | null>;
   localPort: () => number;
-  relay: () => Promise<{ connected: boolean; route: { relayUrl: string; hostEncPubJwk: PublicJwk } | null }>;
+  relay: () => Promise<{ connected: boolean; route: SignedRelayRoute | null }>;
 }) => async (): Promise<HostEndpoints> => {
   const lanOrigins = lanUrls().map(originOf).filter((value) => value !== null);
   const lan = lanOrigins[0] ?? null;

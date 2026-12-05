@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import React from 'react';
 import { z } from 'zod';
 
-import type { AccountMachine, MachineConnectOutcome } from '@/lib/account/machines';
+import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
 import { accountRelayWake, type RelayWake } from '@/lib/account/relayWake';
 import { useI18n } from '@/lib/i18n';
 import type { PairingConnectionPayload, PairingEndpointCandidate } from '@/lib/connectionPayload';
@@ -899,7 +899,7 @@ const adoptIssuedToken = async (
   return next;
 };
 
-export const connectAccountMachineWithGrant = async (machine: AccountMachine, grant: string): Promise<AccountMachineConnectOutcome> => {
+export const connectAccountMachineWithGrant = async (machine: AccountMachine, { grant, proof }: MachineGrant): Promise<AccountMachineConnectOutcome> => {
   const candidates = accountMachineCandidates(machine);
   let chosen: LiveTransport | null = null;
   let adopted = false;
@@ -908,7 +908,7 @@ export const connectAccountMachineWithGrant = async (machine: AccountMachine, gr
     if (!established || established === 'relay-limit') return 'unreachable';
     chosen = established;
     const usesRelay = candidates.some((candidate) => candidate.kind === 'relay');
-    const redeemed = await redeemClientToken(chosen, '/api/client-auth/account-grant/redeem', { grant, usesRelay, ...mobileRedeemDevice() });
+    const redeemed = await redeemClientToken(chosen, '/api/client-auth/account-grant/redeem', { grant, proof, usesRelay, ...mobileRedeemDevice() });
     if (redeemed.status !== 'ok') return accountGrantFailureOutcome(redeemed.httpStatus);
     const saved = { label: machine.name, candidates, instanceId: machine.instanceId ?? undefined };
     if (!await adoptIssuedToken(chosen, redeemed.clientToken, saved)) return 'rejected';
@@ -1295,7 +1295,7 @@ type UseMobileConnection = {
   pendingConnection: MobilePendingConnection | null;
   connect: (input: MobileConnectInput) => Promise<void>;
   redeemPairingConnection: (payload: PairingConnectionPayload) => Promise<void>;
-  connectAccountMachine: (machine: AccountMachine, grant: string) => Promise<AccountMachineConnectOutcome>;
+  connectAccountMachine: (machine: AccountMachine, granted: MachineGrant) => Promise<AccountMachineConnectOutcome>;
   submitPassword: (password: string) => Promise<void>;
   cancelPassword: () => void;
   saveConnection: (input: MobileConnectInput) => Promise<MobileSavedConnection | null>;
@@ -1460,11 +1460,11 @@ export const useMobileConnection = (onConnected: () => void): UseMobileConnectio
     }
   }, [adoptRedeemedToken, beginBusy, endBusy, onConnected, t]);
 
-  const connectAccountMachine = React.useCallback(async (machine: AccountMachine, grant: string): Promise<AccountMachineConnectOutcome> => {
+  const connectAccountMachine = React.useCallback(async (machine: AccountMachine, granted: MachineGrant): Promise<AccountMachineConnectOutcome> => {
     setError(null);
     beginBusy('pairing');
     try {
-      const outcome = await connectAccountMachineWithGrant(machine, grant);
+      const outcome = await connectAccountMachineWithGrant(machine, granted);
       if (outcome !== 'connected') return outcome;
       applyConnections(readConnections());
       onConnected();

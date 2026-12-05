@@ -1,7 +1,7 @@
 
 import { takePendingDesktopHostActions } from '@/lib/desktop';
 import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
-import type { AccountMachine, MachineConnectOutcome } from '@/lib/account/machines';
+import type { AccountMachine, MachineConnectOutcome, MachineGrant } from '@/lib/account/machines';
 import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostFromAccount, importDesktopHostPairing, normalizeHostUrl, type DesktopHost, type DesktopHostImport } from '@/lib/desktopHosts';
 import { restoreDesktopRelayRuntime } from '@/lib/desktopRelayRestore';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
@@ -48,9 +48,9 @@ const pairAndActivate = (link: string): Promise<void> =>
 
 export type DesktopAccountConnectOutcome = MachineConnectOutcome;
 
-export const connectDesktopAccountMachine = async (machine: AccountMachine, grant: string): Promise<DesktopAccountConnectOutcome> => {
+export const connectDesktopAccountMachine = async (machine: AccountMachine, granted: MachineGrant): Promise<DesktopAccountConnectOutcome> => {
   try {
-    await importAndActivate((hosts) => importDesktopHostFromAccount(machine, grant, hosts));
+    await importAndActivate((hosts) => importDesktopHostFromAccount(machine, granted, hosts));
     return 'connected';
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

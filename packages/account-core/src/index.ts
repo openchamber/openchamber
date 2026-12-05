@@ -1,4 +1,5 @@
 export * from './bytes.ts';
+export * from './connect.ts';
 export * from './cutover.ts';
 export * from './device-keys.ts';
 export * from './enrolment.ts';

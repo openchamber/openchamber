@@ -970,15 +970,15 @@ describe('core-routes', () => {
         const response = await request(app)
           .post('/api/client-auth/account-grant/redeem')
           .set('Host', 'runtime.example')
-          .send({ grant: 'oc_grant_abc', clientKind: 'mobile', appVersion: '2.0.0' })
+          .send({ grant: 'oc_grant_abc', proof: { deviceId: 'dev_1', nonce: 'AAAAAAAAAAAAAAAAAAAAAA', at: 1, sig: 'A'.repeat(86) }, clientKind: 'mobile', appVersion: '2.0.0' })
           .expect(200);
 
-        expect(verifyAccountGrant).toHaveBeenCalledWith('oc_grant_abc');
+        expect(verifyAccountGrant).toHaveBeenCalledWith('oc_grant_abc', { deviceId: 'dev_1', nonce: 'AAAAAAAAAAAAAAAAAAAAAA', at: 1, sig: 'A'.repeat(86) });
         expect(response.headers['cache-control']).toBe('no-store');
         expect(response.body).toMatchObject({
           ok: true,
           server: { label: 'OpenChamber', url: 'http://runtime.example', fingerprint: null },
-          client: { label: 'Owner iPhone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', devicePlatform: 'ios' },
+          client: { label: 'Owner iPhone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1', devicePlatform: 'ios' },
         });
         const authenticated = await remoteClientAuthRuntime.authenticateBearerToken(response.body.clientToken);
         expect(authenticated?.client).toMatchObject({ accountId: 'acc_1', accountDeviceId: 'dev_1' });
@@ -996,11 +996,13 @@ describe('core-routes', () => {
         [async () => ({ ...ownerGrant, access: 'viewer' }), { grant: 'oc_grant_abc' }, 403, 'no_access'],
         [async () => ownerGrant, { grant: 'oc_client_abc' }, 400, 'Invalid or expired connect grant'],
         [async () => ownerGrant, { grant: `oc_grant_${'a'.repeat(120)}` }, 400, 'Invalid or expired connect grant'],
+        [async () => ({ status: 'refused', code: 'device_not_member' }), { grant: 'oc_grant_abc' }, 403, 'device_proof_refused', 'device_not_member'],
+        [async () => ({ status: 'refused', code: 'machine_not_enrolled' }), { grant: 'oc_grant_abc' }, 403, 'device_proof_refused', 'machine_not_enrolled'],
       ];
-      for (const [verifyAccountGrant, body, status, error] of cases) {
+      for (const [verifyAccountGrant, body, status, error, code] of cases) {
         const { app, dir, remoteClientAuthRuntime } = await createGrantApp(verifyAccountGrant);
         try {
-          await request(app).post('/api/client-auth/account-grant/redeem').send(body).expect(status, { error });
+          await request(app).post('/api/client-auth/account-grant/redeem').send(body).expect(status, code ? { error, code } : { error });
           expect(await remoteClientAuthRuntime.listClients()).toEqual([]);
         } finally {
           await fs.rm(dir, { recursive: true, force: true });
