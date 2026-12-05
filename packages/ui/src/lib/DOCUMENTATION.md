@@ -46,17 +46,23 @@ HMR can serve the UI and API from different origins while its local proxy URL to
 
 ## Ownership
 
-`chunkLoadRecovery.ts` owns import retries and recovery navigation; callers own their fallback.
+`chunkLoadRecovery.ts` owns import retries and the signal that a part of the app failed to load. `usePartLoadFailedNotice` turns that signal into the notice in the main window, the mobile app and the mini chat; callers of `importWithChunkRecovery` own their fallback.
 
 ## Invariants
 
-Imports retry once by default. Browser failures can reload; VS Code never navigates. `reloadOnFailure: false` preserves retries and errors while leaving navigation to the caller.
+- Every on-demand view goes through `lazyWithChunkRecovery`. The exceptions are the file previews in `views/files/view/LazyFileArtifacts.tsx` (see `views/files/DOCUMENTATION.md`) and the dev-only motion panel.
+- An import retries once. When it still fails with a missing-file error, the page is never reloaded: the user gets one notice with a Reload button, and a lazy view renders nothing, so the screen around it and any unsaved text stay. Other errors still reach the nearest error boundary.
+- VS Code shows no notice and its lazy views keep throwing: its webview inlines dynamic imports and cannot reload.
 
 ## Decisions
 
-### Why detached work can opt out of recovery navigation
+### Why a notice and not an automatic reload
 
-Image capture still needs the page after its source fallback succeeds, so detached loading preserves the page. Screen recovery stays unchanged.
+A tab left open across a server update asks for files the new build no longer has. Reloading by itself dropped whatever lived only in memory, such as an unsent question or a file edit before its autosave. The notice lets the user save first and reload when ready. Startup imports in `packages/web/src/*main.tsx` go through `importAtStartup` and do not reload either: before the app mounts there is no notice to show, so a missing file replaces the page with "OpenChamber didn't load" and a Reload button, in the stored language (`i18n/bootstrap.ts`). A page left blank told the user nothing, and an automatic reload loops while the server is down.
+
+### Why a failed lazy view renders nothing
+
+Throwing sent the failure to the nearest error boundary, which on the phone is the whole drawer and on the desktop the whole window. Rendering nothing keeps the rest of the screen, and the notice says what to do. `React.lazy` keeps the result, so the view stays empty until the reload. An extension's chat block and its Work Status section have their own error line in place, so they load through `LazyPluginPaneWithOwnFallback`: it raises the same notice and still throws to that line.
 
 # Markdown plain-text projection
 

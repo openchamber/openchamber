@@ -9,6 +9,7 @@ import { useSessionAutoCleanup } from '@/hooks/useSessionAutoCleanup';
 import { useSettingsFileSync } from '@/hooks/useSettingsFileSync';
 import { useMergedWorktreeCleanup } from '@/hooks/useMergedWorktreeCleanup';
 import { useWindowControlsOverlayLayout } from '@/hooks/useWindowControlsOverlayLayout';
+import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { setOptimisticRefs } from '@/sync/session-actions';
 import { markSessionViewed } from '@/sync/notification-store';
 import { setExternallyViewedSession } from '@/sync/sync-context';
@@ -89,6 +90,7 @@ export function SyncAppEffects({ backgroundWorkEnabled }: {
   useKeyboardShortcuts();
   useMouseHistoryButtons();
   useMergedWorktreeCleanup({ enabled: backgroundWorkEnabled });
+  usePartLoadFailedNotice();
 
   return (
     <>

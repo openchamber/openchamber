@@ -31,7 +31,7 @@ An assistant reply can carry fenced `openui-lang` blocks. This module owns the c
 
 Detached exports use `UiBlock` because they have no session provider. Nested Markdown inherits the image purpose, theme and highlighting. Both renderers load before capture; animations stop so bars retain their full size.
 
-Extension frames have no offscreen snapshot, so exports keep their source and diagnostic beside sound built-in parts. A failed chunk also keeps source. Export loading retries without navigation because a reload would cancel capture ([on-demand imports](../../../lib/DOCUMENTATION.md#on-demand-imports)).
+Extension frames have no offscreen snapshot, so exports keep their source and diagnostic beside sound built-in parts. A failed chunk also keeps source, and the export goes on ([on-demand imports](../../../lib/DOCUMENTATION.md#on-demand-imports)).
 
 ### Why an extension's component is a frame in the block
 

@@ -20,6 +20,7 @@ import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { u
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -4023,6 +4024,7 @@ export const dict: Record<I18nKey, string> = {
   ...aboutReleaseNotesI18n.ar,
   ...themePackageI18n.ar,
   ...connectionUnavailableI18n.ar,
+  ...partLoadFailedI18n.ar,
   ...updateCheckErrorsI18n.ar,
   ...secretRequestI18n.ar,
   ...questionsInChatI18n.ar,
