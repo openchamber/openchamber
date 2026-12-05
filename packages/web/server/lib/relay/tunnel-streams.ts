@@ -83,9 +83,18 @@ interface BodySink {
   fail(error: Error): void;
 }
 
-const plainSink = (controller: ReadableStreamDefaultController<Uint8Array>): BodySink => ({
+export const MAX_UNREAD_BODY_BYTES = 16 * 1024 * 1024;
+
+type Overflow = () => void;
+
+const enqueueBounded = (controller: ReadableStreamDefaultController<Uint8Array>, bytes: Uint8Array, limit: number, overflow: Overflow) => {
+  controller.enqueue(bytes);
+  if ((controller.desiredSize ?? 0) < -limit) overflow();
+};
+
+const plainSink = (controller: ReadableStreamDefaultController<Uint8Array>, limit: number, overflow: Overflow): BodySink => ({
   write(bytes) {
-    controller.enqueue(bytes);
+    enqueueBounded(controller, bytes, limit, overflow);
   },
   end() {
     controller.close();
@@ -95,12 +104,12 @@ const plainSink = (controller: ReadableStreamDefaultController<Uint8Array>): Bod
   },
 });
 
-const gunzipSink = (controller: ReadableStreamDefaultController<Uint8Array>): BodySink => {
+const gunzipSink = (controller: ReadableStreamDefaultController<Uint8Array>, limit: number, overflow: Overflow): BodySink => {
   const gunzip = createGunzip();
   let failed = false;
   gunzip.on('data', (chunk: Buffer) => {
     try {
-      controller.enqueue(new Uint8Array(chunk));
+      enqueueBounded(controller, new Uint8Array(chunk), limit, overflow);
     } catch {
       gunzip.destroy();
     }
@@ -183,7 +192,7 @@ const copyBytes = (data: ArrayBuffer | ArrayBufferView) => {
   return copy;
 };
 
-export const createTunnelFetch = (waitForChannel: WaitForChannel) => async (input: string | URL, init: TunnelFetchInit = {}) => {
+export const createTunnelFetch = (waitForChannel: WaitForChannel, maxUnreadBytes = MAX_UNREAD_BODY_BYTES) => async (input: string | URL, init: TunnelFetchInit = {}) => {
   const url = new URL(String(input), TUNNEL_PARSE_BASE);
   const headers: Record<string, string> = {};
   new Headers(init.headers).forEach((value, key) => {
@@ -232,6 +241,11 @@ export const createTunnelFetch = (waitForChannel: WaitForChannel) => async (inpu
       finishError(abortError());
     };
 
+    const overflow = () => {
+      sendAbort('response body overflow');
+      finishError(new Error(`relay response body left more than ${maxUnreadBytes} bytes unread`));
+    };
+
     channel.streams.set(streamId, {
       handleFrame(frameType, payload) {
         if (frameType === TunnelFrameType.HttpResponse) {
@@ -250,7 +264,7 @@ export const createTunnelFetch = (waitForChannel: WaitForChannel) => async (inpu
           if (!nullBody) {
             responseBody = new ReadableStream<Uint8Array>({
               start(controller) {
-                sink = contentEncoding === 'gzip' ? gunzipSink(controller) : plainSink(controller);
+                sink = contentEncoding === 'gzip' ? gunzipSink(controller, maxUnreadBytes, overflow) : plainSink(controller, maxUnreadBytes, overflow);
               },
               cancel() {
                 if (finished) return;
@@ -258,7 +272,7 @@ export const createTunnelFetch = (waitForChannel: WaitForChannel) => async (inpu
                 cleanupStream();
                 sendAbort('response body cancelled');
               },
-            });
+            }, new ByteLengthQueuingStrategy({ highWaterMark: 0 }));
           }
           responseDelivered = true;
           resolve(new Response(responseBody, { status: head.status, headers: responseHeaders }));

@@ -101,8 +101,10 @@ describe('route choice', () => {
 const statusOf = (serverId) => ({ v: 1, serverId, name: 'island', version: '9.9.9', platform: 'linux', capabilities: ['node.hub.v1'], slots: { total: 2, busy: 0, free: 2 } });
 
 const startMachine = async (serverId) => {
-  const machine = { serverId };
+  const machine = { serverId, hang: false, heard: deferred() };
   const server = http.createServer((req, res) => {
+    machine.heard.resolve(req.url);
+    if (machine.hang) return;
     if (req.url === '/health') res.end(JSON.stringify({ serverId: machine.serverId }));
     else if (req.url === '/api/openchamber/node/status') res.end(JSON.stringify(statusOf(machine.serverId)));
     else res.end(JSON.stringify({ projects: [] }));
@@ -134,6 +136,7 @@ const fakeRelay = (answerAs) => {
     }),
     wake: () => undefined,
     retire: () => undefined,
+    allows: () => true,
     close: () => undefined,
   };
 };
@@ -143,7 +146,7 @@ afterEach(async () => {
   for (const close of opened.splice(0)) await close();
 });
 
-const hostWith = async (routes, relayAnswer) => {
+const hostWith = async (routes, relayAnswer, headstart = () => new Promise(() => undefined)) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-nodes-'));
   const registry = createNodeRegistry({ directory });
   const relayFake = fakeRelay(relayAnswer);
@@ -154,7 +157,7 @@ const hostWith = async (routes, relayAnswer) => {
     installSpec: () => '@openchamber/web',
     relayClient: { appVersion: '9.9.9', platform: 'test' },
     relay: relayFake,
-    headstart: () => new Promise(() => undefined),
+    headstart,
     isBlocked: () => false,
     logger: { warn: () => undefined },
   });
@@ -200,4 +203,21 @@ describe('machine probing across routes', () => {
     expect(await host.retry(node.id)).toMatchObject({ reach: 'unreachable', route: null, errorCode: 'node_unreachable' });
     expect(relayFake.requests.at(-1)).toBe('/health');
   });
+
+  it('does not dial the relay for a machine removed while its probe waited out the head start', async () => {
+    const machine = await startMachine('machine-1');
+    opened.push(machine.stop);
+    machine.hang = true;
+    const headstart = deferred();
+    const { host, node, relayFake } = await hostWith([{ kind: 'direct', url: machine.url }, { ...relay, serverId: 'machine-1' }], {}, () => headstart.promise);
+    const retrying = host.retry(node.id);
+    await machine.heard.promise;
+    machine.hang = false;
+    expect(await host.remove(node.id)).toMatchObject({ removed: true, revoked: true });
+    headstart.resolve();
+    await machine.stop();
+    await retrying;
+    expect(relayFake.requests).toEqual([]);
+  });
 });
+

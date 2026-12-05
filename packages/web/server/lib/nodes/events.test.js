@@ -1,0 +1,126 @@
+// A machine's event and control streams against stand-in SSE answers and the real global hub.
+
+import { PassThrough, Readable } from 'node:stream';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import { NODE_CONTROL_PATH, NODE_EVENT_PATH, createNodeEventSources } from './events.js';
+import { createNodeSessions } from './sessions.js';
+
+const NODE = 'a1b2c3d4e5f6';
+const KEY = `/nodes/${NODE}/home/me/repo`;
+
+const sse = () => {
+  const body = new PassThrough();
+  return { body, answer: { status: 200, headers: { 'content-type': 'text/event-stream' }, body } };
+};
+const send = (stream, payload) => stream.write(`data: ${JSON.stringify(payload)}\n\n`);
+
+const waiter = () => {
+  const pending = [];
+  const seen = [];
+  return {
+    push(value) {
+      seen.push(value);
+      for (const entry of [...pending]) {
+        if (!entry.match(value)) continue;
+        pending.splice(pending.indexOf(entry), 1);
+        entry.resolve(value);
+      }
+    },
+    next(match) {
+      const found = seen.find(match);
+      if (found) return Promise.resolve(found);
+      return new Promise((resolve) => { pending.push({ match, resolve }); });
+    },
+    seen,
+  };
+};
+
+let close = () => undefined;
+afterEach(() => close());
+
+const start = ({ route = 'ssh' } = {}) => {
+  const hub = createGlobalMessageStreamHub({
+    buildOpenCodeUrl: (path) => `http://127.0.0.1:1${path}`,
+    getOpenCodeAuthHeaders: () => ({}),
+    deltaCoalesceWindowMs: 0,
+    fetchImpl: async () => { throw new Error('the host upstream is not part of this test'); },
+  });
+  const streams = { event: null, control: null };
+  const statuses = [];
+  const control = { connected: [] };
+  const host = {
+    known: async () => [{ id: NODE, name: 'island', serverId: 'srv', source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null }],
+    liveOf: () => ({ reach: 'online', route, status: null, projects: null }),
+    isWanted: () => false,
+    request: async (_nodeId, request) => {
+      if (request.path === NODE_EVENT_PATH) { const stream = sse(); streams.event = stream.body; return stream.answer; }
+      if (request.path === NODE_CONTROL_PATH) { const stream = sse(); streams.control = stream.body; return stream.answer; }
+      return { status: 200, headers: { 'content-type': 'application/json' }, body: Readable.from([JSON.stringify({ sessions: { ses_busy: { status: 'busy' } } })]) };
+    },
+    setControlConnected: (_nodeId, connected) => control.connected.push(connected),
+    acceptStatus: (_nodeId, status) => { statuses.push(status); return true; },
+    onChange: () => () => undefined,
+    isBlocked: () => false,
+    want: () => undefined,
+  };
+  const sessions = createNodeSessions({ host, readHubProjects: async () => [], logger: { warn: () => undefined } });
+  const injected = waiter();
+  const ui = waiter();
+  const local = [];
+  hub.subscribeEvent((event) => injected.push(event), { remotes: true });
+  hub.subscribeEvent((event) => local.push(event));
+  const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), logger: { warn: () => undefined }, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
+  close = () => events.close();
+  return { events, streams, injected, ui, local, statuses, control };
+};
+
+describe('createNodeEventSources', () => {
+  it('follows a machine on a direct or SSH route, keys its events and marks them as the machine\'s', async () => {
+    const { events, streams, injected, local } = start();
+    await events.follow();
+    const connected = await injected.next((event) => event.payload.type === 'openchamber:node-stream');
+    expect(connected.payload.properties).toMatchObject({ nodeId: NODE, status: 'connected', wasReady: false });
+    const seeded = await injected.next((event) => event.payload.type === 'session.status');
+    expect(seeded.nodeId).toBe(NODE);
+
+    send(streams.event, { type: 'session.updated', location: { directory: '/home/me/repo' }, data: { sessionID: 'ses_1', location: { directory: '/home/me/repo' } } });
+    const updated = await injected.next((event) => event.payload.type === 'session.updated');
+    expect(updated.nodeId).toBe(NODE);
+    expect(updated.directory).toBe(KEY);
+    expect(updated.payload.data.location.directory).toBe(KEY);
+    expect(local).toEqual([]);
+  });
+
+  it('drops an event that names a space or another machine', async () => {
+    const { events, streams, injected } = start();
+    await events.follow();
+    await injected.next((event) => event.payload.type === 'openchamber:node-stream');
+    send(streams.event, { type: 'session.updated', location: { directory: '/nodes/0f0f0f0f0f0f/x' }, data: { sessionID: 'ses_x' } });
+    send(streams.event, { type: 'session.updated', location: { directory: '/home/me/repo' }, data: { sessionID: 'ses_ok' } });
+    await injected.next((event) => event.payload.data?.sessionID === 'ses_ok');
+    expect(injected.seen.some((event) => event.payload.data?.sessionID === 'ses_x')).toBe(false);
+  });
+
+  it('passes the accepted control events with keyed directories and takes the machine\'s status', async () => {
+    const { events, streams, ui, statuses, control } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    expect(control.connected).toEqual([true]);
+    send(streams.control, { type: 'openchamber:message-queue.updated', properties: { revision: 3, session: { sessionId: 'ses_1', directory: '/home/me/repo', items: [], sendingId: null } } });
+    const queue = await ui.next((event) => event.type === 'openchamber:message-queue.updated');
+    expect(queue.properties).toEqual({ revision: 3, nodeId: NODE, session: { sessionId: 'ses_1', directory: KEY, items: [], sendingId: null } });
+    send(streams.control, { type: 'openchamber:node.status', properties: { v: 1, slots: { total: 1, busy: 0, free: 1 } } });
+    await ui.next((event) => event.type === 'openchamber:node-status');
+    expect(statuses).toHaveLength(1);
+  });
+
+  it('opens no streams for a relay-only machine nobody wants', async () => {
+    const { events, streams } = start({ route: 'relay' });
+    await events.follow();
+    expect(events.has(NODE)).toBe(false);
+    expect(streams.event).toBeNull();
+  });
+});

@@ -192,6 +192,7 @@ A hub reaches a machine that has no other route through the same relay a phone u
 - The wire socket is the global `WebSocket` of Node 22+ and Bun unless one is injected. It does not go through `HTTPS_PROXY`, unlike the host's dials.
 - There are no `online` or visibility events. `4010`, `4002` and `4029` park the tunnel in `error` with `terminal` and `closeCode`, and only `retry()` makes a fresh attempt; the owner decides when (`../nodes/DOCUMENTATION.md`, relay cost rule). Every other drop reconnects on the 1-second backoff doubling to 30 seconds.
 - `close()` retires the tunnel with a normal close (1000) when the socket is open. The hub is the side that leaves, and the relay answers it at once; the relay then retires the host's data socket with its own retire frame.
+- Received bytes are acknowledged as they are decoded, as in the UI client, so a reader that stops reading does not stop the host. Instead each response body may hold at most 16 MiB its reader has not taken; past that the client aborts that one stream (`StreamAbort` with `response body overflow`) and fails its body, and the other streams go on.
 - A gzip body is decoded with Node's `zlib` as it arrives, and `fetch` takes a string, bytes, a web stream or an async iterable as its body. Failures are plain errors: the ambiguous-failure tag exists for the UI's message queue, which the hub does not have.
 
 ## Runtime integration (client)

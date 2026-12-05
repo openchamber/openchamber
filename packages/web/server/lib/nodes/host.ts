@@ -8,13 +8,16 @@ import { chooseRoute } from './route-choice.js';
 import { createRelayTunnels } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
 import { openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
-import type { RouteConnection, RouteContext } from './transport.js';
+import type { RouteConnection, RouteContext, StreamRequest } from './transport.js';
 
 const PROBE_TIMEOUT_MS = 5_000;
 const RELAY_PROBE_TIMEOUT_MS = 15_000;
 const RELAY_RECHECK_MS = 5 * 60_000;
 const PROJECTS_TIMEOUT_MS = 15_000;
 const ONLINE_INTERVAL_MS = 10_000;
+const HEALTH_INTERVAL_MS = 60_000;
+const WANT_HOLD_MS = 5 * 60_000;
+const KNOWN_TTL_MS = 2_000;
 const RETRY_BASE_MS = 15_000;
 const RETRY_CAP_MS = 5 * 60_000;
 const PROJECTS_MAX_AGE_MS = 60_000;
@@ -31,6 +34,7 @@ const statusSchema = z.object({
   platform: z.string(),
   capabilities: z.array(z.string()),
   slots: slotsSchema,
+  models: z.array(z.string()).optional().catch(undefined),
 });
 const projectSchema = z.object({
   directory: z.string(),
@@ -58,6 +62,13 @@ interface NodeState {
   timer: ReturnType<typeof setTimeout> | null;
   probing: Promise<void> | null;
   connections: Map<string, RouteConnection>;
+  controlConnected: boolean;
+  wantedAt: number;
+}
+
+interface KnownNodes {
+  nodes: NodeRecord[];
+  readAt: number;
 }
 
 export interface NodeView {
@@ -75,6 +86,7 @@ export interface NodeView {
   error: string | null;
   errorCode: string | null;
   slots: NodeLiveStatus['slots'] | null;
+  models: string[] | null;
   projects: NodeProjectEntry[] | null;
   checkedAt: string | null;
 }
@@ -102,6 +114,20 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   isBlocked: () => boolean;
 }) {
   const states = new Map<string, NodeState>();
+  const listeners = new Set<(nodeId: string) => void>();
+  let known: KnownNodes = { nodes: [], readAt: -Infinity };
+  let knownRead: Promise<NodeRecord[]> | null = null;
+  const changed = (nodeId: string) => {
+    for (const listener of listeners) listener(nodeId);
+  };
+  const readKnown = async () => {
+    if (now() - known.readAt < KNOWN_TTL_MS) return known.nodes;
+    knownRead ??= registry.list().then((nodes) => {
+      known = { nodes, readAt: now() };
+      return nodes;
+    }).finally(() => { knownRead = null; });
+    return knownRead;
+  };
   const relay = givenRelay ?? createRelayTunnels(relayClient);
   const context: RouteContext = { controlDirectory, relay };
   const enrollment = createNodeEnrollment({ hubIdentity, context, installSpec });
@@ -117,7 +143,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeIndex: null, status: null, projects: null, projectsReadAt: 0, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map() };
+      state = { reach: 'checking', route: null, routeIndex: null, status: null, projects: null, projectsReadAt: 0, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connections: new Map(), controlConnected: false, wantedAt: -Infinity };
       states.set(nodeId, state);
     }
     return state;
@@ -148,6 +174,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (state.timer) clearTimeout(state.timer);
     for (const connection of state.connections.values()) connection.close();
     states.delete(nodeId);
+    known = { nodes: known.nodes, readAt: -Infinity };
+    changed(nodeId);
   };
 
   const schedule = (nodeId: string, delayMs: number) => {
@@ -182,6 +210,8 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return answer.status === 200 ? parseJsonAnswer(answer, projectsSchema)?.projects ?? null : null;
   };
 
+  const isLive = (nodeId: string, state: NodeState) => !closed && states.get(nodeId) === state;
+
   const probeOnce = async (nodeId: string, demand: boolean) => {
     const node = (await registry.list()).find((entry) => entry.id === nodeId);
     if (!node || closed) {
@@ -202,11 +232,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const choice = await chooseRoute({
       routes: node.routes,
       includeRelay,
-      probe: (route) => probeRoute(node, state, route, token),
+      probe: (route) => (isLive(nodeId, state) ? probeRoute(node, state, route, token) : Promise.reject(new NodeError('node_removed', 'The machine was removed'))),
       headstart,
     });
-    if (closed) return;
+    if (!isLive(nodeId, state)) return;
     const { winner } = choice;
+    const before = `${state.reach}:${state.route}`;
     if (winner) {
       const { result } = winner;
       state.reach = result.reach;
@@ -223,8 +254,9 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       }
       const last = result.status ? { version: result.status.version, platform: result.status.platform, capabilities: result.status.capabilities } : node.last;
       await registry.update(nodeId, (entry) => ({ ...entry, lastSeenAt: new Date(now()).toISOString(), last }));
-      if (!isRelay(winner.route)) schedule(nodeId, ONLINE_INTERVAL_MS);
+      if (!isRelay(winner.route)) schedule(nodeId, state.controlConnected ? HEALTH_INTERVAL_MS : ONLINE_INTERVAL_MS);
       else if (hasNonRelay) schedule(nodeId, RELAY_RECHECK_MS);
+      if (`${state.reach}:${state.route}` !== before) changed(nodeId);
       return;
     }
     if (wasOnRelay && !includeRelay) {
@@ -241,6 +273,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     state.failures += 1;
     state.checkedAt = now();
     if (hasNonRelay) schedule(nodeId, Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (state.failures - 1)));
+    if (`${state.reach}:${state.route}` !== before) changed(nodeId);
   };
 
   const probe = (nodeId: string, demand: boolean) => {
@@ -270,6 +303,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       error: state?.error ?? null,
       errorCode: state?.errorCode ?? null,
       slots: state?.status?.slots ?? null,
+      models: state?.status?.models ?? null,
       projects: state?.projects ?? null,
       checkedAt: state?.checkedAt ? new Date(state.checkedAt).toISOString() : null,
     };
@@ -297,6 +331,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (isBlocked()) throw new NodeError('refused_by_policy', 'The administrator turned off other machines');
     const enrolled = await enrollment.enroll(request);
     const { node, updated } = await registry.add(enrolled);
+    known = { nodes: known.nodes, readAt: -Infinity };
     const state = stateOf(node.id);
     state.projectsReadAt = 0;
     state.failures = 0;
@@ -352,7 +387,78 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     relay.close();
   };
 
-  return { start, list, add, retry, rename, setAuto, remove, close };
+  const currentConnection = async (nodeId: string) => {
+    const state = states.get(nodeId);
+    const node = (await readKnown()).find((entry) => entry.id === nodeId);
+    const route = state && node && state.routeIndex !== null ? node.routes[state.routeIndex] : undefined;
+    if (!state || !route || (state.reach !== 'online' && state.reach !== 'needs_update')) return null;
+    return connectionFor(state, route);
+  };
+
+  const request = async (nodeId: string, { headers = {}, ...rest }: StreamRequest) => {
+    const connection = await currentConnection(nodeId);
+    if (!connection) throw new NodeError('node_unreachable', 'The machine cannot be reached right now');
+    const token = await registry.tokenOf(nodeId);
+    if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
+    return connection.request({ ...rest, headers: { ...headers, authorization: `Bearer ${token}` } });
+  };
+
+  const hostOf = (nodeId: string) => {
+    const state = states.get(nodeId);
+    const node = known.nodes.find((entry) => entry.id === nodeId);
+    const route = state && node && state.routeIndex !== null ? node.routes[state.routeIndex] : undefined;
+    return route ? connectionFor(stateOf(nodeId), route).host : 'node';
+  };
+
+  const want = (nodeId: string) => {
+    if (isBlocked()) return;
+    const state = stateOf(nodeId);
+    const wasWanted = isWanted(nodeId);
+    state.wantedAt = now();
+    const node = known.nodes.find((entry) => entry.id === nodeId);
+    if (node && needsDemandProbe(node)) void probe(nodeId, true);
+    if (!wasWanted) changed(nodeId);
+  };
+
+  const isWanted = (nodeId: string) => now() - (states.get(nodeId)?.wantedAt ?? -Infinity) < WANT_HOLD_MS;
+
+  const setControlConnected = (nodeId: string, connected: boolean) => {
+    const state = states.get(nodeId);
+    if (!state || state.controlConnected === connected) return;
+    state.controlConnected = connected;
+    if (!connected && state.route !== 'relay') schedule(nodeId, 0);
+  };
+
+  const acceptStatus = <Status,>(nodeId: string, value: Status) => {
+    const state = states.get(nodeId);
+    const parsed = statusSchema.safeParse(value);
+    if (!state || !parsed.success || state.reach !== 'online') return false;
+    const node = known.nodes.find((entry) => entry.id === nodeId);
+    if (node && parsed.data.serverId !== node.serverId) return false;
+    state.status = parsed.data;
+    state.checkedAt = now();
+    return true;
+  };
+
+  const liveOf = (nodeId: string) => {
+    const state = states.get(nodeId);
+    return { reach: state?.reach ?? 'checking', route: state?.route ?? null, status: state?.status ?? null, projects: state?.projects ?? null };
+  };
+
+  const onChange = (listener: (nodeId: string) => void) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  };
+
+  return {
+    start, list, add, retry, rename, setAuto, remove, close,
+    known: readKnown,
+    isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
+    reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
+    request, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, onChange,
+    tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
+    isBlocked,
+  };
 }
 
 export type NodesHost = ReturnType<typeof createNodesHost>;

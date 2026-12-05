@@ -1,7 +1,9 @@
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
 import { Readable } from 'node:stream';
 
-import { RelayClientCloseCode, createRelayTunnelClient } from '../../relay/tunnel-client.js';
+import { isEnterpriseMode } from '../../enterprise-mode.js';
+import { pinnedRelayUrl } from '../../relay/service.js';
+import { RelayClientCloseCode, createRelayTunnelClient, openGlobalWebSocket } from '../../relay/tunnel-client.js';
 import type { RelayTunnelClient, RelayTunnelClientOptions, RelayTunnelStatus } from '../../relay/tunnel-client.js';
 import { NodeError, failureMessage } from '../errors.js';
 import type { RelayRoute } from '../registry.js';
@@ -26,7 +28,24 @@ export interface RelayTunnelsOptions {
   terminalHoldMs?: number;
   now?: () => number;
   createClient?: (options: RelayTunnelClientOptions) => RelayTunnelClient;
+  allowsRelay?: (relayUrl: string) => boolean;
 }
+
+const sameEndpoint = (a: string, b: string) => {
+  try {
+    return new URL(a).toString() === new URL(b).toString();
+  } catch {
+    return false;
+  }
+};
+
+export const relayAllowedByPolicy = (relayUrl: string) => {
+  if (!isEnterpriseMode()) return true;
+  const pin = pinnedRelayUrl();
+  return pin !== null && sameEndpoint(pin, relayUrl);
+};
+
+const refusedByPolicy = () => new NodeError('relay_not_allowed', 'The administrator allows the relay only on the organization\'s own relay');
 
 const keyOf = (route: RelayRoute) => JSON.stringify([route.relayUrl, route.serverId, route.hostEncPubJwk.x, route.hostEncPubJwk.y]);
 
@@ -65,7 +84,7 @@ const describeFailure = <Failure,>(error: Failure, status: RelayTunnelStatus) =>
   return new NodeError('node_unreachable', `The machine could not be reached through the relay: ${failureMessage(error)}`, { relayCloseCode: status.closeCode ?? null });
 };
 
-export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_MS, terminalHoldMs = TERMINAL_HOLD_MS, now = Date.now, createClient = createRelayTunnelClient }: RelayTunnelsOptions) {
+export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_MS, terminalHoldMs = TERMINAL_HOLD_MS, now = Date.now, createClient = createRelayTunnelClient, allowsRelay = relayAllowedByPolicy }: RelayTunnelsOptions) {
   const tunnels = new Map<string, Tunnel>();
   let closed = false;
 
@@ -76,11 +95,20 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
     tunnel.client.close();
   };
 
+  const retireRoute = (route: RelayRoute) => {
+    const tunnel = tunnels.get(keyOf(route));
+    if (tunnel) retire(tunnel);
+  };
+
   const tunnelFor = (route: RelayRoute) => {
     const key = keyOf(route);
     const existing = tunnels.get(key);
     if (existing) return existing;
-    const client = createClient({ relayUrl: route.relayUrl, serverId: route.serverId, hostEncPubJwk: route.hostEncPubJwk, appVersion, platform });
+    const createWireSocket = (url: string) => {
+      if (!allowsRelay(route.relayUrl)) throw refusedByPolicy();
+      return openGlobalWebSocket(url);
+    };
+    const client = createClient({ relayUrl: route.relayUrl, serverId: route.serverId, hostEncPubJwk: route.hostEncPubJwk, appVersion, platform, createWireSocket });
     const tunnel: Tunnel = { key, client, users: 0, idleTimer: null, parkedAt: null };
     client.subscribeStatus((status) => {
       if (status.terminal) tunnel.parkedAt ??= now();
@@ -92,6 +120,10 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
 
   const acquire = (route: RelayRoute) => {
     if (closed) throw new NodeError('node_unreachable', 'The hub is shutting down');
+    if (!allowsRelay(route.relayUrl)) {
+      retireRoute(route);
+      throw refusedByPolicy();
+    }
     const tunnel = tunnelFor(route);
     if (tunnel.parkedAt !== null && now() - tunnel.parkedAt >= terminalHoldMs) {
       tunnel.parkedAt = null;
@@ -115,18 +147,26 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
   const request = (route: RelayRoute) => async ({ method = 'GET', path, headers = {}, body = null, timeoutMs = 0 }: StreamRequest): Promise<StreamAnswer> => {
     const { client, release } = acquire(route);
     const abort = new AbortController();
-    const timer = timeoutMs > 0 ? setTimeout(() => abort.abort(), timeoutMs) : null;
+    let answer: Readable | null = null;
+    const timer = timeoutMs > 0 ? setTimeout(() => {
+      if (answer) answer.destroy(new NodeError('node_unreachable', 'The machine did not finish its answer in time through the relay'));
+      else abort.abort();
+    }, timeoutMs) : null;
     try {
       const response = await client.fetch(path, { method, headers: flatHeaders(headers), body: requestBody(body), signal: abort.signal });
-      const answer = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
-      answer.once('close', release);
-      return { status: response.status, headers: incomingHeaders(response.headers), body: answer };
+      const answerBody = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
+      answer = answerBody;
+      answerBody.once('close', () => {
+        if (timer) clearTimeout(timer);
+        release();
+      });
+      return { status: response.status, headers: incomingHeaders(response.headers), body: answerBody };
     } catch (error) {
+      if (timer) clearTimeout(timer);
       release();
       if (abort.signal.aborted) throw new NodeError('node_unreachable', 'The machine did not answer in time through the relay');
+      if (error instanceof NodeError) throw error;
       throw describeFailure(error, client.getStatus());
-    } finally {
-      if (timer) clearTimeout(timer);
     }
   };
 
@@ -143,17 +183,15 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
     tunnel.client.retry();
   };
 
-  const retireRoute = (route: RelayRoute) => {
-    const tunnel = tunnels.get(keyOf(route));
-    if (tunnel) retire(tunnel);
-  };
 
   const close = () => {
     closed = true;
     for (const tunnel of [...tunnels.values()]) retire(tunnel);
   };
 
-  return { connection, wake, retire: retireRoute, close };
+  const allows = (route: RelayRoute) => allowsRelay(route.relayUrl);
+
+  return { connection, wake, retire: retireRoute, allows, close };
 }
 
 export type RelayTunnels = ReturnType<typeof createRelayTunnels>;

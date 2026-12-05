@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { startRelayFixture } from '../../relay/relay-fixture.test-support.js';
 import { readAnswerText } from '../transport.js';
-import { createRelayTunnels } from './relay.js';
+import { createRelayTunnels, relayAllowedByPolicy } from './relay.js';
 
 const opened = [];
 afterEach(() => {
@@ -136,3 +136,72 @@ describe('relay tunnel lifetime', () => {
     expect(clients[0].close).toHaveBeenCalledTimes(1);
   });
 });
+
+const stalledClient = () => {
+  const client = fakeClient();
+  client.cancelled = vi.fn();
+  client.fetch = vi.fn(async () => new Response(new ReadableStream({ start: (controller) => controller.enqueue(new Uint8Array([1])), cancel: client.cancelled })));
+  return client;
+};
+
+describe('relay request deadline', () => {
+  it('fails a timed answer whose body stalls, aborts its substream and frees the tunnel, and leaves an untimed stream open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clients = [];
+    const tunnels = createRelayTunnels({ appVersion: '1', platform: 'test', createClient: () => {
+      const client = stalledClient();
+      clients.push(client);
+      return client;
+    } });
+    const connection = tunnels.connection(route);
+    const events = await connection.request({ path: '/api/event' });
+    events.body.on('data', () => undefined);
+    const status = await connection.request({ path: '/api/openchamber/node/status', timeoutMs: 1_000 });
+    const text = readAnswerText(status.body);
+    const statusClosed = once(status.body, 'close').catch(() => undefined);
+    vi.advanceTimersByTime(1_000);
+    await expect(text).rejects.toMatchObject({ code: 'node_unreachable' });
+    await statusClosed;
+    expect(clients[0].cancelled).toHaveBeenCalledTimes(1);
+    expect(events.body.destroyed).toBe(false);
+    const eventsClosed = once(events.body, 'close');
+    events.body.destroy();
+    await eventsClosed;
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(clients[0].close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('relay policy', () => {
+  it('opens no tunnel to a relay the policy refuses, retires one it refuses later, and refuses the dial on reconnect', async () => {
+    let allowed = true;
+    const created = [];
+    const tunnels = createRelayTunnels({ appVersion: '1', platform: 'test', allowsRelay: () => allowed, createClient: (options) => {
+      const client = fakeClient();
+      created.push({ options, client });
+      return client;
+    } });
+    const connection = tunnels.connection(route);
+    (await connection.request({ path: '/health' })).body.resume();
+    allowed = false;
+    expect(() => created[0].options.createWireSocket('wss://relay.example/ws')).toThrow();
+    await expect(connection.request({ path: '/health' })).rejects.toMatchObject({ code: 'relay_not_allowed' });
+    expect(created[0].client.close).toHaveBeenCalledTimes(1);
+    expect(created).toHaveLength(1);
+    expect(tunnels.allows(route)).toBe(false);
+  });
+
+  it('allows any relay outside enterprise mode and only the pinned one inside it', () => {
+    expect(relayAllowedByPolicy('wss://relay.example/ws')).toBe(true);
+    vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', '1');
+    try {
+      expect(relayAllowedByPolicy('wss://relay.example/ws')).toBe(false);
+      vi.stubEnv('OPENCHAMBER_RELAY_URL', 'wss://relay.acme.example/ws');
+      expect(relayAllowedByPolicy('wss://relay.acme.example/ws')).toBe(true);
+      expect(relayAllowedByPolicy('wss://relay.example/ws')).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+

@@ -1,0 +1,82 @@
+import crypto from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Duplex } from 'node:stream';
+
+import { isString } from '../event-stream/guards.js';
+import type { Request, RequestHandler } from '../shared/http-contracts.js';
+import { requestedDirectories } from '../upstreams/forwarder.js';
+import { markHubRequest } from '../upstreams/own-origin.js';
+import { isSpaceKey, isUnderNodesRoot } from './paths.js';
+
+const CLIENT_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
+const OWN_STATE_ROUTES = new Set(['/api/session', '/api/event', '/api/global/event', '/api/openchamber/events']);
+const SPACE_PREFIX = '/api/spaces/';
+const HUB_MEMORY = 256;
+
+export const NO_TRANSIT = { status: 400, code: 'no_transit', message: 'A hub may reach this machine\'s own sessions only, not another machine or a space through it.' };
+
+type UpgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+type DirectoryRequest = Pick<IncomingMessage, 'headers'> & Partial<Pick<IncomingMessage, 'rawHeaders'>>;
+
+const bearerOf = (req: Pick<IncomingMessage, 'headers'>) => {
+  const header = req.headers.authorization;
+  return isString(header) ? CLIENT_BEARER.exec(header.trim())?.[1] ?? null : null;
+};
+
+const fingerprint = (token: string) => crypto.createHash('sha256').update(token).digest('base64url');
+
+export const namesAnotherUpstream = (req: DirectoryRequest, url: URL) => url.pathname.toLowerCase().startsWith(SPACE_PREFIX)
+  || requestedDirectories(req, url).some((directory) => isUnderNodesRoot(directory) || isSpaceKey(directory));
+
+export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
+  hubOfToken: (token: string, req: Request) => Promise<{ hubServerId: string | null } | null>;
+  marksHub?: (method: string, pathname: string) => boolean;
+}) {
+  const knownHubs = new Map<string, true>();
+
+  const remember = (token: string) => {
+    const key = fingerprint(token);
+    knownHubs.delete(key);
+    knownHubs.set(key, true);
+    if (knownHubs.size > HUB_MEMORY) knownHubs.delete(knownHubs.keys().next().value ?? '');
+  };
+
+  const middleware: RequestHandler = (req, res, next) => {
+    const token = bearerOf(req);
+    if (token === null) {
+      next();
+      return;
+    }
+    const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
+    const refused = namesAnotherUpstream(req, url);
+    if (!refused && !OWN_STATE_ROUTES.has(url.pathname) && !marksHub(req.method ?? 'GET', url.pathname)) {
+      next();
+      return;
+    }
+    hubOfToken(token, req).then((hub) => {
+      if (!hub) {
+        next();
+        return;
+      }
+      remember(token);
+      markHubRequest(req, hub.hubServerId);
+      if (refused) {
+        res.status(NO_TRANSIT.status).json({ error: NO_TRANSIT.message, code: NO_TRANSIT.code });
+        return;
+      }
+      next();
+    }, () => next());
+  };
+
+  const guardUpgrade = (inner: UpgradeListener): UpgradeListener => (req, socket, head) => {
+    const token = bearerOf(req);
+    if (token !== null && knownHubs.has(fingerprint(token)) && namesAnotherUpstream(req, new URL(req.url ?? '/', 'http://localhost'))) {
+      socket.write(`HTTP/1.1 ${NO_TRANSIT.status} Bad Request\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ error: NO_TRANSIT.message, code: NO_TRANSIT.code })}`);
+      socket.destroy();
+      return;
+    }
+    inner(req, socket, head);
+  };
+
+  return { middleware, guardUpgrade };
+}

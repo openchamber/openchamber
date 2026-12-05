@@ -26,6 +26,7 @@ const STATUS_OF = new Map(Object.entries({
   password_required: 401,
   password_refused_here: 403,
   refused_by_policy: 403,
+  relay_not_allowed: 403,
   pairing_refused: 403,
   pairing_rate_limited: 429,
   server_mismatch: 409,

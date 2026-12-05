@@ -63,7 +63,7 @@ export interface TunnelWireSocket {
   onerror: (() => void) | null;
 }
 
-const openGlobalWebSocket = (url: string): TunnelWireSocket => {
+export const openGlobalWebSocket = (url: string): TunnelWireSocket => {
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   const wire: TunnelWireSocket = {

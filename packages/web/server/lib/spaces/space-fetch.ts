@@ -1,4 +1,6 @@
-import type { IncomingMessage } from 'node:http';
+import type { Readable } from 'node:stream';
+
+type FetchedAnswer = Readable & { statusCode?: number | undefined };
 const SESSION_PATH = '/api/session';
 const DEFAULT_MAX_BYTES = 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 3_000;
@@ -16,7 +18,7 @@ const abortOf = (signal: AbortSignal) => {
   return { promise, settle };
 };
 
-const readBody = (response: IncomingMessage, cap: number) => new Promise<string>((resolve, reject) => {
+const readBody = (response: FetchedAnswer, cap: number) => new Promise<string>((resolve, reject) => {
   const chunks: Buffer[] = [];
   let size = 0;
   let ended = false;
@@ -35,7 +37,7 @@ export interface SpaceFetchOptions {
     path: string;
     headers: Record<string, string>;
     timeoutMs: number;
-  }) => Promise<IncomingMessage>;
+  }) => Promise<FetchedAnswer>;
   maxBytes?: number;
   timeoutMs?: number;
 }

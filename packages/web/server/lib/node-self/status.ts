@@ -16,6 +16,7 @@ export interface NodeStatus {
   platform: string;
   capabilities: string[];
   slots: NodeSlots;
+  models: string[];
   satellite: [];
 }
 
@@ -37,6 +38,7 @@ export interface NodeStatusDependencies {
   machine: () => { cores: number; totalMemoryBytes: number };
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
   readSessionParent: (sessionId: string) => Promise<string | null>;
+  readModels: () => Promise<string[]>;
 }
 
 export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
@@ -75,6 +77,7 @@ export function createNodeStatusReader(dependencies: NodeStatusDependencies) {
     platform: dependencies.platform,
     capabilities: [...NODE_CAPABILITIES],
     slots: await readSlots(),
+    models: await dependencies.readModels().catch(() => []),
     satellite: [],
   });
 

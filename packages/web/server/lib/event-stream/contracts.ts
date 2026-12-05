@@ -9,6 +9,7 @@ export interface SseEnvelope {
   eventId?: string | null | undefined;
   directory?: string | null | undefined;
   spaceId?: string | null;
+  nodeId?: string | null;
   payload?: JsonValue;
 }
 
@@ -39,6 +40,7 @@ export interface StreamSocket {
 export interface EventRouting {
   eventId?: string | null | undefined;
   directory?: string | null;
+  remote?: boolean;
 }
 
 export interface WsEventFrame<T> {
@@ -72,7 +74,7 @@ export interface UpstreamConnection {
 export type ForwardEventPayload = (
   payload: JsonValue,
   emit: (payload: JsonValue) => void,
-  options?: { spaceId: string | null },
+  options?: { spaceId: string | null; nodeId?: string | null },
 ) => void;
 
 export interface BridgeOptions {

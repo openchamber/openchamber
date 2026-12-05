@@ -10,6 +10,10 @@ export const isClientKindAllowed = (clientKind: string | null, dedupeKey: string
   return clientKind === HUB_CLIENT_KIND ? hubKey : !hubKey;
 };
 
+export const hubServerIdOf = ({ clientKind, dedupeKey }: { clientKind: string | null; dedupeKey: string | null }) => (
+  clientKind === HUB_CLIENT_KIND && dedupeKey?.startsWith(HUB_DEDUPE_PREFIX) ? dedupeKey.slice(HUB_DEDUPE_PREFIX.length) : null
+);
+
 export type DedupeKeyResolution = { ok: true; dedupeKey: string | null } | { ok: false; error: string };
 
 export const resolveClientDedupeKey = ({ clientKind, dedupeKey, hubServerId }: {

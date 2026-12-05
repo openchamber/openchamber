@@ -2,7 +2,7 @@ import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClie
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest } from './desktop-local-token.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
-import { HUB_CLIENT_KIND, isClientKindAllowed } from './hub-clients.js';
+import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed } from './hub-clients.js';
 
 const STORE_VERSION = 1;
 const TOKEN_PREFIX = 'oc_client_';
@@ -68,6 +68,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   const generateId = () => crypto.randomBytes(12).toString('hex');
   const generateToken = () => `${TOKEN_PREFIX}${crypto.randomBytes(TOKEN_BYTES).toString('base64url')}`;
   let storeMutationQueue = Promise.resolve();
+  const revokedListeners = new Set<(clientId: string) => void>();
 
   const withStoreMutation = async <T>(fn: () => Promise<T>): Promise<T> => {
     const previous = storeMutationQueue;
@@ -225,6 +226,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       if (!client) return { revoked: false };
       if (!client.revokedAt) client.revokedAt = nowIso();
       await writeStore(store);
+      for (const listener of revokedListeners) listener(client.id);
       return { revoked: true, client: publicClient(client) };
     });
   };
@@ -242,7 +244,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     });
   };
 
-  const authenticateBearerToken = async (token: string | null | undefined, req?: BearerRequest): Promise<{ ok: boolean; clientId: string; sessionToken: string; client?: RemoteClient } | null> => {
+  const authenticateBearerToken = async (token: string | null | undefined, req?: BearerRequest): Promise<{ ok: boolean; clientId: string; sessionToken: string; client?: RemoteClient; hubServerId?: string | null } | null> => {
     if (!isString(token) || !token.startsWith(TOKEN_PREFIX)) {
       return null;
     }
@@ -267,12 +269,20 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         client.lastTransport = transport;
         await writeStore(store);
       }
-      return { ok: true, clientId: client.id, sessionToken: client.id, client: publicClient(client) };
+      return { ok: true, clientId: client.id, sessionToken: client.id, client: publicClient(client), hubServerId: hubServerIdOf(client) };
     });
+  };
+
+  const subscribeRevoked = (listener: (clientId: string) => void) => {
+    revokedListeners.add(listener);
+    return () => {
+      revokedListeners.delete(listener);
+    };
   };
 
   return {
     authenticateBearerToken,
+    subscribeRevoked,
     createClient,
     listClients,
     hasActiveRelayClients,

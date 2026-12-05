@@ -185,7 +185,10 @@ const clientsWithHub = async () => {
   const hub = await clients.createClient({ label: 'laptop', clientKind: 'hub', dedupeKey: 'hub:hub-server-id-0001' });
   const phone = await clients.createClient({ label: 'phone', clientKind: 'mobile' });
   const desktop = await clients.createClient({ label: 'desktop', clientKind: 'desktop' });
-  const auth = createTunnelAuth({ authenticateHubBearer: hubBearerCheck((token, req) => clients.authenticateBearerToken(token, req)) });
+  const auth = createTunnelAuth({
+    authenticateHubBearer: hubBearerCheck((token, req) => clients.authenticateBearerToken(token, req)),
+    subscribeClientRevoked: (listener) => clients.subscribeRevoked(listener),
+  });
   auth.setActiveTunnel({ tunnelId: 'tunnel-1', publicUrl: 'https://tunnel.example.com', mode: 'managed-remote' });
   return { auth, clients, hub, phone, desktop };
 };
@@ -203,9 +206,15 @@ const httpGate = async (auth, req) => {
   return next.mock.calls.length === 1 ? 'passed' : res.status.mock.calls[0]?.[0];
 };
 
-const upgradeGate = (auth, token) => new Promise((resolve) => {
+const upgradeGate = (auth, token, ws = null) => new Promise((resolve) => {
   const handler = createTerminalSocketUpgradeHandler({
-    getWebSocketServer: () => ({ handleUpgrade: () => resolve('accepted') }),
+    getWebSocketServer: () => ({
+      handleUpgrade: (_req, _socket, _head, accepted) => {
+        if (ws) accepted(ws);
+        resolve('accepted');
+      },
+      emit: () => undefined,
+    }),
     uiAuthController: { enabled: false },
     tunnelAuthController: auth,
     isRequestOriginAllowed: async () => true,
@@ -230,6 +239,24 @@ describe('a hub on a public tunnel host', () => {
       expect(await upgradeGate(auth, other.token)).toBe(401);
     }
     expect(await httpGate(auth, bearerRequest('oc_client_unknown'))).toBe(401);
+  });
+
+  it('closes a hub\'s open terminal socket when the machine revokes the hub', async () => {
+    const { auth, clients, hub, phone } = await clientsWithHub();
+    const socketOf = () => {
+      const listeners = [];
+      return { terminate: vi.fn(() => { for (const listener of listeners.splice(0)) listener(); }), once: (event, listener) => { if (event === 'close') listeners.push(listener); } };
+    };
+    const hubSocket = socketOf();
+    const otherHubSocket = socketOf();
+    expect(await upgradeGate(auth, hub.token, hubSocket)).toBe('accepted');
+    const other = await clients.createClient({ label: 'desk', clientKind: 'hub', dedupeKey: 'hub:hub-server-id-0002' });
+    expect(await upgradeGate(auth, other.token, otherHubSocket)).toBe('accepted');
+    await clients.revokeClient(phone.client.id);
+    expect(hubSocket.terminate).not.toHaveBeenCalled();
+    await clients.revokeClient(hub.client.id);
+    expect(hubSocket.terminate).toHaveBeenCalledTimes(1);
+    expect(otherHubSocket.terminate).not.toHaveBeenCalled();
   });
 
   it('stops passing once the hub is revoked on the machine', async () => {

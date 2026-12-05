@@ -34,7 +34,7 @@ const connectUrlSchema = z.object({ connectUrl: z.string().min(1) });
 const candidatesSchema = z.object({
   candidates: z.array(z.object({ type: z.string() }).passthrough()),
 });
-const SKIPPED_CANDIDATE_CODES = new Set(['node_unreachable', 'not_openchamber', 'https_required']);
+const SKIPPED_CANDIDATE_CODES = new Set(['node_unreachable', 'not_openchamber', 'https_required', 'server_mismatch']);
 
 export interface HubIdentity {
   serverId: string;
@@ -210,7 +210,8 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
   const withRelayFallback = async (enrollment: NodeEnrollment, connection: RouteConnection, linkRelay: RelayRoute | null) => {
     if (enrollment.routes.some((route) => route.kind === 'relay')) return enrollment;
     const listed = await readRelayCandidate(connection, enrollment.token, enrollment.serverId);
-    const relay = listed ?? (linkRelay?.serverId === enrollment.serverId ? linkRelay : null);
+    const relay = [listed, linkRelay?.serverId === enrollment.serverId ? linkRelay : null]
+      .find((candidate) => candidate !== null && context.relay.allows(candidate)) ?? null;
     if (!relay) return enrollment;
     await confirmThroughRelay(relay, enrollment.token);
     return { ...enrollment, routes: [...enrollment.routes, relay] };
@@ -219,34 +220,38 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
   const byPairing = async (link: string, hub: HubIdentity) => {
     const pairing = parsePairingLink(link);
     if (!pairing) throw new NodeError('invalid_link', 'This is not a valid or current OpenChamber pairing link');
-    const relays = pairing.relays.flatMap((relay) => {
+    const linkRelays = pairing.relays.flatMap((relay) => {
       const route = parseRelayRoute(relay);
       return route ? [route] : [];
     });
-    if (pairing.directUrls.length === 0 && relays.length === 0) throw new NodeError('invalid_link', 'This link names no address or relay the hub can use');
+    const relays = linkRelays.filter((route) => context.relay.allows(route));
+    if (pairing.directUrls.length === 0 && relays.length === 0) {
+      if (linkRelays.length > 0) throw new NodeError('relay_not_allowed', 'This link reaches the machine only through a relay your administrator does not allow');
+      throw new NodeError('invalid_link', 'This link names no address or relay the hub can use');
+    }
     const redeemOver = (route: NodeRoute) => withConnection(route, async (connection) => {
       const enrollment = await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.relayServerIds, 'pairing', pairing.label);
       return withRelayFallback(enrollment, connection, relays[0] ?? null);
     });
     let lastError: Error | null = null;
-    for (const url of pairing.directUrls) {
+    let mismatch: NodeError | null = null;
+    const attempt = async (route: NodeRoute) => {
       try {
-        await assertSafeToSendSecret(url);
-        return await redeemOver({ kind: 'direct', url });
-      } catch (error) {
-        if (error instanceof NodeError && !SKIPPED_CANDIDATE_CODES.has(error.code)) throw error;
-        lastError = error instanceof Error ? error : new Error(String(error));
-      }
-    }
-    for (const route of relays) {
-      try {
+        if (route.kind === 'direct') await assertSafeToSendSecret(route.url);
         return await redeemOver(route);
       } catch (error) {
         if (error instanceof NodeError && !SKIPPED_CANDIDATE_CODES.has(error.code)) throw error;
+        if (error instanceof NodeError && error.code === 'server_mismatch') mismatch = error;
         lastError = error instanceof Error ? error : new Error(String(error));
+        return null;
       }
+    };
+    const candidates: NodeRoute[] = [...pairing.directUrls.map((url): NodeRoute => ({ kind: 'direct', url })), ...relays];
+    for (const route of candidates) {
+      const enrolled = await attempt(route);
+      if (enrolled) return enrolled;
     }
-    throw lastError ?? new NodeError('node_unreachable', 'No address in the link answered');
+    throw mismatch ?? lastError ?? new NodeError('node_unreachable', 'No address in the link answered');
   };
 
   const ensureInstalled = async (destination: string, port: number, hub: HubIdentity) => {
@@ -282,7 +287,7 @@ export function createNodeEnrollment({ hubIdentity, context, installSpec }: { hu
     if (!pairing) throw new NodeError('enroll_failed', 'The machine handed out a link the hub cannot read');
     const route: NodeRoute = { kind: 'ssh', destination: destination.trim(), port };
     if (command) route.command = remoteCommand;
-    return withConnection(route, async (connection) => withRelayFallback(await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.relayServerIds, 'ssh'), connection, pairing.relays.map(parseRelayRoute).find((route) => route !== null) ?? null));
+    return withConnection(route, async (connection) => withRelayFallback(await enrollOver(route, connection, hub, () => redeemPairing(connection, pairing, hub), pairing.relayServerIds, 'ssh'), connection, pairing.relays.map(parseRelayRoute).find((route) => route !== null && context.relay.allows(route)) ?? null));
   };
 
   const enroll = async (request: EnrollRequest) => {

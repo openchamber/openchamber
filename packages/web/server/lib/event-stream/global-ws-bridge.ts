@@ -121,8 +121,8 @@ export function createGlobalMessageStreamWsBridge({
           removeClient(socket);
         }
       }
-    }, { spaceId: event.spaceId });
-  }, { spaces: true });
+    }, { spaceId: event.spaceId, nodeId: event.nodeId });
+  }, { remotes: true });
 
   const unsubscribeStatus = globalHub.subscribeStatus((status) => {
     if (status.type === 'connect') {

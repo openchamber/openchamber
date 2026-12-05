@@ -19,6 +19,7 @@ import {
   sendSerializedMessageStreamWsFrame,
 } from './protocol.js';
 import { createGlobalMessageStreamHub } from './global-hub.js';
+import { isOwnOriginClient } from '../upstreams/own-origin.js';
 import { createGlobalMessageStreamWsBridge } from './global-ws-bridge.js';
 import { acceptDirectoryMessageStreamWsConnection } from './directory-ws-bridge.js';
 import {
@@ -58,6 +59,7 @@ export function createGlobalUiEventBroadcaster<SseClient>({
     if (hasSseClients) {
       const serializedPayload = JSON.stringify(payload);
       for (const res of sseClients) {
+        if (options.remote && isOwnOriginClient(res)) continue;
         try {
           writeSseEvent(res, payload, serializedPayload);
         } catch {
