@@ -16,7 +16,7 @@ import { I18nProvider } from '@/lib/i18n';
 import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import type { ConversationResultContext } from './conversationResultContext';
 
-const kindLabels = { project: 'Project', folder: 'Folder', branch: 'Branch', space: 'Space' };
+const kindLabels = { project: 'Project', folder: 'Folder', branch: 'Branch', space: 'Space', machine: 'Machine' };
 
 const withDom = async (run: () => Promise<void>) => {
   const dom = new Window({ url: 'http://localhost' });
@@ -90,7 +90,7 @@ test('empty context does not render metadata or a separator', () => withDom(asyn
 const HOME = '/home/me';
 const CHAT_DIRECTORY = `${HOME}/.config/openchamber/chats/ses_chat`;
 const locationOf = (overrides: Partial<SidebarSessionLocation>): SidebarSessionLocation => ({
-  projectId: 'p', groupDirectory: '/repo', projectLabel: 'repo', branchLabel: null, inSpace: false, worktree: null, ...overrides,
+  projectId: 'p', groupDirectory: '/repo', projectLabel: 'repo', branchLabel: null, place: null, worktree: null, ...overrides,
 });
 const contextOf = (input: Partial<ConversationContextInput>) => conversationContextFromLocation({
   location: null, directory: null, project: null, projectRoot: '/repo', homeDirectory: HOME, ...input,
@@ -117,7 +117,7 @@ test('a deleted worktree shows its folder only when no branch is known and it is
 });
 
 test('an isolated space replaces the branch', () => {
-  const context = contextOf({ location: locationOf({ inSpace: true, branchLabel: 'Review space' }), directory: '/spaces/review' });
+  const context = contextOf({ location: locationOf({ place: 'space', branchLabel: 'Review space' }), directory: '/spaces/review' });
   expect(context).toMatchObject({ branchLabel: null, spaceLabel: 'Review space' });
   expect(conversationContextItems(context, kindLabels).map((item) => item.key)).toEqual(['space']);
 });

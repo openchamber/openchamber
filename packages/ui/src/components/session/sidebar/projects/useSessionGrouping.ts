@@ -15,6 +15,8 @@ import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { getWorktreeFirstSeenAt } from './worktreeFirstSeen';
 import { buildProjectWorktreeIndex, findPrefixWorktreeEntry } from '../worktreeIndex';
 import type { SpaceMark } from '@/lib/spaces/spaces-store';
+import { machinePathOf } from '@/lib/locations/location';
+import type { SidebarMachineWork } from '../types';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { resolveSessionNestingParentId } from '@/lib/sessionWorkLineage';
 import { listedAsRoot } from '../list/sessionCollection';
@@ -29,8 +31,10 @@ type Args = {
   sessionById: ReadonlyMap<string, Session>;
   childrenMap: ReadonlyMap<string, readonly Session[]>;
   nestedSessionIds: ReadonlySet<string>;
-  sessionOwners?: ReadonlyMap<string, { scopeDirectory: string }>;
+  sessionOwners?: ReadonlyMap<string, { scopeDirectory: string; kind?: string; nodeId?: string }>;
   spacesByProject?: ReadonlyMap<string, readonly SpaceMark[]>;
+  machineWorksByProject?: ReadonlyMap<string, readonly SidebarMachineWork[]>;
+  machineNames?: ReadonlyMap<string, string>;
   runKeyBySessionId?: ReadonlyMap<string, string>;
 };
 
@@ -86,6 +90,12 @@ export const useSessionGrouping = (args: Args) => {
       for (const space of projectSpaces) {
         const directory = normalizePath(space.directory);
         if (directory) spaceByDirectory.set(directory, space);
+      }
+
+      const machineByDirectory = new Map<string, SidebarMachineWork>();
+      for (const work of (normalizedProjectRoot && !args.isVSCode ? args.machineWorksByProject?.get(normalizedProjectRoot) : undefined) ?? []) {
+        const directory = normalizePath(work.directory);
+        if (directory) machineByDirectory.set(directory, work);
       }
 
       const getSessionWorktree = (session: Session): WorktreeMetadata | null => {
@@ -156,9 +166,16 @@ export const useSessionGrouping = (args: Args) => {
         if (session.time?.archived) return archivedKey;
         if (args.isVSCode) return normalizedProjectRoot ?? '__project_root__';
         if (args.runKeyBySessionId?.has(session.id)) return normalizedProjectRoot ?? '__project_root__';
-        const resolvedScope = sessionOwners?.get(session.id)?.scopeDirectory;
+        const resolvedOwner = sessionOwners?.get(session.id);
+        const resolvedScope = resolvedOwner?.scopeDirectory;
         if (resolvedScope) {
           if (resolvedScope === normalizedProjectRoot) return normalizedProjectRoot ?? '__project_root__';
+          if (resolvedOwner?.kind === 'node' && resolvedOwner.nodeId) {
+            if (!machineByDirectory.has(resolvedScope)) {
+              machineByDirectory.set(resolvedScope, { nodeId: resolvedOwner.nodeId, name: args.machineNames?.get(resolvedOwner.nodeId) ?? '', directory: resolvedScope, worktree: true });
+            }
+            return resolvedScope;
+          }
           if (spaceByDirectory.has(resolvedScope)) return resolvedScope;
           const scopeWorktree = findPrefixWorktreeEntry(resolvedScope, worktreeByPath);
           if (scopeWorktree) return normalizePath(scopeWorktree.path) ?? scopeWorktree.path;
@@ -275,6 +292,23 @@ export const useSessionGrouping = (args: Args) => {
         });
       }
 
+      for (const [directory, machine] of machineByDirectory) {
+        const machineName = machine.name || t('sessions.sidebar.grouping.machineUnnamed');
+        groups.push({
+          id: `node:${directory}`,
+          label: machine.worktree ? formatDirectoryName(machinePathOf(directory), null) || machineName : machineName,
+          branch: null,
+          description: null,
+          isMain: false,
+          isArchivedBucket: false,
+          worktree: null,
+          machine: { ...machine, name: machineName },
+          directory,
+          folderScopeKey: directory,
+          sessions: groupedNodes.get(directory) ?? [],
+        });
+      }
+
       const archivedSessions = groupedNodes.get(archivedKey) ?? [];
       if (archivedSessions.length > 0) {
         groups.push({
@@ -293,7 +327,7 @@ export const useSessionGrouping = (args: Args) => {
 
       return groups;
     },
-    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, sessionOwners, args.spacesByProject, args.runKeyBySessionId, showSubagentSessions, t],
+    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, sessionOwners, args.spacesByProject, args.machineWorksByProject, args.machineNames, args.runKeyBySessionId, showSubagentSessions, t],
   );
 
   const getGroupingSessions = React.useCallback((projectSessions: readonly Session[]): Session[] => {

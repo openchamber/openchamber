@@ -1,7 +1,7 @@
 import type React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
-import type { SessionNode } from '../types';
+import type { RowPlace, SessionNode } from '../types';
 import type { SessionSidebarRenderContext } from '../sessionSidebarRowModel';
 import type { StartSessionWorktreeMenuLoadResult } from '../sessionWorktreeMenu';
 import type { BlockingBadgeSessionScope } from './sessionNodeItemUtils';
@@ -9,7 +9,7 @@ import type { BlockingBadgeSessionScope } from './sessionNodeItemUtils';
 export type SecondaryMeta = {
   projectLabel?: string | null;
   branchLabel?: string | null;
-  inSpace?: boolean;
+  place?: RowPlace | null;
 };
 
 export type SessionNodeItemProps = {

@@ -13,6 +13,15 @@ export type SessionGroupFolderScope = {
   directory: string | null;
 };
 
+export type RowPlace = 'space' | 'machine';
+
+export type SidebarMachineWork = {
+  nodeId: string;
+  name: string;
+  directory: string;
+  worktree: boolean;
+};
+
 export type SessionGroup = {
   id: string;
   label: string;
@@ -22,6 +31,7 @@ export type SessionGroup = {
   isArchivedBucket?: boolean;
   worktree: WorktreeMetadata | null;
   space?: SpaceMark;
+  machine?: SidebarMachineWork;
   directory: string | null;
   folderScopeKey?: string | null;
   folderScopes?: SessionGroupFolderScope[];

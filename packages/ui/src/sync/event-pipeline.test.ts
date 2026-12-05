@@ -7,6 +7,7 @@ import type { RelayTunnelClient, RelayTunnelWebSocket } from "@/lib/relay/tunnel
 import { clearRuntimeUrlAuthToken, setRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry"
 import { classifyStreamPayload, createEventPipeline } from "./event-pipeline"
+import type { UpstreamStream } from "./upstream-stream"
 
 const failAfter = (ms: number) => new Promise<never>((_, reject) => {
   setTimeout(() => reject(new Error("Timed out waiting for event pipeline flush")), ms)
@@ -256,7 +257,7 @@ describe("createEventPipeline", () => {
     let resolveStreamFinished!: () => void
     const streamFinished = new Promise<void>((resolve) => { resolveStreamFinished = resolve })
     const delivered: SyncEvent[] = []
-    const announced: Array<{ spaceId: string; status: string; wasReady: boolean }> = []
+    const announced: UpstreamStream[] = []
     const pipeline = createEventPipeline({
       sdk: createSdk([
         { type: "openchamber:space-stream", properties: { spaceId: "a1b2c3d4e5f6", status: "connected", wasReady: false, timestamp: 1 } as never },
@@ -264,7 +265,7 @@ describe("createEventPipeline", () => {
         textEnded("a"),
       ], resolveStreamFinished),
       onEvents: (_directory, batch) => { delivered.push(...batch) },
-      onSpaceStream: (details) => { announced.push(details) },
+      onUpstreamStream: (stream) => { announced.push(stream) },
       transport: "sse",
       heartbeatTimeoutMs: 1_000,
     })
@@ -274,7 +275,7 @@ describe("createEventPipeline", () => {
     } finally {
       pipeline.cleanup()
     }
-    expect(announced).toEqual([{ spaceId: "a1b2c3d4e5f6", status: "connected", wasReady: false }])
+    expect(announced).toEqual([{ kind: "space", spaceId: "a1b2c3d4e5f6", status: "connected", wasReady: false }])
     expect(delivered.map(describeEvent)).toEqual(["updated:a"])
   })
 

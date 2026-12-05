@@ -20,6 +20,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { CrossfadeZoneHeader } from './CrossfadeZoneHeaders';
 import { useProjectFolderMissing } from './useProjectFolderMissing';
+import { MachineStatusMark } from '../works/MachineStatus';
 
 type ProjectIdentityProps = {
   id: string;
@@ -130,9 +131,10 @@ interface SortableProjectItemProps extends ProjectIdentityProps {
   onOpenSourceBoard?: () => void;
   onNewFolder?: () => void;
   onOpenFolder?: () => void;
-  onRenameStart: () => void;
+  onRenameStart?: () => void;
   onArchiveAll?: () => void;
-  onClose: () => void;
+  onClose?: () => void;
+  machine?: { nodeId: string; name: string } | null;
   children?: React.ReactNode;
   showCreateButtons?: boolean;
   hideHeader?: boolean;
@@ -192,6 +194,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
   onRenameStart,
   onArchiveAll,
   onClose,
+  machine = null,
   children,
   showCreateButtons = true,
   hideHeader = false,
@@ -288,20 +291,24 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
           {t('sessions.sidebar.project.actions.copyPath')}
         </Item>
       )}
-      <Item onClick={onRenameStart}>
-        <Icon name="pencil-ai" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.edit')}
-      </Item>
+      {onRenameStart ? (
+        <Item onClick={onRenameStart}>
+          <Icon name="pencil-ai" className="me-1.5 h-4 w-4" />
+          {t('sessions.sidebar.project.actions.edit')}
+        </Item>
+      ) : null}
       {onArchiveAll && (
         <Item onClick={onArchiveAll}>
           <Icon name="archive" className="me-1.5 h-4 w-4" />
           {t('sessions.sidebar.project.actions.archiveAll')}
         </Item>
       )}
-      <Item onClick={onClose} className="text-destructive focus:text-destructive">
-        <Icon name="close" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.closeProject')}
-      </Item>
+      {onClose ? (
+        <Item onClick={onClose} className="text-destructive focus:text-destructive">
+          <Icon name="close" className="me-1.5 h-4 w-4" />
+          {t('sessions.sidebar.project.actions.closeProject')}
+        </Item>
+      ) : null}
     </>
   );
 
@@ -429,6 +436,13 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       keepIconWithCollapse={mobileVariant}
                       labelClassName={cn('[--oc-actions-inset:1.25rem]', headerLabelMaskClass)}
                     />
+                    {machine ? (
+                      <span className={cn('inline-flex min-w-0 flex-shrink items-center gap-1 typography-micro text-muted-foreground', headerCoveredFadeClass)}>
+                        <Icon name="computer" className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
+                        <span dir="auto" className="min-w-0 truncate">{machine.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>
+                        <MachineStatusMark nodeId={machine.nodeId} />
+                      </span>
+                    ) : null}
                     {folderMissing ? (
                       <span
                         className={cn('inline-flex flex-shrink-0 items-center text-status-warning', headerCoveredFadeClass)}

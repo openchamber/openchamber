@@ -59,6 +59,7 @@ import { requestNewFolder } from '../folders/newFolderRequest';
 import { worktreeFolderMemberId } from './sidebarWorks';
 import { SpaceMenuItems } from '@/components/session/spaces/SpaceActions';
 import { SpaceStatusLines, SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
+import { MachineStatusLines, MachineStatusMark } from './MachineStatus';
 
 const NO_FOLDERS: never[] = [];
 
@@ -130,14 +131,14 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     },
   });
   const {
-    worktree, space, spaceName, directory, openDirectory, lead: workLead, worktreeRemoving, sessions, project, projectLabel, refs, selected,
+    worktree, space, spaceName, machine, directory, openDirectory, lead: workLead, worktreeRemoving, sessions, project, projectLabel, refs, selected,
     title, branch, label, secondName, finishing, canArchive, canRename, canNewChat, pinned, canPin, workAction, inWork, activityState,
     runningSessionId, durationSessionId,
   } = work;
   const projectNamed = useZoneProjectNames();
   const namesProject = mixed && projectNamed && project !== null && project !== undefined;
   const lineName = namesProject && secondName === title ? null : secondName;
-  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space), projectId: project?.id ?? projectId ?? null, projectPath: project?.path ?? null, directory, branch });
+  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(machine), projectId: project?.id ?? projectId ?? null, projectPath: project?.path ?? null, directory, branch });
   const openGuestMark = (mark: RowGuestMark): void => {
     if (!mark.panel) {
       if (mark.url) void openGuestUrl(mark.url, resolveEffectiveDirectory() ?? null, true);
@@ -217,6 +218,8 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
   const workMark = (className: string) => space ? (
     <Icon name="instance" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+  ) : machine ? (
+    <Icon name="computer" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machine.name })} />
   ) : (
     <Icon
       name="worktree"
@@ -506,6 +509,8 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                   </span>
                 ) : null}
                 {space ? <SpaceStatusMark spaceId={space.id} /> : null}
+                {machine ? <MachineStatusMark nodeId={machine.nodeId} /> : null}
+                {!detailed && machine?.worktree ? <span dir="auto" className="min-w-0 max-w-24 truncate typography-micro text-muted-foreground">{machine.name}</span> : null}
                 {pinnedMark}
                 {detailed ? null : ref}
                 {detailed ? null : marks}
@@ -538,6 +543,13 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                   <span className="min-w-0 truncate">{spaceName}</span>
                 </div>
               ) : null}
+              {machine ? (
+                <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                  <Icon name="computer" className="h-3 w-3 flex-shrink-0" />
+                  <span dir="auto" className="min-w-0 truncate">{machine.name}</span>
+                </div>
+              ) : null}
+              {machine ? <MachineStatusLines nodeId={machine.nodeId} /> : null}
               {tooltipLinks.length > 0 ? <SidebarRefLinks items={tooltipLinks} directory={project?.path ?? group.directory ?? null} /> : null}
               {guestMarks.length > 0 ? <GuestRowMarkLines marks={guestMarks} /> : null}
               {space ? <SpaceStatusLines spaceId={space.id} /> : null}
@@ -549,7 +561,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
           <div className="flex h-4 w-full min-w-0 items-center gap-1">
             {lead}
             {namesProject ? <TimelineProjectName project={project} fallback={projectLabel} separated={false} /> : null}
-            {mixed && project && space ? workMark('h-3 w-3') : null}
+            {mixed && project && (space || machine) ? workMark('h-3 w-3') : null}
             {mixed && project && !space && lineName && lineName === branch ? workMark('h-3 w-3') : null}
             {lineName ? (
               <span dir="auto" className="min-w-0 truncate typography-micro text-muted-foreground">{lineName}</span>

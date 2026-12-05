@@ -17,7 +17,7 @@ export type SidebarWorkIndex = {
 };
 
 export const isGroupWork = (group: SessionGroup): boolean => (
-  !group.isMain && group.isArchivedBucket !== true && (Boolean(group.space) || group.worktree !== null)
+  !group.isMain && group.isArchivedBucket !== true && (Boolean(group.space) || Boolean(group.machine) || group.worktree !== null)
 );
 
 export type SidebarFolderMembership = { folderId: string; projectId: string };

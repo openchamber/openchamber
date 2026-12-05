@@ -4,7 +4,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getSyncSessionMaterializationStatus } from '@/sync/sync-refs';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { getSettingsSurface } from '@/lib/settings/surface';
-import { isSpaceDirectoryStopped } from '@/lib/spaces/spaces-store';
+import { isDirectoryOffline } from '@/lib/locations/liveness';
 
 const SESSION_PREFETCH_HOVER_DELAY_MS = 180;
 const SESSION_PREFETCH_SETTLE_MS = 150;
@@ -79,7 +79,7 @@ export const useSessionPrefetch = ({ enabled = true, currentSessionId, sortedSes
         continue;
       }
 
-      if (getSyncSessionMaterializationStatus(request.sessionId, request.directory).renderable || isSpaceDirectoryStopped(request.directory)) {
+      if (getSyncSessionMaterializationStatus(request.sessionId, request.directory).renderable || isDirectoryOffline(request.directory)) {
         continue;
       }
 
@@ -97,7 +97,7 @@ export const useSessionPrefetch = ({ enabled = true, currentSessionId, sortedSes
   const scheduleSessionPrefetch = React.useCallback((session: PrefetchTarget | null | undefined, origin: 'hover' | 'neighbor' = 'neighbor') => {
     const sessionId = session?.id;
     const directory = sessionDirectory(session);
-    if (!enabled || prefetchDisabled || !sessionId || !directory || sessionId === currentSessionId || isSpaceDirectoryStopped(directory)) {
+    if (!enabled || prefetchDisabled || !sessionId || !directory || sessionId === currentSessionId || isDirectoryOffline(directory)) {
       return;
     }
     const request = { sessionId, directory, generation: generationRef.current };

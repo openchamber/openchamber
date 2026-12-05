@@ -46,7 +46,7 @@ const renderSheet = async (openPicker: 'project' | 'branch', onCreateCustomWorkt
                 hasUncommittedChanges={false}
                 projectRootBranchOption={{ value: '/repo', label: 'main' }}
                 worktreeBranchOptions={[]}
-                spaceBranchOptions={[]}
+                spaceBranchOptions={[]} machineBranchOptions={[]}
                 branchItems={[{ value: '/repo', label: 'main' }]}
                 showBranchSelector
                 onProjectChange={() => {}}
@@ -125,7 +125,7 @@ describe('draft folder destination', () => {
                 presentationClassName="" onOpenPicker={() => {}} selectedProject={null} projects={[]}
                 selectedDirectory="/repo" selectedBranchLabel={null} selectedBranchIsKnown={false}
                 hasUncommittedChanges={false} projectRootBranchOption={null} worktreeBranchOptions={[]}
-                spaceBranchOptions={[]} branchItems={[]} showBranchSelector={false}
+                spaceBranchOptions={[]} machineBranchOptions={[]} branchItems={[]} showBranchSelector={false}
                 onProjectChange={() => {}} onDirectoryChange={() => {}} theme={themes[0]}
             /></I18nProvider>));
             expect(container.textContent).toBe('In folder Renamed');

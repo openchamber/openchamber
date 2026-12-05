@@ -27,7 +27,7 @@ import { captureRuntimeCleanup } from "@/lib/runtime-cleanup"
 import { clearOpenCodeTrustPause, forgetOpenCodeTrustDeclines, isDeliberateOpenCodeRequest, openCodeTrustRefusalDirectory, requestOpenCodeTrust } from "@/lib/opencodeTrust"
 import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
 import { traitsOf } from "@/lib/locations/traits"
-import { isSpaceDirectoryStopped, spaceMarkSchema, spaceProjectDirectoryOf, type SpaceMark } from "@/lib/spaces/spaces-store"
+import { isSpaceDirectoryStopped, spaceMarkSchema, spaceProjectDirectoryOf } from "@/lib/spaces/spaces-store"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry"
 import { markStartupTrace } from "@/lib/startupTrace"
@@ -404,13 +404,12 @@ export type PendingInboxMessage = {
   parts: Part[] | null
 }
 
-export type SessionPage = {
+const sessionPageMarksSchema = z.object({ spaces: z.array(spaceMarkSchema).optional(), nodes: z.unknown().optional() })
+
+export type SessionPage = z.infer<typeof sessionPageMarksSchema> & {
   sessions: Session[]
   cursor: { previous?: string; next?: string }
-  spaces?: SpaceMark[]
 }
-
-const sessionPageSpacesSchema = z.object({ spaces: z.array(spaceMarkSchema).optional() })
 
 export type SessionListOptions = {
   directory?: string | null
@@ -917,12 +916,12 @@ class OpencodeService {
     } else {
       response = await list()
     }
-    const spaces = options.global ? sessionPageSpacesSchema.safeParse(response).data?.spaces : undefined
+    const marks = options.global ? sessionPageMarksSchema.safeParse(response).data : undefined
     const projected = response.data.map(projectSession)
     return {
       sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session)) : projected,
       cursor: pageCursor(response.cursor),
-      ...(spaces ? { spaces } : {}),
+      ...marks,
     }
   }
 

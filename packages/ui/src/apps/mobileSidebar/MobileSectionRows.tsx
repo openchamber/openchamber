@@ -100,7 +100,7 @@ export const MobileProjectHeader: React.FC<{
   onToggle: () => void;
   onNewSession: () => void;
   onNewLead: () => void;
-  onRemove: () => void;
+  onRemove?: () => void;
 }> = ({ row, label, isRepo, active, onToggle, onNewSession, onNewLead, onRemove }) => {
   const { t } = useI18n();
   const actions = useMobileSidebarActions();
@@ -109,10 +109,10 @@ export const MobileProjectHeader: React.FC<{
   const setRevealed = (next: boolean) => useMobileSidebarRowsStore.getState().setRevealed(row.key, next);
   return (
     <MobileSwipeActionsRow
-      actionsWidth={2 * ROW_ACTION_SLOT_WIDTH}
-      revealed={revealed}
+      actionsWidth={onRemove ? 2 * ROW_ACTION_SLOT_WIDTH : 0}
+      revealed={onRemove ? revealed : false}
       onRevealedChange={setRevealed}
-      actions={<>
+      actions={onRemove ? <>
         <MobileSwipeAction
           icon="delete-bin"
           tone="destructive"
@@ -138,7 +138,7 @@ export const MobileProjectHeader: React.FC<{
             actions.openProjectEdit(project.id);
           }}
         />
-      </>}
+      </> : null}
     >
       <div data-active-project={active || undefined} className="flex min-h-10 w-full items-center">
         <button
@@ -153,6 +153,12 @@ export const MobileProjectHeader: React.FC<{
         >
           <MobileProjectIcon project={project} size="xs" />
           <span className="block min-w-0 flex-1 truncate ps-1 typography-ui-label font-medium text-foreground">{label}</span>
+          {project.machine ? (
+            <span className="inline-flex min-w-0 max-w-[40%] shrink items-center gap-1 typography-micro text-muted-foreground">
+              <Icon name="computer" className="size-3 shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
+              <span dir="auto" className="min-w-0 truncate">{project.machine.name || t('sessions.sidebar.grouping.machineUnnamed')}</span>
+            </span>
+          ) : null}
           {row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0 ? (
             <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
           ) : null}

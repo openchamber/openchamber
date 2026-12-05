@@ -1,5 +1,6 @@
 import React from 'react';
 import { opencodeClient } from '@/lib/opencode/client';
+import { traitsOf } from '@/lib/locations/traits';
 
 type MissingFolder = { directory: string; from: 'probe' | 'send' };
 type FolderProbe = (directory: string) => Promise<'available' | 'missing' | 'unknown'>;
@@ -40,4 +41,4 @@ export const useFolderMissing = (directory: string | undefined, probe: FolderPro
   return { tracked: Boolean(directory), missing: current !== null, confirmed: current?.from === 'probe', recheck, markMissing, clearSendMark };
 };
 
-export const useProjectFolderMissing = (directory: string | undefined): boolean => useFolderMissing(directory).missing;
+export const useProjectFolderMissing = (directory: string | undefined): boolean => useFolderMissing(traitsOf(directory).foreignDisk ? undefined : directory).missing;

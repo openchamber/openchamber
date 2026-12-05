@@ -38,8 +38,10 @@ import { subscribeSpaceSessionProject } from "./space-session-project"
 import { useConfigStore } from "@/stores/useConfigStore"
 import { areChildSessionsWindowed, learnChildSessionsWindow, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { spaceIdOfLocation } from "@/lib/locations/location"
+import { isDirectoryOffline } from "@/lib/locations/liveness"
+import { followUpstreamStream } from "./upstream-stream-follow"
 import { traitsOf } from "@/lib/locations/traits"
-import { isDirectoryOfKnownSpace, isSpaceDirectoryStopped, isSpaceStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spacesRuntimeGeneration, useSpacesStore } from "@/lib/spaces/spaces-store"
+import { isDirectoryOfKnownSpace, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spacesRuntimeGeneration, useSpacesStore } from "@/lib/spaces/spaces-store"
 import { toast } from "@/components/ui"
 import { applyGlobalSessionStatusSnapshot, getDirectoryOwnedSessionIds, useGlobalSessionStatusStore } from "./global-session-status"
 import { settledPageKeys, useGlobalBlockingRequestsStore } from "./global-blocking-requests"
@@ -564,24 +566,7 @@ export function SyncProvider(props: {
           publishDirectoryEventBatch(batch)
         }
       },
-      onSpaceStream: ({ spaceId, status }) => {
-        useSpacesStore.getState().noteStream(spaceId, status)
-        if (status === "connected" && isSpaceStopped(spaceId)) {
-          void refreshSpacesJourney().catch(() => undefined)
-        }
-        if (status !== "connected") {
-          if (useSpacesStore.getState().journey?.get(spaceId)?.state === "running") {
-            void refreshSpacesJourney().catch(() => undefined)
-          }
-          return
-        }
-        const directories = Array.from(useGlobalSessionsStore.getState().sessionsByDirectory.keys())
-          .filter((directory) => spaceIdOfLocation(directory) === spaceId)
-        const spaceDirectory = useSpacesStore.getState().spaces.get(spaceId)?.directory
-        if (spaceDirectory) directories.push(spaceDirectory)
-        if (directories.length === 0) return
-        void useGlobalSessionsStore.getState().refreshSessionsForDirectories(directories).catch(() => undefined)
-      },
+      onUpstreamStream: (stream) => followUpstreamStream(stream, runtimeKey),
       onSpaceProgress: (progress) => {
         const known = useSpacesStore.getState().noteProgress(progress)
         if (known && progress.step !== "ready" && progress.step !== "failed") return
@@ -760,7 +745,7 @@ export function SyncProvider(props: {
           if (stopped) return
           const now = Date.now()
           for (const [directory, store] of childStores.children.entries()) {
-            if (isSpaceDirectoryStopped(directory)) continue
+            if (isDirectoryOffline(directory)) continue
             const state = store.getState()
             const candidateSessionIds = getActiveSessionCandidateIds(directory, state)
             if (candidateSessionIds.length === 0) {

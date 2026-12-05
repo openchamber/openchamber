@@ -435,10 +435,11 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
           const folder = useSessionFoldersStore.getState().createFolder(project.normalizedPath, t('sessions.sidebar.folders.newFolderTitle'));
           model.groupProps.startFolderRename(project.normalizedPath, folder);
         }}
-        onOpenFolder={project.normalizedPath && files.revealPath ? () => openProjectFolder(project.normalizedPath) : undefined}
-        onRenameStart={() => actions.openProjectEditDialog(project.id)}
+        onOpenFolder={project.normalizedPath && files.revealPath && !project.machine ? () => openProjectFolder(project.normalizedPath) : undefined}
+        onRenameStart={project.machine ? undefined : () => actions.openProjectEditDialog(project.id)}
         onArchiveAll={() => void requestArchiveAll(label, row.section.groups)}
-        onClose={() => actions.removeProject(project.id)}
+        onClose={project.machine ? undefined : () => actions.removeProject(project.id)}
+        machine={project.machine}
         showCreateButtons
       />;
     }
