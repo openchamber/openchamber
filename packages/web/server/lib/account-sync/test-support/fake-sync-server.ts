@@ -116,8 +116,7 @@ export const startFakeSyncServer = async (options: { generation?: number; pageIt
       return send(response, 200, { at, items: page.map(wire), nextAfter: rows.length > page.length ? page.at(-1)?.oid ?? null : null });
     }
     const since = Number(url.searchParams.get('since') ?? 0);
-    if (since > store.version) return send(response, 400, { error: 'invalid_request' });
-    if (since < store.floor) return send(response, 410, { error: 'cursor_expired' });
+    if (since > store.version || since < store.floor) return send(response, 410, { error: 'cursor_expired', floor: store.floor, version: store.version });
     const rows = [...store.rows.values()].filter((row) => row.version > since).sort((left, right) => left.version - right.version || (left.oid < right.oid ? -1 : 1));
     const page: FakeRow[] = [];
     for (const row of rows) {

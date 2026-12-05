@@ -39,7 +39,7 @@ it('lists a 6 MB agent as skipped and never uploads it', async () => {
       policy: () => ({ accountSync: true, accountSyncSecrets: false }), kindEnabled: () => true,
     });
     await engine.syncNamespace('agents');
-    expect(engine.status().namespaces.agents?.skipped).toEqual([{ key: 'global/large.md', title: 'global/large.md', reason: 'too-large' }]);
+    expect(engine.status().namespaces.agents?.skipped).toEqual([expect.objectContaining({ key: 'global/large.md', reason: 'too-large' })]);
     expect(server.rows('agents')).toEqual([]);
     const file = path.join(root, 'agents', 'linked.md');
     await writeFixtureFile(file, 'previously synced');

@@ -199,7 +199,7 @@ it('defers a ZIP blocked by enterprise policy and installs it after the policy a
   vi.stubEnv('OPENCHAMBER_ENTERPRISE_MODE', 'true');
   await b.sync();
   expect(b.engine.status().namespaces[kind]?.deferred).toEqual([
-    { key: await firstKey(a), reason: 'Extension install blocked by enterprise policy' },
+    expect.objectContaining({ key: await firstKey(a), reason: 'Extension install blocked by enterprise policy' }),
   ]);
   expect(await b.guest('alpha')).toBeNull();
   vi.unstubAllEnvs();

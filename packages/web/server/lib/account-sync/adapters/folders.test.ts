@@ -113,7 +113,7 @@ it('holds folders for missing projects and never deletes after a failed store re
   await a.create('folder', 'Inbox', 'session');
   await a.sync();
   await b.sync();
-  expect(b.status()?.deferred).toContainEqual({ key: logicalKey(projectScope, 'folder'), reason: 'project unavailable' });
+  expect(b.status()?.deferred).toContainEqual(expect.objectContaining({ key: logicalKey(projectScope, 'folder'), reason: 'project unavailable' }));
   const changed = vi.fn();
   const stop = b.adapter.watch(changed);
   try {
@@ -146,7 +146,7 @@ it('does not resurrect a folder removed before first sync', async () => {
   await b.remove('old-folder');
   await b.sync();
   expect(await b.folders()).toEqual([]);
-  expect(b.status()?.deferred).toContainEqual({ key: logicalKey(projectScope, 'old-folder'), reason: 'folder deleted locally' });
+  expect(b.status()?.deferred).toContainEqual(expect.objectContaining({ key: logicalKey(projectScope, 'old-folder'), reason: 'folder deleted locally' }));
 });
 
 it('does not treat a replacement checkout as an empty copy of the account project', async () => {

@@ -8,7 +8,8 @@ import { decodeStoredItem, encodeStoredItem, hashItem } from './item-codec.js';
 import { createObjectCodec, KeyRefreshError, UnknownGenerationError } from './object-codec.js';
 import { batchCommits, deleteSetToken, newCommitId, prepareOutgoing, tripsDeleteGuard, type Outgoing } from './push.js';
 import { reconcileItem, type Decision, type LocalView } from './reconcile.js';
-import { pullRemote, type RemoteObject } from './remote.js';
+import { isRetirement, pullRemote, type RemoteObject } from './remote.js';
+import { writeRetired } from './retire.js';
 import { createSyncStateStore, emptyNamespaceState, type EngineState, type ItemState, type NamespaceState } from './state-store.js';
 import { createStatusBoard, type NamespaceStatus, type SyncStatusSnapshot } from './status.js';
 
@@ -105,6 +106,13 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     const stored = await store.readNamespace(namespace);
     const state: NamespaceState = stored ?? emptyNamespaceState();
     if (state.retired) {
+      const revived = await pullRemote(options.transport, codec, namespace, state, () => options.keys.currentGeneration());
+      if (revived.retired === false) {
+        await saveNamespace(adapter, emptyNamespaceState());
+        return 'retry';
+      }
+      state.cursor = revived.cursor;
+      await saveNamespace(adapter, state);
       board.set(namespace, { state: 'retired' });
       return 'done';
     }
@@ -186,7 +194,9 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
         pendingRemovals.add(item.oid);
         continue;
       }
-      pulled.objects.set(key, { key, oid: item.oid, envelope, item: opened.item, record: item.pendingRemote, schemaVersion: opened.header.s, fromPending: true });
+      pulled.objects.set(key, {
+        key, oid: item.oid, envelope, item: opened.item, record: item.pendingRemote, schemaVersion: opened.header.s, fromPending: true, retirement: isRetirement(opened.header),
+      });
     }
     if (pulled.snapshotOids) {
       for (const item of Object.values(state.items)) {
@@ -470,7 +480,8 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
 
   const summarize = (namespace: string, state: NamespaceState): Partial<NamespaceStatus> => {
     const items = Object.entries(state.items);
-    const titled = (key: string) => ({ key, title: key });
+    const titleOf = adapters.get(namespace)?.titleOf;
+    const titled = (key: string) => ({ key, title: titleOf ? titleOf(key) : key });
     const conflicts = items.filter(([, item]) => item.status === 'conflict').map(([key]) => titled(key));
     const needsUpdate = items.some(([, item]) => item.status === 'needs-update');
     const pending = items.filter(([, item]) => item.status === 'dirty' || item.status === 'orphaned').length;
@@ -479,7 +490,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       lastSyncedAt: now(),
       pending,
       conflicts,
-      deferred: items.filter(([, item]) => item.status === 'deferred').map(([key, item]) => ({ key, reason: item.reason ?? '' })),
+      deferred: items.filter(([, item]) => item.status === 'deferred').map(([key, item]) => ({ ...titled(key), reason: item.reason ?? '' })),
       skipped: [
         ...items.filter(([, item]) => item.status === 'skipped').map(([key]) => ({ ...titled(key), reason: 'too-large' as const })),
         ...(localSkips.get(namespace) ?? []),
@@ -542,6 +553,19 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       const local = item.localHash === null ? null : (await adapter.read(key)).item;
       return { base: base && hashItem(engine.hashKey, base) === item.baseHash ? base : null, local, remote, token: item.pendingRemote?.digest ?? '' };
     },
+    resolveConflictWith: (namespace: string, key: string, token: string, write: (local: ItemBody | null) => Promise<boolean>) => enqueue(async () => {
+      const adapter = adapters.get(namespace);
+      const state = await store.readNamespace(namespace);
+      const item = state?.items[key];
+      if (!adapter || !state || !item || item.status !== 'conflict' || (item.pendingRemote?.digest ?? '') !== token) return 'gone' as const;
+      const local = item.localHash === null ? null : (await adapter.read(key)).item;
+      if (!await write(local)) return 'changed' as const;
+      item.status = 'dirty';
+      item.reason = null;
+      item.conflictLocalHash = null;
+      await store.writeNamespace(namespace, state);
+      return 'resolved' as const;
+    }),
     resolveConflict: (namespace: string, key: string, token: string) => enqueue(async () => {
       const state = await store.readNamespace(namespace);
       const item = state?.items[key];
@@ -550,6 +574,19 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       item.reason = null;
       item.conflictLocalHash = null;
       await store.writeNamespace(namespace, state);
+      return true;
+    }),
+    setRetired: (namespace: string, retired: boolean) => enqueue(async () => {
+      const adapter = adapters.get(namespace);
+      if (!adapter) return false;
+      await writeRetired({
+        adapter, codec, transport: options.transport, deviceId: options.keys.deviceId, incarnation: options.keys.incarnation,
+        generation: () => options.keys.currentGeneration(), retired, now,
+      });
+      const state = retired ? { ...(await store.readNamespace(namespace) ?? emptyNamespaceState()), retired: true } : emptyNamespaceState();
+      await saveNamespace(adapter, state);
+      board.set(namespace, retired ? { state: 'retired' } : { state: 'idle' });
+      if (!retired) await runNamespace(adapter, 'full');
       return true;
     }),
     confirmDeletes: (namespace: string, token: string) => enqueue(async () => {

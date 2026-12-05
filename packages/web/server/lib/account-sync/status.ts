@@ -7,7 +7,7 @@ export type NamespaceStatus = {
   lastSyncedAt: number | null;
   pending: number;
   conflicts: { key: string; title: string }[];
-  deferred: { key: string; reason: string }[];
+  deferred: { key: string; title: string; reason: string }[];
   skipped: { key: string; title: string; reason: 'too-large' | 'quota' | 'machine-bound' }[];
   rejected: { oid: string; reason: string }[];
   pendingDeletes: { token: string; keys: string[] } | null;

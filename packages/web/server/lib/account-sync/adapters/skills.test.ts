@@ -89,7 +89,7 @@ it('syncs the Git commit and reinstalls it after the branch has advanced', async
     await fs.rm(renamed, { recursive: true });
     await a.engine.syncAll();
     await b.engine.syncAll();
-    expect(b.engine.status().namespaces.skills?.deferred).toEqual([{ key: 'pinned', reason: 'Installed skill has local file edits' }]);
+    expect(b.engine.status().namespaces.skills?.deferred).toEqual([expect.objectContaining({ key: 'pinned', reason: 'Installed skill has local file edits' })]);
     expect(await fs.readFile(bSkill, 'utf8')).toContain('Local edit to installed copy');
   } finally {
     vi.unstubAllEnvs();

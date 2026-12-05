@@ -29,7 +29,10 @@ const merge = (input: MergeInput): MergeResult => {
 };
 
 export const createPlansSyncAdapter = ({ projectContextRuntime: store, projectIdentityRuntime: identity }: Pick<AccountSyncServices, 'projectContextRuntime' | 'projectIdentityRuntime'>): SyncAdapter => {
+  const titles = new Map<string, string>();
   const apply = async (op: ApplyOp) => {
+    const titled = op.type === 'put' ? planSchema.safeParse(op.item.meta) : null;
+    if (titled?.success) titles.set(op.key, titled.data.title);
     const [scope, id, ...extra] = keyParts(op.key);
     if (!scope || !id || extra.length) return entryResult(op, 'invalid');
     if (!portableProject(scope)) return entryResult(op, 'unavailable');
@@ -49,12 +52,26 @@ export const createPlansSyncAdapter = ({ projectContextRuntime: store, projectId
   };
   const adapter: SyncAdapter = {
     ...knowledgeDefaults, namespace: 'plans', upload: idleUpload, scopeOf, merge,
+    titleOf: (key) => titles.get(key) ?? keyParts(key).at(-1) ?? key,
+    async writeResolution(key, text, expected) {
+      const [scope, id, ...extra] = keyParts(key);
+      const project = scope && id && !extra.length ? projectsFor(identity, scope)[0] : undefined;
+      if (!project || !id) return false;
+      try {
+        return await store.updatePlan(project, id, { raw: text }, { expectedRaw: expected }) !== null;
+      } catch {
+        return false;
+      }
+    },
     async list() {
       const listing: Listing = { scopes: [], items: [] };
       for (const scope of identity.identityIds()) {
         const project = projectsFor(identity, scope)[0];
         await listedScope(listing, scope, () => project ? store.listPersonalPlans(project) : Promise.resolve(null),
-          ({ plan, stamp }) => stamp ? { id: plan.id, fingerprint: revisionOf(`${stamp}:${canonicalJsonText({ ...plan })}`) } : null);
+          ({ plan, stamp }) => {
+            titles.set(`${scope}/${plan.id}`, plan.title);
+            return stamp ? { id: plan.id, fingerprint: revisionOf(`${stamp}:${canonicalJsonText({ ...plan })}`) } : null;
+          });
       }
       return listing;
     },

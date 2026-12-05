@@ -1,4 +1,4 @@
-import { hkdfSync } from 'node:crypto';
+import { createHash, hkdfSync } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import { fetchWithOutboundProxy } from '../outbound-proxy.js';
 import type { Application } from '../shared/http-contracts.js';
+import { PLAN_FILE_MAX_BYTES } from '../project-context/plan-file.js';
 import { planDiff } from './adapters/plans.js';
 import { createSyncChannel } from './channel.js';
 import { nodeCompression } from './compression.js';
@@ -57,6 +58,9 @@ type KindPreferences = z.infer<typeof kindsSchema>;
 const choiceSchema = z.object({ choice: z.enum(['account', 'local']) });
 const confirmSchema = z.object({ namespace: z.string(), token: z.string() });
 const resolveSchema = z.object({ namespace: z.string(), key: z.string(), token: z.string() });
+const retireSchema = z.object({ namespace: z.string(), retired: z.boolean() });
+const planResolveSchema = z.object({ key: z.string(), token: z.string(), local: z.string(), text: z.string().max(PLAN_FILE_MAX_BYTES) });
+const textRevision = (text: string) => createHash('sha256').update(text).digest('base64url');
 const nowSchema = z.object({ namespace: z.string().optional() });
 const exportSchema = z.object({ includeSecrets: z.boolean().default(false) });
 const parseJson = express.json({ limit: '1mb' });
@@ -97,13 +101,17 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
   let running: Running | null = null;
   let stopKeys: (() => void) | null = null;
 
-  const stopEngine = async () => {
+  let stopping: Promise<void> = Promise.resolve();
+  const stopEngine = (): Promise<void> => {
     running?.stop();
     running = null;
     const stopped = engine;
     engine = null;
     scheduler = null;
-    await stopped?.drain();
+    stopping = stopping.then(() => stopped?.drain()).catch((error) => {
+      logger.warn(`[account-sync] the last round did not finish cleanly: ${error instanceof Error ? error.message : error}`);
+    });
+    return stopping;
   };
 
   const retireOldState = async (keys: KeyAccess) => {
@@ -214,6 +222,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
 
   const forgetKeyspace = async (keyspace: string) => {
     if (running?.accountId && `acct:${running.accountId}` === keyspace) await stopEngine();
+    else await stopping;
     await fs.rm(createSyncStateStore(options.dataDir, keyspace).root, { recursive: true, force: true });
   };
 
@@ -225,6 +234,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       const parsed = exportSchema.safeParse(req.body ?? {});
       if (!parsed.success) return res.status(400).json({ code: 'bad_request', error: 'Expected { includeSecrets: boolean }' });
       const policy = options.readPolicy();
+      if (!policy.accountSync) return res.status(403).json({ code: 'enterprise_mode', error: 'Account sync is disabled by policy' });
       const includeSecrets = parsed.data.includeSecrets && policy.accountSyncSecrets;
       try {
         const { files, report } = await exportAccount({ keys: current.keys, transport: current.transport, compression: nodeCompression, includeSecrets });
@@ -301,6 +311,28 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       scheduler?.markDirty(parsed.data.namespace, { origin: 'user' });
       return res.json({ ok: true });
     });
+    app.post('/api/openchamber-account/sync/retire', parseJson, async (req, res) => {
+      const parsed = retireSchema.safeParse(req.body);
+      const current = engine;
+      if (!parsed.success || !current || !adapters.some((adapter) => adapter.namespace === parsed.data.namespace)) {
+        return res.status(400).json({ error: current ? 'Expected { namespace, retired }' : 'Account sync is off' });
+      }
+      const policy = options.readPolicy();
+      if (!policy.accountSync || (SECRET_NAMESPACES.has(parsed.data.namespace) && !policy.accountSyncSecrets)) {
+        return res.status(403).json({ code: 'enterprise_mode', error: 'Account sync is disabled by policy' });
+      }
+      if (!parsed.data.retired && kinds[parsed.data.namespace] === false) {
+        kinds = { ...kinds, [parsed.data.namespace]: true };
+        await writeFileDurable(kindsFile, JSON.stringify(kinds));
+      }
+      try {
+        await current.setRetired(parsed.data.namespace, parsed.data.retired);
+      } catch (error) {
+        logger.warn(`[account-sync] could not change ${parsed.data.namespace} on the account: ${error instanceof Error ? error.message : error}`);
+        return res.status(502).json({ code: 'retire_failed', error: 'The account could not be changed; try again' });
+      }
+      return res.json({ ok: true });
+    });
     app.post('/api/openchamber-account/sync/confirm-deletes', parseJson, async (req, res) => {
       const parsed = confirmSchema.safeParse(req.body);
       if (!parsed.success || !engine) return res.status(400).json({ error: engine ? 'Expected { namespace, token }' : 'Account sync is off' });
@@ -321,7 +353,23 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       const conflict = options.readPolicy().accountSync && kindEnabled('plans') ? await engine?.readConflict('plans', key) : null;
       const diff = conflict ? planDiff(conflict) : null;
       if (!diff || diff.clean) return res.status(404).json({ error: 'No conflicting plan text for this item' });
-      return res.json({ key, token: conflict?.token ?? '', chunks: diff.chunks });
+      return res.json({ key, token: conflict?.token ?? '', local: conflict?.local ? textRevision(Buffer.from(conflict.local.body).toString('utf8')) : '', chunks: diff.chunks });
+    });
+    app.post('/api/openchamber-account/sync/plan-resolve', parseJson, async (req, res) => {
+      const parsed = planResolveSchema.safeParse(req.body);
+      const current = engine;
+      const plans = adapters.find((adapter) => adapter.namespace === 'plans');
+      if (!parsed.success || !current || !plans?.writeResolution) return res.status(400).json({ error: current ? 'Expected { key, token, local, text }' : 'Account sync is off' });
+      if (!options.readPolicy().accountSync) return res.status(403).json({ code: 'enterprise_mode', error: 'Account sync is disabled by policy' });
+      const { key, token, local, text } = parsed.data;
+      const outcome = await current.resolveConflictWith('plans', key, token, async (shown) => {
+        if (!shown || textRevision(Buffer.from(shown.body).toString('utf8')) !== local) return false;
+        return plans.writeResolution?.(key, text, Buffer.from(shown.body).toString('utf8')) ?? false;
+      });
+      if (outcome === 'gone') return res.status(409).json({ code: 'conflict_changed', error: 'This conflict is no longer the one shown' });
+      if (outcome === 'changed') return res.status(409).json({ code: 'plan_changed', error: 'The plan changed on this machine; open it again' });
+      scheduler?.markDirty('plans', { origin: 'user' });
+      return res.json({ ok: true });
     });
     app.post('/api/openchamber-account/sync/now', parseJson, async (req, res) => {
       const parsed = nowSchema.safeParse(req.body ?? {});

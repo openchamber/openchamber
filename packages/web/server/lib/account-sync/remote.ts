@@ -1,4 +1,4 @@
-import { AccountCoreError, acceptObject, fromBase64Url, isReservedKey, parseCutover, RESERVED_KEYS, type RejectReason, type SyncItem } from '@openchamber/account-core';
+import { AccountCoreError, acceptObject, fromBase64Url, isReservedKey, parseCutover, RESERVED_KEYS, type JsonObject, type RejectReason, type SyncItem } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { SyncTransportError, type ItemBody, type SyncTransport } from './contracts.js';
@@ -13,6 +13,7 @@ export type RemoteObject = {
   record: RemoteRecord;
   schemaVersion: number;
   fromPending: boolean;
+  retirement: boolean;
 };
 
 export type PullOutcome = {
@@ -46,7 +47,7 @@ const collectPages = async (transport: SyncTransport, namespace: string, since: 
       if (cursor >= page.version) return { items, cursor, snapshot: null };
     }
   } catch (error) {
-    if (!fallback || !(error instanceof SyncTransportError) || (error.code !== 'cursor_expired' && error.code !== 'invalid_request')) throw error;
+    if (!fallback || !(error instanceof SyncTransportError) || error.code !== 'cursor_expired') throw error;
   }
   const overview = await transport.overview();
   const at = overview.namespaces.find((entry) => entry.namespace === namespace)?.version ?? 0;
@@ -114,6 +115,7 @@ export const pullRemote = async (
     }
     outcome.objects.set(result.header.k, {
       key: result.header.k, oid: item.oid, envelope, item: result.item, record, schemaVersion: result.header.s, fromPending: false,
+      retirement: isRetirement(result.header),
     });
   }
   state.cutover = cutover;
@@ -121,3 +123,7 @@ export const pullRemote = async (
 };
 
 export const isEngineKey = isReservedKey;
+
+export const RETIREMENT_META = 'retired';
+
+export const isRetirement = (header: { del: boolean; m: JsonObject }) => header.del && header.m[RETIREMENT_META] === true;

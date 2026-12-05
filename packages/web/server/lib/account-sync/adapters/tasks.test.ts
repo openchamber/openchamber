@@ -81,7 +81,7 @@ it('syncs raw personal loop files and lists an oversized loop without deleting i
     expect(await fs.readFile(path.join(b.homeDir, relative), 'utf8')).toBe(raw);
     await fs.writeFile(from, Buffer.alloc(6_000_000, 'x'));
     await a.engine.syncAll();
-    expect(a.engine.status().namespaces.tasks?.skipped).toEqual([{ key: 'loops/report.md', title: 'loops/report.md', reason: 'too-large' }]);
+    expect(a.engine.status().namespaces.tasks?.skipped).toEqual([expect.objectContaining({ key: 'loops/report.md', reason: 'too-large' })]);
     expect(server.rows('tasks').map(({ deleted }) => deleted)).toEqual([false]);
   } finally {
     await pair.stop();

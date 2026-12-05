@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 
 import {
@@ -11,6 +12,8 @@ import {
   type Compression,
   type CutoverManifest,
   type JsonObject,
+  type JsonValue,
+  jsonValueSchema,
   type SyncItem,
 } from '@openchamber/account-core';
 import { z } from 'zod';
@@ -34,19 +37,19 @@ const memorySchema = z.object({ title: z.string(), body: z.string(), type: z.str
 
 const safeComponent = (component: string) => {
   const cleaned = component.replace(/[\\/\0]/g, '_').replace(/^\.+$/, (dots) => '_'.repeat(dots.length));
-  return cleaned.slice(0, 120) || '_';
+  return cleaned || '_';
 };
 
 const pathOf = (namespace: string, key: string) => [namespace, ...logicalKeyComponents(key).map(safeComponent)].join('/');
 
-const pretty = (value: unknown) => encoder.encode(`${JSON.stringify(value, null, 2)}\n`);
+const pretty = (value: JsonValue | ExportReport) => encoder.encode(`${JSON.stringify(value, null, 2)}\n`);
 
 const filesFor = (namespace: string, key: string, item: { body: Uint8Array; contentType: string; meta: JsonObject }): ExportFile[] => {
   const base = pathOf(namespace, key);
   if (item.contentType === JSON_TYPE) {
-    let value: unknown;
+    let value: JsonValue;
     try {
-      value = JSON.parse(new TextDecoder().decode(item.body));
+      value = jsonValueSchema.parse(JSON.parse(new TextDecoder().decode(item.body)));
     } catch {
       return [{ path: `${base}.bin`, body: item.body }];
     }
@@ -62,12 +65,6 @@ const filesFor = (namespace: string, key: string, item: { body: Uint8Array; cont
   return files;
 };
 
-/**
- * Reads every namespace of the account to its current version, verifies and
- * opens each object on this device, and turns the live ones into files. Secrets
- * are left out unless asked for. An object that does not verify is counted, not
- * written.
- */
 export const exportAccount = async ({ keys, transport, compression, includeSecrets, now = Date.now }: {
   keys: KeyAccess;
   transport: SyncTransport;
@@ -130,16 +127,19 @@ const writeOctal = (header: Uint8Array, offset: number, length: number, value: n
   header.set(encoder.encode(value.toString(8).padStart(length - 1, '0')), offset);
 };
 
-const tarHeader = (name: string, size: number, mtime: number): Uint8Array => {
-  const header = new Uint8Array(512);
-  let path = name;
-  let prefix = '';
-  if (encoder.encode(path).length > 100) {
-    const cut = path.lastIndexOf('/', 154);
-    prefix = path.slice(0, cut);
-    path = path.slice(cut + 1);
+const splitTarName = (name: string): { prefix: string; base: string } | null => {
+  if (encoder.encode(name).length <= 100) return { prefix: '', base: name };
+  for (let cut = name.lastIndexOf('/'); cut > 0; cut = name.lastIndexOf('/', cut - 1)) {
+    const prefix = name.slice(0, cut);
+    const base = name.slice(cut + 1);
+    if (encoder.encode(prefix).length <= 155 && encoder.encode(base).length <= 100) return { prefix, base };
   }
-  header.set(encoder.encode(path).slice(0, 100), 0);
+  return null;
+};
+
+const tarHeader = ({ prefix, base }: { prefix: string; base: string }, size: number, mtime: number): Uint8Array => {
+  const header = new Uint8Array(512);
+  header.set(encoder.encode(base), 0);
   writeOctal(header, 100, 8, 0o600);
   writeOctal(header, 108, 8, 0);
   writeOctal(header, 116, 8, 0);
@@ -148,22 +148,35 @@ const tarHeader = (name: string, size: number, mtime: number): Uint8Array => {
   header.fill(0x20, 148, 156);
   header[156] = 0x30;
   header.set(encoder.encode('ustar\u000000'), 257);
-  header.set(encoder.encode(prefix).slice(0, 155), 345);
+  header.set(encoder.encode(prefix), 345);
   const checksum = header.reduce((sum, byte) => sum + byte, 0);
   header.set(encoder.encode(`${checksum.toString(8).padStart(6, '0')}\u0000 `), 148);
   return header;
 };
 
-/** A gzipped tar of the export, under one top folder, with the report as `export.json`. */
 export const exportArchive = (files: ExportFile[], report: ExportReport, folder: string): Uint8Array => {
-  const entries = [{ path: 'export.json', body: pretty(report) }, ...files];
   const chunks: Uint8Array[] = [];
   const seen = new Set<string>();
-  for (const entry of entries) {
-    let name = `${folder}/${entry.path}`;
-    for (let index = 2; seen.has(name); index++) name = `${folder}/${entry.path}.${index}`;
+  const renamed: Record<string, string> = {};
+  const place = (path: string) => {
+    let name = `${folder}/${path}`;
+    for (let index = 2; seen.has(name); index++) name = `${folder}/${path}.${index}`;
+    let split = splitTarName(name);
+    if (!split) {
+      const short = `long-names/${createHash('sha256').update(name).digest('hex').slice(0, 24)}`;
+      renamed[short] = path;
+      name = `${folder}/${short}`;
+      split = { prefix: `${folder}/long-names`, base: name.slice(name.lastIndexOf('/') + 1) };
+    }
     seen.add(name);
-    chunks.push(tarHeader(name, entry.body.length, report.exportedAt), entry.body);
+    return split;
+  };
+  const placed = files.map((entry) => ({ entry, split: place(entry.path) }));
+  const head = [{ path: 'export.json', body: pretty(report) }];
+  if (Object.keys(renamed).length > 0) head.push({ path: 'long-names.json', body: pretty(renamed) });
+  const entries = [...head.map((entry) => ({ entry, split: place(entry.path) })), ...placed];
+  for (const { entry, split } of entries) {
+    chunks.push(tarHeader(split, entry.body.length, report.exportedAt), entry.body);
     const padding = (512 - (entry.body.length % 512)) % 512;
     if (padding) chunks.push(new Uint8Array(padding));
   }

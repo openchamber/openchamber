@@ -41,6 +41,18 @@ Memory, notes, todos and plans upload only when no session runs, yet they must s
 
 A remote object for a key this device never saw needs a scope before it is applied or deferred, and the logical key's first component is not the scope for every kind. The adapter knows its own key layout.
 
+### Why removing a kind marks its tombstones
+
+"Remove this kind from my account" (`retire.ts`) reads the kind from a fresh snapshot, writes a tombstone for every live object with `m.retired: true`, and writes the reserved `$state` object `{ retired: true }` in the same commit when everything fits in one, or first when it does not, so a peer never sees the tombstones of a removal without its marker. A device that reads the marker stops syncing the kind and keeps its files; a device that keeps pulling the kind and reaches a retirement tombstone treats it as "the account dropped this", never as a person's delete: it uploads its local copy again. That keeps a machine that was offline while the kind was removed and brought back from deleting its files. A removal that fails halfway on a large kind leaves the marker and some objects; removing again from a machine that still syncs the kind finishes it. A retired device still pulls the kind each round and resumes on its own when `$state` says `retired: false`.
+
+### Why export reads the account, not the local files
+
+Export (`export.ts`, `POST /sync/export`) snapshots every namespace from the service, verifies and opens every object with this device's keys, and writes the live ones: JSON for settings and lists, markdown for memory, plans as they are. It shows what the account holds, including kinds this machine does not sync. Secrets go in only when asked and allowed by policy; the whole export is refused when policy turns sync off. Names that do not fit a tar header go under `long-names/` with a map in `long-names.json`.
+
+### Why resolving a plan conflict is one engine operation
+
+The picker shows the remote side (its digest is the token) and the local side (its hash travels back as `local`). `POST /sync/plan-resolve` runs inside the engine's queue: it checks both, writes the merged text through the plans store with the shown local text as `expectedRaw`, and only then marks the item dirty. A pull between showing and resolving answers 409 instead of overwriting what the person never saw.
+
 ### Why `@openchamber/account-core` is copied into the server build
 
 The published `@openchamber/web` cannot depend on a private workspace package, and the desktop app bundles the server with every package left external. `build:server` compiles account-core and copies its `dist` to `build/server/vendor/account-core`, then points the built server's imports at that copy (`scripts/build-server.mjs`). npm, the desktop bundle, Docker and Nix all ship `build/`, so none of them needs anything of its own; in development the server imports the workspace package as usual. Publishing account-core instead would make the formats a public package before the account direction is announced.

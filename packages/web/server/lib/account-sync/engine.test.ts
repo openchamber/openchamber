@@ -249,7 +249,7 @@ describe('safety', () => {
     await a.sync();
     await b.sync();
     expect(await b.files()).toEqual({ 'p1/here.md': 'here' });
-    expect(statusOf(b)?.deferred).toEqual([{ key: logicalKey('p2', 'later.md'), reason: 'scope is not on this machine' }]);
+    expect(statusOf(b)?.deferred).toEqual([{ key: logicalKey('p2', 'later.md'), title: logicalKey('p2', 'later.md'), reason: 'scope is not on this machine' }]);
     await b.sync();
     expect(await b.read('p2/later.md')).toBeNull();
     b.adapter.hooks.absentScopes = new Set();

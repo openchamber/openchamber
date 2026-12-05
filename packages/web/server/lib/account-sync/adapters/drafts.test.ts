@@ -53,7 +53,7 @@ it('opens an imported draft with its original attachment on demand and finishes 
   await b.sync();
   expect(await b.draft()).toMatchObject({ directory: b.directory, projectId: b.projectId, createdAt: 12, updatedAt: 12 });
   expect((await b.adapter.read(draftKey)).item).toEqual((await a.adapter.read(draftKey)).item);
-  expect(b.status()?.deferred).toContainEqual({ key: smallKey, reason: 'lazy' });
+  expect(b.status()?.deferred).toContainEqual(expect.objectContaining({ key: smallKey, reason: 'lazy' }));
   await expect(fs.stat(b.store.attachmentPath('draft', 'small'))).rejects.toHaveProperty('code', 'ENOENT');
   expect(pair.server.requests.some((request) => request.startsWith('GET /v1/sync/blobs/'))).toBe(true);
   const markDirty = vi.fn();
@@ -130,7 +130,7 @@ it('leaves 6 MB and path attachments on their owner and carries notes with the d
   await a.sync();
   expect(await a.draft()).toMatchObject({ attachments: [{ id: 'small' }, { id: 'large' }, { id: 'path' }] });
   expect(await fs.readFile(a.store.attachmentPath('draft', 'small'))).toEqual(small);
-  expect(a.status()?.deferred).toContainEqual({ key: draftKey, reason: 'draft has local-only attachments' });
+  expect(a.status()?.deferred).toContainEqual(expect.objectContaining({ key: draftKey, reason: 'draft has local-only attachments' }));
 });
 
 it('applies remote text without dropping local-only files and confirmed mentions', async () => {
@@ -207,7 +207,7 @@ it.each(['unchanged', 'edit during apply', 'edit after import', 'atomic replacem
   await a.writeAttachment('small', new Uint8Array([0, 1, 2]));
   await a.sync();
   await b.sync();
-  expect(b.status()?.deferred).toContainEqual({ key: smallKey, reason: 'lazy' });
+  expect(b.status()?.deferred).toContainEqual(expect.objectContaining({ key: smallKey, reason: 'lazy' }));
 
   await b.write('Remove the pending upload', []);
   await b.sync();
@@ -267,7 +267,7 @@ it('defers a missing project and stops the round on a malformed store', async ()
   await a.sync();
   await b.sync();
   expect(await b.draft()).toBeUndefined();
-  expect(b.status()?.deferred).toContainEqual({ key: draftKey, reason: 'project unavailable' });
+  expect(b.status()?.deferred).toContainEqual(expect.objectContaining({ key: draftKey, reason: 'project unavailable' }));
   await b.addProject();
   await b.sync();
   await fs.writeFile(path.join(a.dataDir, 'session-drafts.json'), '{');
