@@ -1678,7 +1678,7 @@ export function createNetworkOperations({
     const operationId = `${plan.operationId}:lfs-upload`;
     const recordId = `git:${operationId}`;
     try {
-      const objects = await localGit(plan.directory, ['rev-list', '--objects', '--no-object-names', occupied(plan.sourceSha), '--'], controls, deadline,
+      const objects = await localGit(plan.directory, ['rev-list', '--objects', '--no-object-names', occupied(plan.sourceSha), '--not', `--remotes=${plan.target.remote.name}`, '--'], controls, deadline,
         { maxOutputBytes: LFS_DISCOVERY_LIMITS.maxFilesBytes, rawOutput: true });
       const pointers = await scanLfsPushObjects(objects, (args, input) => localGit(plan.directory, args, controls, deadline,
         { input, maxOutputBytes: LFS_DISCOVERY_LIMITS.maxBatchBytes, rawOutput: true }));
