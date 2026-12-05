@@ -87,6 +87,8 @@ const requiredKeys = [
   'settings.extensions.capability.filesystem.detail',
   'settings.extensions.capability.origins',
   'settings.extensions.capability.origins.detail',
+  'settings.extensions.capability.urlSchemes',
+  'settings.extensions.capability.urlSchemes.detail',
   'settings.extensions.capability.conversation',
   'settings.extensions.capability.conversation.detail',
   'settings.extensions.toast.approved',

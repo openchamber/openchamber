@@ -133,6 +133,18 @@ describe('answerGuestMessage', () => {
     expect(reply && reply.type === 'result' && reply.ok).toBe(false);
   });
 
+  test('passes an app scheme URL on and still refuses a reserved scheme', async () => {
+    const opened: string[] = [];
+    const open = (id: string, url: string) => answerGuestMessage({
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'open-url', id, payload: { url },
+    }, effects({ openUrl: async (target) => { opened.push(target); return true; } }));
+    expect(await open('oc-a', 'slack://channel?team=T1&id=C1')).toMatchObject({ ok: true });
+    for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'intent://x#Intent;end']) {
+      expect(await open('oc-b', url)).toMatchObject({ ok: false });
+    }
+    expect(opened).toEqual(['slack://channel?team=T1&id=C1']);
+  });
+
   test('rejects an unknown surface', async () => {
     const reply = await answerGuestMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,

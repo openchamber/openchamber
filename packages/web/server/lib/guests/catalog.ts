@@ -316,6 +316,9 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
   if (parsed.manifest.contributes.origins?.length) {
     guest.origins = [...parsed.manifest.contributes.origins];
   }
+  if (parsed.manifest.contributes.urlSchemes?.length) {
+    guest.urlSchemes = [...parsed.manifest.contributes.urlSchemes];
+  }
   if (parsed.manifest.contributes.actions?.length) {
     guest.actions = parsed.manifest.contributes.actions.map((action) => ({ ...action }));
   }
@@ -510,6 +513,9 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
   }
   if (Array.isArray(guest.origins) && guest.origins.length > 0) {
     row.origins = [...guest.origins];
+  }
+  if (Array.isArray(guest.urlSchemes) && guest.urlSchemes.length > 0) {
+    row.urlSchemes = [...guest.urlSchemes];
   }
   if (Array.isArray(guest.actions) && guest.actions.length > 0) {
     row.actions = guest.actions.map((action) => ({ ...action }));

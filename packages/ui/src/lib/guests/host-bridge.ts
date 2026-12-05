@@ -1,5 +1,6 @@
 import {
   HostRequestError,
+  isAppUrlScheme,
   type GuestStorageRequest,
   type GuestStorageResult,
   type GuestStatusControl,
@@ -268,6 +269,14 @@ const isHttpUrl = (url: string): boolean => {
   }
 };
 
+const isAppSchemeUrl = (url: string): boolean => {
+  try {
+    return isAppUrlScheme(new URL(url).protocol.slice(0, -1));
+  } catch {
+    return false;
+  }
+};
+
 export const answerGuestMessage = async (
   message: GuestMessage,
   effects: HostBridgeEffects,
@@ -299,8 +308,8 @@ export const answerGuestMessage = async (
       effects.toast(message.payload);
       return okResult(message.id);
     case 'open-url': {
-      if (!isHttpUrl(message.payload.url)) {
-        return errorResult(message.id, 'URL must be http or https.');
+      if (!isHttpUrl(message.payload.url) && !isAppSchemeUrl(message.payload.url)) {
+        return errorResult(message.id, 'URL must be http, https or use a scheme from contributes.urlSchemes.');
       }
       const opened = await effects.openUrl(message.payload.url);
       return opened ? okResult(message.id) : errorResult(message.id, 'Could not open URL.');
