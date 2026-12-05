@@ -193,6 +193,7 @@ import { registerProjectIdentityRoutes } from './lib/project-identity/routes.js'
 import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { createSpacesHost } from './lib/spaces/host.js';
+import { closeMachinesRuntimes, createMachinesRuntime, readServerLabel, refusesHubClients } from './lib/nodes/wiring.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
 import { readIdleStopSetting, startIdleStop } from './lib/spaces/idle-stop.js';
 import { permissionDefaultOf, readSpacePermissionDefault } from './lib/spaces/space-permission-default.js';
@@ -1662,6 +1663,7 @@ const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   path,
   crypto,
   storePath: REMOTE_CLIENTS_FILE_PATH,
+  refusesClientKind: refusesHubClients,
 });
 const clientPushAccess = createClientPushAccess({
   listClients: remoteClientAuthRuntime.listClients,
@@ -1677,6 +1679,7 @@ const clientPairingRuntime = createClientPairingRuntime({
   crypto,
   storePath: CLIENT_PAIRING_SESSIONS_FILE_PATH,
   remoteClientAuthRuntime,
+  refusesClientKind: refusesHubClients,
 });
 const featureRoutesRuntime = createFeatureRoutesRuntime({
   clientReloadDelayMs: CLIENT_RELOAD_DELAY_MS,
@@ -2247,7 +2250,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   shutdownTimeoutMs: SHUTDOWN_TIMEOUT,
   getExitOnShutdown: () => exitOnShutdown,
   getIsShuttingDown: () => isShuttingDown,
-  setIsShuttingDown: (value) => { isShuttingDown = value; if (value) managedConfigRuntime?.stopPluginReloads(); },
+  setIsShuttingDown: (value) => { isShuttingDown = value; if (value) { managedConfigRuntime?.stopPluginReloads(); closeMachinesRuntimes(); } },
   syncToHmrState,
   openCodeWatcherRuntime,
   chatDirectoryCleanupRuntime,
@@ -2652,14 +2655,8 @@ async function main(options: WebUiServerOptions = {}) {
     getPairingTransports: resolvePairingTransports,
     getDirectCandidateUrls: resolveDirectLanUrls,
     getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)),
-    getServerLabel: () => {
-      try {
-        const name = os.hostname();
-        return isString(name) && name.trim().length > 0 ? name.trim() : 'OpenChamber';
-      } catch {
-        return 'OpenChamber';
-      }
-    },
+    getServerLabel: readServerLabel,
+    refusesClientKind: refusesHubClients,
     readSettingsFromDiskMigrated,
     normalizeTunnelSessionTtlMs,
     sayTTSCapability,
@@ -2719,6 +2716,8 @@ async function main(options: WebUiServerOptions = {}) {
     persist: (enabled) => persistSettings({ isolatedSpacesEnabled: enabled }),
     persistMachine: (machine) => persistSettings({ isolatedSpacesSshHost: machine }),
   });
+  const machines = createMachinesRuntime({ dataDir: OPENCHAMBER_DATA_DIR, version: OPENCHAMBER_VERSION, readSettings: readSettingsFromDiskMigrated, readSessionStates: () => sessionRuntime.getSessionStateSnapshot(), readSessionParent: async (sessionID) => (await openCodeSessionClient().session.get({ sessionID })).parentID ?? null, getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)), isActiveClientToken: async (token, req) => Boolean(await remoteClientAuthRuntime.authenticateBearerToken(token, req)) });
+  machines.registerRoutes(app, express);
   registerSpaceRoutes(app, {
     getJourney: () => spacesHost?.journey ?? null,
     getPlaces: () => spacesHost?.places() ?? [],
@@ -2775,6 +2774,7 @@ async function main(options: WebUiServerOptions = {}) {
   });
   relayServiceInstance = relayService;
   relayService.registerRoutes(app, server);
+  void machines.start();
   registerSharePageRoutes(app, sharePagesRuntime);
   registerReceivedPageRoutes(app, receivedPagesRuntime);
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   allowedPermissionMode,
+  areRemoteMachinesBlocked,
   areWebhooksBlocked,
   isCredentialListRequest,
   isEnterpriseMode,
@@ -64,6 +65,7 @@ describe('enterprise policy', () => {
       jev: null,
       allowNetworkAccess: false,
       allowWebhooks: false,
+      remoteMachines: true,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -99,6 +101,7 @@ describe('enterprise policy', () => {
       jev: { url: 'https://llm.acme.test/v1', model: 'acme-jev', apiKey: 'k' },
       allowNetworkAccess: false,
       allowWebhooks: false,
+      remoteMachines: false,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -247,6 +250,22 @@ describe('enterprise policy', () => {
       .toEqual(['https://github.com/me/ext', 'https://github.com/me/other']);
   });
 
+  describe('other machines', () => {
+    it('are allowed outside enterprise mode, off in enterprise mode unless allowed, and off wherever the policy file says so', () => {
+      expect(areRemoteMachinesBlocked(machine({}))).toBe(false);
+      expect(areRemoteMachinesBlocked(machine({ [LINUX_POLICY]: '{"remoteMachines": false}' }))).toBe(true);
+      expect(areRemoteMachinesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }))).toBe(true);
+      expect(areRemoteMachinesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "remoteMachines": true}' }))).toBe(false);
+      expect(areRemoteMachinesBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1' } }))).toBe(true);
+      expect(areRemoteMachinesBlocked(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_ALLOW_REMOTE_MACHINES: '1' } }))).toBe(false);
+      expect(areRemoteMachinesBlocked(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }, { env: { OPENCHAMBER_ALLOW_REMOTE_MACHINES: '1' } }))).toBe(true);
+    });
+
+    it('stay off when the policy file is broken', () => {
+      expect(areRemoteMachinesBlocked(machine({ [LINUX_POLICY]: '{"remoteMachines": true' }))).toBe(true);
+    });
+  });
+
   describe('webhooks', () => {
     it('are blocked in enterprise mode unless the policy file or, without a governing file, the environment allows them', () => {
       expect(areWebhooksBlocked(machine({}))).toBe(false);
@@ -351,7 +370,7 @@ describe('enterprise policy', () => {
     }));
     expect(policy).toEqual({
       enterpriseMode: true, source: 'policy-file', organization: 'Acme', policyError: null, networkAccessBlocked: true, opencodeBinary: null,
-      permissionModes: null, permissionDefaultMode: null, workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false },
+      permissionModes: null, permissionDefaultMode: null, workflows: { enabled: true, autoApprove: null, webhooksReadOnly: false }, remoteMachines: false,
     });
   });
 

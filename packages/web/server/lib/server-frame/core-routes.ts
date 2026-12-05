@@ -4,6 +4,7 @@ import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { candidateUrlType, isLocalOnlyCandidateSet, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
+import { resolveClientCreation } from '../client-auth/hub-clients.js';
 import { createApiAuthGate, isInboundWebhookRequest, isRouteGatedApiRequest } from './api-auth-gate.js';
 import { registerHealthRoute } from './health-route.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
@@ -66,6 +67,7 @@ export interface AuthAndAccessDependencies {
   getDirectCandidateUrls?: (req: Request) => string[];
   getServerId?: () => Promise<string | null>;
   getServerLabel?: () => string;
+  refusesClientKind?: (kind: string) => boolean;
 }
 
 export interface SettingsUtilityDependencies {
@@ -472,6 +474,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     getDirectCandidateUrls = () => [],
     getServerId = async () => null,
     getServerLabel = () => 'OpenChamber',
+    refusesClientKind = () => false,
   } = dependencies;
   const PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
   const PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS = 10;
@@ -803,11 +806,9 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
 
   app.post('/api/client-auth/clients', express.json({ limit: '64kb' }), async (req, res, next) => {
     await runWithClientCreateAuth(req, res, next, async () => {
-      const result = await remoteClientAuthRuntime.createClient({
-        label: readBody(req)?.label,
-        clientKind: readBody(req)?.clientKind,
-        dedupeKey: readBody(req)?.dedupeKey,
-      });
+      const creation = resolveClientCreation(readBody(req), refusesClientKind);
+      if (!creation.ok) return res.status(creation.status).json(creation.answer);
+      const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey });
       res.setHeader('Cache-Control', 'no-store');
       res.status(201).json(result);
     });
@@ -958,11 +959,9 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         secret: readBody(req)?.secret,
         clientLabel: readBody(req)?.clientLabel,
         clientKind: readBody(req)?.clientKind,
-        deviceName: readBody(req)?.deviceName,
-        devicePlatform: readBody(req)?.devicePlatform,
-        deviceModel: readBody(req)?.deviceModel,
-        appVersion: readBody(req)?.appVersion,
-        dedupeKey: readBody(req)?.dedupeKey,
+        deviceName: readBody(req)?.deviceName, devicePlatform: readBody(req)?.devicePlatform,
+        deviceModel: readBody(req)?.deviceModel, appVersion: readBody(req)?.appVersion,
+        dedupeKey: readBody(req)?.dedupeKey, hubServerId: readBody(req)?.hubServerId,
       });
       clearPairingRedeemRateLimit(req);
       if (result.replacedClientIds?.length) {

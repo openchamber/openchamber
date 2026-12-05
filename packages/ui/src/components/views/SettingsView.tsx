@@ -7,7 +7,7 @@ import {
 } from '@/lib/shortcuts';
 import { useUIStore } from '@/stores/useUIStore';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { useEnterpriseMode, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
+import { useEnterpriseMode, useEnterprisePolicyStore, useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
@@ -38,6 +38,7 @@ import { SkillsPage } from '@/components/sections/skills/SkillsPage';
 import { ProjectsSidebar } from '@/components/sections/projects/ProjectsSidebar';
 import { ProjectsPage } from '@/components/sections/projects/ProjectsPage';
 import { RemoteInstancesPage } from '@/components/sections/remote-instances/RemoteInstancesPage';
+import { MachinesPage } from '@/components/sections/machines/MachinesPage';
 import { ProvidersPage } from '@/components/sections/providers/ProvidersPage';
 import { UsageSidebar } from '@/components/sections/usage/UsageSidebar';
 import { UsagePage } from '@/components/sections/usage/UsagePage';
@@ -132,6 +133,7 @@ const pageOrder: SettingsPageSlug[] = [
   'about',
   'projects',
   'remote-instances',
+  'machines',
   'tunnel',
   'git',
   'isolated-spaces',
@@ -150,17 +152,8 @@ const pageOrder: SettingsPageSlug[] = [
 
 const NAV_GROUP_ORDER = ['general', 'projects', 'opencode', 'content'] as const;
 
-function buildRuntimeContext(isDesktop: boolean, isMobile: boolean, routingAvailable: boolean, enterpriseMode: boolean, jevBlockedByEnterprise: boolean): SettingsRuntimeContext {
-  const isVSCode = isVSCodeRuntime();
-  const isWeb = !isDesktop && isWebRuntime();
-  return { isVSCode, isWeb, isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise };
-}
-
 function isPageAvailable(page: SettingsPageMeta, ctx: SettingsRuntimeContext): boolean {
-  if (!page.isAvailable) {
-    return true;
-  }
-  return page.isAvailable(ctx);
+  return page.isAvailable?.(ctx) ?? true;
 }
 
 function nextUniqueName(baseName: string, existingNames: Iterable<string>): string {
@@ -238,9 +231,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const enterpriseMode = useEnterpriseMode();
   const jevBlockedByEnterprise = useJevBlockedByEnterprise();
-  const runtimeCtx = React.useMemo(
-    () => buildRuntimeContext(isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise),
-    [isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise],
+  const remoteMachines = useEnterprisePolicyStore((state) => state.remoteMachines);
+  const runtimeCtx = React.useMemo<SettingsRuntimeContext>(
+    () => ({ isVSCode: isVSCodeRuntime(), isWeb: !isDesktopApp && isWebRuntime(), isDesktop: isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise, remoteMachines }),
+    [isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise, remoteMachines],
   );
 
   const visiblePages = React.useMemo(() => {
@@ -638,6 +632,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         return <ProjectsPage />;
       case 'remote-instances':
         return <RemoteInstancesPage />;
+      case 'machines':
+        return <MachinesPage />;
       case 'agents':
         return <AgentsPage />;
       case 'behavior':

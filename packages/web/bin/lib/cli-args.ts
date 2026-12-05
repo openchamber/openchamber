@@ -70,6 +70,7 @@ export interface CliOptions {
   startRef?: string | undefined;
   setUpstream?: boolean;
   relay?: boolean;
+  kind?: 'hub';
 }
 
 function levenshteinDistance(a: string, b: string) {
@@ -538,18 +539,10 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.httpsPort = Number(value.trim());
         break;
       }
-      case 'json':
-        options.json = true;
-        break;
-      case 'all':
-        options.all = true;
-        break;
-      case 'last':
-        options.last = true;
-        break;
-      case 'last-assistant':
-        options.lastAssistant = true;
-        break;
+      case 'json': options.json = true; break;
+      case 'all': options.all = true; break;
+      case 'last': options.last = true; break;
+      case 'last-assistant': options.lastAssistant = true; break;
       case 'wait':
         options.wait = true;
         break;
@@ -568,12 +561,8 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.role = value !== undefined ? value : options.role;
         break;
       }
-      case 'no-follow':
-        options.follow = false;
-        break;
-      case 'no-env-snapshot':
-        options.envSnapshot = false;
-        break;
+      case 'no-follow': options.follow = false; break;
+      case 'no-env-snapshot': options.envSnapshot = false; break;
       case 'lines': {
         const { value, nextIndex } = consumeValue(i, inlineValue);
         i = nextIndex;
@@ -593,9 +582,16 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.limit = parsed;
         break;
       }
-      case 'relay':
-        options.relay = true;
+      case 'relay': options.relay = true; break;
+      case 'kind': {
+        const { value, nextIndex } = consumeValue(i, inlineValue);
+        i = nextIndex;
+        if (value !== 'hub') {
+          throw new TunnelCliError('Invalid kind. The one kind is hub: a link for another OpenChamber.', EXIT_CODE.USAGE_ERROR);
+        }
+        options.kind = value;
         break;
+      }
       case 'qr':
         options.qr = true;
         options.explicitQr = true;
@@ -604,18 +600,10 @@ function parseArgs(argv: string[] = process.argv.slice(2)) {
         options.qr = false;
         options.explicitQr = true;
         break;
-      case 'force':
-        options.force = true;
-        break;
-      case 'show-secrets':
-        options.showSecrets = true;
-        break;
-      case 'dry-run':
-        options.dryRun = true;
-        break;
-      case 'plain':
-        options.plain = true;
-        break;
+      case 'force': options.force = true; break;
+      case 'show-secrets': options.showSecrets = true; break;
+      case 'dry-run': options.dryRun = true; break;
+      case 'plain': options.plain = true; break;
       case 'quiet':
       case 'q':
         options.quiet = true;
@@ -867,6 +855,8 @@ OPTIONS:
                           the instance brings the relay up on its own. Set
                           OPENCHAMBER_RELAY_URL to use a self-hosted relay.
   --name <label>          Label saved with the remote client token
+  --kind hub              A link for another OpenChamber that adds this
+                          computer as one of its machines. Never starts a server.
   --ui-password <value>   Protect browser access when UI routes are enabled
   --api-only              Start in headless/API-only mode when starting
   --qr                    Print a QR code for the connection link

@@ -1,0 +1,76 @@
+import React from 'react';
+import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
+import { SettingsFieldRow, SettingsSection, SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
+import { Button } from '@/components/ui/button';
+import { NumberInput } from '@/components/ui/number-input';
+import { toast } from '@/components/ui';
+import { useAgentSlots } from '@/hooks/useAgentSlots';
+import { useMachineList } from '@/hooks/useMachineList';
+import { useI18n } from '@/lib/i18n';
+import { MachineRequestError } from '@/lib/locations/nodes-api';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { AddMachineDialog } from './AddMachineDialog';
+import { MachineRow } from './MachineRow';
+
+export function MachinesPage() {
+  const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+  return <MachinesSettings key={runtimeKey} />;
+}
+
+function AgentSlotsField() {
+  const { t } = useI18n();
+  const { slots, loadFailed, saving, save } = useAgentSlots();
+  return (
+    <SettingsFieldRow label={t('settings.machines.slots.label')} info={t('settings.machines.slots.info')} settingsItem="machines.agent-slots">
+      <NumberInput
+        value={slots}
+        min={1}
+        max={64}
+        disabled={slots === undefined || saving}
+        deferExternalValueWhileFocused
+        aria-label={t('settings.machines.slots.label')}
+        className={SETTINGS_NUMBER_INPUT_CLASS}
+        onValueChange={(value) => void save(value)}
+      />
+      {loadFailed && <p role="status" className="typography-meta text-destructive">{t('settings.machines.slots.loadFailed')}</p>}
+    </SettingsFieldRow>
+  );
+}
+
+function MachinesSettings() {
+  const { t } = useI18n();
+  const [adding, setAdding] = React.useState(false);
+  const { machines, error, applyChange } = useMachineList();
+
+  return (
+    <SettingsPageLayout title={t('settings.machines.title')} description={t('settings.machines.description')} showSaveStatus>
+      <SettingsSection
+        title={t('settings.machines.title')}
+        settingsItem="machines.list"
+        headerAction={<Button size="sm" onClick={() => setAdding(true)} data-settings-item="machines.add">{t('settings.machines.add.title')}</Button>}
+      >
+        {error && (
+          <p role="status" className="typography-meta text-destructive" dir="auto">
+            {error instanceof MachineRequestError ? error.message : t('settings.machines.loadFailed')}
+          </p>
+        )}
+        {machines === null && !error && <p className="typography-meta text-muted-foreground">{t('settings.machines.loading')}</p>}
+        {machines?.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.empty')}</p>}
+        {machines?.map((machine) => <MachineRow key={machine.id} machine={machine} onChange={applyChange} />)}
+      </SettingsSection>
+      <SettingsSection title={t('settings.machines.thisComputer')}>
+        <AgentSlotsField />
+      </SettingsSection>
+      {adding && (
+        <AddMachineDialog
+          onClose={() => setAdding(false)}
+          onAdded={(machine, updated) => {
+            setAdding(false);
+            applyChange(machine.id, () => machine);
+            if (updated) toast.success(t('settings.machines.renewed', { name: machine.name }));
+          }}
+        />
+      )}
+    </SettingsPageLayout>
+  );
+}

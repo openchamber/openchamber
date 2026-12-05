@@ -2,6 +2,7 @@ import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClie
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest } from './desktop-local-token.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { HUB_CLIENT_KIND, isClientKindAllowed } from './hub-clients.js';
 
 const STORE_VERSION = 1;
 const TOKEN_PREFIX = 'oc_client_';
@@ -61,7 +62,7 @@ export const isActiveClient = (client: Pick<RemoteClient, 'revokedAt' | 'expires
   return !Number.isFinite(expires) || expires > now;
 };
 
-export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath }: StoreDependencies) => {
+export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, refusesClientKind = () => false }: StoreDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
@@ -173,9 +174,14 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     usesRelay,
     localOnly,
   }: ClientInput = {}): Promise<CreatedClient> => {
+    const normalizedKind = normalizeOptionalString(isString(clientKind) ? clientKind : null);
+    const requestedDedupeKey = normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null);
+    if (!isClientKindAllowed(normalizedKind, requestedDedupeKey, refusesClientKind)) {
+      throw Object.assign(new Error('This client kind or dedupe key is not allowed here'), { statusCode: 400 });
+    }
     return withStoreMutation(async () => {
       const store = await readStore();
-      const normalizedDedupeKey = normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null);
+      const normalizedDedupeKey = requestedDedupeKey;
       const token = generateToken();
       const existing = normalizedDedupeKey
         ? store.clients.find((entry) => entry.dedupeKey === normalizedDedupeKey)
@@ -197,7 +203,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const previousClients = store.clients;
       if (normalizedDedupeKey) {
         store.clients = store.clients.filter((entry) => entry.dedupeKey !== normalizedDedupeKey);
-        if (client.clientKind) {
+        if (client.clientKind && client.clientKind !== HUB_CLIENT_KIND) {
           store.clients = store.clients.filter((entry) =>
             !(entry.label === client.label && !entry.clientKind && !entry.dedupeKey));
         }
@@ -248,6 +254,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const client = store.clients.find((entry) => !entry.revokedAt && constantTimeEqual(entry.tokenHash, tokenHash, crypto));
       if (!client) return null;
       if (client.expiresAt && Date.parse(client.expiresAt) <= Date.now()) return null;
+      if (client.clientKind && refusesClientKind(client.clientKind)) return null;
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');
       const healUsesRelay = transport === 'relay' && (client.usesRelay !== true || client.localOnly === true);

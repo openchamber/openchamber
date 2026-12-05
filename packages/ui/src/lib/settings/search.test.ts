@@ -28,6 +28,22 @@ const runtimeCtx = {
 };
 
 describe('settings search', () => {
+  test('finds Machines and Agent slots only where the server allows remote machines', () => {
+    for (const context of [
+      runtimeCtx,
+      { ...runtimeCtx, isMobile: true },
+      { ...runtimeCtx, isDesktop: true, remoteMachines: true },
+      { ...runtimeCtx, remoteMachines: false },
+      { ...runtimeCtx, isVSCode: true, remoteMachines: true },
+    ]) {
+      const available = !context.isVSCode && (!('remoteMachines' in context) || context.remoteMachines);
+      for (const [query, id] of [['machines', 'machines.list'], ['add machine', 'machines.add'], ['agent slots', 'machines.agent-slots']]) {
+        const results = buildSettingsSearchResults({ query, runtimeCtx: context, t, getPageTitle: (page) => page });
+        expect(results.some((result) => result.id === id)).toBe(available);
+      }
+    }
+  });
+
   test('finds the Chats defaults outside VS Code once the Chats root is known', async () => {
     const homeInfo = spyOn(opencodeClient, 'getFilesystemHomeInfo').mockResolvedValue({ home: '/home/me', chatsRoot: '/home/me/.config/openchamber/chats' });
     try {

@@ -32,6 +32,7 @@ export interface EnterprisePolicy {
   jev: { url: string; model: string | null; apiKey: string | null } | null;
   allowNetworkAccess: boolean;
   allowWebhooks: boolean;
+  remoteMachines: boolean;
   allowedExtensions: string[];
   allowLocalExtensions: boolean;
   opencodeBinary: string | null;
@@ -42,7 +43,7 @@ export interface EnterprisePolicy {
   workflows: WorkflowPolicy;
 }
 
-export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary' | 'permissionModes' | 'permissionDefaultMode' | 'workflows'> & { networkAccessBlocked: boolean };
+export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary' | 'permissionModes' | 'permissionDefaultMode' | 'workflows' | 'remoteMachines'> & { networkAccessBlocked: boolean };
 
 const hasErrorDetails = (value: unknown): value is { code?: unknown; message?: unknown } =>
   value !== null && (typeof value === 'object' || typeof value === 'function');
@@ -68,6 +69,7 @@ const policyFileSchema = z.object({
   relayUrl: optionalText,
   allowNetworkAccess: z.boolean().optional(),
   allowWebhooks: z.boolean().optional(),
+  remoteMachines: z.boolean().optional(),
   allowedExtensions: z.array(z.string().trim().min(1)).max(200).optional(),
   allowLocalExtensions: z.boolean().optional(),
   jev: z.object({ url: optionalText, model: optionalText, apiKey: optionalText }).optional(),
@@ -108,13 +110,14 @@ const parsePolicyFile = (text: string) => {
     const field = issue.path.length > 0 ? `"${issue.path.join('.')}": ` : '';
     throw new Error(`${field}${issue.message}`);
   }
-  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowWebhooks, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs, desktopBackgroundServer, permissionModes, permissionDefaultMode, workflows } = parsed.data;
+  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowWebhooks, remoteMachines, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs, desktopBackgroundServer, permissionModes, permissionDefaultMode, workflows } = parsed.data;
   return {
     enterpriseMode: enterpriseMode === true,
     organization: organization ?? null,
     relayUrl,
     allowNetworkAccess,
     allowWebhooks,
+    remoteMachines,
     allowedExtensions,
     allowLocalExtensions,
     jev: jev?.url ? { url: jev.url, model: jev.model ?? null, apiKey: jev.apiKey ?? null } : undefined,
@@ -206,6 +209,7 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
       jev: null,
       allowNetworkAccess: false,
       allowWebhooks: false,
+      remoteMachines: false,
       allowedExtensions: [],
       allowLocalExtensions: false,
       opencodeBinary: null,
@@ -231,6 +235,8 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
     ?? (fileGoverns ? false : envFlag(env, 'OPENCHAMBER_ALLOW_NETWORK_ACCESS'));
   const allowWebhooks = fromFile?.allowWebhooks
     ?? (fileGoverns ? false : envFlag(env, 'OPENCHAMBER_ALLOW_WEBHOOKS'));
+  const remoteMachines = fromFile?.remoteMachines
+    ?? (fileGoverns ? false : !enterpriseMode || envFlag(env, 'OPENCHAMBER_ALLOW_REMOTE_MACHINES'));
   const allowedExtensions = fromFile?.allowedExtensions
     ?? (fileGoverns ? [] : envList(env, 'OPENCHAMBER_ALLOWED_EXTENSIONS'));
   const allowLocalExtensions = fromFile?.allowLocalExtensions
@@ -245,6 +251,7 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
     jev,
     allowNetworkAccess,
     allowWebhooks,
+    remoteMachines,
     allowedExtensions,
     allowLocalExtensions,
     opencodeBinary: fromFile?.opencodeBinary ?? null,
@@ -292,12 +299,16 @@ export const areWebhooksBlocked = (options?: EnterprisePolicyOptions) => {
   return policy.enterpriseMode && !policy.allowWebhooks;
 };
 
+export const areRemoteMachinesBlocked = (options?: EnterprisePolicyOptions) => !readEnterprisePolicy(options).remoteMachines;
+
+export const REMOTE_MACHINES_BLOCKED_ERROR = 'The administrator turned off other machines for this computer: it does not connect to other OpenChamber servers and they do not connect to it as a hub.';
+
 export const NETWORK_ACCESS_BLOCKED_ERROR = 'Enterprise mode keeps OpenChamber on this machine: it does not listen on a network address. '
   + 'An administrator can allow it with "allowNetworkAccess": true in the policy file, or OPENCHAMBER_ALLOW_NETWORK_ACCESS=1 where the environment turns enterprise mode on.';
 
 export const publicEnterprisePolicy = (options?: EnterprisePolicyOptions): PublicEnterprisePolicy => {
-  const { enterpriseMode, source, organization, policyError, allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows } = readEnterprisePolicy(options);
-  return { enterpriseMode, source, organization, policyError, networkAccessBlocked: enterpriseMode && !allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows };
+  const { enterpriseMode, source, organization, policyError, allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines } = readEnterprisePolicy(options);
+  return { enterpriseMode, source, organization, policyError, networkAccessBlocked: enterpriseMode && !allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines };
 };
 
 const MCP_INTEGRATION_ID = /^mcp_[0-9a-f]{16}$/;

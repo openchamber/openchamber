@@ -7,6 +7,7 @@ export type SettingsPageSlug =
   | 'general'
   | 'projects'
   | 'remote-instances'
+  | 'machines'
   | 'providers'
   | 'web-search'
   | 'usage'
@@ -47,6 +48,7 @@ export interface SettingsRuntimeContext {
   routingAvailable: boolean;
   enterpriseMode: boolean;
   jevBlockedByEnterprise: boolean;
+  remoteMachines?: boolean;
 }
 
 export interface SettingsPageMeta {
@@ -89,6 +91,14 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
     kind: 'single',
     keywords: ['ssh', 'remote', 'instances', 'tunnels', 'forwarding', 'connection'],
     isAvailable: (ctx) => !ctx.isVSCode,
+  },
+  {
+    slug: 'machines',
+    title: 'Machines',
+    group: 'projects',
+    kind: 'single',
+    keywords: ['machine', 'computer', 'remote', 'hub', 'ssh'],
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.remoteMachines !== false,
   },
   {
     slug: 'providers',
@@ -288,6 +298,7 @@ export function getSettingsNavIcon(slug: SettingsPageSlug): IconName | null {
     case 'projects':
       return 'folders';
     case 'remote-instances':
+    case 'machines':
       return 'computer';
     case 'appearance':
       return 'palette';

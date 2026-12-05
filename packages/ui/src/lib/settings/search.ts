@@ -20,6 +20,7 @@ import { VOICE_SEARCH_ITEMS } from './search-voice';
 import { PROJECT_DATA_SEARCH_ITEMS } from './search-project-data';
 import { SKILLS_SEARCH_ITEMS } from './search-skills';
 import { DESKTOP_APP_SEARCH_ITEMS } from './search-desktop-app';
+import { REMOTE_MACHINE_SEARCH_ITEMS } from './search-remote-machines';
 
 type SettingsSearchTitle =
   | { titleKey: I18nKey; titleParams?: I18nParams; literalTitle?: never }
@@ -939,22 +940,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     descriptionKey: 'settings.projects.shared.plansDirInfo',
     keywords: ['plans', 'folder', 'shared', 'team', 'docs'],
   },
-  {
-    id: 'remote-instances.client-auth',
-    page: 'remote-instances',
-    titleKey: 'settings.remoteInstances.clientAuth.title',
-    descriptionKey: 'settings.remoteInstances.clientAuth.description',
-    keywords: ['pairing link', 'client token', 'connect desktop', 'remote access', 'relay', 'devices', 'connect from anywhere'],
-    isAvailable: (ctx) => !ctx.isVSCode,
-  },
-  {
-    id: 'remote-instances.direct-hosts',
-    page: 'remote-instances',
-    titleKey: 'settings.remoteInstances.direct.title',
-    descriptionKey: 'settings.remoteInstances.direct.description',
-    keywords: ['server url', 'connection token', 'import link', 'host switcher', 'additional headers', 'request headers', 'cloudflare access', 'service token'],
-    isAvailable: (ctx) => ctx.isDesktop,
-  },
+  ...REMOTE_MACHINE_SEARCH_ITEMS,
   {
     id: 'behavior.system-prompt',
     page: 'behavior',

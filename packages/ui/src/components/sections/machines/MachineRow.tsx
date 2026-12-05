@@ -1,0 +1,169 @@
+import React from 'react';
+import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { toast } from '@/components/ui';
+import { useDeviceInfo } from '@/lib/device';
+import { useI18n } from '@/lib/i18n';
+import { MachineRequestError, removeMachine, retryMachine, updateMachine, type Machine } from '@/lib/locations/nodes-api';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { openExternalUrl } from '@/lib/url';
+import { cn } from '@/lib/utils';
+
+const reachTone = {
+  online: 'bg-[var(--status-success-background)] text-[var(--status-success-text)]',
+  checking: 'bg-[var(--status-info-background)] text-[var(--status-info-text)]',
+  unreachable: 'bg-[var(--status-error-background)] text-[var(--status-error-text)]',
+  needs_update: 'bg-[var(--status-warning-background)] text-[var(--status-warning-text)]',
+  refused: 'bg-[var(--status-error-background)] text-[var(--status-error-text)]',
+} satisfies Record<Machine['reach'], string>;
+
+interface MachineRowProps {
+  machine: Machine;
+  onChange: (id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => void;
+}
+
+export function MachineRow({ machine, onChange }: MachineRowProps) {
+  const { t } = useI18n();
+  const { isMobile } = useDeviceInfo();
+  const [dialog, setDialog] = React.useState<'rename' | 'remove' | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [name, setName] = React.useState('');
+  const direct = machine.routes.find((route) => route.kind === 'direct');
+  const openUrl = direct?.url ?? undefined;
+  const online = machine.reach === 'online';
+  const routes = new Set(machine.routes.map((route) => route.kind));
+  const routeLabels = Array.from(routes, (kind) => {
+    const address = machine.routes.filter((route) => route.kind === kind).map((route) => route.label).join(', ');
+    const label = t(`settings.machines.route.${kind}`, { address });
+    return kind === machine.route ? t('settings.machines.route.active', { route: label }) : label;
+  });
+  const slots = online && machine.slots ? t('settings.machines.slots.free', machine.slots) : null;
+  const details = [...routeLabels, machine.last?.version, slots].filter(Boolean).join(' · ');
+  const error = !online ? machine.error : null;
+
+  const run = async (work: () => Promise<(previous: Machine | undefined) => Machine | null | undefined>) => {
+    if (busy) return;
+    const isCurrentRuntime = captureRuntimeInstance();
+    setBusy(true);
+    try {
+      const change = await work();
+      if (!isCurrentRuntime()) return;
+      onChange(machine.id, change);
+      setDialog(null);
+    } catch (failure) {
+      if (isCurrentRuntime()) toast.error(failure instanceof MachineRequestError ? failure.message : t('settings.machines.requestFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (dialog === 'remove') {
+      void run(async () => {
+        const { revoked } = await removeMachine(machine.id);
+        if (!revoked) toast.warning(t('settings.machines.removedWithoutRevocation', { name: machine.name }));
+        return () => null;
+      });
+    }
+    if (dialog === 'rename' && name.trim()) {
+      void run(async () => {
+        const next = name.trim();
+        await updateMachine(machine.id, { name: next });
+        return (previous) => previous && { ...previous, name: next };
+      });
+    }
+  };
+
+  return (
+    <Collapsible>
+      <div className="flex items-center gap-2 py-1.5">
+        <CollapsibleTrigger
+          disabled={machine.projects === null}
+          className="group min-h-11 min-w-0 flex-1 justify-start gap-2 px-0 hover:bg-transparent"
+        >
+          <Icon name="arrow-right-s" className="size-4 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90 rtl:group-data-[panel-open]:-rotate-90 group-disabled:invisible" />
+          <span className="min-w-0 space-y-0.5">
+            <span className="flex items-center gap-2">
+              <span dir="auto" className="truncate typography-ui-label" title={machine.name}>{machine.name}</span>
+              <span className={cn('shrink-0 rounded px-1.5 typography-micro', reachTone[machine.reach])}>
+                {t(`settings.machines.reach.${machine.reach}`)}
+              </span>
+            </span>
+            <span className="block truncate typography-meta text-muted-foreground" title={error && details ? `${error} · ${details}` : error ?? details}>
+              {error && <span className="text-[var(--status-error-text)]" dir="auto">{error}{details && ' · '}</span>}
+              <bdi>{details}</bdi>
+            </span>
+          </span>
+        </CollapsibleTrigger>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" disabled={busy} aria-label={t('settings.machines.actions', { name: machine.name })}>
+              <Icon name="more" className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => { setName(machine.name); setDialog('rename'); }}>{t('settings.machines.rename')}</DropdownMenuItem>
+            <DropdownMenuCheckboxItem
+              checked={machine.auto}
+              onCheckedChange={(auto) => void run(async () => {
+                await updateMachine(machine.id, { auto });
+                return (previous) => previous && { ...previous, auto };
+              })}
+            >
+              <span>
+                <span className="block">{t('settings.machines.auto')}</span>
+                <span className="block max-w-48 typography-meta text-muted-foreground">{t('settings.machines.autoInfo')}</span>
+              </span>
+            </DropdownMenuCheckboxItem>
+            {!online && (
+              <DropdownMenuItem onClick={() => void run(async () => {
+                const { node } = await retryMachine(machine.id);
+                return () => node;
+              })}>{t('settings.machines.retry')}</DropdownMenuItem>
+            )}
+            {openUrl && <DropdownMenuItem onClick={() => void openExternalUrl(openUrl)}>{t('settings.machines.open')}</DropdownMenuItem>}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
+              {t('settings.machines.remove')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {machine.projects && (
+        <CollapsibleContent className="space-y-1.5 pb-2 ps-6">
+          {machine.projects.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.projects.empty')}</p>}
+          {machine.projects.map((project) => (
+            <div key={project.directory} className="flex items-baseline gap-2">
+              <span dir="auto" title={project.name} className="truncate typography-ui-label">{project.name}</span>
+              {project.identity && <span dir="auto" title={project.identity} className="truncate typography-meta text-muted-foreground">{project.identity}</span>}
+            </div>
+          ))}
+        </CollapsibleContent>
+      )}
+      <Dialog open={dialog !== null} onOpenChange={(open) => { if (!open && !busy) setDialog(null); }}>
+        <DialogContent className="sm:max-w-md" showCloseButton={!busy}>
+          <DialogHeader>
+            <DialogTitle>{dialog === 'remove' ? t('settings.machines.removeTitle', { name: machine.name }) : t('settings.machines.rename')}</DialogTitle>
+            {dialog === 'remove' && <DialogDescription>{t('settings.machines.removeDescription')}</DialogDescription>}
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={submit}>
+            {dialog === 'rename' && (
+              <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
+              <Button type="submit" variant={dialog === 'remove' ? 'destructive' : 'default'} disabled={busy || (dialog === 'rename' && !name.trim())}>
+                {dialog === 'remove' ? t('settings.machines.remove') : t('settings.machines.save')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </Collapsible>
+  );
+}
