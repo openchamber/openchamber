@@ -1066,6 +1066,7 @@ that deletes the tunnels the page never read.
 - Failed account-list reads preserve an identity's stored account. Only explicit selection changes it; public author writes leave private migration fields to the server.
 - Managed SSH references stay opaque and display only safe labels. Mounting preserves the saved key; a runtime switch clears a reference belonging to another machine.
 - SSH key fields are omitted for other transports. Transport authentication and commit signing remain independent.
+- The Git identity editor stays mounted between opens. It reads the stored profile each time it opens and works on that copy, so a store update while it is open leaves the user's edits and stored account in place.
 - Re-authentication adds a credential because existing bindings must keep their original credential. Short handles appear only when otherwise identical rows need distinguishing.
 - Stale-address and questionable-account grants remain unresolved in the endpoint editor. The System identity uses effective bindings and reaches every remote through machine Git.
 - Submodule and LFS grants require an identity with an account and transport, excluding legacy identities without them. The repository identity is proposed only for its own instance, including a separate SSH host; another host requires an explicit choice.
