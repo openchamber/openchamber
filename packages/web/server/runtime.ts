@@ -195,7 +195,7 @@ import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { createSpacesHost } from './lib/spaces/host.js';
 import { machineWorkExtension } from './lib/machine-work/extension.js';
-import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients, stampOwnTurn } from './lib/nodes/wiring.js';
+import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients, stampOwnTurn, subscribeMachineTurnEnds } from './lib/nodes/wiring.js';
 import { refuseNodeDirectory } from './lib/nodes/paths.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
 import { readIdleStopSetting, startIdleStop } from './lib/spaces/idle-stop.js';
@@ -1072,7 +1072,7 @@ const notificationTriggerRuntime = createNotificationTriggerRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   readSessionMetadata: readStoredSessionMetadata,
-  getSpacesHost: () => spacesHost, openRemoteFetch: openMachineFetch, gateTurnPush: gateMachinePush,
+  getSpacesHost: () => spacesHost, openRemoteFetch: openMachineFetch, gateTurnPush: gateMachinePush, subscribeRemoteTurnEnds: subscribeMachineTurnEnds,
   isInAutoReview: (sessionId, turnEndedAt) => autoReviewRuntime.speaksFor(sessionId, turnEndedAt),
   deliverToExtensionChannels: (delivery) => extensionNotificationChannels.deliver(delivery),
 });
@@ -2705,7 +2705,7 @@ async function main(options: WebUiServerOptions = {}) {
   uiAuthController = bootstrapResult.uiAuthController;
   app.use(spaceArchive.guard);
   app.use(machines.routeRemotes((req, res, next) => (spacesHost ? spacesHost.middleware(req, res, next) : next())));
-  server.prependListener('upgrade', machines.guardUpgrade((...args) => { spacesHost?.upgradeHandler(...args); }));
+  server.prependListener('upgrade', machines.routeUpgrades({ uiAuthController, isRequestOriginAllowed }, (...args) => { spacesHost?.upgradeHandler(...args); }));
   const startSpacesHost = (host: NonNullable<typeof spacesHost>) => {
     host.prepareUpgrades({ uiAuthController, isRequestOriginAllowed });
     void host.startEvents(globalMessageStreamHub, { broadcastUiEvent: (event) => broadcastOpenChamberUiEvent(event, { remote: true }) }).catch((error) => {

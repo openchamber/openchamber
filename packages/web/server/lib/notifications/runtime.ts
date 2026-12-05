@@ -10,6 +10,7 @@ import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadata
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
 import { createPluginPush } from './plugin-push.js';
+import { gatedPush, isPushOnly, remoteTurnTrigger, type TurnPushDependencies } from './turn-push.js';
 import { createPushFanout, type NotificationKind, type PushOptions, type TriggerPushPayload } from './push-fanout.js';
 import type { createNotificationTemplateRuntime, NotificationTemplateEvent, NotificationTemplateInfo } from './template-runtime.js';
 import type { createNotificationEmitterRuntime } from './emitter-runtime.js';
@@ -113,7 +114,7 @@ interface NotificationTriggerSettings extends NotificationMessageSettings {
   notifyOnPullRequests?: JsonField;
 }
 
-export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
+export interface NotificationTriggerDependencies extends TurnPushDependencies, Pick<TemplateRuntime,
   'buildTemplateVariables' | 'extractLastMessageText' | 'fetchLastAssistantMessageText'
   | 'resolveNotificationTemplate' | 'shouldApplyResolvedTemplateMessage'>,
   Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> {
@@ -134,7 +135,6 @@ export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
   } | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   openRemoteFetch?: ((remoteKey: string) => TriggerSource['fetchImpl'] | null) | null;
-  gateTurnPush?: ((sessionId: string, remoteKey: string | null, turnStamp: JsonField) => Promise<(() => Promise<void>) | null>) | null;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
   getIsWindowFocused?: WindowFocusResolver | null;
 }
@@ -187,7 +187,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
     readSessionMetadata = null,
-    getSpacesHost = () => null, openRemoteFetch = null, gateTurnPush = null,
+    getSpacesHost = () => null, openRemoteFetch = null, gateTurnPush = null, subscribeRemoteTurnEnds = null,
     isInAutoReview = () => false,
     deliverToExtensionChannels = null,
   } = deps;
@@ -582,7 +582,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
     if ((payload.type === 'session.idle' || payload.type === 'session.error') && sessionId) {
       const turnEndedAt = Date.now();
-      if (payload.type === 'session.idle' && await isPausedForSubagents(sessionId, spaceId)) {
+      if (payload.type === 'session.idle' && !isPushOnly(payload) && await isPausedForSubagents(sessionId, spaceId)) {
         return;
       }
       const error = payload.properties?.error;
@@ -646,7 +646,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
         const now = Date.now();
         const lastAt = lastReadyNotificationAt.get(sessionId) ?? 0;
-        if (now - lastAt < PUSH_READY_COOLDOWN_MS) {
+        if (!isPushOnly(payload) && now - lastAt < PUSH_READY_COOLDOWN_MS) {
           return;
         }
         lastReadyNotificationAt.set(sessionId, now);
@@ -704,7 +704,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
         if (!isClaimCurrent(readyTag, claim)) return;
 
-        if (settings.nativeNotificationsEnabled) {
+        if (settings.nativeNotificationsEnabled && !isPushOnly(payload)) {
           const notificationPayload = {
             title,
             body,
@@ -718,8 +718,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        const afterPush = gateTurnPush ? await gateTurnPush(sessionId, spaceId, payload.properties?.turnMessage) : async () => undefined;
-        if (afterPush) await fanoutPush(
+        await gatedPush(gateTurnPush, { sessionId, remoteKey: spaceId, stamp: payload.properties?.turnMessage, kind: 'ready' }, () => fanoutPush(
           {
             title,
             body,
@@ -735,8 +734,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             },
           },
           { requireNoSse: true },
-        ).then((sent) => (sent ? afterPush() : undefined));
-        sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
+        ));
+        if (!isPushOnly(payload)) sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
 
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId) {
@@ -749,7 +748,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
         const now = Date.now();
         const lastAt = lastErrorNotificationAt.get(sessionId) ?? 0;
-        if (now - lastAt < PUSH_READY_COOLDOWN_MS) return;
+        if (!isPushOnly(payload) && now - lastAt < PUSH_READY_COOLDOWN_MS) return;
         lastErrorNotificationAt.set(sessionId, now);
 
         if (settings.notificationMode !== 'always' && getIsWindowFocused?.()) {
@@ -798,7 +797,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
         if (!isClaimCurrent(errorTag, claim)) return;
 
-        if (settings.nativeNotificationsEnabled) {
+        if (settings.nativeNotificationsEnabled && !isPushOnly(payload)) {
           const notificationPayload = {
             title,
             body,
@@ -812,7 +811,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        await fanoutPush(
+        await gatedPush(gateTurnPush, { sessionId, remoteKey: spaceId, stamp: payload.properties?.turnMessage, kind: 'error' }, () => fanoutPush(
           {
             title,
             body,
@@ -828,8 +827,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             },
           },
           { requireNoSse: true },
-        );
-        sendToChannels({ kind: 'error', title, body, tag: `error-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
+        ));
+        if (!isPushOnly(payload)) sendToChannels({ kind: 'error', title, body, tag: `error-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
 
       return;
@@ -1204,6 +1203,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }, wait);
     batch.timer.unref?.();
   };
+
+  subscribeRemoteTurnEnds?.((turnEnd) => { const { payload, spaceId } = remoteTurnTrigger(turnEnd); void maybeSendPushForTrigger(payload, { spaceId }); });
 
   return {
     notifyShareAnswer,

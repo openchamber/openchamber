@@ -70,11 +70,12 @@ const start = ({ route = 'ssh' } = {}) => {
   const injected = waiter();
   const ui = waiter();
   const local = [];
+  const turnEnds = waiter();
   hub.subscribeEvent((event) => injected.push(event), { remotes: true });
   hub.subscribeEvent((event) => local.push(event));
-  const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), logger: { warn: () => undefined }, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
+  const events = createNodeEventSources({ host, sessions, hub, broadcastUiEvent: (event) => ui.push(event), onTurnEnd: (nodeId, turnEnd) => turnEnds.push({ nodeId, ...turnEnd }), logger: { warn: () => undefined }, stallTimeoutMs: 0, stateStallTimeoutMs: 0 });
   close = () => events.close();
-  return { events, streams, injected, ui, local, statuses, control };
+  return { events, streams, injected, ui, local, statuses, control, turnEnds, sessions };
 };
 
 describe('createNodeEventSources', () => {
@@ -115,6 +116,18 @@ describe('createNodeEventSources', () => {
     send(streams.control, { type: 'openchamber:node.status', properties: { v: 1, slots: { total: 1, busy: 0, free: 1 } } });
     await ui.next((event) => event.type === 'openchamber:node-status');
     expect(statuses).toHaveLength(1);
+  });
+
+  it('takes a machine\'s turn end for a session it speaks for, and drops one for a hub session', async () => {
+    const { events, streams, ui, turnEnds, sessions } = start();
+    await events.follow();
+    await ui.next((event) => event.type === 'openchamber:node-queue-stream');
+    sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
+    const turnEnd = (sessionID) => ({ type: 'openchamber:node.turn-end', properties: { sessionID, messageID: 'msg_1', turnID: 'turn_1', kind: 'error', hub: 'hub-server-id' } });
+    send(streams.control, turnEnd('ses_hub'));
+    send(streams.control, turnEnd('ses_machine'));
+    const taken = await turnEnds.next(() => true);
+    expect(taken).toEqual({ nodeId: NODE, sessionId: 'ses_machine', messageId: 'msg_1', turnId: 'turn_1', kind: 'error', hub: 'hub-server-id' });
   });
 
   it('opens no streams for a relay-only machine nobody wants', async () => {

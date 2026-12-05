@@ -13,6 +13,7 @@ const CLIENT_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
 const OWN_STATE_ROUTES = new Set(['/api/session', '/api/event', '/api/global/event', '/api/openchamber/events', '/api/sessions/status']);
 const SPACE_PREFIX = '/api/spaces/';
 const HUB_MEMORY = 256;
+const PENDING_UPGRADE_PATH = '/api/openchamber/nodes/socket-pending';
 
 export const NO_TRANSIT = { status: 400, code: 'no_transit', message: 'A hub may reach this machine\'s own sessions only, not another machine or a space through it.' };
 
@@ -78,14 +79,32 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
     });
   };
 
+  const refuseSocket = (socket: Duplex) => {
+    socket.write(`HTTP/1.1 ${NO_TRANSIT.status} Bad Request\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ error: NO_TRANSIT.message, code: NO_TRANSIT.code })}`);
+    socket.destroy();
+  };
+
   const guardUpgrade = (inner: UpgradeListener): UpgradeListener => (req, socket, head) => {
     const token = bearerOf(req);
-    if (token !== null && knownHubs.has(fingerprint(token)) && namesAnotherUpstream(req, new URL(req.url ?? '/', 'http://localhost'))) {
-      socket.write(`HTTP/1.1 ${NO_TRANSIT.status} Bad Request\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n${JSON.stringify({ error: NO_TRANSIT.message, code: NO_TRANSIT.code })}`);
-      socket.destroy();
+    if (token === null || !namesAnotherUpstream(req, new URL(req.url ?? '/', 'http://localhost'))) {
+      inner(req, socket, head);
       return;
     }
-    inner(req, socket, head);
+    if (knownHubs.has(fingerprint(token))) {
+      refuseSocket(socket);
+      return;
+    }
+    const requested = req.url;
+    req.url = PENDING_UPGRADE_PATH;
+    socket.on('error', () => undefined);
+    void identify(req).then((isHub) => {
+      if (isHub) {
+        refuseSocket(socket);
+        return;
+      }
+      req.url = requested;
+      inner(req, socket, head);
+    });
   };
 
   return { middleware, guardUpgrade, identify };

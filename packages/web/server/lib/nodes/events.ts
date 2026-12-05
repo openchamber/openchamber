@@ -9,6 +9,8 @@ import { createUpstreamEventSources } from '../upstreams/event-sources.js';
 import { failureCode } from './errors.js';
 import type { NodeReach } from './host.js';
 import { adaptEventPayload, eventDirectoryOf, nodeKeyOf } from './paths.js';
+import { TURN_END_EVENT } from './push-rule.js';
+import type { TurnEnd } from './push-rule.js';
 import type { NodeRecord, NodeRoute } from './registry.js';
 import type { NodeSessions } from './sessions.js';
 import { upstreamKeyOfNode } from './sessions.js';
@@ -27,6 +29,10 @@ const SYNC_INTERVAL_MS = 15_000;
 
 const typeOf = (payload: JsonValue) => (isJsonObject(payload) && isString(payload.type) ? payload.type : null);
 const statusEventSchema = z.object({ type: z.literal(NODE_STATUS_EVENT), properties: z.unknown() });
+const turnEndEventSchema = z.object({
+  type: z.literal(TURN_END_EVENT),
+  properties: z.object({ sessionID: z.string().min(1), messageID: z.string().min(1), turnID: z.string().min(1), kind: z.enum(['ready', 'error']), hub: z.string().min(1) }),
+});
 
 export interface NodeEventsHost {
   known(): Promise<NodeRecord[]>;
@@ -44,12 +50,13 @@ export interface NodeUiEvent {
   properties: { [key: string]: JsonValue };
 }
 
-export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, onOutbox = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
+export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, onOutbox = () => undefined, onTurnEnd = () => undefined, logger = console, now = Date.now, stallTimeoutMs, stateStallTimeoutMs = UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, setTimer = setInterval, clearTimer = clearInterval }: {
   host: NodeEventsHost;
   sessions: Pick<NodeSessions, 'index' | 'forget'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent' | 'subscribeEvent'>;
   broadcastUiEvent: (event: NodeUiEvent) => void;
   onOutbox?: (nodeId: string) => void;
+  onTurnEnd?: (nodeId: string, turnEnd: TurnEnd) => void | Promise<void>;
   logger?: { warn?: (message: string) => void };
   now?: () => number;
   stallTimeoutMs?: TimeoutMs | undefined;
@@ -104,6 +111,15 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
     broadcastUiEvent({ type: AUTO_REVIEW_UPDATED, properties: { revision, originalSessionID, directory: key, run: keyedRun, nodeId } });
   };
 
+  const forwardTurnEnd = (nodeId: string, payload: JsonValue) => {
+    const parsed = turnEndEventSchema.safeParse(payload);
+    if (!parsed.success) return;
+    const { sessionID, messageID, turnID, kind, hub: hubServerId } = parsed.data.properties;
+    if (!speaksFor(nodeId, 'a turn end', sessionID, null)) return;
+    Promise.resolve(onTurnEnd(nodeId, { sessionId: sessionID, messageId: messageID, turnId: turnID, kind, hub: hubServerId }))
+      .catch((error) => logger.warn?.(`[nodes] a turn end of machine ${nodeId} was not handled: ${failureCode(error) ?? 'error'}`));
+  };
+
   const sources = createUpstreamEventSources({
     logTag: '[nodes]',
     describe: (nodeId) => `machine ${nodeId}`,
@@ -146,6 +162,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
             broadcastUiEvent({ type: 'openchamber:node-status', properties: { nodeId } });
           }
         } else if (type === DISPATCH_OUTBOX_EVENT) onOutbox(nodeId);
+        else if (type === TURN_END_EVENT) forwardTurnEnd(nodeId, payload);
       },
     },
   });

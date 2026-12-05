@@ -88,4 +88,19 @@ describe('no transit', () => {
     listener({ url: '/api/terminal/ws?directory=/home/me', headers: { authorization: `Bearer ${HUB_TOKEN}` } }, socket, Buffer.alloc(0));
     expect(passed).toHaveLength(1);
   });
+
+  it('refuses an upgrade naming another machine from a hub token it has not seen yet, and passes a phone\'s on', async () => {
+    const fresh = createNoTransitGuard({ hubOfToken: async (token) => (token === HUB_TOKEN ? { hubServerId: 'hub-server-id-0001' } : null) });
+    const upgrade = (token) => new Promise((resolve) => {
+      const written = [];
+      const socket = Object.assign(new EventEmitter(), {
+        write: (text) => { written.push(text); },
+        destroy: () => resolve({ refused: written.join('').includes('no_transit') }),
+      });
+      const req = { url: '/api/terminal/ws?directory=/nodes/a1b2c3d4e5f6/x', headers: { authorization: `Bearer ${token}` } };
+      fresh.guardUpgrade((passed) => resolve({ refused: false, url: passed.url }))(req, socket, Buffer.alloc(0));
+    });
+    expect(await upgrade(HUB_TOKEN)).toEqual({ refused: true });
+    expect(await upgrade(PHONE_TOKEN)).toEqual({ refused: false, url: '/api/terminal/ws?directory=/nodes/a1b2c3d4e5f6/x' });
+  });
 });

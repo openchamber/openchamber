@@ -193,5 +193,8 @@ describe('createNodeSessions', () => {
     clock += 31_000;
     expect(await sessions.confirmHolder('s1')).toBe(A);
     expect(asked).toBe(2);
+    sessions.forgetInconclusiveOwners();
+    expect(await sessions.confirmHolder('s1')).toBe(A);
+    expect(asked).toBe(3);
   });
 });

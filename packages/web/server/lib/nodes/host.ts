@@ -8,6 +8,7 @@ import { chooseRoute } from './route-choice.js';
 import { createRelayTunnels } from './routes/relay.js';
 import type { RelayTunnels } from './routes/relay.js';
 import { openRouteConnection, parseJsonAnswer, sendToNode } from './transport.js';
+import type { SocketTarget } from './upstream-socket.js';
 import type { RouteConnection, RouteContext, StreamRequest } from './transport.js';
 
 const PROBE_TIMEOUT_MS = 5_000;
@@ -403,6 +404,14 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return connection.request({ ...rest, headers: { ...headers, authorization: `Bearer ${token}` } });
   };
 
+  const openSocket = async (nodeId: string, target: Omit<SocketTarget, 'headers'>) => {
+    const connection = await currentConnection(nodeId);
+    if (!connection) throw new NodeError('node_unreachable', 'The machine cannot be reached right now');
+    const token = await registry.tokenOf(nodeId);
+    if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
+    return connection.openSocket({ ...target, headers: { authorization: `Bearer ${token}` } });
+  };
+
   const hostOf = (nodeId: string) => {
     const state = states.get(nodeId);
     const node = known.nodes.find((entry) => entry.id === nodeId);
@@ -455,7 +464,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     known: readKnown,
     isKnown: async (nodeId: string) => (await readKnown()).some((entry) => entry.id === nodeId),
     reachOf: (nodeId: string) => states.get(nodeId)?.reach ?? null,
-    request, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, onChange,
+    request, openSocket, hostOf, want, isWanted, setControlConnected, acceptStatus, liveOf, onChange,
     tokenOf: (nodeId: string) => registry.tokenOf(nodeId),
     isBlocked,
   };

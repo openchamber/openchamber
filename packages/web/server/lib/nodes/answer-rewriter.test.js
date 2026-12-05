@@ -39,26 +39,33 @@ describe('createAnswerRewriter', () => {
     }
   });
 
-  it('rewrites each line of a line-delimited answer on its own, and passes a malformed line unchanged once warned', async () => {
-    const lines = [
-      JSON.stringify({ directory: '/a', status: { files: [{ path: 'x' }] } }),
+  const runLines = async (text, size, maxCaptured) => {
+    let warned = 0;
+    const out = [];
+    await pipeline(Readable.from(splitEvery(text, size)), createLineRewriter([['directory']], (value) => `/nodes/n${value}`, () => { warned += 1; }, maxCaptured), async function* collect(source) {
+      for await (const chunk of source) out.push(String(chunk));
+    });
+    return { lines: out.join('').split('\n').filter(Boolean), warned };
+  };
+
+  it('rewrites the directory of each line as it streams, and answers a line it cannot finish with an error for its directory', async () => {
+    const big = 'é'.repeat(20_000);
+    const text = [
+      JSON.stringify({ directory: '/a', status: { files: [{ path: 'x' }], note: big } }),
       '{"directory": "/broken", "status": "unterminated',
       JSON.stringify({ directory: '/b "q"', error: 'e' }),
       'also not json',
       JSON.stringify({ directory: '/c' }),
-    ].join('\n') + '\n';
-    for (const size of [3, 1000]) {
-      let warned = 0;
-      const out = [];
-      await pipeline(Readable.from(splitEvery(lines, size)), createLineRewriter([['directory']], (value) => `/nodes/n${value}`, () => { warned += 1; }), async function* collect(source) {
-        for await (const chunk of source) out.push(String(chunk));
-      });
-      const result = out.join('').split('\n');
-      expect(JSON.parse(result[0])).toEqual({ directory: '/nodes/n/a', status: { files: [{ path: 'x' }] } });
-      expect(result[1]).toBe('{"directory": "/broken", "status": "unterminated');
-      expect(JSON.parse(result[2])).toEqual({ directory: '/nodes/n/b "q"', error: 'e' });
-      expect(result[3]).toBe('also not json');
-      expect(JSON.parse(result[4])).toEqual({ directory: '/nodes/n/c' });
+    ].join('\n');
+    for (const size of [3, 1000, 1_000_000]) {
+      const { lines, warned } = await runLines(text, size);
+      const parsed = lines.map((line) => { try { return JSON.parse(line); } catch { return line; } });
+      expect(parsed[0]).toEqual({ directory: '/nodes/n/a', status: { files: [{ path: 'x' }], note: big } });
+      expect(typeof parsed[1]).toBe('string');
+      expect(parsed[2]).toEqual({ directory: '/nodes/n/broken', error: expect.any(String), code: 'node_answer_unreadable' });
+      expect(parsed[3]).toEqual({ directory: '/nodes/n/b "q"', error: 'e' });
+      expect(parsed[4]).toBe('also not json');
+      expect(parsed[5]).toEqual({ directory: '/nodes/n/c' });
       expect(warned).toBe(1);
     }
   });
@@ -69,20 +76,16 @@ describe('createAnswerRewriter', () => {
     expect(out).toEqual({ projects: [{ directory: '/nodes/n/p', root: null, worktrees: [{ path: '/nodes/n/w', head: 'h' }], status: { path: '/keep' } }] });
   });
 
-  it('treats a long line the same however it is cut: rewritten up to the cap, passed whole beyond it', async () => {
-    const short = JSON.stringify({ directory: '/a', pad: 'x'.repeat(40) });
-    const long = JSON.stringify({ directory: '/b', pad: 'y'.repeat(200) });
-    const text = `${short}\n${long}\n`;
-    for (const size of [5, 64, 120, text.length]) {
-      const out = [];
-      let warned = 0;
-      await pipeline(Readable.from(splitEvery(text, size)), createLineRewriter([['directory']], (value) => `/nodes/n${value}`, () => { warned += 1; }, 100), async function* collect(source) {
-        for await (const chunk of source) out.push(String(chunk));
-      });
-      const [first, second] = out.join('').split('\n');
-      expect(JSON.parse(first).directory).toBe('/nodes/n/a');
-      expect(second).toBe(long);
+  it('rewrites a line of any length, holding only the directory it rewrites, and leaves a directory over the cap as it is', async () => {
+    const long = JSON.stringify({ directory: '/a', pad: 'y'.repeat(300_000) });
+    const tooLong = JSON.stringify({ directory: `/${'d'.repeat(200)}`, pad: 'z' });
+    for (const size of [7, 4096, 1_000_000]) {
+      const { lines, warned } = await runLines(`${long}\n${tooLong}\n`, size, 100);
+      expect(JSON.parse(lines[0]).directory).toBe('/nodes/n/a');
+      expect(JSON.parse(lines[0]).pad).toHaveLength(300_000);
+      expect(lines[1]).toBe(tooLong);
       expect(warned).toBe(1);
+      expect(lines).toHaveLength(2);
     }
   });
 });

@@ -1,6 +1,8 @@
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
 import { Readable } from 'node:stream';
 
+import { z } from 'zod';
+
 import { isEnterpriseMode } from '../../enterprise-mode.js';
 import { pinnedRelayUrl } from '../../relay/service.js';
 import { RelayClientCloseCode, createRelayTunnelClient, openGlobalWebSocket } from '../../relay/tunnel-client.js';
@@ -8,9 +10,13 @@ import type { RelayTunnelClient, RelayTunnelClientOptions, RelayTunnelStatus } f
 import { NodeError, failureMessage } from '../errors.js';
 import type { RelayRoute } from '../registry.js';
 import type { RouteConnection, StreamAnswer, StreamRequest } from '../transport.js';
+import { openRelayUpstream } from '../upstream-socket.js';
+import type { SocketTarget } from '../upstream-socket.js';
 
 const IDLE_RETIRE_MS = 5 * 60_000;
 const TERMINAL_HOLD_MS = 60_000;
+const URL_TOKEN_PATH = '/auth/url-token';
+const urlTokenSchema = z.object({ token: z.string().min(1) });
 const HOP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'content-length', 'transfer-encoding', 'upgrade']);
 
 interface Tunnel {
@@ -170,9 +176,35 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
     }
   };
 
+  const urlTokenOf = async (client: RelayTunnelClient, headers: OutgoingHttpHeaders) => {
+    const answer = await client.fetch(URL_TOKEN_PATH, { method: 'POST', headers: { ...flatHeaders(headers), 'content-type': 'application/json' }, body: '{}' });
+    if (!answer.ok) {
+      await answer.body?.cancel();
+      return null;
+    }
+    return urlTokenSchema.safeParse(await answer.json().catch(() => null)).data?.token ?? null;
+  };
+
+  const openSocket = (route: RelayRoute) => async (target: SocketTarget) => {
+    const { client, release } = acquire(route);
+    try {
+      const token = await urlTokenOf(client, target.headers);
+      const separator = target.pathWithQuery.includes('?') ? '&' : '?';
+      const path = token === null ? target.pathWithQuery : `${target.pathWithQuery}${separator}oc_url_token=${encodeURIComponent(token)}`;
+      const socket = await openRelayUpstream(() => client.openWebSocket(path, target.protocols));
+      socket.onClose(release);
+      return socket;
+    } catch (error) {
+      release();
+      if (error instanceof NodeError) throw error;
+      throw describeFailure(error, client.getStatus());
+    }
+  };
+
   const connection = (route: RelayRoute): RouteConnection => ({
     host: new URL(route.relayUrl).host,
     request: request(route),
+    openSocket: openSocket(route),
     close: () => undefined,
   });
 

@@ -232,7 +232,9 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
     readAt.delete(nodeId);
   };
 
-  return { index, mergeSessionList, holderOf, confirmHolder, forget };
+  const forgetInconclusiveOwners = () => { unknownUntil.clear(); };
+
+  return { index, mergeSessionList, holderOf, confirmHolder, forgetInconclusiveOwners, forget };
 }
 
 export type NodeSessions = ReturnType<typeof createNodeSessions>;

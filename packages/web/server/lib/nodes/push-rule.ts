@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { isString } from '../event-stream/guards.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import { hubServerIdOfRequest } from '../upstreams/own-origin.js';
-import { turnMessageOfStamp } from './turn-messages.js';
-import type { EnqueueWatch } from './turn-messages.js';
+import { turnOfStamp } from './turn-messages.js';
+import type { Admission, EnqueueWatch } from './turn-messages.js';
 
 export const MACHINE_PUSH_WAIT_MS = 30_000;
 
@@ -13,19 +13,22 @@ export const MAX_TURN_MARKS = 20;
 const markSchema = z.object({
   hub: z.string().min(1),
   notified: z.enum(['hub', 'machine']).nullish().catch(null),
+  turn: z.string().nullish().catch(null),
   at: z.number().optional().catch(undefined),
 });
 const metadataSchema = z.object({
   openchamber: z.object({ via: z.record(z.string(), z.unknown()).nullish().catch(null) }).passthrough().nullish().catch(null),
 }).passthrough();
+const hubTurnSchema = z.object({ hubTurn: z.object({ messageID: z.string().min(1), turnID: z.string().min(1) }) });
 
 export type Via = {
   hub: string;
   messageId: string;
   notified: 'hub' | 'machine' | null;
+  turn: string | null;
 };
 
-type MarkPatch = { hub?: string; notified?: 'hub' | 'machine' | null; at?: number } | null;
+type MarkPatch = { hub?: string; notified?: 'hub' | 'machine' | null; turn?: string; at?: number } | null;
 export type ViaPatch = { openchamber: { via: { [messageId: string]: MarkPatch } } };
 
 const marksOf = <Metadata,>(metadata: Metadata) => {
@@ -35,7 +38,7 @@ const marksOf = <Metadata,>(metadata: Metadata) => {
 
 export const viaOf = <Metadata,>(metadata: Metadata, messageId: string): Via | null => {
   const mark = markSchema.safeParse(marksOf(metadata)[messageId]);
-  return mark.success ? { hub: mark.data.hub, messageId, notified: mark.data.notified ?? null } : null;
+  return mark.success ? { hub: mark.data.hub, messageId, notified: mark.data.notified ?? null, turn: mark.data.turn ?? null } : null;
 };
 
 export const admissionPatch = <Metadata,>(metadata: Metadata, messageId: string, hub: string, now: number): ViaPatch => {
@@ -49,46 +52,54 @@ export const admissionPatch = <Metadata,>(metadata: Metadata, messageId: string,
   return { openchamber: { via } };
 };
 
-export const deliveryPatch = (messageId: string, notified: 'hub' | 'machine'): ViaPatch => ({ openchamber: { via: { [messageId]: { notified } } } });
+export const deliveryPatch = (messageId: string, notified: 'hub' | 'machine', turnId: string): ViaPatch => ({ openchamber: { via: { [messageId]: { notified, turn: turnId } } } });
 
-export const isUndelivered = <Metadata,>(metadata: Metadata, messageId: string) => viaOf(metadata, messageId)?.notified === null;
+export const deliverOnce = (messageId: string, notified: 'hub' | 'machine', turnId: string) => <Metadata,>(current: Metadata): ViaPatch | null => {
+  const via = viaOf(current, messageId);
+  return via !== null && via.turn !== turnId ? deliveryPatch(messageId, notified, turnId) : null;
+};
 
-export const deliverOnce = (messageId: string, notified: 'hub' | 'machine') => <Metadata,>(current: Metadata): ViaPatch | null => (
-  isUndelivered(current, messageId) ? deliveryPatch(messageId, notified) : null
-);
+export const isAcknowledged = (via: Via | null, turnId: string) => via !== null && via.notified === 'hub' && via.turn === turnId;
 
 const DELIVERY_ATTEMPTS = 3;
 
-export const deliverOnRemote = async <Metadata,>({ messageId, read, compareAndSet }: {
+export const deliverOnRemote = async <Metadata,>({ messageId, turnId, hub, read, compareAndSet }: {
   messageId: string;
+  turnId: string;
+  hub: string;
   read: () => Promise<Metadata>;
   compareAndSet: (expected: Metadata, patch: ViaPatch) => Promise<{ conflict: boolean }>;
 }) => {
   for (let attempt = 0; attempt < DELIVERY_ATTEMPTS; attempt += 1) {
     const current = await read();
-    if (!isUndelivered(current, messageId)) return;
-    if (!(await compareAndSet(current, deliveryPatch(messageId, 'hub'))).conflict) return;
+    const via = viaOf(current, messageId);
+    if (via === null || via.hub !== hub || via.turn === turnId) return;
+    if (!(await compareAndSet(current, deliveryPatch(messageId, 'hub', turnId))).conflict) return;
   }
   throw new Error('the mark kept changing');
 };
 
-export type PushDecision = 'send' | 'skip' | 'wait';
+export type TurnKind = 'ready' | 'error';
 
-export const decideTurnPush = ({ side, via, ownServerId }: { side: 'hub' | 'machine'; via: Via | null; ownServerId: string | null }): PushDecision => {
-  if (side === 'hub') return via !== null && ownServerId !== null && via.hub === ownServerId && via.notified === null ? 'send' : 'skip';
-  if (via === null) return 'send';
-  return via.notified === null ? 'wait' : 'skip';
-};
+export interface TurnEnd {
+  sessionId: string;
+  messageId: string;
+  turnId: string;
+  kind: TurnKind;
+  hub: string;
+}
+
+export const TURN_END_EVENT = 'openchamber:node.turn-end';
+export const ADMISSION_WAIT_MS = 10_000;
 
 const NODE_KEY_PREFIX = 'node:';
 
 export interface TurnPushGateOptions {
-  ownServerId: () => Promise<string | null>;
   readLocalVia: (sessionId: string, messageId: string) => Promise<Via | null>;
-  markLocal: (sessionId: string, messageId: string) => Promise<void>;
-  readNodeVia: (nodeId: string, sessionId: string, messageId: string) => Promise<Via | null>;
-  markNode: (nodeId: string, sessionId: string, messageId: string) => Promise<void>;
-  recoverTurnMessage: (sessionId: string, nodeId: string | null) => Promise<string | null>;
+  markLocal: (sessionId: string, messageId: string, turnId: string) => Promise<void>;
+  markNode: (nodeId: string, sessionId: string, messageId: string, turnId: string) => Promise<void>;
+  whenAdmitted: (sessionId: string) => Promise<void>;
+  announce: (turnEnd: TurnEnd) => void;
   wait: (ms: number) => Promise<void>;
   logger?: { warn?: (message: string) => void };
 }
@@ -97,39 +108,31 @@ const quiet = (logger: TurnPushGateOptions['logger'], what: string) => <Failure,
   logger?.warn?.(`[nodes] ${what}: ${error instanceof Error ? error.message : 'error'}`);
 };
 
-export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, recoverTurnMessage, wait, logger = console }: TurnPushGateOptions) {
-  const hubSide = async (nodeId: string, sessionId: string, messageId: string) => {
-    let via: Via | null;
-    try {
-      via = await readNodeVia(nodeId, sessionId, messageId);
-    } catch {
-      return null;
-    }
-    if (decideTurnPush({ side: 'hub', via, ownServerId: await ownServerId() }) !== 'send') return null;
-    return () => markNode(nodeId, sessionId, messageId).catch(quiet(logger, `could not mark a push for machine ${nodeId}`));
-  };
-
-  const machineSide = async (sessionId: string, messageId: string) => {
-    const decide = async () => decideTurnPush({ side: 'machine', via: await readLocalVia(sessionId, messageId).catch(() => null), ownServerId: null });
-    const first = await decide();
-    if (first === 'send') return async () => undefined;
-    if (first === 'skip') return null;
+export function createTurnPushGate({ readLocalVia, markLocal, markNode, whenAdmitted, announce, wait, logger = console }: TurnPushGateOptions) {
+  const ownTurn = async <Stamp,>(sessionId: string, stamp: Stamp, kind: TurnKind) => {
+    await Promise.race([whenAdmitted(sessionId), wait(ADMISSION_WAIT_MS)]);
+    const turn = turnOfStamp(stamp);
+    if (turn === null || turn.messageId === null) return async () => undefined;
+    const { messageId, turnId } = turn;
+    const via = await readLocalVia(sessionId, messageId).catch(() => null);
+    if (via === null) return async () => undefined;
+    announce({ sessionId, messageId, turnId, kind, hub: via.hub });
     await wait(MACHINE_PUSH_WAIT_MS);
-    if (await decide() === 'skip') return null;
-    return () => markLocal(sessionId, messageId).catch(quiet(logger, 'could not mark a push sent here'));
+    if (isAcknowledged(await readLocalVia(sessionId, messageId).catch(() => null), turnId)) return null;
+    return () => markLocal(sessionId, messageId, turnId).catch(quiet(logger, 'could not mark a push sent here'));
   };
 
-  const turnMessageOf = async <Stamp,>(sessionId: string, nodeId: string | null, stamp: Stamp) => {
-    const turn = turnMessageOfStamp(stamp);
-    return turn.known ? turn.messageId : recoverTurnMessage(sessionId, nodeId).catch(() => null);
+  const hubTurn = <Stamp,>(nodeId: string, sessionId: string, stamp: Stamp) => {
+    const parsed = hubTurnSchema.safeParse(stamp);
+    if (!parsed.success) return null;
+    const { messageID, turnID } = parsed.data.hubTurn;
+    return () => markNode(nodeId, sessionId, messageID, turnID).catch(quiet(logger, `could not tell machine ${nodeId} that its turn was pushed`));
   };
 
-  return async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp) => {
-    if (remoteKey !== null && !remoteKey.startsWith(NODE_KEY_PREFIX)) return async () => undefined;
-    const nodeId = remoteKey === null ? null : remoteKey.slice(NODE_KEY_PREFIX.length);
-    const turnMessageId = await turnMessageOf(sessionId, nodeId, stamp);
-    if (nodeId === null) return turnMessageId === null ? async () => undefined : machineSide(sessionId, turnMessageId);
-    return turnMessageId === null ? null : hubSide(nodeId, sessionId, turnMessageId);
+  return async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp, kind: TurnKind) => {
+    if (remoteKey === null) return ownTurn(sessionId, stamp, kind);
+    if (remoteKey.startsWith(NODE_KEY_PREFIX)) return hubTurn(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId, stamp);
+    return async () => undefined;
   };
 }
 
@@ -150,9 +153,10 @@ export const promptMessageIdOf = <Body,>(body: Body) => {
   return parsed.success ? parsed.data.id ?? parsed.data.messageID ?? null : null;
 };
 
-export function createViaRecorder({ writeVia, watchEnqueued, logger = console }: {
-  writeVia: (sessionId: string, via: Via) => Promise<void>;
+export function createViaRecorder({ writeVia, watchEnqueued, admit, logger = console }: {
+  writeVia: (sessionId: string, via: { hub: string; messageId: string }) => Promise<void>;
   watchEnqueued: (sessionId: string) => EnqueueWatch;
+  admit: (sessionId: string) => Admission;
   logger?: { warn?: (message: string) => void };
 }): RequestHandler {
   return (req, res, next) => {
@@ -164,22 +168,27 @@ export function createViaRecorder({ writeVia, watchEnqueued, logger = console }:
     }
     const header = req.headers[VIA_MESSAGE_HEADER];
     const named = isString(header) && header.length > 0 ? header : promptMessageIdOf(req.body);
+    const admission = admit(sessionId);
     const watch = named === null ? watchEnqueued(sessionId) : null;
-    const record = (messageId: string | null) => {
-      if (messageId === null) return;
-      writeVia(sessionId, { hub, messageId, notified: null }).catch(quiet(logger, 'could not record who carried a prompt'));
+    const record = async (messageId: string | null) => {
+      if (messageId !== null) await writeVia(sessionId, { hub, messageId }).catch(quiet(logger, 'could not record who carried a prompt'));
     };
     let finished = false;
     res.on('finish', () => {
       finished = true;
       if (res.statusCode < 200 || res.statusCode >= 300) {
         watch?.cancel();
+        admission.done();
         return;
       }
-      if (watch === null) record(named);
-      else void watch.settle().then(record);
+      const recorded = watch === null ? record(named) : watch.settle().then(record);
+      void recorded.finally(admission.done);
     });
-    res.on('close', () => { if (!finished) watch?.cancel(); });
+    res.on('close', () => {
+      if (finished) return;
+      watch?.cancel();
+      admission.done();
+    });
     next();
   };
 }
