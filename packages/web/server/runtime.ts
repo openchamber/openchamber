@@ -187,10 +187,9 @@ import { setHostCallbackRoute } from './lib/guests/host-callback.js';
 import { createOutboundHandles } from './lib/source-control/outbound-handles.js';
 import { createNotificationChannelAccounts, notificationChannelsPersistPath } from './lib/notifications/channel-accounts.js';
 import { createExtensionNotificationChannels } from './lib/notifications/extension-channels.js';
-import { createProjectConfigRuntime } from './lib/projects/project-config.js';
 import { ensureChatsDir, migrateLegacyUserDirs } from './lib/data-dir-migration.js';
-import { createProjectContextRuntime } from './lib/project-context/runtime.js';
-import { createAgentMemoryRuntime } from './lib/agent-memory/runtime.js';
+import { composeProjectStorage } from './lib/project-identity/project-storage.js';
+import { registerProjectIdentityRoutes } from './lib/project-identity/routes.js';
 import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { createSpacesHost } from './lib/spaces/host.js';
@@ -587,6 +586,7 @@ const settingsRuntime = createSettingsRuntime({
     if (!isString(directory)) return;
     void openCodeLifecycleRuntime.noteCurrentDirectory(directory, openCodeTrust.isTrusted).catch(() => {});
   },
+  onProjectsChanged: (projects) => projectIdentityRuntime.reconcile(sanitizeProjectList(projects)),
 });
 
 const readSettingsFromDiskMigrated: typeof settingsRuntime.readSettingsFromDiskMigrated = (...args) => settingsRuntime.readSettingsFromDiskMigrated(...args);
@@ -747,30 +747,13 @@ if (movedUserDirs.length > 0) {
   console.log(`[data-dir] Copied ${movedUserDirs.join(', ')} into ${OPENCHAMBER_USER_CONFIG_ROOT}`);
 }
 
-const projectConfigRuntime = createProjectConfigRuntime({
-  fsPromises,
-  path,
+const {
+  projectIdentityRuntime, projectConfigRuntime, projectContextRuntime, agentMemoryRuntime, storageIdOf, projectIdsSharingStorage, startProjectIdentities,
+} = composeProjectStorage({
+  dataDir: OPENCHAMBER_USER_CONFIG_ROOT,
   projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
-  switchNotesTodosStorage: (projectId, change) => projectContextRuntime.switchNotesTodosStorage(projectId, change),
-});
-
-const projectContextRuntime = createProjectContextRuntime({
-  fsPromises,
-  path,
-  projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
-  resolveSharedPlansDir: (projectId) => projectConfigRuntime.resolveSharedPlansDir(projectId),
-  resolveNotesTodosFile: (projectId) => projectConfigRuntime.resolveNotesTodosFile(projectId),
-  onChanged: (projectId) => broadcastOpenChamberUiEvent({
-    type: 'openchamber:project-context-changed',
-    properties: { projectId },
-  }),
-});
-
-const agentMemoryRuntime = createAgentMemoryRuntime({
-  fsPromises,
-  path,
-  projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
-  userConfigRoot: OPENCHAMBER_USER_CONFIG_ROOT,
+  onContextChanged: (projectId) => broadcastOpenChamberUiEvent({ type: 'openchamber:project-context-changed', properties: { projectId } }),
+  adoptEnvironment: (source, target) => environmentStore.adoptProject(source, target),
 });
 
 const isAgentMemoryEnabled = async () => {
@@ -1647,7 +1630,7 @@ const buildAugmentedPath: typeof serverUtilsRuntime.buildAugmentedPath = (...arg
 const buildManagedOpenCodePath: typeof serverUtilsRuntime.buildManagedOpenCodePath = (...args) => serverUtilsRuntime.buildManagedOpenCodePath(...args);
 
 const savesSecrets = !process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE;
-const environmentStore = createEnvironmentStore({ filePath: path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'environment.json'), savesSecrets });
+const environmentStore = createEnvironmentStore({ filePath: path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'environment.json'), savesSecrets, storageIdOf });
 const listConfiguredProjects = async () => {
   const settings = await readSettingsFromDiskMigrated();
   return sanitizeProjects(settings?.projects || []) ?? [];
@@ -1659,6 +1642,7 @@ const environmentRuntime = composeEnvironmentRuntime({
   commandBaseEnv: () => ({ ...process.env, PATH: buildAugmentedPath() }),
   readOpenCodeServiceEnv: () => readOpenCodeServiceEnv(OPENCODE_CONFIG_DIR),
   isEnterpriseMode: () => isEnterpriseMode(),
+  projectIdsSharing: projectIdsSharingStorage,
 });
 const staticRoutesRuntime = createStaticRoutesRuntime({
   fs,
@@ -2399,6 +2383,7 @@ async function main(options: WebUiServerOptions = {}) {
   });
   await ensureChatsDir({ fsPromises, chatsDir: OPENCHAMBER_CHATS_DIR, warn: (message) => console.warn(`[data-dir] ${message}`) });
   await scheduledChatsScope.refreshRealRoot();
+  await startProjectIdentities(async () => sanitizeProjectList((await readSettingsFromDiskMigrated()).projects));
 
   const requestReachedLanAddress = (req: Request) => {
     const raw = isString(req?.socket?.localAddress) ? req.socket.localAddress : '';
@@ -2812,6 +2797,7 @@ async function main(options: WebUiServerOptions = {}) {
 
   quietCompaction.registerRoutes(app);
   sessionIndexRuntime.registerRoutes(app);
+  registerProjectIdentityRoutes(app, { projectIdentityRuntime });
   registerSessionProjectRoutes(app, {
     validateDirectoryPath,
     openCodeTrust,

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
-import { parsePlanMarkdown } from '../project-context/runtime.js';
+import { parsePlanMarkdown } from '../project-context/stored-inputs.js';
 import { parsePlanProgress } from '../project-context/plan-progress.js';
 import { OpenChamberControlError } from './error.js';
 import type { createProjectContextRuntime } from '../project-context/runtime.js';

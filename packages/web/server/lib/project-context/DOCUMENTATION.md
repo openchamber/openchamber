@@ -9,14 +9,26 @@ The managed Chats root (`~/.config/openchamber/chats`) is also one context owner
 
 | Path | Owner | Contents |
 |---|---|---|
-| `<projectsDir>/<projectId>.json` | `packages/web/server/lib/projects` (`project-setup.js` for the client-owned keys behind `/api/projects/:projectId/config`; `project-config.js` for `version` / `scheduledTasks`), one write lock for both | worktree setup, draft starters, project actions, scheduled tasks |
-| `<projectsDir>/<projectId>/context.json` | **this module, exclusively** | notes, todos, plan manifest |
+| `<projectsDir>/<projectId>.json` | `packages/web/server/lib/projects` (`project-config.js`) | scheduled tasks; personal setup until its first write moves it (see that module) |
+| `<projectsDir>/<identity>/setup.json` | `packages/web/server/lib/projects` (`project-setup.js` keys behind `/api/projects/:projectId/config`) | worktree setup, draft starters, project actions |
+| `<projectsDir>/<identity>/context.json` | **this module, exclusively** | notes, todos, plan manifest |
 | `<repo>/.openchamber/notes-todos.json` | this module, while the personal `notesTodosInRepository` option is on (see *Notes and todos in the repository*) | notes and todos |
-| `<projectsDir>/<projectId>/plans/*.md` | **this module, exclusively** | plan bodies |
-| `<projectsDir>/<projectId>/memory.json` | `packages/web/server/lib/agent-memory` | what the agent chose to remember about the project |
+| `<projectsDir>/<identity>/plans/*.md` | **this module, exclusively** | plan bodies |
+| `<projectsDir>/<identity>/memory.json` | `packages/web/server/lib/agent-memory` | what the agent chose to remember about the project |
 | `<repo>/<plansDir>/*.md` | this module (read, edit, delete, move) when the team config names a `plansDir`; the folder is the team's, any tool may write there | shared plan bodies |
 
-`<projectId>` in these paths is the bounded stem `projectConfigFileStemOf`
+`<identity>` is the project's identity id (`storageIdOf`, from
+`../project-identity`): every checkout of one repository shares the folder,
+and the write queue is per folder, so two checkouts never interleave a write
+to one `context.json`. A queued write keeps the folder it resolved when it was
+queued (`withPinnedStorage`, scoped to that call through `AsyncLocalStorage`),
+so a remap during a reconcile cannot split it and a new request resolves the
+current folder. A project without a remote is its own identity. The
+legacy config file stays per checkout. `adoptProjectContext` joins one
+folder's notes, todos and plans into another's by id when a project's
+identity changes; the target keeps its entry and plan file on a clash.
+
+`<projectId>` and `<identity>` in these paths are the bounded stem `projectConfigFileStemOf`
 (`packages/web/server/lib/projects/project-id.js`) gives the id: the id itself
 up to 200 characters, `path_sha256_<digest>` beyond that, so a deeply nested
 checkout gets a folder the filesystem accepts. The folder, the config file,

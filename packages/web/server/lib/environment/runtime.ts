@@ -30,6 +30,7 @@ interface EnvironmentRuntimeOptions {
   commandTimeoutMs?: number;
   commandTtlMs?: number;
   projectLookupTtlMs?: number;
+  projectIdsSharing?: (projectId: string) => string[];
 }
 
 export type EnvironmentRuntime = ReturnType<typeof createEnvironmentRuntime>;
@@ -110,6 +111,7 @@ export const createEnvironmentRuntime = ({
   commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
   commandTtlMs = DEFAULT_COMMAND_TTL_MS,
   projectLookupTtlMs = DEFAULT_PROJECT_LOOKUP_TTL_MS,
+  projectIdsSharing = (projectId: string) => [projectId],
 }: EnvironmentRuntimeOptions) => {
   const targetCache = new Map<string, { at: number; target: Target | null }>();
   const commandCache = new Map<string, { at: number; variables: EnvironmentVariables }>();
@@ -302,11 +304,13 @@ export const createEnvironmentRuntime = ({
 
   const projectStatus = (projectId: string) => statuses.get(projectId) ?? null;
 
-  const invalidateProject = (projectId: string) => {
-    generations.set(projectId, generationOf(projectId) + 1);
-    statuses.delete(projectId);
-    for (const key of commandCache.keys()) {
-      if (key.startsWith(`${projectId}\0`)) commandCache.delete(key);
+  const invalidateProject = (changedProjectId: string) => {
+    for (const projectId of projectIdsSharing(changedProjectId)) {
+      generations.set(projectId, generationOf(projectId) + 1);
+      statuses.delete(projectId);
+      for (const key of commandCache.keys()) {
+        if (key.startsWith(`${projectId}\0`)) commandCache.delete(key);
+      }
     }
   };
 

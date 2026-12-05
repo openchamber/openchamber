@@ -3,178 +3,16 @@ import { projectConfigFileStemOf } from '../projects/project-id.js';
 import { createPlanSummaryCache } from './plan-progress.js';
 import { readPlanFile, writePlanFile } from './plan-file.js';
 import { constants as fsConstants } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
-import type { NoteOrigin, NotesTodos, PlanInput, PlanLinks, PlanSessions, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, SharedPlansListing, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
+import type { NotesTodos, PlanInput, PlanLinks, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, SharedPlansListing, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
 import {
-  isContextInput, isNoteInput, isTodoInput, isPlanInput, isOriginInput, isSessionInput, isSessionMapInput,
-  isText, isBoolean, isTimestamp, hasErrorCode, isNoteSource, hasRandomUuid, PROJECT_CONTEXT_VERSION,
-  PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_TITLE_MAX_LENGTH,
-  PROJECT_PLAN_BODY_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS, NOTES_TODOS_STORE_LOCAL,
+  isContextInput, isTodoInput, isPlanInput, isText, isBoolean, isTimestamp, hasErrorCode, isNoteSource, hasRandomUuid, PROJECT_CONTEXT_VERSION,
+  PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_BODY_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS, NOTES_TODOS_STORE_LOCAL,
   NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN, sharedPlansUnavailable,
 } from './contracts.js';
 import type { PlanProgress } from './plan-progress.js';
-
-const optionalTextInput = z.string().optional();
-const completedInput = z.boolean();
-const planIdInput = z.string().trim().min(1).nullable().optional();
-const dependsOnInput = z.array(z.string().trim().min(1)).optional();
-
-const clampLength = (value: string, maxLength: number) => value.length > maxLength ? value.slice(0, maxLength) : value;
-
-const noteOriginInput = z.unknown().transform((value): NoteOrigin | null => {
-  if (!isOriginInput(value)) return null;
-  const sessionId = asNonEmptyString(value.sessionId);
-  const messageId = asNonEmptyString(value.messageId);
-  if (!sessionId) return null;
-  return messageId ? { sessionId, messageId } : { sessionId };
-});
-
-const notesInput = z.tuple([z.unknown(), z.number()]).transform(([value, now]): ProjectNote[] => {
-  if (isText(value)) {
-    const body = clampLength(value, PROJECT_NOTE_BODY_MAX_LENGTH).trim();
-    if (!body) return [];
-    return [{
-      id: `note_legacy_${now}`,
-      body,
-      createdAt: now,
-      updatedAt: now,
-      source: 'manual',
-      pinned: false,
-    }];
-  }
-
-  if (!Array.isArray(value)) return [];
-
-  const result: ProjectNote[] = [];
-  const seen = new Set<string>();
-  for (const entry of value) {
-    if (result.length >= PROJECT_NOTE_MAX_ITEMS) break;
-    if (!isNoteInput(entry)) continue;
-    const id = asNonEmptyString(entry.id);
-    const body = clampLength(isText(entry.body) ? entry.body : '', PROJECT_NOTE_BODY_MAX_LENGTH).trim();
-    if (!id || !body || seen.has(id)) continue;
-    seen.add(id);
-
-    const createdAt = isTimestamp(entry.createdAt) ? entry.createdAt : now;
-    const origin = noteOriginInput.parse(entry.origin);
-    const note: ProjectNote = {
-      id,
-      body,
-      createdAt,
-      updatedAt: isTimestamp(entry.updatedAt) ? entry.updatedAt : createdAt,
-      source: isNoteSource(entry.source) ? entry.source : 'manual',
-      pinned: entry.pinned === true,
-    };
-    if (origin) note.origin = origin;
-    result.push(withLinks(note, { planId: asNonEmptyString(entry.planId) }));
-  }
-
-  return result.sort((a, b) => b.createdAt - a.createdAt);
-});
-
-const todosInput = z.tuple([z.unknown(), z.number()]).transform(([value, now]): ProjectTodo[] => {
-  if (!Array.isArray(value)) return [];
-  const result: ProjectTodo[] = [];
-  const seen = new Set<string>();
-  for (const entry of value) {
-    if (result.length >= PROJECT_TODO_MAX_ITEMS) break;
-    if (!isTodoInput(entry)) continue;
-    const id = asNonEmptyString(entry.id);
-    const text = clampLength(asNonEmptyString(entry.text) || '', PROJECT_TODO_TEXT_MAX_LENGTH);
-    if (!id || !text || seen.has(id)) continue;
-    seen.add(id);
-    const dependsOn = Array.isArray(entry.dependsOn)
-      ? [...new Set(entry.dependsOn.map(asNonEmptyString).filter((id) => id !== null))]
-      : [];
-    result.push(withLinks({
-      id,
-      text,
-      completed: entry.completed === true,
-      createdAt: isTimestamp(entry.createdAt) ? entry.createdAt : now,
-    }, { planId: asNonEmptyString(entry.planId), dependsOn }));
-  }
-  return result;
-});
-
-const planTitleInput = z.unknown().transform((value) => clampLength(asNonEmptyString(value) || '', PROJECT_PLAN_TITLE_MAX_LENGTH));
-
-export const parsePlanMarkdown = (raw: string) => {
-  const normalized = raw.replace(/\r\n?/g, '\n');
-  const match = normalized.match(/^\s*#\s+(.+?)\s*(?:\n+|$)/);
-  if (match) {
-    return {
-      title: planTitleInput.parse(match[1]) || 'Plan',
-      body: normalized.slice(match[0].length).replace(/^\n+/, ''),
-    };
-  }
-  const firstLine = normalized.split('\n').map((line) => line.trim()).find(Boolean) || 'Plan';
-  return {
-    title: planTitleInput.parse(firstLine.replace(/^#+\s*/, '')) || 'Plan',
-    body: normalized.trim(),
-  };
-};
-
-const formatPlanMarkdown = (title: string, body: string) => {
-  const normalizedTitle = planTitleInput.parse(title) || 'Plan';
-  const normalizedBody = body.trim();
-  return normalizedBody ? `# ${normalizedTitle}\n\n${normalizedBody}` : `# ${normalizedTitle}\n`;
-};
-
-const slugifyPlanTitle = (value: string) => {
-  const normalized = value
-    .trim()
-    .toLowerCase()
-    .replace(/[`*_#>[\](){}.!?,:;"']/g, '')
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return normalized || 'plan';
-};
-
-const planLinksInput = z.tuple([z.unknown(), z.number()]).transform(([value, now]): StoredPlan[] => {
-  if (!Array.isArray(value)) return [];
-  const result: StoredPlan[] = [];
-  const seenIds = new Set<string>();
-  const seenFiles = new Set<string>();
-  for (const entry of value) {
-    if (result.length >= PROJECT_PLAN_MAX_ITEMS) break;
-    if (!isPlanInput(entry)) continue;
-    const id = asNonEmptyString(entry.id);
-    const file = asNonEmptyString(entry.file);
-    if (!id || !file || !PLAN_FILE_PATTERN.test(file)) continue;
-    const shared = entry.shared === true;
-    const fileKey = `${shared ? 'shared' : 'personal'}/${file}`;
-    if (seenIds.has(id) || seenFiles.has(fileKey)) continue;
-    seenIds.add(id);
-    seenFiles.add(fileKey);
-    result.push({
-      id,
-      file,
-      title: planTitleInput.parse(entry.title) || 'Plan',
-      createdAt: isTimestamp(entry.createdAt) ? entry.createdAt : now,
-      pinned: entry.pinned === true,
-      shared,
-    });
-  }
-  return result.sort((a, b) => b.createdAt - a.createdAt);
-});
-
-const planSessionsInput = z.unknown().transform((value): PlanSessions => {
-  if (!isSessionMapInput(value)) return {};
-  const result: PlanSessions = {};
-  const entries: [string, unknown][] = Object.entries(value);
-  for (const [planId, entry] of entries.slice(0, PROJECT_PLAN_MAX_ITEMS)) {
-    if (!asNonEmptyString(planId) || !isSessionInput(entry)) continue;
-    const sessionId = asNonEmptyString(entry.sessionId);
-    if (!sessionId) continue;
-    result[planId] = {
-      sessionId,
-      linkedAt: isTimestamp(entry.linkedAt) ? entry.linkedAt : 0,
-    };
-  }
-  return result;
-});
+import { withLinks, withoutKey, parsePlanMarkdown, optionalTextInput, completedInput, planIdInput, dependsOnInput, clampLength, noteOriginInput, notesInput, todosInput, planTitleInput, formatPlanMarkdown, slugifyPlanTitle, planLinksInput, planSessionsInput } from './stored-inputs.js';
 
 const createEmptyContext = (): StoredContext => ({
   version: PROJECT_CONTEXT_VERSION,
@@ -189,13 +27,6 @@ const SHARED_PLAN_ID_PREFIX = 'shared:';
 const mutationError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 const withProgress = (plan: PublicPlan, progress: PlanProgress | null): PublicPlan => (progress ? { ...plan, progress } : plan);
-
-const withoutKey = <T extends object>(record: T, key: keyof T): T => {
-  if (!Object.prototype.hasOwnProperty.call(record, key)) return record;
-  const next = { ...record };
-  delete next[key];
-  return next;
-};
 
 const insertTodoBeforeCompleted = (items: ProjectTodo[], item: ProjectTodo) => {
   const firstCompletedIndex = items.findIndex((todo) => todo.completed);
@@ -223,13 +54,6 @@ const dependsOnPatch = z.unknown().transform((value) => {
   if (!dependsOn.success) throw mutationError('dependsOn must be an array of todo ids', 400);
   return dependsOn.data && [...new Set(dependsOn.data)];
 });
-
-const withLinks = <T extends object>(record: T, { planId, dependsOn }: { planId?: string | null | undefined; dependsOn?: string[] | undefined }): T & PlanLinks => {
-  let next: T & PlanLinks = record;
-  if (planId !== undefined) next = planId === null ? withoutKey(next, 'planId') : { ...next, planId };
-  if (dependsOn !== undefined) next = dependsOn.length ? { ...next, dependsOn } : withoutKey(next, 'dependsOn');
-  return next;
-};
 
 const withoutRemovedDependencies = (previous: ProjectTodo[], next: ProjectTodo[]) => {
   const kept = new Set(next.map((todo) => todo.id));
@@ -283,7 +107,7 @@ const assertTodoGraph = (previous: ProjectTodo[], next: ProjectTodo[]) => {
 };
 
 export const createProjectContextRuntime = (deps: ProjectContextDependencies) => {
-  const { fsPromises, path, projectsDirPath, createId, resolveSharedPlansDir, resolveNotesTodosFile, onChanged } = deps;
+  const { fsPromises, path, projectsDirPath, createId, resolveSharedPlansDir, resolveNotesTodosFile, onChanged, storageIdOf = (projectId: string) => projectId, isStorageShared = () => false } = deps;
   const sharedPlansDirFor = resolveSharedPlansDir ?? (async () => null);
   const resolveNotesTodosFileFor = resolveNotesTodosFile ?? (async () => null);
 
@@ -310,11 +134,20 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     return value;
   };
 
-  const storageStemFor = (projectId: string): string => projectConfigFileStemOf(sanitizeProjectId(projectId));
-  const storageDirFor = (projectId: string) => path.join(projectsDirPath, storageStemFor(projectId));
+  const pinnedStorage = new AsyncLocalStorage<{ projectId: string; storageKey: string }>();
+  const storageKeyOf = (projectId: string) => {
+    const id = sanitizeProjectId(projectId);
+    const pinned = pinnedStorage.getStore();
+    return pinned?.projectId === id ? pinned.storageKey : sanitizeProjectId(storageIdOf(id));
+  };
+  const withPinnedStorage = <T>(projectId: string, storageKey: string, run: () => Promise<T>): Promise<T> => (
+    pinnedStorage.run({ projectId, storageKey }, run)
+  );
+  const storageDirOfKey = (storageKey: string) => path.join(projectsDirPath, projectConfigFileStemOf(storageKey));
+  const storageDirFor = (projectId: string) => storageDirOfKey(storageKeyOf(projectId));
   const contextPathFor = (projectId: string) => path.join(storageDirFor(projectId), 'context.json');
   const plansDirFor = (projectId: string) => path.join(storageDirFor(projectId), 'plans');
-  const legacyConfigPathFor = (projectId: string) => path.join(projectsDirPath, `${storageStemFor(projectId)}.json`);
+  const legacyConfigPathFor = (projectId: string) => path.join(projectsDirPath, `${projectConfigFileStemOf(sanitizeProjectId(projectId))}.json`);
 
   const readJson = async (filePath: string): Promise<{ missing: true; value: null } | { missing: false; value: StoredContextInput | null }> => {
     let raw;
@@ -344,25 +177,35 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     }
   };
 
-  const withWriteLock = async <T>(projectId: string, mutate: () => Promise<T>): Promise<T> => {
-    const key = sanitizeProjectId(projectId);
-    const previous = writeLocks.get(key) || Promise.resolve();
+  const withStorageLock = async <T>(storageKey: string, mutate: () => Promise<T>): Promise<T> => {
+    const previous = writeLocks.get(storageKey) || Promise.resolve();
     let release = () => {};
     const next = new Promise<void>((resolve) => { release = resolve; });
     const chained = previous.finally(() => next);
-    writeLocks.set(key, chained);
+    writeLocks.set(storageKey, chained);
 
     await previous;
     try {
-      lockedNotesTodosFiles.set(key, await resolveNotesTodosFileFor(key));
       return await mutate();
     } finally {
-      lockedNotesTodosFiles.delete(key);
       release();
-      if (writeLocks.get(key) === chained) {
-        writeLocks.delete(key);
+      if (writeLocks.get(storageKey) === chained) {
+        writeLocks.delete(storageKey);
       }
     }
+  };
+
+  const withWriteLock = async <T>(projectId: string, mutate: () => Promise<T>): Promise<T> => {
+    const key = sanitizeProjectId(projectId);
+    const storageKey = storageKeyOf(key);
+    return withStorageLock(storageKey, () => withPinnedStorage(key, storageKey, async () => {
+      try {
+        lockedNotesTodosFiles.set(key, await resolveNotesTodosFileFor(key));
+        return await mutate();
+      } finally {
+        lockedNotesTodosFiles.delete(key);
+      }
+    }));
   };
 
   const migrateFromLegacyConfig = async (projectId: string, now: number) => {
@@ -1102,7 +945,13 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
   const mergeById = <T extends { id: string }>(into: T[], from: T[]) => {
     const fromById = new Map(from.map((entry) => [entry.id, entry]));
     const ids = new Set(into.map((entry) => entry.id));
-    return [...into.map((entry) => fromById.get(entry.id) ?? entry), ...from.filter((entry) => !ids.has(entry.id))];
+    const newerOf = (kept: T, incoming: T | undefined) => {
+      if (!incoming) return kept;
+      const keptAt = Object.getOwnPropertyDescriptor(kept, 'updatedAt')?.value;
+      const incomingAt = Object.getOwnPropertyDescriptor(incoming, 'updatedAt')?.value;
+      return Number.isFinite(keptAt) && Number.isFinite(incomingAt) && keptAt > incomingAt ? kept : incoming;
+    };
+    return [...into.map((entry) => newerOf(entry, fromById.get(entry.id))), ...from.filter((entry) => !ids.has(entry.id))];
   };
 
   const switchNotesTodosStorage = async (projectId: string, { enabled, file, commit }: StorageSwitch) => withWriteLock(projectId, async () => {
@@ -1145,14 +994,67 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies) =>
     }
     await commitSwitch();
     try {
-      if (local.notes.length > 0 || local.todos.length > 0) await writeLocal({ notes: [], todos: [] });
+      if (!isStorageShared(key) && (local.notes.length > 0 || local.todos.length > 0)) await writeLocal({ notes: [], todos: [] });
     } finally {
       onChanged?.(key);
     }
   });
 
+  const unionById = <Entry extends { id: string }>(target: Entry[], source: Entry[]) => {
+    const seen = new Set(target.map((entry) => entry.id));
+    return [...target, ...source.filter((entry) => !seen.has(entry.id))];
+  };
+
+  const adoptProjectContext = async (sourceKey: string, targetKey: string, projectId: string) => {
+    const source = sanitizeProjectId(sourceKey);
+    const target = sanitizeProjectId(targetKey);
+    if (source === target) return;
+    await withStorageLock(target, () => withStorageLock(source, async () => {
+      if ((await readJson(path.join(storageDirOfKey(source), 'context.json'))).missing) {
+        await withPinnedStorage(sanitizeProjectId(projectId), source, () => migrateFromLegacyConfig(projectId, Date.now()));
+      }
+      const sourcePlansDir = path.join(storageDirOfKey(source), 'plans');
+      const targetPlansDir = path.join(storageDirOfKey(target), 'plans');
+      let planFiles: string[] = [];
+      try {
+        planFiles = await fsPromises.readdir(sourcePlansDir);
+      } catch (error) {
+        if (!hasErrorCode(error) || error.code !== 'ENOENT') throw error;
+      }
+      if (planFiles.length > 0) await fsPromises.mkdir(targetPlansDir, { recursive: true });
+      for (const file of planFiles) {
+        const to = path.join(targetPlansDir, file);
+        try {
+          await fsPromises.access(to);
+        } catch {
+          await fsPromises.rename(path.join(sourcePlansDir, file), to);
+        }
+      }
+
+      const sourceContextPath = path.join(storageDirOfKey(source), 'context.json');
+      const from = await readJson(sourceContextPath);
+      if (from.missing) return;
+      if (!from.value) throw new Error(`Stored project context ${sourceContextPath} is malformed`);
+      const targetContextPath = path.join(storageDirOfKey(target), 'context.json');
+      const into = await readJson(targetContextPath);
+      if (!into.missing && !into.value) throw new Error(`Stored project context ${targetContextPath} is malformed`);
+      const now = Date.now();
+      const kept = into.value ?? {};
+      await writeJsonAtomic(targetContextPath, {
+        ...from.value,
+        ...kept,
+        version: PROJECT_CONTEXT_VERSION,
+        notes: unionById(notesInput.parse([kept.notes, now]), notesInput.parse([from.value.notes, now])),
+        todos: unionById(todosInput.parse([kept.todos, now]), todosInput.parse([from.value.todos, now])),
+        plans: unionById(planLinksInput.parse([kept.plans, now]), planLinksInput.parse([from.value.plans, now])),
+        planSessions: { ...planSessionsInput.parse(from.value.planSessions), ...planSessionsInput.parse(kept.planSessions) },
+      });
+    }));
+  };
+
   return {
     readContext,
+    adoptProjectContext,
     switchNotesTodosStorage,
     setPlanSession,
     saveTodos,

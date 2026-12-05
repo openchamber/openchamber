@@ -995,7 +995,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const applyRuntimeSettings = createRuntimeSettingsApplier({
     onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-    onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged,
+    onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged, onProjectsChanged: deps.onProjectsChanged ?? (() => {}),
   });
 
   const exclusive = createExclusiveSettingsSave({
