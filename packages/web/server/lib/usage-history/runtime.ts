@@ -1,0 +1,402 @@
+import fs from 'fs';
+import path from 'path';
+import { isDeepStrictEqual } from 'util';
+import { OpenCode } from '@opencode/client';
+import { z } from 'zod';
+import type { SessionStatsInfo } from '@opencode/client';
+import { writeFileAtomic } from '../opencode/atomic-write.js';
+import { DateTime } from '../shared/luxon.js';
+import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import type { JsonValue } from '../event-stream/contracts.js';
+import {
+  accumulateProjectDay,
+  emptyHistory,
+  emptyProjectDay,
+  historyFileSchema,
+  isEmptyProjectDay,
+  readHistoryRange,
+  type HistoryFile,
+  type HistoryRange,
+  type ProjectDay,
+  type UsageTokens,
+} from './history.js';
+
+const FILE_NAME = 'usage-history.json';
+const LOCK_NAME = 'usage-history.lock';
+const SYNC_INTERVAL_MS = 60 * 60 * 1000;
+const START_DELAY_MS = 60 * 1000;
+const FRESH_FOR_MS = 60 * 1000;
+const SETTLE_MS = 60 * 60 * 1000;
+const EVENT_SYNC_DELAY_MS = 3 * 1000;
+const REQUEST_TIMEOUT_MS = 30_000;
+const PERSIST_EVERY_MS = 10_000;
+
+type Client = ReturnType<typeof OpenCode.make>;
+
+export interface UsageHistoryOptions {
+  dataDir: string;
+  buildOpenCodeUrl: (route: string, query: string) => string;
+  getOpenCodeAuthHeaders: () => Record<string, string>;
+  chatRoots?: readonly string[];
+  globalEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'>;
+  now?: () => number;
+  timeZone?: () => string;
+  syncIntervalMs?: number;
+  startDelayMs?: number;
+  eventSyncDelayMs?: number;
+}
+
+export interface UsageHistoryStatus {
+  syncedAt: number | null;
+  syncing: boolean;
+  error: string | null;
+}
+
+const statsTokens = (tokens: SessionStatsInfo['tokens']): UsageTokens => ({
+  input: tokens.input,
+  output: tokens.output,
+  reasoning: tokens.reasoning,
+  cacheRead: tokens.cache.read,
+  cacheWrite: tokens.cache.write,
+});
+
+const toProjectDay = (info: SessionStatsInfo): ProjectDay => {
+  const models = info.models.map((entry) => ({
+    providerID: entry.model.providerID,
+    modelID: entry.model.id,
+    variant: entry.model.variant ?? null,
+    steps: entry.steps,
+    tokens: statsTokens(entry.tokens),
+    cost: entry.cost,
+  }));
+  const total = statsTokens(info.tokens);
+  const attributed = (field: keyof UsageTokens) => models.reduce((sum, model) => sum + model.tokens[field], 0);
+  const rest = (field: keyof UsageTokens) => Math.max(0, total[field] - attributed(field));
+  return {
+    sessions: info.sessions,
+    subagents: info.subagents,
+    prompts: info.prompts,
+    steps: info.steps,
+    models,
+    unattributed: {
+      tokens: { input: rest('input'), output: rest('output'), reasoning: rest('reasoning'), cacheRead: rest('cacheRead'), cacheWrite: rest('cacheWrite') },
+      cost: Math.max(0, info.cost - models.reduce((sum, model) => sum + model.cost, 0)),
+    },
+  };
+};
+
+const errorMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+const codedErrorSchema = z.object({ code: z.string() });
+
+const errorCode = (cause: unknown) => {
+  const parsed = codedErrorSchema.safeParse(cause);
+  return parsed.success ? parsed.data.code : null;
+};
+
+const usageChangeSchema = z.object({
+  type: z.enum(['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted', 'session.deleted']),
+});
+
+const changesUsage = (payload: JsonValue | undefined) => usageChangeSchema.safeParse(payload).success;
+
+const isProcessAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return errorCode(cause) === 'EPERM';
+  }
+};
+
+export function createUsageHistoryRuntime({
+  dataDir,
+  buildOpenCodeUrl,
+  getOpenCodeAuthHeaders,
+  chatRoots = [],
+  globalEventHub,
+  now = Date.now,
+  timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+  syncIntervalMs = SYNC_INTERVAL_MS,
+  startDelayMs = START_DELAY_MS,
+  eventSyncDelayMs = EVENT_SYNC_DELAY_MS,
+}: UsageHistoryOptions) {
+  const filePath = path.join(dataDir, FILE_NAME);
+  const lockPath = path.join(dataDir, LOCK_NAME);
+  let history: HistoryFile | null = null;
+  let loadedMtime: number | null = null;
+  let syncedAt: number | null = null;
+  let lastError: string | null = null;
+  let running: Promise<void> | null = null;
+  let stopped = false;
+  let abort: AbortController | null = null;
+  let startTimer: ReturnType<typeof setTimeout> | null = null;
+  let intervalTimer: ReturnType<typeof setInterval> | null = null;
+  let eventTimer: ReturnType<typeof setTimeout> | null = null;
+  let syncAgain = false;
+  let unsubscribe: (() => void) | null = null;
+
+  const fileMtime = () => {
+    try {
+      return fs.statSync(filePath).mtimeMs;
+    } catch (cause) {
+      if (errorCode(cause) === 'ENOENT') return null;
+      throw cause;
+    }
+  };
+
+  const load = ({ setAsideUnreadable }: { setAsideUnreadable: boolean }): HistoryFile => {
+    const mtime = fileMtime();
+    if (history && mtime === loadedMtime) return history;
+    if (mtime === null) {
+      history = emptyHistory(timeZone());
+      loadedMtime = null;
+      return history;
+    }
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = (() => {
+      try {
+        return historyFileSchema.safeParse(JSON.parse(raw));
+      } catch {
+        return null;
+      }
+    })();
+    if (parsed?.success) {
+      history = parsed.data;
+      loadedMtime = mtime;
+      return history;
+    }
+    if (!setAsideUnreadable) return emptyHistory(timeZone());
+    fs.renameSync(filePath, `${filePath}.unreadable-${now()}`);
+    history = emptyHistory(timeZone());
+    loadedMtime = null;
+    return history;
+  };
+
+  const persist = (data: HistoryFile) => {
+    fs.mkdirSync(dataDir, { recursive: true });
+    try {
+      writeFileAtomic(filePath, JSON.stringify(data));
+      loadedMtime = fileMtime();
+    } catch (cause) {
+      history = null;
+      loadedMtime = null;
+      throw cause;
+    }
+  };
+
+  const acquireLock = (): boolean => {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const claim = `${lockPath}.${process.pid}`;
+    fs.writeFileSync(claim, String(process.pid));
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          fs.linkSync(claim, lockPath);
+          return true;
+        } catch (cause) {
+          if (errorCode(cause) !== 'EEXIST') throw cause;
+          const holder = Number(fs.readFileSync(lockPath, 'utf8'));
+          if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && isProcessAlive(holder)) return false;
+          fs.rmSync(lockPath, { force: true });
+        }
+      }
+      return false;
+    } finally {
+      fs.rmSync(claim, { force: true });
+    }
+  };
+
+  const releaseLock = () => {
+    try {
+      if (Number(fs.readFileSync(lockPath, 'utf8')) === process.pid) fs.rmSync(lockPath, { force: true });
+    } catch {
+      return;
+    }
+  };
+
+  const client = (): Client => OpenCode.make({
+    baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''),
+    headers: { ...getOpenCodeAuthHeaders() },
+  });
+
+  const syncProject = async (opencode: Client, data: HistoryFile, projectID: string, startedAt: number, signal: AbortSignal) => {
+    const state = data.projects[projectID];
+    if (!state) return false;
+    const zone = data.timeZone;
+    const midnight = { hour: 0, minute: 0, second: 0, millisecond: 0 };
+    const dayStart = (time: number) => DateTime.fromMillis(time, { zone }).set(midnight).toMillis();
+    const dayKey = (time: number) => DateTime.fromMillis(time, { zone }).toFormat('yyyy-MM-dd');
+    const dayBounds = (key: string) => {
+      const start = DateTime.fromFormat(key, 'yyyy-MM-dd', { zone });
+      const next = DateTime.fromFormat(start.plus({ days: 1 }).toFormat('yyyy-MM-dd'), 'yyyy-MM-dd', { zone });
+      return { from: start.toMillis(), to: next.toMillis() };
+    };
+    const readStats = (input: { from?: number | undefined; to: number }) =>
+      opencode.experimental.session.stats(
+        { ...input, project: projectID, timezone: zone, tools: 'none' },
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) },
+      );
+
+    const today = dayStart(startedAt);
+    const nextCursor = dayStart(startedAt - SETTLE_MS);
+    const overview = await readStats({ from: state.cursor ?? undefined, to: startedAt });
+    const reads = new Map<string, ProjectDay>();
+    if (state.cursor === today) {
+      reads.set(dayKey(today), toProjectDay(overview));
+    } else {
+      for (const { date } of overview.activity) {
+        if (signal.aborted) return false;
+        const bounds = dayBounds(date);
+        reads.set(date, toProjectDay(await readStats({ from: bounds.from, to: Math.min(bounds.to, startedAt) })));
+      }
+    }
+
+    const baselines = data.baselines[projectID] ?? {};
+    const cursorKey = state.cursor === null ? null : dayKey(state.cursor);
+    for (const date of Object.keys(baselines)) {
+      if (!reads.has(date) && (cursorKey === null || date >= cursorKey)) reads.set(date, emptyProjectDay());
+    }
+    let wrote = false;
+    for (const [date, read] of reads) {
+      const day = data.days[date] ?? {};
+      const kept = day[projectID];
+      if (kept || !isEmptyProjectDay(read)) {
+        const next = accumulateProjectDay(kept, baselines[date], read);
+        if (!isDeepStrictEqual(next, kept)) wrote = true;
+        day[projectID] = next;
+        data.days[date] = day;
+      }
+      if (!isDeepStrictEqual(baselines[date], read) && (baselines[date] || !isEmptyProjectDay(read))) wrote = true;
+      baselines[date] = read;
+    }
+    const nextCursorKey = dayKey(nextCursor);
+    for (const date of Object.keys(baselines)) {
+      if (date < nextCursorKey) delete baselines[date];
+    }
+    if (Object.keys(baselines).length > 0) data.baselines[projectID] = baselines;
+    else delete data.baselines[projectID];
+    state.cursor = nextCursor;
+    return wrote;
+  };
+
+  const runSync = async () => {
+    if (!acquireLock()) {
+      history = null;
+      return;
+    }
+    const controller = new AbortController();
+    abort = controller;
+    const startedAt = now();
+    try {
+      history = null;
+      const data = load({ setAsideUnreadable: true });
+      const opencode = client();
+      const projects = await opencode.project.list({ archived: true }, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) });
+      let failure: string | null = null;
+      let dirty = false;
+      let persistedAt = Date.now();
+      for (const project of projects) {
+        if (controller.signal.aborted) return;
+        const known = data.projects[project.id];
+        const name = project.name?.trim() || null;
+        const state = known && known.canonical === project.canonical && known.name === name
+          ? known
+          : { canonical: project.canonical, name, cursor: known?.cursor ?? null };
+        let changed = state !== known;
+        data.projects[project.id] = state;
+        try {
+          const cursorBefore = state.cursor;
+          if (await syncProject(opencode, data, project.id, startedAt, controller.signal)) changed = true;
+          if (cursorBefore !== state.cursor) changed = true;
+        } catch (cause) {
+          if (controller.signal.aborted) return;
+          failure = `${project.canonical}: ${errorMessage(cause)}`;
+          console.warn('[usage-history] failed to read usage of', project.canonical, errorMessage(cause));
+        }
+        dirty ||= changed;
+        if (dirty && Date.now() - persistedAt >= PERSIST_EVERY_MS) {
+          persist(data);
+          dirty = false;
+          persistedAt = Date.now();
+        }
+      }
+      if (dirty) persist(data);
+      syncedAt = startedAt;
+      lastError = failure;
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      lastError = errorMessage(cause);
+      throw cause;
+    } finally {
+      if (abort === controller) abort = null;
+      releaseLock();
+    }
+  };
+
+  const sync = (): Promise<void> => {
+    if (stopped) return Promise.resolve();
+    running ??= runSync().finally(() => {
+      running = null;
+    });
+    return running;
+  };
+
+  const syncIfStale = async (): Promise<void> => {
+    if (running) return running;
+    if (syncedAt !== null && now() - syncedAt < FRESH_FOR_MS && lastError === null) return;
+    return sync();
+  };
+
+  const backgroundSync = () => {
+    void sync().catch((cause) => console.warn('[usage-history] sync failed:', errorMessage(cause)));
+  };
+
+  const syncAfterChange = () => {
+    if (!running) {
+      backgroundSync();
+      return;
+    }
+    if (syncAgain) return;
+    syncAgain = true;
+    void running.catch(() => undefined).finally(() => {
+      syncAgain = false;
+      backgroundSync();
+    });
+  };
+
+  const status = (): UsageHistoryStatus => ({ syncedAt, syncing: running !== null, error: lastError });
+
+  return {
+    start() {
+      stopped = false;
+      startTimer = setTimeout(backgroundSync, startDelayMs);
+      startTimer.unref?.();
+      intervalTimer = setInterval(backgroundSync, syncIntervalMs);
+      intervalTimer.unref?.();
+      unsubscribe = globalEventHub?.subscribeEvent((event) => {
+        if (!changesUsage(event?.payload) || eventTimer) return;
+        eventTimer = setTimeout(() => {
+          eventTimer = null;
+          syncAfterChange();
+        }, eventSyncDelayMs);
+        eventTimer.unref?.();
+      }) ?? null;
+    },
+    async stop() {
+      stopped = true;
+      if (startTimer) clearTimeout(startTimer);
+      if (intervalTimer) clearInterval(intervalTimer);
+      if (eventTimer) clearTimeout(eventTimer);
+      unsubscribe?.();
+      abort?.abort();
+      await running?.catch(() => undefined);
+    },
+    sync,
+    syncIfStale,
+    status,
+    read(range: HistoryRange) {
+      return { ...status(), ...readHistoryRange(load({ setAsideUnreadable: false }), range, chatRoots) };
+    },
+  };
+}

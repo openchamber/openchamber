@@ -4,6 +4,7 @@ export type Formats = {
   decimal: Intl.NumberFormat;
   percent: Intl.NumberFormat;
   cost: Intl.NumberFormat;
+  costCompact: Intl.NumberFormat;
   day: Intl.DateTimeFormat;
   milliseconds: Intl.NumberFormat;
   seconds: Intl.NumberFormat;
