@@ -531,7 +531,9 @@ describe('project-config file naming', () => {
 
       const raw = JSON.parse(await readFile(filePath, 'utf8'));
       expect(raw.scheduledTasks).toHaveLength(1);
-      expect(raw['setup-worktree']).toEqual(['bun install']);
+      const setupPath = runtime.resolveSetupPath(projectID);
+      expect(path.basename(path.dirname(setupPath))).toBe(fileName.replace(/\.json$/, ''));
+      expect(JSON.parse(await readFile(setupPath, 'utf8'))['setup-worktree']).toEqual(['bun install']);
       expect(await runtime.listScheduledTasks(projectID)).toHaveLength(1);
       expect((await runtime.readProjectSetup(projectID)).setupWorktree).toEqual(['bun install']);
     } finally {

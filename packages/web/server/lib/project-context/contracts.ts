@@ -193,4 +193,6 @@ export interface ProjectContextDependencies {
   resolveSharedPlansDir?: (projectId: string) => Promise<string | null>;
   resolveNotesTodosFile?: (projectId: string) => Promise<string | null>;
   onChanged?: ((projectId: string) => void) | undefined;
+  storageIdOf?: (projectId: string) => string;
+  isStorageShared?: (projectId: string) => boolean;
 }

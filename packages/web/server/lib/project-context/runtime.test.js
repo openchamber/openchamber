@@ -6,7 +6,8 @@ import path from 'node:path';
 
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 import { PLAN_FILE_MAX_BYTES } from './plan-file.js';
-import { createProjectContextRuntime, parsePlanMarkdown } from './runtime.js';
+import { createProjectContextRuntime } from './runtime.js';
+import { parsePlanMarkdown } from './stored-inputs.js';
 
 const PROJECT_ID = 'path_dGVzdA';
 
