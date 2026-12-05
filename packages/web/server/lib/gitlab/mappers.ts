@@ -284,6 +284,14 @@ const FAILURE = new Set(['failed', 'canceled']);
 const PENDING = new Set(['created', 'waiting_for_resource', 'preparing', 'pending', 'running', 'manual', 'scheduled']);
 const isOptionalManual = (job: GitLabPayload) => job.status === 'manual' && job.allow_failure === true;
 
+const runStatus = (status: string): string | undefined => {
+  if (status === 'manual') return 'manual';
+  if (status === 'running') return 'in_progress';
+  if (containsStatus(PENDING, status)) return 'queued';
+  if (containsStatus(SUCCESS, status) || containsStatus(FAILURE, status)) return 'completed';
+  return undefined;
+};
+
 export function mapGitLabCI(pipeline: GitLabPayload | null | undefined, jobs: GitLabPayload[] | null | undefined, identity: GitLabIdentity) {
   if (!isPayload(pipeline) || !integer(pipeline.id)) return null;
   const list = Array.isArray(jobs) ? jobs.filter(isPlainObject) : [];
@@ -308,7 +316,7 @@ export function mapGitLabCI(pipeline: GitLabPayload | null | undefined, jobs: Gi
       ...identity,
       id: String(job.id ?? `${pipeline.id}:${job.name ?? 'job'}`),
       name: fieldText(job, 'name') || 'CI job',
-      status: fieldText(job, 'status') || undefined,
+      status: runStatus(fieldText(job, 'status')),
       conclusion: containsStatus(SUCCESS, job.status) ? 'success' : containsStatus(FAILURE, job.status) ? 'failure' : null,
     };
     if (text(job.web_url)) run.detailsUrl = job.web_url;
