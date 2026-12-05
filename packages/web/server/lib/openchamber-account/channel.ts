@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { parseJsonFileText, type JsonValue } from '../shared/json-values.js';
 import type { WebSocket } from '../shared/websocket-contracts.js';
 
 export const ACCOUNT_CHANNEL_PATH = '/v1/account/channel';
@@ -25,48 +26,58 @@ const connectNoticeSchema = z.object({ t: z.literal('connect'), instanceId: z.st
 
 export type ConnectNotice = z.infer<typeof connectNoticeSchema>;
 
-export const parseConnectNotice = (text: string): ConnectNotice | null => {
+export const parseConnectNotice = (message: JsonValue): ConnectNotice | null => {
+  const parsed = connectNoticeSchema.safeParse(message);
+  return parsed.success ? parsed.data : null;
+};
+
+const parseJsonText = (text: string): { ok: true; value: JsonValue } | { ok: false } => {
   try {
-    const parsed = connectNoticeSchema.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : null;
+    return { ok: true, value: parseJsonFileText(text) };
   } catch {
-    return null;
+    return { ok: false };
   }
 };
 
 export type ChannelTarget = { apiUrl: string; token: string };
 export type ChannelSocket = Pick<WebSocket<Buffer>, 'on' | 'send' | 'close' | 'terminate'>;
+export type ChannelSubscriber = { onMessage: (message: JsonValue) => void; onOpen?: () => void };
 
-export const createAccountChannel = ({ target, onConnect, openSocket, logger = console }: {
-  target: () => ChannelTarget | null;
-  onConnect: (notice: ConnectNotice) => void;
+type Channel = {
+  target: ChannelTarget;
+  subscribers: Set<ChannelSubscriber>;
+  socket: ChannelSocket | null;
+  open: boolean;
+  failures: number;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  pingTimer: ReturnType<typeof setInterval> | null;
+  handshakeTimer: ReturnType<typeof setTimeout> | null;
+};
+
+export const createAccountChannels = ({ openSocket, logger = console }: {
   openSocket: (url: string, protocols: string[]) => ChannelSocket;
   logger?: Pick<Console, 'warn'>;
 }) => {
-  let socket: ChannelSocket | null = null;
-  let currentKey: string | null = null;
-  let refusedKey: string | null = null;
-  let failures = 0;
+  const channels = new Map<string, Channel>();
+  const refused = new Set<string>();
   let stopped = false;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let pingTimer: ReturnType<typeof setInterval> | null = null;
-  let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const keyOf = (next: ChannelTarget) => `${next.apiUrl}\n${next.token}`;
+  const keyOf = (target: ChannelTarget) => `${target.apiUrl}\n${target.token}`;
 
-  const clearTimers = () => {
-    if (retryTimer) clearTimeout(retryTimer);
-    if (pingTimer) clearInterval(pingTimer);
-    if (handshakeTimer) clearTimeout(handshakeTimer);
-    retryTimer = null;
-    pingTimer = null;
-    handshakeTimer = null;
+  const clearTimers = (channel: Channel) => {
+    if (channel.retryTimer) clearTimeout(channel.retryTimer);
+    if (channel.pingTimer) clearInterval(channel.pingTimer);
+    if (channel.handshakeTimer) clearTimeout(channel.handshakeTimer);
+    channel.retryTimer = null;
+    channel.pingTimer = null;
+    channel.handshakeTimer = null;
   };
 
-  const drop = () => {
-    clearTimers();
-    const previous = socket;
-    socket = null;
+  const close = (channel: Channel) => {
+    clearTimers(channel);
+    const previous = channel.socket;
+    channel.socket = null;
+    channel.open = false;
     if (!previous) return;
     try {
       previous.close(1000, 'done');
@@ -75,41 +86,47 @@ export const createAccountChannel = ({ target, onConnect, openSocket, logger = c
     }
   };
 
-  const scheduleRetry = () => {
-    const delay = Math.min(CHANNEL_BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** failures);
-    failures += 1;
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      sync();
-    }, delay);
-    retryTimer.unref?.();
+  const notify = (channel: Channel, deliver: (subscriber: ChannelSubscriber) => void) => {
+    for (const subscriber of [...channel.subscribers]) {
+      try {
+        deliver(subscriber);
+      } catch (error) {
+        logger.warn('[openchamber-account] an account channel listener failed:', error instanceof Error ? error.message : error);
+      }
+    }
   };
 
-  const connect = (next: ChannelTarget) => {
-    const key = keyOf(next);
-    const opened = openSocket(accountChannelUrl(next.apiUrl), accountChannelProtocols(next.token));
-    socket = opened;
+  const scheduleRetry = (key: string, channel: Channel) => {
+    const delay = Math.min(CHANNEL_BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** channel.failures);
+    channel.failures += 1;
+    channel.retryTimer = setTimeout(() => {
+      channel.retryTimer = null;
+      if (channels.get(key) === channel) connect(key, channel);
+    }, delay);
+    channel.retryTimer.unref?.();
+  };
+
+  const connect = (key: string, channel: Channel) => {
+    if (stopped || refused.has(key)) return;
+    const opened = openSocket(accountChannelUrl(channel.target.apiUrl), accountChannelProtocols(channel.target.token));
+    channel.socket = opened;
     let openedAt: number | null = null;
     let heardAt = Date.now();
-    let refused = false;
-    handshakeTimer = setTimeout(() => {
-      handshakeTimer = null;
-      if (socket === opened && openedAt === null) opened.terminate();
+    let unauthorized = false;
+    channel.handshakeTimer = setTimeout(() => {
+      channel.handshakeTimer = null;
+      if (channel.socket === opened && openedAt === null) opened.terminate();
     }, CHANNEL_HANDSHAKE_MS);
-    handshakeTimer.unref?.();
+    channel.handshakeTimer.unref?.();
     opened.on('open', () => {
-      if (socket !== opened) return;
-      if (handshakeTimer) clearTimeout(handshakeTimer);
-      handshakeTimer = null;
+      if (channel.socket !== opened) return;
+      if (channel.handshakeTimer) clearTimeout(channel.handshakeTimer);
+      channel.handshakeTimer = null;
       openedAt = Date.now();
       heardAt = openedAt;
-      pingTimer = setInterval(() => {
-        if (socket !== opened) return;
-        const latest = target();
-        if (!latest || keyOf(latest) !== key) {
-          sync();
-          return;
-        }
+      channel.open = true;
+      channel.pingTimer = setInterval(() => {
+        if (channel.socket !== opened) return;
         if (Date.now() - heardAt > SILENT_LIMIT_MS) {
           logger.warn('[openchamber-account] the account channel stopped answering; reconnecting');
           opened.terminate();
@@ -117,54 +134,66 @@ export const createAccountChannel = ({ target, onConnect, openSocket, logger = c
         }
         opened.send('ping');
       }, CHANNEL_PING_MS);
-      pingTimer.unref?.();
+      channel.pingTimer.unref?.();
+      notify(channel, (subscriber) => subscriber.onOpen?.());
     });
     opened.on('message', (data, isBinary) => {
-      if (socket !== opened) return;
+      if (channel.socket !== opened) return;
       heardAt = Date.now();
       if (isBinary) return;
-      const notice = parseConnectNotice(data.toString('utf8'));
-      if (notice) onConnect(notice);
+      const parsed = parseJsonText(data.toString('utf8'));
+      if (parsed.ok) notify(channel, (subscriber) => subscriber.onMessage(parsed.value));
     });
     opened.on('error', (error) => {
-      if (UNAUTHORIZED_UPGRADE.test(error.message)) refused = true;
+      if (UNAUTHORIZED_UPGRADE.test(error.message)) unauthorized = true;
     });
     opened.on('close', (code) => {
-      if (socket !== opened) return;
-      clearTimers();
-      socket = null;
-      if (refused || code === CHANNEL_REVOKED_CLOSE) {
-        refusedKey = key;
-        logger.warn(`[openchamber-account] the account channel refused this device (${refused ? 'unauthorized' : code}); waiting for a new sign-in`);
+      if (channel.socket !== opened) return;
+      clearTimers(channel);
+      channel.socket = null;
+      channel.open = false;
+      if (unauthorized || code === CHANNEL_REVOKED_CLOSE) {
+        refused.add(key);
+        logger.warn(`[openchamber-account] the account channel refused this device (${unauthorized ? 'unauthorized' : code}); waiting for a new sign-in`);
         return;
       }
-      if (openedAt !== null && Date.now() - openedAt >= HEALTHY_OPEN_MS) failures = 0;
-      scheduleRetry();
+      if (openedAt !== null && Date.now() - openedAt >= HEALTHY_OPEN_MS) channel.failures = 0;
+      scheduleRetry(key, channel);
     });
-  };
-
-  const sync = () => {
-    if (stopped) return;
-    const next = target();
-    const nextKey = next ? keyOf(next) : null;
-    if (nextKey !== currentKey) {
-      drop();
-      currentKey = nextKey;
-      failures = 0;
-      if (refusedKey !== nextKey) refusedKey = null;
-    }
-    if (!next || refusedKey === nextKey || socket || retryTimer) return;
-    connect(next);
   };
 
   return {
-    sync,
+    subscribe(target: ChannelTarget, subscriber: ChannelSubscriber) {
+      const key = keyOf(target);
+      const listener = { ...subscriber };
+      let channel = channels.get(key);
+      if (!channel) {
+        channel = { target: { ...target }, subscribers: new Set(), socket: null, open: false, failures: 0, retryTimer: null, pingTimer: null, handshakeTimer: null };
+        channels.set(key, channel);
+        channel.subscribers.add(listener);
+        connect(key, channel);
+      } else {
+        channel.subscribers.add(listener);
+        if (channel.open) {
+          const joined = channel;
+          queueMicrotask(() => {
+            if (joined.open && joined.subscribers.has(listener)) listener.onOpen?.();
+          });
+        }
+      }
+      const owned = channel;
+      return () => {
+        if (!owned.subscribers.delete(listener) || owned.subscribers.size > 0) return;
+        close(owned);
+        if (channels.get(key) === owned) channels.delete(key);
+      };
+    },
     stop() {
       stopped = true;
-      drop();
-      currentKey = null;
+      for (const channel of channels.values()) close(channel);
+      channels.clear();
     },
   };
 };
 
-export type AccountChannel = ReturnType<typeof createAccountChannel>;
+export type AccountChannels = ReturnType<typeof createAccountChannels>;

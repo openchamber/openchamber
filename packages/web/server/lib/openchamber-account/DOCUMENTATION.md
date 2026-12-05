@@ -131,24 +131,39 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   tunnel URL is advertised but never offered as a connect route: the tunnel
   gate wants its own session cookie, so a client token redeemed over it
   would not open anything.
-- A signed-in machine keeps no relay connection while idle. While the owner
-  holds a lease, `channel.ts` keeps one WebSocket to
-  `{api}/v1/account/channel`, offering the subprotocols
-  `openchamber.channel` and `token.<device token>` (the API reads the token
-  from there because a WebView cannot send headers; the token is never
-  logged). It sends `ping` every 60 s, which the API's Durable Object answers
-  without waking (an auto-response). Staging closed a silent socket after
-  270 s with 1006, and one pinged every 60 s stayed open, so 60 s it is. A close or failed dial reconnects after 1 s, doubling to
+- A signed-in machine keeps no relay connection while idle. The account
+  channel to `{api}/v1/account/channel` is one shared socket per device:
+  `channel.ts` `createAccountChannels()` is a hub, created once in
+  `startServerAccounts` (`../account-keys/server.ts`) and handed to both
+  `attachServerAccount` and the account-keys runtime. `subscribe({ apiUrl,
+  token }, { onMessage, onOpen })` opens the socket for that credential on the
+  first subscriber and closes it after the last one leaves; every subscriber
+  gets every message as parsed JSON and decides what it reads, and `onOpen`
+  fires on each (re)open (a subscriber joining an open socket gets it on the
+  next microtask). The API keeps one socket per device and closes the older
+  one with `4002`, so two sockets for one token on this server would replace
+  each other forever; the relay wake (owner credential) and account storage
+  (every signed-in credential) therefore subscribe to the same hub. The hub
+  offers the subprotocols `openchamber.channel` and `token.<device token>`
+  (the API reads the token from there because a WebView cannot send headers;
+  the token is never logged). It sends `ping` every 60 s, which the API's
+  Durable Object answers without waking (an auto-response). Staging closed a
+  silent socket after 270 s with 1006, and one pinged every 60 s stayed open,
+  so 60 s it is. A close or failed dial reconnects after 1 s, doubling to
   10 minutes; the count resets only after a socket stayed open a minute, so
-  two processes sharing one data dir (the API keeps one socket per device and
-  closes the other with `4002`) settle on the long delay instead of trading
-  the socket every second. Close code `4001` (revoked) or a 401/403 upgrade
-  stops the channel until the owner's token changes. The channel re-checks
-  its target on every account access event and every ping: no lease or a new
-  owner closes it. An upgrade that has not opened within 15 s
-  (`CHANNEL_HANDSHAKE_MS`) is terminated, and an open socket that delivered
-  no message for 2.5 ping intervals (two missed answers) is terminated at the
-  next ping; both reconnect with the backoff above.
+  two processes sharing one data dir settle on the long delay instead of
+  trading the socket every second. Close code `4001` (revoked) or a 401/403
+  upgrade stops that credential's socket for good: the hub remembers the
+  token and never dials it again, so only a new token (a new sign-in) opens
+  one. An upgrade that has not opened within 15 s (`CHANNEL_HANDSHAKE_MS`) is
+  terminated, and an open socket that delivered no message for 2.5 ping
+  intervals (two missed answers) is terminated at the next ping; both
+  reconnect with the backoff above.
+- The wake subscribes for the owner's credential while the owner holds a
+  lease and re-checks that on every account access event: a sign-out or a new
+  owner moves or drops its subscription. A lease that only ages out keeps the
+  subscription until the next access event; connect notices are ignored then,
+  because they need the lease's instance id.
 - A notice `{ "t": "connect", "instanceId" }` for this machine's instance
   (the API sends it when it issues a connect grant for it) opens a wake window
   (`wake.ts`): relay demand becomes true, the relay reconciles at once and the
@@ -159,8 +174,8 @@ grant redeem route belong to `client-auth`; push sealing and sending belong to
   which stops the host through `stop()`, the host closing its own sockets.
   No timer runs while no window is open. Other notice types (storage notices)
   are ignored here.
-- `attachServerAccount` and `attachAccountWake` return a `dispose` that stops
-  the channel, drops their access and relay-state subscriptions and disposes
+- `attachServerAccount` and `attachAccountWake` return a `dispose` that drops
+  the wake's channel subscription, drops their access and relay-state subscriptions and disposes
   the wake window, after which `open` and `end` never reconcile the relay.
   Graceful shutdown calls it before it stops the relay, so a notice that
   arrives during a shutdown without process exit cannot start the relay

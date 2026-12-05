@@ -3,7 +3,7 @@ import { WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { openOutboundWebSocket } from '../relay/host-client.js';
-import { CHANNEL_BACKOFF_CAP_MS, CHANNEL_HANDSHAKE_MS, CHANNEL_PING_MS, CHANNEL_REVOKED_CLOSE, createAccountChannel } from './channel.js';
+import { CHANNEL_BACKOFF_CAP_MS, CHANNEL_HANDSHAKE_MS, CHANNEL_PING_MS, CHANNEL_REVOKED_CLOSE, createAccountChannels } from './channel.js';
 
 const fakeSockets = () => {
   const opened = [];
@@ -22,13 +22,15 @@ const fakeSockets = () => {
 };
 
 const silent = { warn: () => {} };
+const target = { apiUrl: 'https://api.test', token: 't' };
+const hubWith = (openSocket) => createAccountChannels({ openSocket, logger: silent });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe('account channel', () => {
-  it('offers the channel protocol with the token and hands connect notices over', async () => {
+  it('offers the channel protocol with the token and hands every message over', async () => {
     const server = new WebSocketServer({ port: 0, handleProtocols: (protocols) => (protocols.has('openchamber.channel') ? 'openchamber.channel' : false) });
     const seen = new Promise((resolve) => {
       server.on('connection', (socket, request) => {
@@ -39,28 +41,23 @@ describe('account channel', () => {
     });
     await new Promise((resolve) => server.once('listening', resolve));
     const onConnect = vi.fn();
-    const channel = createAccountChannel({
-      target: () => ({ apiUrl: `http://127.0.0.1:${server.address().port}`, token: 'oc_app_secret' }),
-      onConnect,
-      openSocket: openOutboundWebSocket,
-      logger: silent,
-    });
+    const channel = createAccountChannels({ openSocket: openOutboundWebSocket, logger: silent });
     try {
-      channel.sync();
+      channel.subscribe({ apiUrl: `http://127.0.0.1:${server.address().port}`, token: 'oc_app_secret' }, { onMessage: onConnect });
       expect(await seen).toEqual({ path: '/v1/account/channel', protocols: ['openchamber.channel', 'token.oc_app_secret'], selected: 'openchamber.channel' });
-      await vi.waitFor(() => expect(onConnect).toHaveBeenCalledTimes(1));
-      expect(onConnect).toHaveBeenCalledWith({ t: 'connect', instanceId: 'inst_1' });
+      await vi.waitFor(() => expect(onConnect).toHaveBeenCalledTimes(2));
+      expect(onConnect.mock.calls).toEqual([[{ t: 'sync', namespace: 'notes' }], [{ t: 'connect', instanceId: 'inst_1' }]]);
     } finally {
       channel.stop();
       await new Promise((resolve) => server.close(resolve));
     }
   });
 
-  it('pings every four minutes while open', () => {
+  it('pings every minute while open', () => {
     vi.useFakeTimers();
     const { opened, openSocket } = fakeSockets();
-    const channel = createAccountChannel({ target: () => ({ apiUrl: 'https://api.test', token: 't' }), onConnect: () => {}, openSocket, logger: silent });
-    channel.sync();
+    const channel = hubWith(openSocket);
+    channel.subscribe(target, { onMessage: () => {} });
     expect(opened[0].url).toBe('wss://api.test/v1/account/channel');
     opened[0].emit('open');
     vi.advanceTimersByTime(CHANNEL_PING_MS - 1);
@@ -76,8 +73,8 @@ describe('account channel', () => {
   it('gives up on an upgrade that does not finish in time and reconnects', () => {
     vi.useFakeTimers();
     const { opened, openSocket } = fakeSockets();
-    const channel = createAccountChannel({ target: () => ({ apiUrl: 'https://api.test', token: 't' }), onConnect: () => {}, openSocket, logger: silent });
-    channel.sync();
+    const channel = hubWith(openSocket);
+    channel.subscribe(target, { onMessage: () => {} });
     vi.advanceTimersByTime(CHANNEL_HANDSHAKE_MS - 1);
     expect(opened[0].terminate).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
@@ -91,8 +88,8 @@ describe('account channel', () => {
   it('drops a channel that stops answering pings and keeps one that answers', () => {
     vi.useFakeTimers();
     const { opened, openSocket } = fakeSockets();
-    const channel = createAccountChannel({ target: () => ({ apiUrl: 'https://api.test', token: 't' }), onConnect: () => {}, openSocket, logger: silent });
-    channel.sync();
+    const channel = hubWith(openSocket);
+    channel.subscribe(target, { onMessage: () => {} });
     opened[0].emit('open');
     for (let tick = 0; tick < 4; tick += 1) {
       vi.advanceTimersByTime(CHANNEL_PING_MS);
@@ -107,8 +104,8 @@ describe('account channel', () => {
   it('reconnects with a doubling delay capped at ten minutes', () => {
     vi.useFakeTimers();
     const { opened, openSocket } = fakeSockets();
-    const channel = createAccountChannel({ target: () => ({ apiUrl: 'https://api.test', token: 't' }), onConnect: () => {}, openSocket, logger: silent });
-    channel.sync();
+    const channel = hubWith(openSocket);
+    channel.subscribe(target, { onMessage: () => {} });
     const delays = [];
     for (let attempt = 0; attempt < 12; attempt += 1) {
       opened.at(-1).emit('close', 1006);
@@ -125,45 +122,67 @@ describe('account channel', () => {
     channel.stop();
   });
 
-  it('closes when the lease ends and stays closed until a lease returns', () => {
+  it('shares one socket between subscribers of one credential and closes it after the last leaves', async () => {
     vi.useFakeTimers();
     const { opened, openSocket } = fakeSockets();
-    let target = { apiUrl: 'https://api.test', token: 't' };
-    const channel = createAccountChannel({ target: () => target, onConnect: () => {}, openSocket, logger: silent });
-    channel.sync();
+    const channel = hubWith(openSocket);
+    const first = { onMessage: vi.fn(), onOpen: vi.fn() };
+    const second = { onMessage: vi.fn(), onOpen: vi.fn() };
+    const leaveFirst = channel.subscribe(target, first);
     opened[0].emit('open');
-    target = null;
-    vi.advanceTimersByTime(CHANNEL_PING_MS);
-    expect(opened[0].close).toHaveBeenCalled();
-    expect(opened[0].send).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(CHANNEL_BACKOFF_CAP_MS);
+    const leaveSecond = channel.subscribe({ ...target }, second);
     expect(opened).toHaveLength(1);
-    expect(vi.getTimerCount()).toBe(0);
-    target = { apiUrl: 'https://api.test', token: 't' };
-    channel.sync();
+    expect(first.onOpen).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    expect(second.onOpen).toHaveBeenCalledTimes(1);
+    opened[0].emit('message', Buffer.from(JSON.stringify({ t: 'keys' })), false);
+    expect(first.onMessage).toHaveBeenCalledWith({ t: 'keys' });
+    expect(second.onMessage).toHaveBeenCalledWith({ t: 'keys' });
+    leaveFirst();
+    expect(opened[0].close).not.toHaveBeenCalled();
+    opened[0].emit('close', 1006);
+    vi.advanceTimersByTime(1_000);
     expect(opened).toHaveLength(2);
+    opened[1].emit('open');
+    expect(second.onOpen).toHaveBeenCalledTimes(2);
+    expect(first.onOpen).toHaveBeenCalledTimes(1);
+    leaveSecond();
+    expect(opened[1].close).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     channel.stop();
   });
 
-  it('stops after a revoked close or an unauthorized upgrade until the owner changes', () => {
+  it('opens a separate socket for a new token', () => {
     vi.useFakeTimers();
     const { opened, openSocket } = fakeSockets();
-    let target = { apiUrl: 'https://api.test', token: 'first' };
-    const channel = createAccountChannel({ target: () => target, onConnect: () => {}, openSocket, logger: silent });
-    channel.sync();
+    const channel = hubWith(openSocket);
+    const leaveOld = channel.subscribe(target, { onMessage: () => {} });
+    channel.subscribe({ ...target, token: 'next' }, { onMessage: () => {} });
+    expect(opened.map((socket) => socket.protocols[1])).toEqual(['token.t', 'token.next']);
+    leaveOld();
+    expect(opened[0].close).toHaveBeenCalled();
+    expect(opened[1].close).not.toHaveBeenCalled();
+    channel.stop();
+  });
+
+  it('stops after a revoked close or an unauthorized upgrade until the token changes', () => {
+    vi.useFakeTimers();
+    const { opened, openSocket } = fakeSockets();
+    const channel = hubWith(openSocket);
+    const leave = channel.subscribe({ ...target, token: 'first' }, { onMessage: () => {} });
     opened[0].emit('open');
     opened[0].emit('close', CHANNEL_REVOKED_CLOSE);
     vi.advanceTimersByTime(CHANNEL_BACKOFF_CAP_MS);
-    channel.sync();
+    expect(opened).toHaveLength(1);
+    leave();
+    channel.subscribe({ ...target, token: 'first' }, { onMessage: () => {} });
     expect(opened).toHaveLength(1);
 
-    target = { apiUrl: 'https://api.test', token: 'second' };
-    channel.sync();
+    channel.subscribe({ ...target, token: 'second' }, { onMessage: () => {} });
     expect(opened).toHaveLength(2);
     opened[1].emit('error', new Error('Unexpected server response: 401'));
     opened[1].emit('close', 1006);
     vi.advanceTimersByTime(CHANNEL_BACKOFF_CAP_MS);
-    channel.sync();
     expect(opened).toHaveLength(2);
     channel.stop();
   });

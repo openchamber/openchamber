@@ -2782,7 +2782,7 @@ async function main(options: WebUiServerOptions = {}) {
   relayServiceInstance = relayService;
   relayService.registerRoutes(app, server);
   registerSharePageRoutes(app, sharePagesRuntime);
-  serverAccount = attachServerAccount({ app, account: openChamberAccountRuntime, clientRevoker, relayService, lanUrls: () => resolveDirectLanUrls(null), localPort: () => tunnelRuntimeContext.getActivePort() || port,
+  serverAccount = attachServerAccount({ app, account: openChamberAccountRuntime, channels: accounts.channels, clientRevoker, relayService, lanUrls: () => resolveDirectLanUrls(null), localPort: () => tunnelRuntimeContext.getActivePort() || port,
     tunnelUrl: () => tunnelRuntimeContextHolder?.tunnelService?.getPublicUrl?.() ?? null, readSettings: readSettingsFromDiskMigrated }); accounts.registerRoutes(app);
   registerReceivedPageRoutes(app, receivedPagesRuntime);
 

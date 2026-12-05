@@ -12,6 +12,7 @@ import { createClientRevoker } from '../client-auth/client-revoker.js';
 import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
 import { createDesktopLocalClientToken, trustDesktopLocalClientToken } from '../client-auth/desktop-local-token.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
+import { createAccountChannels } from './channel.js';
 import { accountGrantVerifier, accountPushFor, attachAccountWake, endAccountAccess, mayRequestConnectGrant } from './server.js';
 
 const lease = { accountId: 'acc_1', accessEpoch: 3 };
@@ -177,7 +178,7 @@ describe('account relay wake', () => {
       sockets.push(socket);
       return socket;
     });
-    const attached = attachAccountWake({ account, relayService, openSocket });
+    const attached = attachAccountWake({ account, relayService, channels: createAccountChannels({ openSocket, logger: { warn: () => {} } }) });
     const notice = (value) => sockets.at(-1).emit('message', Buffer.from(JSON.stringify(value)), false);
     return { ...attached, account, relayService, sockets, notice, listeners, signOut: () => { leased = null; } };
   };

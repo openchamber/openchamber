@@ -2,7 +2,7 @@
 
 ## Ownership
 
-This module is the one sync engine for account storage: per `(account, keyspace)` it scans local stores through adapters, pulls encrypted objects from `/v1/sync`, reconciles, applies, and pushes. It owns the device-side sync state under `<data>/account-sync/<keyspace dir>/`, the round order, the delete guard, first-sync handling, scheduling, status, and the change channel client.
+This module is the one sync engine for account storage: per `(account, keyspace)` it scans local stores through adapters, pulls encrypted objects from `/v1/sync`, reconciles, applies, and pushes. It owns the device-side sync state under `<data>/account-sync/<keyspace dir>/`, the round order, the delete guard, first-sync handling, scheduling, status, and the change channel client used only by the development sync config (`readDevSyncConfig`). With real accounts the engine gets channel messages from `account-keys` (`onChannel`), whose socket is the shared per-device hub in `../openchamber-account/channel.ts`.
 
 It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte formats and crypto (`@openchamber/account-core`), or the stores themselves (each kind has an adapter that goes through its owning module). The server exposes status, per-kind switches and first-sync choices while the Account page and production key wiring are separate.
 It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte formats and crypto (`@openchamber/account-core`), or the stores themselves (each kind has an adapter that goes through its owning module). The server exposes sync routes and per-machine kind switches. The Account page and production key runtime are separate work.

@@ -12,8 +12,7 @@ import { createAccountPush, type AccountPush } from './push.js';
 import { publicJwkSchema } from './api-client.js';
 import type { RelayPairingCandidate, RelayStatus } from '../relay/service.js';
 import { registerOpenChamberAccountRoutes } from './routes.js';
-import { createAccountChannel, type ChannelSocket } from './channel.js';
-import { openOutboundWebSocket } from '../relay/host-client.js';
+import { parseConnectNotice, type AccountChannels } from './channel.js';
 import { createRelayWake } from './wake.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { VerifyAccountGrant } from '../client-auth/account-grant.js';
@@ -65,34 +64,44 @@ type RelayServiceView = {
 
 type ChannelAccount = Pick<OpenChamberAccountRuntime, 'ownerApi' | 'lease' | 'onAccess' | 'endpointsChanged'>;
 
-export const attachAccountWake = ({ account, relayService, openSocket = openOutboundWebSocket }: {
+export const attachAccountWake = ({ account, relayService, channels }: {
   account: ChannelAccount;
   relayService: Pick<RelayServiceView, 'getStatus' | 'reconcile'>;
-  openSocket?: (url: string, protocols: string[]) => ChannelSocket;
+  channels: Pick<AccountChannels, 'subscribe'>;
 }) => {
   const wake = createRelayWake({ relay: relayService, onWake: () => account.endpointsChanged() });
-  const channel = createAccountChannel({
-    target: () => {
-      const owner = account.ownerApi();
-      return owner && account.lease() ? { apiUrl: owner.apiUrl, token: owner.token } : null;
-    },
-    onConnect: (notice) => {
-      const instanceId = account.lease()?.instanceId;
-      if (instanceId && notice.instanceId === instanceId) wake.open();
-    },
-    openSocket,
-  });
+  let subscribed: { key: string; unsubscribe: () => void } | null = null;
+  let disposed = false;
+  const sync = () => {
+    const owner = account.ownerApi();
+    const target = !disposed && owner && account.lease() ? { apiUrl: owner.apiUrl, token: owner.token } : null;
+    const key = target ? `${target.apiUrl}\n${target.token}` : null;
+    if (subscribed?.key === key) return;
+    subscribed?.unsubscribe();
+    subscribed = null;
+    if (!target || !key) return;
+    subscribed = {
+      key,
+      unsubscribe: channels.subscribe(target, {
+        onMessage: (message) => {
+          const notice = parseConnectNotice(message);
+          const instanceId = account.lease()?.instanceId;
+          if (!disposed && notice && instanceId && notice.instanceId === instanceId) wake.open();
+        },
+      }),
+    };
+  };
   const unsubscribe = account.onAccess((event) => {
-    channel.sync();
+    sync();
     if (event.type === 'gone' && !account.lease()) wake.end();
   });
-  channel.sync();
+  sync();
   return {
     wake,
-    channel,
     dispose: () => {
+      disposed = true;
       unsubscribe();
-      channel.stop();
+      sync();
       wake.dispose();
     },
   };
@@ -100,8 +109,9 @@ export const attachAccountWake = ({ account, relayService, openSocket = openOutb
 
 const settingsOriginSchema = z.object({ publicOrigin: z.string() });
 
-export const attachServerAccount = ({ app, account, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
+export const attachServerAccount = ({ app, account, channels, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
   app: Application;
+  channels: Pick<AccountChannels, 'subscribe'>;
   account: OpenChamberAccountRuntime;
   clientRevoker: ClientRevoker;
   relayService: RelayServiceView;
@@ -111,7 +121,7 @@ export const attachServerAccount = ({ app, account, clientRevoker, relayService,
   localPort: () => number;
 }) => {
   registerOpenChamberAccountRoutes(app, account, mayRequestConnectGrant(accountLoginFor(() => account)));
-  const accountWake = attachAccountWake({ account, relayService });
+  const accountWake = attachAccountWake({ account, relayService, channels });
   const stopEndingAccess = account.onAccess(endAccountAccess({ clientRevoker, connections: clientConnections }));
   const stopRelayState = relayService.subscribeState(() => account.endpointsChanged());
   account.setHostEndpoints(createHostEndpoints({
