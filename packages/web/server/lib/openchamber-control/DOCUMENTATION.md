@@ -89,9 +89,13 @@ constructor retains its existing `Object.assign` behavior.
   `minutes`, `question`, `at`; the stored `afterIdleId` is left out), so a lead reads its children's states in one
   call; a call without a calling session is a `400`. The same module hands
   `report.send` to `session-report.js`: the `openchamber_report` tool of a
-  session another agent runs. It checks the input (`state` with `summary` of
-  at most 600 characters; `waiting` needs `waitingFor` and whole `minutes`
-  from 1 to 1440; `needs-decision` needs `question`), answers a mismatch with
+  session another agent runs. It checks the input (`state` with non-empty
+  `summary`; `waiting` needs `waitingFor` and whole `minutes`
+  from 1 to 1440; `needs-decision` needs `question`; text fields have no
+  character cap because models cannot count characters reliably and burn retries
+  on a hard limit, while silent truncation risks dropping a question or result;
+  brevity is guided in the tool description and the child note), answers a
+  mismatch with
   a 400 that says what to fix, and refuses with a 403 a session that is not
   an operator child, also when the link went between the read and the write,
   and a session with an OpenCode `parentID`: a subagent of a child copies the

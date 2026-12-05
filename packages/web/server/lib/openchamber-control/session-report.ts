@@ -2,10 +2,7 @@ import { z } from 'zod';
 import {
   REPORT_MAX_MINUTES,
   REPORT_NO_IDLE,
-  REPORT_QUESTION_LIMIT,
   REPORT_STATES,
-  REPORT_SUMMARY_LIMIT,
-  REPORT_WAITING_FOR_LIMIT,
 } from '../dispatch-results/report.js';
 import { isOperatorChildSession } from '../session-lineage.js';
 import { asNonEmptyString } from '../shared/guards.js';
@@ -25,25 +22,25 @@ export interface SessionReportDependencies {
   now?: () => number;
 }
 
-const text = (limit: number) => z.string().trim().min(1).max(limit);
+const text = z.string().trim().min(1);
 
 const blank = z.union([z.null(), z.string().trim().pipe(z.literal(''))]).transform(() => undefined);
 
 const inputSchema = z.object({
   state: z.string().trim().pipe(z.enum(REPORT_STATES)),
-  summary: text(REPORT_SUMMARY_LIMIT),
-  waitingFor: blank.or(text(REPORT_WAITING_FOR_LIMIT)).optional(),
+  summary: text,
+  waitingFor: blank.or(text).optional(),
   minutes: blank.or(z.union([z.number(), z.string().trim().regex(/^\d+$/).transform(Number)]).pipe(z.number().int().min(1).max(REPORT_MAX_MINUTES))).optional(),
-  question: blank.or(text(REPORT_QUESTION_LIMIT)).optional(),
+  question: blank.or(text).optional(),
 });
 const reportFieldSchema = inputSchema.keyof();
 
 const FIELD_RULES = {
   state: `state is required: one of ${REPORT_STATES.join(', ')}`,
-  summary: `summary is required: the result or where things stand, in plain words, at most ${REPORT_SUMMARY_LIMIT} characters`,
-  waitingFor: `waitingFor is what will wake this session, at most ${REPORT_WAITING_FOR_LIMIT} characters`,
+  summary: 'summary is required: the result or where things stand, in plain words',
+  waitingFor: 'waitingFor is what will wake this session',
   minutes: `minutes is how long the wait should take, a whole number from 1 to ${REPORT_MAX_MINUTES}`,
-  question: `question is the decision you need, in plain text, at most ${REPORT_QUESTION_LIMIT} characters`,
+  question: 'question is the decision you need, in plain text',
 };
 
 const AGAIN = `Fix it and call ${REPORT_TOOL} again.`;

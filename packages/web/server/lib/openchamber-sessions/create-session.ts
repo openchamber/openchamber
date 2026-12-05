@@ -17,6 +17,7 @@ export const OPERATOR_CHILD_STATUS_NOTE = [
   '- waiting: only when something you started will wake you (a background shell command, a subagent, wait.start). Name it and say how many minutes it should take.',
   '- needs-decision: the question in plain text, because your answer is the only way to ask.',
   '- failed: what stopped you.',
+  'Keep the report brief and to the point; put full details in your answer.',
   'A dev server or another process you keep for later is not something you wait for: your report goes out whether or not it runs, so stop it when you no longer need it.',
 ].join('\n');
 

@@ -1,10 +1,7 @@
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import {
   REPORT_MAX_MINUTES,
-  REPORT_QUESTION_LIMIT,
   REPORT_STATES,
-  REPORT_SUMMARY_LIMIT,
-  REPORT_WAITING_FOR_LIMIT,
 } from '../dispatch-results/report.js';
 
 export const WORKFLOW_ANSWER_PARAMETER_PROPERTIES = {
@@ -15,10 +12,10 @@ export const WORKFLOW_ANSWER_TOOL_DESCRIPTION = 'Hand over your answer when your
 
 export const REPORT_PARAMETER_PROPERTIES = {
   state: { type: 'string', enum: [...REPORT_STATES], description: 'done: the work is finished. waiting: something you started will wake this session. needs-decision: you cannot go on without an answer. failed: something stopped you' },
-  summary: { type: 'string', maxLength: REPORT_SUMMARY_LIMIT, description: 'For the agent that runs this session: the result or where things stand, in plain words' },
-  waitingFor: { type: 'string', maxLength: REPORT_WAITING_FOR_LIMIT, description: 'waiting: what will wake this session, such as the background command or subagent you started' },
+  summary: { type: 'string', description: 'For the agent that runs this session: brief and to the point, the result or where things stand, in plain words' },
+  waitingFor: { type: 'string', description: 'waiting: short phrase for what will wake this session, such as the background command or subagent you started' },
   minutes: { type: 'integer', minimum: 1, maximum: REPORT_MAX_MINUTES, description: 'waiting: how long that should take' },
-  question: { type: 'string', maxLength: REPORT_QUESTION_LIMIT, description: 'needs-decision: the decision you need, in plain text' },
+  question: { type: 'string', description: 'needs-decision: the decision you need, in plain text' },
 };
 
 export const REPORT_TOOL_DESCRIPTION = 'Report where this session stands, as the last call of every turn: the agent that runs this session acts on the state you give, so it is woken for a result or a question and left alone while you wait. It is checked on the spot: a mismatch says what to fix, so call again until it is accepted, then end your turn.';

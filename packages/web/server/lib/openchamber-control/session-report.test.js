@@ -57,18 +57,25 @@ describe('openchamber_report', () => {
     expect(sessions.ses_child.metadata.openchamber.report).toEqual({ state: 'failed', summary: 'No access to the registry', at: 1_000, afterIdleId: 'msg_idle' });
   });
 
+  it('accepts long text fields intact without enforcing an arbitrary character cap', async () => {
+    const { report, sessions } = setup();
+    const summary = 'x'.repeat(1_200);
+    const waitingFor = 'y'.repeat(300);
+    await expect(report({ state: 'waiting', summary, waitingFor, minutes: 5 }, 'ses_child'))
+      .resolves.toEqual({ accepted: true, state: 'waiting', note: 'Accepted. End your turn now.' });
+    expect(sessions.ses_child.metadata.openchamber.report).toMatchObject({ state: 'waiting', summary, waitingFor, minutes: 5 });
+  });
+
   it('refuses a mismatch with what to fix and writes nothing', async () => {
     const { report, writes } = setup();
     const refused = async (input, message) => expect(report(input, 'ses_child')).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining(message) });
     await refused({ summary: 'Done' }, 'state is required: one of done, waiting, needs-decision, failed');
     await refused({ state: 'finished', summary: 'Done' }, 'state is required');
     await refused({ state: 'done' }, 'summary is required');
-    await refused({ state: 'done', summary: 'x'.repeat(601) }, 'at most 600 characters');
     await refused({ state: 'waiting', summary: 'Verify is running' }, 'waiting needs waitingFor');
     await refused({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify' }, 'waiting needs waitingFor');
     await refused({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 0 }, 'a whole number from 1 to 1440');
     await refused({ state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 1.5 }, 'a whole number from 1 to 1440');
-    await refused({ state: 'waiting', summary: 'Verify is running', waitingFor: 'x'.repeat(201), minutes: 5 }, 'at most 200 characters');
     await refused({ state: 'needs-decision', summary: 'Two ways' }, 'needs-decision needs question');
     await refused({ state: 'done' }, 'Fix it and call openchamber_report again');
     expect(writes).toEqual([]);
