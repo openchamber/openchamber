@@ -1280,6 +1280,8 @@ commit time. Failed loads leave the current cache untouched. Discovery passes
 its directory directly to the SDK wrapper without changing the client's shared
 directory context.
 
+Agent loads use the same baseline: a response is compared only with the requested directory's cached list, and the first successful response always stores one, also when it matches the active-project mirror. The mirror can still hold the project the user just left, and Settings reads only the directory's own list. A load writes the mirror only when its directory is the active one as it finishes.
+
 Settings resolves its directory through `useSettingsDirectory`, backed by
 `useUIStore.settingsProjectPath`. That selection is Settings-local and not
 persisted: it follows the active project until the user picks another one. The
