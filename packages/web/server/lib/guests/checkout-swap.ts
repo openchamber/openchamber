@@ -4,7 +4,8 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { hasErrorCode } from './input-guards.js';
-import { guestCopiesDir, readExtensionStore, withGuestCheckoutLock } from './persist.js';
+import { guestCopiesDir, readExtensionStore, updateExtensionStore, withGuestCheckoutLock, withPinnedGuestSource } from './persist.js';
+import { gitExtensionSource } from './sync-source.js';
 
 type Checkout = { id: string; packageRoot: string };
 
@@ -79,6 +80,24 @@ const pendingSwapsIn = (names: string[]) => names.flatMap((name) => JOURNAL_NAME
 
 const pendingSwaps = async (copies: string) => pendingSwapsIn(await fs.readdir(copies).catch((): string[] => []));
 
+export const repairPendingGuestPins = async (persistPath: string, gitBinary?: string) => {
+  const repaired: string[] = [];
+  if ((await pendingSwaps(guestCopiesDir(persistPath))).length > 0) return repaired;
+  await updateExtensionStore(persistPath, async (store) => {
+    let next = store;
+    for (const [root, entry] of Object.entries(store.portableSources ?? {})) {
+      const origin = store.gitOrigins[root];
+      if (!entry.pinPending || !origin) continue;
+      const source = await gitExtensionSource(root, origin.url, origin.ref, gitBinary);
+      if (!source) continue;
+      next = await withPinnedGuestSource(next, root, entry.id, source);
+      repaired.push(entry.id);
+    }
+    return next === store ? null : next;
+  });
+  return repaired;
+};
+
 export const detachedCheckouts = async (copies: string) => {
   const names = await fs.readdir(copies).catch((): string[] => []);
   const pending = new Set(pendingSwapsIn(names));
@@ -88,10 +107,10 @@ export const detachedCheckouts = async (copies: string) => {
   });
 };
 
-export const recoverGuestCheckouts = async (persistPath: string) => {
+export const recoverGuestCheckouts = async (persistPath: string, repairPins = false) => {
   const copies = guestCopiesDir(persistPath);
   const tokens = await pendingSwaps(copies);
-  if (tokens.length === 0) return [];
+  if (tokens.length === 0) return repairPins ? repairPendingGuestPins(persistPath) : [];
   const recovered: string[] = [];
   const store = await readExtensionStore(persistPath);
   for (const token of tokens) {
@@ -110,12 +129,13 @@ export const recoverGuestCheckouts = async (persistPath: string) => {
     }
   }
   void discardDetached(await detachedCheckouts(copies));
-  return recovered;
+  if (!repairPins) return recovered;
+  return [...new Set([...recovered, ...await repairPendingGuestPins(persistPath)])];
 };
 
-export const recoverIdleGuestCheckouts = async (persistPath: string) => {
-  if ((await pendingSwaps(guestCopiesDir(persistPath))).length === 0) return [];
-  return withGuestCheckoutLock(persistPath, () => recoverGuestCheckouts(persistPath), { waitMs: 0 }).catch((): string[] => []);
+export const recoverIdleGuestCheckouts = async (persistPath: string, repairPins = false) => {
+  if (!repairPins && (await pendingSwaps(guestCopiesDir(persistPath))).length === 0) return [];
+  return withGuestCheckoutLock(persistPath, () => recoverGuestCheckouts(persistPath, repairPins), { waitMs: 0 }).catch((): string[] => []);
 };
 
 const writeJournal = async (file: string, journal: Journal) => {

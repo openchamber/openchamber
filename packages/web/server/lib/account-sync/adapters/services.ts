@@ -14,6 +14,8 @@ export type AccountSyncServices = {
   dataDir: string;
   homeDir: string;
   openCodeConfigDir: string;
+  openchamberVersion: string;
+  gitBinary: () => string;
   settingsRuntime: ReturnType<typeof createSettingsRuntime>;
   projectIdentityRuntime: ProjectIdentityRuntime;
   projectContextRuntime: ReturnType<typeof createProjectContextRuntime>;

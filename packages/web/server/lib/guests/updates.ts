@@ -10,12 +10,13 @@ import { inspectGuestPackage, invalidateGuestCatalog, listInstalledGuests } from
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { cloneGitRepository, prepareGuestGitNetwork, runGit, runGitNetwork } from './clone.js';
 import { unwrapGuestRoot } from './extract-zip.js';
-import { guestCopiesDir, isCopiedGuestRoot, readExtensionStore, withGuestCheckoutLock } from './persist.js';
+import { guestCopiesDir, isCopiedGuestRoot, readExtensionStore, updateExtensionStore, withGuestCheckoutLock, withPinnedGuestSource } from './persist.js';
 import { stopGuestService } from './service.js';
-import { detachedCheckouts, discardDetached, swapGuestCheckout } from './checkout-swap.js';
+import { detachedCheckouts, discardDetached, repairPendingGuestPins, swapGuestCheckout } from './checkout-swap.js';
 import type { GuestGitAccounts } from './clone.js';
 import type { GitOrigin } from './persist.js';
 import type { GuestRecord } from './contracts.js';
+import { gitExtensionSource } from './sync-source.js';
 
 export const UPDATE_CHECK_TTL_MS = 60 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 20_000;
@@ -390,11 +391,22 @@ export const updateGuest = async ({ guest, origin, persistPath, openchamberVersi
   try {
     return await withGuestCheckoutLock<UpdateResult>(persistPath, async () => {
       if (!await isCheckoutUnchanged(guest, origin, persistPath)) return { ok: false, code: 'swap-failed' };
+      const portable = await gitExtensionSource(packageRoot, origin.url, origin.ref, gitBinary);
+      await updateExtensionStore(persistPath, (current) => {
+        const saved = current.portableSources?.[guest.packageRoot];
+        if (!saved) return null;
+        const portableSources = { ...current.portableSources, [guest.packageRoot]: { ...saved, pinPending: true as const } };
+        return { ...current, portableSources };
+      });
       await stopGuestService(guest.id);
       const swapped = await swapGuestCheckout(guest, copies, packageRoot);
       detached = await detachedCheckouts(copies);
       invalidateGuestCatalog(persistPath);
-      if (!swapped) return { ok: false, code: 'swap-failed' };
+      if (!swapped) {
+        if (portable) await repairPendingGuestPins(persistPath, gitBinary);
+        return { ok: false, code: 'swap-failed' };
+      }
+      if (portable) await updateExtensionStore(persistPath, (current) => withPinnedGuestSource(current, guest.packageRoot, guest.id, portable), 'user');
       clearGuestUpdateCache(persistPath, guest.id);
       return { ok: true, id: guest.id };
     });

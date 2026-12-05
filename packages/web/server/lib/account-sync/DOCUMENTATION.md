@@ -244,3 +244,14 @@ loop files upload after a five-second debounce.
 
 An imported loop has a stable file-based task ID. It keeps its own row
 when a locally authored task or loop has the same name.
+### extensions
+
+`extensions` has one global scope. A Git source key is `git_<SHA-256 of [URL, ref]>`; the item carries the resolved commit. A ZIP source key is `zip_<SHA-256 of the archive>`. The ZIP item carries the original archive bytes in base64 so the receiving device can run the standard ZIP installer with no dependence on the original download or local file. The 5 MB encoded-item limit includes that base64, so the effective ZIP limit is just under 3.75 MB. Older ZIP installations have no saved archive and become portable when reinstalled.
+
+Items contain the manifest ID, source, disabled state, and a digest-bound approval. The disabled field, source, and approval merge independently. The grant, scope and digest move together. The adapter excludes folder and bundled installs, checkout paths, Git identity selections, local folder bindings, service socket overrides, storage identities, extension data and accounts. A capability approval with an absolute filesystem or executable path stays local; home-relative manifest patterns travel with the approval.
+
+The guest store checks the revision under its write lock and runs new sources through the normal installer and its enterprise policy check. A local checkout at a different Git commit or an extension already installed from another source defers the incoming item. The local package and its data stay in place. Pending remote deletions disappear from the adapter's projection; this is how a disabled, retained package represents a tombstone without re-uploading it. A failed store read aborts the round.
+
+The engine resolves a concurrent edit and tombstone in favor of the edit, before calling an adapter. An offline approval can therefore bring an extension back. A tombstone that reaches the guest store disables the installed copy and leaves its local data.
+
+The store publication hook wakes sync on installs, Git updates, enable and disable changes, approvals, and removals. The store-file watcher covers edits made outside the app. The account routes expose the per-machine switch and deferred reasons. `GET /api/guests/sync-removals` lists IDs awaiting a local removal decision. The existing Guests routes expose missing grants and perform explicit enable or uninstall actions. Web and Electron use the server that owns the store; hosted and native mobile connections use that same server's state. VS Code has no extension store or adapter of its own.

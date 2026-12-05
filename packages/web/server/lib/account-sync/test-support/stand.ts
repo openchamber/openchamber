@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { JsonObject } from '@openchamber/account-core';
+import { z } from 'zod';
 
 import type { JsonObject } from '@openchamber/account-core';
 
@@ -35,9 +37,11 @@ export type Stand = { server: FakeSyncServer; instances: StandInstance[]; stop()
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer();
   probe.listen(0, '127.0.0.1', () => {
-    const address = probe.address();
-    const port = address && !isString(address) ? address.port : 0;
-    probe.close(() => resolve(port));
+    const address = z.object({ port: z.number() }).safeParse(probe.address());
+    probe.close(() => {
+      if (address.success) resolve(address.data.port);
+      else reject(address.error);
+    });
   });
   probe.on('error', reject);
 });
@@ -74,13 +78,14 @@ export const startStand = async ({ instances = 2, extraEnv = {}, deviceEnv = {},
     let port = 0;
     const start = async () => {
       port = await freePort();
-      const skipOpenCode = startOpenCode ? undefined : 'true';
+      const launchEnv = cleanEnv();
+      if (!startOpenCode) launchEnv.OPENCHAMBER_SKIP_OPENCODE_START = 'true';
       child = spawn(process.execPath, [serverEntry, '--port', String(port)], {
         env: {
-          ...cleanEnv(), HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
+          ...launchEnv, HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
           XDG_CACHE_HOME: path.join(base, 'xdg-cache'), XDG_STATE_HOME: path.join(base, 'xdg-state'),
           OPENCHAMBER_DATA_DIR: dataDir, OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG: configFile,
-          OPENCHAMBER_SKIP_OPENCODE_START: skipOpenCode, OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCode, ...extraEnv, ...deviceEnv[name],
+          OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR: bundledOpenCode, ...extraEnv, ...deviceEnv[name],
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,

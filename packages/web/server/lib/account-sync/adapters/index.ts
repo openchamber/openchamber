@@ -24,6 +24,7 @@ import { createMemorySyncAdapter } from './memory.js';
 import { createNotesTodosSyncAdapters } from './notes.js';
 import { createPlansSyncAdapter } from './plans.js';
 import { createTasksSyncAdapter } from './tasks.js';
+import { createExtensionsAdapter } from './extensions.js';
 
 export type AccountSyncAdapter = SyncAdapter & { machineBound?: () => string[]; missing?: SignInsAdapter['missing'] };
 export type AccountSyncAdapterDevice = { deviceId: string; incarnation: string; stagingKey: Uint8Array; canUseSecrets: () => boolean };
@@ -59,6 +60,7 @@ const factories: AccountSyncAdapterFactory[] = [
   createNotesTodosSyncAdapters,
   createPlansSyncAdapter,
   createTasksSyncAdapter,
+  createExtensionsAdapter,
 ];
 
 export const createAccountSyncAdapters = (services: AccountSyncServices, device: AccountSyncAdapterDevice): AccountSyncAdapter[] =>

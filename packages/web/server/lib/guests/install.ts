@@ -31,13 +31,19 @@ import type { PublicGuest } from './catalog.js';
 import type { AddressLookup, GuestGitAccounts, ResolvedAddress } from './clone.js';
 import type { TcpNetConnectOpts } from 'node:net';
 import { isString } from './input-guards.js';
+import { extensionDigest, gitExtensionSource, type ExtensionSource } from './sync-source.js';
 
-type InstallOptions = { openchamberVersion?: string | undefined; replace?: boolean; folders?: readonly string[] | undefined };
+type SyncRegistration = {
+  id: string;
+  update: (store: ExtensionStore, guest: GuestPackage, root: string) => Promise<ExtensionStore | null>;
+};
+type InstallOptions = { openchamberVersion?: string | undefined; replace?: boolean; folders?: readonly string[] | undefined; sync?: SyncRegistration | undefined };
 type GitInstallOptions = InstallOptions & {
   gitBinary?: string | undefined;
   gitIdentityId?: string | undefined;
   gitAccounts?: GuestGitAccounts | undefined;
   ref?: string | undefined;
+  commit?: string | undefined;
 };
 type InstallFailure = { ok: false; code: string; id?: string; reason?: string; required?: string; capabilities?: string[] };
 type InstallResult = { ok: true; guest: PublicGuest; replaced: boolean } | InstallFailure;
@@ -47,6 +53,7 @@ type CopiedInstallOptions = InstallOptions & {
   prepare: (staging: string) => Promise<PrepareResult>;
   persistPath: string;
   origin?: GitOrigin | null;
+  portable: (root: string) => ExtensionSource | null | Promise<ExtensionSource | null>;
 };
 
 const MAX_ZIP_BYTES = 20 * 1024 * 1024;
@@ -64,7 +71,7 @@ export const parseInstallRequest = (body: JsonValue | undefined) => {
   return parsed.success ? parsed.data : null;
 };
 
-const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 'git' | 'zip', persistPath: string, { replace = false, origin = null, folders }: { replace?: boolean; origin?: GitOrigin | null; folders?: readonly string[] | undefined } = {}): Promise<InstallResult> => {
+const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 'git' | 'zip', persistPath: string, { replace = false, origin = null, folders, portable, sync }: { replace?: boolean; origin?: GitOrigin | null; folders?: readonly string[] | undefined; portable?: ExtensionSource | null; sync?: SyncRegistration | undefined } = {}): Promise<InstallResult> => {
   if (isReservedBuiltInId(guest.id)) return { ok: false, code: 'reserved-id' };
   const stored = await readExtensionStore(persistPath);
   const storedRoots = await Promise.all(stored.paths.map((entry) => resolveGuestPackageRoot(entry)));
@@ -87,32 +94,38 @@ const persistGuest = async (guest: GuestPackage, root: string, source: 'path' | 
       }),
     };
   }
-  const existing = await listInstalledGuests({ persistPath });
+  const existing = await listInstalledGuests({ persistPath, underCheckoutLock: true });
   const clash = existing.find((entry) => entry.id === guest.id);
   if (clash) {
     if (!replace) {
       return { ok: false, code: 'id-taken', id: guest.id };
     }
-    const removed = await uninstallGuest(guest.id, persistPath, { preserveStorageId: true });
+    const removed = await uninstallGuestUnlocked(guest.id, persistPath, true);
     if (!removed.ok) {
       return removed;
     }
   }
   let storageId: NonNullable<ExtensionStore['storageIds']>[string];
   let savedFolders: string[] | undefined;
-  await updateExtensionStore(persistPath, (after) => {
+  let published = false;
+  await updateExtensionStore(persistPath, async (after) => {
     storageId = after.storageIds?.[guest.id] ?? randomUUID();
     const guestFolders = folders ? withGuestFolders(after.guestFolders, guest.id, folders) : after.guestFolders;
     savedFolders = guestFolders?.[guest.id];
-    return {
+    const next = {
       ...after,
       paths: after.paths.includes(root) ? after.paths : [...after.paths, root],
       sources: { ...after.sources, [root]: source },
       gitOrigins: origin ? { ...after.gitOrigins, [root]: origin } : after.gitOrigins,
       storageIds: { ...after.storageIds, [guest.id]: storageId },
       guestFolders,
+      portableSources: portable ? { ...after.portableSources, [root]: { id: guest.id, source: portable } } : after.portableSources ?? {},
     };
-  });
+    const registered = sync ? await sync.update(next, guest, root) : next;
+    published = registered !== null;
+    return registered;
+  }, sync ? undefined : 'user');
+  if (!published) return { ok: false, code: 'changed' };
   return {
     ok: true,
     replaced: Boolean(clash),
@@ -124,10 +137,10 @@ const removeDir = async (dir: string) => {
   await fs.rm(dir, { recursive: true, force: true });
 };
 
-const installCopiedGuest = async ({ source, prepare, persistPath, openchamberVersion, replace = false, origin = null, folders }: CopiedInstallOptions): Promise<InstallResult> => {
+const installCopiedGuest = async ({ source, prepare, persistPath, openchamberVersion, replace = false, origin = null, folders, portable, sync }: CopiedInstallOptions): Promise<InstallResult> => {
   const copies = guestCopiesDir(persistPath);
   await fs.mkdir(copies, { recursive: true });
-  const staging = path.join(copies, `.tmp-${process.pid}-${Date.now()}`);
+  const staging = path.join(copies, `.tmp-${process.pid}-${randomUUID()}`);
   try {
     const prepared = await prepare(staging);
     if (!prepared.ok) {
@@ -144,41 +157,48 @@ const installCopiedGuest = async ({ source, prepare, persistPath, openchamberVer
       await removeDir(staging);
       return { ok: false, code: 'reserved-id' };
     }
+    if (sync && sync.id !== inspected.guest.id) return { ok: false, code: 'id-mismatch' };
     const blocked = enterpriseBlockedCapabilities(inspected.guest, { source, gitUrl: origin?.url });
     if (blocked.length > 0) {
       await removeDir(staging);
       return { ok: false, code: 'enterprise-mode', capabilities: blocked };
     }
-    const dest = path.join(copies, inspected.guest.id);
-    const store = await readExtensionStore(persistPath);
-    const destReal = await fs.realpath(dest).catch(() => dest);
-    const registered = store.paths.some((entry) => path.resolve(entry) === dest || path.resolve(entry) === destReal);
-    if (registered) {
-      if (!replace) {
-        await removeDir(staging);
-        return { ok: false, code: 'already-installed', id: inspected.guest.id };
+    const portableSource = await portable(packageRoot);
+    const publish = async (): Promise<InstallResult> => {
+      const dest = path.join(copies, inspected.guest.id);
+      const store = await readExtensionStore(persistPath);
+      const destReal = await fs.realpath(dest).catch(() => dest);
+      const registered = store.paths.some((entry) => path.resolve(entry) === dest || path.resolve(entry) === destReal);
+      if (registered) {
+        if (!replace) return { ok: false, code: 'already-installed', id: inspected.guest.id };
+        const removed = await uninstallGuestUnlocked(inspected.guest.id, persistPath, true);
+        if (!removed.ok) return removed;
       }
-      const removed = await uninstallGuest(inspected.guest.id, persistPath, { preserveStorageId: true });
-      if (!removed.ok) {
-        await removeDir(staging);
-        return removed;
+      if (sync) {
+        const present = await fs.lstat(dest).then(() => true, (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return false;
+          throw error;
+        });
+        if (present) return { ok: false, code: 'checkout-exists' };
+      } else {
+        await removeDir(dest);
       }
-    }
-    await removeDir(dest);
-    await fs.rename(packageRoot, dest);
-    if (packageRoot !== staging) {
-      await removeDir(staging);
-    }
-    const root = await fs.realpath(dest);
-    const persisted = await persistGuest(inspected.guest, root, source, persistPath, { replace, origin, folders });
-    if (!persisted.ok) {
-      await removeDir(dest);
-      return persisted;
-    }
-    return registered ? { ...persisted, replaced: true } : persisted;
+      await fs.rename(packageRoot, dest);
+      let installed = false;
+      try {
+        const root = await fs.realpath(dest);
+        const result = await persistGuest(inspected.guest, root, source, persistPath, { replace, origin, folders, portable: portableSource, sync });
+        installed = result.ok;
+        return result.ok && registered ? { ...result, replaced: true } : result;
+      } finally {
+        if (!installed) await removeDir(dest);
+      }
+    };
+    return await (sync ? publish() : withGuestCheckoutLock(persistPath, publish));
   } catch {
-    await removeDir(staging);
     return { ok: false, code: source === 'git' ? 'clone-failed' : 'extract-failed' };
+  } finally {
+    await removeDir(staging);
   }
 };
 
@@ -288,13 +308,15 @@ export const downloadZip = async (url: string, { request = requestHttpsPinned, l
   return null;
 };
 
-export const installGuestFromZipBuffer = async (buffer: Buffer, persistPath: string, { openchamberVersion, replace = false, folders }: InstallOptions = {}) => (
+export const installGuestFromZipBuffer = async (buffer: Buffer, persistPath: string, { openchamberVersion, replace = false, folders, sync }: InstallOptions = {}) => (
   installCopiedGuest({
     source: 'zip',
     persistPath,
     openchamberVersion,
     replace,
     folders,
+    sync,
+    portable: () => ({ type: 'zip', digest: extensionDigest(buffer), archive: buffer.toString('base64') }),
     prepare: async (staging) => {
       const extracted = await extractZipBuffer(buffer, staging);
       return extracted.ok ? { ok: true, root: staging } : extracted;
@@ -331,7 +353,7 @@ export const installGuestFromPath = async (rawPath: string, persistPath: string,
   if (blocked.length > 0) {
     return { ok: false, code: 'enterprise-mode', capabilities: blocked };
   }
-  return persistGuest(inspected.guest, root, 'path', persistPath, { replace, folders });
+  return withGuestCheckoutLock(persistPath, () => persistGuest(inspected.guest, root, 'path', persistPath, { replace, folders }));
 };
 
 export const installGuestFromUrl = async (rawUrl: string, persistPath: string, { openchamberVersion, replace = false, gitBinary, gitIdentityId, gitAccounts, folders }: GitInstallOptions = {}): Promise<InstallResult> => {
@@ -353,7 +375,7 @@ export const installGuestFromUrl = async (rawUrl: string, persistPath: string, {
   return installGuestFromGitSource(gitSource.url, persistPath, { openchamberVersion, replace, gitBinary, ref: gitSource.ref, gitIdentityId, gitAccounts, folders });
 };
 
-export const installGuestFromGitSource = async (source: string, persistPath: string, { openchamberVersion, replace = false, gitBinary, ref, gitIdentityId, gitAccounts, folders }: GitInstallOptions = {}) => {
+export const installGuestFromGitSource = async (source: string, persistPath: string, { openchamberVersion, replace = false, gitBinary, ref, commit, gitIdentityId, gitAccounts, folders, sync }: GitInstallOptions = {}) => {
   const origin: GitOrigin = { url: source };
   if (ref) origin.ref = ref;
   if (gitIdentityId) origin.gitIdentityId = gitIdentityId;
@@ -364,8 +386,10 @@ export const installGuestFromGitSource = async (source: string, persistPath: str
     replace,
     origin,
     folders,
+    sync,
+    portable: (root) => gitExtensionSource(root, source, ref, gitBinary),
     prepare: async (staging) => {
-      const cloned = await cloneGitRepository(source, staging, { gitBinary, ref, gitIdentityId, gitAccounts });
+      const cloned = await cloneGitRepository(source, staging, { gitBinary, ref, commit, gitIdentityId, gitAccounts });
       return cloned.ok ? { ok: true, root: staging } : cloned;
     },
   });
@@ -422,14 +446,21 @@ const unregisterGuest = async (id: string, persistPath: string, preserveStorageI
     delete serviceSocketOverrides[id];
     const storageIds = { ...(stored.storageIds ?? {}) };
     if (!preserveStorageId) delete storageIds[id];
-    return { paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, guestFolders, serviceSocketOverrides, storageIds };
-  });
+    const syncApprovals = { ...stored.syncApprovals };
+    delete syncApprovals[id];
+    const importedApprovals = { ...stored.importedApprovals };
+    delete importedApprovals[id];
+    const pendingSyncRemovals = { ...stored.pendingSyncRemovals };
+    delete pendingSyncRemovals[id];
+    return { ...stored, paths: kept, sources, gitOrigins, capabilityGrants, capabilityScopes, disabledGuests, guestFolders, serviceSocketOverrides, storageIds, syncApprovals, importedApprovals, pendingSyncRemovals };
+  }, 'user');
   if (!removedRoot) return { ok: false, code: 'not-found' };
   return { ok: true, root: removedRoot };
 };
 
-export const uninstallGuest = async (id: string, persistPath: string, { preserveStorageId = false } = {}): Promise<{ ok: true } | InstallFailure> => {
-  const unregistered = await withGuestCheckoutLock(persistPath, () => unregisterGuest(id, persistPath, preserveStorageId));
+const finishUninstall = async (
+  id: string, persistPath: string, preserveStorageId: boolean, unregistered: Awaited<ReturnType<typeof unregisterGuest>>,
+): Promise<{ ok: true } | InstallFailure> => {
   if (!unregistered.ok) return unregistered;
   await stopGuestService(id);
   forgetServiceFailure(id);
@@ -442,3 +473,12 @@ export const uninstallGuest = async (id: string, persistPath: string, { preserve
   }
   return { ok: true };
 };
+
+const uninstallGuestUnlocked = async (id: string, persistPath: string, preserveStorageId: boolean) => (
+  finishUninstall(id, persistPath, preserveStorageId, await unregisterGuest(id, persistPath, preserveStorageId))
+);
+
+export const uninstallGuest = async (id: string, persistPath: string, { preserveStorageId = false } = {}) => (
+  finishUninstall(id, persistPath, preserveStorageId,
+    await withGuestCheckoutLock(persistPath, () => unregisterGuest(id, persistPath, preserveStorageId)))
+);

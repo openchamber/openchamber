@@ -7,10 +7,11 @@ import type { Application, QueryValue, Response } from '../shared/http-contracts
 import { isRecord } from '../shared/object-guards.js';
 import { onGuestCheckoutRecovered, toPublicGuest, type InstalledGuest } from './catalog.js';
 import { resolveGuestFolders } from './files.js';
-import { setGuestFolders } from './persist.js';
+import { readExtensionStore, setGuestFolders } from './persist.js';
 import type { JsonValue } from './contracts.js';
 import type { GuestDeactivation } from './routes.js';
 import { setGuestEnabled } from './service.js';
+import { onSyncedGuestChanged } from './sync-store.js';
 
 const json16 = express.json({ limit: '16kb' });
 
@@ -51,6 +52,11 @@ export const readUploadFolders = (value: QueryValue | undefined): string[] | nul
 
 export const registerGuestAvailabilityRoutes = (app: Application, { persistPath, loadGuest, activated, deactivated, announce }: AvailabilityRoutesOptions) => {
   onGuestCheckoutRecovered(persistPath, (guestId) => { void activated(guestId); });
+  onSyncedGuestChanged(persistPath, (event, active) => active ? activated(event.guestId) : deactivated(event));
+  app.get('/api/guests/sync-removals', async (_req, res) => {
+    const store = await readExtensionStore(persistPath);
+    res.json({ pending: Object.keys(store.pendingSyncRemovals ?? {}) });
+  });
   const answerGuest = async (res: Response, id: string) => {
     const next = await loadGuest(id);
     if (!next) {
