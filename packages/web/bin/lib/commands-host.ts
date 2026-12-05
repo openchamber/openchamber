@@ -215,9 +215,9 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
       return { port: existing.port, started: false, startup: 'off', startupMessage: startupTip() };
     }
     if (options.startup !== false) {
-      const status = startupStatus();
-      if (status.supported && !status.enabled) {
-        try {
+      try {
+        const status = startupStatus();
+        if (status.supported && !status.enabled) {
           const enabled = enableStartup({ port, host: options.host, uiPassword: options.uiPassword });
           if (await waitForServerHealth(port, { timeoutMs: 60_000 })) {
             const linger = 'lingerEnabled' in enabled && enabled.lingerEnabled === false
@@ -225,7 +225,9 @@ export function createHostCommand({ serveCommand, startupStatus = getStartupStat
               : null;
             return { port, started: true, startup: 'enabled', startupMessage: linger };
           }
-        } catch (error) {
+        }
+      } catch (error) {
+        if (!isJsonMode(options) && !isQuietMode(options)) {
           clackLog.warn(`Could not set up the startup service (${error instanceof Error ? error.message : String(error)}); starting OpenChamber in the background instead.`);
         }
       }
