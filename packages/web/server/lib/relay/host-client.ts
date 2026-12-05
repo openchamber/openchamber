@@ -112,17 +112,19 @@ export const relayDialBypassesProxy = (url: string, noProxy: string) => {
   });
 };
 
-const defaultRelaySocket = (url: string) => {
+export const openOutboundWebSocket = (url: string, protocols: string[] = []) => {
   const proxyEnv = resolveOutboundProxyEnv(process.env);
   const secure = url.startsWith('wss:');
   const proxyUrl = secure ? proxyEnv?.HTTPS_PROXY : proxyEnv?.HTTP_PROXY;
-  if (!proxyEnv || !proxyUrl || relayDialBypassesProxy(url, proxyEnv.NO_PROXY)) return new WebSocket(url);
+  if (!proxyEnv || !proxyUrl || relayDialBypassesProxy(url, proxyEnv.NO_PROXY)) return new WebSocket(url, protocols);
   if (process.versions.bun) {
     const options: ClientOptions & { proxy: string } = { proxy: proxyUrl };
-    return new WebSocket(url, options);
+    return new WebSocket(url, protocols, options);
   }
-  return new WebSocket(url, { agent: secure ? https.globalAgent : http.globalAgent });
+  return new WebSocket(url, protocols, { agent: secure ? https.globalAgent : http.globalAgent });
 };
+
+const defaultRelaySocket = (url: string) => openOutboundWebSocket(url);
 
 export const startRelayHost = ({ relayUrl, identity, localPort, getLocalPort, onStatus, onShareState, onHookEvent, logger = console, createSocket = defaultRelaySocket, batchWindowMs, batch, flowControl }: RelayHostOptions) => {
   const { version }: { version?: unknown } = createRequire(import.meta.url)(webPackagePaths.packageJson);

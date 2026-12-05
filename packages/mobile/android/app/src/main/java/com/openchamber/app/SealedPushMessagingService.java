@@ -40,6 +40,8 @@ public class SealedPushMessagingService extends MessagingService {
     // A notification's tag is its collapse key, which the relay cuts to 64 characters.
     private static final int MAX_TAG_LENGTH = 64;
     static final String NOTIFICATION_ID_EXTRA = "openchamber.nid";
+    // An account enrolment push (kind "enrolment") asks to add another device; a tap opens this.
+    private static final String ACCOUNT_SETTINGS_URL = "openchamber://settings/account";
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
@@ -56,8 +58,24 @@ public class SealedPushMessagingService extends MessagingService {
         String title = data.containsKey("title") ? data.get("title") : "OpenChamber";
         String body = "";
         String url = null;
-        String opened = PushSealKey.open(this, sealed);
-        if (opened != null) {
+        Map<String, String> shown = data;
+        boolean enrolment = "enrolment".equals(data.get("kind"));
+        String opened = sealed.startsWith("v2.")
+            ? PushSealKeyV2.open(this, sealed, enrolment ? "account" : data.get("instanceId"))
+            : enrolment ? null : PushSealKey.open(this, sealed);
+        if (opened != null && enrolment) {
+            try {
+                JSONObject content = new JSONObject(opened);
+                String deviceName = content.optString("deviceName", "").trim();
+                if ("enrolment".equals(content.optString("kind", "")) && !deviceName.isEmpty()) {
+                    title = getString(R.string.enrolment_push_title);
+                    body = getString(R.string.enrolment_push_body, deviceName);
+                    url = ACCOUNT_SETTINGS_URL;
+                }
+            } catch (Exception error) {
+                // Keep the generic title.
+            }
+        } else if (opened != null) {
             try {
                 JSONObject content = new JSONObject(opened);
                 title = content.optString("title", title);
@@ -66,11 +84,16 @@ public class SealedPushMessagingService extends MessagingService {
                 // names. It travels sealed because it names a repository.
                 String link = content.optString("url", "");
                 if (link.startsWith("openchamber://")) url = link;
+                String sessionId = content.optString("sessionId", "");
+                if (!sessionId.isEmpty() && !data.containsKey("sessionId")) {
+                    shown = new HashMap<>(data);
+                    shown.put("sessionId", sessionId);
+                }
             } catch (Exception error) {
                 // Keep the generic title.
             }
         }
-        show(remoteMessage, data, title, body, url);
+        show(remoteMessage, shown, title, body, url);
     }
 
     private void show(RemoteMessage remoteMessage, Map<String, String> data, String title, String body, String url) {

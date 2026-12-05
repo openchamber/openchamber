@@ -1,4 +1,4 @@
-import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClient, StoreDependencies, StoredClient, StoredInput } from './contracts.js';
+import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClient, RemoteClientDependencies, StoredClient, StoredInput } from './contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest } from './desktop-local-token.js';
 import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
@@ -38,6 +38,9 @@ const normalizeMetadata = (client: ClientInput) => ({
   devicePlatform: normalizeOptionalString(isString(client.devicePlatform) ? client.devicePlatform : null),
   deviceModel: normalizeOptionalString(isString(client.deviceModel) ? client.deviceModel : null),
   appVersion: normalizeOptionalString(isString(client.appVersion) ? client.appVersion : null),
+  accountId: normalizeOptionalString(isString(client.accountId) ? client.accountId : null),
+  accountDeviceId: normalizeOptionalString(isString(client.accountDeviceId) ? client.accountDeviceId : null),
+  proofDeviceId: normalizeOptionalString(isString(client.proofDeviceId) ? client.proofDeviceId : null),
 });
 
 const safeJsonParse = (raw: string) => {
@@ -49,7 +52,7 @@ const safeJsonParse = (raw: string) => {
   }
 };
 
-const constantTimeEqual = (left: string, right: string, crypto: StoreDependencies['crypto']) => {
+const constantTimeEqual = (left: string, right: string, crypto: RemoteClientDependencies['crypto']) => {
   const leftBuffer = Buffer.from(left, 'hex');
   const rightBuffer = Buffer.from(right, 'hex');
   if (leftBuffer.length !== rightBuffer.length) return false;
@@ -62,7 +65,7 @@ export const isActiveClient = (client: Pick<RemoteClient, 'revokedAt' | 'expires
   return !Number.isFinite(expires) || expires > now;
 };
 
-export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, refusesClientKind = () => false }: StoreDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
+export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storePath, accountAccessHolds = () => true, refusesClientKind = () => false }: RemoteClientDependencies & { refusesClientKind?: (kind: string) => boolean }) => {
   const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex');
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
@@ -143,6 +146,9 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     usesRelay: client.usesRelay === true,
     localOnly: client.localOnly === true,
     lastTransport: client.lastTransport ?? null,
+    accountId: client.accountId,
+    accountDeviceId: client.accountDeviceId,
+    proofDeviceId: client.proofDeviceId,
   });
 
   const listClients = async () => {
@@ -156,7 +162,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     return withStoreMutation(async () => {
       const store = await readStore();
       return store.clients.some((client) =>
-        (client.usesRelay === true || client.lastTransport === 'relay') && isActiveClient(client));
+        (client.usesRelay === true || client.lastTransport === 'relay') && !client.accountId && client.authMethod !== 'account-grant' && isActiveClient(client));
     });
   };
 
@@ -174,6 +180,9 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     appVersion,
     usesRelay,
     localOnly,
+    accountId,
+    accountDeviceId,
+    proofDeviceId,
   }: ClientInput = {}): Promise<CreatedClient> => {
     const normalizedKind = normalizeOptionalString(isString(clientKind) ? clientKind : null);
     const requestedDedupeKey = normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null);
@@ -197,7 +206,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         expiresAt: normalizeTimestamp(isString(expiresAt) ? expiresAt : null),
         clientKind: normalizeOptionalString(isString(clientKind) ? clientKind : null),
         dedupeKey: normalizedDedupeKey,
-        ...normalizeMetadata({ authMethod, pairingId, deviceName, devicePlatform, deviceModel, appVersion }),
+        ...normalizeMetadata({ authMethod, pairingId, deviceName, devicePlatform, deviceModel, appVersion, accountId, accountDeviceId, proofDeviceId }),
         usesRelay: usesRelay === true,
         localOnly: localOnly === true,
       };
@@ -257,6 +266,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       if (!client) return null;
       if (client.expiresAt && Date.parse(client.expiresAt) <= Date.now()) return null;
       if (client.clientKind && refusesClientKind(client.clientKind)) return null;
+      if (client.accountId && !accountAccessHolds(client.accountId)) return null;
       const now = Date.now();
       const lastUsedAt = Date.parse(client.lastUsedAt || '');
       const healUsesRelay = transport === 'relay' && (client.usesRelay !== true || client.localOnly === true);
@@ -280,9 +290,18 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
     };
   };
 
+  const isClientUsable = async (id: string) => {
+    if (id === DESKTOP_LOCAL_CLIENT_ID) return true;
+    return withStoreMutation(async () => {
+      const client = (await readStore()).clients.find((entry) => entry.id === id);
+      return client !== undefined && isActiveClient(client) && (!client.accountId || accountAccessHolds(client.accountId));
+    });
+  };
+
   return {
     authenticateBearerToken,
     subscribeRevoked,
+    isClientUsable,
     createClient,
     listClients,
     hasActiveRelayClients,

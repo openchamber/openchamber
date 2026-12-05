@@ -24,6 +24,13 @@ export interface StoredPasskey {
   label: string;
   customLabel?: string | null;
   rpID: string;
+  accountId: string | null;
+  accessEpoch: number | null;
+}
+
+export interface PasskeyAccount {
+  accountId: string;
+  accessEpoch: number;
 }
 
 interface PasskeyStore {
@@ -58,6 +65,8 @@ interface PasskeyInput {
   lastUsedAt?: unknown;
   label?: unknown;
   customLabel?: unknown;
+  accountId?: unknown;
+  accessEpoch?: unknown;
 }
 
 interface StoreInput {
@@ -135,7 +144,7 @@ const normalizeHost = (value: string) => {
 
 const isLocalRpId = (rpID: string) => rpID === 'localhost' || rpID === '127.0.0.1' || rpID === '::1';
 
-const getCurrentRequestOrigin = (req: Request) => {
+export const getCurrentRequestOrigin = (req: Pick<Request, 'headers' | 'socket'>) => {
   const forwardedProto = isString(req.headers['x-forwarded-proto'])
     ? req.headers['x-forwarded-proto'].split(',')[0]?.trim().toLowerCase() ?? ''
     : '';
@@ -183,6 +192,8 @@ const parseStoredPasskey = (record: StoreInput['passkeys']): StoredPasskey | nul
     label: normalizeLabel(record.label, 'Unnamed device'),
     customLabel: normalizeOptionalLabel(record.customLabel),
     rpID: record.rpID,
+    accountId: isString(record.accountId) ? record.accountId : null,
+    accessEpoch: isNumber(record.accessEpoch) ? record.accessEpoch : null,
   };
 };
 
@@ -486,7 +497,7 @@ export const createUiPasskeys = ({
     };
   };
 
-  const finishRegistration = async (input: VerificationInput['response']) => {
+  const finishRegistration = async (input: VerificationInput['response'], account: PasskeyAccount | null = null) => {
     const payload = hasProperties(input) ? input : undefined;
     assertEnabled();
     cleanupChallengeMap(registrationChallenges);
@@ -536,6 +547,8 @@ export const createUiPasskeys = ({
       lastUsedAt: null,
       label: matchingRecord.label,
       rpID: matchingRecord.rpID,
+      accountId: account?.accountId ?? null,
+      accessEpoch: account?.accessEpoch ?? null,
     });
 
     persistStore({
@@ -649,7 +662,10 @@ export const createUiPasskeys = ({
       passkeys: nextPasskeys,
     });
 
-    return { verified: true };
+    const account: PasskeyAccount | null = passkey.accountId === null
+      ? null
+      : { accountId: passkey.accountId, accessEpoch: passkey.accessEpoch ?? 0 };
+    return { verified: true, account };
   };
 
   const dispose = () => {

@@ -1,3 +1,4 @@
+import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
 import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
@@ -2907,6 +2908,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['zh-TW'],
   ...extensionsSettingsI18n['zh-TW'],
   ...accountSettingsI18n['zh-TW'],
+  ...accountMachinesI18n['zh-TW'],
   ...accountStorageI18n['zh-TW'],
   ...settingsLayoutI18n['zh-TW'],
   ...desktopServerSettingsI18n["zh-TW"],

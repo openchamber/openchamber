@@ -1,3 +1,4 @@
+import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
 import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
@@ -2900,6 +2901,7 @@ export const settingsDict = {
   ...customProviderPricesI18n.pl,
   ...extensionsSettingsI18n.pl,
   ...accountSettingsI18n.pl,
+  ...accountMachinesI18n.pl,
   ...accountStorageI18n.pl,
   ...settingsLayoutI18n.pl,
   ...desktopServerSettingsI18n.pl,

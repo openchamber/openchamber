@@ -6,7 +6,7 @@ import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { toast } from '@/components/ui';
 import type { AccountSummary } from '@/lib/account/status';
-import { StorageRequestError, type AccountKeys } from '@/lib/account/storage';
+import { StorageRequestError } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 import { accountActions } from '@/stores/useOpenChamberAccountStore';
 import { useAccountStorage, useAccountStorageDraft } from '@/hooks/useAccountStorage';
@@ -20,19 +20,7 @@ import { LinkPrompt } from './LinkPrompt';
 import { PlanConflictDialog } from './PlanConflictDialog';
 import { ReadyStorage } from './ReadyStorage';
 import { RecoveryKitPanel } from './RecoveryKitPanel';
-
-type T = ReturnType<typeof useI18n>['t'];
-
-const problemText = (t: T, state: AccountKeys['keys']): string | null => {
-  switch (state) {
-    case 'keys-unreadable': return t('settings.account.storage.problem.keysUnreadable');
-    case 'revoked': return t('settings.account.storage.problem.revoked');
-    case 'fork-detected': return t('settings.account.storage.problem.fork');
-    case 'incarnation-changed': return t('settings.account.storage.problem.reset');
-    case 'unsupported-format': return t('settings.account.storage.problem.update');
-    default: return null;
-  }
-};
+import { problemText } from './keysProblem';
 
 export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = ({ accounts }) => {
   const { t } = useI18n();

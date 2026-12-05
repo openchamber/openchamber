@@ -27,7 +27,6 @@ import {
   desktopSwitchToLocal,
   getDesktopHostApiUrl,
   normalizeHostUrl,
-  probeRelayDesktopHost,
   redactSensitiveUrl,
   resolveDesktopHostUrl,
   type DesktopHost,
@@ -49,6 +48,7 @@ import {
   subscribeDesktopHostStatuses,
   type DesktopHostStatus,
 } from '@/lib/desktopHostStatus';
+import { wakeAndProbeRelayDesktopHost } from '@/lib/desktopHostWake';
 import { scheduleDesktopHostCandidateRefresh } from '@/lib/desktopRelayRestore';
 import { adoptRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
@@ -482,7 +482,7 @@ export function DesktopHostSwitcherDialog({
       let relayProbeTunnel: ReturnType<typeof createRelayTunnelClient> | undefined;
       if (!transport && host.relay) {
         if (switchToken !== switchTokenRef.current) return;
-        const probe = await probeRelayDesktopHost(host.relay, { keepTunnel: true, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null })
+        const probe = await wakeAndProbeRelayDesktopHost(host.relay, host.instanceId, { keepTunnel: true, clientToken: clientToken || null, requestHeaders: host.requestHeaders || null })
           .catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
         if (probe.status === 'ok') {
           finalStatus = { status: probe.status, latencyMs: probe.latencyMs, via: 'relay' };

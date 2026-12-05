@@ -31,14 +31,14 @@ const normalizeTimestamp = (value: string | null | undefined) => {
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 };
 
-const normalizeClientKind = (value: string | null | undefined): PairingClientKind | null => {
+export const normalizePairingClientKind = (value: string | null | undefined): PairingClientKind | null => {
   const normalized = normalizeOptionalString(value);
   return normalized === 'mobile' || normalized === 'desktop' || normalized === 'hub' ? normalized : null;
 };
 
 const normalizeAllowedClientKinds = (value: readonly string[] | null): PairingClientKind[] => {
   if (!value) return ['mobile', 'desktop'];
-  const kinds = value.map(normalizeClientKind).filter((kind) => kind !== null);
+  const kinds = value.map(normalizePairingClientKind).filter((kind) => kind !== null);
   return kinds.length > 0 ? Array.from(new Set(kinds)) : ['mobile', 'desktop'];
 };
 
@@ -245,7 +245,7 @@ export const createClientPairingRuntime = ({
   }: RedemptionInput = {}) => {
     const normalizedId = normalizeOptionalString(isString(pairingId) ? pairingId : null);
     const normalizedSecret = normalizeOptionalString(isString(secret) ? secret : null);
-    const normalizedKind = clientKind === undefined || clientKind === null ? 'mobile' : normalizeClientKind(isString(clientKind) ? clientKind : null);
+    const normalizedKind = clientKind === undefined || clientKind === null ? 'mobile' : normalizePairingClientKind(isString(clientKind) ? clientKind : null);
     if (!normalizedId || !normalizedSecret || normalizedKind === null || refusesClientKind(normalizedKind)) throw redeemError();
     const dedupe = resolveClientDedupeKey({
       clientKind: normalizedKind,

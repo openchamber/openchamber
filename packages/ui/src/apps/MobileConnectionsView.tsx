@@ -12,6 +12,7 @@ import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { cn } from '@/lib/utils';
 
 import { MobileConnectionDebugPanel } from './MobileConnectionDebugPanel';
+import { MobileAccountMachines } from './MobileAccountMachineList';
 import { MobileConnectionHeaders } from './MobileConnectionHeaders';
 import { MobileConnectionHeartbeat } from './MobileConnectionHeartbeat';
 import { useDebugPanelLongPress } from './mobileConnectionDebug';
@@ -20,6 +21,7 @@ import {
   connectionDisplayUrl,
   isActiveRuntimeConnection,
   loadMobileConnectionHeaders,
+  pushServerIdOf,
   useMobileConnection,
   type MobileSavedConnection,
 } from './mobileConnections';
@@ -51,8 +53,10 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const conn = useMobileConnection(onConnected);
   const {
     connections, isBusy, isPasswordBusy, error, pendingConnection,
-    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError,
+    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError, connectAccountMachine,
   } = conn;
+  const savedIds = React.useMemo(() => new Set(connections.flatMap((connection) => [connection.instanceId, pushServerIdOf(connection)].filter((id): id is string => Boolean(id)))), [connections]);
+  const accountMachines = <MobileAccountMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} welcome={mode === 'welcome'} />;
 
   const [formTarget, setFormTarget] = React.useState<FormTarget | null>(null);
   const [url, setUrl] = React.useState('');
@@ -434,9 +438,14 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {noticeBanner}
       {leadCard}
-      <div className="mt-auto">{otherList}</div>
+      <div className="mt-auto">{accountMachines}{otherList}</div>
     </div>
-  ) : firstRun);
+  ) : (
+    <>
+      {firstRun}
+      <div className="pt-3">{accountMachines}</div>
+    </>
+  ));
 
   const forms = (
     <>

@@ -9,9 +9,9 @@ export type SessionsFilter = 'all' | 'attention' | 'recent';
 export type ViewTarget = 'files' | 'mcp' | 'instances' | 'update';
 
 export type DeepLinkIntent =
-  | { type: 'session'; sessionId: string; directory?: string; messageId?: string; serverId?: string; workflowRunId?: string }
-  | { type: 'tracker-item'; url: string; directory?: string; serverId?: string }
-  | { type: 'workflow-run'; runId: string; directory: string; serverId?: string }
+  | { type: 'session'; sessionId: string; directory?: string; messageId?: string; serverId?: string; instanceId?: string; workflowRunId?: string }
+  | { type: 'tracker-item'; url: string; directory?: string; serverId?: string; instanceId?: string }
+  | { type: 'workflow-run'; runId: string; directory: string; serverId?: string; instanceId?: string }
   | { type: 'new-session'; directory?: string; projectId?: string; agent?: string; model?: string }
   | { type: 'sessions'; filter?: SessionsFilter }
   | { type: 'status' }

@@ -6,6 +6,8 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 
 `remote-clients.js` mints, lists, revokes and authenticates `oc_client_...` bearer tokens. `pairing.js` creates a one-time session that a device redeems for that same token, marks the session used and records the created client id. Both stores keep only hashes, are normalized on every read and write, and are mutated under one serialized queue per runtime.
 
+`account-grant.ts` turns an OpenChamber account connect grant (`oc_grant_...`) into the same client token: `POST /api/client-auth/account-grant/redeem` asks an injected `verifyAccountGrant` whether the account service vouches for the grant, and mints a client that records the verified `accountId` and `accountDeviceId`; `account-grant-routes.ts` registers that route. `redeem-rate-limit.ts` is the attempt limiter pairing redeem and grant redeem share. `client-revoker.ts` is the one place a client is revoked. `client-connections.ts` knows which open streams belong to which client, so a revocation can close them.
+
 ## Invariants
 
 - A bearer token, pairing secret or client token is persisted only as its SHA-256 hex digest. The plaintext value leaves the module once, in the creation or redemption answer.
@@ -17,6 +19,12 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 - A request is relay-carried only when it carries this server's relay proof (`x-openchamber-relay-proof`, checked by `hasRelayProvenance` in `../relay/provenance.js`): a random secret that exists only in this process's memory and that only the relay tunnel dispatcher stamps on what it forwards. `x-openchamber-relay-connection` alone, the client's address and the peer being loopback prove nothing, so a header a client sends on a LAN request or through a same-host proxy or tunnel daemon stays direct and never changes `usesRelay` or `localOnly`. A relay request must never be classified as direct.
 - `usesRelay` is true when a device is known to use the relay, and once true stays true for the record's lifetime. `lastTransport` is the transport of the last authenticated request and may be `direct` after a relay request.
 - `localOnly` is true when every candidate in the device's pairing link was a plain `http` address (LAN or loopback): no relay and no `https` tunnel URL. It is set only at pairing and cleared, together with setting `usesRelay`, by the first request that arrives through the relay. A record without the field reads as `false`.
+- `isClientUsable(id)` answers whether a client may still connect: active, and for a client with an `accountId` while its account holds the lease. `ui-auth` asks it every time a URL token minted by that client is used, so a URL token dies with its client.
+- `accountId` and `accountDeviceId` are set only by an account grant redeem, from what `verifyAccountGrant` returned, never from the request body. Records without them read as `null`, and so does every paired or password-minted client.
+- `verifyAccountGrant(grant, proof)` answers `ok` only after it checked the redeem's device proof (`proof` in the body, parsed with account-core's `connectProofSchema`; anything else is passed as `null`). A client minted from it records `proofDeviceId`. An `account-grant` client without `proofDeviceId` was minted before the proof existed: `revokeUnprovenAccountClients` revokes those at server start (`attachServerAccount`).
+- A client with an `accountId` authenticates only while the injected `accountAccessHolds(accountId)` says that account holds this server (the account module's lease). A runtime created without it, the CLI and tests, accepts them. The verifier, not the redeemer, rechecks the lease after the account service answers (`openchamber-account/server.ts`), so a sign-out during verification leaves no fresh token behind.
+- Every revocation goes through `createClientRevoker`: mark the record revoked, close the client's open streams, remove its push registrations, then reconcile the relay. The `DELETE /api/client-auth/clients/:id` route and the account module use the same `revoke`, so no path revokes a token and leaves its streams or push registrations alive.
+- A stream is tracked under a client only when that request or upgrade authenticated as a client (a bearer token, or a URL token issued for a client). A stream of a browser or tunnel session with an account claim, or of a URL token issued from one, is tracked under `account:<accountId>:<accessEpoch>` (`rememberRequestAccount`) and closed by `closeAccount` when that account ends or its epoch moves past it. Other browser-session streams are never tracked and never closed by a revocation.
 - Relay demand counts any active (not revoked, not expired) client with `usesRelay === true` or `lastTransport === 'relay'`, and any still-redeemable pairing session with `usesRelay === true`.
 
 ## Decisions
@@ -72,7 +80,7 @@ Pre-`clientKind` desktop tokens identify a client by label alone: no kind, no de
 
 ### Why observed transport, not only the pairing flag, decides relay demand
 
-A pairing QR can omit the relay candidate, and records written before `usesRelay` existed carry no relay flag. A request that arrives through the relay tunnel is direct proof that the device uses it, so `hasActiveRelayClients` also reads `lastTransport`. Without that, the relay host could shut down while a device is still connected through it.
+A pairing QR can omit the relay candidate, and records written before `usesRelay` existed carry no relay flag. A request that arrives through the relay tunnel is direct proof that the device uses it, so `hasActiveRelayClients` also reads `lastTransport`. Without that, the relay host could shut down while a device is still connected through it. A client minted from an account grant never counts, whatever its transport: its relay access comes from the account wake window (`../openchamber-account/wake.ts`), so one connect through the account does not keep the relay running for good.
 
 ### Why `usesRelay` heals and stays sticky
 
@@ -97,3 +105,17 @@ The sweep keeps a session for `ttlMs` after it is used or cancelled, which prese
 ### Why candidate URL normalization checks for a string
 
 The pairing route passes the unchecked `serverUrl` body field. The normalizer ignores non-strings so the route can fall back to the request origin. URL parsing alone would coerce some non-string values into URLs.
+
+### Why account grant redeem answers each refusal differently
+
+Pairing redeem hides which check failed because a pairing secret is guessable input. A connect grant is checked by the account service, and the device needs to know what to do next: `409 account_required` means this server is not signed in to an account, `401` means the grant is bad or expired, `403 no_access` means the account's access to this server is not owner, and `502 account_service_unreachable` means the check could not be made and may succeed later (a thrown `verifyAccountGrant` counts as unreachable). A malformed grant gets `400` before the account service is asked. A grant the service vouches for but whose device proof fails gets `403 { error: 'device_proof_refused', code }` with `code` `machine_not_enrolled`, `device_not_member` or `bad_proof`, and mints nothing. Redeem shares the pairing redeem rate limit, keyed by the caller address and a fixed `account-grant` subject. Without an injected `verifyAccountGrant` the route behaves as not signed in.
+
+A grant mint is dedupe-keyed by `account:<accountId>:<deviceId>` unless the device sends its own key, so connecting the same account device again replaces its record. The device's reported name is a fallback label, as in pairing, so a name the user gave the device survives a reconnect. Only `owner` access mints a client for now; other access levels are refused until the server can enforce them.
+
+### Why account revocation compares against the live device list
+
+`revokeAccountClients({ accountId, liveDeviceIds })` revokes every active client of that account whose device is not in the list the account service returned, and `revokeAllAccountClients` revokes all of them when the server signs out of the account. `closeAccountClientStreams` only closes the open streams of an account's clients, for a lease that lapsed while the account still owns the server; their records stay active. The account service is authoritative about which devices still belong to the account; this server only removes what it no longer lists and never revokes a client of another account or a paired one.
+
+### Why open streams are closed on revocation
+
+Authentication runs once, when an SSE request or WebSocket upgrade starts, so a revoked token would keep receiving events until the device disconnected on its own. `ui-auth` notes the client id on the request object whenever a request authenticates as a client (`rememberRequestClient`, a `WeakMap`). The places that hold a request open register a close callback under that id (`trackRequestClientConnection`) and drop it when the stream ends: the API gate for `GET /api/event`, `/api/global/event`, `/api/openchamber/events` and `/api/notifications/stream`, the message-stream, terminal, dictation, dev-tunnel and space WebSocket upgrades, and the desktop realtime proxy (SSE and WebSocket). `closeClient` runs those callbacks once. Ordinary requests are not tracked; they finish on their own and the next one is refused. When no UI password is set the server does not authenticate streams, so nothing is tracked there and a revocation only refuses the token.

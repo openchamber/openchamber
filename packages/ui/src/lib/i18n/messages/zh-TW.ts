@@ -15,6 +15,7 @@ import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
+import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
@@ -233,6 +234,7 @@ export const dict: Record<I18nKey, string> = {
   ...fileEditorAidsI18n['zh-TW'],
   ...htmlRenderI18n['zh-TW'],
   ...browserAuthI18n['zh-TW'],
+  ...accountLoginI18n['zh-TW'],
   ...documentToolbarI18n['zh-TW'],
   ...uiBlocksI18n['zh-TW'],
   ...updateDialogCanaryI18n['zh-TW'], ...updateIdleI18n['zh-TW'],

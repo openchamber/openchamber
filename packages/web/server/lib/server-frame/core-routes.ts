@@ -14,6 +14,11 @@ import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import type { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
 import type { createClientPairingRuntime } from '../client-auth/pairing.js';
 import type { ClientInput, PairingInput, RedemptionInput } from '../client-auth/contracts.js';
+import type { AccountGrantRedemptionInput, VerifyAccountGrant } from '../client-auth/account-grant.js';
+import { registerAccountGrantRoutes } from '../client-auth/account-grant-routes.js';
+import { createRedeemRateLimiter, REDEEM_RATE_LIMIT_MAX_ATTEMPTS } from '../client-auth/redeem-rate-limit.js';
+import { createClientRevoker } from '../client-auth/client-revoker.js';
+import type { ClientRevoker } from '../client-auth/client-revoker.js';
 import type { RelayPairingCandidate } from '../relay/service.js';
 import type { TunnelRoutesDependencies } from '../tunnels/routes.js';
 import type { createClientPushAccess } from '../notifications/client-push-access.js';
@@ -63,6 +68,8 @@ export interface AuthAndAccessDependencies {
   getRelayPairingCandidate?: (options: { ensureEnabled: boolean }) => RelayPairingCandidate | null | Promise<RelayPairingCandidate | null>;
   reconcileRelay?: () => Promise<void>;
   removeClientPushDevices?: ReturnType<typeof createClientPushAccess>['removeDevicesOfClients'];
+  clientRevoker?: ClientRevoker;
+  verifyAccountGrant?: VerifyAccountGrant;
   getPairingTransports?: (req: Request) => { local: string | null; lan: string | null; relayAvailable: boolean };
   getDirectCandidateUrls?: (req: Request) => string[];
   getServerId?: () => Promise<string | null>;
@@ -81,7 +88,7 @@ export interface CommonRequestDependencies {
   skipBodyParsing?: (req: Request) => boolean;
 }
 
-interface RouteInput extends ClientInput, PairingInput, RedemptionInput {
+interface RouteInput extends ClientInput, PairingInput, RedemptionInput, AccountGrantRedemptionInput {
   previewUrls?: unknown;
   pairingId?: unknown;
   serverUrl?: unknown;
@@ -475,10 +482,14 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     getServerId = async () => null,
     getServerLabel = () => 'OpenChamber',
     refusesClientKind = () => false,
+    verifyAccountGrant,
   } = dependencies;
-  const PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
-  const PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS = 10;
-  const pairingRedeemAttempts = new Map<string, { count: number; firstAttemptAt: number }>();
+  const clientRevoker = dependencies.clientRevoker ?? createClientRevoker({
+    remoteClients: remoteClientAuthRuntime,
+    removeClientPushDevices,
+    reconcileRelay,
+  });
+  const redeemRateLimiter = createRedeemRateLimiter();
 
   const runWithUiAuth = async (req: Request, res: Response, next: NextFunction, handler: () => Promise<void | Response>, options: { sessionOnly?: boolean } = {}) => {
     try {
@@ -578,38 +589,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return raw || 'missing';
   };
 
-  const checkPairingRedeemRateLimit = (req: Request): {
-    remaining: number;
-    reset: number;
-  } & ({ allowed: true } | { allowed: false; retryAfter: number }) => {
-    const now = Date.now();
-    const key = `${requestIp(req)}:${pairingIdFromRequest(req)}`;
-    for (const [entryKey, entry] of pairingRedeemAttempts.entries()) {
-      if (!entry || now - entry.firstAttemptAt >= PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) {
-        pairingRedeemAttempts.delete(entryKey);
-      }
-    }
-    const entry = pairingRedeemAttempts.get(key);
-    if (!entry) {
-      pairingRedeemAttempts.set(key, { count: 1, firstAttemptAt: now });
-      return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - 1, reset: Math.ceil((now + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000) };
-    }
-    const reset = Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000);
-    if (entry.count >= PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS) {
-      return {
-        allowed: false,
-        remaining: 0,
-        reset,
-        retryAfter: Math.max(1, Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS - now) / 1000)),
-      };
-    }
-    entry.count += 1;
-    return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - entry.count, reset };
-  };
-
-  const clearPairingRedeemRateLimit = (req: Request) => {
-    pairingRedeemAttempts.delete(`${requestIp(req)}:${pairingIdFromRequest(req)}`);
-  };
+  const pairingRedeemKey = (req: Request) => `${requestIp(req)}:${pairingIdFromRequest(req)}`;
 
   const pairingServerCandidates = async (req: Request, { preferredServerUrl, includeRelay, includeDirect = true }: {
     preferredServerUrl?: RouteInput['serverUrl'];
@@ -654,7 +634,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         return res.json({ authenticated: true, scope: 'tunnel' });
       }
       tunnelAuthController.clearTunnelSessionCookie(req, res);
-      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true });
+      return res.status(401).json({ authenticated: false, locked: true, tunnelLocked: true, accountLogin: uiAuthController.accountLoginStatus() });
     }
 
     try {
@@ -825,15 +805,11 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           }
         }
       }
-      const result = await remoteClientAuthRuntime.revokeClient(req.params?.id);
-      if (!result.revoked) {
+      const [client] = await clientRevoker.revoke([req.params.id], 'revoked by the user');
+      if (!client) {
         return res.status(404).json({ revoked: false, error: 'Client not found' });
       }
-      await removeClientPushDevices([req.params.id]).catch((error) => {
-        console.warn('Failed to remove push registrations of a revoked client:', error?.message ?? error);
-      });
-      void reconcileRelay();
-      res.json(result);
+      res.json({ revoked: true, client });
     });
   });
 
@@ -946,8 +922,8 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
 
   app.post('/api/client-auth/pairing/redeem', express.json({ limit: '64kb' }), async (req, res, next) => {
     try {
-      const rateLimit = checkPairingRedeemRateLimit(req);
-      res.setHeader('X-RateLimit-Limit', PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS);
+      const rateLimit = redeemRateLimiter.check(pairingRedeemKey(req));
+      res.setHeader('X-RateLimit-Limit', REDEEM_RATE_LIMIT_MAX_ATTEMPTS);
       res.setHeader('X-RateLimit-Remaining', rateLimit.remaining);
       res.setHeader('X-RateLimit-Reset', rateLimit.reset);
       if (!rateLimit.allowed) {
@@ -963,7 +939,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
         deviceModel: readBody(req)?.deviceModel, appVersion: readBody(req)?.appVersion,
         dedupeKey: readBody(req)?.dedupeKey, hubServerId: readBody(req)?.hubServerId,
       });
-      clearPairingRedeemRateLimit(req);
+      redeemRateLimiter.clear(pairingRedeemKey(req));
       if (result.replacedClientIds?.length) {
         await removeClientPushDevices(result.replacedClientIds).catch((error) => {
           console.warn('Failed to remove push registrations of a replaced client:', error?.message ?? error);
@@ -988,6 +964,19 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       }
       next(error);
     }
+  });
+
+  registerAccountGrantRoutes(app, {
+    express,
+    createClient: (input) => remoteClientAuthRuntime.createClient(input),
+    verifyAccountGrant,
+    rateLimiter: redeemRateLimiter,
+    requestIp,
+    readBody,
+    requestOrigin,
+    removeClientPushDevices,
+    reconcileRelay,
+    getServerLabel,
   });
 
   app.get('/connect', async (req, res) => {

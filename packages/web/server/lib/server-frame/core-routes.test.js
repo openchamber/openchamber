@@ -3,6 +3,10 @@ import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
 import { createGitRepositoryCredentialRuntime } from '../git/repository-credential-runtime.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { registerAuthAndAccessRoutes, registerCommonRequestMiddleware, registerHttpResponseDiagnostics, registerServerStatusRoutes, registerSettingsUtilityRoutes } from './core-routes.js';
@@ -935,6 +939,76 @@ describe('core-routes', () => {
       .send({ pairingId: 'pair_rate', secret: 'wrong-after-reset' })
       .expect(400, { error: 'Invalid or expired pairing session' });
     expect(dependencies.clientPairingRuntime.redeemPairingSession).toHaveBeenCalledTimes(11);
+  });
+
+  describe('account connect grant redeem', () => {
+    const ownerGrant = {
+      status: 'ok',
+      account: { id: 'acc_1', email: 'owner@example.com', name: 'Owner' },
+      device: { id: 'dev_1', name: 'Owner iPhone', kind: 'mobile', platform: 'ios' },
+      access: 'owner',
+    };
+
+    const createGrantApp = async (verifyAccountGrant) => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-account-grant-test-'));
+      const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
+        fsPromises: fs,
+        path,
+        crypto,
+        storePath: path.join(dir, 'remote-clients.json'),
+      });
+      const overrides = { remoteClientAuthRuntime };
+      if (verifyAccountGrant) overrides.verifyAccountGrant = verifyAccountGrant;
+      const { app } = createPairingRouteApp(overrides);
+      return { app, dir, remoteClientAuthRuntime };
+    };
+
+    it('mints a client token that carries the verified account and device', async () => {
+      const verifyAccountGrant = vi.fn(async () => ownerGrant);
+      const { app, dir, remoteClientAuthRuntime } = await createGrantApp(verifyAccountGrant);
+      try {
+        const response = await request(app)
+          .post('/api/client-auth/account-grant/redeem')
+          .set('Host', 'runtime.example')
+          .send({ grant: 'oc_grant_abc', proof: { deviceId: 'dev_1', nonce: 'AAAAAAAAAAAAAAAAAAAAAA', at: 1, sig: 'A'.repeat(86) }, clientKind: 'mobile', appVersion: '2.0.0' })
+          .expect(200);
+
+        expect(verifyAccountGrant).toHaveBeenCalledWith('oc_grant_abc', { deviceId: 'dev_1', nonce: 'AAAAAAAAAAAAAAAAAAAAAA', at: 1, sig: 'A'.repeat(86) });
+        expect(response.headers['cache-control']).toBe('no-store');
+        expect(response.body).toMatchObject({
+          ok: true,
+          server: { label: 'OpenChamber', url: 'http://runtime.example', fingerprint: null },
+          client: { label: 'Owner iPhone', authMethod: 'account-grant', accountId: 'acc_1', accountDeviceId: 'dev_1', proofDeviceId: 'dev_1', devicePlatform: 'ios' },
+        });
+        const authenticated = await remoteClientAuthRuntime.authenticateBearerToken(response.body.clientToken);
+        expect(authenticated?.client).toMatchObject({ accountId: 'acc_1', accountDeviceId: 'dev_1' });
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('answers each refusal with its own error and mints nothing', async () => {
+      const cases = [
+        [undefined, { grant: 'oc_grant_abc' }, 409, 'account_required'],
+        [async () => ({ status: 'rejected', reason: 'expired' }), { grant: 'oc_grant_abc' }, 401, 'Invalid or expired connect grant'],
+        [async () => ({ status: 'unreachable' }), { grant: 'oc_grant_abc' }, 502, 'account_service_unreachable'],
+        [async () => { throw new Error('socket hang up'); }, { grant: 'oc_grant_abc' }, 502, 'account_service_unreachable'],
+        [async () => ({ ...ownerGrant, access: 'viewer' }), { grant: 'oc_grant_abc' }, 403, 'no_access'],
+        [async () => ownerGrant, { grant: 'oc_client_abc' }, 400, 'Invalid or expired connect grant'],
+        [async () => ownerGrant, { grant: `oc_grant_${'a'.repeat(120)}` }, 400, 'Invalid or expired connect grant'],
+        [async () => ({ status: 'refused', code: 'device_not_member' }), { grant: 'oc_grant_abc' }, 403, 'device_proof_refused', 'device_not_member'],
+        [async () => ({ status: 'refused', code: 'machine_not_enrolled' }), { grant: 'oc_grant_abc' }, 403, 'device_proof_refused', 'machine_not_enrolled'],
+      ];
+      for (const [verifyAccountGrant, body, status, error, code] of cases) {
+        const { app, dir, remoteClientAuthRuntime } = await createGrantApp(verifyAccountGrant);
+        try {
+          await request(app).post('/api/client-auth/account-grant/redeem').send(body).expect(status, code ? { error, code } : { error });
+          expect(await remoteClientAuthRuntime.listClients()).toEqual([]);
+        } finally {
+          await fs.rm(dir, { recursive: true, force: true });
+        }
+      }
+    });
   });
 
   it('no longer exempts preview-proxy style credentials from API auth', async () => {

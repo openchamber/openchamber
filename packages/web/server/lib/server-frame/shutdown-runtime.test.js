@@ -51,6 +51,7 @@ const createRuntime = (server, overrides = {}) => {
     getRealtimeProxyRuntime: () => null,
     getDictationRuntime: () => null,
     getRelayService: () => null,
+    getServerAccount: () => null,
     getRelayReconcileTimer: () => null,
     ...overrides,
   });
@@ -227,6 +228,17 @@ describe('graceful shutdown runtime', () => {
 
     expect((await result).success).toBe(false);
     await vi.waitFor(() => expect(isAlive(grandchild)).toBe(false));
+  });
+
+  it('detaches the account wake before the relay stops', async () => {
+    const order = [];
+    const server = { close: vi.fn((callback) => callback()) };
+    const runtime = createRuntime(server, {
+      getServerAccount: () => ({ dispose: () => order.push('account') }),
+      getRelayService: () => ({ stop: () => order.push('relay') }),
+    });
+    await runtime.gracefulShutdown({ exitProcess: false });
+    expect(order).toEqual(['account', 'relay']);
   });
 
   it('stops guest services during shutdown', async () => {

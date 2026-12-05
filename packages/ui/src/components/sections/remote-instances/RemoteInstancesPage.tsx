@@ -47,6 +47,7 @@ import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
 import { buildPairingConnectionPayload, encodeCompactPairingConnectionPayload, encodePairingConnectionPayload, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
 import { RelayConflictNotice } from './RelayConflictNotice';
+import { AccountMachinesSection } from './AccountMachinesSection';
 import { AddDeviceFallbackOption } from './AddDeviceFallbackOption';
 import { hubPairingUrl, pairingTransportFor } from './pairingTransport';
 import {
@@ -1589,7 +1590,7 @@ export const RemoteInstancesPage: React.FC = () => {
               {remoteClientError ? <p dir="auto" className="typography-meta text-[var(--status-error)]">{remoteClientError}</p> : null}
           </SettingsSection>
         ) : null}
-
+        {showInstanceManagement ? <AccountMachinesSection /> : null}
         {showInstanceManagement ? <SettingsSection
           title={t('settings.remoteInstances.direct.title')}
           info={t('settings.remoteInstances.direct.description')}
@@ -1869,7 +1870,6 @@ export const RemoteInstancesPage: React.FC = () => {
             )}
           </DialogContent>
         </Dialog>
-
         {showInstanceManagement ? <SettingsSection
           title={t('settings.remoteInstances.sidebar.title')}
           description={t('settings.remoteInstances.sidebar.total', { count: instances.length })}

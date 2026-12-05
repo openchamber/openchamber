@@ -7,7 +7,6 @@ import { SettingsBadge, SettingsSection, SETTINGS_HELPER_CLASS } from '@/compone
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
-import type { AccountRequestError } from '@/lib/account/backend';
 import type { AccountSummary, SignInState } from '@/lib/account/status';
 import { isCapacitorApp } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
@@ -15,21 +14,12 @@ import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 import { useAccountAvatar, useAccountRefreshOnOpen } from '@/hooks/useAccountOnOpen';
+import { machineConnector } from '@/lib/account/machineConnector';
+import { AccountKeysDialog } from './AccountKeysDialog';
+import { AccountMachines } from './AccountMachines';
+import { accountFailureMessage } from './accountFailure';
 
 type T = ReturnType<typeof useI18n>['t'];
-
-const failureMessage = (t: T, reason: AccountRequestError) => {
-  switch (reason.kind) {
-    case 'not_enabled':
-      return t('settings.account.toast.notEnabled');
-    case 'unreachable':
-      return t('settings.account.toast.unreachable');
-    case 'unavailable':
-      return t('settings.account.toast.unavailable');
-    case 'failed':
-      return reason.message ?? t('settings.account.toast.failed');
-  }
-};
 
 const displayName = (account: AccountSummary) =>
   [account.firstName, account.lastName].filter(Boolean).join(' ').trim() || account.email;
@@ -52,7 +42,7 @@ const AccountAvatar: React.FC<{ account: AccountSummary }> = ({ account }) => {
   );
 };
 
-const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; onSignOut: () => void }> = ({ account, busy, onSignOut }) => {
+const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; showOwner: boolean; onSignOut: () => void }> = ({ account, busy, showOwner, onSignOut }) => {
   const { t } = useI18n();
   const name = displayName(account);
   return (
@@ -60,7 +50,10 @@ const AccountRow: React.FC<{ account: AccountSummary; busy: boolean; onSignOut: 
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <AccountAvatar account={account} />
         <div className="min-w-0">
-          <div className="truncate typography-ui-label text-foreground">{name}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate typography-ui-label text-foreground">{name}</span>
+            {showOwner ? <span className="shrink-0 oc-tile-inset rounded-full px-1.5 typography-micro text-muted-foreground">{t('settings.account.ownerBadge')}</span> : null}
+          </div>
           <div className="flex min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">
             {name !== account.email ? <span className="truncate">{account.email}</span> : null}
             {account.managedBy ? <>
@@ -111,7 +104,7 @@ export const AccountPage: React.FC = () => {
     const result = await accountActions.startSignIn();
     setBusy(null);
     if (!result.ok) {
-      toast.error(failureMessage(t, result.reason));
+      toast.error(accountFailureMessage(t, result.reason));
       return;
     }
     void openExternalUrl(result.value.verificationUriComplete ?? result.value.verificationUri);
@@ -128,7 +121,7 @@ export const AccountPage: React.FC = () => {
     const result = await accountActions.signOut(account.id);
     setBusy(null);
     if (!result.ok) {
-      toast.error(failureMessage(t, result.reason));
+      toast.error(accountFailureMessage(t, result.reason));
       return;
     }
     toast.success(result.value.revoked
@@ -158,7 +151,10 @@ export const AccountPage: React.FC = () => {
   const waiting = signIn?.state === 'waiting' ? signIn : null;
   const ended = signIn && !waiting ? signInEndedMessage(t, signIn) : null;
   const siteUrl = accounts[0]?.siteUrl ?? null;
-  const statusLine = ended ?? (!reachable ? t('settings.account.unreachable') : null);
+  const machine = status.machine;
+  const owner = accounts.find((account) => account.owner) ?? null;
+  const relayConflict = machine?.relay === 'conflict' ? t('settings.account.machine.relayConflict') : null;
+  const statusLine = ended ?? (!reachable ? t('settings.account.unreachable') : relayConflict);
 
   return (
     <SettingsPageLayout title={t('settings.page.account.title')} namedBySidebar>
@@ -172,7 +168,7 @@ export const AccountPage: React.FC = () => {
           {accounts.length > 0 ? (
             <div className="divide-y divide-[var(--surface-subtle)]">
               {accounts.map((account) => (
-                <AccountRow key={account.id} account={account} busy={busy !== null} onSignOut={() => void signOut(account)} />
+                <AccountRow key={account.id} account={account} busy={busy !== null} showOwner={accounts.length > 1 && account.owner} onSignOut={() => void signOut(account)} />
               ))}
             </div>
           ) : (
@@ -198,6 +194,10 @@ export const AccountPage: React.FC = () => {
             />
           ) : null}
 
+          {owner && !isCapacitorApp() ? (
+            <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.machine.owner', { name: displayName(owner) })}</p>
+          ) : null}
+
           <p className={cn('min-h-4 typography-meta', ended ? 'text-muted-foreground' : 'text-[var(--status-warning)]')}>
             {statusLine}
           </p>
@@ -218,6 +218,16 @@ export const AccountPage: React.FC = () => {
           ) : null}
         </div>
       </SettingsSection>
+
+      {accounts.map((account) => (
+        <SettingsSection
+          key={`machines-${account.id}`}
+          title={accounts.length > 1 ? t('settings.account.section.machinesOf', { email: account.email }) : t('settings.account.section.machines')}
+        >
+          <AccountMachines accountId={account.id} siteUrl={account.siteUrl} connector={machineConnector()} />
+        </SettingsSection>
+      ))}
+      {machineConnector() ? <AccountKeysDialog /> : null}
 
       {accounts.length > 0 ? <AccountStorageSection accounts={accounts} /> : null}
     </SettingsPageLayout>

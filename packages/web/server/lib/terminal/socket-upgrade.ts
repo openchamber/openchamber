@@ -1,5 +1,6 @@
 import { TERMINAL_WS_PATH, parseRequestPathname } from './terminal-ws-protocol.js';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
+import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { RequestOriginChecker } from '../security/request-security.js';
@@ -54,6 +55,7 @@ export const createTerminalSocketUpgradeHandler = ({
             ws.once('close', release);
           }
           if (hubClientId && tunnelAuthController) ws.once('close', tunnelAuthController.bindHubClient(hubClientId, () => ws.terminate()));
+          ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
           acceptingServer.emit('connection', ws, req);
         });
       } catch (error) {
@@ -75,7 +77,7 @@ export const createTerminalSocketUpgradeHandler = ({
         checkOrigin();
       }).catch((error) => { logUpgradeFailure({ error }); rejectWebSocketUpgrade(socket, 500, 'Upgrade failed'); });
     };
-    if (!uiAuthController?.enabled) {
+    if (!needsSocketAuth(uiAuthController?.enabled, req)) {
       if (tunnelScope()) { admitTunnelSession(); return; }
       lane = 'local';
       void isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed).then((allowed) => {
@@ -85,7 +87,7 @@ export const createTerminalSocketUpgradeHandler = ({
       return;
     }
     try {
-      const result = uiAuthController.ensureSessionToken(req, null);
+      const result = uiAuthController ? uiAuthController.ensureSessionToken(req, null) : null;
       const admit = (sessionToken: string | null) => {
         if (sessionToken) checkOrigin();
         else if (tunnelScope()) admitTunnelSession();

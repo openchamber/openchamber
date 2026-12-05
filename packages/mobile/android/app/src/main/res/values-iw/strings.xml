@@ -13,4 +13,6 @@
     <string name="widget_open_to_sync">פתחו את OpenChamber כדי לסנכרן</string>
     <string name="widget_refresh">רענון</string>
     <string name="widget_new_session">הפעלה חדשה</string>
+    <string name="enrolment_push_title">להוסיף את המכשיר החדש הזה?</string>
+    <string name="enrolment_push_body">להוסיף את %1$s לחשבון שלך?</string>
 </resources>

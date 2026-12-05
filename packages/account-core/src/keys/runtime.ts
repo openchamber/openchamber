@@ -1,4 +1,6 @@
+import type { DeviceKeys } from '../device-keys.ts';
 import { AccountCoreError } from '../errors.ts';
+import { parseHead, verifyFirstHead } from '../head.ts';
 import { accountKeyspace } from '../ids.ts';
 import { namespaceDataKey, objectIdKey } from '../kdf.ts';
 import type { ChannelMessage } from '../protocol.ts';
@@ -60,6 +62,11 @@ type Entry = {
   dropped: boolean;
 };
 
+export type AccountMembers = {
+  deviceId: string; keyspace: string; incarnation: string; head: { seq: number; digest: string };
+  devices: { id: string; kind: string; encPub: string; signPub: string; revoked: boolean }[];
+};
+export type PageIdentity = { credential: AccountCredential; deviceId: string; incarnation: string; root: string; keys: DeviceKeys };
 export type ChannelListener = (accountId: string, message: ChannelMessage | { t: 'open' }) => void;
 export type EngineKeyAccess = StorageKeyAccess & { initialKey(): Uint8Array };
 export type KeysListener = (accountId: string, access: EngineKeyAccess | null) => void;
@@ -105,6 +112,7 @@ export const createAccountKeysRuntime = (options: {
   const now = options.now ?? Date.now;
   const { after: setTimer, every } = options.timers;
   const entries = new Map<string, Entry>();
+  const roots = new Map<string, { incarnation: string; root: string }>();
   const channels = new Map<string, () => void>();
   const channelListeners = new Set<ChannelListener>();
   const keysListeners = new Set<KeysListener>();
@@ -537,6 +545,42 @@ export const createAccountKeysRuntime = (options: {
     keyAccess(accountId: string) {
       const entry = entries.get(accountId);
       return entry ? keyAccess(entry) : null;
+    },
+    async members(accountId: string, fresh = false): Promise<AccountMembers | null> {
+      const entry = entries.get(accountId);
+      if (!entry) return null;
+      if (fresh) await refreshEntry(entry);
+      const unlocked = entry.unlocked;
+      if (!unlocked || (entry.keys !== 'ready' && entry.keys !== 'rotating')) return null;
+      return {
+        deviceId: entry.credential.deviceId, keyspace: unlocked.keyspace, incarnation: unlocked.incarnation,
+        head: { seq: unlocked.head.head.seq, digest: unlocked.head.digest },
+        devices: unlocked.head.head.devices.map(({ id, kind, encPub, signPub, revokedSeq }) => ({ id, kind, encPub, signPub, revoked: revokedSeq !== null })),
+      };
+    },
+    async sign(accountId: string, message: Uint8Array): Promise<Uint8Array | null> {
+      const entry = entries.get(accountId);
+      if (!entry?.unlocked || (entry.keys !== 'ready' && entry.keys !== 'rotating')) return null;
+      const keys = await entry.ctx.store.deviceKeys(false);
+      return keys ? keys.sign(message) : null;
+    },
+    async pageIdentity(accountId: string): Promise<PageIdentity | null> {
+      const entry = entries.get(accountId);
+      const unlocked = entry?.unlocked;
+      if (!entry || !unlocked || (entry.keys !== 'ready' && entry.keys !== 'rotating')) return null;
+      const keys = await entry.ctx.store.deviceKeys(false);
+      if (!keys) return null;
+      const cached = roots.get(accountId);
+      let root = cached?.incarnation === unlocked.incarnation ? cached.root : null;
+      if (!root) {
+        const first = (await entry.ctx.api.heads(0)).find((signed) => parseHead(signed.bytes).seq === 1);
+        if (!first) return null;
+        const verified = await verifyFirstHead(first);
+        if (verified.head.incarnation !== unlocked.incarnation) return null;
+        root = verified.digest;
+        roots.set(accountId, { incarnation: unlocked.incarnation, root });
+      }
+      return { credential: entry.credential, deviceId: entry.credential.deviceId, incarnation: unlocked.incarnation, root, keys };
     },
     syncCredential: () => options.credentials()[0] ?? null,
 

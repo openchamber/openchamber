@@ -13,4 +13,6 @@
     <string name="widget_open_to_sync">동기화하려면 OpenChamber를 여세요</string>
     <string name="widget_refresh">새로 고침</string>
     <string name="widget_new_session">새 세션</string>
+    <string name="enrolment_push_title">이 새 기기를 추가할까요?</string>
+    <string name="enrolment_push_body">%1$s을(를) 계정에 추가할까요?</string>
 </resources>

@@ -1,7 +1,8 @@
 
 import { takePendingDesktopHostActions } from '@/lib/desktop';
 import { runtimeKeyForDesktopHost } from '@/lib/desktopCurrentHost';
-import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostPairing, normalizeHostUrl } from '@/lib/desktopHosts';
+import { machineRefusalCodeSchema, type AccountMachine, type MachineConnectOutcome, type MachineGrant } from '@/lib/account/machines';
+import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, importDesktopHostFromAccount, importDesktopHostPairing, normalizeHostUrl, type DesktopHost, type DesktopHostImport } from '@/lib/desktopHosts';
 import { restoreDesktopRelayRuntime } from '@/lib/desktopRelayRestore';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 
@@ -31,15 +32,33 @@ const activateHost = async (hostId: string, options?: { reconnectActive?: boolea
   });
 };
 
-const pairAndActivate = async (link: string): Promise<void> => {
+const importAndActivate = async (importHost: (hosts: DesktopHost[]) => Promise<DesktopHostImport>): Promise<void> => {
   const config = await desktopHostsGet();
-  const imported = await importDesktopHostPairing(link, config.hosts);
+  const imported = await importHost(config.hosts);
   await desktopHostsSet({
     hosts: imported.hosts,
     defaultHostId: config.defaultHostId || imported.hostId,
     initialHostChoiceCompleted: true,
   });
   await activateHost(imported.hostId, { reconnectActive: true });
+};
+
+const pairAndActivate = (link: string): Promise<void> =>
+  importAndActivate((hosts) => importDesktopHostPairing(link, hosts));
+
+export type DesktopAccountConnectOutcome = MachineConnectOutcome;
+
+export const connectDesktopAccountMachine = async (machine: AccountMachine, granted: MachineGrant): Promise<DesktopAccountConnectOutcome> => {
+  try {
+    await importAndActivate((hosts) => importDesktopHostFromAccount(machine, granted, hosts));
+    return 'connected';
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[desktop] account machine connect failed', message);
+    const refusal = machineRefusalCodeSchema.safeParse(message);
+    if (refusal.success) return refusal.data;
+    return message === 'account-grant-rejected' ? 'rejected' : 'unreachable';
+  }
 };
 
 export const runPendingDesktopHostActions = async (

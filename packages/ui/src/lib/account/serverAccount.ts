@@ -4,6 +4,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 
 import { accountStatusSchema, signInStateSchema, type AccountStatus } from './status';
+import { connectGrantResultSchema, machinesAnswerSchema } from './machines';
 import { AccountActionError, type AccountBackend, type AccountRequestError } from './backend';
 
 const BASE = '/api/openchamber-account';
@@ -66,6 +67,31 @@ export const createServerAccountBackend = (): AccountBackend => ({
     const response = await runtimeFetch(`${BASE}/accounts/${encodeURIComponent(accountId)}/avatar`, { headers: { Accept: 'image/*' } });
     if (!response.ok) return null;
     return { url: URL.createObjectURL(await response.blob()), revoke: true };
+  },
+
+  async machines(accountId) {
+    const response = await runtimeFetch(`${BASE}/accounts/${encodeURIComponent(accountId)}/machines`, { headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new AccountActionError(await describeFailure(response));
+    return machinesAnswerSchema.parse(await response.json()).machines;
+  },
+
+  async connectGrant(accountId, target) {
+    const response = await runtimeFetch(`${BASE}/accounts/${encodeURIComponent(accountId)}/connect-grant`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(target),
+    });
+    if (!response.ok) throw new AccountActionError(await describeFailure(response));
+    return connectGrantResultSchema.parse(await response.json());
+  },
+
+  async wake(instanceId) {
+    const response = await runtimeFetch(`${BASE}/wake`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instanceId }),
+    });
+    return response.status === 202;
   },
 
   subscribe: (onChange, onStale) => subscribeOpenchamberEvents((event) => {

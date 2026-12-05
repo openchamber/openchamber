@@ -5,6 +5,7 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { getClientPlatform } from '@/lib/platform';
 import type { ApnsTokenPayload } from '@/lib/api/push';
 import { useUIStore } from '@/stores/useUIStore';
+import { accountActions } from '@/stores/useOpenChamberAccountStore';
 
 import { MOBILE_CONNECTIONS_CHANGED_EVENT } from './mobileConnections';
 import { loadStoredPushToken, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
@@ -52,8 +53,15 @@ export const useNativePushRegistration = (options: { enabled: boolean }): void =
   const tokenPayloadRef = React.useRef<ApnsTokenPayload | null>(null);
   const syncQueueRef = React.useRef<Promise<void>>(Promise.resolve());
 
-  const syncToken = React.useCallback((payload: ApnsTokenPayload, action: 'register' | 'unregister'): Promise<void> => {
+  const syncToken = React.useCallback((tokenPayload: ApnsTokenPayload, action: 'register' | 'unregister'): Promise<void> => {
     const run = async () => {
+      const payload = { ...tokenPayload };
+      if (action === 'register' && (payload.platform === 'ios' || payload.platform === 'android')) {
+        await accountActions.registerPush({ token: payload.token, platform: payload.platform, apnsEnv: payload.environment });
+        const accountDeviceIds = await accountActions.deviceIds();
+        if (accountDeviceIds.length > 0) payload.accountDeviceIds = accountDeviceIds;
+      }
+      if (action === 'unregister') await accountActions.unregisterPush();
       const activeCovered = await syncPushTokenToSavedConnections(payload, action).catch(() => false);
       if (activeCovered) return;
       const apis = getRegisteredRuntimeAPIs();

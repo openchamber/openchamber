@@ -1,7 +1,7 @@
 import React from 'react';
 
 import type { AccountSummary } from '@/lib/account/status';
-import { accountActions } from '@/stores/useOpenChamberAccountStore';
+import { accountActions, connectAccountStore } from '@/stores/useOpenChamberAccountStore';
 
 export function useAccountRefreshOnOpen(): void {
   React.useEffect(() => {
@@ -35,4 +35,8 @@ export function useAccountAvatar(account: AccountSummary): string | null {
   }, [account.id, account.hasAvatar, account.checkedAt]);
 
   return src;
+}
+
+export function useAccountStatusOnMount(): void {
+  React.useEffect(() => connectAccountStore(), []);
 }

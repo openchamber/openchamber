@@ -12,7 +12,7 @@ export const WRAP_MODE_SEALED = 0x01;
 export const WRAP_MODE_CODE_BOUND = 0x02;
 const WRAP_PREFIX_BYTES = 2 + PUBLIC_KEY_BYTES + 12;
 
-export type WrapPurpose = 'device-key' | 'recovery-key' | 'org-admin-private' | 'sealed-record';
+export type WrapPurpose = 'device-key' | 'recovery-key' | 'org-admin-private' | 'sealed-record' | 'page-key';
 export type WrapMode = 'sealed' | 'code-bound';
 
 export type WrapContext = {
@@ -57,13 +57,14 @@ const wrapAad = async (context: WrapContext, recipientPublic: Uint8Array): Promi
   aad(`${LABEL} wrap`, context.purpose, assertKeyspaceId(context.keyspace), assertIncarnation(context.incarnation),
     uint32(context.generation), await keyId(recipientPublic), context.binding);
 
-const assertBinding = (mode: WrapMode, binding: string): void => {
+const assertBinding = (mode: WrapMode, binding: string, purpose: WrapPurpose): void => {
   if (mode === 'code-bound' && binding.length === 0) fail('invalid-input', 'A code-bound wrap is bound to an enrolment id');
-  if (mode === 'sealed' && binding.length !== 0) fail('invalid-input', 'A sealed wrap has no binding');
+  if (mode === 'sealed' && purpose === 'page-key' && binding.length === 0) fail('invalid-input', 'A page key wrap is bound to its share and device');
+  if (mode === 'sealed' && purpose !== 'page-key' && binding.length !== 0) fail('invalid-input', 'A sealed wrap has no binding');
 };
 
 export const sealWrap = async (input: SealWrapInput): Promise<Uint8Array> => {
-  assertBinding(input.mode, input.binding);
+  assertBinding(input.mode, input.binding, input.purpose);
   const ephemeral = input.ephemeral ?? await generateEcdhPair(false);
   const ephemeralPublic = await exportRawPublicKey(ephemeral.publicKey);
   const shared = await ecdhSharedSecret(ephemeral.privateKey, input.recipientPublicKey);
@@ -80,7 +81,7 @@ export const openWrap = async (input: OpenWrapInput): Promise<Uint8Array> => {
   if (wrap[0] !== WRAP_FORMAT) return fail('unsupported-format', 'Unknown wrap format');
   if (wrap[1] !== WRAP_MODE_SEALED && wrap[1] !== WRAP_MODE_CODE_BOUND) return fail('unsupported-format', 'Unknown wrap mode');
   if (wrap[1] !== modeByte(input.mode)) return fail('payload-mismatch', 'Wrap mode is not the expected one');
-  assertBinding(input.mode, input.binding);
+  assertBinding(input.mode, input.binding, input.purpose);
   const ephemeralPublic = wrap.subarray(2, 2 + PUBLIC_KEY_BYTES);
   const nonce = wrap.subarray(2 + PUBLIC_KEY_BYTES, WRAP_PREFIX_BYTES);
   const recipientPublic = input.recipient.encPublicKey;

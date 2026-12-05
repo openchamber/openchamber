@@ -1,0 +1,70 @@
+import React from 'react';
+
+import { forgetBrowserKeys } from '@/lib/account/browserKeys';
+import { BROWSER_STEP_PARAM, cancelBrowserStep, checkBrowserStep, isTerminalProblem, type BrowserStepView } from '@/lib/account/browserLogin';
+import { everyDelay } from '@/lib/timing/everyDelay';
+
+const POLL_MS = 3_000;
+
+const stepRequested = () => new URLSearchParams(globalThis.window?.location?.search ?? '').get(BROWSER_STEP_PARAM) === 'browser';
+
+const dropStepParam = () => {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(BROWSER_STEP_PARAM)) return;
+  url.searchParams.delete(BROWSER_STEP_PARAM);
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+};
+
+export type AccountBrowserStep = {
+  view: BrowserStepView | null;
+  retry: () => void;
+  cancel: () => void;
+};
+
+export const useAccountBrowserStep = (browserRemoved: boolean): AccountBrowserStep => {
+  const [requested] = React.useState(stepRequested);
+  const [view, setView] = React.useState<BrowserStepView | null>(requested ? { kind: 'working' } : null);
+  const busy = React.useRef(false);
+
+  const check = React.useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const next = await checkBrowserStep();
+      if (next.kind === 'done') {
+        window.location.assign(next.returnPath);
+        return;
+      }
+      if (isTerminalProblem(next)) dropStepParam();
+      setView(next);
+    } catch {
+      setView({ kind: 'problem', reason: 'unknown' });
+    } finally {
+      busy.current = false;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (requested) void check();
+  }, [requested, check]);
+
+  React.useEffect(() => {
+    if (browserRemoved) void forgetBrowserKeys(null).catch(() => undefined);
+  }, [browserRemoved]);
+
+  const polling = view?.kind === 'code';
+  React.useEffect(() => (polling ? everyDelay(POLL_MS, () => { void check(); }) : undefined), [polling, check]);
+
+  const retry = React.useCallback(() => {
+    setView({ kind: 'working' });
+    void check();
+  }, [check]);
+
+  const cancel = React.useCallback(() => {
+    dropStepParam();
+    setView({ kind: 'problem', reason: 'cancelled' });
+    void cancelBrowserStep().catch(() => undefined);
+  }, []);
+
+  return { view, retry, cancel };
+};

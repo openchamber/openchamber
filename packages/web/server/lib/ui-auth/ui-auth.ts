@@ -1,9 +1,13 @@
 import crypto from 'crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
-import { rateLimitKey } from '../security/client-address.js';
+import { admitLoginAttempt, clearRateLimit, disposeLoginRateLimit, recordFailedAttempt, startRateLimitCleanup } from './login-rate-limit.js';
 import type { BearerRequest, ClientInput, CreatedClient, RemoteClient } from '../client-auth/contracts.js';
-import type { PasskeyOptions } from './ui-passkeys.js';
+import type { PasskeyAccount, PasskeyOptions } from './ui-passkeys.js';
+import type { AccountLogin } from '../openchamber-account/server.js';
+import { checkAccountClaims, lockedAccountLogin, endedSessionCookies, markBrowserRemoved, sessionClaimsOf, type AccountSessionVerdict, type SessionAccount } from './account-session.js';
+import { rememberRequestAccount, rememberRequestClient, requestAccountOf } from '../client-auth/client-connections.js';
+import { hasRelayProvenance } from '../relay/provenance.js';
 
 type AuthRequest = Pick<IncomingMessage, 'headers' | 'method' | 'url'> & Partial<Pick<Request, 'query' | 'originalUrl' | 'baseUrl' | 'path' | 'secure'>>;
 type CookieResponse = { setHeader: (name: string, value: string) => void } | null;
@@ -25,8 +29,10 @@ export interface UiAuthOptions {
   clientAuthController?: {
     authenticateBearerToken?: (token: string, req: BearerRequest) => Promise<ClientAuthentication | null>;
     createClient?: (input: ClientInput) => Promise<CreatedClient>;
+    isClientUsable?: (clientId: string) => Promise<boolean>;
   } | null;
   requireClientAuth?: boolean;
+  accountLogin?: Pick<AccountLogin, 'target' | 'isCurrent' | 'browserLive'> | null;
 }
 
 export interface AuthContext {
@@ -50,32 +56,14 @@ interface AuthInput extends ClientInput {
   scope?: unknown;
 }
 
-interface UrlAuthScope {
-  kind: 'guest';
-  id: string;
-}
-
 interface UrlAuthEntry {
   sessionToken: string;
   expiresAt: number;
   scope: UrlAuthScope | null;
+  account: PasskeyAccount | null;
+  clientId: string | null;
 }
 
-interface RateLimitRecord {
-  count: number;
-  lastAttempt: number;
-  lockedUntil?: number;
-}
-
-interface RateLimitHeaders {
-  limit: number;
-  remaining: number;
-  reset: number;
-}
-
-type RateLimitResult = RateLimitHeaders & (
-  { allowed: true } | { allowed: false; retryAfter: number; locked: true }
-);
 const isString = (value: unknown): value is string => typeof value === 'string';
 const isNumber = (value: unknown): value is number => typeof value === 'number';
 const hasAuthInput = (value: unknown): value is AuthInput => value != null;
@@ -92,7 +80,7 @@ import path from 'path';
 import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
-import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
+import { canUseUrlAuthTokenForRequest, type UrlAuthScope } from './url-auth-paths.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
 const HOUR_MS = 60 * 60 * 1000;
@@ -111,169 +99,6 @@ const TRUSTED_DEVICE_SESSION_TTL_MS = readSessionTtlMs(
 const URL_AUTH_TOKEN_TTL_MS = 60 * 1000;
 const URL_AUTH_TOKEN_PREFIX = 'oc_url_';
 
-const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
-const RATE_LIMIT_MAX_ATTEMPTS = Number(process.env.OPENCHAMBER_RATE_LIMIT_MAX_ATTEMPTS) || 10;
-const RATE_LIMIT_LOCKOUT_MS = 15 * 60 * 1000;
-const RATE_LIMIT_CLEANUP_MS = 60 * 60 * 1000;
-const RATE_LIMIT_NO_IP_MAX_ATTEMPTS = Number(process.env.OPENCHAMBER_RATE_LIMIT_NO_IP_MAX_ATTEMPTS) || 3;
-
-const loginRateLimiter = new Map<string, RateLimitRecord>();
-let rateLimitCleanupTimer: ReturnType<typeof setInterval> | null = null;
-
-const rateLimitLocks = new Map<string, Promise<boolean>>();
-
-const getRateLimitKey = (req: Request) => rateLimitKey(req, 'rate-limit:no-ip');
-
-const getRateLimitConfig = (key: string) => {
-  if (key === 'rate-limit:no-ip') {
-    return {
-      maxAttempts: RATE_LIMIT_NO_IP_MAX_ATTEMPTS,
-      windowMs: RATE_LIMIT_WINDOW_MS
-    };
-  }
-  return {
-    maxAttempts: RATE_LIMIT_MAX_ATTEMPTS,
-    windowMs: RATE_LIMIT_WINDOW_MS
-  };
-};
-
-const acquireRateLimitLock = async (key: string) => {
-  const prev = rateLimitLocks.get(key) || Promise.resolve();
-  const curr = prev.then(() => rateLimitLocks.delete(key));
-  rateLimitLocks.set(key, curr);
-  await curr;
-};
-
-const checkRateLimit = async (req: Request): Promise<RateLimitResult> => {
-  const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
-
-  const now = Date.now();
-  const { maxAttempts } = getRateLimitConfig(key);
-
-  let record;
-  try {
-    record = loginRateLimiter.get(key);
-  } catch (err) {
-      console.error('[RateLimit] Failed to get record', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    return {
-      allowed: true,
-      limit: maxAttempts,
-      remaining: maxAttempts,
-      reset: Math.ceil((now + RATE_LIMIT_WINDOW_MS) / 1000)
-    };
-  }
-
-  if (record?.lockedUntil && now < record.lockedUntil) {
-    return {
-      allowed: false,
-      retryAfter: Math.ceil((record.lockedUntil - now) / 1000),
-      locked: true,
-      limit: maxAttempts,
-      remaining: 0,
-      reset: Math.ceil(record.lockedUntil / 1000)
-    };
-  }
-
-  if (record?.lockedUntil && now >= record.lockedUntil) {
-    try {
-      loginRateLimiter.delete(key);
-    } catch (err) {
-      console.error('[RateLimit] Failed to delete expired record', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
-  }
-
-  if (!record || now - record.lastAttempt > RATE_LIMIT_WINDOW_MS) {
-    return {
-      allowed: true,
-      limit: maxAttempts,
-      remaining: maxAttempts,
-      reset: Math.ceil((now + RATE_LIMIT_WINDOW_MS) / 1000)
-    };
-  }
-
-  if (record.count >= maxAttempts) {
-    const lockedUntil = now + RATE_LIMIT_LOCKOUT_MS;
-    try {
-      loginRateLimiter.set(key, { count: record.count + 1, lastAttempt: now, lockedUntil });
-    } catch (err) {
-      console.error('[RateLimit] Failed to set lockout', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
-    return {
-      allowed: false,
-      retryAfter: Math.ceil(RATE_LIMIT_LOCKOUT_MS / 1000),
-      locked: true,
-      limit: maxAttempts,
-      remaining: 0,
-      reset: Math.ceil(lockedUntil / 1000)
-    };
-  }
-
-  const remaining = maxAttempts - record.count;
-  const reset = Math.ceil((record.lastAttempt + RATE_LIMIT_WINDOW_MS) / 1000);
-  return {
-    allowed: true,
-    limit: maxAttempts,
-    remaining,
-    reset
-  };
-};
-
-const recordFailedAttempt = async (req: Request) => {
-  const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
-
-  const now = Date.now();
-  const record = loginRateLimiter.get(key);
-
-  if (!record || now - record.lastAttempt > RATE_LIMIT_WINDOW_MS) {
-    try {
-      loginRateLimiter.set(key, { count: 1, lastAttempt: now });
-    } catch (err) {
-      console.error('[RateLimit] Failed to record attempt', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
-  } else {
-    const newCount = record.count + 1;
-    try {
-      loginRateLimiter.set(key, { count: newCount, lastAttempt: now });
-    } catch (err) {
-      console.error('[RateLimit] Failed to record attempt', { key, error: hasErrorDetails(err) ? err.message : undefined });
-    }
-  }
-};
-
-const clearRateLimit = async (req: Request) => {
-  const key = getRateLimitKey(req);
-  await acquireRateLimitLock(key);
-
-  try {
-    loginRateLimiter.delete(key);
-  } catch (err) {
-    console.error('[RateLimit] Failed to clear', { key, error: hasErrorDetails(err) ? err.message : undefined });
-  }
-};
-
-const cleanupRateLimitRecords = () => {
-  const now = Date.now();
-  for (const [key, record] of loginRateLimiter.entries()) {
-    const isExpired = record.lockedUntil && now >= record.lockedUntil;
-    const isStale = now - record.lastAttempt > RATE_LIMIT_CLEANUP_MS;
-    if (isExpired || isStale) {
-      try {
-        loginRateLimiter.delete(key);
-      } catch (err) {
-        console.error('[RateLimit] Cleanup failed', { key, error: hasErrorDetails(err) ? err.message : undefined });
-      }
-    }
-  }
-};
-
-const startRateLimitCleanup = () => {
-  if (!rateLimitCleanupTimer) {
-    rateLimitCleanupTimer = setInterval(cleanupRateLimitRecords, RATE_LIMIT_CLEANUP_MS);
-    rateLimitCleanupTimer.unref();
-  }
-};
 
 const isSecureRequest = (req: AuthRequest) => {
   if (req.secure) {
@@ -336,28 +161,6 @@ const getUrlAuthTokenFromRequest = (req: AuthRequest) => {
   return null;
 };
 
-const getRequestPathname = (req: AuthRequest) => {
-  const rawUrl = req?.originalUrl || req?.url;
-  if (rawUrl) {
-    try {
-      return new URL(rawUrl, 'http://localhost').pathname;
-    } catch {
-      void 0;
-    }
-  }
-  if (req?.baseUrl && req.path) {
-    return `${req.baseUrl}${req.path}`.replace(/\/+/g, '/');
-  }
-  if (req?.path) return req.path;
-  return '';
-};
-
-const isWebSocketUpgrade = (req: AuthRequest) => {
-  const upgrade = req?.headers?.upgrade;
-  const upgradeValue = Array.isArray(upgrade) ? upgrade[0] : upgrade;
-  return String(upgradeValue || '').toLowerCase() === 'websocket';
-};
-
 const GUEST_URL_AUTH_SCOPE = /^guest:([a-z][a-z0-9-]*)$/;
 
 const parseUrlAuthScope = (value: AuthInput['scope']): UrlAuthScope | null | undefined => {
@@ -366,54 +169,6 @@ const parseUrlAuthScope = (value: AuthInput['scope']): UrlAuthScope | null | und
   if (!isString(raw)) return undefined;
   const match = raw.trim().match(GUEST_URL_AUTH_SCOPE);
   return match?.[1] !== undefined ? { kind: 'guest', id: match[1] } : undefined;
-};
-
-const isGuestScopedPath = (pathname: string, guestId: string) => pathname.startsWith(`/api/guests/${guestId}/`);
-
-const SPACE_RAW_FILE_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/fs\/raw$/;
-const SPACE_WS_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/(?:terminal\/ws|dev-tunnel|event\/ws|global\/event\/ws)$/;
-
-const SOURCE_CONTROL_UPLOAD_PREFIXES = Object.freeze(sourceControlProviderDescriptors.list()
-  .filter((descriptor) => descriptor.capabilities.uploads)
-  .map((descriptor) => `/api/source-control/${descriptor.id}/uploads/`));
-
-const isUrlAuthReadableHttpPath = (pathname: string) => {
-  return pathname === '/api/event'
-    || pathname === '/api/global/event'
-    || pathname === '/api/openchamber/events'
-    || pathname === '/api/openchamber/realtime-proxy/sse'
-    || pathname === '/api/notifications/stream'
-    || pathname === '/api/fs/raw'
-    || SOURCE_CONTROL_UPLOAD_PREFIXES.some((prefix) => pathname.startsWith(prefix))
-    || pathname.startsWith('/api/preview/proxy/')
-    || /^\/api\/projects\/[^/]+\/icon$/.test(pathname)
-    || pathname === '/api/guests'
-    || /^\/api\/guests\/[a-z][a-z0-9-]*\//.test(pathname)
-    || SPACE_RAW_FILE_PATH.test(pathname);
-};
-
-const isUrlAuthWebSocketPath = (pathname: string) => {
-  return pathname === '/api/event/ws'
-    || pathname === '/api/global/event/ws'
-    || pathname === '/api/openchamber/realtime-proxy/ws'
-    || pathname === '/api/terminal/ws'
-    || pathname === '/api/dictation/ws'
-    || pathname === '/api/dev-tunnel'
-    || /^\/api\/guests\/[a-z][a-z0-9-]*\/surface\/ws$/.test(pathname)
-    || pathname.startsWith('/api/preview/proxy/')
-    || SPACE_WS_PATH.test(pathname);
-};
-
-const canUseUrlAuthTokenForRequest = (req: AuthRequest, scope: UrlAuthScope | null = null) => {
-  const method = req?.method !== undefined ? req.method.toUpperCase() : 'GET';
-  const pathname = getRequestPathname(req);
-  if (scope?.kind === 'guest') {
-    return !isWebSocketUpgrade(req) && method === 'GET' && isGuestScopedPath(pathname, scope.id);
-  }
-  if (isWebSocketUpgrade(req)) {
-    return isUrlAuthWebSocketPath(pathname);
-  }
-  return method === 'GET' && isUrlAuthReadableHttpPath(pathname);
 };
 
 const buildCookie = ({
@@ -504,28 +259,29 @@ export const createUiAuth = ({
   readSettingsFromDiskMigrated,
   clientAuthController = null,
   requireClientAuth = false,
+  accountLogin = null,
 }: UiAuthOptions = {}) => {
   const normalizedPassword = normalizePassword(password);
+  const accountLoginStatus = () => ({ available: accountLogin?.target() != null });
   const urlAuthTokens = new Map<string, UrlAuthEntry>();
 
   const sweepUrlAuthTokens = () => {
     const now = Date.now();
     for (const [token, entry] of urlAuthTokens.entries()) {
-      if (!entry || entry.expiresAt <= now) {
-        urlAuthTokens.delete(token);
-      }
+      if (!entry || entry.expiresAt <= now) urlAuthTokens.delete(token);
     }
   };
 
-  const issueUrlAuthTokenForSession = (sessionToken: string, scope: UrlAuthScope | null = null) => {
+  const issueUrlAuthTokenForSession = (sessionToken: string, scope: UrlAuthScope | null = null, account: PasskeyAccount | null = null) => {
     sweepUrlAuthTokens();
     const token = `${URL_AUTH_TOKEN_PREFIX}${crypto.randomBytes(24).toString('base64url')}`;
     const expiresAt = Date.now() + URL_AUTH_TOKEN_TTL_MS;
-    urlAuthTokens.set(token, { sessionToken, expiresAt, scope });
+    const clientId = sessionToken.startsWith('client:') ? sessionToken.slice('client:'.length) : null;
+    urlAuthTokens.set(token, { sessionToken, expiresAt, scope, account, clientId });
     return { token, expiresAt, expiresIn: URL_AUTH_TOKEN_TTL_MS };
   };
 
-  const authenticateUrlAuthToken = (req: AuthRequest) => {
+  const authenticateUrlAuthToken = async (req: AuthRequest) => {
     const token = getUrlAuthTokenFromRequest(req);
     if (!token || !token.startsWith(URL_AUTH_TOKEN_PREFIX)) return null;
     const entry = urlAuthTokens.get(token);
@@ -534,6 +290,10 @@ export const createUiAuth = ({
       return null;
     }
     if (!canUseUrlAuthTokenForRequest(req, entry.scope)) return null;
+    if (entry.clientId === null && hasRelayProvenance(req)) return null;
+    if (entry.clientId !== null && clientAuthController?.isClientUsable && !await clientAuthController.isClientUsable(entry.clientId)) return null;
+    if (entry.account && accountLogin?.isCurrent(entry.account.accountId, entry.account.accessEpoch) !== true) return null;
+    if (entry.account) rememberRequestAccount(req, entry.account);
     return { ok: true, sessionToken: entry.sessionToken || 'url:authenticated' };
   };
 
@@ -541,8 +301,8 @@ export const createUiAuth = ({
 
   const authenticateClientRequest = async (req: AuthRequest, { allowUrlToken = true } = {}): Promise<ClientAuthentication | null> => {
     if (allowUrlToken) {
-      const urlAuth = authenticateUrlAuthToken(req);
-      if (urlAuth) return urlAuth;
+      const urlAuth = await authenticateUrlAuthToken(req);
+      if (urlAuth) return rememberClient(req, urlAuth);
     }
     const token = getBearerTokenFromRequest(req);
     if (!token || !clientAuthController?.authenticateBearerToken) {
@@ -551,7 +311,7 @@ export const createUiAuth = ({
     try {
       const result = await clientAuthController.authenticateBearerToken(token, req);
       if (result?.ok) {
-        return result;
+        return rememberClient(req, result);
       }
       return null;
     } catch {
@@ -563,6 +323,11 @@ export const createUiAuth = ({
     const raw = clientAuth?.sessionToken || clientAuth?.clientId || clientAuth?.id;
     if (raw !== undefined && (raw.startsWith('client:') || raw.startsWith('url:'))) return raw;
     return raw !== undefined && raw.length > 0 ? `client:${raw}` : 'client:authenticated';
+  };
+
+  const rememberClient = (req: AuthRequest, clientAuth: ClientAuthentication) => {
+    rememberRequestClient(req, clientAuth.client?.id ? `client:${clientAuth.client.id}` : clientAuth.sessionToken);
+    return clientAuth;
   };
 
   const clientAuthClientId = (clientAuth: ClientAuthentication) => {
@@ -595,21 +360,16 @@ export const createUiAuth = ({
     const ensureSessionToken = async (req: AuthRequest, res: CookieResponse) => {
       const cookies = parseCookies(req.headers.cookie);
       const name = sessionCookieNameForRequest(req, cookieName);
-      if (cookies[name]) {
-        return cookies[name];
-      }
+      if (cookies[name]) return cookies[name];
       const token = crypto.randomBytes(32).toString('base64url');
       setSessionCookie(req, res, token, sessionTtlMs);
       return token;
     };
 
+    const clientAuthRequired = (req: AuthRequest) => requireClientAuth || hasRelayProvenance(req);
+
     const requireAuth: RequestHandler = async (req, res, next) => {
-      if (!requireClientAuth) {
-        return next();
-      }
-      if (req.method === 'OPTIONS') {
-        return next();
-      }
+      if (!clientAuthRequired(req) || req.method === 'OPTIONS') return next();
       const clientAuth = await authenticateClientRequest(req);
       if (clientAuth) {
         return next();
@@ -618,26 +378,19 @@ export const createUiAuth = ({
     };
 
     const requireSessionAuth: RequestHandler = async (req, res, next) => {
-      if (!requireClientAuth) {
-        return next();
-      }
-      if (req.method === 'OPTIONS') {
-        return next();
-      }
+      if (!clientAuthRequired(req) || req.method === 'OPTIONS') return next();
       return res.status(401).json({ error: 'UI session authentication required', locked: true });
     };
 
     const resolveAuthContext = async (req: AuthRequest, res: CookieResponse, { allowClientAuth = true, allowUrlToken = true } = {}): Promise<AuthContext | null> => {
       const cookies = parseCookies(req.headers.cookie);
       const name = sessionCookieNameForRequest(req, cookieName);
-      if (cookies[name]) {
-        return { type: 'session', token: cookies[name] };
-      }
+      if (cookies[name] && !hasRelayProvenance(req)) return { type: 'session', token: cookies[name] };
       if (allowClientAuth) {
         const clientAuth = await authenticateClientRequest(req, { allowUrlToken });
         if (clientAuth) return clientAuthContext(clientAuth);
       }
-      if (!requireClientAuth) {
+      if (!clientAuthRequired(req)) {
         const token = await ensureSessionToken(req, res);
         return { type: 'session', token };
       }
@@ -646,11 +399,13 @@ export const createUiAuth = ({
 
     return {
       enabled: false,
+      accountLoginStatus,
+      issueAccountSession: async (_req: Request, _res: Response, _account: SessionAccount) => false,
       requireAuth,
       requireSessionAuth,
       resolveAuthContext,
       handleSessionStatus: async (req: Request, res: Response) => {
-        if (requireClientAuth) {
+        if (clientAuthRequired(req)) {
           const clientAuth = await authenticateClientRequest(req);
           if (clientAuth) {
             return res.json({ authenticated: true, disabled: true, scope: 'client' });
@@ -672,7 +427,7 @@ export const createUiAuth = ({
           res.setHeader('Cache-Control', 'no-store');
           return res.json(issueUrlAuthTokenForSession(clientSessionToken(clientAuth), scope));
         }
-        if (requireClientAuth) {
+        if (clientAuthRequired(req)) {
           return res.status(401).json({ error: 'Client authentication required', locked: true, clientAuthRequired: true });
         }
         const sessionToken = await ensureSessionToken(req, res);
@@ -706,7 +461,7 @@ export const createUiAuth = ({
       ensureSessionToken: async (req: AuthRequest, res: CookieResponse) => {
         const clientAuth = await authenticateClientRequest(req);
         if (clientAuth) return clientSessionToken(clientAuth);
-        return ensureSessionToken(req, res);
+        return clientAuthRequired(req) ? null : ensureSessionToken(req, res);
       },
       dispose: () => {
 
@@ -747,10 +502,7 @@ export const createUiAuth = ({
   const getTokenFromRequest = (req: AuthRequest) => {
     const cookies = parseCookies(req.headers.cookie);
     const name = sessionCookieNameForRequest(req, cookieName);
-    if (cookies[name]) {
-      return cookies[name];
-    }
-    return null;
+    return hasRelayProvenance(req) ? null : cookies[name] || null;
   };
 
   const setSessionCookie = (req: Request, res: Response, token: string, ttlMs: number) => {
@@ -765,7 +517,7 @@ export const createUiAuth = ({
     res.setHeader('Set-Cookie', header);
   };
 
-  const clearSessionCookie = (req: Request, res: Response) => {
+  const clearSessionCookie = (req: Request, res: Response, reported = false) => {
     const secure = isSecureRequest(req);
     const header = buildCookie({
       name: sessionCookieNameForRequest(req, cookieName),
@@ -773,7 +525,7 @@ export const createUiAuth = ({
       maxAge: 0,
       secure,
     });
-    res.setHeader('Set-Cookie', header);
+    res.setHeader('Set-Cookie', [header, ...endedSessionCookies(req, secure, reported)]);
   };
 
   const verifyPassword = (candidate: string) => {
@@ -792,23 +544,28 @@ export const createUiAuth = ({
     }
   };
 
-  const isSessionValid = async (token: string | null | undefined) => {
-    if (!token) {
-      return false;
-    }
+  const verifySession = async (token: string | null | undefined): Promise<AccountSessionVerdict | { valid: true; account: null }> => {
+    if (!token) return { valid: false, browserRemoved: false };
     try {
       const { jwtVerify } = await loadJose();
-      await jwtVerify(token, jwtSecret);
-      return true;
+      const { payload } = await jwtVerify(token, jwtSecret);
+      return payload.accountId === undefined ? { valid: true, account: null } : await checkAccountClaims(payload, accountLogin);
     } catch {
-      return false;
+      return { valid: false, browserRemoved: false };
     }
   };
 
-  const issueSession = async (req: Request, res: Response, { trustDevice = false } = {}) => {
+  const isSessionValid = async (token: string | null | undefined, req: AuthRequest) => {
+    const session = await verifySession(token);
+    if (session.valid && session.account) rememberRequestAccount(req, session.account);
+    if (!session.valid && session.browserRemoved) markBrowserRemoved(req);
+    return session.valid;
+  };
+
+  const issueSession = async (req: Request, res: Response, { trustDevice = false, account = null }: { trustDevice?: boolean; account?: SessionAccount | null } = {}) => {
     const ttlMs = resolveSessionTtlMs(trustDevice);
     const { SignJWT } = await loadJose();
-    const token = await new SignJWT({ type: 'ui-session' })
+    const token = await new SignJWT(account ? sessionClaimsOf(account) : { type: 'ui-session' })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
       .setExpirationTime(ttlMs / 1000 + 's')
@@ -834,7 +591,7 @@ export const createUiAuth = ({
       return next();
     }
     const token = getTokenFromRequest(req);
-    if (await isSessionValid(token)) {
+    if (await isSessionValid(token, req)) {
       return next();
     }
     const clientAuth = await authenticateClientRequest(req);
@@ -850,7 +607,7 @@ export const createUiAuth = ({
       return next();
     }
     const token = getTokenFromRequest(req);
-    if (await isSessionValid(token)) {
+    if (await isSessionValid(token, req)) {
       return next();
     }
     clearSessionCookie(req, res);
@@ -870,7 +627,7 @@ export const createUiAuth = ({
       return;
     }
     const token = getTokenFromRequest(req);
-    if (await isSessionValid(token)) {
+    if (await isSessionValid(token, req)) {
       res.json({ authenticated: true });
       return;
     }
@@ -879,13 +636,13 @@ export const createUiAuth = ({
       res.json({ authenticated: true, scope: 'client' });
       return;
     }
-    clearSessionCookie(req, res);
-    res.status(401).json({ authenticated: false, locked: true });
+    clearSessionCookie(req, res, true);
+    res.status(401).json({ authenticated: false, locked: true, accountLogin: lockedAccountLogin(accountLoginStatus(), req) });
   };
 
   const resolveAuthenticatedSessionToken = async (req: AuthRequest, { allowUrlToken = true } = {}) => {
     const token = getTokenFromRequest(req);
-    if (await isSessionValid(token)) {
+    if (await isSessionValid(token, req)) {
       return token;
     }
     const clientAuth = await authenticateClientRequest(req, { allowUrlToken });
@@ -894,7 +651,7 @@ export const createUiAuth = ({
 
   const resolveAuthContext = async (req: AuthRequest, _res: CookieResponse, { allowClientAuth = true, allowUrlToken = true } = {}): Promise<AuthContext | null> => {
     const token = getTokenFromRequest(req);
-    if (await isSessionValid(token)) {
+    if (await isSessionValid(token, req)) {
       return { type: 'session', token };
     }
     if (!allowClientAuth) return null;
@@ -913,25 +670,7 @@ export const createUiAuth = ({
       return respondUnauthorized(req, res);
     }
     res.setHeader('Cache-Control', 'no-store');
-    return res.json(issueUrlAuthTokenForSession(sessionToken, scope));
-  };
-
-  const admitLoginAttempt = async (req: Request, res: Response) => {
-    const rateLimitResult = await checkRateLimit(req);
-
-    res.setHeader('X-RateLimit-Limit', rateLimitResult.limit);
-    res.setHeader('X-RateLimit-Remaining', rateLimitResult.remaining);
-    res.setHeader('X-RateLimit-Reset', rateLimitResult.reset);
-
-    if (!rateLimitResult.allowed) {
-      res.setHeader('Retry-After', rateLimitResult.retryAfter);
-      res.status(429).json({
-        error: 'Too many login attempts, please try again later',
-        retryAfter: rateLimitResult.retryAfter,
-      });
-      return false;
-    }
-    return true;
+    return res.json(issueUrlAuthTokenForSession(sessionToken, scope, requestAccountOf(req)));
   };
 
   const handleSessionCreate = async (req: Request, res: Response) => {
@@ -1003,7 +742,12 @@ export const createUiAuth = ({
 
   const handlePasskeyRegistrationVerify = async (req: Request, res: Response) => {
     try {
-      const result = await passkeyController.finishRegistration(req.body);
+      const session = await verifySession(getTokenFromRequest(req));
+      if (session.valid && session.account) {
+        res.status(403).json({ error: 'A passkey is a local way in; add it after signing in with the password' });
+        return;
+      }
+      const result = await passkeyController.finishRegistration(req.body, null);
       res.json(result);
     } catch (error) {
       respondPasskeyError(res, error);
@@ -1024,20 +768,25 @@ export const createUiAuth = ({
       return;
     }
 
+    let passkeyAccount: PasskeyAccount | null;
     try {
-      await passkeyController.finishAuthentication(req.body);
+      passkeyAccount = (await passkeyController.finishAuthentication(req.body)).account;
     } catch (error) {
       await recordFailedAttempt(req);
       respondPasskeyError(res, error);
       return;
     }
     await clearRateLimit(req);
+    if (passkeyAccount) {
+      res.status(403).json({ error: 'This passkey was added through an OpenChamber account; sign in with the account instead' });
+      return;
+    }
 
     try {
       const body = readBody(req);
       const trustDevice = isTrustedDeviceRequest(body?.trustDevice);
       const ttlMs = resolveSessionTtlMs(trustDevice);
-      await issueSession(req, res, { trustDevice });
+      await issueSession(req, res, { trustDevice, account: passkeyAccount });
       let clientTokenResult: CreatedClient | null = null;
       if (body?.issueClientToken === true && clientAuthController?.createClient) {
         clientTokenResult = await clientAuthController.createClient({
@@ -1106,16 +855,19 @@ export const createUiAuth = ({
   };
 
   const dispose = () => {
-    loginRateLimiter.clear();
-    if (rateLimitCleanupTimer) {
-      clearInterval(rateLimitCleanupTimer);
-      rateLimitCleanupTimer = null;
-    }
+    disposeLoginRateLimit();
     passkeyController.dispose();
+  };
+
+  const issueAccountSession = async (req: Request, res: Response, account: SessionAccount) => {
+    await issueSession(req, res, { account });
+    return true;
   };
 
   return {
     enabled: true,
+    accountLoginStatus,
+    issueAccountSession,
     requireAuth,
     requireSessionAuth,
     resolveAuthContext,
@@ -1131,9 +883,9 @@ export const createUiAuth = ({
     handlePasskeyRevoke,
     handlePasskeyRename,
     handleResetAuth,
-    ensureSessionToken: (req: AuthRequest, _res: CookieResponse) => {
-      const urlAuth = authenticateUrlAuthToken(req);
-      if (urlAuth) return clientSessionToken(urlAuth);
+    ensureSessionToken: async (req: AuthRequest, _res: CookieResponse) => {
+      const urlAuth = await authenticateUrlAuthToken(req);
+      if (urlAuth) return clientSessionToken(rememberClient(req, urlAuth));
       return resolveAuthenticatedSessionToken(req);
     },
     dispose,

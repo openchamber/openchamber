@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 
 import type { RequestOriginChecker } from '../security/request-security.js';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import type { UpstreamFailure } from './contracts.js';
 
@@ -30,11 +30,12 @@ export function createUpgradeAuthorizer({ uiAuthController, isRequestOriginAllow
 }) {
   return async (req: IncomingMessage, innerPath: string): Promise<UpstreamFailure | null> => {
     if (isOpaqueOriginRequest(req)) return { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
-    if (!uiAuthController?.enabled) {
+    if (!needsSocketAuth(uiAuthController?.enabled, req)) {
       return await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)
         ? null
         : { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
     }
+    if (!uiAuthController) return { status: 401, code: 'unauthorized', message: 'UI authentication required' };
     if (innerPath === DEV_TUNNEL_PATH) {
       const auth = await uiAuthController.resolveAuthContext(req, null, { allowUrlToken: true });
       if (!auth) return { status: 401, code: 'unauthorized', message: 'UI authentication required' };

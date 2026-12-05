@@ -1,20 +1,34 @@
-import { createSyncChannel } from '../account-sync/channel.js';
 import { nodeCompression } from '../account-sync/compression.js';
 import { createCutoverBuilder } from '../account-sync/rotation.js';
 import { createHttpSyncTransport } from '../account-sync/transport.js';
-import { registerOpenChamberAccountRoutes } from '../openchamber-account/routes.js';
 import type { AccountChangedEvent } from '../openchamber-account/runtime.js';
 import { startServerAccountRuntime } from '../openchamber-account/server.js';
+import { createAccountChannels, type AccountChannels } from '../openchamber-account/channel.js';
+import { openOutboundWebSocket } from '../relay/host-client.js';
 import { fetchWithOutboundProxy } from '../outbound-proxy.js';
+import type { RelayKeyStore } from '../relay/key-store.js';
 import type { Application } from '../shared/http-contracts.js';
 import { registerAccountKeysRoutes } from './routes.js';
 import { createKeyFile } from './key-file.js';
-import { createAccountKeysRuntime, type AccountCredential, type AccountKeysChangedEvent, type AccountKeysRuntime } from '@openchamber/account-core';
+import { createBrowserDevices, type BrowserDevices } from '../openchamber-account/browser-devices.js';
+import { channelMessageSchema, createAccountKeysRuntime, type AccountCredential, type AccountKeysChangedEvent, type AccountKeysRuntime } from '@openchamber/account-core';
+
+type AccountKeysRuntimeOptions = Parameters<typeof createAccountKeysRuntime>[0];
 
 export const CRASH_AFTER_PUBLISH_ENV = 'OPENCHAMBER_ACCOUNT_KEYS_CRASH_AFTER';
 
-export const startServerAccountKeys = ({ dataDir, appVersion, credentials, broadcast, forgetSyncState, onUnauthorized, env = process.env }: {
+export const accountKeysChannel = (channels: Pick<AccountChannels, 'subscribe'>): AccountKeysRuntimeOptions['openChannel'] => (credential, onMessage) =>
+  channels.subscribe({ apiUrl: credential.apiUrl, token: credential.token }, {
+    onMessage: (message) => {
+      const parsed = channelMessageSchema.safeParse(message);
+      if (parsed.success) onMessage(parsed.data);
+    },
+    onOpen: () => onMessage({ t: 'open' }),
+  });
+
+export const startServerAccountKeys = ({ dataDir, appVersion, credentials, channels, broadcast, forgetSyncState, onUnauthorized, env = process.env }: {
   dataDir: string;
+  channels: Pick<AccountChannels, 'subscribe'>;
   appVersion: string;
   credentials: () => AccountCredential[];
   broadcast: (event: AccountKeysChangedEvent) => void;
@@ -24,7 +38,7 @@ export const startServerAccountKeys = ({ dataDir, appVersion, credentials, broad
 }) => {
   const crashAfter = (env[CRASH_AFTER_PUBLISH_ENV] ?? '').trim();
   const keyFile = createKeyFile(dataDir);
-  const runtimeOptions: Parameters<typeof createAccountKeysRuntime>[0] = {
+  const runtimeOptions: AccountKeysRuntimeOptions = {
     storeFor: (accountId, deviceId) => keyFile.forAccount(accountId, deviceId),
     forgetAccount: async (accountId, deviceId, keyspace) => {
       await keyFile.removeAccount(accountId, deviceId);
@@ -35,16 +49,7 @@ export const startServerAccountKeys = ({ dataDir, appVersion, credentials, broad
       transport: createHttpSyncTransport({ baseUrl: credential.apiUrl, token, fetchImpl: fetchWithOutboundProxy }),
       compression: nodeCompression,
     }),
-    openChannel: (credential, onMessage) => {
-      const channel = createSyncChannel({
-        url: `${credential.apiUrl.replace(/^http/, 'ws')}/v1/account/channel`,
-        token: async () => credential.token,
-        onMessage,
-        onOpen: () => onMessage({ t: 'open' }),
-      });
-      channel.start();
-      return () => channel.stop();
-    },
+    openChannel: accountKeysChannel(channels),
     broadcast,
     onUnauthorized,
     fetchImpl: fetchWithOutboundProxy,
@@ -74,21 +79,28 @@ export const startServerAccountKeys = ({ dataDir, appVersion, credentials, broad
   return runtime;
 };
 
-export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSyncState }: {
+export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSyncState, crypto, relayKeyStore }: {
   dataDir: string;
   appVersion: string;
   broadcast: (event: AccountChangedEvent | AccountKeysChangedEvent) => void;
   forgetSyncState: (keyspace: string) => Promise<void>;
+  crypto: typeof import('node:crypto');
+  relayKeyStore: RelayKeyStore;
 }) => {
   let keys: AccountKeysRuntime | null = null;
+  let browsers: BrowserDevices | null = null;
+  const channels = createAccountChannels({ openSocket: openOutboundWebSocket });
   const account = startServerAccountRuntime({
     dataDir,
     appVersion,
+    crypto,
+    relayKeyStore,
     broadcast: (event) => {
       broadcast(event);
       keys?.accountsChanged();
     },
     onSignedOut: (accountId, deviceId) => {
+      browsers?.forget(accountId);
       keys?.forget(accountId, deviceId).catch((error) => console.warn('[account-keys] could not remove the account\'s keys:', error instanceof Error ? error.message : error));
     },
   });
@@ -96,20 +108,25 @@ export const startServerAccounts = ({ dataDir, appVersion, broadcast, forgetSync
     dataDir,
     appVersion,
     credentials: () => account.credentials(),
+    channels,
     broadcast,
     forgetSyncState,
     onUnauthorized: () => { void account.refresh(); },
   });
   keys = started;
+  browsers = createBrowserDevices({ dataDir, keys: started });
   return {
+    account,
     keys: started,
+    browsers,
+    channels,
     registerRoutes(app: Application) {
-      registerOpenChamberAccountRoutes(app, account);
       registerAccountKeysRoutes(app, started);
     },
     stop() {
       started.stop();
       account.stop();
+      channels.stop();
     },
   };
 };

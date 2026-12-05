@@ -25,6 +25,7 @@ import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
 
 import { parseDeepLink, type DeepLinkIntent, type SessionsFilter, type ViewTarget } from './deepLinks';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
+import { switchToNotifiedInstance } from './notificationInstanceSwitch';
 
 
 interface DeepLinkHandlers {
@@ -47,7 +48,11 @@ type SharedFilesIntent = {
 
 type NavigationIntent = DeepLinkIntent | ShortcutNewSessionIntent;
 
-type InstanceSwitcher = (serverId: string) => Promise<SavedInstanceSwitchOutcome>;
+export type InstanceTarget = { serverId?: string; instanceId?: string };
+
+type InstanceSwitcher = (target: InstanceTarget) => Promise<SavedInstanceSwitchOutcome>;
+
+const targetKey = (target: InstanceTarget): string | null => (target.serverId || target.instanceId ? `${target.serverId ?? ''}|${target.instanceId ?? ''}` : null);
 
 let handlers: DeepLinkHandlers = {};
 let launchUrlConsumed = false;
@@ -171,16 +176,16 @@ const execute = (intent: NavigationIntent): boolean => {
   }
 };
 
-export const createDeepLinkQueue = <Intent extends { type: string; serverId?: string }>(run: (intent: Intent) => boolean) => {
+export const createDeepLinkQueue = <Intent extends { type: string } & InstanceTarget>(run: (intent: Intent) => boolean) => {
   let ready = false;
   let pending: Intent | null = null;
   let switchToServer: InstanceSwitcher | null = null;
   let switching: Promise<void> | null = null;
   let waitingForSwitchedRuntime = false;
 
-  const switchThenFlush = (switcher: InstanceSwitcher, serverId: string): Promise<void> => switcher(serverId).then((outcome) => {
+  const switchThenFlush = (switcher: InstanceSwitcher, target: InstanceTarget, key: string): Promise<void> => switcher(target).then((outcome) => {
     switching = null;
-    if (!pending || pending.serverId !== serverId) return flush();
+    if (!pending || targetKey(pending) !== key) return flush();
     if (outcome === 'unavailable') {
       pending = null;
       return undefined;
@@ -191,6 +196,7 @@ export const createDeepLinkQueue = <Intent extends { type: string; serverId?: st
       return undefined;
     }
     pending.serverId = undefined;
+    pending.instanceId = undefined;
     return flush();
   }, () => {
     switching = null;
@@ -201,8 +207,9 @@ export const createDeepLinkQueue = <Intent extends { type: string; serverId?: st
     if (switching) return switching;
     if (!pending || waitingForSwitchedRuntime) return Promise.resolve();
     const intent = pending;
-    if (intent.serverId && switchToServer) {
-      switching = switchThenFlush(switchToServer, intent.serverId);
+    const key = targetKey(intent);
+    if (key && switchToServer) {
+      switching = switchThenFlush(switchToServer, { serverId: intent.serverId, instanceId: intent.instanceId }, key);
       return switching;
     }
     if (!ready) return Promise.resolve();
@@ -212,6 +219,11 @@ export const createDeepLinkQueue = <Intent extends { type: string; serverId?: st
   };
 
   return {
+    take: (matches: (intent: Intent) => boolean): boolean => {
+      if (!pending || switching || !matches(pending)) return false;
+      pending = null;
+      return true;
+    },
     apply: (intent: Intent): Promise<void> => {
       pending = intent;
       return flush();
@@ -237,8 +249,24 @@ useProjectsStore.subscribe((state, previous) => {
   queueMicrotask(() => void shareQueue.flush());
 });
 
+let openWelcomeAccount: (() => void) | null = null;
+
+const isAccountSettings = (intent: NavigationIntent): boolean => intent.type === 'settings' && intent.section === 'account';
+
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
+  if (openWelcomeAccount && isAccountSettings(intent)) {
+    openWelcomeAccount();
+    return;
+  }
   void queue.apply(intent);
+};
+
+export const routeAccountLinksToWelcome = (open: () => void): (() => void) => {
+  openWelcomeAccount = open;
+  if (queue.take(isAccountSettings)) open();
+  return () => {
+    if (openWelcomeAccount === open) openWelcomeAccount = null;
+  };
 };
 
 export const openDeepLinkUrl = (raw: string): void => applyDeepLinkUrl(raw);
@@ -252,6 +280,7 @@ const applyDeepLinkUrl = (raw: string | null | undefined): void => {
 
 const notificationTapDataSchema = z.object({
   serverId: z.string().min(1).optional().catch(undefined),
+  instanceId: z.string().min(1).optional().catch(undefined),
   sessionId: z.string().min(1).optional().catch(undefined),
   messageId: z.string().min(1).optional().catch(undefined),
   url: z.string().optional().catch(undefined),
@@ -262,12 +291,15 @@ export type NotificationTapData = z.input<typeof notificationTapDataSchema>;
 export const notificationTapIntent = (data: NotificationTapData | null | undefined): DeepLinkIntent | null => {
   const parsed = notificationTapDataSchema.safeParse(data ?? {});
   if (!parsed.success) return null;
-  const { serverId, sessionId, messageId, url } = parsed.data;
+  const { serverId, instanceId, sessionId, messageId, url } = parsed.data;
   const fromUrl = parseDeepLink(url);
   const fromData: DeepLinkIntent | null = sessionId ? { type: 'session', sessionId } : null;
   if (fromData && messageId && isLinkIdentifier(messageId)) fromData.messageId = messageId;
   const intent: DeepLinkIntent | null = fromUrl ?? fromData;
-  if ((intent?.type === 'session' || intent?.type === 'tracker-item' || intent?.type === 'workflow-run') && serverId) intent.serverId = serverId;
+  if (intent?.type === 'session' || intent?.type === 'tracker-item' || intent?.type === 'workflow-run') {
+    if (serverId) intent.serverId = serverId;
+    if (instanceId) intent.instanceId = instanceId;
+  }
   return intent;
 };
 
@@ -284,16 +316,13 @@ export const useDeepLinkHandlers = (next: DeepLinkHandlers): void => {
   }, [next]);
 };
 
-export const useDeepLinkSource = (options: {
-  ready: boolean;
-  switchToServer?: (serverId: string) => Promise<SavedInstanceSwitchOutcome>;
-}): void => {
-  const { ready: isReady, switchToServer } = options;
+export const useDeepLinkSource = (options: { ready: boolean }): void => {
+  const { ready: isReady } = options;
 
   React.useEffect(() => {
-    void queue.setReady(isReady, switchToServer ?? null);
+    void queue.setReady(isReady, switchToNotifiedInstance);
     void shareQueue.setReady(isReady, null);
-  }, [isReady, switchToServer]);
+  }, [isReady]);
 
   React.useEffect(() => {
     if (!isCapacitorApp()) return;

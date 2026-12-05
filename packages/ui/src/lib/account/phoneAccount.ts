@@ -1,3 +1,4 @@
+import { connectReadiness, keepSignedRelayRoutes, type DeviceKeyAccess } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import { KEYCHAIN_ACCESS_WHEN_UNLOCKED, MOBILE_SECURE_STORAGE_PREFIX, nativeSecure } from '@/apps/mobileSecureStorage';
@@ -8,6 +9,11 @@ import { withDeadline } from '@/lib/timing/withDeadline';
 
 import { AccountActionError, type AccountBackend } from './backend';
 import type { AccountStatus, AccountSummary, SignInState } from './status';
+import { apiDevicesSchema, apiInstancesSchema, toAccountMachines } from './machines';
+import { readPushSealPublicJwk, writePushSealDeviceIds } from '@/apps/mobilePushSealKey';
+import { createPhonePush } from './phonePush';
+import { loadStoredPushToken } from '@/apps/mobilePushTokens';
+import { MOBILE_CONNECTIONS_CHANGED_EVENT } from '@/apps/mobileConnections';
 
 const builtUrl = z.string().url().safeParse(import.meta.env.OPENCHAMBER_ACCOUNT_API_URL);
 const builtProductionUrl = z.string().url().safeParse(import.meta.env.OPENCHAMBER_ACCOUNT_PRODUCTION_API_URL);
@@ -57,6 +63,25 @@ type PhoneFile = z.infer<typeof fileSchema>;
 
 const EMPTY: PhoneFile = { version: 1, accounts: [], pendingRevocations: [] };
 
+const INSTALL_MARKER_KEY = 'openchamber.account.installed';
+
+const installMarker = {
+  present: (): boolean => {
+    try {
+      return window.localStorage.getItem(INSTALL_MARKER_KEY) === '1';
+    } catch {
+      return true;
+    }
+  },
+  set: (): void => {
+    try {
+      window.localStorage.setItem(INSTALL_MARKER_KEY, '1');
+    } catch {
+      return;
+    }
+  },
+};
+
 const parseStored = (data: string): PhoneFile | null => {
   try {
     const parsed = fileSchema.safeParse(JSON.parse(data));
@@ -97,7 +122,7 @@ type ApiAnswer = { status: number; payload: unknown } | null;
 
 const textBody = z.string();
 
-const callApi = async (apiUrl: string, path: string, init: { method: string; token?: string; body?: Record<string, string> }): Promise<ApiAnswer> => {
+const callApi = async (apiUrl: string, path: string, init: { method: string; token?: string; body?: object }): Promise<ApiAnswer> => {
   try {
     const { CapacitorHttp } = await import('@capacitor/core');
     const headers = Object.fromEntries([
@@ -158,8 +183,10 @@ export const readPhoneAccountCredentials = async (): Promise<{ accountId: string
     .map((entry) => ({ accountId: entry.accountId, apiUrl: entry.apiUrl, token: entry.token, deviceId: entry.deviceId }));
 };
 
-export const createPhoneAccountBackend = ({ enterprise }: {
+export const createPhoneAccountBackend = ({ keys, enterprise, notificationsEnabled }: {
+  keys: () => Promise<DeviceKeyAccess>;
   enterprise: { known: () => boolean; confirm: () => Promise<boolean | null> };
+  notificationsEnabled: () => boolean;
 }): AccountBackend => {
   const listeners = new Set<(status: AccountStatus, signedOutRemotely: string[]) => void>();
   let flow: Flow | null = null;
@@ -184,6 +211,7 @@ export const createPhoneAccountBackend = ({ enterprise }: {
     siteUrl: entry.siteUrl,
     signedInAt: entry.signedInAt,
     checkedAt: entry.checkedAt,
+    owner: false,
   });
 
   const statusOf = (file: PhoneFile): AccountStatus => {
@@ -197,11 +225,12 @@ export const createPhoneAccountBackend = ({ enterprise }: {
       accounts: file.accounts.filter((entry) => entry.apiUrl === apiUrl).map(toSummary),
       signIn: flow?.public ?? null,
       reachable,
+      machine: null,
     };
   };
 
   const emit = async (signedOutRemotely: string[] = []) => {
-    const status = statusOf(await readFile());
+    const status = statusOf(await readAccounts());
     for (const listener of listeners) listener(status, signedOutRemotely);
   };
 
@@ -229,11 +258,33 @@ export const createPhoneAccountBackend = ({ enterprise }: {
     if ((await allowedApiUrl()) === apiUrl && await revoke(apiUrl, token)) await dropRevocation(token).catch(() => undefined);
   };
 
+  let earlierInstallChecked: Promise<void> | null = null;
+  const forgetEarlierInstall = () => {
+    earlierInstallChecked ??= (async () => {
+      if (installMarker.present()) return;
+      await updateFile((file) => {
+        let next: PhoneFile = { ...file, accounts: [] };
+        for (const entry of file.accounts) next = queueRevocation(next, entry.apiUrl, entry.token);
+        return { file: next };
+      });
+      installMarker.set();
+    })().catch((error: Error) => {
+      earlierInstallChecked = null;
+      throw error;
+    });
+    return earlierInstallChecked;
+  };
+
+  const readAccounts = async (): Promise<PhoneFile> => {
+    await forgetEarlierInstall();
+    return readFile();
+  };
+
   const checkOnce = async () => {
     const apiUrl = await allowedApiUrl();
     if (!apiUrl) return;
     lastCheckAt = Date.now();
-    const file = await readFile();
+    const file = await readAccounts();
     const revokedTokens = new Set<string>();
     for (const item of file.pendingRevocations) {
       if (Date.now() - item.since > PENDING_REVOKE_MAX_AGE_MS || (item.apiUrl === apiUrl && await revoke(apiUrl, item.token))) {
@@ -298,6 +349,24 @@ export const createPhoneAccountBackend = ({ enterprise }: {
     await emit();
   };
 
+  const phonePush = createPhonePush({
+    notificationsEnabled,
+    apiUrl: allowedApiUrl,
+    devices: async (apiUrl) => (await readAccounts()).accounts.filter((entry) => entry.apiUrl === apiUrl),
+    sealPublicJwk: readPushSealPublicJwk,
+    writeSealDeviceIds: writePushSealDeviceIds,
+    call: async (apiUrl, method, token, body) => (await callApi(apiUrl, '/v1/push/device', body ? { method, token, body } : { method, token }))?.status ?? null,
+  });
+  const registerPush = phonePush.register;
+  const unregisterPush = phonePush.unregister;
+
+  const registerStoredPush = async () => {
+    const stored = await loadStoredPushToken().catch(() => null);
+    const platform = stored?.platform === 'ios' || stored?.platform === 'android' ? stored.platform : null;
+    if (!stored || !platform) return;
+    await registerPush({ token: stored.token, platform, apnsEnv: stored.environment });
+  };
+
   const commit = async (current: Flow, approved: { token: string; deviceId: string; account: Profile }) => {
     const { token, deviceId, account } = approved;
     let committed: boolean | undefined;
@@ -331,6 +400,7 @@ export const createPhoneAccountBackend = ({ enterprise }: {
     if (flow === current) flow = null;
     reachable = true;
     await emit();
+    void registerStoredPush().then(() => window.dispatchEvent(new Event(MOBILE_CONNECTIONS_CHANGED_EVENT)));
   };
 
   const poll = async (current: Flow) => {
@@ -387,11 +457,11 @@ export const createPhoneAccountBackend = ({ enterprise }: {
   return {
     kind: 'phone',
 
-    load: async () => statusOf(await readFile()),
+    load: async () => statusOf(await readAccounts()),
 
     async refresh() {
       await check();
-      return statusOf(await readFile());
+      return statusOf(await readAccounts());
     },
 
     async startSignIn({ installId }) {
@@ -463,9 +533,68 @@ export const createPhoneAccountBackend = ({ enterprise }: {
     },
 
     async avatar(accountId) {
-      const entry = (await readFile()).accounts.find((item) => item.accountId === accountId && item.apiUrl === buildConfig.url);
+      const entry = (await readAccounts()).accounts.find((item) => item.accountId === accountId && item.apiUrl === buildConfig.url);
       const url = entry?.profile.avatarUrl;
       return url && url.startsWith('https://') ? { url, revoke: false } : null;
+    },
+
+    async machines(accountId) {
+      const apiUrl = await allowedApiUrl();
+      const entry = (await readAccounts()).accounts.find((item) => item.accountId === accountId && item.apiUrl === apiUrl);
+      if (!apiUrl || !entry) throw new AccountActionError({ kind: 'unavailable' });
+      const [instances, devices] = await Promise.all([
+        callApi(apiUrl, '/v1/instances', { method: 'GET', token: entry.token }),
+        callApi(apiUrl, '/v1/devices', { method: 'GET', token: entry.token }),
+      ]);
+      if (instances?.status === 401 || devices?.status === 401) {
+        void check();
+        throw new AccountActionError({ kind: 'unavailable' });
+      }
+      const parsedInstances = apiInstancesSchema.safeParse(instances?.payload);
+      const parsedDevices = apiDevicesSchema.safeParse(devices?.payload);
+      if (!parsedInstances.success || !parsedDevices.success) throw new AccountActionError({ kind: 'unreachable' });
+      const machines = toAccountMachines(parsedInstances.data.instances, parsedDevices.data.devices, entry.deviceId);
+      return keepSignedRelayRoutes(await (await keys()).members(accountId), machines);
+    },
+
+    async connectGrant(accountId, target) {
+      const apiUrl = await allowedApiUrl();
+      const entry = (await readAccounts()).accounts.find((item) => item.accountId === accountId && item.apiUrl === apiUrl);
+      if (!apiUrl || !entry) return { status: 'not_signed_in' };
+      const readiness = await connectReadiness(await keys(), accountId, target, Date.now);
+      if (readiness.status !== 'ready') return { status: readiness.status };
+      const answer = await callApi(apiUrl, '/v1/connect-grants', { method: 'POST', token: entry.token, body: { instanceId: target.instanceId } });
+      if (answer === null) throw new AccountActionError({ kind: 'unreachable' });
+      if (answer.status === 401) {
+        void check();
+        return { status: 'not_signed_in' };
+      }
+      const granted = z.object({ grant: z.string().startsWith('oc_grant_'), expiresIn: z.number().catch(120) }).safeParse(answer.payload);
+      if (answer.status === 200 && granted.success) {
+        const proof = await readiness.prove(granted.data.grant);
+        return proof ? { status: 'ok', ...granted.data, proof } : { status: 'needs_enrolment' };
+      }
+      const refused = z.object({ error: z.string(), approvalUrl: z.string().url().optional() }).safeParse(answer.payload);
+      return { status: 'rejected', code: refused.success ? refused.data.error : `http_${answer.status}`, approvalUrl: refused.success ? refused.data.approvalUrl ?? null : null };
+    },
+
+    async wake(instanceId) {
+      const apiUrl = buildConfig.url && !enterprise.known() ? buildConfig.url : null;
+      if (!apiUrl) return false;
+      const path = `/v1/instances/${encodeURIComponent(instanceId)}/wake`;
+      for (const entry of (await readAccounts()).accounts.filter((item) => item.apiUrl === apiUrl)) {
+        if ((await callApi(apiUrl, path, { method: 'POST', token: entry.token }))?.status === 202) return true;
+      }
+      return false;
+    },
+
+    registerPush,
+
+    unregisterPush,
+
+    async deviceIds() {
+      if (!buildConfig.url) return [];
+      return (await readAccounts()).accounts.filter((entry) => entry.apiUrl === buildConfig.url).map((entry) => entry.deviceId);
     },
 
     subscribe(onChange) {
