@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createNodeDispatcher } from './dispatcher.js';
+import { MAX_TRANSLATED_BODY_BYTES, createNodeDispatcher } from './dispatcher.js';
 import { BODY_PATH_FIELDS } from './path-fields.js';
 import { createProjectIdFromKey, nodeKeyOf } from './paths.js';
 
@@ -46,6 +46,8 @@ let hubUrl;
 let reach = 'online';
 const holders = new Map();
 const conflicts = new Set();
+const onHub = new Set();
+const confirmed = new Map();
 
 const requester = {
   request: (_nodeId, { method, path, headers, body }) => new Promise((resolve, reject) => {
@@ -70,7 +72,11 @@ beforeAll(async () => {
       want: () => undefined,
       requester,
     },
-    sessions: { holderOf: (id) => holders.get(id) ?? null, isConflicting: (id) => conflicts.has(id) },
+    sessions: {
+      holderOf: (id) => holders.get(id) ?? null,
+      confirmHolder: async (id) => (onHub.has(id) ? null : confirmed.get(id) ?? holders.get(id) ?? null),
+      isConflicting: (id) => conflicts.has(id),
+    },
     logger: { warn: () => undefined },
   });
   const app = express();
@@ -142,6 +148,30 @@ describe('routing', () => {
     expect(machine.seen[0].url).toBe('/api/session/ses_remote/message');
     const local = await send('/api/session/ses_local/message');
     expect(local.status).toBe(299);
+  });
+
+  it('routes OpenChamber\'s own per-session routes by the same owner', async () => {
+    holders.set('ses_remote', NODE);
+    const answer = await send('/api/openchamber/sessions/ses_remote/metadata');
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/openchamber/sessions/ses_remote/metadata');
+    expect((await send('/api/openchamber/sessions/ses_local/metadata')).status).toBe(299);
+  });
+
+  it('sends a request by id to the owner confirmed after the wait, not the one first guessed', async () => {
+    holders.set('ses_moved', OTHER);
+    confirmed.set('ses_moved', NODE);
+    const answer = await send('/api/session/ses_moved/message');
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/session/ses_moved/message');
+  });
+
+  it('leaves an id the hub holds to the hub, whatever the index of machines says', async () => {
+    holders.set('ses_hub', NODE);
+    onHub.add('ses_hub');
+    const answer = await send('/api/session/ses_hub', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 't' }) });
+    expect(answer.status).toBe(299);
+    expect(machine.seen).toHaveLength(0);
   });
 
   it('answers 409 for a session id two places hold', async () => {
@@ -225,7 +255,7 @@ describe('credentials and answers', () => {
   it('turns the directories of session records into keys on the way out', async () => {
     const record = (id) => ({ id, location: { directory: '/Users/me/project', project: { id: 'p', directory: '/Users/me/project' } } });
     machine.answer = (req) => (req.url.startsWith('/api/session')
-      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.url.startsWith('/api/session?') ? { data: [record('a')], cursor: null } : record('b')) }
+      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.url.startsWith('/api/session?') ? { data: [record('a')], cursor: null } : { data: record('b') }) }
       : null);
     holders.set('ses_out', NODE);
     try {
@@ -233,7 +263,85 @@ describe('credentials and answers', () => {
       expect(list.data[0].location.directory).toBe(key('/Users/me/project'));
       expect(list.data[0].location.project).toEqual({ id: createProjectIdFromKey(key('/Users/me/project')), directory: key('/Users/me/project') });
       const one = (await send('/api/session/ses_out')).json();
-      expect(one.location.directory).toBe(key('/Users/me/project'));
+      expect(one.data.location.directory).toBe(key('/Users/me/project'));
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('queue answers', () => {
+  it('turns the directories of a machine\'s queue into keys on the way out', async () => {
+    const directory = `directory=${encodeURIComponent(key('/Users/me/project'))}`;
+    const session = { sessionId: 'ses_q', directory: '/Users/me/project', items: [{ id: 'q1', text: `see ${key('/x')}` }], sendingId: null };
+    machine.answer = (req) => (req.url.startsWith('/api/message-queue')
+      ? { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(req.method === 'GET' ? { revision: 3, sessions: [session] } : { revision: 4, session, itemId: 'q1' }) }
+      : null);
+    try {
+      const snapshot = (await send(`/api/message-queue?${directory}`)).json();
+      expect(snapshot.sessions[0].directory).toBe(key('/Users/me/project'));
+      expect(snapshot.sessions[0].items).toEqual(session.items);
+      const enqueued = (await send(`/api/message-queue/sessions/ses_q/items?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/Users/me/project'), item: { text: 'hi' } }) })).json();
+      expect(enqueued).toMatchObject({ revision: 4, itemId: 'q1', session: { directory: key('/Users/me/project') } });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).directory).toBe('/Users/me/project');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('gives back a take answer larger than the hub would hold, so the taken items are not lost', async () => {
+    const directory = `directory=${encodeURIComponent(key('/Users/me/project'))}`;
+    const attachment = 'a'.repeat(12 * 1024 * 1024);
+    machine.answer = () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: 5, session: { sessionId: 'ses_q', directory: '/Users/me/project', items: [] }, item: { id: 'q1', attachments: [{ data: attachment }] } }) });
+    try {
+      const answer = await send(`/api/message-queue/sessions/ses_q/items/q1/take?${directory}`, { method: 'POST' });
+      expect(answer.status).toBe(200);
+      const taken = answer.json();
+      expect(taken.session.directory).toBe(key('/Users/me/project'));
+      expect(taken.item.attachments[0].data).toHaveLength(attachment.length);
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('git batch answers', () => {
+  const directory = `directory=${encodeURIComponent(key('/Users/me'))}`;
+
+  it('asks for a machine\'s statuses by machine path and gives each line back under the key it was asked by', async () => {
+    machine.answer = (req, body) => {
+      const { directories } = JSON.parse(body.toString('utf8'));
+      return { status: 200, headers: { 'content-type': 'application/x-ndjson' }, body: directories.map((entry) => `${JSON.stringify({ directory: entry, isGitRepository: true, status: { files: [{ path: 'a.ts' }] } })}\n`).join('') };
+    };
+    try {
+      const asked = [key('/Users/me/a'), key('/Users/me/b')];
+      const answer = await send(`/api/git/status/batch?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directories: asked }) });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).directories).toEqual(['/Users/me/a', '/Users/me/b']);
+      const lines = answer.text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      expect(lines.map((line) => line.directory)).toEqual(asked);
+      expect(lines[0].status.files[0].path).toBe('a.ts');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('keys the projects and worktrees of a project batch', async () => {
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/git/projects')
+        ? { projects: [{ directory: '/Users/me/a', isGitRepository: true, root: '/Users/me/a' }] }
+        : { projects: [{ directory: '/Users/me/a', worktrees: [{ path: '/Users/me/a-wt', branch: 'b' }] }] }),
+    });
+    try {
+      for (const route of ['projects', 'project-worktrees']) {
+        const answer = await send(`/api/git/${route}?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directories: [key('/Users/me/a')] }) });
+        expect(JSON.parse(machine.seen[0].body.toString('utf8')).directories).toEqual(['/Users/me/a']);
+        const [project] = answer.json().projects;
+        expect(project.directory).toBe(key('/Users/me/a'));
+        if (route === 'projects') expect(project.root).toBe(key('/Users/me/a'));
+        else expect(project.worktrees[0].path).toBe(key('/Users/me/a-wt'));
+      }
     } finally {
       machine.answer = null;
     }
@@ -243,34 +351,83 @@ describe('credentials and answers', () => {
 describe('bodies', () => {
   const directory = `directory=${encodeURIComponent(key('/a'))}`;
 
-  const sample = {
-    'location.directory': (value) => ({ location: { directory: value } }),
-    directory: (value) => ({ directory: value }),
-    path: (value) => ({ directory: '/plain', path: value }),
-    cwd: (value) => ({ cwd: value }),
+  const ARRAY_FIELDS = new Set(['paths', 'directories', 'files', 'stageFiles']);
+  const PATHNAMES = [
+    'POST /api/session', 'POST /api/session/ses_1/fork', 'POST /api/session/ses_1/prompt', 'POST /api/session/ses_1/command', 'POST /api/session/ses_1/move', 'POST /api/terminal/create',
+    'POST /api/message-queue/sessions/ses_1/items', 'POST /api/openchamber/sessions/ses_1/send', 'POST /api/openchamber/sessions/ses_1/fork',
+    'POST /api/fs/write', 'POST /api/fs/create', 'POST /api/fs/mkdir', 'POST /api/fs/delete', 'POST /api/fs/reveal',
+    'POST /api/fs/rename', 'POST /api/fs/clone', 'POST /api/fs/directory-stats', 'POST /api/fs/exec',
+    'POST /api/git/revert', 'POST /api/git/apply-hunk', 'POST /api/git/stage', 'POST /api/git/unstage', 'POST /api/git/diffs',
+    'POST /api/git/commit', 'POST /api/git/worktrees', 'POST /api/git/worktrees/validate', 'POST /api/git/worktrees/preview',
+    'DELETE /api/git/worktrees', 'POST /api/git/worktrees/teardown', 'POST /api/git/worktrees/archives',
+    'POST /api/git/validate-directory', 'POST /api/git/canonicalize-worktree-state', 'POST /api/git/status/batch',
+    'POST /api/git/integrate/plan', 'POST /api/git/integrate/abort', 'POST /api/git/projects', 'POST /api/git/project-worktrees',
+  ].map((entry) => {
+    const [method, pathname] = entry.split(' ');
+    return { method, pathname, route: BODY_PATH_FIELDS.find((route) => route.method === method && route.pattern.test(pathname)) };
+  });
+
+  const bodyWith = (field, value) => {
+    const body = {};
+    const segments = field.split('.');
+    const leaf = segments.pop();
+    let holder = body;
+    for (const segment of segments) {
+      holder[segment] = {};
+      holder = holder[segment];
+    }
+    holder[leaf] = ARRAY_FIELDS.has(leaf) ? ['relative/file.ts', value] : value;
+    return body;
+  };
+  const arrivedValue = (field, arrived) => {
+    const value = field.split('.').reduce((holder, segment) => holder[segment], arrived);
+    return Array.isArray(value) ? value[1] : value;
   };
 
-  for (const route of BODY_PATH_FIELDS) {
-    const pathname = route.pattern.source.replace(/^\^/, '').replace(/\$$/, '').replace(/\\\//g, '/').replace('[^/]+', 'ses_1');
-    for (const field of route.fields) {
-      it(`translates ${field} of ${route.method} ${pathname}`, async () => {
-        const body = sample[field](key('/Users/me/project'));
-        const answer = await send(`${pathname}?${directory}`, { method: route.method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  it('names an example for every declared body route', () => {
+    for (const route of BODY_PATH_FIELDS) expect(PATHNAMES.some((example) => example.route === route), route.pattern.source).toBe(true);
+    for (const example of PATHNAMES) expect(example.route, example.pathname).toBeDefined();
+  });
+
+  for (const { method, pathname, route } of PATHNAMES) {
+    for (const field of route?.fields ?? []) {
+      it(`translates ${field} of ${method} ${pathname}`, async () => {
+        const body = bodyWith(field, key('/Users/me/project'));
+        const answer = await send(`${pathname}?${directory}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         expect(answer.status).toBe(200);
         const arrived = JSON.parse(machine.seen[0].body.toString('utf8'));
-        const value = field.split('.').reduce((holder, segment) => holder[segment], arrived);
-        expect(value).toBe('/Users/me/project');
+        expect(arrivedValue(field, arrived)).toBe('/Users/me/project');
+        if (ARRAY_FIELDS.has(field)) expect(arrived[field][0]).toBe('relative/file.ts');
         expect(Number(machine.seen[0].headers['content-length'])).toBe(machine.seen[0].body.length);
       });
     }
-    it(`refuses a foreign key in a declared field of ${route.method} ${pathname}`, async () => {
-      const [field] = route.fields;
-      const answer = await send(`${pathname}?${directory}`, { method: route.method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(sample[field](key('/x', OTHER))) });
+    if ((route?.fields.length ?? 0) === 0) continue;
+    it(`refuses a foreign key in a declared field of ${method} ${pathname}`, async () => {
+      const [field] = route?.fields ?? [];
+      const answer = await send(`${pathname}?${directory}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(bodyWith(field, key('/x', OTHER))) });
       expect(answer.status).toBe(400);
       expect(answer.json().code).toBe('directory_outside_node');
       expect(machine.seen).toHaveLength(0);
     });
   }
+
+  it('names the message a hub prompt carries in a header the machine records', async () => {
+    holders.set('ses_prompted', NODE);
+    const body = JSON.stringify({ id: 'msg_1', text: `look at ${key('/x')}` });
+    const answer = await send('/api/session/ses_prompted/prompt', { method: 'POST', headers: { 'content-type': 'application/json', 'x-openchamber-via-message': 'forged' }, body });
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].headers['x-openchamber-via-message']).toBe('msg_1');
+    expect(machine.seen[0].body.toString('utf8')).toBe(body);
+    await send(`/api/config?${directory}`, { headers: { 'x-openchamber-via-message': 'forged' } });
+    expect(machine.seen[0].headers['x-openchamber-via-message']).toBeUndefined();
+  });
+
+  it('translates the path of a file write and leaves its content as it is', async () => {
+    const content = `const here = "${key('/Users/me/project')}";\n`;
+    const answer = await send(`/api/fs/write?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: key('/Users/me/project/a.ts'), content }) });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(machine.seen[0].body.toString('utf8'))).toEqual({ path: '/Users/me/project/a.ts', content });
+  });
 
   it('sends a file body that holds its own key byte for byte', async () => {
     const text = `const here = "${key('/Users/me/project')}";\n`;
@@ -279,8 +436,10 @@ describe('bodies', () => {
     expect(machine.seen[0].body.toString('utf8')).toBe(text);
   });
 
-  it('answers 413 for a translated body over the limit', async () => {
-    const answer = await send(`/api/session?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/a'), pad: 'x'.repeat(1024 * 1024) }) });
+  it('keeps the body limit a route has on the hub: 50 MiB, 413 beyond', async () => {
+    const hunk = await send(`/api/git/apply-hunk?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: 'a.ts', patch: 'x'.repeat(2 * 1024 * 1024), action: 'stage' }) });
+    expect(hunk.status).toBe(200);
+    const answer = await send(`/api/session?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/a'), pad: 'x'.repeat(MAX_TRANSLATED_BODY_BYTES) }) });
     expect(answer.status).toBe(413);
     expect(machine.seen).toHaveLength(0);
   });

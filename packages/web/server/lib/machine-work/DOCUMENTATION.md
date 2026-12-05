@@ -12,7 +12,7 @@ Hub side, under `/api/openchamber/nodes/:id/…` and built by `createMachineWork
 
 Machine side, under `/api/openchamber/node/…` (`intake.ts`): register a project the hub cloned, take carried files, and prepare the checkout a moved session continues in. These routes sit behind the server's normal authentication; a hub calls them with its token for this machine.
 
-`node-call.ts` is one JSON request to a machine through the hub's route and token for it. The registry, routes, tokens and transport belong to `../nodes/`; `../nodes/wiring.ts` builds this module, registers its routes after the machines routes, and installs the moved-session guard in `routeRemotes`.
+`node-call.ts` is one JSON request to a machine through the hub's route and token for it. The registry, routes, tokens and transport belong to `../nodes/`; `extension.ts` plugs it into the hub through `createMachinesRuntime`'s `extend` hook: the hub hands over its route and token access (`MachinesHubAccess`), and this module brings the account keys and session access from `runtime.ts`, so nothing account-related enters `../nodes/` and the hub ships without accounts.
 
 ## Invariants
 

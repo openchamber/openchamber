@@ -56,7 +56,8 @@ import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { isCapacitorApp } from '@/lib/platform';
 import { deriveTimelineActivityItems } from '../recent/activitySections';
 import { resolveSidebarSessionLocations, type SidebarSessionLocation } from '../recent/sessionLocation';
-import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarBlock, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
+import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
+import { buildSessionSidebarRowModel, PROJECTS_CAPTION_COLLAPSE_KEY, sidebarSectionActivityKey, type SearchResultSection, type SessionSidebarTimelineEntry, type SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
 import { useSidebarBlockDragStore } from './blockDrag';
 import { retainSidebarRows } from '../retainSidebarRows';
 import { resolveSidebarSectionMembership, resolveVisibleSidebarSections } from '../sections/sectionMembership';
@@ -711,10 +712,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const customEntries = React.useMemo(() => new Map(
     [...membership.custom].map(([id, refs]) => [id, toWorkEntries(refs)] as const),
   ), [membership.custom, toWorkEntries]);
+  const machineSections = useMachineSections(topology.projects, ownership.sessionsByProject, collection.pinnedSessionIds);
   const timeEntries = React.useMemo((): readonly SessionSidebarTimelineEntry[] | null => {
     if (!timeGrouping) return null;
     const listedKeys = new Set([...membership.claimedKeys, ...zoneWorks.work.flatMap((ref) => (isPinnedWork(ref) ? [] : [ref.key]))]);
-    const inClaimedProject = (projectId: string | null): boolean => projectId !== null && membership.claimedProjectIds.has(projectId);
+    const inClaimedProject = (projectId: string | null): boolean => projectId !== null && (membership.claimedProjectIds.has(projectId) || machineSections.projectIds.has(projectId));
     return buildTimelineEntries({
       orderedSessions: collection.orderedSessions,
       workIndex,
@@ -727,7 +729,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       rootDrafts: draftPlacement.rootDrafts.filter(({ projectId }) => !inClaimedProject(projectId)),
       toWorkEntries,
     });
-  }, [collection.orderedSessions, collection.pinnedSessionIds, collection.sessionOrderRanks, draftPlacement, folderByMember, isPinnedWork, liveSpaceIds, membership.claimedKeys, membership.claimedProjectIds, timeGrouping, toWorkEntries, workIndex, worktreeArchive, zoneWorks]);
+  }, [collection.orderedSessions, collection.pinnedSessionIds, collection.sessionOrderRanks, draftPlacement, folderByMember, isPinnedWork, liveSpaceIds, machineSections.projectIds, membership.claimedKeys, membership.claimedProjectIds, timeGrouping, toWorkEntries, workIndex, worktreeArchive, zoneWorks]);
   const { movedSessionIds, movedGroupKeys } = React.useMemo(() => {
     const sessionIds: string[] = [];
     const groupKeys: string[] = [];
@@ -745,7 +747,6 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     };
   }, [membership.claimedKeys, sectionCandidates]);
   const pageStates = React.useMemo(() => sidebarPages.map((page) => ({ id: page.id, open: page.open })), [sidebarPages]);
-  const machineSections = useMachineSections(topology.projects, ownership.sessionsByProject, collection.pinnedSessionIds);
   const sidebarBlocks = React.useMemo((): readonly SessionSidebarBlock[] => machineSections.place(visibleSections.map((section): SessionSidebarBlock => {
     switch (section.kind) {
       case 'pages':

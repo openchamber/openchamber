@@ -53,7 +53,7 @@ type Dependencies = {
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'newSessionDraftOpen' | 'isBtwActive' | 'isBtwPanelVisible' | 'hasPendingForm' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'setReviewDialogOpen' | 'sessionFolder' | 'trustPausedDirectory' | 'btwComposerSessionId'>;
     queueState: Pick<ReturnType<typeof useComposerQueueState>, 'queuedMessages' | 'parentMessageQueueTarget'>;
-    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'messageWaitsForSpace'>;
+    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'messageWaitsForSpace' | 'unavailableDraftMachine'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentAgentName' | 'effectiveBtwSelection'>;
     queueActions: Pick<ReturnType<typeof useComposerQueueActions>, 'handleQueuedMessageEdit' | 'handleQueuedMessageSend'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'sessionPhase' | 'handleOpenMobilePanel'>;
@@ -80,7 +80,7 @@ export function useComposerRows({
         trustPausedDirectory, btwComposerSessionId,
     } = sessionScope;
     const { queuedMessages, parentMessageQueueTarget } = queueState;
-    const { showDraftTargetSelectors, messageWaitsForSpace } = draftTarget;
+    const { showDraftTargetSelectors, messageWaitsForSpace, unavailableDraftMachine } = draftTarget;
     const { currentAgentName, effectiveBtwSelection } = selection;
     const { handleQueuedMessageEdit, handleQueuedMessageSend } = queueActions;
     const { sessionPhase, handleOpenMobilePanel } = sessionLifecycle;
@@ -156,6 +156,10 @@ export function useComposerRows({
 
     const draftAttachmentNotesRow = newSessionDraftOpen && !currentSessionId && !isBtwActive ? <DraftAttachmentNotes /> : null;
 
+    const machineUnavailableRow = showDraftTargetSelectors && unavailableDraftMachine !== null
+        ? <ComposerStatusStrip icon="alert" text={t('chat.chatInput.machines.unavailable', { machine: unavailableDraftMachine })} />
+        : null;
+
     const autoReviewRow = !isBtwActive && !newSessionDraftOpen ? <AutoReviewStrip /> : null;
 
     const prWatchRow = !isBtwActive && !newSessionDraftOpen ? <PullRequestWatchStrip key={`pr-watch:${currentSessionId ?? ''}`} sessionId={currentSessionId} /> : null;
@@ -197,7 +201,7 @@ export function useComposerRows({
         ? <SessionTrustPausedRow directory={trustPausedDirectory} />
         : null;
 
-    const composerTopRows = movedRow || folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow ? (
+    const composerTopRows = movedRow || folderMissingRow || trustPausedRow || worktreeSetupRow || creatingSessionRow || spaceWaitRow || machineUnavailableRow || draftAttachmentNotesRow || goalRow || autoReviewRow || prWatchRow || extensionWaitRow || backgroundShellsRow || revertRow || queueRow || doneHintRow || reviewHintRow || suggestionRow ? (
         <>
             {movedRow}
             {folderMissingRow}
@@ -205,6 +209,7 @@ export function useComposerRows({
             {worktreeSetupRow}
             {creatingSessionRow}
             {spaceWaitRow}
+            {machineUnavailableRow}
             {draftAttachmentNotesRow}
             {goalRow}
             {autoReviewRow}

@@ -272,3 +272,15 @@ test('a row draws the record the session store holds now, not the one its struct
   await act(async () => useGlobalSessionsStore.setState({ entityById: new Map([[live.id, { ...live, title: 'Add the reset form' }]]) }));
   expect(host.textContent).toContain('Add the reset form');
 });
+
+test('a one-line row in a zone of a session on another machine carries the machine mark, named, where a lead icon sits', async () => {
+  await render(rowProps({
+    renderContext: 'mixed-compact',
+    secondaryMeta: { projectLabel: 'mh-proj', branchLabel: 'island-sideboard', place: 'machine' },
+  }, '/nodes/f0f00f5875a1/home/exedev/mh-proj'));
+  const mark = host.querySelector('[aria-label="Machine: island-sideboard"]');
+  expect(mark).not.toBeNull();
+  expect(host.textContent?.indexOf('Add the login form')).toBeGreaterThan(-1);
+  expect(mark?.compareDocumentPosition(host.querySelector('.oc-title-rest') ?? host) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+

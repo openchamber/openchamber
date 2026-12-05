@@ -1,6 +1,7 @@
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { spaceDirectoryHeaders, spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceDirectoryHeaders, spaceIdOfDirectory, spaceRootDirectory } from '@/lib/spaces/space-route';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
+import { createProjectIdFromPath } from '@/lib/projectId';
 
 export type WorkLocation =
   | { kind: 'local'; directory: string; path: string }
@@ -34,6 +35,10 @@ export const directoryKeyOn = (location: WorkLocation, machinePath: string): str
   return `${nodeRootDirectory(location.nodeId)}${path.startsWith('/') ? path : `/${path}`}`;
 };
 
+export const machineProjectOf = (projectId: string, directory: string | null): { id: string; path: string } | null => (
+  directory && locationOf(directory).kind === 'node' && createProjectIdFromPath(directory) === projectId ? { id: projectId, path: directory } : null
+);
+
 export const machinePathOf = (directory: string): string => locationOf(directory).path;
 
 export const nodeIdOfLocation = (directory: string | null | undefined): string | null => {
@@ -50,6 +55,11 @@ const upstreamKeyOfLocation = (location: WorkLocation): UpstreamKey => {
 };
 
 export const upstreamKeyOf = (directory: string | null | undefined): UpstreamKey => upstreamKeyOfLocation(locationOf(directory));
+
+export const upstreamRootDirectory = (key: UpstreamKey): string | null => {
+  if (key === 'host') return null;
+  return key.startsWith('space:') ? spaceRootDirectory(key.slice('space:'.length)) : nodeRootDirectory(key.slice('node:'.length));
+};
 
 export const isSameUpstream = (a: string | null | undefined, b: string | null | undefined): boolean => upstreamKeyOf(a) === upstreamKeyOf(b);
 

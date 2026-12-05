@@ -5,7 +5,7 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { hubServerIdOfRequest, isOwnOriginRequest } from '../upstreams/own-origin.js';
-import { createNoTransitGuard } from './no-transit.js';
+import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
 
 const HUB_TOKEN = `oc_client_${'h'.repeat(40)}`;
 const PHONE_TOKEN = `oc_client_${'p'.repeat(40)}`;
@@ -21,6 +21,10 @@ let base;
 beforeAll(async () => {
   const app = express();
   app.use(guard.middleware);
+  app.use(skipRemotesForHub((req, res, next) => {
+    res.setHeader('x-passed-remotes', '1');
+    next();
+  }));
   app.use((req, res) => res.json({ own: isOwnOriginRequest(req), hub: hubServerIdOfRequest(req) }));
   server = await new Promise((resolve) => {
     const started = http.createServer(app);
@@ -34,8 +38,10 @@ afterAll(async () => {
 });
 
 const get = async (path, token, init = {}) => {
-  const response = await fetch(`${base}${path}`, { ...init, headers: { ...(init.headers ?? {}), ...(token ? { authorization: `Bearer ${token}` } : {}) } });
-  return { status: response.status, body: await response.json() };
+  const headers = { ...init.headers };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(`${base}${path}`, { ...init, headers });
+  return { status: response.status, remotes: response.headers.get('x-passed-remotes') === '1', body: await response.json() };
 };
 
 describe('no transit', () => {
@@ -50,7 +56,18 @@ describe('no transit', () => {
   });
 
   it('leaves the same request from a phone to the dispatchers', async () => {
-    expect((await get('/api/config?directory=/nodes/a1b2c3d4e5f6/x', PHONE_TOKEN)).status).toBe(200);
+    const answer = await get('/api/config?directory=/nodes/a1b2c3d4e5f6/x', PHONE_TOKEN);
+    expect(answer.status).toBe(200);
+    expect(answer.remotes).toBe(true);
+  });
+
+  it('keeps a hub\'s request by session id and its status read on this machine, past both dispatchers', async () => {
+    for (const path of ['/api/session/ses_1/message', '/api/openchamber/sessions/ses_1/metadata', '/api/sessions/status']) {
+      const hub = await get(path, HUB_TOKEN);
+      expect(hub.body).toEqual({ own: true, hub: 'hub-server-id-0001' });
+      expect(hub.remotes).toBe(false);
+      expect((await get(path, PHONE_TOKEN)).remotes).toBe(true);
+    }
   });
 
   it('answers a hub from the machine\'s own state, and marks the hub that carried a prompt', async () => {

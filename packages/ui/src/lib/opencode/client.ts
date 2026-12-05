@@ -976,10 +976,10 @@ class OpencodeService {
     await call("session.view", () => this.clientFor(directory).session.view({ sessionID: id, idle }))
   }
 
-  async moveSession(id: string, toDirectory: string, options?: { delivery?: SessionInboxDelivery }): Promise<void> {
+  async moveSession(id: string, toDirectory: string, options?: { delivery?: SessionInboxDelivery; fromDirectory?: string | null }): Promise<void> {
     const directory = this.normalizeCandidatePath(toDirectory) ?? toDirectory
     await call("session.move", () =>
-      this.client.session.move({ sessionID: id, directory: toOpenCodeDirectory(directory), delivery: options?.delivery }),
+      (options?.fromDirectory && traitsOf(options.fromDirectory).ownServer ? this.getScopedSdkClient(options.fromDirectory) : this.client).session.move({ sessionID: id, directory: toOpenCodeDirectory(directory), delivery: options?.delivery }),
     )
   }
 

@@ -210,11 +210,18 @@ const PROJECT_DIVIDER_CLASS = "after:pointer-events-none after:absolute after:st
 
 export const sectionWrapperClass = (row: SessionSidebarRow, nextRow: SessionSidebarRow | undefined, projectDivider = true): string => {
   const spacing = sectionSpacingAfter(row, nextRow);
-  if (projectDivider && spacing === 'pb-3' && nextRow?.kind === 'project-header') return `${spacing} ${PROJECT_DIVIDER_CLASS}`;
+  if (projectDivider && spacing === 'pb-3' && (nextRow?.kind === 'project-header' || returnsToTimeline(row, nextRow))) return `${spacing} ${PROJECT_DIVIDER_CLASS}`;
   return spacing ?? '';
 };
 
+const TIMELINE_ROW_PREFIX = 'activity:timeline:';
+
+const returnsToTimeline = (row: SessionSidebarRow, nextRow: SessionSidebarRow | undefined): boolean => (
+  nextRow !== undefined && nextRow.kind !== 'activity-header' && nextRow.key.startsWith(TIMELINE_ROW_PREFIX) && row.kind !== 'activity-header' && !row.key.startsWith(TIMELINE_ROW_PREFIX)
+);
+
 export const sectionSpacingAfter = (row: SessionSidebarRow, nextRow: SessionSidebarRow | undefined): SectionSpacing | undefined => {
+  if (returnsToTimeline(row, nextRow)) return 'pb-3';
   if (nextRow?.kind === 'project-header') {
     if (row.kind === 'caption') return undefined;
     return row.kind === 'project-header' ? 'pb-0.5' : 'pb-3';

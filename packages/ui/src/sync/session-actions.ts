@@ -343,7 +343,7 @@ export async function moveSessionToDirectory(
   destinationDirectory: string,
   isCurrent?: () => boolean,
 ): Promise<string> {
-  const confirmed = await requestSessionMove(session.id, () => opencodeClient.moveSession(session.id, destinationDirectory))
+  const confirmed = await requestSessionMove(session.id, () => opencodeClient.moveSession(session.id, destinationDirectory, { fromDirectory: sourceDirectory }))
 
   if ((isCurrent && !isCurrent()) || confirmed) return confirmed ?? destinationDirectory
 

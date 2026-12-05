@@ -92,6 +92,20 @@ afterEach(() => {
 });
 
 describe('apns runtime relay mode (default)', () => {
+  it('counts a relay send as delivered only when some device result is ok', async () => {
+    let results = [{ token: 'tokenA', ok: false, drop: false }];
+    vi.stubGlobal('fetch', vi.fn(async (url) => (isRegister([url]) ? jsonResponse({ ok: true }) : jsonResponse({ results }))));
+    process.env.OPENCHAMBER_PUSH_RELAY_URL = 'https://relay.test/v1/push/send';
+    const runtime = createApnsRuntime(makeDeps());
+    await runtime.addOrUpdateApnsToken('s1', 'tokenA');
+
+    expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, {})).toBe(false);
+    results = [];
+    expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, {})).toBe(false);
+    results = [{ token: 'tokenA', ok: true, drop: false }];
+    expect(await runtime.sendApnsToAllUiSessions({ title: 't', body: 'b', tag: 'x' }, {})).toBe(true);
+  });
+
   it('removing a token unbinds it on the relay once no session on this server holds it, and never sends a token it did not hold', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
     vi.stubGlobal('fetch', fetchMock);

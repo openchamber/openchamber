@@ -3,6 +3,7 @@ import { isJsonObject, isString } from '../event-stream/guards.js';
 import { NODE_ID } from './registry.js';
 
 export const NODES_ROOT = '/nodes';
+export const SESSION_ID_ROUTE = /^\/api\/(?:session|openchamber\/sessions)\/([^/]+)(?:\/|$)/;
 
 const NODE_KEY = /^\/nodes\/([0-9a-f]{12})(\/.*)?$/;
 const DRIVE_PATH = /^[A-Za-z]:(?:\/|$)/;
@@ -49,14 +50,16 @@ export const createProjectIdFromKey = (projectPath: string) => {
   return `path_${Buffer.from(normalized, 'utf8').toString('base64url')}`;
 };
 
-const keyedPath = (nodeId: string, value: JsonValue | undefined) => {
-  if (!isString(value) || value.length === 0) return value;
+export const keyOnNode = (nodeId: string, value: string) => {
+  if (value.length === 0) return value;
   try {
     return nodeKeyOf(nodeId, value);
   } catch {
     return value;
   }
 };
+
+const keyedPath = (nodeId: string, value: JsonValue | undefined) => (isString(value) ? keyOnNode(nodeId, value) : value);
 
 const adaptLocation = (nodeId: string, location: JsonValue | undefined): JsonValue | undefined => {
   if (!isJsonObject(location)) return location;

@@ -4,6 +4,7 @@ import type { SessionFolder, SessionFoldersMap } from '@/stores/useSessionFolder
 import { compareSessionsByLifecycleOrder, EMPTY_SESSION_ORDER_RANKS } from '@/sync/session-ordering';
 import { isSessionPinned } from '@/lib/sessionPins';
 import type { RowPlace, SessionGroup, SessionNode } from './types';
+import type { SessionSidebarBlock, SessionSidebarProjectGroup } from './sessionSidebarBlocks';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import { buildGroupRenderDescriptors } from './projects/sessionProjectRender';
 import { normalizeFolderRoots, selectFolderIdsForProjection, selectFolderRootNodes, type BlockingBadgeSessionScope } from './sessions/sessionNodeItemUtils';
@@ -40,15 +41,6 @@ export type SessionSidebarTimelineEntry = SessionSidebarWorkEntry & { activity: 
 export type SessionSidebarActivityKey = 'pages' | 'pinned' | 'work' | 'chats' | 'timeline' | `section:${string}`;
 
 export const sidebarSectionActivityKey = (id: string): `section:${string}` => `section:${id}`;
-
-export type SessionSidebarBlock =
-  | { kind: 'pages'; pages: readonly { id: string; open: boolean }[] }
-  | { kind: 'chats' }
-  | { kind: 'pinned' }
-  | { kind: 'work' }
-  | { kind: 'custom'; id: string; name: string; entries: readonly SessionSidebarWorkEntry[]; hideWhenEmpty: boolean; preview: boolean; pending?: 'loading' | 'failed' }
-  | { kind: 'project-group'; id: string; name: string; projectIds: readonly string[]; hideWhenEmpty: boolean; preview: boolean }
-  | { kind: 'projects'; excludedProjectIds?: ReadonlySet<string> };
 
 const DEFAULT_BLOCKS: readonly SessionSidebarBlock[] = [{ kind: 'chats' }, { kind: 'pinned' }, { kind: 'work' }, { kind: 'projects' }];
 
@@ -1067,7 +1059,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     }
   };
 
-  const appendProjectGroup = (block: Extract<SessionSidebarBlock, { kind: 'project-group' }>): void => {
+  const appendProjectGroup = (block: SessionSidebarProjectGroup): void => {
     if (args.singleProjectMode || args.showOnlyMainWorkspace) return;
     const byId = new Map(args.sections.map((section) => [section.project.id, section]));
     const projectSections = block.projectIds.flatMap((id) => byId.get(id) ?? []);
@@ -1086,9 +1078,11 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
           && getSessionFolderScopes(rootGroup).some(({ scopeKey }) => (args.foldersMap[scopeKey] ?? EMPTY_FOLDERS).length > 0);
         return hasFolders ? [{ section, rootGroup }] : [];
       });
-      if (entries.length > 0 || foldered.length > 0) {
-        const collapsed = appendActivityHeader('timeline', undefined, undefined, () => [...collectWorkEntryActivityNodes(entries), ...foldered.flatMap(({ rootGroup }) => rootGroup.sessions.filter((node) => !isMovedToZone(node.session.id)))]);
+      const headed = entries.length > 0 || foldered.length > 0 || (block.groups?.length ?? 0) > 0;
+      if (headed) {
+        const collapsed = appendActivityHeader('timeline', undefined, undefined, () => [...collectWorkEntryActivityNodes(entries), ...foldered.flatMap(({ rootGroup }) => rootGroup.sessions.filter((node) => !isMovedToZone(node.session.id))), ...(block.groups ?? []).flatMap((group) => args.sections.filter((section) => group.projectIds.includes(section.project.id)).flatMap((section) => collectGroupActivityNodes(section.groups, { projectId: section.project.id, movedSessionIds, movedGroupKeys })))]);
         if (!collapsed) {
+          block.groups?.forEach(appendProjectGroup);
           for (const { section, rootGroup } of foldered) {
             const filedWorktrees = collectFiledWorktrees(buildGroupRenderDescriptors(section, { mainWorkspaceOnly: false }));
             appendGroup(rootGroup, `${section.project.id}:${rootGroup.id}`, section.project.id, true, undefined, {
@@ -1101,7 +1095,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
           }
         }
       }
-      if (!((entries.length > 0 || foldered.length > 0) && args.collapsedActivities.has('timeline'))) {
+      if (!(headed && args.collapsedActivities.has('timeline'))) {
         const listedProjects = new Set(timeEntries.map((entry) => entry.kind === 'session' ? entry.item.projectId : entry.projectId));
         const shown = new Set<string>();
         for (const section of args.sections) {
@@ -1127,6 +1121,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
       projectSections = active ? [active] : [];
     }
     appendProjectSections(projectSections, { key: 'projects', always: false });
+    block.groups?.forEach(appendProjectGroup);
   };
 
   const appendFlatSearch = (): void => {

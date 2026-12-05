@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { HUB_CLIENT_KIND } from '../client-auth/hub-clients.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import type { JsonValue } from '../event-stream/contracts.js';
+import { isJsonObject } from '../event-stream/guards.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { getRemotes, getWorktrees, runGitCommand } from '../git/service.js';
 import { createNodeProjectsReader } from '../node-self/projects.js';
@@ -15,24 +16,28 @@ import type { NodeProject } from '../node-self/projects.js';
 import { registerNodeSelfRoutes } from '../node-self/routes.js';
 import { createNodeStatusPublisher } from '../node-self/status-publisher.js';
 import { createNodeStatusReader } from '../node-self/status.js';
-import { registerMachineIntakeRoutes } from '../machine-work/intake.js';
-import { createMachineWork } from '../machine-work/server.js';
-import type { MachineWorkDependencies } from '../machine-work/server.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
+import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import { createSpaceFetch } from '../spaces/space-fetch.js';
 import type { Application, ExpressFactory, Request, RequestHandler } from '../shared/http-contracts.js';
 import { readCappedText } from '../upstreams/event-sources.js';
+import { setHubIdentifier } from '../upstreams/own-origin.js';
+import type { HubCandidate } from '../upstreams/own-origin.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import { createNodeDispatcher } from './dispatcher.js';
 import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
+import type { NodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
-import { createNoTransitGuard } from './no-transit.js';
-import { admittedSessionOf, createTurnPushGate, createViaRecorder, viaOf } from './push-rule.js';
+import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
+import { admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, viaOf } from './push-rule.js';
+import type { ViaPatch } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
+import { createTurnMessages, turnMessageFromLog } from './turn-messages.js';
 
 export const readServerLabel = () => {
   try {
@@ -77,6 +82,8 @@ const MODELS_TTL_MS = 60_000;
 const HUB_PROJECTS_TTL_MS = 60_000;
 const METADATA_TIMEOUT_MS = 5_000;
 const MAX_METADATA_BYTES = 1024 * 1024;
+const TURN_LOG_LIMIT = 200;
+const MAX_TURN_LOG_BYTES = 8 * 1024 * 1024;
 
 const catalogModelSchema = z.object({ providerID: z.string().min(1), id: z.string().min(1) }).passthrough();
 
@@ -112,25 +119,42 @@ let active: ActiveMachines | null = null;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
-export const gateMachinePush = async (sessionId: string, remoteKey: string | null) => (active ? active.gatePush(sessionId, remoteKey) : async () => undefined);
+export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp) => (active ? active.gatePush(sessionId, remoteKey, stamp) : async () => undefined);
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readSessionParent, getServerId, authenticateClientToken, readSessionMetadata, writeSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, accountKeys, validateDirectory, exportSession, registerProject }: {
+const ownTurns = createTurnMessages();
+export const stampOwnTurn = (payload: JsonValue) => ownTurns.stamp(payload);
+
+export interface MachinesHubAccess {
+  dataDir: string;
+  requestNode: NodesHost['request'];
+  isKnownNode: NodesHost['isKnown'];
+  knownNodes: NodesHost['known'];
+  liveOfNode: NodesHost['liveOf'];
+  readSessionStates: () => Readonly<Record<string, { status: string }>>;
+  getServerId: () => Promise<string | null>;
+  readServerLabel: () => string;
+  readProjectPaths: () => Promise<{ path: string }[]>;
+}
+
+export interface MachinesExtension {
+  registerRoutes: (app: Application, express: ExpressFactory) => void;
+  guard: RequestHandler;
+}
+
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false, extend }: {
   isSpaceSessionId?: (sessionId: string) => boolean;
-  authenticateClientToken: (token: string, req: Request) => Promise<ClientAuthentication>;
+  extend?: (hub: MachinesHubAccess) => MachinesExtension;
+  authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
   dataDir: string;
   version: string;
   readSettings: () => Promise<Settings>;
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
-  readSessionParent: (sessionId: string) => Promise<string | null>;
+  openCodeClient: () => SessionClient;
   getServerId: () => Promise<string | null>;
   readSessionMetadata: (sessionId: string) => Promise<Metadata>;
-  writeSessionMetadata: (sessionId: string, patch: SessionMetadata) => Promise<Metadata>;
+  updateSessionMetadata: (sessionId: string, decide: (current: Metadata) => ViaPatch | null) => Promise<{ changed: boolean }>;
   globalEventHub: GlobalEventHub;
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
-  accountKeys: MachineWorkDependencies['accountKeys'];
-  validateDirectory: MachineWorkDependencies['validateDirectory'];
-  exportSession: (sessionId: string) => Promise<JsonValue>;
-  registerProject: Parameters<typeof registerMachineIntakeRoutes>[1]['registerProject'];
 }) {
   const directory = path.join(dataDir, 'nodes');
   const registry = createNodeRegistry({ directory });
@@ -161,7 +185,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readSlotSetting: async () => (await readMachineSettings(readSettings)).nodeAgentSlots ?? null,
     machine: () => ({ cores: os.cpus().length, totalMemoryBytes: os.totalmem() }),
     readSessionStates,
-    readSessionParent,
+    readSessionParent: async (sessionId) => (await openCodeClient().session.get({ sessionID: sessionId })).parentID ?? null,
     readModels,
   });
 
@@ -173,7 +197,10 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   });
   const hubProjects = cached<NodeProject[]>(HUB_PROJECTS_TTL_MS, projects);
 
-  const sessions = createNodeSessions({ host, readHubProjects: hubProjects });
+  const hubHolds = (sessionId: string, signal: AbortSignal) => Promise.resolve()
+    .then(() => openCodeClient().session.get({ sessionID: sessionId }, { signal }))
+    .then(() => true, (error) => (isSessionNotFound(error) ? false : null));
+  const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds });
   const dispatcher = createNodeDispatcher({
     nodes: {
       isKnown: host.isKnown,
@@ -186,7 +213,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
         close: () => undefined,
       },
     },
-    sessions: { holderOf: sessions.holderOf, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
+    sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
   const events = createNodeEventSources({ host, sessions, hub: globalEventHub, broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }) });
 
@@ -202,37 +229,54 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
   });
 
-  const readNodeMetadata = async (nodeId: string, sessionId: string) => {
-    const answer = await host.request(nodeId, { path: `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`, headers: { accept: 'application/json' }, timeoutMs: METADATA_TIMEOUT_MS });
+  const nodeMetadataJson = async (nodeId: string, path: string, body: JsonValue | null = null) => {
+    const sent = body === null ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const headers = sent === null ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' };
+    const answer = await host.request(nodeId, { method: sent === null ? 'GET' : 'POST', path, headers, body: sent, timeoutMs: METADATA_TIMEOUT_MS });
     if (answer.status !== 200) {
       answer.body.resume();
       throw new Error(`status ${answer.status}`);
     }
     const payload: JsonValue = JSON.parse(await readCappedText(answer.body, MAX_METADATA_BYTES));
-    return viaOf(z.object({ metadata: z.unknown() }).safeParse(payload).data?.metadata);
+    return isJsonObject(payload) ? { metadata: payload.metadata ?? null, conflict: payload.conflict === true } : { metadata: null, conflict: false };
+  };
+  const metadataPath = (sessionId: string) => `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`;
+  const readNodeMetadata = async (nodeId: string, sessionId: string) => (await nodeMetadataJson(nodeId, metadataPath(sessionId))).metadata;
+
+  const readNodeLog = async (nodeId: string, sessionId: string) => {
+    const answer = await host.request(nodeId, { path: `/api/session/${encodeURIComponent(sessionId)}/message?order=desc&limit=${TURN_LOG_LIMIT}`, headers: { accept: 'application/json' }, timeoutMs: METADATA_TIMEOUT_MS });
+    if (answer.status !== 200) {
+      answer.body.resume();
+      throw new Error(`status ${answer.status}`);
+    }
+    const payload: JsonValue = JSON.parse(await readCappedText(answer.body, MAX_TURN_LOG_BYTES));
+    return isJsonObject(payload) ? payload.data ?? null : null;
   };
 
-  const markNode = async (nodeId: string, sessionId: string, notified: 'hub') => {
-    const body = Buffer.from(JSON.stringify({ patch: { openchamber: { via: { notified } } } }), 'utf8');
-    const answer = await host.request(nodeId, { method: 'POST', path: `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`, headers: { 'content-type': 'application/json', accept: 'application/json' }, body, timeoutMs: METADATA_TIMEOUT_MS });
-    answer.body.resume();
-    if (answer.status !== 200) throw new Error(`status ${answer.status}`);
-  };
-
-  const readLocalVia = async (sessionId: string) => viaOf(await readSessionMetadata(sessionId));
+  const markNode = (nodeId: string, sessionId: string, messageId: string) => deliverOnRemote({
+    messageId,
+    read: () => readNodeMetadata(nodeId, sessionId),
+    compareAndSet: async (expected, patch) => {
+      const answer = await nodeMetadataJson(nodeId, `${metadataPath(sessionId)}/compare-and-set`, { expected, patch });
+      return { conflict: answer.conflict };
+    },
+  });
 
   const gatePush = createTurnPushGate({
     ownServerId: getServerId,
-    readLocalVia,
-    markLocal: async (sessionId, notified) => { await writeSessionMetadata(sessionId, { openchamber: { via: { notified } } }); },
-    readNodeVia: readNodeMetadata,
+    readLocalVia: async (sessionId, messageId) => viaOf(await readSessionMetadata(sessionId), messageId),
+    markLocal: async (sessionId, messageId) => { await updateSessionMetadata(sessionId, deliverOnce(messageId, 'machine')); },
+    readNodeVia: async (nodeId, sessionId, messageId) => viaOf(await readNodeMetadata(nodeId, sessionId), messageId),
     markNode,
+    recoverTurnMessage: async (sessionId, nodeId) => turnMessageFromLog(nodeId === null
+      ? (await openCodeClient().message.list({ sessionID: sessionId, limit: TURN_LOG_LIMIT, order: 'desc' })).data
+      : await readNodeLog(nodeId, sessionId)),
     wait: sleep,
   });
 
   const viaRecorder = createViaRecorder({
-    writeVia: async (sessionId, via) => { await writeSessionMetadata(sessionId, { openchamber: { via } }); },
-    readVia: readLocalVia,
+    watchEnqueued: ownTurns.watchEnqueued,
+    writeVia: async (sessionId, via) => { await updateSessionMetadata(sessionId, (current) => admissionPatch(current, via.messageId, via.hub, Date.now())); },
   });
 
   const noTransit = createNoTransitGuard({
@@ -243,49 +287,37 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null,
   });
 
-  const machineWork = createMachineWork({
+  setHubIdentifier(noTransit.identify);
+
+  const extension = extend?.({
+    dataDir,
     requestNode: host.request,
     isKnownNode: host.isKnown,
     knownNodes: host.known,
     liveOfNode: host.liveOf,
-    validateDirectory,
-    dataDir,
-    sessions: {
-      exportSession,
-      sessionBusy: (sessionId) => {
-        const sessionStatus = readSessionStates()[sessionId]?.status;
-        return sessionStatus === 'busy' || sessionStatus === 'retry';
-      },
-      writeMetadata: async (sessionId, patch) => { await writeSessionMetadata(sessionId, patch); },
-      hub: async () => ({ serverId: await getServerId(), label: readServerLabel() }),
-    },
-    accountKeys,
-  });
+    readSessionStates,
+    getServerId,
+    readServerLabel,
+    readProjectPaths: async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path })),
+  }) ?? null;
 
-  const routeRemotes = (spaces: RequestHandler): RequestHandler => (req, res, next) => {
-    noTransit.middleware(req, res, () => {
-      spaces(req, res, () => {
-        machineWork.guardMovedSessions(req, res, () => {
-          const local = () => viaRecorder(req, res, next);
-          if (areRemoteMachinesBlocked()) local();
-          else dispatcher.middleware(req, res, local);
-        });
-      });
-    });
+  const routeRemotes = (spaces: RequestHandler): RequestHandler => {
+    const remotes = skipRemotesForHub((req, res, local) => spaces(req, res, () => {
+      if (areRemoteMachinesBlocked()) local();
+      else dispatcher.middleware(req, res, local);
+    }));
+    const toRemotes: RequestHandler = (req, res, next) => remotes(req, res, () => viaRecorder(req, res, next));
+    return (req, res, next) => noTransit.middleware(req, res, () => (extension ? extension.guard(req, res, () => toRemotes(req, res, next)) : toRemotes(req, res, next)));
   };
 
   const registerRoutes = (app: Application, express: ExpressFactory) => {
     registerNodeSelfRoutes(app, { readStatus: status.read, readProjects: projects, isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)) });
     registerNodesRoutes(app, { express, getHost: () => (areRemoteMachinesBlocked() ? null : host), blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR });
-    machineWork.registerRoutes(app, express);
-    registerMachineIntakeRoutes(app, {
-      express,
-      registerProject,
-      readProjects: async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path })),
-    });
+    extension?.registerRoutes(app, express);
   };
 
   const close = () => {
+    setHubIdentifier(null);
     events.close();
     publisher.close();
     unsubscribeStatus();

@@ -253,6 +253,12 @@ export const createSessionOwnershipIndex = (
     return projectOwner ? { projectId: projectOwner.projectId, projectRoot: projectOwner.projectRoot, scopeDirectory: sessionDirectory, kind: 'node', nodeId } : null;
   };
 
+  const resolveFallbackOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
+    if (isVSCode) return null;
+    if (nodeIdOfLocation(sessionDirectory)) return resolveNodeWorktreeOwner(session, sessionDirectory);
+    return canonicalOwnerByOpenCodeProjectId.get(getOpenCodeProjectId(session) ?? '') ?? null;
+  };
+
   const bucket = (
     input: SessionOwnershipRecord[],
     target: Map<string, Session[]>,
@@ -269,9 +275,7 @@ export const createSessionOwnershipIndex = (
         && projectByRoot.get(association.projectRoot)?.id === association.projectId
         ? ownerByDirectory.get(association.projectRoot)
         : null;
-      const owner = exactOwner ?? associationOwner ?? (!isVSCode
-        ? resolveNodeWorktreeOwner(session, sessionDirectory) ?? canonicalOwnerByOpenCodeProjectId.get(getOpenCodeProjectId(session) ?? '') ?? null
-        : null);
+      const owner = exactOwner ?? associationOwner ?? resolveFallbackOwner(session, sessionDirectory);
       if (!owner) continue;
       bySessionId.set(session.id, owner);
       const projectSessions = target.get(owner.projectId);

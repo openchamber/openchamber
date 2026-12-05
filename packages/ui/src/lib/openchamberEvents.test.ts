@@ -544,4 +544,27 @@ describe('openchamber events', () => {
     ]);
     unsubscribe();
   });
+
+  test("a machine's control reconnect re-reads that machine's queue, and nothing else", async () => {
+    const { useMessageQueueStore } = await import('@/stores/messageQueueStore');
+    const { subscribeMessageQueueSync } = await import('@/sync/message-queue-sync');
+    const { getRuntimeKey } = await import('./runtime-switch');
+    const store = useMessageQueueStore.getState();
+    const refreshed: string[] = [];
+    useMessageQueueStore.setState({ refreshUpstreamQueue: async (owner) => { refreshed.push(owner); }, resync: async () => undefined });
+    const unsubscribe = subscribeMessageQueueSync(getRuntimeKey());
+    try {
+      const source = MockEventSource.instances[0];
+      for (const properties of [
+        { nodeId: 'f0f00f5875a1', status: 'connected' },
+        { nodeId: 'not-a-machine', status: 'connected' },
+        { nodeId: '0f0f0f0f0f0f', status: 'disconnected' },
+      ]) source.onmessage?.({ data: JSON.stringify({ type: 'openchamber:node-queue-stream', properties }) });
+      expect(refreshed).toEqual(['node:f0f00f5875a1']);
+    } finally {
+      unsubscribe();
+      useMessageQueueStore.setState(store, true);
+    }
+  });
 });
+

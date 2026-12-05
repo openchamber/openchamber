@@ -7,8 +7,9 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useSidebarSpaces, useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
-import { sidebarSectionActivityKey, type SessionSidebarBlock } from '../sessionSidebarRowModel';
-import { machineSectionBlockId, machineSectionsOf, machineWorksOf, withMachineSectionsCollapsedByDefault, type SidebarProjectMachine } from './machineProjects';
+import { sidebarSectionActivityKey } from '../sessionSidebarRowModel';
+import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
+import { machineSectionBlockId, machineSectionsOf, machineWorksOf, placeMachineSections, withMachineSectionsCollapsedByDefault, type MachineSection, type SidebarProjectMachine } from './machineProjects';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
 
@@ -50,19 +51,10 @@ export const useMachineSections = (
   )), [pinnedSessionIds, projects, sessionsByProject]);
   return React.useMemo(() => {
     const keys = sections.map((section) => sidebarSectionActivityKey(machineSectionBlockId(section.nodeId)));
-    const sectioned = new Set(sections.flatMap((section) => section.projectIds));
-    const place = (blocks: readonly SessionSidebarBlock[]): readonly SessionSidebarBlock[] => (sections.length === 0 ? blocks : blocks.flatMap((block): SessionSidebarBlock[] => (block.kind !== 'projects' ? [block] : [
-      { kind: 'projects', excludedProjectIds: new Set([...(block.excludedProjectIds ?? []), ...sectioned]) },
-      ...sections.map((section): SessionSidebarBlock => ({
-        kind: 'project-group',
-        id: machineSectionBlockId(section.nodeId),
-        name: t('sessions.sidebar.machines.section', { machine: section.name || t('sessions.sidebar.grouping.machineUnnamed') }),
-        projectIds: section.projectIds,
-        hideWhenEmpty: true,
-        preview: false,
-      })),
-    ])));
+    const projectIds: ReadonlySet<string> = new Set(sections.flatMap((section) => section.projectIds));
+    const nameOf = (section: MachineSection) => t('sessions.sidebar.machines.section', { machine: section.name || t('sessions.sidebar.grouping.machineUnnamed') });
+    const place = (blocks: readonly SessionSidebarBlock[]): readonly SessionSidebarBlock[] => placeMachineSections(blocks, sections, nameOf);
     const collapsed = (stored: ReadonlySet<string>): ReadonlySet<string> => withMachineSectionsCollapsedByDefault(stored, keys);
-    return { keys, place, collapsed };
+    return { keys, projectIds, place, collapsed };
   }, [sections, t]);
 };

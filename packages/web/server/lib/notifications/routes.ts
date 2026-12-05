@@ -3,9 +3,12 @@ import type { JsonValue, SseWriter } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import type { createPushRuntime } from './push-runtime.js';
 import type { createSessionRuntime } from '../opencode/session-runtime.js';
+import { wantsOwnState } from '../upstreams/own-origin.js';
 import type { IncomingHttpHeaders } from 'node:http';
 
 interface NotificationRequest {
+  url?: string;
+  originalUrl?: string;
   body?: JsonValue;
   params: { id: string };
   headers: IncomingHttpHeaders;
@@ -43,6 +46,7 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   writeSseEvent: (res: SseWriter, payload: { type: string; properties: { uiToken: string } }) => void;
   getPendingBlockingRequestsSnapshot?: SessionRuntime['getPendingBlockingRequestsSnapshot'];
   getSessionContextSnapshot?: SessionRuntime['getSessionContextSnapshot'];
+  isRemoteSession?: SessionRuntime['isRemoteSession'];
   isSessionStatusComplete: () => boolean;
   isLocalOnlyPushRequest: (req: NotificationRequest, uiToken: string) => Promise<boolean>;
 }
@@ -99,6 +103,7 @@ export const registerNotificationRoutes = (app: {
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot,
+    isRemoteSession,
     isSessionStatusComplete,
     setPushInitialized,
     isLocalOnlyPushRequest,
@@ -365,13 +370,16 @@ export const registerNotificationRoutes = (app: {
     });
   });
 
-  app.get('/api/sessions/status', async (_req, res) => {
+  app.get('/api/sessions/status', async (req, res) => {
     await ensureSessionWatcher();
-    const snapshot = getSessionStateSnapshot();
+    const ownOnly = isRemoteSession !== undefined && await wantsOwnState(req);
+    const own = <Entry,>(records: Record<string, Entry>) => (ownOnly && isRemoteSession
+      ? Object.fromEntries(Object.entries(records).filter(([sessionId]) => !isRemoteSession(sessionId)))
+      : records);
     res.json({
-      sessions: snapshot,
-      pending: getPendingBlockingRequestsSnapshot ? getPendingBlockingRequestsSnapshot() : {},
-      context: getSessionContextSnapshot ? getSessionContextSnapshot() : {},
+      sessions: own(getSessionStateSnapshot()),
+      pending: own(getPendingBlockingRequestsSnapshot ? getPendingBlockingRequestsSnapshot() : {}),
+      context: own(getSessionContextSnapshot ? getSessionContextSnapshot() : {}),
       complete: isSessionStatusComplete(),
       serverTime: Date.now(),
     });

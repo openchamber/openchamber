@@ -3,13 +3,14 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 
 import { isString } from '../event-stream/guards.js';
-import type { Request, RequestHandler } from '../shared/http-contracts.js';
+import type { RequestHandler } from '../shared/http-contracts.js';
 import { requestedDirectories } from '../upstreams/forwarder.js';
-import { markHubRequest } from '../upstreams/own-origin.js';
-import { isSpaceKey, isUnderNodesRoot } from './paths.js';
+import { isHubRequest, markHubRequest } from '../upstreams/own-origin.js';
+import type { HubCandidate } from '../upstreams/own-origin.js';
+import { isSpaceKey, isUnderNodesRoot, SESSION_ID_ROUTE } from './paths.js';
 
 const CLIENT_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
-const OWN_STATE_ROUTES = new Set(['/api/session', '/api/event', '/api/global/event', '/api/openchamber/events']);
+const OWN_STATE_ROUTES = new Set(['/api/session', '/api/event', '/api/global/event', '/api/openchamber/events', '/api/sessions/status']);
 const SPACE_PREFIX = '/api/spaces/';
 const HUB_MEMORY = 256;
 
@@ -28,8 +29,13 @@ const fingerprint = (token: string) => crypto.createHash('sha256').update(token)
 export const namesAnotherUpstream = (req: DirectoryRequest, url: URL) => url.pathname.toLowerCase().startsWith(SPACE_PREFIX)
   || requestedDirectories(req, url).some((directory) => isUnderNodesRoot(directory) || isSpaceKey(directory));
 
+export const skipRemotesForHub = (remotes: RequestHandler): RequestHandler => (req, res, next) => {
+  if (isHubRequest(req)) next();
+  else remotes(req, res, next);
+};
+
 export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
-  hubOfToken: (token: string, req: Request) => Promise<{ hubServerId: string | null } | null>;
+  hubOfToken: (token: string, req: HubCandidate) => Promise<{ hubServerId: string | null } | null>;
   marksHub?: (method: string, pathname: string) => boolean;
 }) {
   const knownHubs = new Map<string, true>();
@@ -41,31 +47,35 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
     if (knownHubs.size > HUB_MEMORY) knownHubs.delete(knownHubs.keys().next().value ?? '');
   };
 
-  const middleware: RequestHandler = (req, res, next) => {
+  const identify = async (req: HubCandidate) => {
+    if (isHubRequest(req)) return true;
     const token = bearerOf(req);
-    if (token === null) {
+    if (token === null) return false;
+    const hub = await hubOfToken(token, req).catch(() => null);
+    if (!hub) return false;
+    remember(token);
+    markHubRequest(req, hub.hubServerId);
+    return true;
+  };
+
+  const middleware: RequestHandler = (req, res, next) => {
+    if (bearerOf(req) === null) {
       next();
       return;
     }
     const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
     const refused = namesAnotherUpstream(req, url);
-    if (!refused && !OWN_STATE_ROUTES.has(url.pathname) && !marksHub(req.method ?? 'GET', url.pathname)) {
+    if (!refused && !OWN_STATE_ROUTES.has(url.pathname) && !SESSION_ID_ROUTE.test(url.pathname) && !marksHub(req.method ?? 'GET', url.pathname)) {
       next();
       return;
     }
-    hubOfToken(token, req).then((hub) => {
-      if (!hub) {
-        next();
-        return;
-      }
-      remember(token);
-      markHubRequest(req, hub.hubServerId);
-      if (refused) {
+    void identify(req).then((isHub) => {
+      if (isHub && refused) {
         res.status(NO_TRANSIT.status).json({ error: NO_TRANSIT.message, code: NO_TRANSIT.code });
         return;
       }
       next();
-    }, () => next());
+    });
   };
 
   const guardUpgrade = (inner: UpgradeListener): UpgradeListener => (req, socket, head) => {
@@ -78,5 +88,5 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
     inner(req, socket, head);
   };
 
-  return { middleware, guardUpgrade };
+  return { middleware, guardUpgrade, identify };
 }

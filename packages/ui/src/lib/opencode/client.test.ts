@@ -240,6 +240,18 @@ describe("request fidelity", () => {
     expect(requests).toHaveLength(1)
   })
 
+  test("a move names the session's machine as its source, and a move on this computer stays unscoped", async () => {
+    const machineSource = "/nodes/f0f00f5875a1/home/me/app"
+    responses.push(noContent(), noContent())
+    await opencodeClient.moveSession("ses_1", "/nodes/f0f00f5875a1/home/me/app-fix", { fromDirectory: machineSource })
+    expect(requests[0].url.pathname).toBe("/api/session/ses_1/move")
+    expect(requests[0].headers.get("x-opencode-directory")).toBe(encodeURIComponent(machineSource))
+    expect(requests[0].body).toMatchObject({ directory: "/nodes/f0f00f5875a1/home/me/app-fix" })
+
+    await opencodeClient.moveSession("ses_2", "/repo/app-fix", { fromDirectory: "/repo/app" })
+    expect(requests[1].headers.has("x-opencode-directory")).toBe(false)
+  })
+
   test("a global list sends no directory scope at all", async () => {
     opencodeClient.setDirectory("/repo/app")
     responses.push(json({ data: [], cursor: {} }))

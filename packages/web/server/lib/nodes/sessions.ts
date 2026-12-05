@@ -26,6 +26,10 @@ const SESSION_MAX_PAGES = 10;
 const SESSION_LIST_TIMEOUT_MS = 10_000;
 const MAX_SESSION_LIST_BYTES = 8 * 1024 * 1024;
 const KEY_PREFIX = 'node:';
+const NOT_ON_HUB_MEMORY = 10_000;
+const HUB_PROBE_MS = 1_500;
+const HUB_LOOKUP_MS = 5_000;
+const UNKNOWN_OWNER_MS = 30_000;
 
 const nextCursorSchema = z.string().min(1);
 const MACHINE_PATH = /^(?:\/|[A-Za-z]:\/)/;
@@ -59,9 +63,12 @@ const isRecord = (value: unknown): value is { [key: string]: unknown } => z.obje
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs = HUB_PROBE_MS, hubLookupMs = HUB_LOOKUP_MS, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
   readHubProjects: () => Promise<HubProject[]>;
+  hubHolds: (sessionId: string, signal: AbortSignal) => Promise<boolean | null>;
+  hubProbeMs?: number;
+  hubLookupMs?: number;
   logger?: { warn?: (message: string) => void };
   now?: () => number;
 }) {
@@ -164,9 +171,8 @@ export function createNodeSessions({ host, readHubProjects, logger = console, no
     if (Array.isArray(hostRecords)) index.observeHostRecords(hostRecords);
     if (host.isBlocked()) return payload;
     const nodes = await host.known();
-    if (nodes.length === 0) return payload;
     await Promise.all(nodes.map(refresh));
-    const mark = await markOf(nodes);
+    const mark = nodes.length === 0 ? [] : await markOf(nodes);
     const records = mark.flatMap((entry) => entry.records);
     const marks = mark.map(({ records: _records, ...entry }) => entry);
     if (Array.isArray(payload)) return [...payload, ...records];
@@ -183,12 +189,50 @@ export function createNodeSessions({ host, readHubProjects, logger = console, no
     return key === null ? null : nodeIdOfUpstreamKey(key);
   };
 
+  const notOnHub = new Map<string, true>();
+  const lookups = new Map<string, Promise<void>>();
+  const unknownUntil = new Map<string, number>();
+  const learnOwner = (sessionId: string) => {
+    const running = lookups.get(sessionId);
+    if (running) return running;
+    const abort = new AbortController();
+    const deadline = setTimeout(() => abort.abort(), hubLookupMs);
+    deadline.unref?.();
+    const lookup = Promise.resolve().then(() => hubHolds(sessionId, abort.signal)).catch(() => null).then((onHub) => {
+      clearTimeout(deadline);
+      if (onHub === true) index.observeHostId(sessionId);
+      if (onHub === null) {
+        unknownUntil.set(sessionId, now() + UNKNOWN_OWNER_MS);
+        if (unknownUntil.size > NOT_ON_HUB_MEMORY) unknownUntil.delete(unknownUntil.keys().next().value ?? '');
+      }
+      if (onHub !== false) return;
+      notOnHub.set(sessionId, true);
+      if (notOnHub.size > NOT_ON_HUB_MEMORY) notOnHub.delete(notOnHub.keys().next().value ?? '');
+    }).finally(() => { lookups.delete(sessionId); });
+    lookups.set(sessionId, lookup);
+    return lookup;
+  };
+
+  const confirmHolder = async (sessionId: string) => {
+    const holder = holderOf(sessionId);
+    if (holder === null || notOnHub.has(sessionId) || (unknownUntil.get(sessionId) ?? -Infinity) > now()) return holder;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, hubProbeMs);
+      timer.unref?.();
+      void learnOwner(sessionId).then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    return holderOf(sessionId);
+  };
+
   const forget = (nodeId: string) => {
     index.forget(upstreamKeyOfNode(nodeId));
     readAt.delete(nodeId);
   };
 
-  return { index, mergeSessionList, holderOf, forget };
+  return { index, mergeSessionList, holderOf, confirmHolder, forget };
 }
 
 export type NodeSessions = ReturnType<typeof createNodeSessions>;

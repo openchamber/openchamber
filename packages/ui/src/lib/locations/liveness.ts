@@ -11,9 +11,13 @@ export const isDirectoryOffline = (directory: string | null | undefined): boolea
   }
 };
 
+const useDirectoryUnreachable = (directory: string | null | undefined): boolean => (
+  useNodesStore((state) => traitsOf(directory).liveness === 'nodes-mark' && isNodeUnreachable(nodeMarkOf(state.nodes, directory)))
+);
+
 export const useDirectoryOffline = (directory: string | null | undefined): boolean => {
   const spaceStopped = useSpaceDirectoryStopped(directory);
-  const nodeUnreachable = useNodesStore((state) => traitsOf(directory).liveness === 'nodes-mark' && isNodeUnreachable(nodeMarkOf(state.nodes, directory)));
+  const nodeUnreachable = useDirectoryUnreachable(directory);
   return spaceStopped || nodeUnreachable;
 };
 

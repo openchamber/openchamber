@@ -194,7 +194,8 @@ import { registerProjectIdentityRoutes } from './lib/project-identity/routes.js'
 import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { createSpacesHost } from './lib/spaces/host.js';
-import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients } from './lib/nodes/wiring.js';
+import { machineWorkExtension } from './lib/machine-work/extension.js';
+import { closeMachinesRuntimes, createMachinesRuntime, gateMachinePush, mergeMachineSessions, openMachineFetch, readServerLabel, refusesHubClients, stampOwnTurn } from './lib/nodes/wiring.js';
 import { refuseNodeDirectory } from './lib/nodes/paths.js';
 import { createSpaceArchive } from './lib/spaces/space-archive.js';
 import { readIdleStopSetting, startIdleStop } from './lib/spaces/idle-stop.js';
@@ -455,7 +456,6 @@ const OPENCHAMBER_CHATS_DIR = process.env.OPENCHAMBER_CHATS_DIR && process.env.O
   : path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats');
 
 const MAX_THEME_JSON_BYTES = 512 * 1024;
-
 
 const themeRuntime = createThemeRuntime({
   fsPromises,
@@ -1234,7 +1234,7 @@ const extensionServiceLifetime = createServiceLifetime({
 const hiddenSessions = createHiddenSessionRegistry();
 
 const globalMessageStreamHub = createGlobalMessageStreamHub({
-  isHiddenPayload: hiddenSessions.isHiddenPayload, admitPayload: quietCompaction.admit,
+  isHiddenPayload: hiddenSessions.isHiddenPayload, admitPayload: (payload) => quietCompaction.admit(stampOwnTurn(payload)),
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   upstreamStallTimeoutMs: getUpstreamStallTimeoutMs,
@@ -2597,7 +2597,7 @@ async function main(options: WebUiServerOptions = {}) {
   }
   let tunnelRuntimeContextHolder: ReturnType<typeof tunnelWiringRuntime.initialize> | null = null;
 
-  const machines = createMachinesRuntime({ dataDir: OPENCHAMBER_DATA_DIR, version: OPENCHAMBER_VERSION, readSettings: readSettingsFromDiskMigrated, readSessionStates: () => sessionRuntime.getSessionStateSnapshot(), readSessionParent: async (sessionID) => (await openCodeSessionClient().session.get({ sessionID })).parentID ?? null, getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)), authenticateClientToken: (token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req), readSessionMetadata: (sessionID) => readStoredSessionMetadata(sessionID), writeSessionMetadata: (sessionID, patch) => persistSessionMetadataPatch(sessionID, patch), globalEventHub: globalMessageStreamHub, broadcastUiEvent: broadcastOpenChamberUiEvent, isSpaceSessionId: (sessionID) => spacesHost?.index.claimedBy(sessionID) != null, accountKeys: () => accounts.keys, validateDirectory: async (directory) => { const validated = await validateDirectoryPath(directory); return validated.ok ? validated.directory : null; }, exportSession: async (sessionID) => { const response = await fetch(buildOpenCodeUrl(`/api/experimental/session/${encodeURIComponent(sessionID)}/export`, ''), { headers: { accept: 'application/json', ...getOpenCodeAuthHeaders() } }); if (!response.ok) throw new Error(`OpenCode answered ${response.status} to the export`); const body: JsonValue = await response.json(); return body; }, registerProject: settingsRuntime.registerSessionProject });
+  const machines = createMachinesRuntime({ dataDir: OPENCHAMBER_DATA_DIR, version: OPENCHAMBER_VERSION, readSettings: readSettingsFromDiskMigrated, readSessionStates: () => sessionRuntime.getSessionStateSnapshot(), openCodeClient: () => openCodeSessionClient(), getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)), authenticateClientToken: (token, req) => remoteClientAuthRuntime.authenticateBearerToken(token, req), readSessionMetadata: (sessionID) => readStoredSessionMetadata(sessionID), updateSessionMetadata: (sessionID, decide) => updateSessionMetadataWith(sessionID, decide), globalEventHub: globalMessageStreamHub, broadcastUiEvent: broadcastOpenChamberUiEvent, isSpaceSessionId: (sessionID) => spacesHost?.index.claimedBy(sessionID) != null, extend: machineWorkExtension({ accountKeys: () => accounts.keys, validateDirectory: async (directory) => { const validated = await validateDirectoryPath(directory); return validated.ok ? validated.directory : null; }, exportSession: async (sessionID) => { const response = await fetch(buildOpenCodeUrl(`/api/experimental/session/${encodeURIComponent(sessionID)}/export`, ''), { headers: { accept: 'application/json', ...getOpenCodeAuthHeaders() } }); if (!response.ok) throw new Error(`OpenCode answered ${response.status} to the export`); const body: JsonValue = await response.json(); return body; }, writeMetadata: async (sessionID, patch) => { await persistSessionMetadataPatch(sessionID, patch); }, registerProject: settingsRuntime.registerSessionProject }) });
   const bootstrapResult = bootstrapRuntime.setupBaseRoutes(app, {
     process,
     openchamberVersion: OPENCHAMBER_VERSION,

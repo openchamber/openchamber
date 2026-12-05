@@ -286,13 +286,15 @@ export const createPushRuntime = (deps: PushDependencies) => {
     try {
       const webPush = await loadWebPush();
       await webPush.sendNotification(pushSubscription, body);
+      return true;
     } catch (error) {
       const statusCode = hasStatusCode(error) ? error.statusCode : null;
       if (statusCode === 410 || statusCode === 404) {
         await removePushSubscriptionFromAllSessions(sub.endpoint);
-        return;
+        return false;
       }
       console.warn('[Push] Failed to send notification:', error);
+      return false;
     }
   };
 
@@ -315,13 +317,14 @@ export const createPushRuntime = (deps: PushDependencies) => {
       }
     }
 
-    await Promise.all(Array.from(subscriptionsByEndpoint.values()).map(async (sub) => {
+    const sent = await Promise.all(Array.from(subscriptionsByEndpoint.values()).map(async (sub) => {
       if (requireNoSse) {
         const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
-        if (suppressed) return;
+        if (suppressed) return false;
       }
-      await sendPushToSubscription(sub, payload);
+      return sendPushToSubscription(sub, payload);
     }));
+    return sent.includes(true);
   };
 
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);

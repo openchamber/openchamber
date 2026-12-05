@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { applyNodeMarks, nodeProjectsOn, parseNodeMarks, useNodesStore } from './nodes-store';
+import { applyNodeMarks, machineProjectAt, machineProjectOfSession, nodeProjectsOn, parseNodeMarks, useNodesStore } from './nodes-store';
 import { isDirectoryListIncomplete, isDirectoryOffline } from './liveness';
 
 const ID = 'a1b2c3d4e5f6';
@@ -33,6 +33,17 @@ describe('the nodes mark of the global session list', () => {
 
     applyNodeMarks(parseNodeMarks([]));
     expect(useNodesStore.getState().nodes.size).toBe(0);
+    expect(useNodesStore.getState().loaded).toBe(true);
+  });
+
+  test('an empty first list still marks the machines as read, and a runtime switch forgets it', () => {
+    expect(useNodesStore.getState().loaded).toBe(false);
+    applyNodeMarks(parseNodeMarks(undefined));
+    expect(useNodesStore.getState().loaded).toBe(false);
+    applyNodeMarks(parseNodeMarks([]));
+    expect(useNodesStore.getState().loaded).toBe(true);
+    useNodesStore.getState().resetForRuntimeSwitch();
+    expect(useNodesStore.getState().loaded).toBe(false);
   });
 
   test('one malformed machine or project is left out without dropping the rest', () => {
@@ -84,4 +95,33 @@ describe('the nodes mark of the global session list', () => {
     expect(nodeProjectsOn(nodes, '/Users/me/other')).toEqual([]);
     expect(nodeProjectsOn(nodes, null)).toEqual([]);
   });
+
+  test("a machine folder finds the machine's project that holds it, the deepest one", () => {
+    applyNodeMarks(parseNodeMarks([wire({ projects: [
+      { directory: `/nodes/${ID}/home/me`, path: '/home/me', name: 'home' },
+      { directory: `/nodes/${ID}/home/me/app`, path: '/home/me/app', name: 'app', hubProjectDirectory: '/Users/me/app' },
+    ] })]));
+    const mark = useNodesStore.getState().nodes.get(ID) ?? null;
+    expect(machineProjectAt(mark, `/nodes/${ID}/home/me/app/src`)?.name).toBe('app');
+    expect(machineProjectAt(mark, `/nodes/${ID}/home/me/other`)?.name).toBe('home');
+    expect(machineProjectAt(mark, `/nodes/${ID}/srv`)).toBeNull();
+    expect(machineProjectAt(null, `/nodes/${ID}/home/me/app`)).toBeNull();
+  });
+
+  test("a machine worktree outside its project's folder finds the project through a session of the same OpenCode project", () => {
+    applyNodeMarks(parseNodeMarks([wire()]));
+    const mark = useNodesStore.getState().nodes.get(ID) ?? null;
+    const worktree = { directory: `/nodes/${ID}/home/me/.wt/app-fix`, projectID: 'oc-app' };
+    const sessions = [
+      { directory: `/nodes/${OTHER}/home/me/app`, projectID: 'oc-app' },
+      { directory: `/nodes/${ID}/srv/other`, projectID: 'oc-other' },
+      { directory: `/nodes/${ID}/home/me/app`, projectID: 'oc-app' },
+      worktree,
+    ];
+    expect(machineProjectOfSession(mark, worktree, sessions)?.name).toBe('app');
+    expect(machineProjectOfSession(mark, { ...worktree, projectID: 'oc-unknown' }, sessions)).toBeNull();
+    expect(machineProjectOfSession(mark, { directory: `/nodes/${ID}/home/me/app/src`, projectID: null }, [])?.name).toBe('app');
+    expect(machineProjectOfSession(null, worktree, sessions)).toBeNull();
+  });
 });
+

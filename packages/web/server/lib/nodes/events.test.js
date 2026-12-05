@@ -82,7 +82,7 @@ describe('createNodeEventSources', () => {
     const { events, streams, injected, local } = start();
     await events.follow();
     const connected = await injected.next((event) => event.payload.type === 'openchamber:node-stream');
-    expect(connected.payload.properties).toMatchObject({ nodeId: NODE, status: 'connected', wasReady: false });
+    expect(connected.payload.properties).toMatchObject({ nodeId: NODE, state: 'connected', wasReady: false });
     const seeded = await injected.next((event) => event.payload.type === 'session.status');
     expect(seeded.nodeId).toBe(NODE);
 
