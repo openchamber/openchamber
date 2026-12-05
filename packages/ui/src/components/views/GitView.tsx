@@ -1891,7 +1891,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             repositoryName={headerRepositoryName}
           />
 
-          <GitOperationStatus className="mx-4 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh()} onCancel={() => void operationRecovery.cancel()} />
+          <GitOperationStatus className="mx-4 mt-3" entry={operationRecovery.entry} onRefresh={() => void operationRecovery.refresh().then(() => refreshAfterGitAction())} onCancel={() => void operationRecovery.cancel()} />
 
           {currentDirectory && (
             (status?.mergeInProgress?.head) ||
