@@ -50,6 +50,23 @@ VS Code has no OpenChamber server and does not use these routes.
 If the change callback throws, the completed write remains saved and clients
 read it on their next load.
 
+### Account sync imports
+
+`createSessionDraftsStore` supplies the same queue and atomic writers to the
+HTTP routes and sync adapter. `importItem` gives its planner the current draft
+while holding the queue so revision checks precede any write. The import
+keeps draft ids and timestamps. Attachment bytes are replaced by rename;
+a downloaded file becomes visible through HTTP after its pending flag clears.
+A failed snapshot write keeps the pending flag and the download can be retried.
+
+`subscribe` reports completed writes, with a user hint for HTTP saves and
+discards, and signals when an attachment read opens a pending draft.
+Concurrent attachment requests for that draft share the open. The API lists
+pending attachments and `attachmentNotes`; the latter describe uploads or
+paths that stayed on another machine and are separate from sendable files.
+The draft list resolves merged folder targets through the folder store and
+keeps the original id in the persisted draft.
+
 ## TypeScript conversion boundary
 
 `routes.ts` imports Express for its JSON middleware and receives the Express app

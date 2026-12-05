@@ -7,6 +7,8 @@ export interface SessionFolder {
   sessionIds: string[];
   createdAt: number;
   parentId?: string | null | undefined;
+  sessionSources?: Record<string, string> | undefined;
+  mergedFolderIds?: string[] | undefined;
 }
 
 export type SessionFoldersMap = Record<string, SessionFolder[]>;
@@ -18,6 +20,7 @@ export interface StoredFolderSnapshot {
   foldersMap: SessionFoldersMap;
   collapsedFolderIds: string[];
   deletedFolderIds?: FolderTombstones | undefined;
+  folderOrder?: Record<string, string[]> | undefined;
   updatedAt?: unknown;
 }
 

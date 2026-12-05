@@ -38,6 +38,13 @@ Memory, notes, todos and plans upload only when no session runs, yet they must s
 
 A remote object for a key this device never saw needs a scope before it is applied or deferred, and the logical key's first component is not the scope for every kind. The adapter knows its own key layout.
 
+### Account sync in the test runtime
+
+The development server connects account sync only when it has a stand
+configuration. The public package cannot depend on a private workspace
+package. Release packaging for `@openchamber/account-core` belongs to the
+account rollout.
+
 ### Why the fake server lives here
 
 The backend for these routes is built separately. The engine is proven against a server that follows the plan's protocol, including paging by whole versions, `410 cursor_expired`, staged blobs and `409` on a stale base, so the backend has one concrete reference to match.
@@ -255,3 +262,90 @@ The guest store checks the revision under its write lock and runs new sources th
 The engine resolves a concurrent edit and tombstone in favor of the edit, before calling an adapter. An offline approval can therefore bring an extension back. A tombstone that reaches the guest store disables the installed copy and leaves its local data.
 
 The store publication hook wakes sync on installs, Git updates, enable and disable changes, approvals, and removals. The store-file watcher covers edits made outside the app. The account routes expose the per-machine switch and deferred reasons. `GET /api/guests/sync-removals` lists IDs awaiting a local removal decision. The existing Guests routes expose missing grants and perform explicit enable or uninstall actions. Web and Electron use the server that owns the store; hosted and native mobile connections use that same server's state. VS Code has no extension store or adapter of its own.
+Folders and drafts use the project identity registry to map a logical project
+key back to the local checkout. A missing project or an identity with several
+local checkouts defers imports. Each kind binds an identity to the first
+unambiguous checkout it sees. Another checkout cannot report the original's
+items missing and delete them from the account. The binding persists across
+restarts; reassigning it needs an explicit choice. The registry signals sync
+when its mapping changes. Adapters watch their store's JSON file for editor saves.
+Web, Electron, hosted mobile and Capacitor clients use the server's existing
+folder and draft routes. VS Code has no server implementation for these kinds.
+The existing `accountSync` policy blocks both namespaces in enterprise mode
+unless the administrator allows it.
+
+### folders
+
+`<P>/<folderId>` holds the folder id, name, parent, creation time, session ids
+and their source device ids. `<P>/order` contains the ordered folder ids. A
+folder id of `order` or beginning with `:` is prefixed with `:` to keep the keys
+distinct. The store's absolute checkout path is resolved from `<P>` locally;
+collapsed state, checkout-specific archive scopes and unregistered worktree
+scopes stay local. Path identities only resolve to the original path id.
+
+The adapter merges fields three ways and treats session ids as a set. A
+session assigned concurrently to two folders keeps the lower folder id.
+Two
+independently created same-name siblings already have different object keys.
+After both arrive, the next scan joins them under the lower id through the
+store's sibling merge, rewrites parent and order references and records a
+tombstone for the duplicate. The surviving folder carries the old id in
+`mergedFolderIds` so later child updates and draft targets still find it.
+Removing a bound checkout from the project list keeps its local folders.
+The engine can send a delete for any tombstoned id
+that it already observed. A tombstone from before the engine saw the folder
+has no stored project scope or sync revision. It prevents local resurrection
+for the store's retention period; publishing it as a new remote delete needs
+an explicit tombstone API in the engine.
+
+`importSnapshot` checks revisions and exchanges the snapshot under the same
+queue as HTTP edits. `GET /api/session-folders` carries `sessionSources` for
+remote session rows. Clients still need to render unavailable sessions and
+identify their device. Pins and sidebar composition belong to profile sync.
+
+### drafts
+
+`<P>/<draftId>` contains the draft text, timestamps, its directory relative
+to the checkout, and a manifest of attachment keys and sizes. The local
+project id and absolute directory are restored when the draft arrives.
+Drafts targeting an unregistered directory, including managed chat scratch
+directories and worktrees outside the checkout, stay local. Absolute
+confirmed file mentions stay local; the authored text is carried as written.
+`<P>/<draftId>/att/<attId>` contains raw attachment bytes. Drafts and
+attachments use the engine's default merge, with hashes as bases since this
+merge never reads the old body. The configured debounce is 10 seconds;
+the existing scheduler runs store changes marked `user` immediately.
+
+The engine downloads and authenticates an attachment envelope during pull.
+The adapter defers writing bytes for a draft that has not opened locally
+with reason `lazy`. Its encrypted body remains in the engine's pending store.
+The existing attachment GET opens the draft for one pull-only round and
+marks the namespace dirty; the round imports pending bytes before the GET
+tries to serve them. Once materialized, attachments receive updates during
+normal sync. To defer the network fetch itself, the engine would need to
+resolve authenticated manifest keys to object ids before blob download,
+retain unseen blob references durably as the cursor advances, and recheck
+generation, version and digest on open. The adapter does not move that
+authority outside the engine.
+
+An attachment above 5 MB is skipped by the engine and remains on its source.
+A path attachment's path and bytes never sync. Both cases add entries in
+`attachmentNotes` on `GET /api/session-drafts`. They contain the attachment
+id, reason and size, plus a display filename for oversized uploads. Imported
+drafts list portable attachments even when their bytes are pending. A
+remote discard defers if it would remove a draft holding local-only
+attachments; its downloaded files are kept too. Remote text edits can
+land while the local file references and confirmed absolute mentions stay
+on their owner. Local notes missing from the incoming manifest can be
+published again on the next local save. Removing metadata does not make the adapter delete an
+unmatched local attachment file; the owning routes clean up during a local
+save or discard. If a device discards a draft before opening its pending
+attachments, only a device that had materialized those bodies can send
+their tombstones with the current engine.
+
+The shared draft store imports metadata and bodies through `importItem`
+under the route save queue, and publishes change and open signals. The
+composer still needs to show skipped and pending attachment notices, and
+the Account page needs the per-kind toggles, first-sync choice and skipped
+lists. The existing sync status, kinds and first-sync HTTP routes serve
+those controls.

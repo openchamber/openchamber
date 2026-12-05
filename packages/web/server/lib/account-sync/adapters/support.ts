@@ -53,6 +53,16 @@ export const createLock = () => {
 
 const isMissing = (error: Error) => 'code' in error && error.code === 'ENOENT';
 
+export const fileStamp = async (file: string): Promise<string> => {
+  try {
+    const stat = await fs.stat(file);
+    return `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+  } catch (error) {
+    if (error instanceof Error && isMissing(error)) return '';
+    throw error;
+  }
+};
+
 export const readOptionalFile = async (file: string): Promise<Uint8Array | null> => {
   try {
     return new Uint8Array(await fs.readFile(file));

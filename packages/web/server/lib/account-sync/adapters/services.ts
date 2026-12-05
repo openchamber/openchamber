@@ -4,6 +4,8 @@ import type { createProjectContextRuntime } from '../../project-context/runtime.
 import type { ProjectIdentityRuntime } from '../../project-identity/runtime.js';
 import type { createProjectConfigRuntime } from '../../projects/project-config.js';
 import type { createScheduledTasksRuntime } from '../../scheduled-tasks/runtime.js';
+import type { createSessionDraftsStore } from '../../session-drafts/routes.js';
+import type { SessionFoldersStore } from '../../session-folders/store.js';
 import type { createSettingsRuntime } from '../../settings/settings-runtime.js';
 import type { createThemeRuntime } from '../../appearance/theme-runtime.js';
 import type { createMagicPromptRuntime } from '../../magic-prompts/runtime.js';
@@ -12,6 +14,7 @@ import type { DirtyHint } from '../contracts.js';
 
 export type AccountSyncServices = {
   dataDir: string;
+  deviceId: string;
   homeDir: string;
   openCodeConfigDir: string;
   openchamberVersion: string;
@@ -29,4 +32,6 @@ export type AccountSyncServices = {
   projectConfigRuntime: ReturnType<typeof createProjectConfigRuntime>;
   scheduledTasksRuntime: Pick<ReturnType<typeof createScheduledTasksRuntime>, 'syncProject' | 'syncAllProjects'>;
   deviceId: string;
+  sessionFoldersStore: SessionFoldersStore;
+  sessionDraftsStore: ReturnType<typeof createSessionDraftsStore>;
 };

@@ -167,3 +167,24 @@ ignores `collapsedFolderIds` in the file, which only older clients still read
 and write. A whole copy keeps the writer's state for the folders it sent and
 another device's entries only for folders the writer did not send, so expanding
 a folder is not undone by a copy that still has it collapsed.
+
+### Account sync imports
+
+`importSnapshot` reads and commits under the same queue as user changes. Its
+planner can check item revisions and decide what to import before the atomic
+write. Imports preserve folder ids and creation times, advance the snapshot
+revision, and leave the device's collapsed state in place. The normal route
+broadcast follows the write. `subscribe` also signals the adapter and includes
+a user hint for HTTP edits.
+
+`sessionSources` records the originating device beside each synced session
+id, including sessions that do not exist on this server. An assignment can
+carry the source id to another folder. `folderOrder` can name ids whose
+individual objects have yet to arrive; the store keeps the order with the
+scope while the adapter applies those objects.
+
+`mergedFolderIds` stores sibling redirects with the surviving folder.
+`readTargetResolver` applies the redirects to draft targets on read; it
+does not rewrite the draft or its sync revision. `retainScopes` lets the
+adapter keep already bound checkout scopes on disk when the project
+leaves this server's sidebar. Explicit folder deletes still apply.

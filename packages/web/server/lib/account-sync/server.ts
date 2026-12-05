@@ -225,5 +225,5 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     });
   };
 
-  return { start, stop, registerRoutes, status: () => engine?.status() ?? null };
+  return { start, stop, registerRoutes, pull: (namespace: string) => engine?.syncNamespace(namespace, 'pull-only'), status: () => engine?.status() ?? null };
 };

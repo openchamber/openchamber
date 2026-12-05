@@ -1,5 +1,5 @@
 import { isRecord } from '../shared/guards.js';
-import { TOMBSTONE_TTL_MS, applyFolderChanges } from './folder-changes.js';
+import { TOMBSTONE_TTL_MS, applyFolderChanges, folderAliases, joinSiblingFolders, resolveFolderAlias } from './folder-changes.js';
 import type {
   FolderChange,
   FolderSnapshot,
@@ -38,6 +38,10 @@ const isSessionFolder = (folder: unknown): folder is SessionFolder => (
   && 'createdAt' in folder && typeof folder.createdAt === 'number'
   && Number.isFinite(folder.createdAt)
   && (!('parentId' in folder) || folder.parentId === undefined || folder.parentId === null || typeof folder.parentId === 'string')
+  && (!('sessionSources' in folder) || folder.sessionSources === undefined
+    || (isObjectRecord(folder.sessionSources) && Object.values(folder.sessionSources).every(isSessionId)))
+  && (!('mergedFolderIds' in folder) || folder.mergedFolderIds === undefined
+    || (Array.isArray(folder.mergedFolderIds) && folder.mergedFolderIds.every(isSessionId)))
 );
 
 const isSessionFolderList = (value: unknown): value is SessionFolder[] => (
@@ -62,6 +66,8 @@ export const isStoredFolderSnapshot = (snapshot: unknown): snapshot is StoredFol
   && 'collapsedFolderIds' in snapshot && Array.isArray(snapshot.collapsedFolderIds)
   && snapshot.collapsedFolderIds.every(isSessionId)
   && (!('deletedFolderIds' in snapshot) || isFolderTombstones(snapshot.deletedFolderIds))
+  && (!('folderOrder' in snapshot) || snapshot.folderOrder === undefined || (isObjectRecord(snapshot.folderOrder)
+    && Object.values(snapshot.folderOrder).every((order) => Array.isArray(order) && order.every(isSessionId))))
 );
 
 const EMPTY_SNAPSHOT: FolderSnapshot = Object.freeze({ version: 1, foldersMap: {}, collapsedFolderIds: [], updatedAt: 0 });
@@ -103,10 +109,7 @@ const mergeSnapshots = (current: StoredFolderSnapshot, incoming: StoredFolderSna
       const twin = twinId !== undefined && twinId !== folder.id ? foldersById.get(twinId) : undefined;
       if (twinId !== undefined && twin !== undefined) {
         foldersById.delete(twinId);
-        foldersById.set(folder.id, {
-          ...folder,
-          sessionIds: [...new Set([...twin.sessionIds, ...folder.sessionIds])],
-        });
+        foldersById.set(folder.id, joinSiblingFolders(twin, folder, folder));
         continue;
       }
       foldersById.set(folder.id, folder);
@@ -136,7 +139,7 @@ const mergeSnapshots = (current: StoredFolderSnapshot, incoming: StoredFolderSna
     hasFiniteRevision(current.updatedAt) ? current.updatedAt : 0,
     hasFiniteRevision(incoming.updatedAt) ? incoming.updatedAt : 0,
   );
-  return { version: 1, foldersMap: mergedScopes, collapsedFolderIds, deletedFolderIds, updatedAt };
+  return { ...current, foldersMap: mergedScopes, collapsedFolderIds, deletedFolderIds, updatedAt };
 };
 
 const isMissingFileError = (error: unknown): error is { code: 'ENOENT' } => (
@@ -167,7 +170,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
       if (isMissingFileError(error)) return null;
       throw error;
     });
-    if (!currentRaw) return EMPTY_SNAPSHOT;
+    if (currentRaw === null) return EMPTY_SNAPSHOT;
     try {
       const parsed: unknown = JSON.parse(currentRaw);
       return isStoredFolderSnapshot(parsed) ? parsed : null;
@@ -195,7 +198,13 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     return pending;
   };
 
-  const announce = (updatedAt: number) => {
+  const listeners = new Set<(origin?: 'user') => void>();
+  const retainedScopeChecks = new Set<(scope: string) => Promise<boolean>>();
+  const notify = (origin?: 'user') => {
+    for (const listener of listeners) listener(origin);
+  };
+  const announce = (updatedAt: number, origin?: 'user') => {
+    notify(origin);
     try {
       onChanged(updatedAt);
     } catch {
@@ -208,7 +217,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
       if (isMissingFileError(error)) return null;
       throw error;
     });
-    if (!raw) {
+    if (raw === null) {
       return { version: 1, exists: false };
     }
     let parsed: unknown;
@@ -229,16 +238,29 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     return current;
   };
 
+  const respectRetainedScopes = async (changes: FolderChange[]): Promise<FolderChange[]> => {
+    if (retainedScopeChecks.size === 0) return changes;
+    return Promise.all(changes.map(async (change) => {
+      if (change.type !== 'forget-scopes') return change;
+      const scopeKeys = [];
+      for (const scope of change.scopeKeys) {
+        const keep = await Promise.all([...retainedScopeChecks].map((check) => check(scope)));
+        if (!keep.includes(true)) scopeKeys.push(scope);
+      }
+      return { ...change, scopeKeys };
+    }));
+  };
+
   const applyChanges = (changes: FolderChange[]) => serialize(async () => {
     const current = await readCurrentNullable();
     if (!current) throw new SessionFoldersError('Stored session folders are malformed', 500);
-    const { snapshot, changed } = applyFolderChanges(current, changes, now());
+    const { snapshot, changed } = applyFolderChanges(current, await respectRetainedScopes(changes), now());
     if (changed) {
       if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > MAX_SESSION_FOLDERS_BODY_BYTES) {
         throw new SessionFoldersError('Session folders too large', 413);
       }
       await writeSnapshot(snapshot);
-      announce(snapshot.updatedAt);
+      announce(snapshot.updatedAt, 'user');
     }
     return { snapshot, changed, exists: changed || current !== EMPTY_SNAPSHOT };
   });
@@ -253,7 +275,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     if (changes.length === 0) {
       return { snapshot: current, changed: false, value };
     }
-    const { snapshot, changed } = applyFolderChanges(current, changes, timestamp);
+    const { snapshot, changed } = applyFolderChanges(current, await respectRetainedScopes(changes), timestamp);
     if (changed) {
       if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > MAX_SESSION_FOLDERS_BODY_BYTES) {
         throw new SessionFoldersError('Session folders too large', 413);
@@ -272,9 +294,38 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
       ? { ...merged, updatedAt: Math.max(merged.updatedAt, now(), (hasFiniteRevision(current.updatedAt) ? current.updatedAt : 0) + 1) }
       : merged;
     await writeSnapshot(outgoing);
-    if (changed) announce(outgoing.updatedAt);
+    if (changed) announce(outgoing.updatedAt, 'user');
+    else if (JSON.stringify(current.deletedFolderIds) !== JSON.stringify(outgoing.deletedFolderIds)) notify('user');
     return { snapshot: outgoing, changed };
   });
+
+  const importSnapshot = <T,>(plan: (current: StoredFolderSnapshot, timestamp: number) => {
+    snapshot: StoredFolderSnapshot;
+    value: T;
+  } | Promise<{ snapshot: StoredFolderSnapshot; value: T }>) => serialize(async () => {
+    const current = await readCurrent();
+    const timestamp = now();
+    const { snapshot, value } = await plan(current, timestamp);
+    if (snapshot === current) return value;
+    const updatedAt = Math.max(timestamp, (hasFiniteRevision(current.updatedAt) ? current.updatedAt : 0) + 1);
+    if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > MAX_SESSION_FOLDERS_BODY_BYTES) {
+      throw new SessionFoldersError('Session folders too large', 413);
+    }
+    await writeSnapshot({ ...snapshot, updatedAt });
+    announce(updatedAt);
+    return value;
+  });
+
+  const readTargetResolver = async () => {
+    const snapshot = await readCurrent();
+    const aliasesByScope = new Map(Object.entries(snapshot.foldersMap).map(([scope, folders]) => [scope, folderAliases(folders)]));
+    return (directory: string, projectDirectory: string, target: string) => {
+      const currentScope = aliasesByScope.get(directory);
+      const fromDirectory = currentScope ? resolveFolderAlias(target, currentScope) : target;
+      const projectScope = aliasesByScope.get(projectDirectory);
+      return projectScope ? resolveFolderAlias(fromDirectory, projectScope) : fromDirectory;
+    };
+  };
 
   return {
     now,
@@ -283,6 +334,16 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     applyChanges,
     mutate,
     mergeWholeCopy,
+    importSnapshot,
+    readTargetResolver,
+    retainScopes(check: (scope: string) => Promise<boolean>) {
+      retainedScopeChecks.add(check);
+      return () => { retainedScopeChecks.delete(check); };
+    },
+    subscribe(listener: (origin?: 'user') => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
   };
 };
 
