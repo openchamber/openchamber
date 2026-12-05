@@ -22,6 +22,7 @@ export type PreparedItem = {
   hash: string | null;
   q: number;
   t: number;
+  generation: number;
   commit: CommitItem;
   envelope: Uint8Array;
 };
@@ -66,7 +67,7 @@ export const prepareOutgoing = async (
     } else {
       commit = { ...base, body: toBase64Url(sealed.envelope) };
     }
-    result.prepared.push({ key: entry.key, hash: entry.hash, q, t: entry.t, commit, envelope: sealed.envelope });
+    result.prepared.push({ key: entry.key, hash: entry.hash, q, t: entry.t, generation: sealed.generation, commit, envelope: sealed.envelope });
   }
   return result;
 };

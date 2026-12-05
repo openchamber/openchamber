@@ -10,8 +10,10 @@ owns the routes under `/api/openchamber-account` and the
 `openchamber:account.changed` UI event. The UI side is
 `packages/ui/src/lib/account` and `stores/useOpenChamberAccountStore.ts`; the
 phone app keeps its own account there (`phoneAccount.ts`) and does not use
-these routes. Later account features (instance heartbeat, sync, push) build on
-the stored credential; they are not here yet.
+these routes. Account storage (`account-keys`, `account-sync`) gets the stored
+credentials through `credentials()`, which is server-side only and empty while
+accounts are unavailable, and hears about every sign-out through `onSignedOut`
+so the account's keys and sync state leave the machine with it.
 
 ## Invariants
 

@@ -18,6 +18,8 @@ It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte
 - Outgoing deletes over the guard (more than 10 and 30 percent of live objects, or more than 100) pause the push until `confirmDeletes` is called with the token of that exact set.
 - `secrets` and `ssh-keys` sync only when policy allows `accountSyncSecrets`; nothing syncs when `accountSync` is off. The engine checks this, not the adapter.
 - A round never throws to its caller: failures become the namespace's `error` in status.
+- A commit refused with `generation_stale` or `423 rotation_required` asks the keys for a refresh, which runs or waits for the rotation, and retries the round.
+- After a rotation a full round uploads again, unchanged, the synced items that are still under an older generation, at most 200 a round, and at once any the new cutover manifest does not list as this device has them. History objects are never re-encrypted.
 
 ## Decisions
 
@@ -33,9 +35,9 @@ Memory, notes, todos and plans upload only when no session runs, yet they must s
 
 A remote object for a key this device never saw needs a scope before it is applied or deferred, and the logical key's first component is not the scope for every kind. The adapter knows its own key layout.
 
-### Why `@openchamber/account-core` is a dev dependency of the web package for now
+### Why `@openchamber/account-core` is copied into the server build
 
-Nothing reachable from the server entry imports this module yet, and the published `@openchamber/web` cannot depend on a private workspace package. When the engine is wired into the running server, account-core has to ship with it (bundled into the server build or published); that decision comes with the wiring.
+The published `@openchamber/web` cannot depend on a private workspace package, and the desktop app bundles the server with every package left external. `build:server` compiles account-core and copies its `dist` to `build/server/vendor/account-core`, then points the built server's imports at that copy (`scripts/build-server.mjs`). npm, the desktop bundle, Docker and Nix all ship `build/`, so none of them needs anything of its own; in development the server imports the workspace package as usual. Publishing account-core instead would make the formats a public package before the account direction is announced.
 
 ### Why the fake server lives here
 

@@ -106,6 +106,7 @@ export const pullRemote = async (
     if (verdict.seen) continue;
     const record: RemoteRecord = {
       version: item.version, q: result.header.q, digest: result.digest, deleted: result.header.del, t: result.header.t, device: result.header.d,
+      generation: result.generation,
     };
     if (result.header.k === RESERVED_KEYS.state && result.item) {
       const parsed = engineStateSchema.safeParse(JSON.parse(Buffer.from(result.item.body).toString('utf8')));

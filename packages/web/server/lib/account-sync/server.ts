@@ -1,17 +1,19 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import type { ChannelMessage } from '@openchamber/account-core';
 import express from 'express';
 import { z } from 'zod';
 
 import type { Application } from '../shared/http-contracts.js';
+import { fetchWithOutboundProxy } from '../outbound-proxy.js';
 import { createSyncChannel } from './channel.js';
 import { nodeCompression } from './compression.js';
-import type { ItemBody, SyncAdapter, SyncPolicy } from './contracts.js';
+import type { ItemBody, KeyAccess, SyncAdapter, SyncPolicy, SyncTransport } from './contracts.js';
 import { createKeyringKeyAccess, readDevSyncConfig } from './dev-keys.js';
 import { createSyncEngine, SECRET_NAMESPACES, type SyncEngine } from './engine.js';
 import { createSyncScheduler } from './scheduler.js';
-import { writeFileDurable } from './state-store.js';
+import { createSyncStateStore, writeFileDurable } from './state-store.js';
 import type { SyncStatusSnapshot } from './status.js';
 import { createHttpSyncTransport } from './transport.js';
 
@@ -23,8 +25,15 @@ export type AccountSyncServerOptions = {
   isIdle: () => boolean;
   broadcast: (event: { type: string; properties: { status: SyncStatusSnapshot } }) => void;
   readPolicy: () => SyncPolicy;
+  keys?: AccountKeysProvider;
   env?: NodeJS.ProcessEnv;
   logger?: Pick<Console, 'warn' | 'info'>;
+};
+
+export type AccountKeysProvider = {
+  onKeys(listener: (accountId: string, keys: KeyAccess | null) => void): () => void;
+  onChannel(listener: (accountId: string, message: ChannelMessage | { t: 'open' }) => void): () => void;
+  syncCredential(): { accountId: string; apiUrl: string; token: string } | null;
 };
 
 const kindsSchema = z.record(z.string(), z.boolean());
@@ -39,13 +48,22 @@ const unrefTimer = (callback: () => void, ms: number) => {
   return () => clearTimeout(handle);
 };
 
+export const SYNC_TEST_DIR_ENV = 'OPENCHAMBER_ACCOUNT_SYNC_TEST_DIR';
+
+const testAdapters = async (env: NodeJS.ProcessEnv): Promise<SyncAdapter[]> => {
+  const dir = (env[SYNC_TEST_DIR_ENV] ?? '').trim();
+  if (!dir) return [];
+  const support: { createFolderAdapter: (root: string, hooks: Record<string, never>, namespace: string) => SyncAdapter } =
+    await import(new URL('./test-support/folder-adapter.js', import.meta.url).href);
+  return [support.createFolderAdapter(dir, {}, 'sync-test')];
+};
+
 export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
   const logger = options.logger ?? console;
   const kindsFile = path.join(options.dataDir, 'account-sync', 'kinds.json');
   let kinds: KindSwitches = {};
   let engine: SyncEngine | null = null;
   let adapters: SyncAdapter[] = [];
-  let stops: (() => void)[] = [];
   let scheduler: ReturnType<typeof createSyncScheduler> | null = null;
 
   const kindEnabled = (namespace: string) => kinds[namespace] ?? !OFF_BY_DEFAULT.has(namespace);
@@ -59,15 +77,33 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     }
   };
 
-  const start = async () => {
-    const config = readDevSyncConfig(options.env);
-    if (!config) return;
+  type Running = { accountId: string | null; incarnation: string; stop: () => void; requestPull: (namespace?: string) => void };
+  let running: Running | null = null;
+  let stopKeys: (() => void) | null = null;
+
+  const stopEngine = () => {
+    running?.stop();
+    running = null;
+    engine = null;
+    scheduler = null;
+  };
+
+  const retireOldState = async (keys: KeyAccess) => {
+    const store = createSyncStateStore(options.dataDir, keys.keyspace);
+    const existing = await store.readEngine().catch(() => null);
+    if (existing && existing.incarnation !== keys.incarnation) {
+      await fs.rename(store.root, `${store.root}.reset-${Date.now()}`).catch((error) => logger.warn(`[account-sync] could not move old sync state aside: ${error instanceof Error ? error.message : error}`));
+    }
+  };
+
+  const startEngine = async (keys: KeyAccess, transport: SyncTransport, channelUrl: string | null, token: () => Promise<string>, accountId: string | null) => {
+    stopEngine();
     await loadKinds();
-    adapters = options.adapters();
-    const transport = createHttpSyncTransport({ baseUrl: config.url, token: async () => config.token });
-    engine = createSyncEngine({
+    await retireOldState(keys);
+    adapters = [...options.adapters(), ...await testAdapters(options.env ?? process.env)];
+    const nextEngine = createSyncEngine({
       dataDir: options.dataDir,
-      keys: createKeyringKeyAccess(config.deviceId, config.keyring),
+      keys,
       transport,
       compression: nodeCompression,
       adapters,
@@ -75,29 +111,72 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       kindEnabled,
       onStatus: (status) => options.broadcast({ type: 'openchamber:account-sync-changed', properties: { status } }),
     });
-    const running = engine;
-    const nextScheduler = createSyncScheduler({ engine: running, adapters, isIdle: options.isIdle, schedule: unrefTimer });
+    engine = nextEngine;
+    const nextScheduler = createSyncScheduler({ engine: nextEngine, adapters, isIdle: options.isIdle, schedule: unrefTimer });
     scheduler = nextScheduler;
-    const channel = createSyncChannel({
-      url: `${config.url.replace(/^http/, 'ws')}/v1/account/channel`,
-      token: async () => config.token,
-      onMessage: (message) => {
-        if (message.t === 'sync') nextScheduler.requestPull(message.namespace);
-      },
-      onOpen: () => nextScheduler.requestPull(),
-    });
-    stops = adapters.map((adapter) => adapter.watch((hint) => nextScheduler.markDirty(adapter.namespace, hint)));
+    const stops = adapters.map((adapter) => adapter.watch((hint) => nextScheduler.markDirty(adapter.namespace, hint)));
+    if (channelUrl) {
+      const channel = createSyncChannel({
+        url: channelUrl,
+        token,
+        onMessage: (message) => {
+          if (message.t === 'sync') nextScheduler.requestPull(message.namespace);
+        },
+        onOpen: () => nextScheduler.requestPull(),
+      });
+      channel.start();
+      stops.push(() => channel.stop());
+    }
     nextScheduler.start();
-    channel.start();
-    stops.push(() => channel.stop(), () => nextScheduler.stop());
-    logger.info(`[account-sync] syncing ${adapters.map((adapter) => adapter.namespace).join(', ')} with ${config.url}`);
+    stops.push(() => nextScheduler.stop());
+    running = { accountId, incarnation: keys.incarnation, stop: () => { for (const run of stops) run(); }, requestPull: (namespace) => nextScheduler.requestPull(namespace) };
+    logger.info(`[account-sync] syncing ${adapters.map((adapter) => adapter.namespace).join(', ')}`);
+  };
+
+  const start = async () => {
+    const config = readDevSyncConfig(options.env);
+    if (config) {
+      const transport = createHttpSyncTransport({ baseUrl: config.url, token: async () => config.token });
+      await startEngine(createKeyringKeyAccess(config.deviceId, config.keyring), transport, `${config.url.replace(/^http/, 'ws')}/v1/account/channel`, async () => config.token, null);
+      return;
+    }
+    const provider = options.keys;
+    if (!provider) return;
+    const offChannel = provider.onChannel((accountId, message) => {
+      if (!running || running.accountId !== accountId) return;
+      if (message.t === 'sync') running.requestPull(message.namespace);
+      if (message.t === 'open') running.requestPull();
+    });
+    const offKeys = provider.onKeys((accountId, keys) => {
+      const credential = provider.syncCredential();
+      if (!credential || credential.accountId !== accountId) {
+        if (running?.accountId === accountId) stopEngine();
+        return;
+      }
+      if (!keys) {
+        if (running?.accountId === accountId) stopEngine();
+        return;
+      }
+      if (running?.accountId === accountId && running.incarnation === keys.incarnation) return;
+      const transport = createHttpSyncTransport({ baseUrl: credential.apiUrl, token: async () => credential.token, fetchImpl: fetchWithOutboundProxy });
+      void startEngine(keys, transport, null, async () => credential.token, accountId)
+        .catch((error) => logger.warn(`[account-sync] not started: ${error instanceof Error ? error.message : error}`));
+    });
+    stopKeys = () => {
+      offChannel();
+      offKeys();
+    };
   };
 
   const stop = () => {
-    for (const run of stops) run();
-    stops = [];
-    engine = null;
-    scheduler = null;
+    stopKeys?.();
+    stopKeys = null;
+    stopEngine();
+  };
+
+  const forgetKeyspace = async (keyspace: string) => {
+    if (running && engine && running.accountId !== null && `acct:${running.accountId}` === keyspace) stopEngine();
+    await fs.rm(createSyncStateStore(options.dataDir, keyspace).root, { recursive: true, force: true });
   };
 
   const jsonBody = express.json({ limit: '64kb' });
@@ -155,5 +234,5 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     });
   };
 
-  return { start, stop, registerRoutes, status: () => engine?.status() ?? null };
+  return { start, stop, registerRoutes, forgetKeyspace, status: () => engine?.status() ?? null };
 };

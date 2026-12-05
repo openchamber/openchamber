@@ -147,7 +147,10 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     }
     await checkpoint('scanned', namespace);
 
+    const cutoverBefore = state.cutover?.generation ?? 0;
+    const generationBefore = options.keys.currentGeneration();
     const pulled = await pullRemote(options.transport, codec, namespace, state, () => options.keys.currentGeneration());
+    if (options.keys.currentGeneration() !== generationBefore) return 'retry';
     await checkpoint('pulled', namespace);
     const pendingRemovals = new Set<string>();
     if (pulled.retired) {
@@ -350,6 +353,9 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       item.fingerprint = scan.fingerprint || null;
       item.revision = scan.revision;
     }
+    if (mode === 'full') {
+      for (const key of reencryptCandidates(state, cutoverBefore, options.keys.currentGeneration())) outgoing.add(key);
+    }
     for (const key of outgoing) {
       const item = state.items[key];
       if (item && item.status !== 'needs-update' && item.status !== 'conflict') item.status = 'dirty';
@@ -419,7 +425,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       } catch (error) {
         await saveNamespace(adapter, state);
         if (error instanceof SyncTransportError && error.code === 'version_conflict') return 'retry';
-        if (error instanceof SyncTransportError && error.code === 'generation_stale') {
+        if (error instanceof SyncTransportError && (error.code === 'generation_stale' || error.code === 'rotation_required')) {
           await options.keys.refresh();
           return 'retry';
         }
@@ -430,7 +436,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
         const item = state.items[entry.key];
         if (!item) continue;
         const local = entry.hash === null ? null : await readLocal(entry.key);
-        item.remote = { version, q: entry.q, digest: entry.commit.digest, deleted: entry.commit.deleted, t: entry.t, device: options.keys.deviceId };
+        item.remote = { version, q: entry.q, digest: entry.commit.digest, deleted: entry.commit.deleted, t: entry.t, device: options.keys.deviceId, generation: entry.generation };
         item.pendingRemote = null;
         item.baseHash = entry.hash;
         item.status = 'synced';
@@ -525,6 +531,22 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       await store.writeNamespace(namespace, state);
     }),
   };
+};
+
+const REENCRYPT_PER_ROUND = 200;
+
+const reencryptCandidates = (state: NamespaceState, cutoverBefore: number, generation: number): string[] => {
+  const picked: string[] = [];
+  const manifest = state.cutover && state.cutover.generation > cutoverBefore ? state.cutover : null;
+  for (const [key, item] of Object.entries(state.items)) {
+    const remote = item.remote;
+    if (isReservedKey(key) || item.status !== 'synced' || !remote || remote.deleted || item.localHash === null || item.localHash !== item.baseHash) continue;
+    if (remote.generation === undefined || remote.generation >= generation) continue;
+    const listed = manifest?.objects[item.oid];
+    const missing = manifest !== null && (!listed || listed[0] !== remote.q || listed[1] !== remote.digest);
+    if (missing || picked.length < REENCRYPT_PER_ROUND) picked.push(key);
+  }
+  return picked;
 };
 
 export class IncarnationChangedError extends Error {

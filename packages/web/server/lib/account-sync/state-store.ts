@@ -14,6 +14,7 @@ const remoteSchema = z.object({
   deleted: z.boolean(),
   t: z.number().int().min(0),
   device: z.string(),
+  generation: z.number().int().min(1).optional(),
 });
 export type RemoteRecord = z.infer<typeof remoteSchema>;
 
