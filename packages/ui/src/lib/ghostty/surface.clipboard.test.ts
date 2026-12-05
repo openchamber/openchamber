@@ -294,6 +294,22 @@ describe('Linux selection clipboard wiring', () => {
     expect(mouseData).toEqual(['browser paste']);
   });
 
+  test('a middle mousedown keeps the browser from moving focus off the terminal', async () => {
+    for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }]) {
+      const { surface: terminal } = await createSurface({ middleClickPaste: false });
+      const press = new MouseEvent('mousedown', {
+        bubbles: true, cancelable: true, button: 1, clientX: 8, clientY: 8, ...modifiers,
+      });
+      terminal.canvas.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+      terminal.dispose();
+      surface = null;
+      await dom?.happyDOM.close();
+      dom = null;
+      restoreGlobals();
+    }
+  });
+
   test('a browser TUI leaves a native middle-click paste alone', async () => {
     const { surface: terminal, mouseData } = await createSurface({ middleClickPaste: false });
     terminal.write('\x1b[?1000h');
