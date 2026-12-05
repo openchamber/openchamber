@@ -18,6 +18,16 @@ describe('buildSidebarWorkFacts', () => {
     expect(factsFor(session({})).folderId).toBe('folder');
   });
 
+  test('a session with more children than one call takes arguments still reads', () => {
+    const root = session({});
+    const child: Session = { ...root, id: 'child', parentID: 's1', cost: 2 };
+    const facts = buildSidebarWorkFacts(
+      { kind: 'session', key: 'session:s1', projectId: 'p', rootSessionId: 's1' },
+      { sessionById: new Map([['s1', root], ['child', child]]), childrenMap: new Map([['s1', Array.from({ length: 1_000_000 }, () => child)]]), runKeyBySessionId: new Map(), live: EMPTY_SIDEBAR_LIVE_FACTS, planSessionIds: new Set(), folderByMember: new Map() },
+    );
+    expect(facts.kind).toBe('session');
+  });
+
   test('a session updated into a new record is read again', () => {
     const before = session({ openchamber: { kind: 'scheduled' } });
     expect(factsFor(before)).toMatchObject({ scheduled: true, lead: false, inWork: false });

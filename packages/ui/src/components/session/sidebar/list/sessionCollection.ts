@@ -232,6 +232,24 @@ const buildSidebarSessionStructure = ({
   };
 };
 
+export const withArchivedChildren = (
+  activeChildren: ReadonlyMap<string, Session[]>,
+  archivedSessions: readonly Session[],
+): Map<string, Session[]> => {
+  const children = new Map(activeChildren);
+  const extended = new Set<string>();
+  for (const session of archivedSessions) {
+    const parentID = session.parentID;
+    if (!parentID) continue;
+    if (!extended.has(parentID)) {
+      extended.add(parentID);
+      children.set(parentID, [...(activeChildren.get(parentID) ?? [])]);
+    }
+    children.get(parentID)?.push(session);
+  }
+  return children;
+};
+
 const EMPTY_PINNED_SESSION_IDS = new Set<string>();
 
 const orderSidebarSessionStructure = (
@@ -373,19 +391,10 @@ export const useSessionProjectCollection = ({
   const sessionById = React.useMemo(() => new Map(
     [...structure.sessions, ...archivedSessions].map((session) => [session.id, session]),
   ), [archivedSessions, structure.sessions]);
-  const childrenMap = React.useMemo(() => {
-    const children = new Map(ordering.childrenMap);
-    for (const session of archivedSessions) {
-      // SAFETY: OpenCode's session records carry parentID for sub-session
-      // hierarchy; the SDK's base Session type does not currently expose it.
-      const parentID = (session as Session & { parentID?: string | null }).parentID;
-      if (!parentID) continue;
-      const siblings = children.get(parentID) ?? [];
-      siblings.push(session);
-      children.set(parentID, siblings);
-    }
-    return children;
-  }, [archivedSessions, ordering.childrenMap]);
+  const childrenMap = React.useMemo(
+    () => withArchivedChildren(ordering.childrenMap, archivedSessions),
+    [archivedSessions, ordering.childrenMap],
+  );
   const nestedSessionIds = React.useMemo(() => {
     const nested = new Set<string>();
     for (const [parentId, children] of childrenMap) {
