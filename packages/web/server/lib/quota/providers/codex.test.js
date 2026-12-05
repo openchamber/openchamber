@@ -363,6 +363,16 @@ describe('Codex credential lookup across aliases', () => {
     expect(calls).toEqual(['Bearer oauth-token']);
   });
 
+  it('sends the token when the picked alias has a blank access beside it', async () => {
+    credentials.file = { codex: { ...oauthEntry('   '), token: 'codex-token' } };
+    const calls = captureAuthorization();
+
+    expect(isConfigured(credentials.file)).toBe(true);
+    await fetchQuota();
+
+    expect(calls).toEqual(['Bearer codex-token']);
+  });
+
   it('keeps the account id of the entry it picked', async () => {
     credentials.file = { openai: apiKeyEntry, codex: oauthEntry('oauth-token') };
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ rate_limit: null })));
