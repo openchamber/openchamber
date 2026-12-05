@@ -17,6 +17,7 @@ const save = (instance: typeof a, changes: Settings, surface = 'web') =>
 try {
   await save(a, { themeId: 'stand-nord', locale: 'uk', nativeNotificationsEnabled: true });
   await save(a, { fontSize: 120 }, 'mobile');
+  await save(b, { themeId: 'b-own-theme' });
   await a.syncNow('profile');
   await b.syncNow('profile');
   const firstStatus = await b.syncStatus();

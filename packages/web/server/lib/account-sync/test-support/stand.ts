@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { JsonObject, JsonValue } from '@openchamber/account-core';
+import type { JsonObject } from '@openchamber/account-core';
 
 import type { SyncPolicy } from '../contracts.js';
 import type { SyncStatusSnapshot } from '../status.js';
