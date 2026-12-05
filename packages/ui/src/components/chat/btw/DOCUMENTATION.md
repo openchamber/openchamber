@@ -2,13 +2,13 @@
 
 ## Ownership
 
-This module owns the `/btw` peek panel, its composer dock priority, and its parent-scoped live identity. Session creation, promotion, deletion, and inherited-history filtering belong to `@/lib/btw`; transient panel state belongs to `useBtwStore`.
+This module owns the `/btw` peek panel, its composer dock priority, and its parent-scoped live identity. Session creation, promotion, deletion, and inherited-history filtering belong to `@/lib/btw`; transient panel state belongs to `useBtwStore`. The transcript body is the shared `MessageList`; this module owns only the fork tail, the footer cards and the body height.
 
 ## Invariants
 
 - The main composer is also the BTW input. The panel docks above it on desktop and mobile and leaves it uncovered.
 - Panel identity comes from the parent's authoritative metadata and requires the linked fork to exist in the live stores. Deletion from another client or the sidebar removes the panel without separate deletion tracking. The fork's directory can be server-canonicalized.
-- Live data uses the fork's identity, and the transcript shows only messages after its inherited-history boundary.
+- Live data uses the fork's identity, and the transcript shows only messages after its inherited-history boundary. That tail is rendered through the shared `MessageList`, so the turn projection, activity fold, row window and live tail are the main chat's, not a panel copy.
 - Collapse returns the composer to the parent while the fork continues running. Promotion makes the fork a normal session and navigates to it. Destruction leaves the parent conversation untouched.
 - A collapsed panel yields the dock to a parent permission or question so the parent cannot wait on an invisible request.
 - Composer and popup Escape handlers have priority. The panel owner decides whether exiting cancels or collapses.
@@ -25,9 +25,13 @@ Live session readers return primitives, and the panel-state object keeps its ide
 
 Plumbing roles can trail an assistant message. Working-state completion follows the last conversation message so those records cannot hide an incomplete assistant turn.
 
-### Why content observation and not message-count effects
+### Why the shared MessageList and not a per-panel transcript
 
-Streaming grows an existing message without changing the record count, so tail following observes content size. Observation attaches when content becomes ready because the empty state has no message-list refs and stable refs alone do not rerun the effect.
+Rendering each tail message through `ChatMessage` skipped the main chat's turn projection: no phase group lines, no fold header, no row window, and the Activity setting never applied here. A per-panel copy would drift from every later change to the turn projection and activity view.
+
+The shared `MessageList` already owns streaming growth, the row window, the fold and tail scrolling. The panel supplies the tail records, the footer cards and the body height, and keeps its own at-end state: a streaming answer follows only while the reader is at the end, because the main chat itself never follows a running turn.
+
+The scroller is therefore the transcript's own, not a `ScrollableOverlay`: the panel keeps a native scrollbar with its gutter and has no edge fade, and the body carries `data-selection-menu-boundary` so the text selection menu still clamps and hides within the panel. Changing either means changing `MessageList`, not adding a wrapper here.
 
 ### Why measured mobile room and not a viewport-height cap
 
