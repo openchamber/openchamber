@@ -31,7 +31,7 @@ describe('ChatSettings', () => {
   let host: HTMLDivElement;
   let root: Root;
   let initialLargeTextPasteBehavior: ReturnType<typeof useUIStore.getState>['largeTextPasteBehavior'];
-  let initialSelectionApprovalText: string;
+  let initialSelectionQuickReplies: ReturnType<typeof useUIStore.getState>['selectionQuickReplies'];
   let globalDescriptors: Map<string, PropertyDescriptor | undefined>;
 
   // The tab strip measures itself, so it needs ResizeObserver too.
@@ -40,7 +40,7 @@ describe('ChatSettings', () => {
   beforeEach(async () => {
     windowInstance = new Window();
     initialLargeTextPasteBehavior = useUIStore.getState().largeTextPasteBehavior;
-    initialSelectionApprovalText = useUIStore.getState().selectionApprovalText;
+    initialSelectionQuickReplies = useUIStore.getState().selectionQuickReplies;
     globalDescriptors = new Map(globalNames.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
     Object.assign(globalThis, {
       window: windowInstance,
@@ -64,7 +64,7 @@ describe('ChatSettings', () => {
     try {
       await act(async () => root.unmount());
     } finally {
-      useUIStore.setState({ largeTextPasteBehavior: initialLargeTextPasteBehavior, selectionApprovalText: initialSelectionApprovalText });
+      useUIStore.setState({ largeTextPasteBehavior: initialLargeTextPasteBehavior, selectionQuickReplies: initialSelectionQuickReplies });
       useChatSettingsTabStore.setState({ tab: 'messages' });
       windowInstance.close();
       for (const [name, descriptor] of globalDescriptors) {
@@ -140,29 +140,39 @@ describe('ChatSettings', () => {
     }
   });
 
-  test('search reaches the approval text field and edits or clears its value', async () => {
+  test('search reaches the quick reply list and edits or removes an entry', async () => {
     const t = (key: I18nKey): string => key;
-    const result = buildSettingsSearchResults({ query: 'lgtm', runtimeCtx, t, getPageTitle: (page) => `${page}-page` })
-      .find((item) => item.id === 'chat.selection-approval-text');
+    const result = buildSettingsSearchResults({ query: 'explain more', runtimeCtx, t, getPageTitle: (page) => `${page}-page` })
+      .find((item) => item.id === 'chat.selection-quick-replies');
     expect(result?.page).toBe('chat');
-    expect(chatSettingsTabForSearchTarget('chat.selection-approval-text')).toBe('messages');
-    useChatSettingsTabStore.setState({ tab: 'messages' });
-    useUIStore.setState({ selectionApprovalText: 'Existing feedback' });
+    expect(chatSettingsTabForSearchTarget('chat.selection-quick-replies')).toBe('composer');
+    useChatSettingsTabStore.setState({ tab: 'composer' });
+    useUIStore.setState({ selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Existing feedback' }] });
     await act(async () => root.render(<I18nProvider><ChatSettings /></I18nProvider>));
 
-    const field = host.querySelector<HTMLInputElement>('[data-settings-item="chat.selection-approval-text"] input');
-    if (!field) throw new Error('Missing selection approval field');
+    const field = host.querySelector<HTMLInputElement>('[data-settings-item="chat.selection-quick-replies"] input[placeholder="Reply to insert"]');
+    if (!field) throw new Error('Missing selection quick reply field');
     expect(field.value).toBe('Existing feedback');
-    expect(field.placeholder).toBe('Sounds good');
+    expect(field.placeholder).toBe('Reply to insert');
     const setValue = Object.getOwnPropertyDescriptor(windowInstance.HTMLInputElement.prototype, 'value')?.set;
     if (!setValue) throw new Error('Missing input value setter');
-    for (const value of ['Ship this', '']) {
-      await act(async () => {
-        setValue.call(field, value);
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      expect(useUIStore.getState().selectionApprovalText).toBe(value);
-      expect(field.value).toBe(value);
-    }
+    await act(async () => {
+      setValue.call(field, 'Ship this');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'thumb-up', prompt: 'Ship this' }]);
+
+    const add = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-item="chat.selection-quick-replies"] button')]
+      .find((button) => button.textContent?.includes('Add quick reply'));
+    if (!add) throw new Error('Missing add quick reply action');
+    await act(async () => add.click());
+    expect(useUIStore.getState().selectionQuickReplies).toHaveLength(2);
+    await act(async () => add.click());
+    expect(useUIStore.getState().selectionQuickReplies).toHaveLength(2);
+
+    const remove = host.querySelector<HTMLButtonElement>('[data-settings-item="chat.selection-quick-replies"] button[aria-label="Remove quick reply 1"]');
+    if (!remove) throw new Error('Missing remove quick reply action');
+    await act(async () => remove.click());
+    expect(useUIStore.getState().selectionQuickReplies).toEqual([{ icon: 'question', prompt: '' }]);
   });
 });
