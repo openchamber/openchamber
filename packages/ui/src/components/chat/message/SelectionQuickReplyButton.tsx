@@ -61,10 +61,9 @@ export function SelectionQuickReplyButton({ reply, mobile, getSelection, onSucce
         onClick={replyToSelection}
         aria-label={prompt}
         title={prompt}
-        className="flex min-w-0 items-center gap-2 rounded-xl bg-foreground/[0.04] px-3 py-2.5 text-start text-sm font-medium leading-tight text-foreground transition-opacity duration-150 active:opacity-80"
+        className="flex h-10 w-10 items-center justify-center rounded-full bg-foreground/[0.04] text-foreground transition-opacity duration-150 active:opacity-80"
       >
-        <Icon name={reply.icon} className="h-5 w-5 flex-shrink-0" />
-        <span className="line-clamp-2 min-w-0 break-words">{prompt}</span>
+        <Icon name={reply.icon} className="h-5 w-5" />
       </button>
     );
   }
