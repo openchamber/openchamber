@@ -463,7 +463,7 @@ const uiStorePersistOptions = {
     codeBlockLineWrap: state.codeBlockLineWrap,
     tableCellWrap: state.tableCellWrap,
     copyMessagesAsPlainText: state.copyMessagesAsPlainText,
-    selectionApprovalText: state.selectionApprovalText,
+    selectionQuickReplies: state.selectionQuickReplies,
     showToolFileIcons: state.showToolFileIcons,
     showTurnChangedFiles: state.showTurnChangedFiles,
     keepEarlierReplies: state.keepEarlierReplies,

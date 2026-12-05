@@ -701,7 +701,7 @@ describe('TextSelectionMenu render subscriptions', () => {
     containerRef.current = null;
   });
 
-  test('desktop approval adds one anchored quote to its pinned composer and preserves pending input', async () => {
+  test('desktop quick reply adds one anchored quote with its own prompt to its pinned composer and preserves pending input', async () => {
     const host = document.createElement('div');
     const frame = document.createElement('iframe');
     host.append(frame);
@@ -723,7 +723,10 @@ describe('TextSelectionMenu render subscriptions', () => {
     if (!identity) throw new Error('Missing draft identity');
     const controller = createMobileCommentDraftController();
     try {
-      useUIStore.setState({ isMobile: false, selectionApprovalText: '   ' });
+      useUIStore.setState({
+        isMobile: false,
+        selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Sounds good' }, { icon: 'question', prompt: 'Explain more' }],
+      });
       await render(true, controller, true);
       controller.setScope({ runtimeKey: getRuntimeKey(), ...target });
       useInputStore.getState().setPendingInputText('Keep my draft', 'append', target.sessionKey);
@@ -735,13 +738,13 @@ describe('TextSelectionMenu render subscriptions', () => {
       const existing = useInlineCommentDraftStore.getState().getDrafts(target)[0];
       const anchor = { text: 'picked', prefix: 'before ', suffix: ' after', start: 7 };
       await act(async () => dispatchFrameSelection(frame, { text: 'picked', anchor, rect: { top: 40, left: 80, width: 100, height: 20 } }));
-      const button = document.querySelector<HTMLButtonElement>('[aria-label="Approve selection"]');
-      if (!button) throw new Error('Missing approval action');
+      const button = document.querySelector<HTMLButtonElement>('[aria-label="Explain more"]');
+      if (!button) throw new Error('Missing quick reply action');
       await act(async () => { button.click(); button.click(); });
       const quotes = useInlineCommentDraftStore.getState().getDrafts(target);
       expect(quotes).toHaveLength(2);
       expect(quotes[0]).toBe(existing);
-      expect(quotes[1]).toMatchObject({ source: 'chat-quote', sessionKey: target.sessionKey, fileLabel: 'message-1', code: 'picked', text: 'Sounds good', anchor });
+      expect(quotes[1]).toMatchObject({ source: 'chat-quote', sessionKey: target.sessionKey, fileLabel: 'message-1', code: 'picked', text: 'Explain more', anchor });
       expect(useInlineCommentDraftStore.getState().getDrafts({ directory, sessionKey: column.sessionId })).toEqual([]);
       expect(useInputStore.getState().pendingInputText).toBe('Keep my draft');
       expect(useInputStore.getState().getAttachedFiles(identity)).toBe(files);
@@ -749,17 +752,17 @@ describe('TextSelectionMenu render subscriptions', () => {
       expect(focus.mock.calls).toHaveLength(1);
       expect(send.mock.calls).toEqual([]);
       expect(queue.mock.calls).toEqual([]);
-      expect(document.querySelector('[aria-label="Approve selection"]')).toBeNull();
+      expect(document.querySelector('[aria-label="Explain more"]')).toBeNull();
     } finally {
       focus.mockRestore();
       send.mockRestore();
       queue.mockRestore();
       useLinkedReferenceDrafts.setState({ drafts: linkedDrafts });
-      await act(async () => useUIStore.setState({ isMobile: settings.isMobile, selectionApprovalText: settings.selectionApprovalText }));
+      await act(async () => useUIStore.setState({ isMobile: settings.isMobile, selectionQuickReplies: settings.selectionQuickReplies }));
     }
   });
 
-  test('approval preserves the selection when the composer target or attachment is unavailable', async () => {
+  test('a quick reply preserves the selection when the composer target or attachment is unavailable', async () => {
     const host = document.createElement('div');
     const frame = document.createElement('iframe');
     host.append(frame);
@@ -777,8 +780,8 @@ describe('TextSelectionMenu render subscriptions', () => {
       await act(async () => dispatchFrameSelection(frame, {
         text: 'picked', rect: { top: 40, left: 80, width: 100, height: 20 }, clear: () => { cleared += 1; },
       }));
-      const button = document.querySelector<HTMLButtonElement>('[aria-label="Approve selection"]');
-      if (!button) throw new Error('Missing approval action');
+      const button = document.querySelector<HTMLButtonElement>('[aria-label="Sounds good"]');
+      if (!button) throw new Error('Missing quick reply action');
 
       await act(async () => button.click());
       controller.setScope({ runtimeKey: 'another-runtime', ...target });
@@ -789,14 +792,14 @@ describe('TextSelectionMenu render subscriptions', () => {
 
       expect(error.mock.calls).toHaveLength(3);
       expect(cleared).toBe(0);
-      expect(document.querySelector('[aria-label="Approve selection"]')).not.toBeNull();
+      expect(document.querySelector('[aria-label="Sounds good"]')).not.toBeNull();
       expect(useInlineCommentDraftStore.getState().getDrafts(target)).toEqual([]);
 
       useInlineCommentDraftStore.setState({ addDraft });
       await act(async () => button.click());
       expect(useInlineCommentDraftStore.getState().getDrafts(target)).toHaveLength(1);
       expect(cleared).toBe(1);
-      expect(document.querySelector('[aria-label="Approve selection"]')).toBeNull();
+      expect(document.querySelector('[aria-label="Sounds good"]')).toBeNull();
     } finally {
       useInlineCommentDraftStore.setState({ addDraft });
       error.mockRestore();
@@ -805,7 +808,7 @@ describe('TextSelectionMenu render subscriptions', () => {
     }
   });
 
-  test('mobile approval attaches custom text to its BTW composer without sending or focusing the editor', async () => {
+  test('mobile quick reply attaches its custom text to its BTW composer without sending or focusing the editor', async () => {
     const host = document.createElement('div');
     const frame = document.createElement('iframe');
     host.append(frame);
@@ -824,14 +827,14 @@ describe('TextSelectionMenu render subscriptions', () => {
     const controller = createMobileCommentDraftController();
     const target = { directory, sessionKey: 'mobile-btw' };
     try {
-      useUIStore.setState({ isMobile: true, selectionApprovalText: '  Ship this  ' });
+      useUIStore.setState({ isMobile: true, selectionQuickReplies: [{ icon: 'thumb-up', prompt: '  Ship this  ' }] });
       await render(true, controller);
       controller.setScope({ runtimeKey: getRuntimeKey(), ...target });
       await act(async () => store().setState({ session_status: { [sessionId]: { type: 'busy' } } }));
       const anchor = { text: 'picked', prefix: '', suffix: '', start: 0, page: { partId: 'page-1' } };
       await act(async () => dispatchFrameSelection(frame, { text: 'picked', anchor, rect: { top: 40, left: 80, width: 100, height: 20 } }));
-      const button = document.querySelector<HTMLButtonElement>('[aria-label="Approve selection"]');
-      if (!button) throw new Error('Missing approval action');
+      const button = document.querySelector<HTMLButtonElement>('[aria-label="Ship this"]');
+      if (!button) throw new Error('Missing quick reply action');
       await act(async () => button.click());
       const quotes = useInlineCommentDraftStore.getState().getDrafts(target);
       expect(quotes).toHaveLength(1);
@@ -841,12 +844,12 @@ describe('TextSelectionMenu render subscriptions', () => {
       expect(focus.mock.calls).toEqual([]);
       expect(send.mock.calls).toEqual([]);
       expect(queue.mock.calls).toEqual([]);
-      expect(document.querySelector('[aria-label="Approve selection"]')).toBeNull();
+      expect(document.querySelector('[aria-label="Ship this"]')).toBeNull();
     } finally {
       focus.mockRestore();
       send.mockRestore();
       queue.mockRestore();
-      await act(async () => useUIStore.setState({ isMobile: settings.isMobile, selectionApprovalText: settings.selectionApprovalText }));
+      await act(async () => useUIStore.setState({ isMobile: settings.isMobile, selectionQuickReplies: settings.selectionQuickReplies }));
     }
   });
 

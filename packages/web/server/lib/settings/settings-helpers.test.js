@@ -300,6 +300,33 @@ describe('settings helpers', () => {
     expect(helpers.sanitizeSettingsUpdate({ draftStartersVisible: 'false' })).toEqual({});
   });
 
+  it('keeps known selection quick reply icons, caps the list and drops malformed entries', () => {
+    const helpers = createTestHelpers();
+
+    expect(helpers.sanitizeSettingsUpdate({
+      selectionQuickReplies: [
+        { icon: 'thumb-up', prompt: 'Sounds good' },
+        { icon: 'question', prompt: 'x'.repeat(1200) },
+        { icon: 'unknown', prompt: 'dropped' },
+        { icon: 'bug', prompt: 42 },
+        { icon: 'fire', prompt: 'a' },
+        { icon: 'book-open', prompt: 'b' },
+        { icon: 'search', prompt: 'c' },
+        { icon: 'sparkling', prompt: 'd' },
+      ],
+    })).toEqual({
+      selectionQuickReplies: [
+        { icon: 'thumb-up', prompt: 'Sounds good' },
+        { icon: 'fire', prompt: 'a' },
+        { icon: 'book-open', prompt: 'b' },
+        { icon: 'search', prompt: 'c' },
+        { icon: 'sparkling', prompt: 'd' },
+      ],
+    });
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: [] })).toEqual({ selectionQuickReplies: [] });
+    expect(helpers.sanitizeSettingsUpdate({ selectionQuickReplies: 'thumb-up' })).toEqual({});
+  });
+
   it('sanitizes both Enter settings independently', () => {
     const helpers = createTestHelpers();
 
@@ -1054,17 +1081,19 @@ describe('settings helpers', () => {
 });
 
 describe('settings registry gate', () => {
-  it('round-trips selection approval overrides and explicit clearing through save and response boundaries', () => {
+  it('round-trips selection quick replies and keeps the legacy approval text readable for migration', () => {
     const helpers = createTestHelpers();
-    for (const text of ['  认可此方案 👍  ', '']) {
-      const changes = helpers.sanitizeSettingsUpdate({ selectionApprovalText: text });
-      const stored = helpers.mergePersistedSettings({ selectionApprovalText: 'previous' }, changes);
+    for (const replies of [[{ icon: 'thumb-up', prompt: 'Sounds good' }], []]) {
+      const changes = helpers.sanitizeSettingsUpdate({ selectionQuickReplies: replies });
+      const stored = helpers.mergePersistedSettings({ selectionQuickReplies: [{ icon: 'bug', prompt: 'previous' }] }, changes);
       const response = helpers.formatSettingsResponse(JSON.parse(JSON.stringify(stored)));
-      expect(response.selectionApprovalText).toBe(text);
+      expect(response.selectionQuickReplies).toEqual(replies);
     }
-    expect(helpers.sanitizeSettingsUpdate({ selectionApprovalText: 'x'.repeat(1001) }).selectionApprovalText).toHaveLength(1000);
-    const invalid = helpers.sanitizeSettingsUpdate({ selectionApprovalText: null });
-    expect(helpers.mergePersistedSettings({ selectionApprovalText: 'previous' }, invalid).selectionApprovalText).toBe('previous');
+    const invalid = helpers.sanitizeSettingsUpdate({ selectionQuickReplies: null });
+    expect(helpers.mergePersistedSettings({ selectionQuickReplies: [{ icon: 'bug', prompt: 'previous' }] }, invalid).selectionQuickReplies)
+      .toEqual([{ icon: 'bug', prompt: 'previous' }]);
+    const legacy = helpers.sanitizeSettingsUpdate({ selectionApprovalText: 'Keep this' });
+    expect(helpers.formatSettingsResponse(JSON.parse(JSON.stringify(helpers.mergePersistedSettings({}, legacy)))).selectionApprovalText).toBe('Keep this');
   });
   it('keeps the transcription prompt as typed, clears it, and refuses one over the cap', () => {
     const helpers = createTestHelpers();
@@ -1113,6 +1142,7 @@ describe('settings registry gate', () => {
     chatRenderMode: 'live', activityRenderMode: 'summary', mermaidRenderingMode: 'svg', userMessageRenderingMode: 'markdown', collapsibleUserMessages: true,
     stickyUserHeader: true, promptNavigatorEnabled: true, chatWidth: 'wider', wideChatLayoutEnabled: true, showSplitAssistantMessageActions: true, showToolFileIcons: true,
     selectionApprovalText: 'Agreed.',
+    selectionQuickReplies: [{ icon: 'thumb-up', prompt: 'Agreed.' }],
     codeBlockLineWrap: true, tableCellWrap: true, copyMessagesAsPlainText: true, showTurnChangedFiles: true, keepEarlierReplies: true, keepStepNotes: true, expandAllSteps: true, toolJsonViewMode: 'raw',
     timeFormatPreference: '24h', weekStartPreference: 'monday', messageStreamTransport: 'ws', diffLayoutPreference: 'inline', diffWrapLines: true, diffHideWhitespace: true, referencePreviewNewestFirst: true, referencePreviewCollapseDescription: false,
     gitChangesViewMode: 'tree', gitmojiEnabled: true, defaultFileViewerPreview: true, directoryShowHidden: true, filesViewShowGitignored: true,
