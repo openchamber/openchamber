@@ -3,7 +3,7 @@ const ENVELOPE = /^\s*<(background-result|subagent|shell)\b([^>]*)>\r?\n?([\s\S]
 const ENVELOPE_WITH_RAW_ATTRIBUTES = /^\s*<(background-result)\b(\s[^>]*?\bcommand="[\s\S]*?")>\r?\n([\s\S]*?)\r?\n?<\/\1>\s*$/i
 const KIND = /\bkind="([^"]*)"/
 
-export type BackgroundResultKind = "subagent" | "shell"
+export type BackgroundResultKind = "subagent" | "shell" | "codemode"
 
 export function unwrapBackgroundResult(text: string, kind: BackgroundResultKind): string | undefined {
   const match = text.match(ENVELOPE_WITH_RAW_ATTRIBUTES) ?? text.match(ENVELOPE)

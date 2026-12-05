@@ -3,6 +3,7 @@ import { z } from "zod"
 
 import { readContextPart } from "@/lib/messages/contextParts"
 
+import { unwrapBackgroundResult } from "./background-result"
 import { readShellCancellation, readShellCompletion } from "./background-shell"
 import { readDispatchedSessionResult } from "./dispatched-session"
 import { readWorkflowReport } from "@/lib/workflows/report"
@@ -59,6 +60,21 @@ const leadHandoverNoticeSchema = z.object({ kind: z.literal("lead-handover"), ti
 
 type LeadNotice = z.infer<typeof leadAnswerNoticeSchema> | z.infer<typeof leadHandoverNoticeSchema>
 
+const codemodeStateSchema = z.enum(["completed", "error", "cancelled"])
+
+const codemodeNoticeSchema = z.object({
+  kind: z.literal("codemode"),
+  jobID: z.string().min(1),
+  state: codemodeStateSchema,
+  output: z.string(),
+  exitCode: z.number().optional(),
+  signal: z.string().min(1).optional(),
+  killed: z.boolean().optional(),
+  text: z.string(),
+})
+
+export type CodemodeNotice = z.infer<typeof codemodeNoticeSchema>
+
 export type SessionNotice =
   | { kind: "plugin"; label: string; text: string }
   | { kind: "restart"; text: string }
@@ -68,6 +84,7 @@ export type SessionNotice =
   | ExtensionWaitNotice
   | PageAnswerNotice
   | LeadNotice
+  | CodemodeNotice
 
 const HIDDEN_DESCRIPTIONS = new Set(["ACP embedded context"])
 
@@ -174,6 +191,132 @@ const readLeadNotice = (text: string, metadata: Metadata): LeadNotice | undefine
   return handover ? { kind: "lead-handover", title: handover.title, text } : undefined
 }
 
+const codemodeWakeSchema = z.object({
+  source: z.literal("codemode"),
+  jobID: z.string().min(1),
+  state: codemodeStateSchema,
+})
+
+const codemodeShellResultSchema = z.strictObject({
+  shellID: z.string().optional(),
+  exitCode: z.number().int().nullable().optional(),
+  signal: z.string().optional(),
+  killed: z.string().optional(),
+  fullOutputPath: z.string().optional(),
+  pid: z.number().optional(),
+  wallTimeSeconds: z.number().optional(),
+  output: z.string(),
+})
+
+const codemodeJsonObjectSchema = z.record(z.string(), z.json())
+const codemodeJsonArraySchema = z.array(z.json())
+const codemodeExitCodeFieldSchema = z.object({ exitCode: z.number().int() })
+const codemodeMultilineOutputFieldSchema = z.object({ output: z.string().refine((value) => value.includes("\n")) })
+
+const trimEdgeNewlines = (value: string): string => value.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, "")
+
+const fencedBlock = (content: string, language: "text" | "json"): string => {
+  const longestRun = content.match(/`+/g)?.reduce((max, run) => Math.max(max, run.length), 0) ?? 0
+  const fence = "`".repeat(Math.max(3, longestRun + 1))
+  return `${fence}${language}\n${content}\n${fence}`
+}
+
+const parseJsonPayload = (raw: string) => {
+  try {
+    const value = z.json().safeParse(JSON.parse(raw))
+    return value.success ? value.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const parseLeadingJson = (body: string) => {
+  const trimmed = body.trim()
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return undefined
+  const whole = parseJsonPayload(trimmed)
+  if (whole !== undefined) return { value: whole, tail: "" }
+  const newline = trimmed.indexOf("\n")
+  if (newline === -1) return undefined
+  const head = parseJsonPayload(trimmed.slice(0, newline).trimEnd())
+  if (head === undefined) return undefined
+  return { value: head, tail: trimmed.slice(newline + 1).trim() }
+}
+
+const buildCodemodeNotice = (
+  base: { jobID: string; state: z.infer<typeof codemodeStateSchema>; text: string },
+  output: string,
+  details?: { exitCode?: number; signal?: string; killed?: boolean },
+): CodemodeNotice => {
+  const notice: CodemodeNotice = { kind: "codemode", jobID: base.jobID, state: base.state, output, text: base.text }
+  if (details?.exitCode !== undefined) notice.exitCode = details.exitCode
+  if (details?.signal) notice.signal = details.signal
+  if (details?.killed) notice.killed = true
+  return notice
+}
+
+const readCodemodeWake = (text: string, metadata: Metadata): CodemodeNotice | undefined => {
+  const parsedMeta = codemodeWakeSchema.safeParse(metadata)
+  if (!parsedMeta.success) return undefined
+  const base = { jobID: parsedMeta.data.jobID, state: parsedMeta.data.state, text }
+  const rawBody = unwrapBackgroundResult(text, "codemode") ?? text
+  const parsed = parseLeadingJson(rawBody)
+
+  if (parsed) {
+    const shellResult = codemodeShellResultSchema.safeParse(parsed.value)
+    if (shellResult.success && (
+      shellResult.data.exitCode !== undefined
+      || shellResult.data.wallTimeSeconds !== undefined
+      || shellResult.data.signal !== undefined
+      || shellResult.data.killed !== undefined
+    )) {
+      const data = shellResult.data
+      const sections: string[] = []
+      const bodyText = trimEdgeNewlines(data.output)
+      if (bodyText) sections.push(bodyText)
+      if (data.signal) sections.push(`Signal: ${data.signal}`)
+      if (data.killed) sections.push(`Killed: ${data.killed}`)
+      if (data.fullOutputPath) sections.push(`Full output: ${data.fullOutputPath}`)
+      if (parsed.tail) sections.push(parsed.tail)
+      const combined = sections.join("\n\n")
+      return buildCodemodeNotice(base, combined ? fencedBlock(combined, "text") : "", {
+        exitCode: data.exitCode ?? undefined,
+        signal: data.signal || undefined,
+        killed: Boolean(data.killed),
+      })
+    }
+
+    const objectResult = codemodeJsonObjectSchema.safeParse(parsed.value)
+    if (objectResult.success) {
+      const record = objectResult.data
+      const exitParsed = codemodeExitCodeFieldSchema.safeParse(record)
+      const exitCode = exitParsed.success ? exitParsed.data.exitCode : undefined
+      const multilineOutput = codemodeMultilineOutputFieldSchema.safeParse(record)
+      if (multilineOutput.success) {
+        const rest = Object.fromEntries(Object.entries(record).filter(([key]) => key !== "output"))
+        const blocks: string[] = []
+        if (Object.keys(rest).length > 0) blocks.push(fencedBlock(JSON.stringify(rest, null, 2), "json"))
+        const bodyText = trimEdgeNewlines(multilineOutput.data.output)
+        if (bodyText) blocks.push(fencedBlock(bodyText, "text"))
+        if (parsed.tail) blocks.push(fencedBlock(parsed.tail, "text"))
+        return buildCodemodeNotice(base, blocks.join("\n\n"), { exitCode })
+      }
+      const blocks = [fencedBlock(JSON.stringify(record, null, 2), "json")]
+      if (parsed.tail) blocks.push(fencedBlock(parsed.tail, "text"))
+      return buildCodemodeNotice(base, blocks.join("\n\n"), { exitCode })
+    }
+
+    const arrayResult = codemodeJsonArraySchema.safeParse(parsed.value)
+    if (arrayResult.success) {
+      const blocks = [fencedBlock(JSON.stringify(arrayResult.data, null, 2), "json")]
+      if (parsed.tail) blocks.push(fencedBlock(parsed.tail, "text"))
+      return buildCodemodeNotice(base, blocks.join("\n\n"))
+    }
+  }
+
+  const plain = trimEdgeNewlines(rawBody)
+  return buildCodemodeNotice(base, plain ? fencedBlock(plain, "text") : "")
+}
+
 export function readSessionNotice(message: Message): SessionNotice | undefined {
   if (message.role === "system") return readMove(message)
   if (message.role !== "synthetic") return undefined
@@ -192,6 +335,7 @@ export function readSessionNotice(message: Message): SessionNotice | undefined {
   return readPullRequestWake(text, metadata)
     ?? readExtensionWaitWake(text, metadata)
     ?? readPageAnswerWake(text, metadata)
+    ?? readCodemodeWake(text, metadata)
     ?? { kind: "plugin", label: description, text }
 }
 
@@ -210,6 +354,7 @@ const noticeSchema = z.discriminatedUnion("kind", [
   pageAnswerNoticeSchema,
   leadAnswerNoticeSchema,
   leadHandoverNoticeSchema,
+  codemodeNoticeSchema,
 ])
 
 const noticePartMetadataSchema = z.object({ [NOTICE_METADATA_KEY]: noticeSchema })

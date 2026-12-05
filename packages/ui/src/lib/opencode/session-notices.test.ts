@@ -162,6 +162,130 @@ describe("readSessionNotice: shown", () => {
       text: "model text",
     })
   })
+
+  describe("a background Code Mode script result", () => {
+    const envelope = (state: "completed" | "error" | "cancelled", body: string, jobID = "cm_1") => (
+      `<background-result kind="codemode" id="${jobID}" state="${state}">\n${body}\n</background-result>`
+    )
+
+    test("unwraps shell-like JSON output with real newlines and round-trips through Activity", () => {
+      const body = JSON.stringify({
+        exitCode: 0,
+        wallTimeSeconds: 66.404,
+        output: "\n--- tests ---\n$ bun test\nexit: 0\n",
+      })
+      const text = envelope("completed", body)
+      const message = synthetic("Script", { source: "codemode", jobID: "cm_1", state: "completed" }, text)
+      const notice = readSessionNotice(message)!
+      expect(notice).toEqual({
+        kind: "codemode",
+        jobID: "cm_1",
+        state: "completed",
+        exitCode: 0,
+        output: "```text\n--- tests ---\n$ bun test\nexit: 0\n```",
+        text,
+      })
+      expect(readSessionNoticePart(sessionNoticePart(message, notice, "assistant_1", "after"))).toEqual(notice)
+    })
+
+    test("preserves non-zero exitCode, signal, or killed when the script job itself completed", () => {
+      const body = JSON.stringify({ exitCode: 2, wallTimeSeconds: 1.5, output: "FAIL test.ts\nExpected 0" })
+      const text = envelope("completed", body, "cm_2")
+      const notice = readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_2", state: "completed" }, text))
+      expect(notice).toEqual({
+        kind: "codemode",
+        jobID: "cm_2",
+        state: "completed",
+        exitCode: 2,
+        output: "```text\nFAIL test.ts\nExpected 0\n```",
+        text,
+      })
+
+      const signalText = envelope("completed", JSON.stringify({ exitCode: null, signal: "SIGTERM", wallTimeSeconds: 1.2, output: "partial\nline" }), "cm_2b")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_2b", state: "completed" }, signalText))).toEqual({
+        kind: "codemode",
+        jobID: "cm_2b",
+        state: "completed",
+        signal: "SIGTERM",
+        output: "```text\npartial\nline\n\nSignal: SIGTERM\n```",
+        text: signalText,
+      })
+
+      const killedText = envelope("completed", JSON.stringify({ exitCode: null, killed: "daemon stopped", wallTimeSeconds: 2, output: "" }), "cm_2c")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_2c", state: "completed" }, killedText))).toEqual({
+        kind: "codemode",
+        jobID: "cm_2c",
+        state: "completed",
+        killed: true,
+        output: "```text\nKilled: daemon stopped\n```",
+        text: killedText,
+      })
+    })
+
+    test("pretty-prints non-shell JSON objects and arrays instead of treating them as shell results", () => {
+      const objectText = envelope("completed", JSON.stringify({ updated: 3, files: ["a.ts", "b.ts"] }), "cm_3")
+      const objectNotice = readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_3", state: "completed" }, objectText))
+      expect(objectNotice).toEqual({
+        kind: "codemode",
+        jobID: "cm_3",
+        state: "completed",
+        output: '```json\n{\n  "updated": 3,\n  "files": [\n    "a.ts",\n    "b.ts"\n  ]\n}\n```',
+        text: objectText,
+      })
+      expect(objectNotice).not.toHaveProperty("exitCode")
+
+      const arrayText = envelope("completed", JSON.stringify(["one", "two"]), "cm_4")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_4", state: "completed" }, arrayText))).toMatchObject({
+        kind: "codemode",
+        output: '```json\n[\n  "one",\n  "two"\n]\n```',
+      })
+    })
+
+    test("keeps extra fields alongside multiline output and trailing logs", () => {
+      const body = `${JSON.stringify({ task: "lint", output: "line 1\nline 2" })}\n\nLogs:\nchecked 2 files`
+      const text = envelope("completed", body, "cm_5")
+      const notice = readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_5", state: "completed" }, text))
+      expect(notice).toMatchObject({
+        kind: "codemode",
+        output: '```json\n{\n  "task": "lint"\n}\n```\n\n```text\nline 1\nline 2\n```\n\n```text\nLogs:\nchecked 2 files\n```',
+      })
+    })
+
+    test("preserves newlines in plain text, error, and cancelled notices, and handles empty bodies and backticks", () => {
+      const plainText = envelope("completed", "Step 1\n```sh\necho hi\n```\nStep 2", "cm_6")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_6", state: "completed" }, plainText))).toMatchObject({
+        kind: "codemode",
+        state: "completed",
+        output: "````text\nStep 1\n```sh\necho hi\n```\nStep 2\n````",
+      })
+
+      const errorText = envelope("error", "TypeError: boom\n    at execute:4:12", "cm_7")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_7", state: "error" }, errorText))).toMatchObject({
+        kind: "codemode",
+        state: "error",
+        output: "```text\nTypeError: boom\n    at execute:4:12\n```",
+      })
+
+      const cancelledText = envelope("cancelled", "Interrupted by server restart.", "cm_8")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_8", state: "cancelled" }, cancelledText))).toMatchObject({
+        kind: "codemode",
+        state: "cancelled",
+        output: "```text\nInterrupted by server restart.\n```",
+      })
+
+      const emptyText = envelope("completed", "", "cm_9")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_9", state: "completed" }, emptyText))).toMatchObject({
+        kind: "codemode",
+        state: "completed",
+        output: "",
+      })
+    })
+
+    test("falls back to a plain plugin notice when codemode metadata is incomplete", () => {
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", state: "completed" }, "body"))?.kind).toBe("plugin")
+      expect(readSessionNotice(synthetic("Script", { source: "codemode", jobID: "cm_1", state: "unknown" }, "body"))?.kind).toBe("plugin")
+    })
+  })
 })
 
 describe("readSessionNotice: hidden", () => {
