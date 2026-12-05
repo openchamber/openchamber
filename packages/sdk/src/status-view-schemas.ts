@@ -132,6 +132,7 @@ const controlIds = (view: GuestStatusView): string[] => [
 export const guestStatusViewSchema = z.object({
   rows: z.array(rowSchema).max(GUEST_STATUS_VIEW_ROWS_MAX),
   controls: guestStatusControlsSchema.optional(),
+  summary: z.string().trim().min(1).max(60).optional(),
 }).strict().refine(
   (view) => new Set(view.rows.map((row) => row.id)).size === view.rows.length,
   { message: 'row ids must be unique', path: ['rows'] },

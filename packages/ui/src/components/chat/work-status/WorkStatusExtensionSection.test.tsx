@@ -1,14 +1,15 @@
 import { expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { Window } from 'happy-dom';
 import { hostMessageSchema } from '@openchamber/sdk/schemas';
-import type { GuestMessage, HostMessage } from '@openchamber/sdk';
+import type { GuestMessage, GuestStatusView, HostMessage } from '@openchamber/sdk';
 
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
-import { I18nProvider } from '@/lib/i18n';
+import { I18nProvider, useI18nStore } from '@/lib/i18n';
 import { opencodeClient } from '@/lib/opencode/client';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
@@ -341,6 +342,7 @@ test('a status frame keeps subscriptions and storage alive while project changes
     if (!header) throw new Error('Section header missing');
     await act(async () => header.click());
     expect(container.querySelector('iframe')).toBeNull();
+    expect(header.getAttribute('aria-describedby')).toBeNull();
     // Reopening starts at the height the page last asked for, not the manifest default.
     await act(async () => header.click());
     expect(container.querySelector('iframe')?.parentElement?.style.height).toBe('480px');
@@ -419,6 +421,129 @@ test('a status frame keeps subscriptions and storage alive while project changes
     useGuestsStore.getState().resetForRuntimeSwitch(runtimeKey);
     await dom.happyDOM.close();
     for (const frameWindow of iframeWindows.values()) await frameWindow.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('a folded source shows the last summary only for the work it read', async () => {
+  const dom = new Window({ url: 'http://status.test' });
+  const globals = {
+    window: dom, document: dom.document, navigator: dom.navigator, localStorage: dom.localStorage,
+    Event: dom.Event, Element: dom.Element, HTMLElement: dom.HTMLElement, Node: dom.Node,
+    getComputedStyle: dom.getComputedStyle.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const originals = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const resolver = getRuntimeUrlResolver();
+  configureRuntimeUrlResolver({ apiBaseUrl: 'http://status.test' });
+  const previousLocale = useI18nStore.getState();
+  const previousExpanded = useUIStore.getState().workStatusExpandedSections;
+  useUIStore.setState({ workStatusExpandedSections: {} });
+  const guest: InstalledGuest = {
+    id: 'clock', name: 'Clock', icon: 'time', statusSource: { path: '/clock', interval: 60_000 },
+    statusDefaultExpanded: false, statusRequiresProject: true,
+    capabilities: { requested: ['service'], granted: ['service'] },
+  };
+  const answer = (summary?: string) => {
+    const view: GuestStatusView = {
+      rows: [{ kind: 'line', id: 'reading', label: 'Time' }],
+      controls: [{ kind: 'button', id: 'refresh', label: 'Refresh' }],
+      summary,
+    };
+    return Response.json({ status: 200, body: JSON.stringify(view) });
+  };
+  let reply = () => Promise.resolve(answer('UTC 10:15'));
+  let finishAction: (response: Response) => void = () => undefined;
+  const pendingAction = new Promise<Response>((resolve) => { finishAction = resolve; });
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation((_input, init) => (
+    JSON.parse(String(init?.body)).method === 'POST' ? pendingAction : reply()
+  ));
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const render = (directory: string | null, sessionId: string) => act(async () => root.render(
+    <I18nProvider><WorkStatusExtensionSection guest={guest} directory={directory} sessionId={sessionId} /></I18nProvider>,
+  ));
+  const header = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  const refresh = () => container.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
+  const toggle = () => act(async () => {
+    const button = header();
+    if (!button) throw new Error('Clock header missing');
+    button.click();
+  });
+  const summaryText = () => {
+    const id = header()?.getAttribute('aria-describedby');
+    return id ? container.querySelector(`[id="${id}"]`)?.textContent ?? null : null;
+  };
+  try {
+    await render('/alpha', 'ses_alpha');
+    expect(fetch.mock.calls).toHaveLength(0);
+    expect(summaryText()).toBeNull();
+    await toggle();
+    expect(container.textContent).toContain('Time');
+    expect(summaryText()).toBeNull();
+
+    await act(async () => refresh()?.click());
+    expect(refresh()?.disabled).toBe(true);
+    await act(async () => { await useI18nStore.getState().applyProfileLocale('ar'); });
+    expect(dom.document.documentElement.dir).toBe('rtl');
+    expect(refresh()?.disabled).toBe(true);
+    await act(async () => finishAction(Response.json({ status: 204, body: '' })));
+    expect(refresh()?.disabled).toBe(false);
+
+    await toggle();
+    expect(container.querySelector('[data-guest-status-body]')).toBeNull();
+    expect(summaryText()).toBe('UTC 10:15');
+
+    const initialReads = fetch.mock.calls.length;
+    let release: (response: Response) => void = () => undefined;
+    reply = () => new Promise((resolve) => { release = resolve; });
+    await toggle();
+    expect(fetch.mock.calls).toHaveLength(initialReads + 1);
+    await toggle();
+    await act(async () => release(answer('Late reading')));
+    expect(summaryText()).toBe('UTC 10:15');
+
+    reply = () => Promise.resolve(answer());
+    await toggle();
+    await toggle();
+    expect(summaryText()).toBeNull();
+
+    reply = () => Promise.resolve(answer('UTC 10:47'));
+    await act(async () => {
+      flushSync(() => header()?.click());
+      // Let the request settle, then fold before React commits the queued rows.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(container.textContent).not.toContain('Time');
+      flushSync(() => header()?.click());
+    });
+    expect(summaryText()).toBe('UTC 10:47');
+    await render('/beta', 'ses_alpha');
+    expect(summaryText()).toBeNull();
+    reply = () => Promise.resolve(answer('JST 19:15'));
+    await toggle();
+    await toggle();
+    expect(summaryText()).toBe('JST 19:15');
+    const reads = fetch.mock.calls.length;
+    await render('/beta', 'ses_other');
+    expect(summaryText()).toBeNull();
+    await render('/alpha', 'ses_alpha');
+    expect(summaryText()).toBeNull();
+    await render(null, 'ses_alpha');
+    expect(header()).toBeNull();
+    expect(fetch.mock.calls).toHaveLength(reads);
+  } finally {
+    await act(async () => root.unmount());
+    fetch.mockRestore();
+    setRuntimeUrlResolver(resolver);
+    useI18nStore.setState(previousLocale, true);
+    useUIStore.setState({ workStatusExpandedSections: previousExpanded });
+    await dom.happyDOM.close();
     for (const [key, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);

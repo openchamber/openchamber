@@ -317,11 +317,14 @@ Both `GET` and `POST` carry `locale` (the app's language, such as `uk` or `pt-BR
       "actions": [{ "kind": "button", "id": "stop-web", "label": "Stop", "variant": "destructive", "confirm": "Stop web?" }] },
     { "kind": "note", "id": "hint", "text": "Docker isn't running.", "tone": "warning" }
   ],
-  "controls": [{ "kind": "button", "id": "refresh", "label": "Refresh" }]
+  "controls": [{ "kind": "button", "id": "refresh", "label": "Refresh" }],
+  "summary": "CPU 25%"
 }
 ```
 
 A `line` has a `label` and optionally an `icon` (a Remixicon name; an unknown one is left out), a status `dot`, one `content`, a `value` with `valueTone`, a `badge` `{ label, tone? }`, a `tooltip`, and up to two `actions`. `content` is a `bar` (`value` 0 to 100), a `chart` (`values` oldest first, at most 120; `max`; `unit` `bytes`, `percent` or `count` for the hover label; `step` seconds between points), `chips` (one to six, each with an optional `http(s)` `url` the chip opens), `text`, or a `segmented` choice of two to four options. Actions are a `button` (`variant` `default`, `outline` or `destructive`; `confirm` asks on the first click and acts on the second), a `switch` (`checked`), or a `select`. A `note` is a line of text, `muted` by default or tinted `info`, `warning` or `error`. `controls` are header controls in the `setStatusControls` shape. Tones are `default`, `muted`, `accent`, `success`, `warning`, `error` and `info`; the app takes their colours from its theme. At most 16 rows. Row ids are unique, and so are control ids across the whole answer. Types: `GuestStatusView` and friends in `@openchamber/sdk`; the app checks answers with `guestStatusViewSchema` from `@openchamber/sdk/schemas` and shows an error instead of an answer that does not parse.
+
+`summary` is optional plain text, 1 to 60 characters after trimming. The collapsed header shows the last successful reading for that project and session. The app learns the value while the section is open and stops reading when it folds. A successful response that omits `summary` clears it. Omit `summary` to support older clients that already understand `source`; they reject responses containing the field even when connected to a newer server.
 
 When the user activates a control, the app posts `{ "id": "stop-web" }` to the same path, with `value` for a choice (`on` or `off` for a switch). While the original section remains open, the app reads it again after your reply. Answer 2xx when it worked. A non-2xx reply can provide `{ "message": "..." }` for the app's error toast. The choice shows at once and stays until a reading taken after your answer.
 

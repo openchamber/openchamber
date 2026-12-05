@@ -36,6 +36,16 @@ describe('guestStatusViewSchema', () => {
     expect(guestStatusViewSchema.safeParse({ rows: [] }).success).toBe(true);
   });
 
+  test('accepts an optional short summary as text and keeps the view strict', () => {
+    expect(guestStatusViewSchema.parse({ ...view, summary: '  UTC 10:15  ' })).toEqual({ ...view, summary: 'UTC 10:15' });
+    const longest = 's'.repeat(60);
+    expect(guestStatusViewSchema.parse({ rows: [], summary: longest }).summary).toBe(longest);
+    for (const summary of ['   ', 's'.repeat(61), 10, null]) {
+      expect(guestStatusViewSchema.safeParse({ rows: [], summary }).success).toBe(false);
+    }
+    expect(guestStatusViewSchema.safeParse({ rows: [], subtitle: 'UTC 10:15' }).success).toBe(false);
+  });
+
   test('refuses duplicate row ids and control ids shared across the view', () => {
     const [first] = view.rows;
     if (!first) throw new Error('fixture');
