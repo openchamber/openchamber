@@ -58,7 +58,7 @@ HMR can serve the UI and API from different origins while its local proxy URL to
 
 ### Why a notice and not an automatic reload
 
-A tab left open across a server update asks for files the new build no longer has. Reloading by itself dropped whatever lived only in memory, such as an unsent question or a file edit before its autosave. The notice lets the user save first and reload when ready. Startup imports in `packages/web/src/*main.tsx` follow the same rule: before the app mounts there is no screen to keep, and a reload would not help when the server is down.
+A tab left open across a server update asks for files the new build no longer has. Reloading by itself dropped whatever lived only in memory, such as an unsent question or a file edit before its autosave. The notice lets the user save first and reload when ready. Startup imports in `packages/web/src/*main.tsx` go through `importAtStartup` and do not reload either: before the app mounts there is no notice to show, so a missing file replaces the page with "OpenChamber didn't load" and a Reload button, in the stored language (`i18n/bootstrap.ts`). A page left blank told the user nothing, and an automatic reload loops while the server is down.
 
 ### Why a failed lazy view renders nothing
 

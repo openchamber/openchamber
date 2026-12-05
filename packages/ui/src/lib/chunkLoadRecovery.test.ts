@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { importWithChunkRecovery, lazyWithChunkRecovery, subscribePartLoadFailed } from './chunkLoadRecovery';
+import { importAtStartup, importWithChunkRecovery, lazyWithChunkRecovery, subscribePartLoadFailed } from './chunkLoadRecovery';
 
 const missingChunk = () => new Error('Failed to fetch dynamically imported module: http://localhost/assets/FilesView-old.js');
 
@@ -95,5 +95,23 @@ describe('chunk load recovery', () => {
     expect(notices).toBe(1);
     expect(reloads).toBe(0);
     await act(async () => root.unmount());
+  });
+
+  test('a startup import whose file is gone replaces the blank page with a Reload button and does not reload', async () => {
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.append(root);
+
+    const caught = await rejectionOf(importAtStartup(async () => {
+      throw missingChunk();
+    }));
+
+    expect(caught).not.toBeNull();
+    expect(root.querySelector('p')?.textContent).toBe("OpenChamber didn't load");
+    const reload = root.querySelector('button');
+    expect(reload?.textContent).toBe('Reload');
+    expect(reloads).toBe(0);
+    reload?.click();
+    expect(reloads).toBe(1);
   });
 });

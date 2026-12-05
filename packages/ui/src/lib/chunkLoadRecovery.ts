@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import { isVSCodeRuntime } from './desktop';
+import { getBootstrapMessages, readStoredLocaleForBootstrap } from './i18n/bootstrap';
 
 const RETRIES = 1;
 const RETRY_DELAY_MS = 250;
@@ -71,6 +72,31 @@ export async function importWithChunkRecovery<T>(load: () => Promise<T>): Promis
     reportPartLoadFailed(error);
     throw error;
   }
+}
+
+function showStartupLoadFailed(): void {
+  const root = document.getElementById('root');
+  if (!root) return;
+  const messages = getBootstrapMessages(readStoredLocaleForBootstrap());
+  const title = document.createElement('p');
+  title.className = 'typography-ui-header font-semibold';
+  title.textContent = messages.startupLoadFailed;
+  const reload = document.createElement('button');
+  reload.type = 'button';
+  reload.className = 'rounded-md border border-border px-4 py-1.5 typography-ui-label hover:bg-interactive-hover';
+  reload.textContent = messages.reload;
+  reload.addEventListener('click', () => window.location.reload());
+  const screen = document.createElement('main');
+  screen.className = 'flex min-h-dvh flex-col items-center justify-center gap-4 bg-background p-6 text-center text-foreground';
+  screen.append(title, reload);
+  root.replaceChildren(screen);
+}
+
+export function importAtStartup<T>(load: () => Promise<T>): Promise<T> {
+  return importWithRetries(load).catch((error) => {
+    if (isDynamicImportError(error)) showStartupLoadFailed();
+    throw error;
+  });
 }
 
 const NotLoaded = () => null;
