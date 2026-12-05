@@ -10,7 +10,7 @@ import { Input as FieldInput } from '@/components/ui/input';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { useI18n } from '@/lib/i18n';
-import { KIT_SHARED_CSS, kitVariables, seriesColor } from '../lib/visualKit';
+import { ensureKitStyles, kitVariables, seriesColor } from '../lib/visualKit';
 import { cn } from '@/lib/utils';
 import { MarkdownContent } from '../MarkdownRenderer';
 import { MarkdownPresentationContext } from '../markdown/MarkdownPresentationContext';
@@ -286,7 +286,7 @@ function Badge({ props }: NodeProps) {
   const value = useBlockProps(blockProps.Badge, props);
   if (!value) return null;
   return (
-    <span className="oc-badge w-fit" data-tone={value.tone && value.tone !== 'neutral' ? value.tone : undefined}>
+    <span dir="auto" className="oc-badge w-fit" data-tone={value.tone && value.tone !== 'neutral' ? value.tone : undefined}>
       {value.label}
     </span>
   );
@@ -302,7 +302,7 @@ function Callout({ props }: NodeProps) {
     <div className={cn('flex gap-2', banner ? cn('rounded-xl px-3 py-2', toneFill[tone]) : 'px-1')}>
       <Icon name={icon} className={cn('mt-[3px] size-4 shrink-0', toneText[tone])} />
       <div className="min-w-0 flex-1">
-        {value.title && <div className={cn('font-medium', banner && toneText[tone])}>{value.title}</div>}
+        {value.title && <div dir="auto" className={cn('font-medium', banner && toneText[tone])}>{value.title}</div>}
         <Markdown source={value.markdown} />
       </div>
     </div>
@@ -317,7 +317,7 @@ function KeyValue({ props }: NodeProps) {
       {value.items.map((item, index) => (
         <React.Fragment key={index}>
           <dt className="flex min-w-0 items-baseline gap-3 text-muted-foreground">
-            <span className="min-w-0 [overflow-wrap:anywhere]">{item.label}</span>
+            <span dir="auto" className="min-w-0 [overflow-wrap:anywhere]">{item.label}</span>
             <span aria-hidden className="min-w-4 flex-1 border-b border-dotted border-border" />
           </dt>
           <dd className="m-0 flex min-w-0 items-baseline">
@@ -366,7 +366,7 @@ function Stat({ props }: NodeProps) {
   const direction = value.delta ? deltaDirection(value.delta) : null;
   return (
     <div className="oc-box flex w-fit min-w-[10rem] flex-col gap-1">
-      <span className="typography-meta text-muted-foreground">{value.label}</span>
+      <span dir="auto" className="typography-meta text-muted-foreground">{value.label}</span>
       <span className="text-[1.625rem] font-semibold leading-tight tracking-[-0.01em] tabular-nums">{display(value.value)}</span>
       {value.delta && (
         <span className="oc-badge w-fit gap-0.5 tabular-nums" data-tone={value.tone && value.tone !== 'neutral' ? value.tone : undefined}>
@@ -389,7 +389,7 @@ function Progress({ props }: NodeProps) {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0 truncate">{value.label}</span>
+        <span dir="auto" className="min-w-0 truncate">{value.label}</span>
         <span className="flex shrink-0 items-baseline gap-2 tabular-nums">
           {max !== 100 && (
             <span className="typography-meta text-muted-foreground">
@@ -478,7 +478,7 @@ type StepItems = z.infer<typeof blockProps.Steps>['items'];
 function StepText({ item }: { item: StepItems[number] }) {
   return (
     <>
-      <div className={cn('font-medium', item.status ? stepTitleTone[item.status] : '')}>{item.title}</div>
+      <div dir="auto" className={cn('font-medium', item.status ? stepTitleTone[item.status] : '')}>{item.title}</div>
       <Markdown source={item.markdown} className="typography-meta text-muted-foreground" />
     </>
   );
@@ -1011,7 +1011,7 @@ function Input({ props }: NodeProps) {
   const onChange = (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => form.setValue(value.name, event.target.value);
   return (
     <label className="flex flex-col gap-1">
-      {value.label && <span className="typography-meta font-medium text-foreground">{value.label}</span>}
+      {value.label && <span dir="auto" className="typography-meta font-medium text-foreground">{value.label}</span>}
       {value.multiline
         ? <ShortTextarea rows={2} value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />
         : <FieldInput value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />}
@@ -1035,7 +1035,7 @@ function DateInput({ props }: NodeProps) {
   };
   return (
     <div className="flex flex-col gap-1">
-      {value.label && <span className="typography-meta font-medium text-foreground">{value.label}</span>}
+      {value.label && <span dir="auto" className="typography-meta font-medium text-foreground">{value.label}</span>}
       <fieldset disabled={form.disabled} className="m-0 flex min-w-0 flex-wrap items-center gap-2 border-0 p-0">
         <DatePicker
           value={date}
@@ -1225,14 +1225,6 @@ class BlockErrorBoundary extends React.Component<
   }
 }
 
-function addKitStyles() {
-  if (document.querySelector('style[data-oc-visual-kit]')) return;
-  const style = document.createElement('style');
-  style.dataset.ocVisualKit = '';
-  style.textContent = KIT_SHARED_CSS;
-  document.head.append(style);
-}
-
 export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, draft }: {
   source: string;
   complete: boolean;
@@ -1251,7 +1243,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
   const extensionBlocks = presentation?.purpose === 'image' ? NO_EXTENSION_BLOCKS : availableExtensions;
   const parsed = React.useMemo(() => parseUiBlock(source, complete, salvage, extensionBlocks), [source, complete, salvage, extensionBlocks]);
   const blockRef = React.useRef<HTMLDivElement>(null);
-  React.useInsertionEffect(addKitStyles, []);
+  React.useInsertionEffect(ensureKitStyles, []);
   React.useLayoutEffect(() => {
     const element = blockRef.current;
     if (!element) return;

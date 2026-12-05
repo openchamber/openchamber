@@ -5,6 +5,7 @@ type PermissionModeCycleArgs = {
     newSessionDraftOpen: boolean;
     currentMode: PermissionMode;
     safetyAvailable: boolean;
+    allowedModes?: readonly PermissionMode[] | null;
     setDraftPermissionMode: (mode: PermissionMode) => void;
     setSessionMode: (sessionId: string, mode: PermissionMode) => Promise<void>;
     onOpenSessionFirst: () => void;
@@ -17,12 +18,13 @@ export const cyclePermissionMode = (args: PermissionModeCycleArgs): void => {
         newSessionDraftOpen,
         currentMode,
         safetyAvailable,
+        allowedModes,
         setDraftPermissionMode,
         setSessionMode,
         onOpenSessionFirst,
         onToggleFailed,
     } = args;
-    const next = nextPermissionMode(currentMode, safetyAvailable);
+    const next = nextPermissionMode(currentMode, safetyAvailable, allowedModes);
 
     if (!permissionScopeSessionId) {
         if (!newSessionDraftOpen) {

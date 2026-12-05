@@ -44,7 +44,7 @@ export const settingsDict = {
   'settings.themeImport.empty': '在 Open VSX 中找不到佈景主題。',
   'settings.themeImport.noReadableThemes': '無法讀取此擴充套件中的任何色彩主題。',
   'settings.themeImport.back': '返回搜尋',
-  'settings.themeImport.chooseFile': '選擇 JSON 檔案',
+  'settings.themeImport.chooseFile': '選擇主題檔案',
   'settings.themeImport.importSelected': '匯入所選變體',
   'settings.themeImport.installed': '已匯入',
   'settings.themeImport.partialError': '部分佈景主題無法儲存。已成功匯入的佈景主題會保留。您可以重試其餘變體。',

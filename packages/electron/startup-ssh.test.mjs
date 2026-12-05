@@ -74,9 +74,12 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
   process.env.OPENCHAMBER_SERVER_URL = scenario === 'environment' ? 'https://remote.example.test/chamber' : '';
   writeFileSync(`${dir}/settings.json`, JSON.stringify(settings));
   const ready = Promise.withResolvers();
+  const startupPage = Promise.withResolvers();
   const fetch = async () => new Response(JSON.stringify({ capabilities: ['api.runtime-url.v1'], openchamberVersion: '2.7.2' }), { headers: { 'content-type': 'application/json' } });
   const { app, windows, handlers } = installNativeElectron({
     directory: dir, fetch, app: { whenReady: () => ready.promise },
+    // The HMR splash is a data: page; the first other page is where startup lands.
+    onNavigate: (_window, url) => { if (!url.startsWith('data:')) startupPage.resolve(); },
   });
   const runtimeOf = (window) => {
     const args = new Map(window.options.webPreferences.additionalArguments.map((arg) => {
@@ -105,8 +108,10 @@ async function runNativeWindowScenario({ bundled, scenario, mainUrl, edgeUrl }) 
   try {
     await import(mainUrl);
     ready.resolve();
-    // Activation joins startup, then a second activation opens a fresh window.
-    await Promise.all(app.listeners('activate').map((listener) => listener()));
+    // Activation during startup only shows the splash, so wait for startup's own page
+    // and let it settle; the activation below then reopens a window after startup.
+    await startupPage.promise;
+    await new Promise((resolve) => setImmediate(resolve));
     assert.ok(windows[0]?.url);
     process.env.OPENCHAMBER_ELECTRON_USE_BUNDLED_UI = bundled ? '1' : '0';
     const reopened = await reopen();

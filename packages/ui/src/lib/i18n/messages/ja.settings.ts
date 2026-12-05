@@ -44,7 +44,7 @@ export const settingsDict = {
   'settings.themeImport.empty': 'Open VSX でテーマが見つかりませんでした。',
   'settings.themeImport.noReadableThemes': 'このパッケージのカラーテーマを読み込めませんでした。',
   'settings.themeImport.back': '検索に戻る',
-  'settings.themeImport.chooseFile': 'JSON ファイルを選択',
+  'settings.themeImport.chooseFile': 'テーマファイルを選択',
   'settings.themeImport.importSelected': '選択したバリエーションをインポート',
   'settings.themeImport.installed': 'インポート済み',
   'settings.themeImport.partialError': '一部のテーマを保存できませんでした。成功したインポートは保持されています。残りのバリエーションを再試行できます。',

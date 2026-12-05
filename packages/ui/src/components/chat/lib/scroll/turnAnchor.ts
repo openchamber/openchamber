@@ -1,4 +1,5 @@
 import { isDesktopShell } from '@/lib/desktop';
+import { adoptMobileKeyboardReader } from '@/lib/mobileKeyboardInsets';
 
 const TURN = 'data-transcript-turn';
 const ANCHOR = 'data-anchor-turn';
@@ -6,6 +7,7 @@ const SPACER = 'data-turn-spacer';
 const SEEN = 'data-last-turn-seen';
 const TAIL = 'data-anchor-tail';
 const TAILED = 'data-anchor-tailed';
+const HELD = 'data-anchor-held';
 export const OWN_ANSWER_TURN = 'data-own-answer-turn';
 const MAX_HOPS = 64;
 const TOP_GAP_PX = 12;
@@ -21,8 +23,11 @@ const turnList = (scroller: HTMLElement): HTMLElement | null => {
 };
 
 const lastGroup = (list: HTMLElement | null): HTMLElement | null => {
-    const last = list?.lastElementChild;
-    return last instanceof HTMLElement && last.hasAttribute(TURN) ? last : null;
+    let node = list?.lastElementChild ?? null;
+    for (let hops = 0; node && hops < MAX_HOPS; hops += 1, node = node.previousElementSibling) {
+        if (node instanceof HTMLElement && node.hasAttribute(TURN)) return node;
+    }
+    return null;
 };
 
 export const lastTurnId = (scroller: HTMLElement): string | null => lastGroup(turnList(scroller))?.getAttribute(TURN) ?? null;
@@ -32,6 +37,7 @@ type TurnAnchorSnapshot = {
     lastTurnId: string;
     tailRowKey: string | null;
     followNewPrompt: boolean;
+    held: boolean;
 };
 
 const captureTurnAnchor = (scroller: HTMLElement, followNewPrompt: boolean): TurnAnchorSnapshot | null => {
@@ -41,7 +47,7 @@ const captureTurnAnchor = (scroller: HTMLElement, followNewPrompt: boolean): Tur
     const turnId = list.getAttribute(ANCHOR);
     if (!turnId && !followNewPrompt) return null;
     const tailRowKey = list.querySelector(`[${TAIL}]`)?.firstElementChild?.getAttribute('data-list-row') ?? null;
-    return { turnId, lastTurnId: lastId, tailRowKey, followNewPrompt };
+    return { turnId, lastTurnId: lastId, tailRowKey, followNewPrompt, held: list.hasAttribute(HELD) };
 };
 
 const restoreTurnAnchor = (scroller: HTMLElement, snapshot: TurnAnchorSnapshot): void => {
@@ -58,6 +64,7 @@ const restoreTurnAnchor = (scroller: HTMLElement, snapshot: TurnAnchorSnapshot):
     const group = list.querySelector<HTMLElement>(`:scope > [${TURN}="${CSS.escape(snapshot.turnId)}"]`);
     if (!group) return;
     list.setAttribute(ANCHOR, snapshot.turnId);
+    list.toggleAttribute(HELD, snapshot.held);
     if (snapshot.tailRowKey !== null) {
         const tail = Array.from(group.children).find((row) => row.firstElementChild?.getAttribute('data-list-row') === snapshot.tailRowKey);
         if (tail) {
@@ -103,11 +110,19 @@ const clearSpacer = (group: HTMLElement): void => {
     if (!group.hasAttribute(SPACER)) return;
     group.removeAttribute(SPACER);
     group.style.minHeight = '';
+    group.style.removeProperty(KEYBOARD_INSET_VAR);
 };
 
-const visibleHeight = (scroller: HTMLElement): number => {
+const TAIL_RESERVE = 'data-tail-reserve';
+const TAIL_RESERVE_VAR = '--chat-tail-reserve';
+const KEYBOARD_INSET_VAR = '--oc-kb-scroll-inset';
+const KEYBOARD_SHELL = '.oc-mobile-app-shell';
+
+const tailRoom = (scroller: HTMLElement) => {
     const footer = scroller.firstElementChild?.children[2];
-    return scroller.clientHeight - (footer instanceof HTMLElement ? footer.offsetHeight : 0);
+    const reserve = footer?.querySelector<HTMLElement>(`[${TAIL_RESERVE}]`)?.offsetHeight ?? null;
+    const taken = footer instanceof HTMLElement ? footer.offsetHeight : 0;
+    return { fixed: scroller.clientHeight - taken + (reserve ?? 0), reserve };
 };
 
 type OwnTurnPhase = 'answered' | 'failed';
@@ -199,7 +214,7 @@ const anchorLine = (list: HTMLElement, anchor: HTMLElement) => {
     };
 };
 
-export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean): number | null => {
+export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean, keepReaderEnd = false, holdRoom = false): number | null => {
     const list = turnList(scroller);
     if (!list) return null;
     const last = lastGroup(list);
@@ -216,18 +231,42 @@ export const syncTurnAnchor = (scroller: HTMLElement, anchorLast: boolean): numb
         if (node !== last) clearSpacer(node);
         if (!anchor && anchorId !== null && node.getAttribute(TURN) === anchorId) anchor = node;
     }
-    if (!last || !anchor) {
-        if (last) clearSpacer(last);
-        return null;
+    if (!last) return null;
+    const scrollerTop = scroller.getBoundingClientRect().top;
+    const { fixed, reserve } = tailRoom(scroller);
+    const lastRect = last.getBoundingClientRect();
+    const lastTop = lastRect.top + (list.getBoundingClientRect().bottom - lastRect.bottom);
+    const readerRoom = holdRoom ? Number(last.getAttribute(SPACER)) || 0 : Math.floor(fixed - (lastTop - scrollerTop));
+    let room = keepReaderEnd && slides.get(scroller)?.playState !== 'running' ? readerRoom : 0;
+    let anchorTop: number | null = null;
+    if (anchor) {
+        if (list.hasAttribute(TAILED) && !anchor.querySelector(`:scope > [${TAIL}]`)) list.removeAttribute(TAILED);
+        const { y, gap } = anchorLine(list, anchor);
+        room = Math.max(room, Math.round(fixed - gap - (lastTop - y)));
+        anchorTop = y - scrollerTop + scroller.scrollTop - gap;
     }
-    if (list.hasAttribute(TAILED) && !anchor.querySelector(`:scope > [${TAIL}]`)) list.removeAttribute(TAILED);
-    const { y, gap } = anchorLine(list, anchor);
-    const height = Math.max(0, Math.round(visibleHeight(scroller) - gap - (last.getBoundingClientRect().top - y)));
-    const value = height > 0 ? `${height}px` : '';
+    const height = Math.max(0, room - (reserve ?? 0));
+    const full = reserve === null ? `${height}px` : `calc(${room}px - var(${TAIL_RESERVE_VAR}, ${reserve}px))`;
+    const value = height <= 0 ? '' : scroller.closest(KEYBOARD_SHELL) ? `max(0px, ${full} - var(${KEYBOARD_INSET_VAR}, 0px))` : full;
     if (last.style.minHeight !== value) last.style.minHeight = value;
-    if (height > 0) last.setAttribute(SPACER, '');
-    else last.removeAttribute(SPACER);
-    return y - scroller.getBoundingClientRect().top + scroller.scrollTop - gap;
+    if (height > 0) {
+        last.setAttribute(SPACER, String(room));
+        adoptMobileKeyboardReader(last, KEYBOARD_INSET_VAR);
+    } else {
+        clearSpacer(last);
+    }
+    return anchorTop;
+};
+
+export const spacerGrowthAfterKeyboard = (scroller: HTMLElement, inset: number, reserveShrink: number): number => {
+    const last = lastGroup(turnList(scroller));
+    const room = Number(last?.getAttribute(SPACER) ?? Number.NaN);
+    if (!last || !Number.isFinite(room)) return 0;
+    const top = last.getBoundingClientRect().top;
+    const content = (last.lastElementChild?.getBoundingClientRect().bottom ?? top) - top;
+    const reserve = tailRoom(scroller).reserve ?? 0;
+    const height = (minHeight: number) => Math.max(content, minHeight, 0);
+    return height(room - reserve + reserveShrink) - height(room - reserve - inset);
 };
 
 const turnAnchorTop = (scroller: HTMLElement): number | null => {
@@ -243,6 +282,20 @@ const turnAnchorTop = (scroller: HTMLElement): number | null => {
     return null;
 };
 
+export const markHeldAnchor = (scroller: HTMLElement, following: boolean): void => {
+    const list = turnList(scroller);
+    if (!list || scroller.clientHeight === 0) return;
+    const anchorTop = following ? turnAnchorTop(scroller) : null;
+    list.toggleAttribute(HELD, anchorTop !== null && scroller.scrollHeight - scroller.clientHeight - anchorTop <= 1);
+};
+
+export const takeHeldAnchor = (scroller: HTMLElement): number | null => {
+    const list = turnList(scroller);
+    if (!list?.hasAttribute(HELD)) return null;
+    list.removeAttribute(HELD);
+    return syncTurnAnchor(scroller, false);
+};
+
 export const stopJumpSlide = (scroller: HTMLElement): void => {
     slides.get(scroller)?.cancel();
     slides.delete(scroller);
@@ -256,7 +309,7 @@ export const holdAnchoredEnd = (scroller: HTMLElement): void => {
     scroller.scrollTop = end;
 };
 
-export const jumpTo = (scroller: HTMLElement, top: number, slide: boolean): void => {
+export const jumpTo = (scroller: HTMLElement, top: number, slide: boolean, onSettled: () => void): void => {
     stopJumpSlide(scroller);
     const before = scroller.scrollTop;
     scroller.scrollTop = top;
@@ -264,8 +317,10 @@ export const jumpTo = (scroller: HTMLElement, top: number, slide: boolean): void
     const list = turnList(scroller);
     if (!slide || !list || Math.abs(delta) < 1) return;
     const from = Math.sign(delta) * Math.min(Math.abs(delta), SLIDE_MAX_PX, scroller.clientHeight / 3);
-    slides.set(scroller, list.animate(
+    const animation = list.animate(
         [{ transform: `translateY(${from}px)` }, { transform: 'translateY(0)' }],
         { duration: SLIDE_MS, easing: SLIDE_EASING },
-    ));
+    );
+    slides.set(scroller, animation);
+    animation.addEventListener('finish', onSettled, { once: true });
 };

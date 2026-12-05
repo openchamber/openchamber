@@ -7,6 +7,8 @@ import {
     countPatchChangedLines,
     createComparisonDiffFromPatch,
     createComparisonDiffFromVersions,
+    createTextDiffDataFromPatch,
+    keepSameDiff,
     patchShowsLine,
 } from './diffData';
 
@@ -30,6 +32,33 @@ describe('countPatchChangedLines', () => {
 
     test('a patch without hunks has no changed lines', () => {
         expect(countPatchChangedLines('diff --git a/x b/x\nBinary files differ\n')).toBe(0);
+    });
+});
+
+describe('keepSameDiff', () => {
+    const read = (lines: string[], contextMode: 'patch' | 'full' = 'patch') => createTextDiffDataFromPatch('src/a.ts', patchOf(lines), contextMode);
+
+    test('a refresh that reads the shown patch again keeps the shown diff', () => {
+        const shown = read(['-a', '+b']);
+        expect(keepSameDiff(shown, read(['-a', '+b']))).toBe(shown);
+    });
+
+    test('a changed patch, context or submodule replaces it', () => {
+        const shown = read(['-a', '+b']);
+        const changed = read(['-a', '+c']);
+        expect(keepSameDiff(shown, changed)).toBe(changed);
+        const full = read(['-a', '+b'], 'full');
+        expect(keepSameDiff(shown, full)).toBe(full);
+        const moved = {
+            ...read(['-a', '+b']),
+            submodule: { headCommit: 'abc', indexCommit: 'abc', worktreeCommit: 'def', hasTrackedChanges: false, hasUntrackedFiles: false, hasConflict: false },
+        };
+        expect(keepSameDiff(shown, moved)).toBe(moved);
+    });
+
+    test('nothing shown yet takes the read', () => {
+        const next = read(['-a', '+b']);
+        expect(keepSameDiff(null, next)).toBe(next);
     });
 });
 

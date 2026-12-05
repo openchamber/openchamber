@@ -505,7 +505,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
     <MobileAppScope actions={mobileActions}>
       <div
         className="oc-mobile-app-shell main-content-safe-area oc-side-safe-area flex h-[100dvh] flex-row bg-background text-foreground"
-        data-page-scroll-lock="true"
+        data-page-scroll-lock="true" data-theme-part="backdrop"
       >
         {isTabletLayout ? (
           <aside

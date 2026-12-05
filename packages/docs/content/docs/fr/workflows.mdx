@@ -1,13 +1,15 @@
 ---
 title: Workflows
-description: Permettez à un agent de répartir une grosse tâche entre de nombreux agents qui travaillent en arrière-plan.
+description: Des scripts qui mènent tout un processus à travers de nombreux agents, attendent vos réponses et peuvent démarrer tout seuls.
 ---
 
 # Workflows
 
-Un workflow découpe une grosse tâche en nombreux petits morceaux et confie chaque morceau à son propre agent. L'agent de votre session écrit un court script qui indique quels agents lancer et ce qu'il faut demander à chacun. OpenChamber exécute le script en arrière-plan, et votre session reste libre pendant que les agents travaillent. À la fin de l'exécution, son rapport revient dans la session.
+Un workflow est un script qui mène tout un processus à travers de nombreux agents. Il décide quels agents lancer, les fait travailler en parallèle ou par phases, transmet au suivant ce qu'un agent a renvoyé, exécute des étapes de code simple sans modèle et peut s'arrêter pour vous poser une question : voir [Étapes et questions dans un script](#étapes-et-questions-dans-un-script). Un workflow enregistré est un fichier de votre projet, dans `.openchamber/workflows/`, et se relance chaque fois que vous en avez besoin. Pour une tâche ponctuelle, l'agent de votre session peut aussi en écrire un sur le moment. Une exécution travaille en arrière-plan, donc votre session reste libre, et une exécution lancée depuis une session y envoie son rapport à la fin.
 
-Les workflows conviennent au travail fait de nombreux morceaux semblables et indépendants : la revue de chaque fichier modifié, l'audit de chaque route d'API, une migration sur de nombreux fichiers, ou une recherche où chaque source est vérifiée séparément. Une seule fonctionnalité ou quelques étapes vont plus vite dans une seule session.
+Une exécution peut attendre votre réponse pendant des jours, y compris après un redémarrage d'OpenChamber, et reprend au même endroit dès que vous répondez, sur l'ordinateur ou sur votre téléphone. Un workflow enregistré peut aussi démarrer tout seul : selon un planning, sur un événement, par exemple une pull request fusionnée ou des vérifications en échec, ou depuis un webhook. Un webhook permet à un autre service, comme GitHub, Sentry ou Linear, de lancer le workflow quand quelque chose s'y produit, et lui transmet les données de cet événement. Voir [Laisser un workflow enregistré démarrer tout seul](#laisser-un-workflow-enregistré-démarrer-tout-seul) et [Démarrer depuis un webhook](#démarrer-depuis-un-webhook).
+
+Les workflows conviennent au travail fait de nombreux morceaux semblables, comme la revue de chaque fichier modifié, aux processus en plusieurs étapes avec une décision de votre part au milieu, et aux tâches qui se répètent. Une seule fonctionnalité ou quelques étapes vont plus vite dans une seule session.
 
 ## L'activer
 

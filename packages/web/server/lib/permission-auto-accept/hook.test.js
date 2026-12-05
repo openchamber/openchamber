@@ -26,10 +26,10 @@ const shellEvent = (overrides = {}) => ({
 });
 
 describe('permission hook plugin', () => {
-  const loadPlugin = async () => {
+  const loadPlugin = async (limitFiles = [], readPolicy = () => ({ policyError: null })) => {
     const instanceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-permission-hook-'));
     temporaryDirectories.push(instanceDir);
-    const directory = await materializePermissionHookPlugin({ fsPromises: fs, path, instanceDir });
+    const directory = await materializePermissionHookPlugin({ fsPromises: fs, path, instanceDir, limitFiles, readPolicy });
     const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
     expect(manifest.exports['.']).toBe('./index.js');
     const module = await import(`${pathToFileURL(path.join(directory, 'index.js')).href}?t=${Date.now()}`);
@@ -37,8 +37,8 @@ describe('permission hook plugin', () => {
   };
 
   // Sessions as OpenCode's plugin API returns them: { data: info } with metadata and parentID.
-  const setup = async (sessions) => {
-    const plugin = await loadPlugin();
+  const setup = async (sessions, limitFiles, readPolicy) => {
+    const plugin = await loadPlugin(limitFiles, readPolicy);
     const hooks = {};
     const get = vi.fn(async ({ sessionID }) => {
       const info = sessions[sessionID];
@@ -94,6 +94,39 @@ describe('permission hook plugin', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('runs a mode the policy file does not allow as Ask, reads the file on every action, and allows only Ask when it is broken', async () => {
+    const limitsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-permission-limits-'));
+    temporaryDirectories.push(limitsDir);
+    const policyFile = path.join(limitsDir, 'policy.json');
+    const spaceFile = path.join(limitsDir, 'permission-default.json');
+    const { evaluate } = await setup({ ses_child: mode('auto') }, [policyFile, spaceFile]);
+    const effectOf = async () => {
+      const event = shellEvent({ effect: 'ask' });
+      await evaluate(event);
+      return event.effect;
+    };
+
+    expect(await effectOf()).toBe('allow');
+    await fs.writeFile(policyFile, '{"enterpriseMode": true, "permissionModes": ["ask", "safety"]}');
+    expect(await effectOf()).toBe('ask');
+    await fs.writeFile(policyFile, '{"permissionModes": ["auto"]}');
+    expect(await effectOf()).toBe('allow');
+    await fs.writeFile(spaceFile, '{"mode": "ask", "permissionModes": ["safety"]}');
+    expect(await effectOf()).toBe('ask');
+    await fs.rm(spaceFile);
+    await fs.writeFile(policyFile, '{"permissionModes": "auto"');
+    expect(await effectOf()).toBe('ask');
+    await fs.rm(policyFile);
+    expect(await effectOf()).toBe('allow');
+  });
+
+  it('runs every mode as Ask when the server found the policy file broken, even where the hook cannot tell', async () => {
+    const { evaluate } = await setup({ ses_child: mode('auto') }, [], () => ({ policyError: 'policy.json: "jev" needs a "url"' }));
+    const event = shellEvent({ effect: 'ask' });
+    await evaluate(event);
+    expect(event.effect).toBe('ask');
+  });
+
   it('takes the mode of the nearest ancestor that has one, read again on every action', async () => {
     const sessions = { ses_child: { parentID: 'ses_parent' }, ses_parent: mode('auto') };
     const { evaluate } = await setup(sessions);
@@ -107,45 +140,47 @@ describe('permission hook plugin', () => {
     expect(second.effect).toBe('ask');
   });
 
-  it('in safety, sends shell, edit, webfetch and MCP to the server even when the rules allow them, with the event as it came', async () => {
+  it('in safety, runs what the rules allow without asking the server, saved "Always allow" included', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ effect: 'ask', message: 'Held by safety net · git_history' })));
     vi.stubGlobal('fetch', fetchMock);
     const { evaluate } = await setup({ ses_child: mode('safety') });
     await withCallbackEnv(async () => {
-      const event = shellEvent();
-      await evaluate(event);
-      expect(event).toMatchObject({ effect: 'ask', message: 'Held by safety net · git_history' });
+      for (const event of [
+        shellEvent(),
+        shellEvent({ resources: ['git push --force origin main'] }),
+        shellEvent({ action: 'edit', resources: ['src/a.ts'] }),
+        shellEvent({ action: 'webfetch', resources: ['https://example.com'] }),
+        shellEvent({ action: 'lab_echo', resources: ['*'], metadata: { input: { text: 'hi' } } }),
+      ]) {
+        await evaluate(event);
+        expect(event.effect).toBe('allow');
+        expect(event.message).toBeUndefined();
+      }
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('in safety, sends what the rules ask about to the server as it came, and holds or runs it by the answer', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ effect: 'ask', message: 'Held by safety net · git_history' })));
+    vi.stubGlobal('fetch', fetchMock);
+    const { evaluate } = await setup({ ses_child: mode('safety') });
+    await withCallbackEnv(async () => {
+      const held = shellEvent({ effect: 'ask' });
+      await evaluate(held);
+      expect(held).toMatchObject({ effect: 'ask', message: 'Held by safety net · git_history' });
       const [url, init] = fetchMock.mock.calls[0];
       expect(url).toBe('http://127.0.0.1:4100/api/openchamber/permission-evaluate');
       expect(init.headers.authorization).toBe('Bearer token');
       expect(JSON.parse(init.body)).toEqual({
         sessionID: 'ses_child', agent: 'build', action: 'shell', resources: ['git status', 'head -3'],
-        source: { type: 'tool', messageID: 'msg_1', id: 'call_1' }, effect: 'allow',
+        source: { type: 'tool', messageID: 'msg_1', id: 'call_1' }, effect: 'ask',
       });
 
-      for (const other of [
-        shellEvent({ action: 'edit', resources: ['src/a.ts'] }),
-        shellEvent({ action: 'webfetch', resources: ['https://example.com'] }),
-        shellEvent({ action: 'lab_echo', resources: ['*'], metadata: { input: { text: 'hi' } } }),
-      ]) await evaluate(other);
-      expect(fetchMock).toHaveBeenCalledTimes(4);
-    });
-  });
-
-  it('in safety, leaves another allowed action alone and judges it only when OpenCode would ask', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ effect: 'allow' })));
-    vi.stubGlobal('fetch', fetchMock);
-    const { evaluate } = await setup({ ses_child: mode('safety') });
-    await withCallbackEnv(async () => {
-      const read = shellEvent({ action: 'read', resources: ['src/a.ts'] });
-      await evaluate(read);
-      expect(read.effect).toBe('allow');
-      expect(fetchMock).not.toHaveBeenCalled();
-
-      const asked = shellEvent({ action: 'external_directory', resources: ['/tmp/*'], effect: 'ask' });
-      await evaluate(asked);
-      expect(asked.effect).toBe('allow');
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fetchMock.mockImplementation(async () => new Response(JSON.stringify({ effect: 'allow' })));
+      const accepted = shellEvent({ action: 'external_directory', resources: ['/tmp/*'], effect: 'ask' });
+      await evaluate(accepted);
+      expect(accepted.effect).toBe('allow');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -159,27 +194,27 @@ describe('permission hook plugin', () => {
     await withCallbackEnv(async () => {
       for (const answer of answers) {
         vi.stubGlobal('fetch', vi.fn(answer));
-        const event = shellEvent();
+        const event = shellEvent({ effect: 'ask' });
         await expect(evaluate(event)).resolves.toBeUndefined();
         expect(event.effect).toBe('ask');
       }
     });
 
     vi.stubGlobal('fetch', vi.fn());
-    const noServer = shellEvent();
+    const noServer = shellEvent({ effect: 'ask' });
     await withCallbackEnv(() => evaluate(noServer), false);
     expect(noServer.effect).toBe('ask');
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('asks for what Safety would judge when the session cannot be read, and leaves other actions alone', async () => {
+  it('keeps what the rules say when the session cannot be read', async () => {
     const { evaluate } = await setup({ ses_child: { parentID: 'ses_gone' }, ses_gone: new Error('session gone') });
-    const shell = shellEvent();
-    await expect(evaluate(shell)).resolves.toBeUndefined();
-    expect(shell.effect).toBe('ask');
-    const read = shellEvent({ action: 'read', resources: ['src/a.ts'] });
-    await evaluate(read);
-    expect(read.effect).toBe('allow');
+    const allowed = shellEvent();
+    await expect(evaluate(allowed)).resolves.toBeUndefined();
+    expect(allowed.effect).toBe('allow');
+    const asked = shellEvent({ effect: 'ask' });
+    await evaluate(asked);
+    expect(asked.effect).toBe('ask');
   });
 });
 
@@ -199,13 +234,20 @@ describe('permission evaluate route', () => {
     expect(evaluate).not.toHaveBeenCalled();
   });
 
-  it('hands the event to the safety net and answers with its verdict, or asks when it fails', async () => {
+  it('hands an asked event to the safety net and answers with its verdict, or asks when it fails', async () => {
     const evaluate = vi.fn(async () => ({ effect: 'allow', reason: 'classifier', kind: 'read_only', score: 0.1 }));
-    const response = await request(createApp(evaluate)).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent()).expect(200);
+    const response = await request(createApp(evaluate)).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent({ effect: 'ask' })).expect(200);
     expect(response.body).toMatchObject({ effect: 'allow' });
     expect(evaluate).toHaveBeenCalledWith(expect.objectContaining({ action: 'shell', resources: ['git status', 'head -3'], source: { type: 'tool', messageID: 'msg_1', id: 'call_1' } }));
 
-    const failing = await request(createApp(async () => { throw new Error('boom'); })).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent()).expect(200);
+    const failing = await request(createApp(async () => { throw new Error('boom'); })).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent({ effect: 'ask' })).expect(200);
     expect(failing.body).toEqual({ effect: 'ask' });
+  });
+
+  it('allows an event the rules already allow without judging it, as an older plugin sends them', async () => {
+    const evaluate = vi.fn(async () => ({ effect: 'ask', message: 'Held by safety net · git_history' }));
+    const response = await request(createApp(evaluate)).post(ROUTE).set('authorization', 'Bearer token').send(shellEvent()).expect(200);
+    expect(response.body).toEqual({ effect: 'allow' });
+    expect(evaluate).not.toHaveBeenCalled();
   });
 });

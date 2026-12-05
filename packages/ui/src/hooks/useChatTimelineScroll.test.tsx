@@ -9,6 +9,7 @@ import { isWaitingPageRevealPending, releaseWaitingPageRevealOutside, revealWait
 import { KeepAlive } from '@/components/ui/KeepAlive';
 import { readSessionScrollPosition, rememberSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import type { MessageViewportAnchor } from '@/components/chat/lib/scroll/messageViewportAnchor';
+import { holdLayoutAnimation } from '@/lib/layoutAnimation';
 import { announceOwnTurn, createTurnAnchorMemory, dropTailAnchor } from '@/components/chat/lib/scroll/turnAnchor';
 
 let root: Root;
@@ -22,6 +23,7 @@ let loads: number;
 let missing: number;
 let checkLinkedMessage: (() => Promise<'exists' | 'missing'>) | undefined;
 let contentLength: number;
+let lastRowBottom: number | null;
 let working: boolean;
 let dom: Window;
 let alignAnchor: (anchor: MessageViewportAnchor) => 'aligned' | 'missing';
@@ -40,8 +42,8 @@ function Harness() {
         const list: TimelineListHandle = {
             getScrollableNode: () => node,
             getState: () => ({
-                data: [], scroll: node.scrollTop, scrollLength: 500, contentLength,
-                positionAtIndex: () => undefined, sizeAtIndex: () => undefined,
+                data: lastRowBottom === null ? [] : [0], scroll: node.scrollTop, scrollLength: 500, contentLength,
+                positionAtIndex: () => (lastRowBottom === null ? undefined : 0), sizeAtIndex: () => lastRowBottom ?? undefined,
                 listen: (_type, callback) => {
                     const notify = () => callback(contentLength);
                     subscribers.add(notify);
@@ -67,7 +69,7 @@ const frame = async () => {
 
 beforeEach(() => {
     dom = new Window({ url: 'https://app.test' });
-    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; working = true; alignAnchor = () => 'missing';
+    frames = new Map(); subscribers = new Set(); writes = 0; listOffsets = []; loads = 0; missing = 0; checkLinkedMessage = undefined; contentLength = 2000; lastRowBottom = null; working = true; alignAnchor = () => 'missing';
     let nextFrame = 0;
     const request = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
     const cancel = (id: number) => { frames.delete(id); };
@@ -519,6 +521,24 @@ test('a check waiting for its frame sees the end a later gesture and closing row
     });
     await frame();
     expect(scroll.userOwnsScroll).toBe(false);
+});
+
+// A side column opening re-wraps the transcript at its new width at once; the
+// list reports the taller content before the viewport is written to the end.
+test('content growing as a side column opens leaves a reader on the end pinned', async () => {
+    working = false;
+    await render('visible'); await frame();
+    node.scrollTop = 1500;
+    let release = () => {};
+    act(() => { release = holdLayoutAnimation(); });
+    await act(async () => {
+        contentLength = 3000;
+        lastRowBottom = 3000;
+        scroll.onTimelineDataChange();
+    });
+    expect(scroll.isPinned).toBe(true);
+    release();
+    await frame();
 });
 
 // A turn ending cuts its long answer into rows the list counts at estimated

@@ -14,6 +14,28 @@ export function anchorAtTop<S extends AnchorSlot>(slots: readonly S[], anchor: R
     return slot === anchor.slot ? anchor : { slot, offset: top };
 }
 
+export function anchorAtBottom<S extends AnchorSlot>(slots: readonly S[], anchor: RowAnchor<S>, topOf: (slot: S) => number, viewport: number): RowAnchor<S> {
+    let slot = anchor.slot;
+    let top = anchor.offset;
+    while (top >= viewport && slot.index > 0) {
+        const above = slots[slot.index - 1];
+        if (above?.index !== slot.index - 1) break;
+        slot = above;
+        top = topOf(slot);
+    }
+    for (let below = slots[slot.index + 1]; below?.index === slot.index + 1; below = slots[slot.index + 1]) {
+        const belowTop = topOf(below);
+        if (belowTop >= viewport) break;
+        slot = below;
+        top = belowTop;
+    }
+    return slot === anchor.slot ? anchor : { slot, offset: top };
+}
+
+export function anchorAtEdge<S extends AnchorSlot>(slots: readonly S[], anchor: RowAnchor<S>, topOf: (slot: S) => number, bottomEdge: number | null): RowAnchor<S> {
+    return bottomEdge === null ? anchorAtTop(slots, anchor, topOf) : anchorAtBottom(slots, anchor, topOf, bottomEdge);
+}
+
 export function nearestKeptAnchor<S extends AnchorSlot>(previous: readonly S[], kept: ReadonlySet<string>, anchor: RowAnchor<S>): RowAnchor<S> | null {
     const index = previous.indexOf(anchor.slot);
     for (let next = index + 1; next < previous.length; next += 1) {

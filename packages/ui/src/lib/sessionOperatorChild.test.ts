@@ -22,20 +22,21 @@ describe('operator child sessions', () => {
     expect(isOperatorChildSession(child(undefined))).toBe(false);
   });
 
-  test('taking a session over drops the link, keeps the rest and puts it in work', () => {
-    const metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_operator', workTitle: { title: 'Parser', by: 'user' } }, other: { kept: true } };
+  test('taking a session over drops the link and the status it reported, keeps the rest and puts it in work', () => {
+    const metadata = { openchamber: { kind: 'operator-child', parentID: 'ses_operator', report: { state: 'waiting', summary: 'Verify is running', at: 1 }, workTitle: { title: 'Parser', by: 'user' } }, other: { kept: true } };
     expect(metadataAfterTakeOver(metadata, 42)).toEqual({
       openchamber: { workTitle: { title: 'Parser', by: 'user' }, work: { state: 'open', openedAt: 42, openedBy: 'user' } },
       other: { kept: true },
     });
   });
 
-  test('taking a session over gives the question and secret tools back and keeps every other rule', () => {
+  test('taking a session over gives the question and secret tools back, takes the report tool away and keeps every other rule', () => {
     const rules = [
       { action: 'bash', resource: '*', effect: 'ask' as const },
       { action: 'question', resource: '*', effect: 'deny' as const },
       { action: 'question', resource: 'x', effect: 'deny' as const },
       { action: 'openchamber_secret', resource: '*', effect: 'deny' as const },
+      { action: 'openchamber_report', resource: '*', effect: 'allow' as const },
     ];
     expect(permissionsAfterTakeOver(rules)).toEqual([rules[0], rules[2]]);
     expect(permissionsAfterTakeOver(undefined)).toEqual([]);

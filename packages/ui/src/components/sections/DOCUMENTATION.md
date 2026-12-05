@@ -196,6 +196,30 @@ server machine, mark their own card In use, or the key card when the provider
 has no card of that kind. In enterprise mode the cards keep the stored accounts and
 offer nothing new.
 
+OpenCode Go keeps keys under its own `opencode-go` integration, and reads only
+the Console's `opencode` integration once a Console account serves it. So
+while that holds, the key card saves into the Console integration
+(`getKeyIntegrationId`), where the key lists beside the sign-ins with its own
+Use. A key stranded under `opencode-go` from before keeps its Use too: the
+server moves it among the Console accounts when picked
+(`packages/web/server/lib/guests/provider-accounts.ts`). VS Code has no such
+server and the native mobile app can meet an older one, so there a stranded
+key reads "not in use" (`serverMovesStrandedKeys`). Other providers the
+Console routes keep their key under their own integration: that key belongs to
+another service than the Console's gateway.
+
+The usage-limit checkbox reads "Use the next account…" for a provider the
+Console serves, where failover borrows the next account and the active one
+stays, and "Switch accounts…" elsewhere, where the next account becomes
+active (`borrowsAccountsOnLimit`,
+`packages/web/server/lib/limit-failover/DOCUMENTATION.md`).
+
+Accounts in one card that share a name show the day each was added under the
+name ("Signed in · added Oct 22, 2026"); two sign-ins to one Console workspace
+both carry the workspace's name. OpenCode does not report when a credential
+was made, so the day is read from its id (`ascendingIdCreatedAt`), which keeps
+the low bits of the creation clock and is right for 2.2 years.
+
 The cards replaced a separate account list over an "Add account" panel that
 stacked the key form and the sign-in buttons. That panel read as steps to
 complete in order: people saved a key and then signed in as well, and only

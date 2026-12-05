@@ -1,13 +1,15 @@
 ---
 title: Workflows
-description: Let an agent fan a large task out to many agents that run in the background.
+description: Scripts that run a whole process across many agents, wait for your answers, and can start on their own.
 ---
 
 # Workflows
 
-A workflow splits a large task into many small pieces and gives each piece its own agent. The agent in your session writes a short script that says which agents to start and what to ask each one. OpenChamber runs the script in the background, so your session stays free while the agents work. When the run ends, its report comes back into the session.
+A workflow is a script that runs a whole process across many agents. It decides which agents to start, runs them side by side or in phases, passes what one agent returns to the next, runs plain code steps without a model, and can stop to ask you something: see [Steps and questions in a script](#steps-and-questions-in-a-script). A saved workflow is a file in your project, in `.openchamber/workflows/`, and runs again whenever you need it. For a one-off job, the agent in your session can also write one on the spot. A run works in the background, so your session stays free, and a run started from a session reports back to it when it ends.
 
-Workflows fit work with many similar, independent pieces: a review of every changed file, an audit of every API route, a migration across many files, or research where each source is checked on its own. A single feature or a few steps is faster in one session.
+A run can wait for your answer for days, also through a restart of OpenChamber, and continues from the same spot once you answer on the desktop or on your phone. A saved workflow can also start on its own: on a schedule, on an event such as a pull request getting merged or its checks failing, or from a webhook. A webhook lets another service, such as GitHub, Sentry or Linear, start the workflow when something happens there and passes in that event's data. See [Start a saved workflow on its own](#start-a-saved-workflow-on-its-own) and [Start from a webhook](#start-from-a-webhook).
+
+Workflows fit work with many similar pieces, such as a review of every changed file, processes of several steps with a decision of yours in the middle, and jobs that repeat. A single feature or a few steps is faster in one session.
 
 ## Turn it on
 

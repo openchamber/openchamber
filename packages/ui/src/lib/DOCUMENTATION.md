@@ -142,6 +142,29 @@ On iOS the push plugin rejects `getDeliveredNotifications` until APNs registrati
 
 A Capacitor plugin is a proxy that turns every property into a native call, `then` included. A promise resolved with it calls `PushNotifications.then()`, which never settles on a device, so the clear never reads the list. The loader resolves to plain functions that call the plugins, and `nativeNotifications.plugin.test.tsx` runs the session actions through the real proxy.
 
+# Pen motion relay for WSLg drags
+
+## Ownership
+
+`penDragRelay.ts` owns the workaround for WSLg input: it is installed once per window by each app entry (main, mobile, VS Code webview, mini chat) and turns the pen motion WSLg sends during a mouse drag back into mouse motion. Drag handlers stay written for a single pointer.
+
+## Invariants
+
+- The relay runs only on desktop Linux, where WSLg apps run, and acts only while a mouse button is held and only on a primary `pen` move; every other pointer event passes untouched.
+- A relayed move carries the pressed mouse's `pointerId` and `buttons` and goes to the element that took that pointer's capture during the press, or to the innermost element under the pen when nothing captured it.
+- A trusted mouse move with no buttons ends the relay, so a release it never saw (inside an iframe) cannot leave it relaying hover.
+- Drags follow `pointermove`, never compatibility `mousemove`: the relay rewrites only pointer events.
+
+## Decisions
+
+### Why the receiver is fixed during the press and not looked up per move
+
+The drag's own `pointerdown` handlers have run by the window's bubble phase, so the capture they asked for is known there. Looking it up on each pen move would depend on Chromium keeping the mouse's capture through foreign pen motion, which a headless probe showed it may not.
+
+### Why one relay at the window and not a looser pointer match in each drag
+
+WSLg reports a press and release as `mouse` and the motion between them as a primary `pen` with another `pointerId`. Pointer capture is per id, so the pen motion never reaches a grip that captured the mouse, and a per-drag fix would also need window listeners in every handler, about fifteen of them including the terminal. The relay fixes all of them and any drag added later.
+
 # Shared library contracts
 
 ## Ownership

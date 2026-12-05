@@ -322,7 +322,7 @@
       "name": "Diff layout",
       "sources": ["packages/ui/src/components/views/GitView.tsx", "packages/ui/src/components/views/git/UnifiedWorkingChangesBody.tsx", "packages/ui/src/components/views/diffView/MultiFileDiffEntry.tsx", "packages/ui/src/components/chat/message/DiffViewToggle.tsx", "packages/ui/src/components/views/git/useGitPanelRepositories.ts", "packages/ui/src/components/views/git/useRepositoryChangeGroups.ts", "packages/ui/src/components/views/git/useWorkingChangeActions.ts", "packages/ui/src/components/views/git/workingChangeGroups.ts", "packages/ui/src/components/views/git/workingEntry.ts", "packages/ui/src/components/views/git/useCommitBox.ts", "packages/ui/src/hooks/useProjectRepositories.ts", "packages/ui/src/lib/projectRepositories.ts"],
       "what": "A file's diff shows as one column or side by side.",
-      "reach": "Open a file in the Git panel, point at its header and click the side-by-side button there.",
+      "reach": "Expand the Git panel, select a file in the tree, then point at its diff header and click the side-by-side button.",
       "proof": "The diff switches to two columns and back.",
       "scenarios": [
         {
@@ -334,8 +334,10 @@
             {"do": "session.send", "session": "s", "prompt": "Так, виправ у retry.ts."},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "panel.surface", "surface": "git"},
-            {"do": "click", "on": "diff.file", "text": "retry.ts"},
+            {"do": "click", "on": "diff.expandPanel"},
+            {"do": "click", "on": "diff.treeRow", "path": "src/api/retry.ts"},
             {"do": "see", "on": "diff.unified"},
+            {"do": "hover", "on": "diff.file", "text": "retry.ts"},
             {"do": "click", "on": "diff.sideBySide"},
             {"do": "see", "on": "diff.split"},
             {"do": "see", "on": "diff.added", "text": "const isAbortError"},

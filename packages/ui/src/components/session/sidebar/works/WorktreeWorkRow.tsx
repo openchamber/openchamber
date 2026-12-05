@@ -23,6 +23,8 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { Spinner } from '@/components/ui/spinner';
+import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
+import { LeadAppearanceMenuItem } from '../sessions/HandToLeadMenu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
@@ -128,7 +130,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     },
   });
   const {
-    worktree, space, spaceName, directory, openDirectory, worktreeRemoving, sessions, project, projectLabel, refs, selected,
+    worktree, space, spaceName, directory, openDirectory, lead: workLead, worktreeRemoving, sessions, project, projectLabel, refs, selected,
     title, branch, label, secondName, finishing, canArchive, canRename, canNewChat, pinned, canPin, workAction, inWork, activityState,
     runningSessionId, durationSessionId,
   } = work;
@@ -348,6 +350,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
           onUnpin={() => { void work.setPin(false); }}
         />
       ) : null}
+      {workLead ? <LeadAppearanceMenuItem session={workLead.session} avatar={workLead.avatar} Item={Slots.Item} /> : null}
       {worktree ? <TakeOverWorktreeItem path={directory} Item={Slots.Item} /> : null}
       {canFile ? (
         <Slots.Sub>
@@ -436,12 +439,18 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         <Icon name="close" className="size-3.5" />
       </button>
     </form>
-  ) : (
+  ) : (<>
+    {workLead ? (
+      <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">
+        <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+      </span>
+    ) : null}
     <span
       dir="auto"
       className={cn(
         'oc-ui-start-align min-w-0 flex-1 truncate',
         'typography-ui-label',
+        workLead && '[--oc-actions-inset:1rem]',
         selected
           ? 'text-interactive-selection-foreground'
           : activityState === 'unread' || activityState === 'permission' || activityState === 'form'
@@ -452,7 +461,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     >
       {label}
     </span>
-  );
+  </>);
 
   return (
     <ContextMenu disabled={renaming}>

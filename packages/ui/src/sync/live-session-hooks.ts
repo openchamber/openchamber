@@ -231,6 +231,18 @@ export function useSessionSelector<T>(
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
+const sameSessions = (left: readonly (Session | undefined)[], right: readonly (Session | undefined)[]) => (
+  left.length === right.length && left.every((session, index) => session === right[index])
+)
+
+export function useSessionsByIds(sessionIDs: readonly string[]): readonly (Session | undefined)[] {
+  return useLiveSyncSelector(
+    useCallback((states: State[]) => sessionIDs.map((sessionID) => findLiveSession(states, sessionID)), [sessionIDs]),
+    sameSessions,
+    subscribeLiveSessionLists,
+  )
+}
+
 const selectSessionDirectory = (session: Session | undefined): string | undefined => session?.directory ?? undefined
 
 export function useSessionDirectory(sessionID?: string | null, directory?: string): string | undefined {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { workDraftComposerKey } from '@/lib/chatDraftPersistence';
 import type { ReceivedPage } from '@/lib/received-pages/api';
+import { sendToOwnerComposer } from '@/lib/contextWindow/ownerComposer';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
@@ -58,7 +59,8 @@ export function addReceivedPageToChat(page: Pick<ReceivedPage, 'receivedId' | 'h
   const target: ComposerReferenceHandoff | null = draft?.open
     ? (draft.workDraftId ? { kind: 'draft', workDraftId: draft.workDraftId, runtimeKey: getRuntimeKey() } : null)
     : state.currentSessionId ? { kind: 'session', sessionId: state.currentSessionId } : null;
-  if (target && !composerHolds(target, page.receivedId)) {
+  if (target && !composerHolds(target, page.receivedId)
+    && !sendToOwnerComposer({ kind: 'references', references: [sharedPageChipFor(page)], target })) {
     usePendingComposerReferences.getState().push([sharedPageChipFor(page)], target);
   }
   requestAnimationFrame(() => focusChatInput());

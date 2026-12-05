@@ -18,3 +18,15 @@ export const pinEndAtRest = (node: HTMLElement): void => {
     if (end - node.scrollTop <= 1) return;
     node.scrollTop = end;
 };
+
+let reducedMotionQuery: MediaQueryList | null | undefined;
+export const prefersReducedMotion = (): boolean => {
+    if (reducedMotionQuery === undefined) {
+        const browserWindow = globalThis.window;
+        reducedMotionQuery = browserWindow?.matchMedia
+            ? browserWindow.matchMedia('(prefers-reduced-motion: reduce)')
+            : null;
+    }
+    return reducedMotionQuery?.matches === true;
+};
+export const followScrollBehavior = (): ScrollBehavior => (prefersReducedMotion() ? 'auto' : 'smooth');

@@ -1,13 +1,15 @@
 ---
 title: Workflows
-description: Laat een agent een grote taak verdelen over veel agents die op de achtergrond werken.
+description: Scripts die een heel proces over veel agents laten lopen, op uw antwoorden wachten en vanzelf kunnen starten.
 ---
 
 # Workflows
 
-Een workflow splitst een grote taak in veel kleine stukken en geeft elk stuk een eigen agent. De agent in uw sessie schrijft een kort script dat bepaalt welke agents starten en wat elk van hen gevraagd wordt. OpenChamber voert het script op de achtergrond uit, zodat uw sessie vrij blijft terwijl de agents werken. Als de run klaar is, komt het rapport terug in de sessie.
+Een workflow is een script dat een heel proces over veel agents laat lopen. Het bepaalt welke agents starten, laat ze naast elkaar of in fases werken, geeft door wat de ene agent teruggeeft aan de volgende, voert gewone codestappen uit zonder model en kan stoppen om u iets te vragen: zie [Stappen en vragen in een script](#stappen-en-vragen-in-een-script). Een opgeslagen workflow is een bestand in uw project, in `.openchamber/workflows/`, en draait opnieuw wanneer u hem nodig hebt. Voor een eenmalige klus kan de agent in uw sessie er ook ter plekke een schrijven. Een run werkt op de achtergrond, zodat uw sessie vrij blijft, en een run die vanuit een sessie is gestart, rapporteert aan het eind aan die sessie.
 
-Workflows passen bij werk met veel vergelijkbare, onafhankelijke stukken: een review van elk gewijzigd bestand, een audit van elke API-route, een migratie over veel bestanden, of onderzoek waarbij elke bron apart wordt gecontroleerd. Eén feature of een paar stappen gaat sneller in één sessie.
+Een run kan dagenlang op uw antwoord wachten, ook na een herstart van OpenChamber, en gaat verder op hetzelfde punt zodra u antwoordt op de computer of op uw telefoon. Een opgeslagen workflow kan ook vanzelf starten: volgens een schema, bij een gebeurtenis, zoals een pull request die wordt gemerged of checks die falen, of via een webhook. Met een webhook start een andere dienst, zoals GitHub, Sentry of Linear, de workflow wanneer daar iets gebeurt, en geeft de gegevens van die gebeurtenis mee. Zie [Een opgeslagen workflow vanzelf laten starten](#een-opgeslagen-workflow-vanzelf-laten-starten) en [Starten via een webhook](#starten-via-een-webhook).
+
+Workflows passen bij werk met veel vergelijkbare stukken, zoals een review van elk gewijzigd bestand, bij processen van meerdere stappen met een beslissing van u halverwege, en bij taken die terugkomen. Eén feature of een paar stappen gaat sneller in één sessie.
 
 ## Aanzetten
 

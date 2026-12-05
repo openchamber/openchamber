@@ -16,8 +16,10 @@ import { prefetchSessionBeforeMount } from '@/sync/sync-context';
 import { ElectronMiniChatApp } from './ElectronMiniChatApp';
 import { readMiniChatConfig } from './miniChatConfig';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
+import { installPenDragRelay } from '@/lib/penDragRelay';
 
 export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
+  installPenDragRelay();
   markMiniChatWindow();
   initializeSharedPreferences({ logLabel: '[mini-chat-main]' });
   leaveLastActiveSessionToMainWindow();

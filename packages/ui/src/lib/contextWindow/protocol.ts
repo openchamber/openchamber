@@ -67,6 +67,17 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('owner-gone'), ownerId: z.string() }),
   z.object({ kind: z.literal('close'), ownerId: z.string() }),
   z.object({ kind: z.literal('return'), ownerId: z.string() }),
+  z.object({ kind: z.literal('focus-composer'), ownerId: z.string() }),
+  z.object({ kind: z.literal('pending-text'), ownerId: z.string(), text: z.string() }),
+  z.object({
+    kind: z.literal('pending-references'),
+    ownerId: z.string(),
+    references: z.array(z.unknown()),
+    target: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('session'), sessionId: z.string() }),
+      z.object({ kind: z.literal('draft'), workDraftId: z.string(), runtimeKey: z.string() }),
+    ]),
+  }),
   z.object({ kind: z.literal('prefs'), ownerId: z.string(), fields: z.record(z.string(), z.unknown()) }),
   z.object({ kind: z.literal('follow'), ownerId: z.string(), state: followStateSchema }),
   z.object({ kind: z.literal('action'), ownerId: z.string(), action: z.enum(ROUTED_CONTEXT_ACTIONS), args: z.array(z.unknown()) }),

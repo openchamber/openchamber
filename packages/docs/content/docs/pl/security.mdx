@@ -129,6 +129,30 @@ Aplikacja desktopowa zostawia działający serwer po zamknięciu, żeby agenci, 
 
 Ustawienia pokazują wtedy tę opcję jako wyłączoną przez administratora, a zamknięcie aplikacji zatrzymuje też serwer. Nie ma do tego zmiennej środowiskowej, bo użytkownik może ją ustawić sam.
 
+### Ogranicz, co agenci robią bez pytania
+
+Tryb uprawnień sesji decyduje, które reguły `ask` OpenCode nadal pytają: Pytaj za każdym razem zachowuje wszystkie, Siatka bezpieczeństwa pozwala siatce bezpieczeństwa odpowiadać na część z nich, a Akceptuj wszystko zezwala na wszystko poza `deny`. Workflowy mogą też startować bez zatwierdzenia. Aby Twoje reguły `ask` OpenCode nadal obowiązywały, ustaw poniższe w pliku zasad. Działa to z trybem enterprise i bez niego.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` wymienia tryby, których może używać sesja: `ask`, `safety`, `auto`. Pytaj za każdym razem jest zawsze dozwolony. Sesja ustawiona już na inny tryb działa jako Pytaj za każdym razem, a wybór trybu pokazuje tylko wymienione tryby.
+- `permissionDefaultMode` to tryb, w którym startuje każda nowa sesja, niezależnie od Ustawień. Musi to być jeden z `permissionModes`.
+- `workflows.enabled: false` wyłącza narzędzie workflow. Przy `true` lub bez tego klucza decydują użytkownicy w Ustawieniach.
+- `workflows.autoApprove` decyduje, kiedy workflow agenta startuje bez zatwierdzenia: `never`, `leads` (tylko z sesji leada) albo `always`. Bez tego klucza decydują użytkownicy w Ustawieniach.
+- `workflows.webhooksReadOnly: true` uruchamia każdy workflow startowany przez webhook w trybie tylko do odczytu, niezależnie od własnego `readOnly` workflow.
+
+OpenChamber stosuje te wartości tam, gdzie odczytuje każde ustawienie, więc zmiana w `settings.json`, przez człowieka czy agenta, nic nie daje. Ustawienia pokazują je jako zarządzane przez Twoją organizację. Hook uprawnień w OpenCode sam odczytuje `permissionModes` z pliku zasad przy każdej akcji. Jeśli plik jest uszkodzony, sesje działają jako Pytaj za każdym razem, nowe sesje startują w Pytaj za każdym razem, a workflowy są wyłączone. Nie ma do tego zmiennej środowiskowej, bo użytkownik może je ustawić sam.
+
 ### Przykłady
 
 Aby umieścić plik polityki na Macu, uruchom w Terminalu jako administrator:

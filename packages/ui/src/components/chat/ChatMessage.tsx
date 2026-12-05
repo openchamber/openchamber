@@ -525,6 +525,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                             }}
                                             className={cn('px-5 py-3 shadow-none border', showSteerWait ? 'relative border-transparent' : 'border-primary/5')}
                                             data-user-message-bubble=""
+                                            data-theme-part="user-message"
                                             data-user-message-waiting={showSteerWait ? '' : undefined}
                                         >
                                             {showSteerWait ? <SteerWaitOutline /> : null}

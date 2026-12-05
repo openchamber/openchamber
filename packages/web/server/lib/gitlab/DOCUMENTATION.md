@@ -86,6 +86,10 @@ GitLab has no stack object. A merge request's chain is read with its context (`c
 
 GitLab leaves a manual job with `allow_failure: true` (the default outside `rules`) out of the pipeline status, so a pipeline whose only remaining jobs are optional manual ones reports `success`. It reports `manual` only when a blocking manual job (`allow_failure: false`, the default for `when: manual` inside `rules`) stops it, shows that as "Blocked", and refuses the merge under "Pipelines must succeed". Reading `manual` as passed would tell an agent the checks passed on a merge request GitLab will not merge, so the pipeline status keeps it pending and only the job count follows GitLab in skipping optional manual jobs. The API has no `blocked` pipeline status; "Blocked" is GitLab's label for `manual`.
 
+### Why HTTPS instances can report HTTP project URLs
+
+A self-managed GitLab can generate HTTP project URLs from its `external_url` while serving the API over HTTPS. Project mapping upgrades those URLs when the host and port match the connected HTTPS instance, then checks the project path as usual. Links to the project and merge request checkout use the upgraded addresses; Git remotes keep their own validation.
+
 ### Why the SSH clone URL may name another host and the web URLs may not
 
 A self-managed GitLab sets its SSH host separately (`gitlab_ssh_host`), often a different name behind a reverse proxy, so requiring the instance host there rejected every project on such instances. The web and HTTP clone URLs stay bound to the instance because the server and UI may open them; the SSH URL is only passed through as `sshUrl` and nothing connects to it, so its project path is the check that still catches a mismatched payload.

@@ -6,7 +6,7 @@ import { createLeadBriefEntry } from './brief-entry.js';
 import { createLeadBriefStore } from './brief-store.js';
 import { createLeadHandover } from './handover.js';
 import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
-import { inheritedFromParentPatch } from '../openchamber-sessions/fork-inheritance.js';
+import { dropInheritedReportRule, inheritedFromParentPatch } from '../openchamber-sessions/fork-inheritance.js';
 import { readLead } from './metadata.js';
 import { createSessionLeadRuntime } from './runtime.js';
 import type { GlobalStreamStatus } from '../event-stream/global-hub.js';
@@ -71,7 +71,11 @@ export const createSessionLeadServer = ({
     listLeads,
     clearInherited: async (sessionId, parentId, directory) => {
       const parent = await readSessionMetadata(parentId, { directory });
-      return updateMetadata(sessionId, inheritedFromParentPatch(parent), directory);
+      const [cleared] = await Promise.all([
+        updateMetadata(sessionId, inheritedFromParentPatch(parent), directory),
+        dropInheritedReportRule(openCode(directory), sessionId),
+      ]);
+      return cleared;
     },
   });
 

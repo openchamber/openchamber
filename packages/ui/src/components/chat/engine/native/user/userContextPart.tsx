@@ -5,6 +5,7 @@ import { readBrowserAnnotationPrompt } from '@/lib/browser/annotationPrompt';
 import { legacyChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { fileWithDiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import type { ContextPartPayload } from '@/lib/messages/contextParts';
+import { leadReturnLabel } from '@/lib/messages/leadReturnLabel';
 import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayText';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
@@ -212,6 +213,8 @@ function describeContext(payload: ContextPartPayload, context: NativeContext): C
                 } : undefined,
             };
         }
+        case 'lead-return':
+            return { icon: 'history', summary: leadReturnLabel(payload, t), body: '', text: '' };
         default:
             return null;
     }

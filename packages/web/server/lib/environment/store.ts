@@ -23,6 +23,7 @@ const projectEntrySchema = z.object({
   variables: variablesSchema.optional(),
   command: commandSchema.optional(),
   secrets: variablesSchema.optional(),
+  agents: z.literal(false).optional(),
 });
 
 const storeSchema = z.object({
@@ -40,6 +41,7 @@ const projectPatchSchema = z.object({
   variables: variablesPatchSchema.optional(),
   command: z.union([z.literal(''), z.null(), commandSchema]).optional(),
   secrets: variablesPatchSchema.optional(),
+  agents: z.boolean().optional(),
 }).strict();
 
 type UserPatch = z.infer<typeof userPatchSchema>;
@@ -145,6 +147,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
     return {
       variables: { ...(entry?.variables ?? {}) },
       command: entry?.command ?? null,
+      agents: entry?.agents !== false,
     };
   };
 
@@ -160,6 +163,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
     names: describeVariables(entry?.variables),
     command: entry?.command ?? null,
     secrets: describeVariables(entry?.secrets),
+    agents: entry?.agents !== false,
   });
 
   const describeProject = (projectId: string) => describeEntry(storedProject(read(), projectId));
@@ -183,6 +187,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
     if (Object.keys(variables).length > 0) entry.variables = variables;
     if (command) entry.command = command;
     if (Object.keys(secrets).length > 0) entry.secrets = secrets;
+    if ((patch.agents ?? current.agents !== false) === false) entry.agents = false;
     const projects = { ...(document.projects ?? {}) };
     if (Object.keys(entry).length > 0) projects[projectId] = entry;
     else delete projects[projectId];

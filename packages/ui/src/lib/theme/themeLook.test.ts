@@ -1,0 +1,82 @@
+import { describe, expect, test } from 'bun:test';
+import { requireTheme } from './definition';
+import { CSSVariableGenerator } from './cssGenerator';
+import { themeLookCss } from './themeLook';
+import type { ThemeDefinition } from './definition';
+
+const minimal = {
+  metadata: { id: 'look', name: 'Look', variant: 'dark' as const },
+  colors: {
+    primary: { base: '#ffcc66' },
+    surface: { background: '#101010', foreground: '#eeeeee', muted: '#181818', mutedForeground: '#999999', elevated: '#202020' },
+    interactive: { border: '#333333' },
+    status: { error: '#ff6677', warning: '#ffcc66', success: '#88cc66', info: '#66aaff' },
+    syntax: { base: { comment: '#999999', keyword: '#aa88ff', string: '#88cc66', number: '#ffcc66', function: '#66aaff', variable: '#eeeeee', type: '#66dddd', operator: '#ff6677' } },
+  },
+};
+
+const generator = new CSSVariableGenerator();
+const look = (extra: Partial<ThemeDefinition>) => themeLookCss(requireTheme({ ...minimal, ...extra }), (theme) => generator.generate(theme));
+
+describe('theme look', () => {
+  test('draws nothing for a theme of colors only', () => {
+    expect(look({})).toBe('');
+  });
+
+  test('paints the backdrop with pattern, dimming and picture, and drops the chat fades over it', () => {
+    const css = look({ background: { image: 'forest.jpg', dim: 0.75, dimColor: '#090d0b', fit: 'tile', position: 'top-left', pattern: { kind: 'dots', color: '#ffffff10', size: 16 } } });
+    expect(css).toContain(':root [data-theme-part="backdrop"] {\n  background: var(--oc-backdrop-pattern, none), linear-gradient(');
+    expect(css).toContain('--oc-backdrop-pattern: radial-gradient(#ffffff10 1px, transparent 1.5px) 0 0 / 16px 16px;');
+    expect(css).toContain('--oc-backdrop-dim: 75%;');
+    expect(css).toContain('--oc-backdrop-dim-color: #090d0b;');
+    expect(css).toContain('--oc-backdrop-image: var(--theme-background-image, none) left top / auto repeat;');
+    expect(css).toContain(':root .chat-scroll-fade {\n  display: none !important;\n}');
+  });
+
+  test('a state changes only the variables its colors change, under its own attribute', () => {
+    const css = look({ states: { activity: { busy: { colors: { primary: { base: '#fcee0a' } } } } } });
+    const block = css.slice(css.indexOf(':root[data-oc-activity="busy"] {'));
+    expect(block).toContain('--primary-base: #fcee0a;');
+    expect(block).not.toContain('--surface-background');
+    expect(css).not.toContain('chat-scroll-fade');
+  });
+
+  test('states change only the background fields they name, so two states at once keep both', () => {
+    const css = look({ states: { daypart: { night: { background: { pattern: { kind: 'grid', color: '#00e5ff0a' } } } }, activity: { busy: { background: { dim: 0.5 } } } } });
+    expect(css).toContain(':root[data-oc-daypart="night"] {\n  --oc-backdrop-pattern: linear-gradient(#00e5ff0a 1px');
+    expect(css).toContain(':root[data-oc-activity="busy"] {\n  --oc-backdrop-dim: 50%;\n}');
+    expect(css).toContain(':root [data-theme-part="backdrop"] {');
+    expect(css).toContain(':root[data-oc-daypart="night"] .chat-scroll-fade');
+    expect(css).not.toContain(':root .chat-scroll-fade');
+  });
+
+  test('applies states in order, daypart then agent then activity', () => {
+    const css = look({ states: {
+      activity: { waiting: { parts: { header: { background: '#300' } } } },
+      agent: { plan: { parts: { header: { background: '#030' } } } },
+      daypart: { morning: { parts: { header: { background: '#003' } } } },
+    } });
+    const order = ['data-oc-daypart="morning"', 'data-oc-agent="plan"', 'data-oc-activity="waiting"'].map((needle) => css.indexOf(needle));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  test('scales corners and draws the parts from their values', () => {
+    const css = look({
+      corners: 0,
+      parts: {
+        sidebar: { edge: { color: '#0b0b0b', width: 2 } },
+        userMessage: { background: '#0b0b0b', foreground: '#f5e60a', corners: 'square' },
+        composer: { border: { color: '#0b0b0b', width: 2 }, shadow: { color: '#000000d9', x: 6, y: 6 }, focusShadow: { color: '#e0123c', x: 6, y: 6 } },
+        sessionRow: { selectedEdge: { color: '#fcee0a', width: 2 }, busy: { background: '#fcee0a14' } },
+      },
+    });
+    expect(css).toContain('--oc-corners: 0 !important;');
+    expect(css).toContain('border-inline-end: 2px solid #0b0b0b !important;');
+    expect(css).toContain('--foreground: #f5e60a !important;');
+    expect(css).toContain('border-radius: 0 !important;');
+    expect(css).toContain(':root [data-theme-part="composer"]:focus-within {\n  box-shadow: 6px 6px 0px 0px #e0123c !important;\n}');
+    expect(css).toContain(':root[dir="rtl"] [data-theme-part="session-row"][aria-current="page"] {\n  background-image: linear-gradient(to left, #fcee0a 2px, transparent 2px) !important;\n}');
+    expect(css).toContain(':root [data-theme-part="session-row"][data-session-activity="busy"] {\n  background-color: #fcee0a14 !important;\n}');
+  });
+});

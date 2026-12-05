@@ -5,7 +5,8 @@ import os from 'node:os';
 import express from 'express';
 import request from 'supertest';
 import { createThemeRuntime } from './theme-runtime.js';
-import { registerSettingsUtilityRoutes, registerCommonRequestMiddleware } from '../server-frame/core-routes.js';
+import { registerCommonRequestMiddleware } from '../server-frame/core-routes.js';
+import { registerThemeRoutes } from './theme-routes.js';
 
 const directories = [];
 afterEach(async () => {
@@ -30,7 +31,7 @@ async function setup(overrides = {}) {
   const runtime = createThemeRuntime({ fsPromises: { ...fs, ...overrides }, path, themesDir, maxThemeJsonBytes: 512 * 1024, logger: console });
   const app = express();
   registerCommonRequestMiddleware(app, { express });
-  registerSettingsUtilityRoutes(app, runtime);
+  registerThemeRoutes(app, runtime);
   return { root, themesDir, runtime, app };
 }
 
@@ -45,6 +46,26 @@ describe('theme import persistence', () => {
     expect(listed.body.themes.map((item) => item.metadata.id)).toEqual([theme.metadata.id]);
     await request(app).delete(`/api/config/themes/${theme.metadata.id}`).expect(200);
     expect(await fs.readdir(themesDir)).toEqual([]);
+  });
+
+  it('serves a theme background image as an inert image and nothing for a theme without one', async () => {
+    const { app, themesDir } = await setup();
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    await fs.mkdir(themesDir, { recursive: true });
+    await fs.writeFile(path.join(themesDir, 'forest.png'), png);
+    await fs.writeFile(path.join(themesDir, 'forest.json'), JSON.stringify({ ...definition, metadata: { ...definition.metadata, id: 'forest' }, background: { image: 'forest.png' } }));
+    await fs.writeFile(path.join(themesDir, 'plain.json'), JSON.stringify({ ...definition, metadata: { ...definition.metadata, id: 'plain' } }));
+
+    const [listed] = (await request(app).get('/api/config/themes').expect(200)).body.themes.filter((theme) => theme.metadata.id === 'forest');
+    const served = await request(app).get(`/api/config/themes/forest/background-image?v=${listed.backgroundImageRevision}`).buffer(true).expect(200);
+    expect(served.headers['cache-control']).toContain('immutable');
+    const stale = await request(app).get('/api/config/themes/forest/background-image?v=old').buffer(true).expect(200);
+    expect(stale.headers['cache-control']).toBe('no-store');
+    expect(served.headers['content-type']).toBe('image/png');
+    expect(served.headers['content-security-policy']).toContain('sandbox');
+    expect(served.headers['x-content-type-options']).toBe('nosniff');
+    expect(Buffer.from(served.body)).toEqual(png);
+    await request(app).get('/api/config/themes/plain/background-image').expect(404);
   });
 
   it('forgets last valid versions when the themes folder is removed', async () => {

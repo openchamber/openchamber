@@ -174,7 +174,7 @@ describe('provider account host calls', () => {
     try {
       const { call, failover, pluginActivates, upstream } = setup();
       const decision = await failover.decide(quotaReport(primary.id));
-      expect(decision).toMatchObject({ action: 'activate-credential', credentialID: spare.id });
+      expect(decision).toMatchObject({ action: 'use-credential', credentialID: spare.id });
       const switching = call('providerAccounts.activate', { ...activation, accountId: spare.id, expectedActiveAccountId: primary.id });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(upstream.mock.calls.some(([url]) => new URL(url).pathname === '/api/provider')).toBe(true);
@@ -249,7 +249,7 @@ describe('provider account host calls', () => {
     try {
       const { providerAccounts, failover, pluginActivates, upstream } = setup();
       const decision = await failover.decide(quotaReport(primary.id));
-      expect(decision).toMatchObject({ action: 'activate-credential', credentialID: spare.id });
+      expect(decision).toMatchObject({ action: 'use-credential', credentialID: spare.id });
       const switching = credentialRoute(providerAccounts)(primary.id);
       await vi.advanceTimersByTimeAsync(1_000);
       // Written now, the plugin's write would undo it a moment later.
@@ -355,6 +355,87 @@ describe('provider account host calls', () => {
       expect(await call(method, input)).toMatchObject({ status: 403, body: { error: { code: 'DISABLED' } } });
       expect(upstream.mock.calls.some(([url, init]) => new Request(url, init).method === 'POST')).toBe(false);
     }
+  });
+});
+
+describe('a Go key picked in Settings', () => {
+  const signIn = { id: 'cred_console', label: 'Default', integrationID: 'opencode', value: { type: 'oauth', access: 'console-access' } };
+  const goKey = { id: 'cred_go_key', label: 'Go key', integrationID: 'opencode-go', value: { type: 'key', key: 'go-secret' } };
+
+  // An OpenCode with one Console sign-in and one Go key stored under Go's own integration.
+  const setup = ({ goServedBy, signedIn = true }) => {
+    const stored = [...(signedIn ? [{ ...signIn, active: true }] : []), { ...goKey, active: false }, { ...goKey, id: 'cred_go_other', active: true }];
+    const activate = (id) => {
+      const picked = stored.find((entry) => entry.id === id);
+      for (const entry of stored) if (entry.integrationID === picked.integrationID) entry.active = entry === picked;
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      const request = new Request(input, init);
+      const [, , group, id, action] = new URL(request.url).pathname.split('/');
+      if (group === 'plugin') return Response.json({ location: {}, data: [{ id: 'ready' }] });
+      if (group === 'provider') {
+        if (goServedBy === null) return new Response(null, { status: 500 });
+        return Response.json({ location: {}, data: [{ id: 'opencode-go', name: 'OpenCode Go', integrationID: goServedBy }] });
+      }
+      if (group !== 'credential') return new Response(null, { status: 404 });
+      if (request.method === 'GET') return Response.json({ data: stored });
+      if (request.method === 'DELETE') {
+        stored.splice(stored.findIndex((entry) => entry.id === id), 1);
+        return new Response(null, { status: 204 });
+      }
+      if (action === 'activate') {
+        activate(id);
+        return new Response(null, { status: 204 });
+      }
+      const created = { id: 'cred_moved', active: false, ...(await request.json()) };
+      delete created.activate;
+      stored.push(created);
+      activate(created.id);
+      return Response.json({ data: created });
+    }));
+    const failover = createLimitFailoverRuntime({ path, instanceDir: os.tmpdir(), readSettings: async () => ({}), authorizeRequest: () => true });
+    vi.spyOn(failover, 'noteAccountSwitch');
+    const providerAccounts = createProviderAccounts({
+      buildOpenCodeUrl: () => 'http://localhost:4096',
+      getOpenCodeAuthHeaders: () => ({}),
+      getDefaultDirectory: async () => '/repo',
+      getAccountWrites: () => failover,
+    });
+    return { stored, failover, pick: (id) => providerAccounts.activateForUser(id, new AbortController().signal) };
+  };
+  const accounts = (stored) => stored.map(({ id, integrationID, label, active }) => ({ id, integrationID, label, active }));
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('joins the Console accounts and becomes the active one while a Console account serves OpenCode Go', async () => {
+    const { stored, failover, pick } = setup({ goServedBy: 'opencode' });
+    expect(await pick(goKey.id)).toBe('switched');
+    // OpenCode reads Go's credentials from the Console integration now, so the key moved there with its name.
+    expect(accounts(stored)).toEqual([
+      { id: signIn.id, integrationID: 'opencode', label: 'Default', active: false },
+      { id: 'cred_go_other', integrationID: 'opencode-go', label: 'Go key', active: true },
+      { id: 'cred_moved', integrationID: 'opencode', label: 'Go key', active: true },
+    ]);
+    expect(stored[2].value).toEqual(goKey.value);
+    expect(failover.noteAccountSwitch.mock.calls).toEqual([['cred_moved']]);
+  });
+
+  test('switches among Go\'s own keys while OpenCode Go reads its own integration, signed in to the Console or not', async () => {
+    for (const signedIn of [true, false]) {
+      // With no Console sign-in the answer needs no provider list, so an OpenCode that cannot give one still switches.
+      const { stored, pick } = setup({ goServedBy: signedIn ? 'opencode-go' : null, signedIn });
+      expect(await pick(goKey.id)).toBe('switched');
+      expect(accounts(stored).filter(({ integrationID }) => integrationID === 'opencode-go')).toEqual([
+        { id: goKey.id, integrationID: 'opencode-go', label: 'Go key', active: true },
+        { id: 'cred_go_other', integrationID: 'opencode-go', label: 'Go key', active: false },
+      ]);
+    }
+  });
+
+  test('fails the pick, and does not call it switched, when OpenCode cannot say who serves Go', async () => {
+    const { stored, pick } = setup({ goServedBy: null });
+    await expect(pick(goKey.id)).rejects.toThrow();
+    expect(accounts(stored).find(({ id }) => id === goKey.id)).toMatchObject({ integrationID: 'opencode-go', active: false });
   });
 });
 

@@ -27,6 +27,7 @@ import type { SessionContextUsage } from '@/stores/types/sessionTypes';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { followZonePlacementOfOtherWindows } from '@/components/layout/zoneSync';
 import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
+import { ThemeBackdrop } from '@/components/layout/ThemeBackdrop';
 
 type MiniChatMode = 'session' | 'draft';
 
@@ -191,8 +192,9 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
 
   return (
     <header
+      data-theme-part="header"
       className={cn(
-        'flex items-center gap-3 bg-background',
+        'relative flex items-center gap-3',
         // Native traffic lights are fixed-size OS chrome on the left in every
         // language, not scaled UI. The other edges: content padding at the
         // start, flush at the end when the in-window controls own that corner.
@@ -271,9 +273,10 @@ export const MiniChatLayout: React.FC<MiniChatLayoutProps> = ({ mode, autoOpenDr
   React.useEffect(() => followZonePlacementOfOtherWindows(), []);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-background text-foreground">
+      <ThemeBackdrop />
       <MiniChatHeader mode={mode} />
-      <main className="min-h-0 flex-1">
+      <main className="relative min-h-0 flex-1">
         {unavailable ? (
           <div className="flex h-full items-center justify-center px-6 text-center typography-ui-label text-muted-foreground">
             <div className="max-w-sm rounded-lg border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-4 py-3">

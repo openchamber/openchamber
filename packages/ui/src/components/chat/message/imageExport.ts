@@ -1,4 +1,5 @@
 import { isCapacitorMobileApp } from '@/apps/mobileNativeChrome';
+import { themeFontEmbedCSS } from '@/lib/theme/themeFonts';
 import type { VSCodeAPI } from '@/lib/api/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { loadedAppFontCSS } from '@/lib/fontLoader';
@@ -230,7 +231,7 @@ export const saveMessageImageExport = async ({ source, width, fileName, vscode }
             height: canvasHeight,
             pixelRatio: resolveMessageImageExportPixelRatio(canvasWidth, canvasHeight),
             backgroundColor,
-            fontEmbedCSS: [stylesheetFontCSS, appFontCSS].filter(Boolean).join('\n'),
+            fontEmbedCSS: [stylesheetFontCSS, appFontCSS, themeFontEmbedCSS()].filter(Boolean).join('\n'),
         });
         return await deliverMessageImage(dataUrl, fileName, vscode);
     } finally {

@@ -1143,14 +1143,18 @@ describe('OpenChamber control service', () => {
     it('lists the sessions the caller created with ownWork, with their status, and archives only those', async () => {
       const archive = vi.fn(async () => ({ archived: [], failedIds: [] }));
       const { service, client } = createService();
-      const child = (id, parentID) => session(id, { metadata: { openchamber: { kind: 'operator-child', parentID } } });
-      const records = [child('mine', 'ses_lead'), child('theirs', 'ses_other'), session('plain'), session('sub', { parentID: 'ses_lead' })];
+      const report = { state: 'waiting', summary: 'Verify is running', waitingFor: 'bun run verify', minutes: 20, at: 5 };
+      const child = (id, parentID, extra = {}) => session(id, { metadata: { openchamber: { kind: 'operator-child', parentID, ...extra } } });
+      const records = [child('mine', 'ses_lead', { report: { ...report, afterIdleId: 'msg_idle' } }), child('quiet', 'ses_lead'), child('theirs', 'ses_other'), session('plain'), session('sub', { parentID: 'ses_lead' })];
       client.session.active.mockResolvedValue({ mine: { type: 'running' } });
       client.session.list.mockResolvedValue({ data: records });
       client.session.get.mockImplementation(async ({ sessionID }) => records.find((record) => record.id === sessionID));
 
       const result = await service.execute('session.list', { mine: true }, '/repo', { contextSessionId: 'ses_lead' });
-      expect(result.sessions.map(({ id, status }) => [id, status.type])).toEqual([['mine', 'busy']]);
+      expect(result.sessions.map(({ id, status }) => [id, status.type])).toEqual([['mine', 'busy'], ['quiet', 'idle']]);
+      // Each child's own status comes along, so a lead reads its children's states in one call.
+      expect(result.sessions.map((listed) => listed.report)).toEqual([report, undefined]);
+      expect((await service.execute('session.list', {}, '/repo')).sessions.every((listed) => listed.report === undefined)).toBe(true);
       await expect(service.execute('session.list', { mine: true }, '/repo')).rejects.toMatchObject({ statusCode: 400 });
 
       const { service: archiving, client: archiveClient } = createService({ sessionService: { archive } });
@@ -2273,6 +2277,27 @@ describe('returning a dispatched session result', () => {
   ])('refuses ownWork %s before creating anything', async (_label, action, input, options, message) => {
     const { service, sessionService } = createReturningService();
     await expect(service.execute(action, input, '/repo', options)).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining(message) });
+    expect(sessionService.create).not.toHaveBeenCalled();
+    expect(sessionService.send).not.toHaveBeenCalled();
+    expect(sessionService.fork).not.toHaveBeenCalled();
+  });
+
+  it('creates a lead the user asked for, with its answer still allowed back', async () => {
+    const { service, sessionService, dispatchResults } = createReturningService();
+    await service.execute('session.create', { prompt: 'Own the relay rewrite', lead: true, returnResult: true }, '/repo', { contextSessionId: 'ses_parent' });
+
+    expect(sessionService.create).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Own the relay rewrite' }), { lead: true });
+    expect(dispatchResults.register).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['with ownWork', 'session.create', { prompt: 'x', lead: true, ownWork: true }, 'create it without ownWork'],
+    ['on a send', 'session.send', { sessionId: 'ses_child', prompt: 'x', lead: true }, 'Only the user turns an existing session into a lead, from its menu'],
+    ['on a fork', 'session.fork', { sessionId: 'ses_child', prompt: 'x', lead: true }, 'Only the user turns an existing session into a lead, from its menu'],
+    ['as a string', 'session.create', { prompt: 'x', lead: 'true' }, 'lead must be a boolean'],
+  ])('refuses lead %s before creating anything', async (_label, action, input, message) => {
+    const { service, sessionService } = createReturningService();
+    await expect(service.execute(action, input, '/repo', { contextSessionId: 'ses_parent' })).rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining(message) });
     expect(sessionService.create).not.toHaveBeenCalled();
     expect(sessionService.send).not.toHaveBeenCalled();
     expect(sessionService.fork).not.toHaveBeenCalled();

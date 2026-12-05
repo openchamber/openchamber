@@ -13,6 +13,8 @@ import { useAgentsStore } from '@/stores/useAgentsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { useManagedByText } from '@/hooks/useManagedByText';
 import { displayedPermissionMode, type PermissionMode } from '@/stores/utils/permissionAutoAccept';
 
 const MODE_ICON = {
@@ -31,7 +33,10 @@ export const PermissionDefaultModeField: React.FC<PermissionDefaultModeFieldProp
   const setMode = useUIStore((state) => state.setPermissionDefaultMode);
   const safetyAvailable = useRoutingStore(selectSafetyNetAvailable);
   const providerName = useClassifierSourceName(useRoutingStore((state) => state.classifier?.effective ?? null));
-  const shown = displayedPermissionMode(mode, safetyAvailable);
+  const allowed = useEnterprisePolicyStore((state) => state.permissionModes);
+  const forced = useEnterprisePolicyStore((state) => state.permissionDefaultMode) !== null;
+  const managedBy = useManagedByText();
+  const shown = displayedPermissionMode(mode, safetyAvailable, allowed);
 
   const handleChange = React.useCallback((value: PermissionMode) => {
     setMode(value);
@@ -95,7 +100,7 @@ export const PermissionDefaultModeField: React.FC<PermissionDefaultModeFieldProp
         </span>
       ),
       tooltip: explanation(value),
-      disabled: value === 'safety' && !safetyAvailable,
+      disabled: forced || (value === 'safety' && !safetyAvailable),
     };
   };
 
@@ -103,6 +108,7 @@ export const PermissionDefaultModeField: React.FC<PermissionDefaultModeFieldProp
     <SettingsFieldRow
       settingsItem="sessions.permission-default"
       label={t('settings.sessions.permissions.defaultMode')}
+      description={allowed || forced ? managedBy : undefined}
       info={(
         <>
           <p>{explanationText(shown)}</p>
@@ -118,7 +124,7 @@ export const PermissionDefaultModeField: React.FC<PermissionDefaultModeFieldProp
           chip('ask', t('settings.sessions.permissions.mode.ask')),
           chip('safety', t('settings.sessions.permissions.mode.safety')),
           chip('auto', t('settings.sessions.permissions.mode.auto')),
-        ]}
+        ].filter((option) => option.value === 'ask' || !allowed || allowed.includes(option.value))}
       />
     </SettingsFieldRow>
   );

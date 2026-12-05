@@ -4,6 +4,8 @@
 
 User themes are JSON files in `~/.config/openchamber/themes/`, loaded without a rebuild; the format is in `docs/CUSTOM_THEMES.md`.
 
+A theme is values only: colors, `corners`, `background`, `parts`, `states` and `fontFiles`. Never add CSS, selectors or anything that names the markup to the format; it has to survive a renderer without CSS. A look themes cannot reach yet becomes a new part option, added in one change to `definition.ts` (schema), `themeLook.ts` (how the app draws it), `docs/CUSTOM_THEMES.md`, the `/new-theme` skill (`packages/web/server/lib/appearance/authoring/theme-skill.txt`) and the Themes page in `packages/docs`, in every locale.
+
 ## Built-in Themes (Development)
 
 ### 1. Create JSON Files

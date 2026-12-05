@@ -37,7 +37,7 @@ export const MobileStatusPane: React.FC<{
   const showNothing = !layout.allSectionsHidden && renderedSections === 0;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div data-theme-part="work-status" className="relative flex h-full min-h-0 flex-col">
       {visible && !layout.allSectionsHidden ? (
         <LeaveWorkStatusContext.Provider value={onLeave}>
           <WorkStatusTouchContext.Provider value>

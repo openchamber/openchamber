@@ -123,6 +123,25 @@ describe('project directory runtime', () => {
   });
 
   describe('resolveProjectDirectory', () => {
+    it('falls back to the no-project directory when there are no projects and the saved directory is gone', async () => {
+      const chats = '/data/chats';
+      const stat = async (p) => {
+        if (p !== chats) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        return { isDirectory: () => true };
+      };
+      const settings = async () => ({ lastDirectory: '/data/chats/2026-12-01/deleted-session', projects: [] });
+      const request = { get: () => null, query: {} };
+      const options = { fsPromises: { stat, realpath: async (p) => p }, getReadSettingsFromDiskMigrated: () => settings, checkDirectory: async () => 'available' };
+
+      expect(await createTestRuntime(options).resolveProjectDirectory(request))
+        .toEqual({ directory: null, requestedDirectory: null, error: 'Directory parameter or active project is required' });
+      const runtime = createTestRuntime({ ...options, noProjectDirectory: chats });
+      expect(await runtime.resolveProjectDirectory(request, { orNoProjectDirectory: true }))
+        .toEqual({ directory: chats, requestedDirectory: chats, error: null });
+      expect(await runtime.resolveProjectDirectory(request))
+        .toEqual({ directory: null, requestedDirectory: null, error: 'Directory parameter or active project is required' });
+    });
+
     it('resolves symlinks in x-opencode-directory header', async () => {
       const runtime = createTestRuntime({
         fsPromises: {

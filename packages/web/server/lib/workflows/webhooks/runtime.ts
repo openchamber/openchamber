@@ -66,6 +66,7 @@ interface WebhooksOptions {
   fireWebhook: (key: string, payload: TriggerDetails, fingerprint: string) => Promise<WebhookFire>;
   isEnabled: () => Promise<boolean>;
   isBlocked: () => boolean;
+  forcesReadOnly?: () => boolean;
   relay: HookRelayClient;
   relayBase: () => Promise<string | null>;
   identity: () => Promise<{ hostEncPubJwk: RelayPublicJwk; hostEncPrivateKey: CryptoKey }>;
@@ -103,6 +104,7 @@ export const createWorkflowWebhooks = ({
   fireWebhook,
   isEnabled,
   isBlocked,
+  forcesReadOnly = () => false,
   relay,
   relayBase,
   identity,
@@ -427,7 +429,7 @@ export const createWorkflowWebhooks = ({
         directPath: `/api/hooks/${hook.id}`,
         secret: hook.secret,
         secretFromService: provider !== null && needsSecret(provider) && !generatesSecret(provider),
-        readOnly: found?.trigger.readOnly === true,
+        readOnly: found?.trigger.readOnly === true || forcesReadOnly(),
         github: hook.github ? `${hook.github.owner}/${hook.github.repo}` : null,
         blocked: isBlocked(),
         relayError,

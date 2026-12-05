@@ -386,6 +386,12 @@ probe keeps it, including before login. A newer directory, settings snapshot,
 or runtime switch retires the probe; a runtime switch during fallback resolution
 also prevents it from changing the directory or persistence.
 
+A runtime switch runs the same probe on the directory it lands in, once the
+home is resolved: the directory remembered for a server can be gone by then (a
+deleted chat folder, a container recreated behind the same URL), and the
+restore has already written it back to that server's settings. A confirmed
+missing path goes to `goToNoProjectDirectory`, which also clears it there.
+
 Nothing about directories is carried from one host to another (the desktop
 host switcher, a mobile instance switch). Four rules hold that:
 

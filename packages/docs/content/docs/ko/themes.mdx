@@ -1,40 +1,157 @@
 ---
 title: 테마
-description: 내장 테마와 사용자 정의 테마로 OpenChamber를 맞춤 설정하세요.
+description: 기본 제공 테마와 직접 만든 테마로 OpenChamber를 꾸미세요.
 ---
 
 # 테마
 
-OpenChamber는 내장 테마와 사용자 정의 테마 JSON 파일을 지원합니다.
+OpenChamber에는 기본 제공 테마가 있고, VS Code 테마를 가져올 수 있으며, 직접 만들었거나 다른 사람에게 받은 테마도 불러옵니다. 테마는 **설정 → 외관**에서 고르세요. VS Code 확장은 대신 VS Code 자체 테마를 따릅니다.
+
+## 테마 파일 설치
+
+공유된 테마는 테마와 그림, 글꼴을 함께 담은 `.octheme` 파일 하나로 옵니다. 설치하려면:
+
+- **설정 → 외관**의 테마 목록에 파일을 끌어다 놓거나,
+- **테마 둘러보기**를 열고 **테마 파일 선택**을 눌러 파일을 고르세요.
+
+웹사이트에서는 설치 버튼이 데스크톱 앱을 열고, 앱이 설치 전에 확인을 요청합니다. 설치 링크는 `openchamber.dev`에 있는 테마에서만 작동합니다.
+
+설치가 끝나면 OpenChamber가 그 테마로 전환합니다. 같은 ID의 테마가 이미 설치되어 있으면 교체하기 전에 확인을 요청합니다.
+
+## 내 테마 공유
+
+**설정 → 외관**에서 내 테마 옆의 다운로드 버튼을 누르면 그림과 글꼴을 포함한 `.octheme` 파일로 저장됩니다. 이 파일을 누구에게나 보내면, 받은 사람은 위에서 설명한 방법으로 설치합니다.
+
+그 옆의 휴지통 버튼은 테마를 삭제하고, 테마 파일과 함께 들어온 그림과 글꼴도 함께 삭제합니다.
 
 ## VS Code 테마 가져오기
 
-**설정 → 모양 → VS Code 테마 가져오기**에서 Open VSX를 검색하세요. 결과에는 아이콘, 이름, 작성자가 표시됩니다. 패키지를 선택하고 색상 미리보기를 비교한 뒤 원하는 변형을 가져오세요. 일괄 가져오기는 현재 테마를 유지합니다. Microsoft Marketplace에만 게시된 테마는 Open VSX에 없을 수 있습니다.
+**설정 → 외관 → 테마 둘러보기**에서 Open VSX를 검색하세요. 결과에는 아이콘, 이름, 작성자가 표시됩니다. 패키지를 선택하고 색상 미리보기를 비교한 뒤 원하는 변형을 가져오세요. 일괄 가져오기는 현재 테마를 유지합니다. Open VSX는 별도의 카탈로그이므로 Microsoft Marketplace에만 게시된 테마는 나타나지 않을 수 있습니다.
 
-512 KiB 이하의 로컬 `.json` 또는 `.jsonc`에는 **JSON 파일 선택**을 사용하세요. 데스크톱에서는 `~/.vscode/extensions` 폴더가 있으면 그곳에서 시작합니다. 파일 가져오기는 UI, 구문, diff 색상을 변환하고 테마를 적용합니다. 드롭다운에서 가져온 테마 옆의 휴지통으로 연결된 서버에서 삭제할 수 있습니다. 선택된 테마를 삭제하면 해당 모드의 기본 테마로 돌아갑니다.
+**테마 파일 선택**에서는 512 KiB 이하의 로컬 VS Code `.json` 또는 `.jsonc` 파일도 가져올 수 있습니다. 데스크톱에서는 로컬 `~/.vscode/extensions` 폴더가 있으면 그 폴더를 엽니다. OpenChamber는 UI, 일반 구문, diff 색상을 변환한 뒤 파일의 테마와 라이트 또는 다크 모드를 선택합니다. 선택된 테마를 삭제하면 해당 모드의 기본 테마로 돌아갑니다.
 
-데스크톱이나 모바일에서 가져올 때도 테마는 연결된 OpenChamber 서버에 저장됩니다. 같은 파일을 다시 가져와도 중복이 생기지 않으며, 서버에서 편집한 테마를 덮어쓰지 않습니다. VS Code 확장 기능은 VS Code 자체 테마를 따릅니다.
+테마는 데스크톱이나 모바일에서 가져올 때도 연결된 OpenChamber 서버에 저장됩니다. 같은 파일을 다시 가져와도 중복이 생기지 않으며 서버에서 편집한 테마를 덮어쓰지 않습니다.
 
-파일에서 `include`를 사용하거나 별도의 토큰 파일을 참조한다면, VS Code 명령 팔레트에서 **Developer: Generate Color Theme From Current Settings**를 실행하고 생성된 JSON을 가져오세요.
+파일이 `include`를 사용하거나 별도의 토큰 파일을 참조한다면 VS Code 명령 팔레트에서 **Developer: Generate Color Theme From Current Settings**를 실행하고 생성된 JSON을 가져오세요.
 
-## 사용자 정의 테마 추가
+## 나만의 테마 만들기
 
-1. 테마 디렉터리를 만듭니다:
+가장 빠른 방법은 에이전트에게 맡기는 것입니다. 채팅에 `/new-theme`과 원하는 내용을 함께 입력하세요. 예: `/new-theme 채팅 뒤에 ~/Pictures/forest.jpg를 깐 따뜻한 다크 테마`. 에이전트가 테마 폴더에 테마를 작성합니다. **설정 → 외관**에서 그 테마를 고르면 이후의 수정 사항이 바로 반영됩니다.
+
+직접 작성하려면:
+
+1. 테마 디렉터리를 만듭니다.
 
 ```bash
 mkdir -p ~/.config/openchamber/themes
 ```
 
-2. 해당 디렉터리에 JSON 파일을 추가합니다(예: `my-theme.json`).
-3. OpenChamber를 열고 **Settings -> Theme -> Reload themes**로 이동합니다.
-4. 드롭다운에서 테마를 선택합니다. 곧바로 적용됩니다.
+2. [기본 제공 테마 JSON](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes)이나 [시작 예제](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme)를 그 디렉터리에 `my-theme.json`으로 복사합니다. 고유한 `metadata.id`와 자신만의 `metadata.name`을 지정한 뒤 색상을 편집합니다.
+3. **설정 → 외관**을 엽니다. OpenChamber가 몇 초 안에 새 파일을 인식합니다.
+4. 목록에서 테마를 선택합니다. 바로 적용됩니다.
+
+저장한 수정 사항도 같은 방식으로 열려 있는 모든 창에 나타납니다. 라이트/다크 쌍을 만들려면 ID가 다른 파일 두 개를 만들고 `metadata.variant`를 `light` 또는 `dark`로 설정하세요.
+
+배경, 본문 텍스트, 강조 색상부터 시작하세요. 테두리와 선택된 행은 은은하게 두고, 인라인 코드에는 읽기 쉬운 고유 색상을 지정하세요. 채팅, 설정, diff에서 팔레트를 확인하세요. 색상은 작성한 그대로 사용되며, VS Code 가져오기에 쓰이는 자동 조정은 이 파일들에 적용되지 않습니다.
+
+## 배경, 모서리, 부분
+
+테마 파일로 색 말고도 더 많은 것을 정할 수 있습니다. 안의 모든 것은 OpenChamber가 웹, 데스크톱, 모바일에서 직접 적용하는 값이며, 테마에는 CSS도 코드도 들어가지 않습니다.
+
+### 배경 그림
+
+그림(PNG, JPEG 또는 WebP, 최대 16 MB)을 테마 파일 옆에 두고 `background`에 이름을 적으세요.
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+패널이 열리고 닫혀도 그림은 채팅 뒤에 그대로 있습니다. `dim`(0~1)은 `dimColor`(따로 정하지 않으면 채팅 배경색)로 그림을 어둡게 해서 글자가 잘 읽히게 합니다. `fit`에는 `cover`, `contain`, `tile`을, `position`에는 `center`, `top`, `bottom`, `left`, `right` 또는 `top-left` 같은 모서리를 쓸 수 있습니다. 위에 `grid` 선이나 `dots`로 된 `pattern`을 얹을 수 있고, 그림 없이 써도 됩니다.
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### 모서리
+
+`"corners": 0`은 모든 모서리를 각지게, `1`은 OpenChamber 기본 모서리 그대로, `2`는 두 배로 둥글게 만듭니다.
+
+### 부분
+
+`parts`는 앱의 각 부분에 옵션을 정합니다.
+
+| 부분 | 옵션 |
+|---|---|
+| `header` | 채팅 위 막대의 `background` |
+| `iconRail` | 창 가장자리 패널 아이콘의 `background` |
+| `sidebar` | `background`, 채팅 쪽 면의 `edge` |
+| `chat` | 채팅 열의 `background` |
+| `contextPanel` | 측면 또는 하단 패널의 `background` |
+| `workStatus` | 채팅 옆 작업 상태 패널의 `background` |
+| `userMessage` | `background`, `foreground`, `border`, `accentEdge`, `corners`(`round` 또는 `square`) |
+| `composer` | `background`, `border`, `shadow`, 그리고 입력하는 동안의 `focusBorderColor`와 `focusShadow` |
+| `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge`, 그리고 `busy`, `waiting`, `failed` 상태인 행의 모양 |
+
+예를 들어 빛나는 메시지 입력란과 밝은 테두리가 있는 메시지:
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+[전체 형식 참조](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts)에 모든 옵션과 값이 나와 있습니다.
+
+### 앱의 상태에 반응하기
+
+`states`는 어떤 상태가 이어지는 동안 테마를 바꿉니다.
+
+| 그룹 | 상태 |
+|---|---|
+| `activity` | 열린 세션: 에이전트가 작업하는 동안 `busy`, 권한 요청이나 질문이 기다리는 동안 `waiting`, 오류로 끝난 실행 뒤에는 `failed`, 그 밖에는 `idle` |
+| `agent` | 메시지 입력란에서 선택한 에이전트(예: `build`, `plan`) |
+| `daypart` | 현지 시간 기준 5:00부터 `morning`, 12:00부터 `day`, 17:00부터 `evening`, 22:00부터 `night` |
+
+각 상태는 색, 배경의 `dim`과 `pattern`, 부분 옵션을 바꿀 수 있습니다. 다음은 에이전트가 작업하는 동안 메시지 입력란에 색을 입히고 밤에는 그림을 어둡게 합니다.
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### 글꼴
+
+테마에는 글꼴 파일을 두 개까지 넣을 수 있습니다(WOFF2, WOFF, TTF 또는 OTF, 각각 최대 8 MB). 테마 파일 옆에 두고 `fontFiles`에 지정하세요. `ui`는 인터페이스용, `code`는 코드용입니다.
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+이 글꼴이 인터페이스와 코드 글꼴이 됩니다. 단, **설정 → 외관**에서 글꼴을 골랐다면 그 글꼴이 우선합니다. 테마를 다른 사람에게 보내기 전에 글꼴 라이선스가 공유를 허용하는지 확인하세요.
+
+옵션이 아무 효과가 없어 보이면 이름과 값을 확인하세요. OpenChamber는 쓸 수 없는 값은 건너뛰고 테마의 나머지를 적용합니다.
 
 ## 테마 위치
 
 - macOS/Linux: `~/.config/openchamber/themes/`
 
+이 폴더는 OpenChamber 서버가 실행되는 컴퓨터에 있습니다. 원격 서버에 연결한다면 파일을 그 서버에 저장하세요. 사용자 지정 OpenChamber 데이터 디렉터리는 자체 `themes` 폴더를 사용합니다.
+
 ## 전체 JSON 형식 참조
 
-메인 저장소 문서의 전체 형식 가이드를 사용하세요:
+메인 저장소 문서의 전체 형식 가이드를 참고하세요.
 
 - [`docs/CUSTOM_THEMES.md`](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md)

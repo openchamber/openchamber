@@ -129,6 +129,30 @@ L'app de bureau laisse son serveur tourner après la fermeture, pour que les age
 
 Les réglages affichent alors l'option comme désactivée par l'administrateur, et quitter l'app arrête aussi le serveur. Il n'y a pas de variable d'environnement pour cela, puisqu'un utilisateur peut la définir lui-même.
 
+### Limiter ce que les agents font sans demander
+
+Le mode de permissions d’une session décide quelles règles `ask` d’OpenCode demandent encore : Demander à chaque fois les garde toutes, Filet de sécurité laisse le filet de sécurité répondre à certaines, et Tout accepter autorise tout sauf un `deny`. Les workflows peuvent aussi démarrer sans approbation. Pour que vos règles `ask` d’OpenCode restent en vigueur, définissez ceci dans le fichier de politique. Cela fonctionne avec ou sans le mode entreprise.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes` liste les modes qu’une session peut utiliser : `ask`, `safety`, `auto`. Demander à chaque fois est toujours autorisé. Une session déjà réglée sur un autre mode fonctionne en Demander à chaque fois, et le sélecteur de mode ne propose que les modes listés.
+- `permissionDefaultMode` est le mode dans lequel démarre chaque nouvelle session, quoi qu’indiquent les réglages. Il doit faire partie de `permissionModes`.
+- `workflows.enabled: false` désactive l’outil de workflows. Avec `true` ou sans cette clé, chacun décide dans les réglages.
+- `workflows.autoApprove` décide quand le workflow d’un agent démarre sans approbation : `never`, `leads` (seulement depuis une session lead) ou `always`. Sans cette clé, chacun décide dans les réglages.
+- `workflows.webhooksReadOnly: true` exécute en lecture seule chaque workflow lancé par un webhook, quoi qu’indique le `readOnly` du workflow lui-même.
+
+OpenChamber applique ces valeurs là où il lit chaque réglage, donc une modification de `settings.json`, par une personne ou par un agent, n’a aucun effet. Les réglages les affichent comme gérés par votre organisation. Le hook de permissions dans OpenCode lit lui-même `permissionModes` dans le fichier de politique, à chaque action. Si le fichier est invalide, les sessions fonctionnent en Demander à chaque fois, les nouvelles sessions démarrent en Demander à chaque fois et les workflows sont désactivés. Il n’y a pas de variable d’environnement pour cela, puisqu’un utilisateur peut les définir lui-même.
+
 ### Exemples
 
 Pour placer le fichier de politique sur un Mac, exécutez ceci dans le Terminal en tant qu’administrateur :
