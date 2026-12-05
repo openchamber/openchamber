@@ -1532,8 +1532,8 @@ export function registerGitRoutes(app: Application, {
       const result = await deleteBranch(directory, branch, { force });
       res.json(result);
     } catch (error) {
-      console.error('Failed to delete branch:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to delete branch' });
+      if (errorFields(error)?.statusCode !== 400) console.error('Failed to delete branch:', error);
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to delete branch' });
     }
   });
 
