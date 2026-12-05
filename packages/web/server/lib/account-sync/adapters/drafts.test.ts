@@ -76,6 +76,25 @@ it('opens an imported draft with its original attachment on demand and finishes 
   expect(pair.server.rows('drafts').every((row) => row.deleted)).toBe(true);
 });
 
+it('restores an attachment left in recovery by an interrupted removal and scans past a missing one', async () => {
+  const a = await setup('a');
+  const bytes = randomBytes(100);
+  await a.write('Draft', [{ id: 'small', kind: 'data', filename: 'small.bin', mimeType: 'application/octet-stream', size: bytes.length }]);
+  await a.writeAttachment('small', bytes);
+  const staged = path.join(a.dataDir, 'session-drafts-recovery', 'draft-abc123');
+  await fs.mkdir(staged, { recursive: true });
+  await fs.rename(a.store.attachmentPath('draft', 'small'), path.join(staged, 'small'));
+  const listing = await a.adapter.list();
+  expect(listing.scopes).toEqual([{ id: projectScope, complete: true }]);
+  expect(listing.items.map(({ key }) => key)).toContain(smallKey);
+  expect(await fs.readFile(a.store.attachmentPath('draft', 'small'))).toEqual(bytes);
+  await expect(fs.stat(staged)).rejects.toHaveProperty('code', 'ENOENT');
+  await fs.rm(a.store.attachmentPath('draft', 'small'));
+  const missing = await a.adapter.list();
+  expect(missing.scopes).toEqual([{ id: projectScope, complete: false }]);
+  expect(missing.items.map(({ key }) => key)).toEqual([draftKey]);
+});
+
 it('leaves 6 MB and path attachments on their owner and carries notes with the draft', async () => {
   const a = await setup('a');
   const b = await setup('b');

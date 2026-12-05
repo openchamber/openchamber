@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { createHiddenSessionRegistry } from '../opencode/hidden-sessions.js';
 import { createAgentMemoryRuntime } from './runtime.js';
-import { buildDreamPrompt, createMemoryDreaming, diffDream } from './dreaming.js';
+import { buildDreamPrompt, createMemoryDreaming, diffDream, isMemorySyncReconciled } from './dreaming.js';
 
 const PROJECT_DIR = '/work/acme';
 const PROJECT_ID = 'path_acme';
@@ -82,7 +82,7 @@ const createOpenCode = ({ active = {}, onPrompt = async () => {}, reply = 'Done.
   return { calls, fetchImpl };
 };
 
-const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, hiddenSessions = createHiddenSessionRegistry(), passTimeoutMs, resolveProjectId = async () => PROJECT_ID, log = () => {} } = {}) => createMemoryDreaming({
+const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, hiddenSessions = createHiddenSessionRegistry(), passTimeoutMs, resolveProjectId = async () => PROJECT_ID, log = () => {}, memorySyncReady } = {}) => createMemoryDreaming({
   agentMemoryRuntime: memory,
   readSettings: async () => ({
     agentMemoryToolEnabled: true,
@@ -102,6 +102,7 @@ const createDreaming = ({ openCode, settings = {}, clock = { now: Date.now() }, 
   passTimeoutMs,
   pollIntervalMs: 1,
   log,
+  memorySyncReady,
 });
 
 describe('when a pass runs', () => {
@@ -118,6 +119,30 @@ describe('when a pass runs', () => {
     const openCode = createOpenCode({ active: { ses_user: { type: 'busy' } } });
     await createDreaming({ openCode }).check();
     expect(openCode.calls.some((call) => call.method === 'POST' && call.pathname === '/api/session')).toBe(false);
+  });
+
+  test('waits until memory sync has reconciled the account copy', async () => {
+    await fill(12);
+    const openCode = createOpenCode();
+    let ready = false;
+    const dreaming = createDreaming({ openCode, memorySyncReady: () => ready });
+    await dreaming.check();
+    expect(openCode.calls.some((call) => call.method === 'POST' && call.pathname === '/api/session')).toBe(false);
+    ready = true;
+    await dreaming.check();
+    expect(openCode.calls.some((call) => call.method === 'POST' && call.pathname === '/api/session')).toBe(true);
+  });
+
+  test('reads memory sync as reconciled only after a round or while it is off', () => {
+    const status = (memory) => ({ state: 'idle', lastSyncedAt: null, namespaces: memory ? { memory } : {} });
+    expect(isMemorySyncReconciled(null)).toBe(true);
+    expect(isMemorySyncReconciled(status(null))).toBe(true);
+    expect(isMemorySyncReconciled(status({ state: 'idle', lastSyncedAt: null }))).toBe(false);
+    expect(isMemorySyncReconciled(status({ state: 'needs-choice', lastSyncedAt: null }))).toBe(false);
+    expect(isMemorySyncReconciled(status({ state: 'error', lastSyncedAt: null }))).toBe(false);
+    expect(isMemorySyncReconciled(status({ state: 'error', lastSyncedAt: 5 }))).toBe(true);
+    expect(isMemorySyncReconciled(status({ state: 'disabled', lastSyncedAt: null }))).toBe(true);
+    expect(isMemorySyncReconciled(status({ state: 'blocked-by-policy', lastSyncedAt: null }))).toBe(true);
   });
 
   test('skips a store with too few changes', async () => {

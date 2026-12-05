@@ -49,6 +49,24 @@ it('keeps task run state local and transfers the enabled device without starting
   }
 });
 
+it('cancels a queued session prompt when ownership moves to another device', async () => {
+  const pair = await knowledgePair(factory);
+  const { a, b } = pair;
+  try {
+    const { task } = await a.projectConfigRuntime.upsertScheduledTask(a.project, { ...taskInput, targetSessionId: 'ses_target' });
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    await b.projectConfigRuntime.upsertScheduledTask(b.project, { ...taskInput, id: task.id, enabled: true });
+    await b.engine.syncAll();
+    expect(a.cancelledPrompts).toEqual([]);
+    await a.engine.syncAll();
+    expect(await a.projectConfigRuntime.listScheduledTasks(a.project)).toMatchObject([{ enabled: false, targetSessionId: 'ses_target' }]);
+    expect(a.cancelledPrompts).toEqual([task.id]);
+  } finally {
+    await pair.stop();
+  }
+});
+
 it('syncs raw personal loop files and lists an oversized loop without deleting its remote copy', async () => {
   const pair = await knowledgePair(factory);
   const { a, b, server } = pair;

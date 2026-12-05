@@ -209,7 +209,11 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
         for (const attachment of draft.attachments) {
           if (attachment.kind !== 'data' || attachment.pending) continue;
           const fingerprint = view.stamps.get(attachment.id) ?? await store.attachmentStamp(draft.id, attachment.id);
-          if (!fingerprint) throw new Error('Stored draft attachment is missing');
+          if (!fingerprint) {
+            const listed = scopes.get(scope);
+            if (listed) listed.complete = false;
+            continue;
+          }
           items.push({ key: attachmentKey(scope, draft.id, attachment.id), scope, fingerprint });
         }
         for (const attachment of draft.detachedAttachments ?? []) {

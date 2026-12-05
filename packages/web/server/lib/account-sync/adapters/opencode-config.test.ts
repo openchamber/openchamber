@@ -69,6 +69,17 @@ it('syncs both directions, defends a failed read, and merges an editor change du
   expect(a.store.read()).toEqual({});
 });
 
+it('treats provider token and cloud key options as secrets', async () => {
+  const a = await fixture('a');
+  const settings = { authToken: 'fixture-a', bearerToken: 'fixture-b', credentials: { secretAccessKey: 'fixture-c', sessionToken: 'fixture-d' } };
+  await a.write({ providers: { sample: { settings } } });
+  expect(a.store.listSecrets().entries.map(([, value]) => value).sort()).toEqual(['fixture-a', 'fixture-b', 'fixture-c', 'fixture-d']);
+  await a.sync();
+  const item = Buffer.from((await test.remote('opencode-config', key))?.item?.body ?? []).toString('utf8');
+  expect(item).toContain('$secret');
+  for (const value of ['fixture-a', 'fixture-b', 'fixture-c', 'fixture-d']) expect(item).not.toContain(value);
+});
+
 it('uploads references, waits for a new secret, and rejects machine-bound paths', async () => {
   const a = await fixture('a');
   const b = await fixture('b');

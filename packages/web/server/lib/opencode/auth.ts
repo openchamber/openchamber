@@ -217,6 +217,16 @@ export function readKeyCredentials() {
 const SSH_PASSPHRASE_INTEGRATION = 'openchamber-git-ssh';
 const keysFor = (entries: CredentialEntry[], integrationID: string) => entries
   .filter((entry) => entry.integrationID === integrationID && entry.value.type === 'key');
+const successorId = (id: string) => {
+  const match = /^(.*)-sync-(\d+)$/.exec(id);
+  return match ? `${match[1]}-sync-${Number(match[2]) + 1}` : `${id}-sync-1`;
+};
+const storedKeyOf = (entries: CredentialEntry[], integrationID: string) => {
+  const [first, second, third] = keysFor(entries, integrationID);
+  if (first && second && !third && second.id === successorId(first.id)) return { entry: second, stale: first, ambiguous: false };
+  if (first && second && !third && first.id === successorId(second.id)) return { entry: first, stale: second, ambiguous: false };
+  return { entry: second ? null : first ?? null, stale: null, ambiguous: Boolean(second) };
+};
 
 export async function readStoredApiKeys() {
   const current = source;
@@ -226,8 +236,8 @@ export async function readStoredApiKeys() {
   const ambiguous: string[] = [];
   for (const integrationID of new Set(entries.map((entry) => entry.integrationID))) {
     if (integrationID === SSH_PASSPHRASE_INTEGRATION) continue;
-    const [entry, another] = keysFor(entries, integrationID);
-    if (another) {
+    const { entry, ambiguous: multiple } = storedKeyOf(entries, integrationID);
+    if (multiple) {
       ambiguous.push(integrationID);
       continue;
     }
@@ -250,14 +260,19 @@ export function importStoredApiKey<Result>(integrationID: string, change: (curre
     if (integrationID === SSH_PASSPHRASE_INTEGRATION) throw new Error('Invalid provider integration');
     checkConnection();
     const entries = await current.list();
-    const [before, another] = keysFor(entries, integrationID);
-    if (another) throw new Error('Integration has multiple stored API keys');
+    const { entry: before, stale, ambiguous } = storedKeyOf(entries, integrationID);
+    if (ambiguous) throw new Error('Integration has multiple stored API keys');
+    if (stale) {
+      checkConnection();
+      await current.remove(stale.id);
+    }
     const { result, next } = change(before?.value.type === 'key' ? { key: before.value.key } : null);
     if (next === undefined) return result;
     checkConnection();
     if (next && (before?.value.type !== 'key' || before.value.key !== next.key)) {
       const activeLogin = entries.some((entry) => entry.integrationID === integrationID && entry.active && entry.value.type !== 'key');
-      await current.create({ integrationID, label: before?.label ?? 'API key', value: { type: 'key', key: next.key }, activate: !activeLogin });
+      const id = before ? successorId(before.id) : undefined;
+      await current.create({ id, integrationID, label: before?.label ?? 'API key', value: { type: 'key', key: next.key }, activate: !activeLogin });
     } else if (next) return result;
     if (before) {
       checkConnection();

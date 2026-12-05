@@ -189,7 +189,10 @@ panel edits upload immediately. `importEntry` preserves IDs and timestamps
 without running similarity matching. `readSyncEntries` distinguishes a failed
 scope from an empty one, and the store subscription distinguishes human edits
 from agent and import writes. The receiving store computes the threat flag
-locally. Dreaming history, snapshots and undo state are local.
+locally. Dreaming history, snapshots and undo state are local. While memory
+sync is on, dreaming waits until the namespace has finished a round since the
+server started, so a device that starts offline or waits for a first-sync
+choice does not rewrite memory before it reconciled the account copy.
 
 ### notes
 
@@ -246,7 +249,9 @@ Concurrent loop edits merge YAML fields and the prompt. A combined edit
 keeps the later side's YAML formatting where possible. If one side has
 unparseable frontmatter, the later whole file wins.
 The loop store writes imports atomically and holds the imported file paused
-until someone enables it on that machine. Repository loop files and task rows
+until someone enables it on that machine. A held file that no longer parses
+turns its existing task off. A sync change that turns a task off here or moves
+it to another device cancels its queued session prompt, as a local edit does. Repository loop files and task rows
 derived from any loop stay out of sync. Both task definitions and personal
 loop files upload after a five-second debounce.
 
@@ -344,7 +349,10 @@ published again on the next local save. When a manifest removes a
 portable attachment, the source can clean up its unchanged file and publish
 the tombstone, even if the device that removed it never opened the file.
 The draft revision includes local file stamps to detect edits during the
-import. Cleanup compares the current file with its last saved stamp and
+import. Before a scan, the store moves an attachment left in its recovery
+folder by an interrupted removal back when the saved manifest still lists
+it, and deletes it otherwise. An attachment still missing after that marks
+its project scope incomplete instead of stopping the scan. Cleanup compares the current file with its last saved stamp and
 preserves a file that changed independently of the draft.
 If a device discards a draft before opening its pending
 attachments, only a device that had materialized those bodies can send

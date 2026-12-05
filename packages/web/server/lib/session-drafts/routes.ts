@@ -228,8 +228,34 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
     }
   };
 
+  const recoverStagedAttachments = async (store: DraftStore) => {
+    const recoveryRoot = path.join(openchamberDataDir, 'session-drafts-recovery');
+    const directories = await fsPromises.readdir(recoveryRoot).catch((error) => {
+      if (isMissingFileError(error)) return [];
+      throw error;
+    });
+    for (const name of directories) {
+      const draft = store.drafts.find((entry) => entry.id === name.slice(0, -7));
+      const directory = path.join(recoveryRoot, name);
+      for (const attachmentId of await fsPromises.readdir(directory)) {
+        const staged = path.join(directory, attachmentId);
+        const referenced = draft?.detachedAttachments?.some((entry) => entry.id === attachmentId)
+          || draft?.attachments.some((entry) => entry.kind === 'data' && entry.id === attachmentId && !entry.pending);
+        if (draft && referenced) {
+          await fsPromises.mkdir(draftFolder(draft.id), { recursive: true });
+          await fsPromises.link(staged, attachmentPath(draft.id, attachmentId)).catch((error) => {
+            if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+          });
+        }
+        await fsPromises.unlink(staged);
+      }
+      await fsPromises.rmdir(directory);
+    }
+  };
+
   const readForSync = () => serialize(async () => {
     const store = await readStore();
+    await recoverStagedAttachments(store);
     const drafts = [];
     for (const draft of store.drafts) {
       const attachments = await Promise.all(draft.attachments.map(async (attachment) => {

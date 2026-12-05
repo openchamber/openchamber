@@ -29,6 +29,7 @@ export interface DiscoveredLoop extends LoopFile {
   definition: LoopDefinition | null;
   fingerprint?: string;
   accountImportId?: string;
+  held?: boolean;
 }
 
 const isLoopFrontmatter = (value: unknown): value is {
@@ -188,7 +189,8 @@ export const discoverLoops = (projectPath: string | null | undefined) => {
   for (const { filePath, scope } of discoverLoopFiles(projectPath)) {
     const definition = parseLoopDefinition(filePath);
     if (!definition) {
-      loops.push({ scope, filePath, definition: null });
+      const held = scope === 'user' && personalLoopWasImported(filePath) && personalLoopNeedsApproval(filePath);
+      loops.push({ scope, filePath, definition: null, held });
       continue;
     }
     const accountImported = scope === 'user' && personalLoopWasImported(filePath);

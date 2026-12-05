@@ -115,7 +115,7 @@ import { sourceControlProviderDescriptors } from './lib/source-control/provider-
 import { measureMemoryIndex } from './lib/session-knowledge/runtime.js';
 import { createManagedSessionKnowledgeRuntime } from './lib/session-knowledge/managed-runtime.js';
 import { createSessionLeadServer } from './lib/session-lead/server.js';
-import { createMemoryDreaming } from './lib/agent-memory/dreaming.js';
+import { createMemoryDreaming, isMemorySyncReconciled } from './lib/agent-memory/dreaming.js';
 import { isAutoModel, JEV_BACKGROUND_TIMEOUT_MS } from './lib/routing/defaults.js';
 import { createMessageSearchRuntime } from './lib/message-search/runtime.js';
 import { applyOwnedArchiveState } from './lib/opencode/proxy.js';
@@ -2005,7 +2005,7 @@ const memoryDreaming = createMemoryDreaming({
   emitMemoryChanged: emitAgentMemoryChangedEvent,
   isDirectoryTrusted: (directory) => openCodeTrust.isTrusted(directory).catch(() => false),
   resolveSessionDefaults,
-  isAutoModel,
+  isAutoModel, memorySyncReady: () => isMemorySyncReconciled(accountSync.status()),
 });
 const readModelCatalog = createModelCatalogReader({
   buildOpenCodeUrl,

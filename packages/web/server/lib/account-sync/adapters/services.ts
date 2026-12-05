@@ -30,7 +30,7 @@ export type AccountSyncServices = {
   refreshPluginSwitches: () => Promise<void>;
   watchCredentials: (notify: (hint?: DirtyHint) => void) => () => void;
   projectConfigRuntime: ReturnType<typeof createProjectConfigRuntime>;
-  scheduledTasksRuntime: Pick<ReturnType<typeof createScheduledTasksRuntime>, 'syncProject' | 'syncAllProjects'>;
+  scheduledTasksRuntime: Pick<ReturnType<typeof createScheduledTasksRuntime>, 'syncProject' | 'syncAllProjects' | 'cancelWaitingPrompt'>;
   sessionFoldersStore: SessionFoldersStore;
   sessionDraftsStore: ReturnType<typeof createSessionDraftsStore>;
 };
