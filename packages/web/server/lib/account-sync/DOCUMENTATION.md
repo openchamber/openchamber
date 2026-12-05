@@ -5,6 +5,7 @@
 This module is the one sync engine for account storage: per `(account, keyspace)` it scans local stores through adapters, pulls encrypted objects from `/v1/sync`, reconciles, applies, and pushes. It owns the device-side sync state under `<data>/account-sync/<keyspace dir>/`, the round order, the delete guard, first-sync handling, scheduling, status, and the change channel client.
 
 It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte formats and crypto (`@openchamber/account-core`), or the stores themselves (each kind has an adapter that goes through its owning module). The server exposes status, per-kind switches and first-sync choices while the Account page and production key wiring are separate.
+It does not own keys or ceremonies (`account-keys` provides a `KeyAccess`), byte formats and crypto (`@openchamber/account-core`), or the stores themselves (each kind has an adapter that goes through its owning module). The server exposes sync routes and per-machine kind switches. The Account page and production key runtime are separate work.
 
 `test-support/` holds the fake sync server, a folder adapter and an in-memory key access. The fake server implements the `/v1/sync` protocol as the plan describes it and is the reference the backend's `KeyspaceDO` has to match.
 
@@ -123,3 +124,36 @@ External OpenCode's policy entries are outside the managed switch file.
 `<catalog id>` carries a custom catalog's label, portable source and relative
 subpath. Git identity is a device selection and never enters the object. A
 feature write to settings preserves the local identity on a matching catalog.
+These adapters run on the OpenChamber server for web, Electron, hosted mobile and Capacitor. VS Code has no account-sync server. The server exposes per-machine switches and deferred or skipped items through `/api/openchamber-account/sync/status`.
+
+### secrets
+
+`provider/<integrationId>` holds a stored OpenCode API key. The SDK's stored-credential list is separate from launch-environment projection. A provider with multiple stored keys is left alone until there is one unambiguous key for the sync slot. The import leaves any OAuth login selected and intact.
+
+`env/user/<NAME>` and `env/project/<P>/<NAME>` hold saved environment variables and secrets. Project imports wait for a local project with identity `<P>`. Project commands and agent settings stay local. `git-identity/<id>` holds the portable profile with its ID, with signing paths under home rewritten. Legacy private fields remain local. `extension/<id>/<account>` holds a static source-control extension credential and preserves its credential ID. The source-control importer updates only the matching PAT.
+
+`config/document/<field path>/<destination digest>` and `config/mcp/<server>/<field path>/<destination digest>` carry inline OpenCode and MCP credentials. A credential arriving before its definition sits in a private, encrypted staging file. Its key is derived for this device and account incarnation, so staged values survive restart and key rotation without retaining another plaintext copy. Applying the definition moves the value into the owning config file and removes the staging entry. A secret arriving for an existing field updates the field through the same conditional config writer.
+
+Each import checks the expected revision inside its owning writer. File publication hooks and OpenCode credential events schedule rounds. The namespace debounces for 2 seconds, pads without compression, keeps hash-only bases and has no snapshot or conflict-body route. `accountSyncSecrets` gates the entire namespace.
+
+### ssh-keys
+
+The SSH namespace is off by default. Each fingerprint names the verified private key bytes, the original managed credential ID and its optional passphrase. The receiver verifies the fingerprint, creates a private file with a free name in its `.ssh` directory and registers that path through the managed credential store. Passphrases are separate OpenCode credentials. Imports roll back newly prepared files and credentials if registration fails. A tombstone removes the managed registration; existing key files are left in place. The namespace uses padded envelopes, hash-only bases and the secrets policy.
+
+### sign-ins
+
+`<provider>/<account>/<deviceId>` records an OAuth login on one device. The device's own login stores are authoritative for its records. Other devices' records go into an account-scoped metadata cache. Signing out removes only the record for that device. The metadata includes the provider, account, label and the information needed to open the existing sign-in flow. Access tokens, refresh tokens and launch credentials never appear in the record.
+
+`GET /api/openchamber-account/sign-ins` lists logins known on other devices and missing here, with device IDs and an action descriptor. An unreadable local source suppresses its suggestions and cannot produce sign-out tombstones. Claude uses the reported account when available and otherwise tracks login presence.
+
+### opencode-config
+
+One `opencode.json` item holds the global document outside `mcp`. If the device has only `opencode.jsonc`, the adapter uses that file. Project and custom layers stay local. Top-level fields merge independently and upload after 5 seconds. Backups and bases hold the portable form with secret references. Absolute paths inside home become relative to home; an outside path, a TLS client certificate or an opaque command argument makes an item machine-bound. The conditional config writer edits current top-level fields, so a config update leaves MCP alone and an MCP update leaves the rest of the document alone.
+
+Credential references are bound to their field and destination. Endpoints that resolve through environment or file substitutions stay local because the two machines may resolve them differently. A definition with a missing reference stays deferred as a unit. The engine only records a successful apply after it can read back the full canonical item. A secret tombstone authorizes removal of that revision; the config adapter removes it with the matching definition change. Deleting the field before the definition arrived would look like a local edit and could bring the definition back.
+
+### mcp
+
+Each key names one global server definition. It uses the default merge and a 5-second debounce. Header and environment values follow the same secret reference rules as OpenCode config. The MCP editor and sync share the conditional writer.
+
+OAuth tokens, redirect URIs, callback ports and MCP OAuth assignments stay local. An edit preserves the receiver's callback routing when it keeps an OAuth definition. A new server that uses OAuth needs to be authorized through the existing MCP settings.

@@ -211,7 +211,8 @@ export const createProjectIdentityRuntime = (deps: ProjectIdentityDependencies) 
     if (JSON.stringify([...records]) !== before) await persist();
   });
 
-  return { load, reconcile, storageIdOf, identityOf, projectIdsWithIdentity };
+  const identityIds = () => [...new Set([...records.values()].map(({ identity }) => identity.id))];
+  return { load, reconcile, storageIdOf, identityOf, projectIdsWithIdentity, identityIds };
 };
 
 export type ProjectIdentityRuntime = ReturnType<typeof createProjectIdentityRuntime>;

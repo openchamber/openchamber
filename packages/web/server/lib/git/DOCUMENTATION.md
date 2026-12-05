@@ -866,6 +866,8 @@ Managed SSH records live separately in mode-`0600` `git-ssh-credentials.json` un
 
 ### Why keep the encrypted key and a separate OpenCode credential
 
+Account sync's `importCredential` compares the current record under the inventory lock and registers a verified key with its original ID. The importer prepares a private file and optional passphrase before registration, and cleans both up if registration fails. It leaves local key files in place when a synced registration is removed. `importProfile` checks the current profile under the identity lock, preserves its ID and local-only fields, and writes the portable fields through the normal atomic writer.
+
 OpenCode already owns persistent credentials. Keeping a reference avoids a second plaintext secret store in OpenChamber and preserves the original encrypted key bytes. Saved passphrases apply only to app-managed Git actions. Terminal and agent-run Git commands use the repository's persistent `core.sshCommand`, which does not retrieve saved passphrases. An encrypted managed key therefore cannot authenticate through that terminal path.
 
 ### Why encrypted keys use native Windows OpenSSH

@@ -202,6 +202,7 @@ export function createGitIdentityStore({
     throw new TypeError('Git identity store options are invalid');
   }
   const storePath = filePath;
+  const changes = new Set<(hint?: { origin: 'user' }) => void>();
 
   const emptyState = (): GitIdentityState => ({ profiles: [] });
   const readFile = (target: string, allowShippedMode = false) => {
@@ -233,7 +234,7 @@ export function createGitIdentityStore({
     try { fsImpl.rmSync(target, { force: true }); } catch { return false; }
     return true;
   };
-  const writeState = <State>(state: State) => {
+  const writeState = <State>(state: State, user = false) => {
     const parsed = parseState(state);
     fsImpl.mkdirSync(path.dirname(storePath), { recursive: true });
     const temporary = `${storePath}.${randomUUID()}.tmp`;
@@ -247,6 +248,7 @@ export function createGitIdentityStore({
       removeQuietly(temporary);
       throw error;
     }
+    for (const notify of changes) notify(user ? { origin: 'user' } : undefined);
     return parsed;
   };
   const readState = () => {
@@ -283,7 +285,7 @@ export function createGitIdentityStore({
       icon: publicProfile.icon || 'branch',
     };
     state.profiles.push(profile);
-    writeState(state);
+    writeState(state, true);
     return profile;
   });
   const updateProfile = <Updates>(id: string, updates: Updates) => transact(() => {
@@ -294,22 +296,41 @@ export function createGitIdentityStore({
     if (index === -1 || !current) throw new Error(`Profile with ID "${id}" not found`);
     const updated = { ...current, ...publicUpdates, id: current.id };
     state.profiles[index] = updated;
-    writeState(state);
+    writeState(state, true);
     return updated;
   });
   const deleteProfile = (id: string) => transact(() => {
     const state = readState();
     const profiles = state.profiles.filter((profile) => profile.id !== id);
     if (profiles.length === state.profiles.length) throw new Error(`Profile with ID "${id}" not found`);
-    writeState({ profiles });
+    writeState({ profiles }, true);
     return true;
   });
 
-  return Object.freeze({ loadProfiles, saveProfiles, getProfiles, getProfile, createProfile, updateProfile, deleteProfile });
+  const importProfile = <Result>(id: string, change: (current: StoredGitIdentityProfile | null) => {
+    result: Result; next?: PublicGitIdentityProfile | null;
+  }) => transact(() => {
+    const state = readState();
+    const current = state.profiles.find((profile) => profile.id === id) ?? null;
+    const { result, next } = change(current);
+    if (next === undefined) return result;
+    const profiles = state.profiles.filter((profile) => profile.id !== id);
+    if (next) {
+      const localFields = Object.fromEntries(Object.entries(current ?? {}).filter(([key]) => !PUBLIC_PROFILE_KEYS.has(key)));
+      profiles.push({ ...localFields, ...parsePublicGitIdentityProfile(next, id) });
+    }
+    writeState({ profiles });
+    return result;
+  });
+  const subscribeChanges = (notify: (hint?: { origin: 'user' }) => void) => {
+    changes.add(notify);
+    return () => { changes.delete(notify); };
+  };
+  return Object.freeze({ loadProfiles, saveProfiles, getProfiles, getProfile, createProfile, updateProfile, deleteProfile, importProfile, subscribeChanges });
 }
 
 const stores = new Map<string, ReturnType<typeof createGitIdentityStore>>();
-const defaultStore = () => {
+export const getGitIdentityStore = () => {
   const oldFilePath = path.join(legacyDataDir(), FILE_NAME);
   const dataDir = process.env.OPENCHAMBER_DATA_DIR
     ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
@@ -326,9 +347,9 @@ const defaultStore = () => {
   return store;
 };
 
-export const getProfiles = () => defaultStore().getProfiles();
-export const getProfile = <Id>(id: Id) => defaultStore().getProfile(id);
-export const createProfile = <Input>(profileData: Input) => defaultStore().createProfile(profileData);
-export const updateProfile = <Updates>(id: string, updates: Updates) => defaultStore().updateProfile(id, updates);
+export const getProfiles = () => getGitIdentityStore().getProfiles();
+export const getProfile = <Id>(id: Id) => getGitIdentityStore().getProfile(id);
+export const createProfile = <Input>(profileData: Input) => getGitIdentityStore().createProfile(profileData);
+export const updateProfile = <Updates>(id: string, updates: Updates) => getGitIdentityStore().updateProfile(id, updates);
 
-export const deleteProfile = (id: string) => defaultStore().deleteProfile(id);
+export const deleteProfile = (id: string) => getGitIdentityStore().deleteProfile(id);

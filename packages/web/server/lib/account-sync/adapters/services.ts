@@ -6,6 +6,7 @@ import type { createSettingsRuntime } from '../../settings/settings-runtime.js';
 import type { createThemeRuntime } from '../../appearance/theme-runtime.js';
 import type { createMagicPromptRuntime } from '../../magic-prompts/runtime.js';
 import type { createPluginSwitchStore } from '../../opencode/plugin-switches.js';
+import type { DirtyHint } from '../contracts.js';
 
 export type AccountSyncServices = {
   dataDir: string;
@@ -20,4 +21,5 @@ export type AccountSyncServices = {
   magicPromptRuntime: ReturnType<typeof createMagicPromptRuntime>;
   pluginSwitchStore: ReturnType<typeof createPluginSwitchStore>;
   refreshPluginSwitches: () => Promise<void>;
+  watchCredentials: (notify: (hint?: DirtyHint) => void) => () => void;
 };

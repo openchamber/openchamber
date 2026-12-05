@@ -546,6 +546,16 @@ describe('writeConfig preserves JSONC comments (issue #3587)', () => {
 });
 
 describe('writeConfig replaces the file atomically', () => {
+  it('keeps restored API keys private and out of the config backup', () => {
+    const file = path.join(FIXTURE_DIR, 'private-provider.json');
+    const providers = { sample: { settings: { apiKey: 'fixture-private-key' } } };
+    writeConfig({ providers }, file);
+    writeConfig({ providers, model: 'sample/model' }, file);
+    expect(readConfigFile(file)).toEqual({ providers, model: 'sample/model' });
+    expect(fs.existsSync(`${file}.openchamber.backup`)).toBe(false);
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+  });
+
   const OLD_CONFIG = '{\n  // keep me\n  "a": 1,\n}\n';
 
   beforeEach(() => {
