@@ -267,7 +267,8 @@ gap.
   `stopSubagent` keep their cancellation note.
 - **ripgrep on the agent's shell `PATH`** (2.4.5) comes only from OpenCode's
   own release builds, which embed `rg`, or from `OPENCODE_RIPGREP_PATH`. The
-  bundled server ships no `rg`, so the shell finds one only on the system
+  desktop's bundled server stages the pinned `rg` and sets that variable; the
+  web package does not, so there the shell finds one only on the system
   `PATH` or after OpenCode's grep tool downloaded it.
 - **Tool results carry no structured output on the wire.** The UI reads
   `content` text and `metadata`; a tool's `output` schema change (2.3.0 made

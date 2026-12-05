@@ -12,7 +12,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - `serve.mjs`: the entry. Answers `--version` without loading OpenCode, refuses every command but `serve`, adds the operating system's CA certificates to the default TLS trust, sets the native paths, then loads the server. It runs as a bundle; the bundler defines `__OPENCODE_SERVER_VERSION__` from the pinned `@opencode/server` version.
 - `http1-fetch.mjs`: puts every outbound request on HTTP/1.1 (see *Invariants*).
 - `args.mjs`: the command line, `serve [--stdio] [--hostname] [--port] [--cors]...` and `--version`.
-- `assets.mjs`: points OpenCode at the staged natives (`OPENCODE_NODE_PTY_PATH`, `OPENCODE_PARCEL_WATCHER_PATH`, `OPENCODE_PHOTON_WASM_PATH`, `FFF_BINARY_PATH`, `OPENCODE_FFF_FFI_PATH`, `OPENCODE_PTY_BIN`) from `assets/manifest.json`.
+- `assets.mjs`: points OpenCode at the staged natives (`OPENCODE_NODE_PTY_PATH`, `OPENCODE_PARCEL_WATCHER_PATH`, `OPENCODE_PHOTON_WASM_PATH`, `FFF_BINARY_PATH`, `OPENCODE_FFF_FFI_PATH`, `OPENCODE_PTY_BIN`, `OPENCODE_RIPGREP_PATH`) from `assets/manifest.json`.
 - `plugin-runtime.mjs`: publishes OpenCode's plugin SDK so plugins that import `@opencode/plugin` get the host's copy, and loads the `.ts` and `.mts` plugin files under `node_modules` that Node refuses: it transforms their types and resolves the relative imports an npm plugin written for Bun's resolver uses — an extensionless one, or a `.js` suffix naming a `.ts` file. Resolution also covers a plugin loaded from a local checkout outside `node_modules`, which is how a symlinked plugin install points at its source.
 - `server.mjs`: `opencode serve` in `default` and `stdio` modes. Service mode, the upstream web UI and the remote tunnel remain outside the desktop's server contract.
 
@@ -27,6 +27,7 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - In stdio mode the server removes both password environment variables after reading them so tools cannot inherit the lease credential.
 - It is a server script, never a command. The web server never puts its folder on `PATH` or its path in `OPENCODE_BINARY`, so a terminal or an agent's shell runs the user's own `opencode` or none.
 - The staged natives match the target platform and architecture, not the build host's: Windows arm64 builds on x64 and macOS x64 on arm64. `verify-opencode-server.mjs` reads every native file's header to prove it.
+- The desktop's staging carries `rg` from the ripgrep release `@opencode/core` pins (`dist/ripgrep/release.js`, checked against its SHA-256), as OpenCode's own release builds do: OpenCode's grep and glob tools use it without downloading one, and it is appended to the agent shell's `PATH`, behind any `rg` already there. The web package's `node_modules` mode ships none; there OpenCode downloads `rg` on the first search and the shell finds that copy afterwards.
 - The bundle stages no `@number0/iroh` binding. OpenCode 2.4 loads it lazily, only for its experimental machines (remote workers), which this server does not offer.
 - The bundle carries the JavaScript of the Claude Agent SDK, at the version `@opencode/core` names as its optional peer, so OpenCode's Claude Agent provider works. The SDK's platform package (a Claude Code binary) stays out: the provider runs the user's `claude`.
 
