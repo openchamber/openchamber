@@ -89,6 +89,7 @@ export const configureAssets = (assetsUrl) => {
   process.env.FFF_BINARY_PATH = asset(manifest.fff);
   process.env.OPENCODE_FFF_FFI_PATH = asset(manifest.fffFfi);
   if (!process.env.OPENCODE_PTY_BIN) process.env.OPENCODE_PTY_BIN = asset(manifest.persistentPty);
+  if (manifest.ripgrep && !process.env.OPENCODE_RIPGREP_PATH) process.env.OPENCODE_RIPGREP_PATH = asset(manifest.ripgrep);
   globalThis.__OPENCODE_PHOTON_WASM_PATH = process.env.OPENCODE_PHOTON_WASM_PATH;
   try {
     globalThis.__OPENCODE_FFF_FFI = createRequire(import.meta.url)(process.env.OPENCODE_FFF_FFI_PATH);

@@ -23,6 +23,7 @@ const manifest = {
   fff: '@ff-labs/fff-bin-linux-x64-gnu/libfff_c.so',
   fffFfi: '@yuuang/ffi-rs-linux-x64-gnu/ffi-rs.linux-x64-gnu.node',
   persistentPty: '@opencode/pty-linux-x64-gnu/bin/opencode-pty',
+  ripgrep: 'ripgrep/rg',
   photonWasm: 'photon_rs_bg.wasm',
 };
 
@@ -36,7 +37,7 @@ const stage = (overrides = {}) => {
   fs.mkdirSync(path.dirname(path.join(assets, values.nodePty)), { recursive: true });
   fs.writeFileSync(path.join(assets, values.nodePty), '');
   fs.writeFileSync(path.join(assets, values.photonWasm), '');
-  for (const key of ['parcelWatcher', 'fff', 'fffFfi', 'persistentPty']) writeElf(path.join(assets, values[key]), 'x64');
+  for (const key of ['parcelWatcher', 'fff', 'fffFfi', 'persistentPty', 'ripgrep']) writeElf(path.join(assets, values[key]), 'x64');
   writeElf(path.join(assets, '@lydell/node-pty-linux-x64/prebuilds/linux-x64/pty.node'), 'x64');
   return dir;
 };
@@ -84,6 +85,16 @@ test('refuses an entry whose --version disagrees with the pin', () => {
   try {
     fs.writeFileSync(path.join(dir, 'serve.mjs'), 'process.stdout.write("2.2.0\\n")\n');
     assert.throws(() => verifyOpenCodeServer(dir, { ...target, runtime: process.execPath }), /reports 2\.2\.0, expected 2\.3\.0/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('refuses a staging without its ripgrep', () => {
+  const dir = stage();
+  try {
+    fs.rmSync(path.join(dir, 'assets', manifest.ripgrep));
+    assert.throws(() => verifyOpenCodeServer(dir, target), /missing its ripgrep/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
