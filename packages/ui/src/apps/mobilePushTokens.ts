@@ -6,19 +6,16 @@ import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
 import {
-  RELAY_CONNECT_TIMEOUT_MS,
   connectedRuntimeTunnelFor,
   directCandidates,
-  normalizeConnectionUrl,
   pushServerIdOf,
   readConnectionHeaders,
   readConnections,
-  readHealthServerId,
   relayCandidateOf,
-  requestWithTimeout,
   secureTokenKeyOf,
   type MobileSavedConnection,
 } from './mobileConnections';
+import { RELAY_CONNECT_TIMEOUT_MS, normalizeConnectionUrl, readHealthServerId, requestWithTimeout } from './mobileConnectionRequests';
 import { fetchThroughRelayOnce } from './mobileRelayFetch';
 import { deleteSecureToken, readSecureToken, writeSecureToken } from './mobileSecureStorage';
 import { mobileHeadersForUrl, type MobileRequestHeaders } from './mobileRequestHeaders';

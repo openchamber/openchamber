@@ -101,6 +101,37 @@ count misses every navigation of a single-page app and over-counts a reload.
 An over-count walks back into the app's own routes. The WebView's history
 holds every navigation, and the guard marks where the page's part of it starts.
 
+# Sealed push for account devices (v2)
+
+A push sealed to an OpenChamber account device arrives as `enc` = `v2.` + base64 of `ephemeralPublicKey (65, uncompressed P-256) || nonce (12) || ciphertext || tag (16)`. The AES-256-GCM key is HKDF-SHA256 over ECDH between the ephemeral key and the phone's static P-256 key (empty salt, info `openchamber-push-v2`, 32 bytes); the additional data is `instanceId.deviceId`, with `instanceId` from the push. The plaintext is `{ title, body, url?, sessionId? }` and is shown exactly as v1's; a sealed `sessionId` fills the push's `sessionId` only when the push has none. The server side is `sealPushContentV2` in `packages/web/server/lib/notifications/push-seal.ts`. v1 (`v1.`, a shared 32-byte key) is unchanged and keeps its own key.
+
+## Ownership
+
+- iOS: `AppDelegate.swift` makes the key once (`pushSealPrivateKeyV2`) and keeps its `rawRepresentation` in the App Group defaults under `pushSealKeyV2`, next to v1's `pushSealKey`. The public JWK reaches the web layer as the document-start global `__OPENCHAMBER_PUSH_SEAL_JWK__` (JSON text, empty when the App Group is unavailable). `PushSealDevices.set` (`PushSealDevices.swift`) writes the account device ids as a JSON array under `pushSealDeviceIdsV2`. `NotificationService.openSealedV2` opens the push.
+- Android: `PushSealKeyV2.java` makes a `secp256r1` pair once and keeps it in the private preferences `openchamber_push` (private key PKCS#8 under `pushSealKeyV2`, public key X.509 under `pushSealPublicKeyV2`, because Java cannot derive the public point from the private key alone). `PushKey.sealPublicJwk` and `PushKey.setSealDeviceIds` (`PushKeyPlugin.java`) expose the JWK and store the device ids (`pushSealDeviceIdsV2`). `SealedPushMessagingService` opens `v2.` with it.
+- Web layer: `packages/ui/src/apps/mobilePushSealKey.ts` (`readPushSealPublicJwk`, `writePushSealDeviceIds`).
+
+## Account enrolment push
+
+When another device asks to join the account, the account backend itself sends a `v2.` push to the account's enrolled phones: data `{ enc, kind: "enrolment", tag: "enrolment.<id>" }` with no `instanceId`, and a visible fallback alert ("OpenChamber" / "New activity"). Its additional data is `account.<deviceId>` instead of `<instanceId>.<deviceId>`, tried for each stored device id as for a host push; `kind: "enrolment"` is what selects the `account` scope, and only a `v2.` seal is accepted for it. The sealed content is `{ kind: "enrolment", enrolmentId, deviceName, deviceKind, title, body }`.
+
+- The phone builds the text from `deviceName` and does not show the sealed English strings: "Add this new device?" / "Add <deviceName> to your account?". Android takes both from string resources (`enrolment_push_title`, `enrolment_push_body`), translated like the rest of its strings. The iOS notification service extension has no localization of its own, so it shows the English text.
+- A tap opens `openchamber://settings/account`: the phone puts it in the notification's `url` (userInfo on iOS, the tap intent's extras on Android), as a host push's sealed link, and `notificationTapIntent` routes it to the Account settings page.
+- A push that cannot be opened, whose sealed `kind` is not `enrolment`, or whose `deviceName` is empty keeps the fallback text and opens the app without a target.
+- On Android the push must arrive as a data message, as host pushes do: a message with a notification block is shown by the system and never reaches `SealedPushMessagingService`. Without a sealed text it shows the data's `title`, else "OpenChamber", with an empty body.
+
+## Invariants
+
+- The extension and the messaging service try each stored device id as additional data; a push for an id this phone did not store, or from another instance, stays generic.
+- A sender point off the curve is refused: CryptoKit's `x963Representation` initializer throws, and Android checks the curve equation before building the key.
+- Any failure leaves the generic text the relay sent.
+
+## Decisions
+
+### Why the v2 key lives in App Group defaults and app preferences, not the Keychain or Keystore
+
+It has the same protection as the v1 key next to it. On iOS the notification service extension runs in its own process and reads the App Group, as it already does for v1. On Android, ECDH with a Keystore key needs API 31 and the app's minimum is 24, so the key stays in app-private preferences like v1's. The device-id list is not secret; it sits beside the key so the extension and the messaging service can read it without the app running.
+
 # Checking push handling without a device
 
 What the shells do with a push (sealed text, clearing handled notifications, see the server's `packages/web/server/lib/notifications/DOCUMENTATION.md`) can be checked locally, within limits:

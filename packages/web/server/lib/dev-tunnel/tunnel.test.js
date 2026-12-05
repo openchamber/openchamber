@@ -5,6 +5,7 @@ import WebSocket from 'ws';
 
 import { createDevTunnelClient } from './client.js';
 import { createDevTunnelRuntime, isDevTunnelPath } from './runtime.js';
+import { clientConnections, rememberRequestClient } from '../client-auth/client-connections.js';
 
 /**
  * These exercise the real socket path end to end: a dev server, an OpenChamber
@@ -309,6 +310,27 @@ describe('dev tunnel authentication', () => {
       socket.on('error', reject);
     });
     expect(body).toContain('relay-ok');
+  });
+
+  test('lets a revocation close a tunnel a client opened', async () => {
+    const devPort = await startDevServer((_req, res) => res.end('ok'));
+    const rememberingAuth = {
+      enabled: true,
+      resolveAuthContext: async (req) => {
+        rememberRequestClient(req, 'client:tunnel-phone');
+        return { type: 'client' };
+      },
+    };
+    const host = await startHost({ allowedPorts: [devPort], auth: rememberingAuth });
+    const closed = await new Promise((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${host.port}/api/dev-tunnel?port=${devPort}`);
+      socket.on('open', () => {
+        socket.on('close', () => resolve(true));
+        expect(clientConnections.closeClient('tunnel-phone')).toBe(1);
+      });
+      socket.on('error', reject);
+    });
+    expect(closed).toBe(true);
   });
 
   test('rejects a client with no credentials', async () => {

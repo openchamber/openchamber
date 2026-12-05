@@ -36,5 +36,12 @@ export const createClientPushAccess = ({ listClients, removeDevicesOfSessions, a
     await Promise.all(removeDevicesOfSessions.map((remove) => remove(sessionKeys, keep)));
   };
 
-  return { invalidSessionKeys, isLocalOnlyRequest, removeDevicesOfClients };
+  const accountDeviceIdsBySession = async () => {
+    const clients = await listClients();
+    return new Map(clients
+      .filter((client) => isActiveClient(client) && client.accountDeviceId)
+      .map((client) => [clientSessionKeyFor(client.id), client.accountDeviceId ?? ''] as const));
+  };
+
+  return { invalidSessionKeys, isLocalOnlyRequest, removeDevicesOfClients, accountDeviceIdsBySession };
 };

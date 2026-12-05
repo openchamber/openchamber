@@ -93,3 +93,13 @@ test('normalizeHostUrl canonicalizes http(s) and rejects other schemes', () => {
   assert.equal(normalizeHostUrl('relay://srv_123'), null);
   assert.equal(normalizeHostUrl('   '), null);
 });
+
+test('a host keeps the account instance it was connected from, and drops a blank one', () => {
+  const direct = buildStoredHostEntry({ id: 'host-5', url: 'http://192.0.2.10:57123', instanceId: ' instance-1 ' });
+  const relayOnly = buildStoredHostEntry({ id: 'host-6', relay: RELAY, instanceId: 'instance-2' });
+
+  assert.equal(direct.instanceId, 'instance-1');
+  assert.equal(relayOnly.instanceId, 'instance-2');
+  assert.deepEqual(buildStoredHostEntry(direct), direct);
+  assert.equal('instanceId' in buildStoredHostEntry({ id: 'host-7', url: 'http://192.0.2.10:57123', instanceId: '  ' }), false);
+});

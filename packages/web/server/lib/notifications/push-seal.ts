@@ -17,7 +17,44 @@ export interface PushContent {
   title?: string | undefined;
   body?: string | undefined;
   url?: string | undefined;
+  sessionId?: string | undefined;
 }
+
+const SEAL_VERSION_V2 = 'v2.';
+const SEAL_INFO_V2 = Buffer.from('openchamber-push-v2', 'utf8');
+
+export interface PushSealPublicJwk {
+  kty: 'EC';
+  crv: 'P-256';
+  x: string;
+  y: string;
+}
+
+const openedContent = (content: PushContent) => {
+  const opened: PushContent = { title: content.title ?? '', body: content.body ?? '' };
+  if (content.url) opened.url = content.url;
+  if (content.sessionId) opened.sessionId = content.sessionId;
+  return opened;
+};
+
+export const sealPushContentV2 = (input: {
+  content: PushContent;
+  recipientPublicJwk: PushSealPublicJwk;
+  instanceId: string;
+  deviceId: string;
+}) => {
+  const recipient = crypto.createPublicKey({ key: { ...input.recipientPublicJwk }, format: 'jwk' });
+  const ephemeral = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const shared = crypto.diffieHellman({ privateKey: ephemeral.privateKey, publicKey: recipient });
+  const key = Buffer.from(crypto.hkdfSync('sha256', shared, Buffer.alloc(0), SEAL_INFO_V2, KEY_BYTES));
+  const ephemeralPoint = ephemeral.publicKey.export({ format: 'der', type: 'spki' }).subarray(-65);
+  const nonce = crypto.randomBytes(NONCE_BYTES);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from(`${input.instanceId}.${input.deviceId}`, 'utf8'));
+  const plaintext = Buffer.from(JSON.stringify(openedContent(input.content)), 'utf8');
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return `${SEAL_VERSION_V2}${Buffer.concat([ephemeralPoint, nonce, ciphertext, cipher.getAuthTag()]).toString('base64')}`;
+};
 
 export const sealPushContent = (pushKey: string, content: PushContent) => {
   const key = Buffer.from(pushKey, 'base64');

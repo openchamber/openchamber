@@ -16,6 +16,7 @@ import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { SpaceError } from './errors.js';
 import { createSpaceDispatcher } from './dispatcher.js';
 import { buildHandshake, closeFrame, createSpaceWebSocketForwarder, parseHandshakeAnswer } from './websocket.js';
+import { clientConnections, rememberRequestClient } from '../client-auth/client-connections.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-space-ws-test-'));
 process.env.OPENCHAMBER_DATA_DIR = dataDir;
@@ -355,6 +356,22 @@ describe('the WebSocket forwarder', () => {
       socket.on('unexpected-response', (_request, response) => resolve({ status: response.statusCode }));
     });
     expect(sessionNoOrigin.status).toBe(403);
+  });
+
+  it('lets a revocation close a socket a client opened', async () => {
+    const uiAuthController = {
+      enabled: true,
+      ensureSessionToken: async (req) => {
+        rememberRequestClient(req, 'client:space-phone');
+        return 'client:space-phone';
+      },
+    };
+    await start({ uiAuthController, isRequestOriginAllowed: async () => true });
+    const { socket } = await open(host.url(`/api/spaces/${ID}/terminal/ws`));
+    const closed = waitForClose(socket);
+    expect(clientConnections.closeClient('space-phone')).toBe(1);
+    await closed;
+    expect(await until(() => forwarder.openSocketCount(ID) === 0)).toBe(true);
   });
 
   it('renews the session once when the server inside refuses it, and opens the socket on the fresh one', async () => {

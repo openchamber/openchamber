@@ -1,13 +1,33 @@
+import { z } from 'zod';
+
 import { isEnterpriseMode, watchEnterprisePolicy } from '../enterprise-mode.js';
 import { fetchWithOutboundProxy } from '../outbound-proxy.js';
+import type { RelayKeyStore } from '../relay/key-store.js';
+import { deriveServerId, getOrCreateRelaySigningKeypair, signRelayMessage } from '../relay/signing-key.js';
 import { accountDeviceInfo } from './device.js';
 import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl } from './endpoint.js';
-import { createOpenChamberAccountRuntime, type AccountChangedEvent } from './runtime.js';
+import { createOpenChamberAccountRuntime, type AccountAccessEvent, type AccountChangedEvent, type OpenChamberAccountRuntime } from './runtime.js';
+import { createHostEndpoints } from './host-endpoints.js';
+import { createAccountPush, type AccountPush } from './push.js';
+import { publicJwkSchema } from './api-client.js';
+import type { RelayPairingCandidate, RelayStatus } from '../relay/service.js';
+import { registerOpenChamberAccountRoutes } from './routes.js';
+import { createAccountChannel, type ChannelSocket } from './channel.js';
+import { openOutboundWebSocket } from '../relay/host-client.js';
+import { createRelayWake } from './wake.js';
+import type { Application, Request } from '../shared/http-contracts.js';
+import type { VerifyAccountGrant } from '../client-auth/account-grant.js';
+import type { ClientRevoker } from '../client-auth/client-revoker.js';
+import { clientConnections, requestAccountOf } from '../client-auth/client-connections.js';
+import { isDesktopLocalClientRequest } from '../client-auth/desktop-local-token.js';
+import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 
-export const startServerAccountRuntime = ({ dataDir, appVersion, broadcast }: {
+export const startServerAccountRuntime = ({ dataDir, appVersion, broadcast, crypto, relayKeyStore }: {
   dataDir: string;
   appVersion: string;
   broadcast: (event: AccountChangedEvent) => void;
+  crypto: typeof import('node:crypto');
+  relayKeyStore: RelayKeyStore;
 }) => {
   const runtime = createOpenChamberAccountRuntime({
     dataDir,
@@ -19,7 +39,176 @@ export const startServerAccountRuntime = ({ dataDir, appVersion, broadcast }: {
     device: accountDeviceInfo({ appVersion }),
     serverInstallId: async () => (await import('../package-manager.js')).getOrCreateInstallId('web'),
     broadcast,
+    getRelayIdentity: async () => {
+      const signing = await getOrCreateRelaySigningKeypair({ crypto, relayKeyStore });
+      const publicJwk = publicJwkSchema.safeParse(signing.publicJwk);
+      if (!publicJwk.success) return null;
+      return {
+        serverId: deriveServerId({ crypto }, signing.publicJwk),
+        publicJwk: publicJwk.data,
+        sign: (message: string) => signRelayMessage({ crypto }, signing.privateKey, message),
+      };
+    },
   });
   runtime.start();
   return runtime;
 };
+
+type RelayServiceView = {
+  getStatus: () => Promise<RelayStatus>;
+  getRouteCandidate: () => Promise<RelayPairingCandidate | null>;
+  subscribeState: (listener: () => void) => () => void;
+  reconcile: () => Promise<void>;
+};
+
+type ChannelAccount = Pick<OpenChamberAccountRuntime, 'ownerApi' | 'lease' | 'onAccess' | 'endpointsChanged'>;
+
+export const attachAccountWake = ({ account, relayService, openSocket = openOutboundWebSocket }: {
+  account: ChannelAccount;
+  relayService: Pick<RelayServiceView, 'getStatus' | 'reconcile'>;
+  openSocket?: (url: string, protocols: string[]) => ChannelSocket;
+}) => {
+  const wake = createRelayWake({ relay: relayService, onWake: () => account.endpointsChanged() });
+  const channel = createAccountChannel({
+    target: () => {
+      const owner = account.ownerApi();
+      return owner && account.lease() ? { apiUrl: owner.apiUrl, token: owner.token } : null;
+    },
+    onConnect: (notice) => {
+      const instanceId = account.lease()?.instanceId;
+      if (instanceId && notice.instanceId === instanceId) wake.open();
+    },
+    openSocket,
+  });
+  const unsubscribe = account.onAccess((event) => {
+    channel.sync();
+    if (event.type === 'gone' && !account.lease()) wake.end();
+  });
+  channel.sync();
+  return {
+    wake,
+    channel,
+    dispose: () => {
+      unsubscribe();
+      channel.stop();
+      wake.dispose();
+    },
+  };
+};
+
+const settingsOriginSchema = z.object({ publicOrigin: z.string() });
+
+export const attachServerAccount = ({ app, account, clientRevoker, relayService, lanUrls, tunnelUrl, readSettings, localPort }: {
+  app: Application;
+  account: OpenChamberAccountRuntime;
+  clientRevoker: ClientRevoker;
+  relayService: RelayServiceView;
+  lanUrls: () => string[];
+  tunnelUrl: () => string | null;
+  readSettings: () => Promise<object>;
+  localPort: () => number;
+}) => {
+  registerOpenChamberAccountRoutes(app, account, mayRequestConnectGrant(accountLoginFor(() => account)));
+  const accountWake = attachAccountWake({ account, relayService });
+  const stopEndingAccess = account.onAccess(endAccountAccess({ clientRevoker, connections: clientConnections }));
+  const stopRelayState = relayService.subscribeState(() => account.endpointsChanged());
+  account.setHostEndpoints(createHostEndpoints({
+    lanUrls,
+    tunnelUrl,
+    publicOrigin: async () => {
+      const parsed = settingsOriginSchema.safeParse(await readSettings());
+      return parsed.success ? parsed.data.publicOrigin : null;
+    },
+    localPort,
+    relay: async () => {
+      const [status, candidate] = await Promise.all([relayService.getStatus(), relayService.getRouteCandidate()]);
+      const hostEncPubJwk = publicJwkSchema.safeParse(candidate?.hostEncPubJwk);
+      return {
+        connected: status.state === 'connected',
+        route: candidate && hostEncPubJwk.success ? { relayUrl: candidate.relayUrl, hostEncPubJwk: hostEncPubJwk.data } : null,
+      };
+    },
+  }));
+  return {
+    wake: accountWake.wake,
+    dispose: () => {
+      accountWake.dispose();
+      stopEndingAccess();
+      stopRelayState();
+    },
+  };
+};
+
+export const endAccountAccess = ({ clientRevoker, connections }: {
+  clientRevoker: Pick<ClientRevoker, 'revokeAccountClients' | 'revokeAllAccountClients' | 'closeAccountClientStreams'>;
+  connections: Pick<typeof clientConnections, 'closeAccount'>;
+}) => (event: AccountAccessEvent) => {
+  if (event.type === 'lapsed') {
+    connections.closeAccount(event.accountId);
+    void clientRevoker.closeAccountClientStreams(event.accountId).catch((error) => console.warn('[openchamber-account] could not close account client streams:', error instanceof Error ? error.message : error));
+    return;
+  }
+  const revoked = event.type === 'reconcile'
+    ? clientRevoker.revokeAccountClients({ accountId: event.reconcile.accountId, liveDeviceIds: event.reconcile.liveDeviceIds })
+    : clientRevoker.revokeAllAccountClients(event.accountId);
+  if (event.type === 'reconcile') connections.closeAccount(event.reconcile.accountId, event.reconcile.accessEpoch);
+  else connections.closeAccount(event.accountId);
+  void revoked.catch((error) => console.warn('[openchamber-account] could not revoke account clients:', error instanceof Error ? error.message : error));
+};
+
+export const mayRequestConnectGrant = (login: Pick<AccountLogin, 'isCurrent'>) => (req: Request, accountId: string) => {
+  const token = getBearerTokenFromRequest(req);
+  if (token && isDesktopLocalClientRequest(token, req)) return true;
+  const session = requestAccountOf(req);
+  return session !== null && session.accountId === accountId && login.isCurrent(session.accountId, session.accessEpoch);
+};
+
+type LeasedAccount = Pick<OpenChamberAccountRuntime, 'ownerApi' | 'lease'>;
+
+export const accountPushFor = (account: () => LeasedAccount): AccountPush => createAccountPush(() => (account().lease() ? account().ownerApi() : null));
+
+const ownerStillHolds = (account: LeasedAccount, token: string, accountId: string) =>
+  account.ownerApi()?.token === token && account.lease()?.accountId === accountId;
+
+export const accountGrantVerifier = (account: () => LeasedAccount): VerifyAccountGrant => async (grant) => {
+  const owner = account().ownerApi();
+  if (!owner || !ownerStillHolds(account(), owner.token, owner.accountId)) return { status: 'not_signed_in' };
+  const result = await owner.client.verifyGrant(owner.token, grant);
+  if (!ownerStillHolds(account(), owner.token, owner.accountId)) return { status: 'not_signed_in' };
+  if (result.status === 'ok' && result.verification.account.id !== owner.accountId) return { status: 'rejected', reason: 'account_mismatch' };
+  if (result.status === 'ok') return { status: 'ok', ...result.verification };
+  if (result.status === 'rejected') return { status: 'rejected', reason: result.code };
+  if (result.status === 'revoked') return { status: 'not_signed_in' };
+  return { status: 'unreachable' };
+};
+
+export type AccountLogin = {
+  target: () => { apiUrl: string; instanceId: string; accountId: string; accessEpoch: number } | null;
+  redeem: (code: string, codeVerifier: string) => Promise<
+    | { status: 'ok'; account: { id: string; email: string; name: string; accessEpoch: number }; access: 'owner' | 'shared' | 'member' | 'viewer' }
+    | { status: 'rejected'; reason: string }
+    | { status: 'unavailable' }
+  >;
+  isCurrent: (accountId: string, accessEpoch: number) => boolean;
+};
+
+export const accountLoginFor = (account: () => OpenChamberAccountRuntime): AccountLogin => ({
+  target: () => {
+    const owner = account().ownerApi();
+    const lease = account().lease();
+    if (!owner || !lease || !lease.instanceId) return null;
+    return { apiUrl: owner.apiUrl, instanceId: lease.instanceId, accountId: lease.accountId, accessEpoch: lease.accessEpoch };
+  },
+  redeem: async (code, codeVerifier) => {
+    const owner = account().ownerApi();
+    if (!owner) return { status: 'unavailable' };
+    const result = await owner.client.redeemLogin(owner.token, code, codeVerifier);
+    if (result.status === 'ok') return { status: 'ok', account: result.redemption.account, access: result.redemption.access };
+    if (result.status === 'rejected') return { status: 'rejected', reason: result.code };
+    return { status: 'unavailable' };
+  },
+  isCurrent: (accountId, accessEpoch) => {
+    const lease = account().lease();
+    return lease !== null && lease.accountId === accountId && accessEpoch >= lease.accessEpoch;
+  },
+});

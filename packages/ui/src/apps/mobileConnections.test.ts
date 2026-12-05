@@ -7,7 +7,8 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { serveTestHttp } from '@/lib/test-http-server';
 
-import { autoConnectLastInstance, createMobilePasswordOperationTracker, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
+import { accountMachineCandidates } from './mobileAccountMachines';
+import { autoConnectLastInstance, createMobilePasswordOperationTracker, findSavedConnectionByInstanceId, isActiveRuntimeConnection, loadMobileConnectionHeaders, loadMobileConnections, migrateLegacyInlineTokenRecords, reprobeActiveConnection, switchToSavedInstance, upsertMobileConnection, validateMobileConnectionSession, type MobileRelayConfig } from './mobileConnections';
 import { forgetPushTokenForConnection, nativePushHasTarget, syncPushTokenToSavedConnections } from './mobilePushTokens';
 import { buildMobileHeaderValues } from './mobileRequestHeaders';
 
@@ -506,6 +507,40 @@ describe('mobile connection storage', () => {
     }
   });
 
+  test('a connection made from an account machine is found again by its instance', async () => {
+    try {
+      installTestWindow();
+      await upsertMobileConnection({ label: 'Studio Mac', candidates: [{ kind: 'relay', relay: testRelay }], clientToken: 'tok', instanceId: 'instance-1' });
+      await upsertMobileConnection({ label: 'Home', candidates: [{ kind: 'direct', url: 'http://192.168.1.10:2606' }] });
+      await upsertMobileConnection({ label: 'Studio Mac renamed', candidates: [{ kind: 'relay', relay: testRelay }] });
+
+      const found = findSavedConnectionByInstanceId('instance-1');
+      expect(found?.label).toBe('Studio Mac renamed');
+      expect(found?.candidates).toEqual([{ kind: 'relay', relay: testRelay }]);
+      expect(findSavedConnectionByInstanceId('instance-2')).toBeNull();
+    } finally {
+      restoreGlobals();
+    }
+  });
+
+  test('account machine routes become candidates: https first, then plain http, relay last', () => {
+    const candidates = accountMachineCandidates({
+      source: 'account', id: 'm', instanceId: 'instance-1', serverId: testRelay.serverId, name: 'Studio Mac',
+      surface: 'desktop', platform: null, version: null, online: true, lastSeenAt: null, relay: 'connected', current: false,
+      routes: [
+        { kind: 'relay', relayUrl: testRelay.relayUrl, serverId: testRelay.serverId, hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'eHhY', y: 'eVlZ' } },
+        { kind: 'direct', label: 'lan', url: 'http://192.168.1.10:2606/' },
+        { kind: 'direct', label: 'lan', url: 'ftp://files.example' },
+        { kind: 'direct', label: 'lan', url: 'https://studio.example/' },
+      ],
+    });
+    expect(candidates).toEqual([
+      { kind: 'direct', url: 'https://studio.example' },
+      { kind: 'direct', url: 'http://192.168.1.10:2606' },
+      { kind: 'relay', relay: testRelay },
+    ]);
+  });
+
   test('relay and direct devices dedupe independently by candidate identity', async () => {
     try {
       installTestWindow();
@@ -757,6 +792,69 @@ describe('relay probe while the runtime is on the relay', () => {
     expect(await dialedWithin(null, 300)).toBe(0);
     expect(await dialedWithin('direct', 300)).toBe(0);
   }, 20_000);
+
+  describe('a machine saved from an account', () => {
+    const answerWakes = (status: number, live: string | null = null) => {
+      const dialsAtWake: number[] = [];
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, value: async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/openchamber-account/wake')) {
+          dialsAtWake.push(dials.length);
+          return Response.json({}, { status });
+        }
+        if (live && url.startsWith(live)) return Response.json(url.endsWith('/health') ? { ok: true } : { authenticated: true, scope: 'client' });
+        return new Response(null, { status: 503 });
+      } });
+      return dialsAtWake;
+    };
+    const saveMachine = (candidates: object[], instanceId?: string) => {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([{ id: 'relay-device', label: 'Relay', lastUsedAt: 1, candidates, instanceId }]));
+    };
+
+    test('is woken before the relay dial, and dialed even when the wake fails', async () => {
+      for (const wakeStatus of [202, 500]) {
+        try {
+          installRelayWindow();
+          saveMachine([{ kind: 'relay', relay: liveRelay }], 'inst_1');
+          const dialsAtWake = answerWakes(wakeStatus);
+
+          expect(await autoConnectLastInstance({ fast: true })).toEqual({ status: 'unreachable', label: 'Relay' });
+          expect(dialsAtWake).toEqual([0]);
+          expect(dials).toHaveLength(1);
+        } finally {
+          restoreRelayGlobals();
+        }
+      }
+    });
+
+    test('is not woken when a direct address answers', async () => {
+      try {
+        installRelayWindow();
+        saveMachine([{ kind: 'direct', url: 'https://lan.example' }, { kind: 'relay', relay: liveRelay }], 'inst_1');
+        const dialsAtWake = answerWakes(202, 'https://lan.example');
+
+        expect(await autoConnectLastInstance({ fast: true })).toEqual({ status: 'connected' });
+        expect(dialsAtWake).toEqual([]);
+        expect(dials).toEqual([]);
+      } finally {
+        restoreRelayGlobals();
+      }
+    });
+
+    test('a connection without an account instance is never woken', async () => {
+      try {
+        installRelayWindow();
+        saveMachine([{ kind: 'relay', relay: liveRelay }]);
+        const dialsAtWake = answerWakes(202);
+
+        await autoConnectLastInstance({ fast: true });
+        expect(dialsAtWake).toEqual([]);
+        expect(dials).toHaveLength(1);
+      } finally {
+        restoreRelayGlobals();
+      }
+    });
+  });
 
   test('a relay refusal for another reason stays unreachable', async () => {
     try {

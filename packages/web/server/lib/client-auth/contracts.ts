@@ -10,6 +10,10 @@ export interface StoreDependencies {
   storePath: string;
 }
 
+export interface RemoteClientDependencies extends StoreDependencies {
+  accountAccessHolds?: ((accountId: string) => boolean) | undefined;
+}
+
 export interface ClientInput {
   label?: unknown;
   fallbackLabel?: unknown;
@@ -24,6 +28,8 @@ export interface ClientInput {
   appVersion?: unknown;
   usesRelay?: unknown;
   localOnly?: unknown;
+  accountId?: unknown;
+  accountDeviceId?: unknown;
 }
 
 export interface RemoteClient {
@@ -43,6 +49,8 @@ export interface RemoteClient {
   usesRelay: boolean;
   localOnly: boolean;
   lastTransport: 'relay' | 'direct' | null;
+  accountId: string | null;
+  accountDeviceId: string | null;
 }
 
 export interface StoredClient extends Omit<RemoteClient, 'lastTransport'> {

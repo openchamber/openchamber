@@ -35,7 +35,7 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   ensureGlobalWatcherStarted?: () => Promise<void>;
   getUiSessionTokenFromRequest: (req: NotificationRequest) => string | null;
   updateSettingsFromDisk: UpdateSettingsFromDisk;
-  addOrUpdateApnsToken?: (token: string, deviceToken: string, userAgent: string | undefined, platform: string, environment: string, pushKey: JsonValue | undefined) => Promise<void>;
+  addOrUpdateApnsToken?: (token: string, deviceToken: string, userAgent: string | undefined, platform: string, environment: string, pushKey: JsonValue | undefined, accountDeviceIds: JsonValue | undefined) => Promise<void>;
   removeApnsToken?: (token: string, deviceToken: string) => Promise<void>;
   clearPendingPushBadge?: () => void;
   clearSessionPushNotifications?: (sessionId: string, options?: { viewed?: boolean }) => Promise<void>;
@@ -225,7 +225,7 @@ export const registerNotificationRoutes = (app: {
     const platform = body.platform === 'android' ? 'android' : 'ios';
     const environment = body.environment === 'sandbox' ? 'sandbox' : 'production';
     if (addOrUpdateApnsToken) {
-      await addOrUpdateApnsToken(uiToken, deviceToken, req.headers['user-agent'], platform, environment, body.pushKey);
+      await addOrUpdateApnsToken(uiToken, deviceToken, req.headers['user-agent'], platform, environment, body.pushKey, body.accountDeviceIds);
     }
     return res.json({ ok: true });
   });

@@ -1,3 +1,4 @@
+import { accountMachinesI18n } from './account-machines.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
@@ -2821,6 +2822,7 @@ export const settingsDict = {
   ...customProviderPricesI18n['pt-BR'],
   ...extensionsSettingsI18n['pt-BR'],
   ...accountSettingsI18n['pt-BR'],
+  ...accountMachinesI18n['pt-BR'],
   ...settingsLayoutI18n['pt-BR'],
   ...desktopServerSettingsI18n["pt-BR"],
   ...mobileAppSettingsI18n['pt-BR'],

@@ -8,6 +8,7 @@ const BASE = '/api/openchamber-account';
 
 const signInBodySchema = z.object({ installId: z.string().trim().min(8).max(128).nullish() }).catch({ installId: null });
 const accountIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
+const instanceIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 const ENTERPRISE_ERROR = 'Enterprise mode turns OpenChamber accounts off on this server.';
 
@@ -33,7 +34,7 @@ const accountIdOf = (req: Request) => {
   return parsed.success ? parsed.data : null;
 };
 
-export const registerOpenChamberAccountRoutes = (app: Application, runtime: OpenChamberAccountRuntime) => {
+export const registerOpenChamberAccountRoutes = (app: Application, runtime: OpenChamberAccountRuntime, mayRequestGrant: (req: Request, accountId: string) => boolean) => {
   app.get(`${BASE}/status`, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     return res.json(runtime.status());
@@ -65,6 +66,46 @@ export const registerOpenChamberAccountRoutes = (app: Application, runtime: Open
       return res.json(await runtime.signOut(accountId));
     } catch (error) {
       return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Sign-out failed');
+    }
+  });
+
+  app.get(`${BASE}/accounts/:accountId/machines`, async (req, res) => {
+    const accountId = accountIdOf(req);
+    if (!accountId) return res.status(400).json({ error: 'Unknown account' });
+    try {
+      const machines = await runtime.machines(accountId);
+      if (!machines) return res.status(404).json({ error: 'Not signed in to this account', code: 'not_signed_in' });
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ machines });
+    } catch (error) {
+      return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Could not read the machines of this account');
+    }
+  });
+
+  app.post(`${BASE}/accounts/:accountId/connect-grant`, express.json({ limit: '4kb' }), async (req, res) => {
+    const accountId = accountIdOf(req);
+    const body = z.object({ instanceId: instanceIdSchema }).safeParse(req.body);
+    if (!accountId || !body.success) return res.status(400).json({ error: 'Unknown account or machine' });
+    if (!mayRequestGrant(req, accountId)) return res.status(403).json({ error: 'Sign in with this account to connect to its machines.', code: 'account_session_required' });
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json(await runtime.connectGrant(accountId, body.data.instanceId));
+    } catch (error) {
+      return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Could not ask for a connection');
+    }
+  });
+
+  app.post(`${BASE}/wake`, express.json({ limit: '4kb' }), async (req, res) => {
+    const body = z.object({ instanceId: instanceIdSchema }).safeParse(req.body);
+    if (!body.success) return res.status(400).json({ error: 'Unknown machine' });
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const result = await runtime.wake(body.data.instanceId);
+      if (result === 'woken') return res.status(202).json({});
+      if (result === 'rate_limited') return res.status(429).json({ error: 'Asked to wake this machine too often', code: 'rate_limited' });
+      return res.status(404).json({ error: 'No signed-in account here reaches this machine', code: result });
+    } catch (error) {
+      return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Could not wake the machine');
     }
   });
 

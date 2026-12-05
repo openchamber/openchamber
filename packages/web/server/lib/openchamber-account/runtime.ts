@@ -1,5 +1,7 @@
 import { createAccountApiClient, type AccountApiClient, type AccountProfile, type DeviceInfo } from './api-client.js';
-import { AVATAR_MAX_BYTES, createAccountStore, isAvatarContentType, type AccountFile, type AccountStore, type SignedInAccount } from './store.js';
+import { AVATAR_MAX_BYTES, createAccountStore, EMPTY_MACHINE, isAvatarContentType, type AccountFile, type AccountStore, type SignedInAccount } from './store.js';
+import { toMachineList } from './machine-list.js';
+import { createMachineRuntime, ownerOf, type AccountReconcile, type HostEndpoints, type RelayIdentity } from './machine.js';
 
 export const REVALIDATE_INTERVAL_MS = 5 * 60_000;
 const FIRST_CHECK_DELAY_MS = 10_000;
@@ -16,7 +18,12 @@ export type PublicAccount = {
   siteUrl: string;
   signedInAt: number;
   checkedAt: number;
+  owner: boolean;
 };
+
+export type MachineStatus = { instanceId: string | null; relay: 'none' | 'claimed' | 'conflict' };
+
+export type AccountAccessEvent = { type: 'reconcile'; reconcile: AccountReconcile } | { type: 'gone' | 'lapsed'; accountId: string };
 
 export type SignInState = {
   userCode: string;
@@ -35,6 +42,7 @@ export type AccountStatus =
     accounts: PublicAccount[];
     signIn: SignInState | null;
     reachable: boolean;
+    machine: MachineStatus | null;
   };
 
 export type AccountChangedEvent = {
@@ -71,6 +79,7 @@ export const createOpenChamberAccountRuntime = ({
   device,
   serverInstallId,
   broadcast,
+  getRelayIdentity = async () => null,
   now = Date.now,
   store = createAccountStore({ dataDir, now }),
 }: {
@@ -83,6 +92,7 @@ export const createOpenChamberAccountRuntime = ({
   device: Omit<DeviceInfo, 'installId'>;
   serverInstallId: () => Promise<string | null>;
   broadcast: (event: AccountChangedEvent) => void;
+  getRelayIdentity?: () => Promise<RelayIdentity | null>;
   now?: () => number;
   store?: AccountStore;
 }) => {
@@ -94,6 +104,13 @@ export const createOpenChamberAccountRuntime = ({
   let stopped = false;
   let startSeq = 0;
   let stopPolicyWatch: (() => void) | null = null;
+  const accessListeners = new Set<(event: AccountAccessEvent) => void>();
+  let leaseHolder: string | null = null;
+  let leaseTimer: ReturnType<typeof setTimeout> | null = null;
+  const emitAccess = (event: AccountAccessEvent) => {
+    if (event.type === 'gone' && event.accountId === leaseHolder) leaseHolder = null;
+    for (const listener of accessListeners) listener(event);
+  };
 
   const activeApi = (): { apiUrl: string; client: AccountApiClient } | { unavailable: 'not_launched' | 'enterprise_mode' } => {
     if (isEnterpriseMode()) return { unavailable: 'enterprise_mode' };
@@ -102,7 +119,7 @@ export const createOpenChamberAccountRuntime = ({
     return { apiUrl, client: createAccountApiClient({ baseUrl: apiUrl, fetchImpl, userAgent: `OpenChamber/${device.appVersion}` }) };
   };
 
-  const toPublic = (entry: SignedInAccount): PublicAccount => ({
+  const toPublic = (entry: SignedInAccount, ownerToken: string | null): PublicAccount => ({
     id: entry.accountId,
     email: entry.profile.email,
     firstName: entry.profile.firstName,
@@ -112,12 +129,15 @@ export const createOpenChamberAccountRuntime = ({
     siteUrl: entry.siteUrl,
     signedInAt: entry.signedInAt,
     checkedAt: entry.checkedAt,
+    owner: entry.token === ownerToken,
   });
 
   const status = (): AccountStatus => {
     const api = activeApi();
     if ('unavailable' in api) return { available: false, reason: api.unavailable };
-    const accounts = store.read().accounts.filter((entry) => entry.apiUrl === api.apiUrl).map(toPublic);
+    const entries = store.read().accounts;
+    const owner = ownerOf(entries, api.apiUrl);
+    const accounts = entries.filter((entry) => entry.apiUrl === api.apiUrl).map((entry) => toPublic(entry, owner?.token ?? null));
     return {
       available: true,
       apiHost: new URL(api.apiUrl).host,
@@ -125,6 +145,7 @@ export const createOpenChamberAccountRuntime = ({
       accounts,
       signIn: flow?.public ?? null,
       reachable,
+      machine: owner ? { instanceId: owner.machine.instanceId, relay: owner.machine.relayClaim } : null,
     };
   };
 
@@ -200,11 +221,56 @@ export const createOpenChamberAccountRuntime = ({
     return 'unavailable' in api || api.apiUrl !== apiUrl ? null : api;
   };
 
-  const validateOnce = async () => {
+  const machine = createMachineRuntime({
+    store,
+    now,
+    device,
+    activeApi: () => {
+      const api = activeApi();
+      return 'unavailable' in api ? null : api;
+    },
+    getRelayIdentity,
+    onReconcile: (reconcile) => emitAccess({ type: 'reconcile', reconcile }),
+    onOwnerRevoked: (entry) => {
+      if (dropRevoked(entry)) announce([entry.profile.email]);
+    },
+    onChange: () => announce(),
+    onSettled: () => checkLease(),
+  });
+
+  const currentLease = () => ('unavailable' in activeApi() ? null : machine.lease());
+
+  const checkLease = () => {
+    const lease = currentLease();
+    if (leaseHolder !== null && leaseHolder !== lease?.accountId) emitAccess({ type: 'lapsed', accountId: leaseHolder });
+    leaseHolder = lease?.accountId ?? null;
+    if (leaseTimer) clearTimeout(leaseTimer);
+    leaseTimer = null;
+    if (!lease || stopped) return;
+    leaseTimer = setTimeout(checkLease, Math.max(0, lease.expiresAt - now()) + 1);
+    leaseTimer.unref?.();
+  };
+
+  const dropRevoked = (entry: SignedInAccount) => {
+    let removed = false;
+    store.update((file) => {
+      const accounts = file.accounts.filter((item) => item.token !== entry.token);
+      removed = accounts.length !== file.accounts.length;
+      return { ...file, accounts };
+    });
+    if (!removed) return false;
+    store.removeAvatar(entry);
+    emitAccess({ type: 'gone', accountId: entry.accountId });
+    return true;
+  };
+
+  const validateOnce = async (includeOwner: boolean) => {
     const api = activeApi();
     if ('unavailable' in api) return;
     await flushRevocations(api);
-    const entries = store.read().accounts.filter((entry) => entry.apiUrl === api.apiUrl);
+    const all = store.read().accounts;
+    const ownerToken = ownerOf(all, api.apiUrl)?.token;
+    const entries = all.filter((entry) => entry.apiUrl === api.apiUrl && (includeOwner || entry.token !== ownerToken));
     const signedOutRemotely: string[] = [];
     let anyUnreachable = false;
     let changed = false;
@@ -212,14 +278,7 @@ export const createOpenChamberAccountRuntime = ({
       if (!stillActive(api.apiUrl)) return;
       const result = await api.client.getAccount(entry.token);
       if (result.status === 'revoked') {
-        let removed = false;
-        store.update((file) => {
-          const accounts = file.accounts.filter((item) => item.token !== entry.token);
-          removed = accounts.length !== file.accounts.length;
-          return { ...file, accounts };
-        });
-        if (removed) {
-          store.removeAvatar(entry);
+        if (dropRevoked(entry)) {
           signedOutRemotely.push(entry.profile.email);
           changed = true;
         }
@@ -243,10 +302,11 @@ export const createOpenChamberAccountRuntime = ({
       changed = true;
     }
     if (changed) announce(signedOutRemotely);
+    if (signedOutRemotely.length > 0) void machine.beat();
   };
 
-  const validate = () => {
-    validating ??= validateOnce()
+  const validate = (includeOwner = false) => {
+    validating ??= validateOnce(includeOwner)
       .catch((error) => console.warn('[openchamber-account] check failed:', error instanceof Error ? error.message : error))
       .finally(() => { validating = null; });
     return validating;
@@ -298,12 +358,14 @@ export const createOpenChamberAccountRuntime = ({
       installId: current.installId,
       signedInAt: now(),
       checkedAt: now(),
+      machine: EMPTY_MACHINE,
     };
     try {
       store.update((file) => {
         const previous = file.accounts.find((item) => item.apiUrl === entry.apiUrl && item.accountId === entry.accountId);
         const withoutPrevious = removeEntry(file, entry.apiUrl, entry.accountId);
         const queued = previous ? queueRevocation(withoutPrevious, entry.apiUrl, previous.token) : withoutPrevious;
+        if (previous) entry.signedInAt = previous.signedInAt;
         return { ...queued, accounts: [...queued.accounts, entry] };
       });
     } catch (error) {
@@ -315,6 +377,7 @@ export const createOpenChamberAccountRuntime = ({
     flow = null;
     reachable = true;
     announce();
+    void machine.beat();
     if (!stillActive(entry.apiUrl)) return;
     void refreshAvatar(entry, approved.account)
       .then((avatar) => {
@@ -427,7 +490,9 @@ export const createOpenChamberAccountRuntime = ({
       if (!entry) return { revoked: true };
       store.update((file) => queueRevocation(removeEntry(file, api.apiUrl, accountId), api.apiUrl, entry.token));
       store.removeAvatar(entry);
+      emitAccess({ type: 'gone', accountId });
       announce();
+      void machine.beat();
       const timeout = new Promise<null>((resolve) => {
         const timer = setTimeout(() => resolve(null), SIGN_OUT_REVOKE_WAIT_MS);
         timer.unref?.();
@@ -441,9 +506,75 @@ export const createOpenChamberAccountRuntime = ({
     },
 
     async refresh() {
-      await validate();
+      await Promise.all([validate(true), machine.beat()]);
       return status();
     },
+
+    lease: currentLease,
+
+    ownerApi() {
+      const api = activeApi();
+      const entry = machine.owner();
+      if ('unavailable' in api || !entry) return null;
+      return { apiUrl: api.apiUrl, client: api.client, token: entry.token, accountId: entry.accountId, deviceId: entry.deviceId, instanceId: entry.machine.instanceId, pushDevicesVersion: entry.machine.pushDevicesVersion };
+    },
+
+    accountApi(accountId: string) {
+      const api = activeApi();
+      if ('unavailable' in api) return null;
+      const entry = store.read().accounts.find((item) => item.apiUrl === api.apiUrl && item.accountId === accountId);
+      return entry ? { client: api.client, token: entry.token, accountId: entry.accountId, deviceId: entry.deviceId } : null;
+    },
+
+    async machines(accountId: string) {
+      const api = requireApi();
+      const entry = store.read().accounts.find((item) => item.apiUrl === api.apiUrl && item.accountId === accountId);
+      if (!entry) return null;
+      const [instances, devices] = await Promise.all([api.client.listInstances(entry.token), api.client.listDevices(entry.token)]);
+      if (instances.status === 'revoked' || devices.status === 'revoked') {
+        if (dropRevoked(entry)) announce([entry.profile.email]);
+        return null;
+      }
+      if (instances.status !== 'ok' || devices.status !== 'ok') throw new AccountUnavailableError('unreachable');
+      return toMachineList(instances.instances, devices.devices, entry.deviceId);
+    },
+
+    async connectGrant(accountId: string, instanceId: string) {
+      const api = requireApi();
+      const entry = store.read().accounts.find((item) => item.apiUrl === api.apiUrl && item.accountId === accountId);
+      if (!entry) return { status: 'not_signed_in' as const };
+      const result = await api.client.createGrant(entry.token, instanceId);
+      if (result.status === 'ok') return { status: 'ok' as const, grant: result.grant, expiresIn: result.expiresIn };
+      if (result.status === 'rejected') return { status: 'rejected' as const, code: result.code, approvalUrl: result.approvalUrl ?? null };
+      if (result.status === 'revoked') {
+        if (dropRevoked(entry)) announce([entry.profile.email]);
+        return { status: 'not_signed_in' as const };
+      }
+      throw new AccountUnavailableError(result.status === 'not_enabled' ? 'not_enabled' : 'unreachable');
+    },
+
+    async wake(instanceId: string): Promise<'woken' | 'unknown' | 'rate_limited' | 'not_signed_in'> {
+      const api = requireApi();
+      const entries = store.read().accounts.filter((item) => item.apiUrl === api.apiUrl);
+      if (entries.length === 0) return 'not_signed_in';
+      let answer: 'unknown' | 'rate_limited' = 'unknown';
+      for (const entry of entries) {
+        const result = await api.client.wakeInstance(entry.token, instanceId);
+        if (result.status === 'ok') return 'woken';
+        if (result.status === 'rate_limited') answer = 'rate_limited';
+        if (result.status === 'revoked' && dropRevoked(entry)) announce([entry.profile.email]);
+        if (result.status === 'not_enabled' || result.status === 'unreachable') throw new AccountUnavailableError(result.status);
+      }
+      return answer;
+    },
+
+    onAccess(listener: (event: AccountAccessEvent) => void) {
+      accessListeners.add(listener);
+      return () => accessListeners.delete(listener);
+    },
+
+    setHostEndpoints: (provider: () => Promise<HostEndpoints>) => machine.setHostEndpoints(provider),
+    endpointsChanged: () => void machine.beat(),
 
     avatar(accountId: string) {
       const api = activeApi();
@@ -458,11 +589,20 @@ export const createOpenChamberAccountRuntime = ({
       firstCheck.unref?.();
       interval = setInterval(() => { void validate(); }, REVALIDATE_INTERVAL_MS);
       interval.unref?.();
-      stopPolicyWatch = watchPolicy(() => announce());
+      stopPolicyWatch = watchPolicy(() => {
+        announce();
+        checkLease();
+        void machine.beat();
+      });
+      machine.start();
+      checkLease();
     },
 
     stop() {
       stopped = true;
+      machine.stop();
+      if (leaseTimer) clearTimeout(leaseTimer);
+      leaseTimer = null;
       stopPolicyWatch?.();
       stopPolicyWatch = null;
       startSeq += 1;

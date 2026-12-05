@@ -108,8 +108,8 @@ import { createContextObligatoryRuntime } from './lib/context-obligatory/runtime
 import { createSessionWarmingRuntime } from './lib/session-warming/runtime.js';
 import { createSessionTodosRuntime } from './lib/session-todos/runtime.js';
 import { createUsageHistoryRuntime } from './lib/usage-history/runtime.js';
-import { startServerAccountRuntime } from './lib/openchamber-account/server.js';
-import { registerOpenChamberAccountRoutes } from './lib/openchamber-account/routes.js';
+import { accountGrantVerifier, accountLoginFor, accountPushFor, attachServerAccount, startServerAccountRuntime } from './lib/openchamber-account/server.js';
+import { createClientRevoker } from './lib/client-auth/client-revoker.js';
 import { isSpaceDirectory } from './lib/spaces/dispatcher.js';
 import { createTrackerRegistry } from './lib/trackers/registry.js';
 import { createTrackerSessionStatus } from './lib/trackers/session-status.js';
@@ -644,6 +644,7 @@ const apnsRuntime = createApnsRuntime({
   readSettingsFromDiskMigrated,
   relayKeyStore,
   getInvalidSessionKeys: () => clientPushAccess.invalidSessionKeys(),
+  accountPush: accountPushFor(() => openChamberAccountRuntime), accountDeviceIdsBySession: () => clientPushAccess.accountDeviceIdsBySession(),
 });
 
 const addOrUpdateApnsToken: typeof apnsRuntime.addOrUpdateApnsToken = (...args) => apnsRuntime.addOrUpdateApnsToken(...args);
@@ -823,7 +824,7 @@ let terminalRuntime: StartupPipelineResult['terminalRuntime'] | null = null;
 let dictationRuntime: StartupPipelineResult['dictationRuntime'] | null = null;
 let guestSurfaceRuntime: ReturnType<typeof createGuestSurfaceRuntime> | null = null;
 let realtimeProxyRuntime: ReturnType<typeof attachRealtimeProxy> | null = null;
-let relayServiceInstance: ReturnType<typeof createRelayService> | null = null;
+let relayServiceInstance: ReturnType<typeof createRelayService> | null = null; let serverAccount: ReturnType<typeof attachServerAccount> | null = null;
 let relayReconcileTimer: ReturnType<typeof setInterval> | null = null;
 let messageStreamRuntime: StartupPipelineResult['messageStreamRuntime'] | null = null;
 const userProvidedOpenCodePassword = hmrStateRuntime.getUserProvidedOpenCodePassword(hmrState);
@@ -1458,7 +1459,7 @@ void sessionTodosRuntime.start().catch((error) => {
 
 const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR] });
 usageHistoryRuntime.start();
-const openChamberAccountRuntime = startServerAccountRuntime({ dataDir: OPENCHAMBER_DATA_DIR, appVersion: OPENCHAMBER_VERSION, broadcast: broadcastOpenChamberUiEvent });
+const openChamberAccountRuntime = startServerAccountRuntime({ dataDir: OPENCHAMBER_DATA_DIR, appVersion: OPENCHAMBER_VERSION, broadcast: broadcastOpenChamberUiEvent, crypto, relayKeyStore });
 
 const chatDirectoryCleanupRuntime = createChatDirectoryCleanupRuntime({
   roots: [OPENCHAMBER_CHATS_DIR, path.join(OPENCHAMBER_DEFAULT_CONFIG_ROOT, 'chats')],
@@ -1680,7 +1681,7 @@ const remoteClientAuthRuntime = createRemoteClientAuthRuntime({
   fsPromises,
   path,
   crypto,
-  storePath: REMOTE_CLIENTS_FILE_PATH,
+  storePath: REMOTE_CLIENTS_FILE_PATH, accountAccessHolds: (accountId) => openChamberAccountRuntime.lease()?.accountId === accountId,
 });
 const clientPushAccess = createClientPushAccess({
   listClients: remoteClientAuthRuntime.listClients,
@@ -1690,6 +1691,7 @@ const clientPushAccess = createClientPushAccess({
   },
   removeDevicesOfSessions: [apnsRuntime.removeApnsDevicesOfSessions, pushRuntime.removePushDevicesOfSessions],
 });
+const clientRevoker = createClientRevoker({ remoteClients: remoteClientAuthRuntime, removeClientPushDevices: clientPushAccess.removeDevicesOfClients, reconcileRelay: () => relayServiceInstance?.reconcile() ?? Promise.resolve() });
 const clientPairingRuntime = createClientPairingRuntime({
   fsPromises,
   path,
@@ -2323,7 +2325,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getGuestSurfaceRuntime: () => guestSurfaceRuntime,
   getRealtimeProxyRuntime: () => realtimeProxyRuntime,
   getDictationRuntime: () => dictationRuntime,
-  getRelayService: () => relayServiceInstance,
+  getRelayService: () => relayServiceInstance, getServerAccount: () => serverAccount,
   getRelayReconcileTimer: () => relayReconcileTimer,
   getSpacesHost: () => spacesHost,
   stopFolderWatches: async () => { stopEnterprisePolicyWatch(); featureRoutesRuntime.stopFolderWatches(); await managedConfigRuntime?.close(); },
@@ -2404,7 +2406,7 @@ async function main(options: WebUiServerOptions = {}) {
   await ensureChatsDir({ fsPromises, chatsDir: OPENCHAMBER_CHATS_DIR, warn: (message) => console.warn(`[data-dir] ${message}`) });
   await scheduledChatsScope.refreshRealRoot();
 
-  const requestReachedLanAddress = (req: Request) => {
+  const requestReachedLanAddress = (req: Request | null) => {
     const raw = isString(req?.socket?.localAddress) ? req.socket.localAddress : '';
     const address = raw.startsWith('::ffff:') ? raw.slice(7) : raw;
     if (!/^\d+\.\d+\.\d+\.\d+$/.test(address)) return null;
@@ -2440,7 +2442,7 @@ async function main(options: WebUiServerOptions = {}) {
     const lan = lanHost ? `http://${lanHost.includes(':') ? `[${lanHost}]` : lanHost}:${activePort}` : null;
     return { local, lan, relayAvailable: !relayBlockedByEnterprise() };
   };
-  const resolveDirectLanUrls = (req: Request) => {
+  const resolveDirectLanUrls = (req: Request | null) => {
     if (advertisedLanUrl) return [advertisedLanUrl];
     const activePort = tunnelRuntimeContext.getActivePort() || port;
     const urls: string[] = [];
@@ -2610,7 +2612,7 @@ async function main(options: WebUiServerOptions = {}) {
   let tunnelRuntimeContextHolder: ReturnType<typeof tunnelWiringRuntime.initialize> | null = null;
 
   const bootstrapResult = bootstrapRuntime.setupBaseRoutes(app, {
-    process,
+    process, clientRevoker, verifyAccountGrant: accountGrantVerifier(() => openChamberAccountRuntime), accountLogin: accountLoginFor(() => openChamberAccountRuntime),
     openchamberVersion: OPENCHAMBER_VERSION,
     runtimeName: process.env.OPENCHAMBER_RUNTIME || 'web',
     serverStartedAt,
@@ -2785,7 +2787,7 @@ async function main(options: WebUiServerOptions = {}) {
         clientPairingRuntime.hasActiveRelaySession(),
         remoteClientAuthRuntime.hasActiveRelayClients(),
       ]);
-      if (pendingRelay.status === 'fulfilled' && pendingRelay.value) return true;
+      if ((pendingRelay.status === 'fulfilled' && pendingRelay.value) || serverAccount?.wake.active()) return true;
       if (deviceRelay.status === 'fulfilled' && deviceRelay.value) return true;
       if (pendingRelay.status === 'rejected') throw pendingRelay.reason;
       if (deviceRelay.status === 'rejected') throw deviceRelay.reason;
@@ -2795,7 +2797,8 @@ async function main(options: WebUiServerOptions = {}) {
   relayServiceInstance = relayService;
   relayService.registerRoutes(app, server);
   registerSharePageRoutes(app, sharePagesRuntime);
-  registerOpenChamberAccountRoutes(app, openChamberAccountRuntime);
+  serverAccount = attachServerAccount({ app, account: openChamberAccountRuntime, clientRevoker, relayService, lanUrls: () => resolveDirectLanUrls(null), localPort: () => tunnelRuntimeContext.getActivePort() || port,
+    tunnelUrl: () => tunnelRuntimeContextHolder?.tunnelService?.getPublicUrl?.() ?? null, readSettings: readSettingsFromDiskMigrated });
   registerReceivedPageRoutes(app, receivedPagesRuntime);
 
   registerBrowserControlRoutes(app, { express, broker: browserControlBroker, preferredClient: browserClientEvents.preferredClient });

@@ -13,6 +13,7 @@ import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
+import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
@@ -227,6 +228,7 @@ export const dict = {
   ...fileEditorAidsI18n.en,
   ...htmlRenderI18n.en,
   ...browserAuthI18n.en,
+  ...accountLoginI18n.en,
   ...documentToolbarI18n.en,
   ...uiBlocksI18n.en,
   ...updateDialogCanaryI18n.en, ...updateIdleI18n.en,

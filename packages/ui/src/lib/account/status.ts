@@ -10,6 +10,7 @@ export const accountSummarySchema = z.object({
   siteUrl: z.string().url(),
   signedInAt: z.number(),
   checkedAt: z.number(),
+  owner: z.boolean().catch(false),
 });
 
 export const signInStateSchema = z.object({
@@ -29,6 +30,7 @@ export const accountStatusSchema = z.discriminatedUnion('available', [
     accounts: z.array(accountSummarySchema),
     signIn: signInStateSchema.nullable(),
     reachable: z.boolean(),
+    machine: z.object({ instanceId: z.string().nullable(), relay: z.enum(['none', 'claimed', 'conflict']) }).nullable().catch(null),
   }),
 ]);
 

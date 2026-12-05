@@ -6,7 +6,8 @@ import type { RequestOriginChecker } from '../security/request-security.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import { failureProperty, requiredFailureProperty } from './failure.js';
 import { isSpaceId } from './labels.js';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
+import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 import { SPACE_SERVER_HOST, SPACE_SERVER_PORT, spaceWorkPath } from './layout.js';
 import {
   classifySpacePath,
@@ -144,11 +145,12 @@ export function createSpaceWebSocketForwarder({ dispatcher, connect, uiAuthContr
 
   const authorize = async (req: SocketRequest, innerPath: string) => {
     if (isOpaqueOriginRequest(req)) return { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
-    if (!uiAuthController?.enabled) {
+    if (!needsSocketAuth(uiAuthController?.enabled, req)) {
       return await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)
         ? null
         : { status: 403, code: 'invalid_origin', message: 'Invalid origin' };
     }
+    if (!uiAuthController) return { status: 401, code: 'unauthorized', message: 'UI authentication required' };
     if (innerPath === DEV_TUNNEL_PATH) {
       const auth = await uiAuthController.resolveAuthContext(req, null, { allowUrlToken: true });
       if (!auth) return { status: 401, code: 'unauthorized', message: 'UI authentication required' };
@@ -307,6 +309,7 @@ export function createSpaceWebSocketForwarder({ dispatcher, connect, uiAuthContr
       try {
         const denied = await authorize(req, innerPath);
         if (denied) { refuse(socket, denied.status, denied.code, denied.message); return; }
+        socket.once('close', trackRequestClientConnection(req, () => socket.destroy()));
         if (requestedDirectories(req, url).some((directory) => !isDirectoryOfSpace(directory, route.spaceId))) {
           refuse(socket, 400, 'directory_outside_space', `A request to space ${route.spaceId} may name a directory under ${spaceWorkPath(route.spaceId)} only.`);
           return;

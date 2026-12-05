@@ -49,15 +49,13 @@ export const buildStoredHostEntry = (entry) => {
   const relayField = relay ? { relay } : {};
   const directUrl = normalizeHostUrl(entry?.url);
   const learnedApiUrl = normalizeHostUrl(entry?.apiUrl);
+  const instanceId = typeof entry?.instanceId === 'string' ? entry.instanceId.trim() : '';
 
-  if (directUrl) {
-    return { id, label: labelRaw || directUrl, url: directUrl, apiUrl: learnedApiUrl || directUrl, ...tokenField, ...headerFields, ...relayField };
-  }
-  if (relay) {
-    const url = `relay://${relay.serverId}`;
-    const stored = { id, label: labelRaw || url, url, ...tokenField, ...headerFields, relay };
-    if (learnedApiUrl) stored.apiUrl = learnedApiUrl;
-    return stored;
-  }
-  return null;
+  const stored = directUrl
+    ? { id, label: labelRaw || directUrl, url: directUrl, apiUrl: learnedApiUrl || directUrl, ...tokenField, ...headerFields, ...relayField }
+    : relay ? { id, label: labelRaw || `relay://${relay.serverId}`, url: `relay://${relay.serverId}`, ...tokenField, ...headerFields, relay } : null;
+  if (!stored) return null;
+  if (!directUrl && learnedApiUrl) stored.apiUrl = learnedApiUrl;
+  if (instanceId) stored.instanceId = instanceId;
+  return stored;
 };

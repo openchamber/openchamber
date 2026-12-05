@@ -6,6 +6,28 @@ import { z } from 'zod';
 import { writeFileAtomic } from '../opencode/atomic-write.js';
 import { accountSchema } from './api-client.js';
 
+const machineSchema = z.object({
+  instanceId: z.string().nullable(),
+  relayServerId: z.string().nullable(),
+  relayClaim: z.enum(['none', 'claimed', 'conflict']),
+  lastHeartbeatAt: z.number().nullable(),
+  accessEpoch: z.number().nullable(),
+  liveDeviceIds: z.array(z.string()),
+  pushDevicesVersion: z.string().nullable(),
+});
+
+export type MachineState = z.infer<typeof machineSchema>;
+
+export const EMPTY_MACHINE: MachineState = {
+  instanceId: null,
+  relayServerId: null,
+  relayClaim: 'none',
+  lastHeartbeatAt: null,
+  accessEpoch: null,
+  liveDeviceIds: [],
+  pushDevicesVersion: null,
+};
+
 const signedInAccountSchema = z.object({
   apiUrl: z.string().min(1),
   accountId: z.string().min(1),
@@ -17,6 +39,7 @@ const signedInAccountSchema = z.object({
   installId: z.string().nullable(),
   signedInAt: z.number(),
   checkedAt: z.number(),
+  machine: machineSchema.default(EMPTY_MACHINE),
 });
 
 const pendingRevocationSchema = z.object({

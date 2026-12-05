@@ -7,6 +7,7 @@ import express from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { createDictationRuntime } from './runtime.js';
+import { clientConnections, rememberRequestClient } from '../client-auth/client-connections.js';
 
 let modelsDir;
 const runtimes = [];
@@ -308,5 +309,41 @@ describe('dictation runtime', () => {
 
     expect(session.closed).toBe(true);
     socket.close();
+  });
+});
+
+describe('dictation sockets of a client', () => {
+  it('close when the client is revoked', async () => {
+    const app = express();
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const runtime = createDictationRuntime({
+      app,
+      server,
+      express,
+      uiAuthController: {
+        enabled: true,
+        ensureSessionToken: async (req) => {
+          rememberRequestClient(req, 'client:dictation-phone');
+          return 'client:dictation-phone';
+        },
+      },
+      isRequestOriginAllowed: async () => true,
+      rejectWebSocketUpgrade: (socket, status, message) => {
+        socket.write(`HTTP/1.1 ${status} ${message}\r\n\r\n`);
+        socket.destroy();
+      },
+      modelsDir: path.join(os.tmpdir(), 'openchamber-dictation-runtime-test'),
+      service: fakeService,
+    });
+    try {
+      const { socket } = await connect(`ws://127.0.0.1:${server.address().port}/api/dictation/ws`);
+      const closed = once(socket, 'close');
+      expect(clientConnections.closeClient('dictation-phone')).toBe(1);
+      await closed;
+    } finally {
+      runtime.stop();
+      server.close();
+    }
   });
 });

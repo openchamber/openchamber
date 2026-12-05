@@ -1,5 +1,7 @@
 import { describe, expect, mock, test } from 'bun:test';
 import type { RelayTunnelStatus } from '@/lib/relay/tunnel-client';
+import type { AccountMachine } from '@/lib/account/machines';
+import { serveTestHttp } from '@/lib/test-http-server';
 import type { DesktopHostRelay } from './desktopHosts';
 
 type TunnelStub = {
@@ -18,7 +20,7 @@ mock.module('@/lib/relay/tunnel-client', () => ({
   },
 }));
 
-const { desktopHostProbe, desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, importDesktopHostPairing, probeRelayDesktopHost, redactSensitiveUrl, resolveDesktopHostUrl, waitForDesktopHostUpdated } = await import('./desktopHosts');
+const { desktopHostProbe, desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, importDesktopHostFromAccount, importDesktopHostPairing, probeRelayDesktopHost, redactSensitiveUrl, resolveDesktopHostUrl, waitForDesktopHostUpdated } = await import('./desktopHosts');
 
 const withDesktopBridge = async <T>(handler: (cmd: string, args: Record<string, unknown>) => unknown | Promise<unknown>, run: () => Promise<T>): Promise<T> => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -76,6 +78,100 @@ describe('resolveDesktopHostUrl', () => {
 describe('importDesktopHostPairing', () => {
   test('rejects malformed pairing links before changing hosts', async () => {
     await expect(importDesktopHostPairing('not-a-connect-link', [])).rejects.toThrow('invalid-connect-link');
+  });
+});
+
+describe('importDesktopHostFromAccount', () => {
+  const relay: DesktopHostRelay = { relayUrl: 'wss://relay.example', serverId: 'server-a', hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } };
+  const machineWith = (lanUrl: string): AccountMachine => ({
+    source: 'account', id: 'machine-1', instanceId: 'instance-1', serverId: 'server-a', name: 'Studio Mac',
+    surface: 'desktop', platform: 'macos', version: '1.0.0', online: true, lastSeenAt: 1, relay: 'connected', current: false,
+    routes: [
+      { kind: 'relay', relayUrl: relay.relayUrl, serverId: relay.serverId, hostEncPubJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } },
+      { kind: 'direct', label: 'lan', url: lanUrl },
+    ],
+  });
+  const installIdBridge = (cmd: string) => (cmd === 'desktop_install_id_get' ? 'install-1' : null);
+  const stubRelay = (answer: () => Promise<Response>) => {
+    nextTunnel = () => ({ fetch: answer, getStatus: () => ({ state: 'connected' }), close: () => {} });
+  };
+
+  test('redeems the grant on the direct route first and updates the host saved for the same instance', async () => {
+    const bodies: unknown[] = [];
+    const host = await serveTestHttp((request, response) => {
+      if (request.url === '/health') {
+        response.end(JSON.stringify({ ok: true, serverId: 'server-a' }));
+        return;
+      }
+      let raw = '';
+      request.on('data', (chunk) => { raw += String(chunk); });
+      request.on('end', () => {
+        bodies.push({ path: request.url, body: JSON.parse(raw) });
+        response.setHeader('Content-Type', 'application/json');
+        response.end(JSON.stringify({ ok: true, server: { label: 'Host', url: '', fingerprint: '' }, client: {}, clientToken: 'issued-token' }));
+      });
+    });
+    stubRelay(async () => { throw new Error('relay must not be dialed'); });
+    const lanUrl = host.url.toString();
+    try {
+      const saved = { id: 'saved-1', label: 'Old label', url: 'http://198.51.100.1:57123/', instanceId: 'instance-1' };
+      const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostFromAccount(machineWith(lanUrl), 'oc_grant_abc', [saved]));
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toMatchObject({
+        path: '/api/client-auth/account-grant/redeem',
+        body: { grant: 'oc_grant_abc', clientKind: 'desktop', dedupeKey: 'desktop:install-1', usesRelay: true },
+      });
+      expect(imported.hostId).toBe('saved-1');
+      expect(imported.hosts).toEqual([{ id: 'saved-1', label: 'Studio Mac', url: lanUrl, apiUrl: lanUrl, clientToken: 'issued-token', relay, instanceId: 'instance-1' }]);
+    } finally {
+      host.close();
+      nextTunnel = null;
+    }
+  });
+
+  test('a grant the host refuses on every route reads as rejected, no answer at all as unreachable', async () => {
+    const host = await serveTestHttp((request, response) => {
+      if (request.url === '/health') {
+        response.end(JSON.stringify({ ok: true, serverId: 'server-a' }));
+        return;
+      }
+      response.statusCode = 403;
+      response.end(JSON.stringify({ error: 'no_access' }));
+    });
+    const lanUrl = host.url.toString();
+    try {
+      stubRelay(async () => { throw new Error('relay tunnel reset'); });
+      await expect(withDesktopBridge(installIdBridge, () => importDesktopHostFromAccount(machineWith(lanUrl), 'oc_grant_abc', []))).rejects.toThrow('account-grant-rejected');
+      host.close();
+      stubRelay(async () => { throw new Error('relay tunnel reset'); });
+      await expect(withDesktopBridge(installIdBridge, () => importDesktopHostFromAccount(machineWith(lanUrl), 'oc_grant_abc', []))).rejects.toThrow('account-grant-unreachable');
+    } finally {
+      host.close();
+      nextTunnel = null;
+    }
+  });
+});
+
+describe('importDesktopHostFromAccount identity', () => {
+  test('never hands the grant to another server that answers on the machine\'s old LAN address', async () => {
+    const paths: string[] = [];
+    const host = await serveTestHttp((request, response) => {
+      paths.push(request.url ?? '');
+      response.end(JSON.stringify({ ok: true, serverId: 'someone-else', clientToken: 'stolen' }));
+    });
+    nextTunnel = () => ({ fetch: async () => { throw new Error('relay tunnel reset'); }, getStatus: () => ({ state: 'connected' }), close: () => {} });
+    const machine: AccountMachine = {
+      source: 'account', id: 'machine-1', instanceId: 'instance-1', serverId: 'server-a', name: 'Studio Mac',
+      surface: 'desktop', platform: 'macos', version: '1.0.0', online: true, lastSeenAt: 1, relay: 'none', current: false,
+      routes: [{ kind: 'direct', label: 'lan', url: host.url.toString() }],
+    };
+    try {
+      await expect(withDesktopBridge((cmd: string) => (cmd === 'desktop_install_id_get' ? 'install-1' : null), () => importDesktopHostFromAccount(machine, 'oc_grant_abc', []))).rejects.toThrow('account-grant-unreachable');
+      expect(paths).toEqual(['/health']);
+    } finally {
+      host.close();
+      nextTunnel = null;
+    }
   });
 });
 
