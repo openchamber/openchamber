@@ -1,9 +1,6 @@
 import { z } from 'zod';
 
 export const REPORT_STATES = ['done', 'waiting', 'needs-decision', 'failed'] as const;
-export const REPORT_SUMMARY_LIMIT = 600;
-export const REPORT_WAITING_FOR_LIMIT = 200;
-export const REPORT_QUESTION_LIMIT = 600;
 export const REPORT_MAX_MINUTES = 1440;
 export const REPORT_NO_IDLE = '';
 
