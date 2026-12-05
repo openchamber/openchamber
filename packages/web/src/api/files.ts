@@ -95,7 +95,7 @@ const directoryHeaders = (getDirectory?: () => string | undefined, override?: st
   const current = getDirectory?.();
   const pathRoot = upstreamRootOf(path);
   const directory = override
-    || (pathRoot !== null && !isSameUpstream(current, path) ? pathRoot : current);
+    || (path && !isSameUpstream(current, path) ? pathRoot ?? path : current);
   if (!directory) return undefined;
   return (locationOf(directory).kind === 'node' ? remoteDirectoryHeaders(directory) : null) ?? { 'x-opencode-directory': directory };
 };

@@ -4,6 +4,13 @@ import { confirmCodePaths, resolveMarkdownFile } from './markdownFileReferences'
 const probes = (values: string[]) => values.filter((value) => resolveMarkdownFile(value, '/repo') !== null);
 
 describe('resolveMarkdownFile', () => {
+  test("a file named in a machine session's chat is the machine's file, by its key, whether named absolutely or relatively", () => {
+    const directory = '/nodes/f0f00f5875a1/home/me/app';
+    expect(resolveMarkdownFile('/home/me/app/src/main.ts', directory, 'click')?.resolvedPath).toBe(`${directory}/src/main.ts`);
+    expect(resolveMarkdownFile('src/main.ts', directory, 'click')?.resolvedPath).toBe(`${directory}/src/main.ts`);
+    expect(resolveMarkdownFile('/repo/src/main.ts', '/repo', 'click')?.resolvedPath).toBe('/repo/src/main.ts');
+  });
+
   test('probes skip emails and digit-leading suffixes while keeping file references (#5330)', () => {
     const rejected = [
       'user@gmail.com', '@someone.ts',

@@ -10,13 +10,13 @@ const session = (id: string, directory: string, projectID: string): Session => (
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 },
 });
 
-const sidebarAndPanel = (sessions: Session[], worktree: Session) => {
+const sidebarAndPanel = (sessions: Session[], worktree: Session, listed: Session[] = [...sessions, worktree]) => {
   const projects = [{ directory: root('/home/me/app'), path: '/home/me/app', name: 'app' }, { directory: root('/srv/app-copy'), path: '/srv/app-copy', name: 'app-copy' }];
   applyNodeMarks(parseNodeMarks([{ id: ID, name: 'island', state: 'complete', conflicts: 0, reach: 'online', route: 'ssh', slots: null, projects }]));
   const mark = useNodesStore.getState().nodes.get(ID) ?? null;
   const sidebarProjects = projects.map((project) => ({ id: project.name, normalizedPath: project.directory }));
   const nodeWorks = projects.map((project) => ({ nodeId: ID, directory: project.directory, projectDirectory: project.directory }));
-  const owner = createSessionOwnershipIndex([...sessions, worktree], sidebarProjects, new Map(), false, [], [], [], undefined, nodeWorks).bySessionId.get(worktree.id);
+  const owner = createSessionOwnershipIndex(listed, sidebarProjects, new Map(), false, [], [], [], undefined, nodeWorks, [...sessions, worktree]).bySessionId.get(worktree.id);
   useNodesStore.getState().resetForRuntimeSwitch();
   return { sidebar: owner?.projectId ?? null, panel: machineProjectOfSession(mark, worktree, [...sessions, worktree])?.name ?? null };
 };
@@ -34,4 +34,9 @@ describe('the project of a machine worktree outside every marked folder', () => 
       session('b', root('/srv/app-copy/src'), 'oc-app'),
     ], worktree)).toEqual({ sidebar: null, panel: null });
   });
+
+  test('reads the same sessions in both places, also when the sidebar lists only some of them', () => {
+    expect(sidebarAndPanel([session('a', root('/home/me/app'), 'oc-app')], worktree, [worktree])).toEqual({ sidebar: 'app', panel: 'app' });
+  });
 });
+

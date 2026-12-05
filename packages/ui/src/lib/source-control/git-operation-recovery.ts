@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { GitAPI, GitNetworkOperation, GitNetworkOperationPlan, GitNetworkOperationRequest } from '@/lib/api/types';
 import type { GitOperationRead } from '@/lib/boundGitNetworkOperation';
+import { upstreamKeyOf, upstreamRootDirectory } from '@/lib/locations/location';
 
 export const isCompleteSyncSuccess = (steps: GitNetworkOperation['stepResults']): boolean => Boolean(steps
   && steps.length === 3
@@ -20,6 +21,7 @@ const referenceSchema = z.object({
   operation: z.enum(['push', 'pull', 'fetch', 'sync', 'delete-remote-branch', 'clone', 'checkout-hydration']),
   targetDigest: digestSchema,
   durableTargetDigest: digestSchema.optional(),
+  route: z.string().regex(/^\/(?:spaces|nodes)\/[0-9a-f]{12}$/).optional(),
 }).strict().refine((value) => (value.operation === 'clone') === (value.repositoryId === null));
 const storageSchema = z.object({ version: z.literal(1), references: z.array(referenceSchema).max(MAX_REFERENCES) }).strict();
 
@@ -159,8 +161,9 @@ export const createGitOperationRecoveryOwner = (storage: () => RecoveryStorage) 
       && (reference.targetDigest === targetDigest || reference.durableTargetDigest === durableTargetDigest);
   };
 
-  const remember = async (runtimeKey: string, operation: GitNetworkOperationPlan): Promise<void> => {
+  const remember = async (runtimeKey: string, operation: GitNetworkOperationPlan, directory: string | null = null): Promise<void> => {
     const reference = referenceSchema.parse({
+      route: upstreamRootDirectory(upstreamKeyOf(directory)) ?? undefined,
       runtimeKey: await hash(runtimeKey),
       runtimeIdentity: { id: operation.runtimeIdentity.id, platform: operation.runtimeIdentity.platform },
       repositoryId: 'repositoryId' in operation.target ? operation.target.repositoryId : null,
@@ -172,7 +175,7 @@ export const createGitOperationRecoveryOwner = (storage: () => RecoveryStorage) 
     const references = load();
     const existing = references.find((item) => item.runtimeKey === reference.runtimeKey && item.operationId === reference.operationId);
     if (existing) {
-      if (JSON.stringify(existing) !== JSON.stringify(reference)) throw new PendingGitOperationError('pending', [existing]);
+      if (JSON.stringify({ ...existing, route: undefined }) !== JSON.stringify({ ...reference, route: undefined })) throw new PendingGitOperationError('pending', [existing]);
       save(references);
       return;
     }
@@ -213,7 +216,7 @@ export const createGitOperationRecoveryOwner = (storage: () => RecoveryStorage) 
       reservations.add(scope);
       try {
         const plan = await git.planNetworkOperation(request);
-        await remember(runtimeKey, plan);
+        await remember(runtimeKey, plan, request.operation === 'clone' ? request.destinationPath : request.directory);
         return plan;
       } finally { reservations.delete(scope); }
     },
@@ -226,7 +229,7 @@ export const createGitOperationRecoveryOwner = (storage: () => RecoveryStorage) 
       const request = (async () => {
         try {
           if (!isCurrent() || await hash(runtimeKey) !== reference.runtimeKey || !isCurrent()) return null;
-          const operation = await git.getNetworkOperation(reference.operationId);
+          const operation = await git.getNetworkOperation(reference.operationId, reference.route ?? null);
           if (!isCurrent() || !await matches(reference, runtimeKey, operation) || !isCurrent()) return null;
           const read: GitOperationRead = { runtimeKey, operation, availability: 'available' };
           // oxlint-disable-next-line no-empty

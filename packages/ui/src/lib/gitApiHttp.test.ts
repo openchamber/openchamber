@@ -32,6 +32,7 @@ import {
   gitNetworkOperationSchema,
   planNetworkOperation,
   gitPush,
+  issueContributorDestination,
   listGitWorktrees,
   merge,
   prefetchProjectStatuses,
@@ -1013,6 +1014,27 @@ describe('gitApiHttp network operations', () => {
       expect(calls[1].init?.method).toBe('POST');
       expect(JSON.parse(String(calls[1].init?.body))).toEqual(pushRequest);
       expect(String(calls[2].input)).toBe('/api/git/network-operations/operation-success/execute');
+    } finally {
+      restoreMocks();
+    }
+  });
+
+  test("a fork destination for a machine's checkout is asked of that machine, naming the folder by the machine's own path", async () => {
+    installWindowMock();
+    const calls: FetchCall[] = [];
+    // SAFETY: This test double implements the fetch arguments and always returns a Response.
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ input, init });
+      return Response.json({ error: 'stop here', code: 'NOT_FOUND' }, { status: 404 });
+    }) as typeof fetch;
+    const key = '/nodes/f0f00f5875a1/home/me/repo-network';
+    try {
+      await issueContributorDestination({
+        directory: key, repositoryId: 'repository-one', bindingRevision: 2, configRevision: 'config-one', provenanceRevision: 1,
+        remote: pushRequest.remote, sourceRef: 'refs/heads/main', destinationRef: 'refs/heads/main', transportMode: 'managed',
+      }).catch(() => undefined);
+      expect(new Headers(calls[0]?.init?.headers).get('x-opencode-directory')).toBe(encodeURIComponent(key));
+      expect(JSON.parse(String(calls[0]?.init?.body)).directory).toBe('/home/me/repo-network');
     } finally {
       restoreMocks();
     }
@@ -2094,6 +2116,25 @@ describe('batched project reads', () => {
 
       await expect(getGitStatus(directory)).rejects.toBeInstanceOf(GitRepositoryUnreadableError);
       await expect(getGitStatus(directory)).rejects.toThrow(message);
+    } finally {
+      restoreMocks();
+    }
+  });
+
+  test("a machine's repository overview arrives already keyed by the hub and is taken as it is", async () => {
+    installWindowMock();
+    const key = '/nodes/f0f00f5875a1/home/me/batch-machine';
+    const sent: string[][] = [];
+    // SAFETY: this is a fetch test double; the cast restores the `fetch` signature the test assigns.
+    globalThis.fetch = (async (_input, init) => {
+      // SAFETY: the request body is this test's own JSON.stringify payload, so it parses to the { directories } shape the adapter sent.
+      const body = JSON.parse(String(init?.body ?? '{}')) as { directories?: string[] };
+      sent.push(body.directories ?? []);
+      return Response.json({ projects: [{ directory: key, isGitRepository: true, root: key, worktrees: [{ head: 'abc', name: 'fix', branch: 'fix', path: `/nodes/f0f00f5875a1/home/me/.wt/fix` }] }] });
+    }) as typeof fetch;
+    try {
+      expect((await listGitWorktrees(key)).map((worktree) => worktree.path)).toEqual(['/nodes/f0f00f5875a1/home/me/.wt/fix']);
+      expect(sent).toEqual([[key]]);
     } finally {
       restoreMocks();
     }

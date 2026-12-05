@@ -1119,8 +1119,8 @@ export interface GitAPI {
   inspectCheckoutTrust(directory: string): Promise<GitCheckoutTrustInspection>;
   decideCheckoutTrust(directory: string, digest: string, decision: 'run' | 'skip'): Promise<{ state: string }>;
   executeNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  getNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  cancelNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
+  getNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
+  cancelNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
   managedSshCredentials?(intent: GitManagedSshIntent): Promise<GitManagedSshResult>;
   configureTransportBinding?(intent: GitTransportBindingIntent): Promise<GitTransportBindingResult>;
   removeTransportBinding?(intent: GitTransportBindingRemovalIntent): Promise<GitTransportBindingRemovalResult>;

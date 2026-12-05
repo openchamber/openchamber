@@ -1,5 +1,5 @@
-import { upstreamKeyOf } from '@/lib/locations/location';
-import { keyOnUpstreamOf, networkRequestOnServer, overviewOnUpstreamOf, projectOverviewBody, worktreeResultOnUpstreamOf } from './gitUpstreamPaths';
+import { machinePathOf, upstreamKeyOf } from '@/lib/locations/location';
+import { keyOnUpstreamOf, networkRequestOnServer, projectOverviewBody, routeOfOperation, worktreeResultOnUpstreamOf } from './gitUpstreamPaths';
 import { readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
@@ -885,7 +885,7 @@ const flushProjectOverviews = async (batchKey: string): Promise<void> => {
       // SAFETY: this shape is produced by this app's own `/api/git/projects` and
       // `/api/git/project-worktrees` handlers.
       const payload = await response.json() as { projects?: ProjectOverviewResponse[] } | null;
-      for (const project of (payload?.projects ?? []).map((entry) => overviewOnUpstreamOf(chunk[0], entry))) {
+      for (const project of payload?.projects ?? []) {
         byDirectory.set(project.directory, project);
       }
     } catch (error) {
@@ -1909,7 +1909,7 @@ export async function issueContributorDestination(
   const response = await runtimeFetch(`${API_BASE}/contributor-destinations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: JSON.stringify({ ...request, directory: machinePathOf(request.directory) }), directory: request.directory,
   });
   if (!response.ok) {
     const envelope = routeErrorSchema.parse(await response.json());
@@ -1950,12 +1950,12 @@ export async function decideCheckoutTrust(
 
 const requestTrackedNetworkOperation = async (
   operationId: string,
-  action?: 'execute' | 'cancel',
+  action?: 'execute' | 'cancel', directory?: string | null,
 ): Promise<GitNetworkOperation> => {
   const runtimeKey = getRuntimeKey();
   touchNetworkOperationTracking(runtimeKey, operationId);
   const actionPath = action ? `/${action}` : '';
-  const init = { method: action ? 'POST' : 'GET', directory: findNetworkOperationTracking(runtimeKey, operationId)?.value.directory ?? null };
+  const init = { method: action ? 'POST' : 'GET', directory: findNetworkOperationTracking(runtimeKey, operationId)?.value.directory ?? routeOfOperation(operationId, directory) };
   const operation = await requestNetworkOperation(
     `${API_BASE}/network-operations/${encodeURIComponent(operationId)}${actionPath}`,
     init,
@@ -1968,12 +1968,12 @@ export async function executeNetworkOperation(operationId: string): Promise<GitN
   return requestTrackedNetworkOperation(operationId, 'execute');
 }
 
-export async function getNetworkOperation(operationId: string): Promise<GitNetworkOperation> {
-  return requestTrackedNetworkOperation(operationId);
+export async function getNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation> {
+  return requestTrackedNetworkOperation(operationId, undefined, directory);
 }
 
-export async function cancelNetworkOperation(operationId: string): Promise<GitNetworkOperation> {
-  return requestTrackedNetworkOperation(operationId, 'cancel');
+export async function cancelNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation> {
+  return requestTrackedNetworkOperation(operationId, 'cancel', directory);
 }
 
 export async function listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[] }> {

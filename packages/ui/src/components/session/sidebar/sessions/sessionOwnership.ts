@@ -86,6 +86,7 @@ export const createSessionOwnershipIndex = (
   spaces: readonly SpaceMark[] = [],
   nestedSessionOwners?: ReadonlyMap<string, ReadOnlySessionAssociation>,
   nodeWorks: readonly SidebarNodeWork[] = [],
+  machineEvidence: readonly SessionOwnershipRecord[] = [...sessions, ...archivedSessions],
 ): SessionOwnershipIndex => {
   const ownerByDirectory = new Map<string, DirectoryOwner>();
   const projectByRoot = new Map<string, Project>();
@@ -238,7 +239,7 @@ export const createSessionOwnershipIndex = (
   const machineProjectOf = !isVSCode && nodeWorks.length > 0
     ? createMachineProjectResolver(
       machineRootsByNode(nodeWorks.map((work) => work.directory)),
-      [...sessions, ...archivedSessions].map((session) => ({ directory: resolveSessionDirectory(session), projectID: getOpenCodeProjectId(session) })),
+      machineEvidence.map((session) => ({ directory: resolveSessionDirectory(session), projectID: getOpenCodeProjectId(session) })),
     )
     : null;
   const resolveNodeWorktreeOwner = (session: SessionOwnershipRecord, sessionDirectory: string | null): DirectoryOwner | null => {
