@@ -21,15 +21,28 @@ export function createMovedSessions(dataDir: string, logger: Pick<Console, 'warn
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) logger.warn(`[machine-work] moved-sessions.json: ${error instanceof Error ? error.message : error}`);
   }
 
+  const moving = new Set<string>();
+  let writes: Promise<void> = Promise.resolve();
   return {
     get: (sessionId: string): MovedTo | null => sessions.get(sessionId) ?? null,
-    async mark(sessionId: string, movedTo: MovedTo) {
-      const next = new Map(sessions).set(sessionId, movedTo);
-      await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      const temporary = `${file}.${process.pid}.tmp`;
-      await fs.promises.writeFile(temporary, JSON.stringify({ version: 1, sessions: Object.fromEntries(next) }), { mode: 0o600 });
-      await fs.promises.rename(temporary, file);
-      sessions = next;
+    isMoving: (sessionId: string) => moving.has(sessionId),
+    startMove(sessionId: string) {
+      if (moving.has(sessionId) || sessions.has(sessionId)) return false;
+      moving.add(sessionId);
+      return true;
+    },
+    endMove: (sessionId: string) => { moving.delete(sessionId); },
+    mark(sessionId: string, movedTo: MovedTo) {
+      const write = writes.then(async () => {
+        const next = new Map(sessions).set(sessionId, movedTo);
+        await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+        const temporary = `${file}.${process.pid}.tmp`;
+        await fs.promises.writeFile(temporary, JSON.stringify({ version: 1, sessions: Object.fromEntries(next) }), { mode: 0o600 });
+        await fs.promises.rename(temporary, file);
+        sessions = next;
+      });
+      writes = write.catch(() => undefined);
+      return write;
     },
   };
 }

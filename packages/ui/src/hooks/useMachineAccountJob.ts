@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { readMachineAccountJob, startMachineAccountJob, type MachineProvisionJob } from '@/lib/locations/machine-work-api';
+import { confirmMachineAccountMatch, readMachineAccountJob, startMachineAccountJob, type MachineProvisionJob } from '@/lib/locations/machine-work-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { everyDelay } from '@/lib/timing/everyDelay';
 
@@ -49,5 +49,15 @@ export function useMachineAccountJob(machineId: string, autoStart: boolean) {
     };
   }, [machineId, running]);
 
-  return { job, requestError, starting, running, start };
+  const confirmMatch = React.useCallback(async () => {
+    const isCurrentRuntime = captureRuntimeInstance();
+    try {
+      const answer = await confirmMachineAccountMatch(machineId);
+      if (isCurrentRuntime()) setJob(answer.job);
+    } catch (failure) {
+      if (isCurrentRuntime()) setRequestError(failure);
+    }
+  }, [machineId]);
+
+  return { job, requestError, starting, running, start, confirmMatch };
 }

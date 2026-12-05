@@ -1,5 +1,7 @@
 export const machineWorkI18n = {
   en: {
+    'machineWork.account.matchPick': 'Pick {code} on the other device, then confirm here.',
+    'machineWork.account.matchSeen': 'I picked it',
     'machineWork.done': 'Done',
     'machineWork.close': 'Close',
     'machineWork.account.menu': 'Set up with your account',
@@ -61,6 +63,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Open there',
   },
   ar: {
+    'machineWork.account.matchPick': 'اختر {code} على الجهاز الآخر، ثم أكّد هنا.',
+    'machineWork.account.matchSeen': 'اخترته',
     'machineWork.done': 'تم',
     'machineWork.close': 'إغلاق',
     'machineWork.account.menu': 'الإعداد باستخدام حسابك',
@@ -122,6 +126,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'فتح على الجهاز',
   },
   de: {
+    'machineWork.account.matchPick': 'Wähle {code} auf dem anderen Gerät und bestätige dann hier.',
+    'machineWork.account.matchSeen': 'Ausgewählt',
     'machineWork.done': 'Fertig',
     'machineWork.close': 'Schließen',
     'machineWork.account.menu': 'Mit deinem Konto einrichten',
@@ -183,6 +189,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Dort öffnen',
   },
   es: {
+    'machineWork.account.matchPick': 'Elige {code} en el otro dispositivo y confirma aquí.',
+    'machineWork.account.matchSeen': 'Ya lo elegí',
     'machineWork.done': 'Listo',
     'machineWork.close': 'Cerrar',
     'machineWork.account.menu': 'Configurar con tu cuenta',
@@ -244,6 +252,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir allí',
   },
   fr: {
+    'machineWork.account.matchPick': 'Choisissez {code} sur l’autre appareil, puis confirmez ici.',
+    'machineWork.account.matchSeen': 'C’est fait',
     'machineWork.done': 'Terminé',
     'machineWork.close': 'Fermer',
     'machineWork.account.menu': 'Configurer avec votre compte',
@@ -305,6 +315,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Ouvrir sur cette machine',
   },
   he: {
+    'machineWork.account.matchPick': 'בחרו {code} במכשיר השני, ואז אשרו כאן.',
+    'machineWork.account.matchSeen': 'בחרתי',
     'machineWork.done': 'סיום',
     'machineWork.close': 'סגירה',
     'machineWork.account.menu': 'הגדרה עם החשבון שלך',
@@ -366,6 +378,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'פתיחה במחשב היעד',
   },
   ja: {
+    'machineWork.account.matchPick': 'もう一方のデバイスで {code} を選んでから、ここで確認してください。',
+    'machineWork.account.matchSeen': '選びました',
     'machineWork.done': '完了',
     'machineWork.close': '閉じる',
     'machineWork.account.menu': 'アカウントを使ってセットアップ',
@@ -427,6 +441,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '移動先で開く',
   },
   ko: {
+    'machineWork.account.matchPick': '다른 기기에서 {code}을(를) 선택한 뒤 여기서 확인하세요.',
+    'machineWork.account.matchSeen': '선택했어요',
     'machineWork.done': '완료',
     'machineWork.close': '닫기',
     'machineWork.account.menu': '내 계정으로 설정',
@@ -488,6 +504,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '대상 머신에서 열기',
   },
   nl: {
+    'machineWork.account.matchPick': 'Kies {code} op het andere apparaat en bevestig hier.',
+    'machineWork.account.matchSeen': 'Gekozen',
     'machineWork.done': 'Klaar',
     'machineWork.close': 'Sluiten',
     'machineWork.account.menu': 'Instellen met je account',
@@ -549,6 +567,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Daar openen',
   },
   pl: {
+    'machineWork.account.matchPick': 'Wybierz {code} na drugim urządzeniu, a potem potwierdź tutaj.',
+    'machineWork.account.matchSeen': 'Wybrałem',
     'machineWork.done': 'Gotowe',
     'machineWork.close': 'Zamknij',
     'machineWork.account.menu': 'Skonfiguruj za pomocą swojego konta',
@@ -610,6 +630,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Otwórz na tej maszynie',
   },
   'pt-BR': {
+    'machineWork.account.matchPick': 'Escolha {code} no outro dispositivo e confirme aqui.',
+    'machineWork.account.matchSeen': 'Já escolhi',
     'machineWork.done': 'Concluído',
     'machineWork.close': 'Fechar',
     'machineWork.account.menu': 'Configurar com sua conta',
@@ -671,6 +693,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Abrir nessa máquina',
   },
   tr: {
+    'machineWork.account.matchPick': 'Diğer cihazda {code} kodunu seçin, sonra burada onaylayın.',
+    'machineWork.account.matchSeen': 'Seçtim',
     'machineWork.done': 'Tamam',
     'machineWork.close': 'Kapat',
     'machineWork.account.menu': 'Hesabınızla kurun',
@@ -732,6 +756,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Hedef makinede aç',
   },
   uk: {
+    'machineWork.account.matchPick': 'Виберіть {code} на іншому пристрої, а тоді підтвердьте тут.',
+    'machineWork.account.matchSeen': 'Я вибрав',
     'machineWork.done': 'Готово',
     'machineWork.close': 'Закрити',
     'machineWork.account.menu': 'Налаштувати через свій акаунт',
@@ -793,6 +819,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': 'Відкрити на тій машині',
   },
   'zh-CN': {
+    'machineWork.account.matchPick': '在另一台设备上选择 {code}，然后在这里确认。',
+    'machineWork.account.matchSeen': '已选择',
     'machineWork.done': '完成',
     'machineWork.close': '关闭',
     'machineWork.account.menu': '使用你的账户设置',
@@ -854,6 +882,8 @@ export const machineWorkI18n = {
     'machineWork.moved.open': '在目标机器上打开',
   },
   'zh-TW': {
+    'machineWork.account.matchPick': '在另一台裝置上選擇 {code}，然後在這裡確認。',
+    'machineWork.account.matchSeen': '已選擇',
     'machineWork.done': '完成',
     'machineWork.close': '關閉',
     'machineWork.account.menu': '用你的帳號設定',

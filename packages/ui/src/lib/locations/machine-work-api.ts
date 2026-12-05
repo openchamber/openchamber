@@ -32,6 +32,7 @@ const provisionJobSchema = z.object({
   storageNotSetUp: z.boolean(),
   enrolment: z.object({ code: z.string(), link: z.string(), expiresAt: z.number(), match: z.string().nullable() }).passthrough().nullable(),
   invited: z.boolean(),
+  awaitingMatch: z.boolean().default(false),
   keysReady: z.boolean(),
   syncing: z.array(z.string()).nullable(),
   synced: z.object({ kinds: z.number(), held: z.number() }).nullable(),
@@ -46,6 +47,7 @@ export type MachineProvisionJob = z.infer<typeof provisionJobSchema>;
 
 export const readMachineAccountJob = (id: string, signal?: AbortSignal) => request(`${machinePath(id)}/account`, jobAnswer, { signal });
 export const startMachineAccountJob = (id: string) => request(`${machinePath(id)}/account`, jobAnswer, { method: 'POST' });
+export const confirmMachineAccountMatch = (id: string) => request(`${machinePath(id)}/account/match-seen`, jobAnswer, { method: 'POST' });
 export const cancelMachineAccountJob = (id: string) => request(`${machinePath(id)}/account`, jobAnswer, { method: 'DELETE' });
 
 const carryCandidatesSchema = z.object({

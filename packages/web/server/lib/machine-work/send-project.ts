@@ -74,11 +74,19 @@ export const routeCarriesSecrets = (record: Pick<NodeRecord, 'routes'> | null, r
   });
 };
 
+export const withoutCredentials = (url: string) => {
+  const parsed = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? URL.parse(url) : null;
+  if (!parsed || (!parsed.username && !parsed.password)) return url;
+  parsed.username = '';
+  parsed.password = '';
+  return parsed.toString();
+};
+
 export const originOf = async (directory: string) => {
   const remotes = (await getRemotes(directory)).map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl }));
   const identity = repositoryIdentityOfRemotes(remotes);
   const origin = remotes.find((remote) => remote.name === 'origin') ?? (remotes.length === 1 ? remotes[0] : undefined);
-  return identity && origin ? { identity, url: origin.fetchUrl } : null;
+  return identity && origin ? { identity, url: withoutCredentials(origin.fetchUrl) } : null;
 };
 
 const projectEntrySchema = z.object({ directory: z.string(), name: z.string(), identity: z.string().nullable() }).passthrough();

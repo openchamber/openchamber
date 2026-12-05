@@ -81,7 +81,8 @@ const KEYS_BROKEN = new Map([
   ['incarnation-changed', 'The account storage was reset on the website. Join it again from the Account page.'],
   ['unsupported-format', 'This OpenChamber is too old for the account storage. Update it and run this again.'],
 ]);
-const SYNC_SETTLED = new Set(['idle', 'disabled', 'blocked-by-policy', 'retired', 'needs-update', 'conflict', 'needs-confirmation', 'error']);
+const SYNC_SETTLED = new Set(['idle', 'conflict', 'needs-confirmation', 'error']);
+const SYNC_NOT_HERE = new Set(['disabled', 'blocked-by-policy', 'retired', 'needs-update']);
 
 export interface ProvisionOptions {
   call: ProvisionCall;
@@ -228,9 +229,9 @@ export async function provisionWithAccount({ call, onProgress, invitationFor, ac
         }
         const failed = enabled.find(([, status]) => status.state === 'error');
         if (failed && failed[1].lastSyncedAt === null) throw new ProvisionError('sync_failed', `Syncing ${failed[0]} failed: ${errorText(errorFieldsSchema.safeParse(failed[1].error).data)}`);
-        const waiting = enabled.filter(([, status]) => !(SYNC_SETTLED.has(status.state) && status.lastSyncedAt !== null) && status.state !== 'disabled' && status.state !== 'blocked-by-policy').map(([namespace]) => namespace);
+        const waiting = enabled.filter(([, status]) => !SYNC_NOT_HERE.has(status.state) && !(SYNC_SETTLED.has(status.state) && status.lastSyncedAt !== null)).map(([namespace]) => namespace);
         if (waiting.length === 0) {
-          onProgress({ step: 'synced', kinds: enabled.map(([namespace]) => namespace), held: enabled.reduce((total, [, status]) => total + status.deferred.length, 0) });
+          onProgress({ step: 'synced', kinds: enabled.filter(([, status]) => !SYNC_NOT_HERE.has(status.state)).map(([namespace]) => namespace), held: enabled.reduce((total, [, status]) => total + status.deferred.length, 0) });
           return false;
         }
         const key = waiting.join(',');

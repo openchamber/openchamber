@@ -10,6 +10,7 @@ export interface ProvisionJob {
   storageNotSetUp: boolean;
   enrolment: Extract<ProvisionProgress, { step: 'enrolment' }> | null;
   invited: boolean;
+  awaitingMatch: boolean;
   keysReady: boolean;
   syncing: string[] | null;
   synced: { kinds: number; held: number } | null;
@@ -27,10 +28,16 @@ export interface ProvisionJobsDependencies {
   logger?: Pick<Console, 'warn'>;
 }
 
+interface JobEntry {
+  job: ProvisionJob;
+  controller: AbortController;
+  matchSeen: (() => void) | null;
+}
+
 const FINISHED_KEEP_MS = 10 * 60_000;
 
 export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, now = Date.now, logger = console }: ProvisionJobsDependencies) {
-  const jobs = new Map<string, { job: ProvisionJob; controller: AbortController }>();
+  const jobs = new Map<string, JobEntry>();
 
   const prune = () => {
     for (const [nodeId, entry] of jobs) {
@@ -43,11 +50,12 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
     const existing = jobs.get(nodeId);
     if (existing?.job.state === 'running') return existing.job;
     const job: ProvisionJob = {
-      nodeId, state: 'running', signIn: null, account: null, storageNotSetUp: false, enrolment: null, invited: false,
+      nodeId, state: 'running', signIn: null, account: null, storageNotSetUp: false, enrolment: null, invited: false, awaitingMatch: false,
       keysReady: false, syncing: null, synced: null, logins: [], syncOff: false, error: null, startedAt: now(),
     };
     const controller = new AbortController();
-    jobs.set(nodeId, { job, controller });
+    const entry: JobEntry = { job, controller, matchSeen: null };
+    jobs.set(nodeId, entry);
     const apply = (progress: ProvisionProgress) => {
       switch (progress.step) {
         case 'sign-in': job.signIn = progress; break;
@@ -85,6 +93,15 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
         job.invited = code !== null;
         return code;
       },
+      confirmMatch: (match) => new Promise<void>((resolve, reject) => {
+        job.awaitingMatch = true;
+        entry.matchSeen = () => {
+          job.awaitingMatch = false;
+          entry.matchSeen = null;
+          resolve();
+        };
+        controller.signal.addEventListener('abort', () => reject(new ProvisionError('cancelled', `Cancelled while waiting for ${match}`)), { once: true });
+      }),
       signal: controller.signal,
       sleep: (ms) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); }),
     }).then(() => {
@@ -114,6 +131,11 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, no
     start,
     cancel,
     get: (nodeId: string) => jobs.get(nodeId)?.job ?? null,
+    matchSeen: (nodeId: string) => {
+      const entry = jobs.get(nodeId);
+      entry?.matchSeen?.();
+      return entry?.job ?? null;
+    },
     forget: (nodeId: string) => { cancel(nodeId); jobs.delete(nodeId); },
     close: () => { for (const nodeId of jobs.keys()) cancel(nodeId); },
   };

@@ -99,6 +99,12 @@ const git = async (directory: string, args: string[]) => {
   return result.success ? result.stdout : null;
 };
 
+const gitOrFail = async (directory: string, args: string[], what: string) => {
+  const result = await runGitCommand(directory, args);
+  if (!result.success) throw new IntakeError('git_failed', `${what} could not be read: ${result.stderr.trim() || result.message || 'git failed'}`, 409);
+  return result.stdout;
+};
+
 export const readCheckoutState = async (directory: string) => {
   const top = (await git(directory, ['rev-parse', '--show-toplevel']))?.trim();
   if (!top) throw new IntakeError('not_a_repository', 'The session does not run in a git checkout', 400);
@@ -108,8 +114,8 @@ export const readCheckoutState = async (directory: string) => {
   const commit = (await git(top, ['rev-parse', 'HEAD']))?.trim();
   if (!commit) throw new IntakeError('no_commit', 'The checkout has no commit yet', 400);
   const onRemote = ((await git(top, ['branch', '-r', '--contains', commit])) ?? '').trim().length > 0;
-  const patch = (await git(top, ['diff', '--binary', 'HEAD'])) ?? '';
-  const untrackedPaths = ((await git(top, ['ls-files', '--others', '--exclude-standard', '-z'])) ?? '').split('\0').filter(Boolean);
+  const patch = await gitOrFail(top, ['diff', '--binary', 'HEAD'], 'The uncommitted changes');
+  const untrackedPaths = (await gitOrFail(top, ['ls-files', '--others', '--exclude-standard', '-z'], 'The new files')).split('\0').filter(Boolean);
   let total = Buffer.byteLength(patch);
   const untracked = [];
   for (const relative of untrackedPaths) {
@@ -128,7 +134,7 @@ export interface MoveSessionDependencies {
   exportSession: (sessionId: string) => Promise<JsonValue>;
   sessionBusy: (sessionId: string) => boolean;
   writeMetadata: (sessionId: string, patch: { openchamber: { movedTo: MovedTo } }) => Promise<void>;
-  movedSessions: { mark: (sessionId: string, movedTo: MovedTo) => Promise<void>; get: (sessionId: string) => MovedTo | null };
+  movedSessions: { mark: (sessionId: string, movedTo: MovedTo) => Promise<void>; get: (sessionId: string) => MovedTo | null; startMove: (sessionId: string) => boolean; endMove: (sessionId: string) => void };
   hub: () => Promise<{ serverId: string | null; label: string }>;
   now?: () => number;
 }
@@ -173,7 +179,17 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
       };
     },
 
-    async move(nodeId: string, sessionId: string, { machine, projectDirectory, push }: { machine: string; projectDirectory: string; push: boolean }) {
+    async move(nodeId: string, sessionId: string, request: { machine: string; projectDirectory: string; push: boolean }) {
+      if (!movedSessions.startMove(sessionId)) throw new IntakeError('session_moving', 'This session is moving or already moved', 409);
+      try {
+        return await moveNow(nodeId, sessionId, request);
+      } finally {
+        movedSessions.endMove(sessionId);
+      }
+    },
+  };
+
+  async function moveNow(nodeId: string, sessionId: string, { machine, projectDirectory, push }: { machine: string; projectDirectory: string; push: boolean }) {
       const { exported, directory } = await loadSession(sessionId);
       const state = await readCheckoutState(directory);
       if (!state.onRemote) {
@@ -202,8 +218,7 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
       const metadata = isJsonObject(rewrittenMetadata) && isJsonObject(rewrittenMetadata.openchamber)
         ? { ...rewrittenMetadata, openchamber: { ...rewrittenMetadata.openchamber, movedFrom: { serverId: origin.serverId, label: origin.label, sessionId, directory, at: now() } } }
         : { openchamber: { movedFrom: { serverId: origin.serverId, label: origin.label, sessionId, directory, at: now() } } };
-      const machineDirectory = z.string().safeParse(rewriteSessionPaths(directory, moves)).data;
-      if (machineDirectory === undefined || machineDirectory === directory) throw new IntakeError('machine_refused', 'The session folder has no place in the prepared checkout', 500);
+      const machineDirectory = moves[1]?.[1] ?? target;
       const location = { directory: machineDirectory };
       const rewrittenInfo = rewriteSessionPaths({ ...rest, id: movedId, location: { ...exported.info.location, directory } }, moves);
       if (!isJsonObject(rewrittenInfo)) throw new IntakeError('export_failed', 'The session could not be read whole', 500);
@@ -214,21 +229,26 @@ export function createSessionMover({ requestNode, exportSession, sessionBusy, wr
       await movedSessions.mark(sessionId, movedTo);
       await writeMetadata(sessionId, { openchamber: { movedTo } });
       return { ...movedTo, pushed: !state.onRemote };
-    },
-  };
+  }
 }
 
 const MOVED_GUARD_ROUTES = Object.freeze([
   /^\/api\/session\/([^/]+)\/(?:prompt|command|shell)$/,
+  /^\/api\/experimental\/session\/([^/]+)\/skill$/,
   /^\/api\/message-queue\/sessions\/([^/]+)\/items$/,
   /^\/api\/openchamber\/sessions\/([^/]+)\/send$/,
 ]);
 
-export const refuseMovedSessions = (movedTo: (sessionId: string) => MovedTo | null): RequestHandler => (req, res, next) => {
+export const refuseMovedSessions = (movedTo: (sessionId: string) => MovedTo | null, isMoving: (sessionId: string) => boolean): RequestHandler => (req, res, next) => {
   if ((req.method ?? 'GET').toUpperCase() === 'POST') {
     for (const route of MOVED_GUARD_ROUTES) {
       const match = route.exec(req.path)?.[1];
-      const moved = match ? movedTo(decodeURIComponent(match)) : null;
+      const sessionId = match ? decodeURIComponent(match) : null;
+      if (sessionId && isMoving(sessionId)) {
+        res.status(409).json({ error: 'This session is moving to another machine right now', code: 'session_moving' });
+        return;
+      }
+      const moved = sessionId ? movedTo(sessionId) : null;
       if (moved) {
         res.status(409).json({ error: `This session moved to ${moved.machine}; continue it there`, code: 'session_moved', movedTo: moved });
         return;

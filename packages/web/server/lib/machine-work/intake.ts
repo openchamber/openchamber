@@ -44,6 +44,12 @@ export const insideRoot = (root: string, relative: string) => {
   return target;
 };
 
+const assertRealPathInside = async (root: string, target: string, relative: string) => {
+  const [realRoot, realParent] = await Promise.all([fs.realpath(root), fs.realpath(path.dirname(target))]);
+  const inside = path.relative(realRoot, realParent);
+  if (inside.startsWith('..') || path.isAbsolute(inside)) throw new IntakeError('invalid_path', `${relative} leads out of the project through a link there`);
+};
+
 const git = async (cwd: string, args: string[], input?: string) => {
   const result = await runGitCommand(cwd, args, input === undefined ? {} : { input });
   return result;
@@ -71,6 +77,7 @@ export const writeCarriedFiles = async (root: string, files: z.infer<typeof file
   }
   for (const file of decoded) {
     await fs.mkdir(path.dirname(file.target), { recursive: true });
+    await assertRealPathInside(root, file.target, file.relative);
     const existing = await fs.lstat(file.target).catch(() => null);
     if (existing?.isSymbolicLink()) throw new IntakeError('invalid_path', `${file.relative} is a link there; it is not replaced`);
     const temporary = `${file.target}.openchamber-${process.pid}-${Date.now()}.tmp`;
@@ -141,15 +148,24 @@ export const prepareCheckout = async (input: z.infer<typeof prepareSchema>) => {
     const created = await createWorktree(project, { mode: 'new', branchName: `moved-${input.commit.slice(0, 8)}`, worktreeName: `moved-${input.commit.slice(0, 8)}`, startRef: input.commit });
     directory = await createdCheckout(created);
   }
+  const carriesWork = Boolean(input.patch) || input.untracked.length > 0;
+  if (carriesWork && !await isClean(directory)) {
+    throw new IntakeError('checkout_dirty', `The checkout at ${directory} has changes of its own; commit or stash them there first`);
+  }
+  for (const file of input.untracked) {
+    if (await fs.lstat(insideRoot(directory, file.path)).catch(() => null)) throw new IntakeError('file_exists', `${file.path} already exists there`);
+  }
   if (input.patch) {
+    const check = await git(directory, ['apply', '--check', '--binary', '--whitespace=nowarn', '-'], Buffer.from(input.patch, 'base64').toString('utf8'));
+    if (!check.success) throw new IntakeError('patch_failed', `The uncommitted changes do not apply there: ${check.stderr.trim()}`);
     const applied = await git(directory, ['apply', '--binary', '--whitespace=nowarn', '-'], Buffer.from(input.patch, 'base64').toString('utf8'));
     if (!applied.success) throw new IntakeError('patch_failed', `The uncommitted changes did not apply there: ${applied.stderr.trim()}`);
   }
   for (const file of input.untracked) {
     const target = insideRoot(directory, file.path);
-    if (await fs.lstat(target).catch(() => null)) throw new IntakeError('file_exists', `${file.path} already exists there`);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, Buffer.from(file.content, 'base64'), { mode: file.mode ?? 0o644 });
+    await assertRealPathInside(directory, target, file.path);
+    await fs.writeFile(target, Buffer.from(file.content, 'base64'), { mode: file.mode ?? 0o644, flag: 'wx' });
   }
   return { directory: directory.replace(/\\/g, '/') };
 };

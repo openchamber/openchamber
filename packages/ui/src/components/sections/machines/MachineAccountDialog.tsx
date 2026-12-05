@@ -43,7 +43,7 @@ interface MachineAccountDialogProps {
 
 export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAccountDialogProps) {
   const { t } = useI18n();
-  const { job, requestError, starting, running, start } = useMachineAccountJob(machine.id, autoStart);
+  const { job, requestError, starting, running, start, confirmMatch } = useMachineAccountJob(machine.id, autoStart);
 
   const cancel = async () => {
     if (running) await cancelMachineAccountJob(machine.id).catch(() => undefined);
@@ -84,7 +84,13 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
             </Step>
             <Step state={keysState} title={job.keysReady ? t('machineWork.account.keysReady') : t('machineWork.account.keys')}>
               {job.account && !job.keysReady && job.storageNotSetUp && <p>{t('machineWork.account.storageNotSetUp')}</p>}
-              {job.account && !job.keysReady && job.enrolment && !job.invited && (
+              {job.account && !job.keysReady && job.enrolment?.match && job.awaitingMatch && (
+                <>
+                  <p>{t('machineWork.account.matchPick', { code: `${job.enrolment.match.slice(0, 3)} ${job.enrolment.match.slice(3)}` })}</p>
+                  <Button size="sm" variant="outline" onClick={() => void confirmMatch()}>{t('machineWork.account.matchSeen')}</Button>
+                </>
+              )}
+              {job.account && !job.keysReady && job.enrolment && !job.enrolment.match && !job.invited && (
                 <>
                   <p>{t('machineWork.account.keysApprove')}</p>
                   <code className="inline-block rounded bg-[var(--surface-elevated)] px-2 py-1 font-mono typography-ui-label text-foreground">{job.enrolment.code}</code>

@@ -138,12 +138,13 @@ export function createMachineWork({ requestNode, isKnownNode, knownNodes, liveOf
     }));
     app.get(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.get(nodeId) }); }));
     app.post(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.start(nodeId) }); }));
+    app.post(`${NODES_ROUTE}/:id/account/match-seen`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.matchSeen(nodeId) }); }));
     app.delete(`${NODES_ROUTE}/:id/account`, withNode((_req, res, nodeId) => { res.json({ job: provisioning.cancel(nodeId) }); }));
   };
 
   return {
     registerRoutes,
-    guardMovedSessions: refuseMovedSessions(movedSessions.get),
+    guardMovedSessions: refuseMovedSessions(movedSessions.get, movedSessions.isMoving),
     close: () => provisioning.close(),
   };
 }
