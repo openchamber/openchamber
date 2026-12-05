@@ -12,7 +12,7 @@ import { prepareManagedOpenCodeEnv } from './managed-opencode-env.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { recordStartupPerformance } from '../diagnostics/startup-performance.js';
 import { topUpV1Migration } from './v1-migration-topup.js';
-import { attachSharedService, restoreSharedServiceState, type SharedOpenCodeServiceConnector } from './shared-service.js';
+import { attachSupportedSharedService, restoreSharedServiceState, type SharedOpenCodeServiceConnector } from './shared-service.js';
 import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { stopWindowsProcessesListeningOnPort } from './windows-port-processes.js';
 import type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
@@ -946,11 +946,11 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         await recoverOpenCodeAtStartup(false);
       }
 
-      const canUseSharedService = !env.ENV_SKIP_OPENCODE_START && !env.ENV_CONFIGURED_OPENCODE_HOST && !env.ENV_EFFECTIVE_PORT;
-      const wantSharedService = canUseSharedService && Boolean(await sharedService?.isEnabled());
-      if (wantSharedService && sharedService) { const replaced = await attachSharedService(sharedService, sharedServiceTarget(), { stopManaged: !state.isExternalOpenCode }); connectedViaSharedService = true; await runWhileStopped(); return replaced; }
+      const wantSharedService = !env.ENV_SKIP_OPENCODE_START && !env.ENV_CONFIGURED_OPENCODE_HOST && !env.ENV_EFFECTIVE_PORT && Boolean(await sharedService?.isEnabled());
+      const shared = wantSharedService && await attachSupportedSharedService(sharedService, sharedServiceTarget(), { stopManaged: !state.isExternalOpenCode });
+      if (shared) { connectedViaSharedService = true; await runWhileStopped(); return shared.replaced; }
 
-      const leavingShared = connectedViaSharedService && !wantSharedService;
+      const leavingShared = connectedViaSharedService;
       if (state.isExternalOpenCode && !leavingShared) {
         console.log('Re-probing external OpenCode server...');
         const probePort = state.openCodePort ?? env.ENV_EFFECTIVE_PORT ?? 4096;
@@ -1275,8 +1275,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         diagnosticJournal.record('external unavailable');
         syncToHmrState();
         throw new UnsupportedOpenCodeVersionError(unsupportedExternalVersion);
-      } else if (preferSharedService && sharedService) {
-        await attachSharedService(sharedService, sharedServiceTarget()); connectedViaSharedService = true;
+      } else if (preferSharedService && await attachSupportedSharedService(sharedService, sharedServiceTarget())) {
+        connectedViaSharedService = true;
       } else {
         if (env.ENV_EFFECTIVE_PORT) {
           console.log(`Using OpenCode port from environment: ${env.ENV_EFFECTIVE_PORT}`);
