@@ -2108,8 +2108,10 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
   with its sessions under it. Sessions of that machine in other folders of the
   same OpenCode project (its worktrees) become works of their own, labelled
   with the folder name and the machine's name beside it. The ownership index
-  learns that OpenCode project id from sessions in the machine project's own
-  folder, so a worktree session with no such sibling yet stays out of the tree.
+  learns that OpenCode project id from sessions inside a marked project folder
+  of that machine (`lib/locations/machineProjectResolver.ts`, shared with Work
+  Status), so a worktree session with no such sibling yet stays out of the
+  tree, and so does one whose project id two marked folders share.
   It never falls back to this computer's own OpenCode project of the same id
   (the same repository has the same id on both), which would list a machine
   session as a session of this computer.

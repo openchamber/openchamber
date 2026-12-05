@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { normalizePath } from '@/lib/pathNormalization';
 import { locationOf } from './location';
+import { createMachineProjectResolver, machineRootsByNode } from './machineProjectResolver';
 
 export type NodeReach = 'online' | 'unreachable' | 'needs_update' | 'refused';
 
@@ -102,27 +103,10 @@ export const nodeProjectsOn = (nodes: ReadonlyMap<string, NodeMark>, hubProjectD
     .map((project) => ({ node, project })));
 };
 
-export const machineProjectAt = (mark: NodeMark | null, directory: string | null | undefined): NodeProject | null => {
-  const target = normalizePath(directory);
-  if (!mark || !target) return null;
-  let found: NodeProject | null = null;
-  for (const project of mark.projects) {
-    const root = normalizePath(project.directory);
-    if (!root || (target !== root && !target.startsWith(`${root}/`))) continue;
-    if (!found || root.length > (normalizePath(found.directory)?.length ?? 0)) found = project;
-  }
-  return found;
-};
-
 type SessionPlace = { directory?: string | null; projectID?: string | null };
 
 export const machineProjectOfSession = (mark: NodeMark | null, session: SessionPlace | null, sessions: Iterable<SessionPlace>): NodeProject | null => {
-  const enclosing = machineProjectAt(mark, session?.directory);
-  if (enclosing || !mark || !session?.projectID) return enclosing;
-  for (const other of sessions) {
-    const project = other.projectID === session.projectID ? machineProjectAt(mark, other.directory) : null;
-    if (project) return project;
-  }
-  return null;
+  if (!mark || !session) return null;
+  const root = createMachineProjectResolver(machineRootsByNode(mark.projects.map((project) => project.directory)), sessions)(session);
+  return root ? mark.projects.find((project) => normalizePath(project.directory) === root) ?? null : null;
 };
-

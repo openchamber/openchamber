@@ -7,6 +7,7 @@ import { useI18n } from '@/lib/i18n';
 import { getParentDirectoryPath } from './fileViewPaths';
 import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
+import { traitsOf } from '@/lib/locations/traits';
 
 export function useFileExternalActions({ scope, tabs, files, t }: {
   scope: Pick<ReturnType<typeof useFileScope>, 'root'>;
@@ -16,7 +17,8 @@ export function useFileExternalActions({ scope, tabs, files, t }: {
 }) {
   const { root } = scope;
   const { selectedFile } = tabs;
-  const canReveal = Boolean(files.revealPath);
+  const onThisComputer = !traitsOf(root).foreignDisk;
+  const canReveal = Boolean(files.revealPath) && onThisComputer;
   const openInApps = useOpenInAppsStore((state) => state.availableApps);
   const openInCacheStale = useOpenInAppsStore((state) => state.isCacheStale);
   const initializeOpenInApps = useOpenInAppsStore((state) => state.initialize);
@@ -58,5 +60,5 @@ export function useFileExternalActions({ scope, tabs, files, t }: {
     toast.error(t('filesView.toast.openInAppFailed', { app: app.appName }));
   }, [root, selectedFile?.path, t]);
 
-  return { canReveal, openInApps, openInCacheStale, loadOpenInApps, handleRevealPath, handleOpenInApp };
+  return { canReveal, onThisComputer, openInApps, openInCacheStale, loadOpenInApps, handleRevealPath, handleOpenInApp };
 }

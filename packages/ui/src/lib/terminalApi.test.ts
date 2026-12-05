@@ -3,7 +3,14 @@ import type { TerminalSessionPurpose, TerminalStreamEvent } from './api/types';
 import type { RelayTunnelWebSocket } from './relay/tunnel-client';
 
 let nextFetchResponse = (): Response => new Response(null, { status: 500 });
-mock.module('./runtime-fetch', () => ({ runtimeFetch: async () => nextFetchResponse() }));
+const fetchCalls: Array<{ path: string; directory?: string | null; cwd?: string }> = [];
+mock.module('./runtime-fetch', () => ({
+  runtimeFetch: async (path: string, init?: { directory?: string | null; body?: unknown }) => {
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+    fetchCalls.push({ path, directory: init?.directory, cwd: body && typeof body === 'object' && 'cwd' in body && typeof body.cwd === 'string' ? body.cwd : undefined });
+    return nextFetchResponse();
+  },
+}));
 const socketPaths: string[] = [];
 const openedSocketUrls: string[] = [];
 let tunnelSessionConfirmed = false;
@@ -34,7 +41,7 @@ mock.module('./relay/runtime-socket', () => ({
   },
 }));
 
-const { connectTerminalStream, createTerminalSession, disposeTerminalInputTransport, isTerminalCwdMissingError, parseTerminalSession, parseTerminalSessionPurpose, TerminalRequestError, TerminalTransport } = await import('./terminalApi');
+const { connectTerminalStream, createTerminalSession, disposeTerminalInputTransport, listTerminalSessions, isTerminalCwdMissingError, parseTerminalSession, parseTerminalSessionPurpose, TerminalRequestError, TerminalTransport } = await import('./terminalApi');
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -691,5 +698,36 @@ describe('one terminal socket per target', () => {
     stopSpace();
     stopSpaceAgain();
     disposeTerminalInputTransport();
+  });
+
+  test("a terminal on another machine is attached over the hub's socket for that machine, and its working folder goes as the machine's path", async () => {
+    socketPaths.length = 0;
+    fetchCalls.length = 0;
+    const MACHINE = 'f0f00f5875a1';
+    const stop = connectTerminalStream('t-machine', () => undefined, () => undefined, `/nodes/${MACHINE}/home/me/app`);
+    for (let turn = 0; turn < 5 && socketPaths.length === 0; turn += 1) await Promise.resolve();
+    expect(socketPaths).toEqual([`/api/terminal/ws?directory=${encodeURIComponent(`/nodes/${MACHINE}`)}`]);
+    stop();
+    disposeTerminalInputTransport();
+
+    nextFetchResponse = () => new Response(JSON.stringify({ sessionId: 'term-1', cols: 80, rows: 24, status: 'running' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    try {
+      await createTerminalSession({ cwd: `/nodes/${MACHINE}/home/me/app`, cols: 80, rows: 24 });
+      await createTerminalSession({ cwd: '/home/me/app', cols: 80, rows: 24 });
+    } finally {
+      nextFetchResponse = () => new Response(null, { status: 500 });
+    }
+    expect(fetchCalls.map(({ directory, cwd }) => [directory, cwd])).toEqual([
+      [`/nodes/${MACHINE}/home/me/app`, '/home/me/app'],
+      ['/home/me/app', '/home/me/app'],
+    ]);
+
+    nextFetchResponse = () => new Response(JSON.stringify({ sessions: [{ sessionId: 'term-1', cwd: '/home/me/app', cols: 80, rows: 24, status: 'running' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    try {
+      expect((await listTerminalSessions(`/nodes/${MACHINE}/home/me/app`)).map((session) => session.cwd)).toEqual([`/nodes/${MACHINE}/home/me/app`]);
+      expect((await listTerminalSessions('/home/me/app')).map((session) => session.cwd)).toEqual(['/home/me/app']);
+    } finally {
+      nextFetchResponse = () => new Response(null, { status: 500 });
+    }
   });
 });

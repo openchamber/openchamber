@@ -1018,6 +1018,27 @@ describe('gitApiHttp network operations', () => {
     }
   });
 
+  test("a push on another machine goes to that machine, plan and execution alike, and names the folder by the machine's own path", async () => {
+    installWindowMock();
+    const calls: FetchCall[] = [];
+    // SAFETY: This test double implements the fetch arguments and always returns a Response.
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ input, init });
+      if (String(input).endsWith('/execute')) return Response.json(networkOperation('succeeded', 'push', 'operation-machine'));
+      return Response.json(networkOperation('planned', 'push', 'operation-machine'));
+    }) as typeof fetch;
+    const key = '/nodes/f0f00f5875a1/home/me/repo-network';
+    try {
+      const plan = await planNetworkOperation({ ...pushRequest, directory: key });
+      await executeNetworkOperation(plan.operationId);
+      const routed = calls.map((call) => new Headers(call.init?.headers).get('x-opencode-directory'));
+      expect(routed).toEqual([encodeURIComponent(key), encodeURIComponent(key)]);
+      expect(JSON.parse(String(calls[0].init?.body)).directory).toBe('/home/me/repo-network');
+    } finally {
+      restoreMocks();
+    }
+  });
+
   test('plans a System push and keeps its unverified transport in the public plan', async () => {
     installWindowMock();
     const calls: FetchCall[] = [];
