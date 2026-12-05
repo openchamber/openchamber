@@ -77,8 +77,8 @@
                       {
                         "v2.4.5" = {
                           aarch64-darwin = "sha256-diezEWTM2hTkK6dD8Dm9TI384U7fxtklXCvdZTy0p8g=";
-                          aarch64-linux = "sha256-lDEEZsLHGVvMgI7dsQqURo+Fo/dUyMisoOy2bb9qUGA=";
-                          x86_64-linux = "sha256-LhAICCt8oDBwcwwxDf11PBxJPgKx9gz0TcLcWEoSxp4=";
+                          aarch64-linux = "sha256-FfhwcxoKF8He0BJwBNVzd5W/FQEi1vZA0O/LTSSm/Os=";
+                          x86_64-linux = "sha256-mdDpx06d+ua9sjCe5WP1Y+e2CiO0ucWsORkNVeZ/+3g=";
                         };
                       }.${opencodeTag}.${system}
                         or (builtins.fromJSON (builtins.readFile "${opencode}/nix/hashes.json")).nodeModules.${system};
