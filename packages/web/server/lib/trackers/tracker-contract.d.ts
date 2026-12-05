@@ -57,7 +57,7 @@ export type TrackerAccount = {
   authorizedAt?: number | null;
   status?: 'valid' | 'invalid';
   invalidReason?: string;
-  method?: 'oauth' | 'token';
+  method?: 'oauth' | 'token' | 'service';
 };
 
 export type TrackerConnectInfo = {

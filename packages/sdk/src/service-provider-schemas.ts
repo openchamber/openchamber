@@ -25,6 +25,7 @@ import {
   TRACKER_PROVIDER_LIVE_SUMMARIES_MAX,
   TRACKER_PROVIDER_METHODS,
   type TrackerProviderAccountData,
+  type TrackerProviderStatusData,
   type TrackerProviderContainersData,
   type TrackerProviderItem,
   type TrackerProviderItemData,
@@ -497,13 +498,16 @@ const trackerItemSchema = trackerItemSummarySchema.extend({
   childrenMore: z.boolean().optional(),
 }).strict();
 
-const trackerAccountSchema = z.object({
-  account: z.object({
-    id: z.string().min(1).max(256),
-    login: z.string().min(1).max(256).nullable(),
-    name: optionalText,
-    avatarUrl: z.string().max(2_048).optional(),
-  }).strict(),
+const trackerUserSchema = z.object({
+  id: z.string().min(1).max(256),
+  login: z.string().min(1).max(256).nullable(),
+  name: optionalText,
+  avatarUrl: z.string().max(2_048).optional(),
+}).strict();
+const trackerAccountSchema = z.object({ account: trackerUserSchema }).strict();
+const trackerStatusSchema = z.object({
+  account: trackerUserSchema.nullable(),
+  instance: z.string().min(1).max(2_048).optional(),
 }).strict();
 const trackerListSchema = z.object({
   items: z.array(trackerItemSummarySchema).max(TRACKER_PROVIDER_LIST_MAX),
@@ -528,17 +532,19 @@ type Parsed<T extends z.ZodType> = z.output<T>;
 const assertTrackerSummary: (value: Parsed<typeof trackerItemSummarySchema>) => TrackerProviderItemSummary = (value) => value;
 const assertTrackerItem: (value: Parsed<typeof trackerItemSchema>) => TrackerProviderItem = (value) => value;
 const assertTrackerAccount: (value: Parsed<typeof trackerAccountSchema>) => TrackerProviderAccountData = (value) => value;
+const assertTrackerStatus: (value: Parsed<typeof trackerStatusSchema>) => TrackerProviderStatusData = (value) => value;
 const assertTrackerList: (value: Parsed<typeof trackerListSchema>) => TrackerProviderListData = (value) => value;
 const assertTrackerItemData: (value: Parsed<typeof trackerItemDataSchema>) => TrackerProviderItemData = (value) => value;
 const assertTrackerStates: (value: Parsed<typeof trackerStatesSchema>) => TrackerProviderStatesData = (value) => value;
 const assertTrackerLive: (value: Parsed<typeof trackerLiveSummariesSchema>) => TrackerProviderLiveSummariesData = (value) => value;
 const assertTrackerContainers: (value: Parsed<typeof trackerContainersSchema>) => TrackerProviderContainersData = (value) => value;
-void assertTrackerSummary; void assertTrackerItem; void assertTrackerAccount; void assertTrackerList;
+void assertTrackerSummary; void assertTrackerItem; void assertTrackerAccount; void assertTrackerStatus; void assertTrackerList;
 void assertTrackerItemData; void assertTrackerStates; void assertTrackerLive; void assertTrackerContainers;
 
 const trackerDataSchemas = {
   'auth.probe': probeSchema,
   'auth.verify': trackerAccountSchema,
+  'auth.status': trackerStatusSchema,
   'items.list': trackerListSchema,
   'items.get': trackerItemDataSchema,
   'items.updateState': trackerItemDataSchema,

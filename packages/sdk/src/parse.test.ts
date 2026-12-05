@@ -1982,7 +1982,16 @@ describe('contributes.tracker', () => {
     const withTracker = <T,>(patch: T) => parse({ panel: pageless, service: role, tracker: { ...tracker, ...patch } });
     expect(withTracker({ wire: 2 })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('contributes.tracker.wire') });
     expect(withTracker({ instances: { kind: 'fixed', origin: 'http://tracker.example.com' } })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('contributes.tracker.instances') });
-    expect(withTracker({ auth: {} })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('token, oauth or both') });
+    expect(withTracker({ auth: {} })).toMatchObject({ ok: false, code: 'invalid-service', message: expect.stringContaining('token, oauth, login or a combination') });
+    const login = { kind: 'service', hint: 'Connect your account in the Acme panel' };
+    const loginOnly = withTracker({ auth: { login: { ...login, hint: `  ${login.hint}  ` } } });
+    expect(loginOnly).toMatchObject({ ok: true, manifest: { contributes: { tracker: { auth: { login } } } } });
+    if (!loginOnly.ok) throw new Error(loginOnly.message);
+    expect(toPublicTracker(loginOnly.manifest.contributes.tracker!)).toMatchObject({ authMethods: [], login: { hint: login.hint } });
+    expect(withTracker({ auth: { ...tracker.auth, login } })).toMatchObject({ ok: true });
+    expect(withTracker({ auth: { login: { ...login, hint: '   ' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
+    expect(withTracker({ auth: { login: { ...login, kind: 'cli' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
+    expect(withTracker({ auth: { login: { ...login, future: true } } })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withTracker({ auth: { oauth: { authorizeUrl: 'http://auth.example.com/authorize', tokenUrl: '/token' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withTracker({ auth: { oauth: { authorizeUrl: 'https://auth.example.com/authorize', tokenUrl: 'https://auth.example.com/token' } } })).toMatchObject({ ok: true });
     expect(withTracker({ auth: { token: { header: 'authorization', scheme: 'basic' } } })).toMatchObject({ ok: false, code: 'invalid-service' });
