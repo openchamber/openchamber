@@ -1,6 +1,83 @@
 import { downloadPendingDesktopUpdate } from './updater-check.mjs';
 
 const QUIT_INSTALL_FALLBACK_MS = 5_000;
+const QUERY_SESSION_END_GRACE_MS = 60_000;
+
+export const createSystemShutdownTracker = ({
+  platform = process.platform,
+  graceMs = QUERY_SESSION_END_GRACE_MS,
+  now = () => Date.now(),
+  onCommitted,
+  log,
+} = {}) => {
+  let committed = false;
+  let pendingAt = null;
+  const attachedWindows = new WeakSet();
+
+  const isActive = () => (
+    committed
+    || (pendingAt !== null && (now() - pendingAt) < graceMs)
+  );
+
+  const markPending = (source) => {
+    pendingAt = now();
+    log?.info?.('[electron] OS shutdown requested; suppressing install-on-quit', {
+      pid: process.pid,
+      source,
+      graceMs,
+    });
+  };
+
+  const markCommitted = (source) => {
+    const first = !committed;
+    committed = true;
+    if (!first) return;
+    log?.info?.('[electron] OS shutdown detected; skipping install-on-quit', {
+      pid: process.pid,
+      source,
+    });
+    onCommitted?.(source);
+  };
+
+  const attachWindow = (browserWindow) => {
+    if (platform !== 'win32' || !browserWindow || attachedWindows.has(browserWindow)) return;
+    if (browserWindow.isDestroyed?.()) return;
+    attachedWindows.add(browserWindow);
+    browserWindow.on?.('query-session-end', () => {
+      markPending('query-session-end');
+    });
+    browserWindow.on?.('session-end', () => {
+      markCommitted('session-end');
+    });
+  };
+
+  const attachApp = ({ app, BrowserWindow, powerMonitor }) => {
+    if (platform === 'win32') {
+      for (const window of BrowserWindow?.getAllWindows?.() || []) {
+        attachWindow(window);
+      }
+      app?.on?.('browser-window-created', (_event, window) => {
+        attachWindow(window);
+      });
+    } else if (platform === 'darwin') {
+      powerMonitor?.on?.('shutdown', () => {
+        markPending('power-monitor-shutdown');
+      });
+    } else if (platform === 'linux') {
+      powerMonitor?.on?.('shutdown', () => {
+        markCommitted('power-monitor-shutdown');
+      });
+    }
+  };
+
+  return {
+    isActive,
+    markPending,
+    markCommitted,
+    attachWindow,
+    attachApp,
+  };
+};
 
 export const readAutoUpdateEnabled = (readSettingsRoot) => (
   readSettingsRoot?.()?.desktopAutoUpdateEnabled !== false

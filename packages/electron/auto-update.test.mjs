@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
 import {
+  createSystemShutdownTracker,
   readAutoUpdateEnabled,
   startBackgroundDesktopUpdateDownload,
   tryInstallUpdateOnQuit,
@@ -99,4 +100,86 @@ test('tryInstallUpdateOnQuit disables macOS relaunch and falls back to plain exi
   emitter.emit('error', new Error('installer missing'));
   assert.equal(fallbackExits, 1);
   assert.equal(state.installingUpdate, false);
+});
+
+test('createSystemShutdownTracker handles Windows query-session-end grace window and permanent session-end across early and new windows', () => {
+  let clock = 10_000;
+  const committedSources = [];
+  const tracker = createSystemShutdownTracker({
+    platform: 'win32',
+    graceMs: 60_000,
+    now: () => clock,
+    onCommitted: (source) => committedSources.push(source),
+    log: noopLog,
+  });
+
+  const app = new EventEmitter();
+  const earlyWindow = new EventEmitter();
+  const laterWindow = new EventEmitter();
+  tracker.attachApp({
+    app,
+    BrowserWindow: { getAllWindows: () => [earlyWindow] },
+    powerMonitor: new EventEmitter(),
+  });
+  // Re-attaching the same window does not register duplicate listeners
+  tracker.attachWindow(earlyWindow);
+  app.emit('browser-window-created', {}, laterWindow);
+
+  assert.equal(tracker.isActive(), false);
+
+  // query-session-end suppresses install-on-quit for graceMs without marking committed
+  earlyWindow.emit('query-session-end');
+  assert.equal(tracker.isActive(), true);
+  assert.deepEqual(committedSources, []);
+
+  // Cancelled shutdown expires after graceMs so a later user quit still installs
+  clock += 60_000;
+  assert.equal(tracker.isActive(), false);
+
+  // session-end from multiple windows permanently marks shutdown and triggers onCommitted once
+  earlyWindow.emit('session-end');
+  laterWindow.emit('session-end');
+  assert.equal(tracker.isActive(), true);
+  assert.deepEqual(committedSources, ['session-end']);
+
+  clock += 300_000;
+  assert.equal(tracker.isActive(), true);
+});
+
+test('createSystemShutdownTracker uses grace window on macOS and permanent shutdown on Linux', () => {
+  let clock = 10_000;
+  const macCommitted = [];
+  const macTracker = createSystemShutdownTracker({
+    platform: 'darwin',
+    graceMs: 60_000,
+    now: () => clock,
+    onCommitted: (source) => macCommitted.push(source),
+    log: noopLog,
+  });
+  const macPower = new EventEmitter();
+  macTracker.attachApp({ app: new EventEmitter(), BrowserWindow: { getAllWindows: () => [] }, powerMonitor: macPower });
+
+  macPower.emit('shutdown');
+  assert.equal(macTracker.isActive(), true);
+  assert.deepEqual(macCommitted, []);
+  clock += 60_000;
+  assert.equal(macTracker.isActive(), false);
+
+  const linuxCommitted = [];
+  const linuxTracker = createSystemShutdownTracker({
+    platform: 'linux',
+    graceMs: 60_000,
+    now: () => clock,
+    onCommitted: (source) => linuxCommitted.push(source),
+    log: noopLog,
+  });
+  const linuxPower = new EventEmitter();
+  linuxTracker.attachApp({ app: new EventEmitter(), BrowserWindow: { getAllWindows: () => [] }, powerMonitor: linuxPower });
+
+  linuxPower.emit('shutdown');
+  linuxPower.emit('shutdown');
+  assert.equal(linuxTracker.isActive(), true);
+  assert.deepEqual(linuxCommitted, ['power-monitor-shutdown']);
+  clock += 300_000;
+  assert.equal(linuxTracker.isActive(), true);
 });
