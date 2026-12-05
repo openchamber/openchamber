@@ -1,5 +1,5 @@
 import React from 'react';
-import { findRepoFile, isFilePathWithinDirectory, toAbsoluteFilePath } from '@/lib/path-utils';
+import { findRepoFile, isFilePathWithinDirectory, isSameRepoFile, toAbsoluteFilePath } from '@/lib/path-utils';
 import { findFileRepository } from '@/lib/nestedRepositories';
 import { useUIStore } from '@/stores/useUIStore';
 import { useGitStore, type NestedRepoDiscovery } from '@/stores/useGitStore';
@@ -63,13 +63,13 @@ export function useTurnChipNavigation(options: {
       });
       return gate.cancel;
     }
-    const showWorkingChanges = () => {
+    const showWorkingChanges = (target = file) => {
       if (!isCurrent()) return;
       ui.setPendingTurnDiffFile(null);
       if (repository && repository !== effectiveDirectory && rootDirectory) {
         useGitStore.getState().selectNestedRepo(rootDirectory, repository);
       }
-      ui.setPendingDiffFile(file, false, 'working');
+      ui.setPendingDiffFile(target, false, 'working');
     };
     if (!repository || !rootDirectory || !canOpenInProject) {
       showWorkingChanges();
@@ -78,7 +78,13 @@ export function useTurnChipNavigation(options: {
 
     void git.getGitStatus(repository, { mode: 'light', fresh: true }).then(async (status) => {
       if (!isCurrent()) return;
-      const listed = findRepoFile(file, repository, status.files.map((entry) => entry.path));
+      const matchesPath = (path: string) => isSameRepoFile(file, null, toAbsoluteFilePath(repository, path));
+      const listed = status.files.some(({ path }) => matchesPath(path));
+      const renamed = listed ? undefined : status.files.find(({ previousPath }) => previousPath && matchesPath(previousPath));
+      if (renamed) {
+        showWorkingChanges(toAbsoluteFilePath(repository, renamed.path));
+        return;
+      }
       const inUntrackedFolder = status.files.some(({ path }) => (
         path.endsWith('/') && isFilePathWithinDirectory(file, toAbsoluteFilePath(repository, path))
       ));
@@ -89,7 +95,7 @@ export function useTurnChipNavigation(options: {
       const opened = await openChangedFileWithoutRepository(file, rootDirectory, files, isCurrent);
       if (!opened) showWorkingChanges();
       else if (stillPending()) ui.setPendingTurnDiffFile(null);
-    }, showWorkingChanges);
+    }, () => showWorkingChanges());
     return gate.cancel;
   }, [canOpenInProject, currentSessionId, effectiveDirectory, file, files, gate, git, isTurnScope, lastTurnDiffs, outsideRepositories, pendingTurnDiffFile, repository, reveal, rootDirectory, turnDiffSettled, visible]);
 }

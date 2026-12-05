@@ -136,7 +136,8 @@ operation contracts belong to the runtime APIs and source-control modules.
 - A changed-file chip settles once the turn snapshot does: a listed file is
   revealed and scrolled to. On a miss, a fresh Git status in the file's
   repository decides whether to reveal a working change or open the file in
-  the editor. Staged entries and collapsed untracked folders count as working
+  the editor. A chip with a renamed file's previous path reveals its current
+  row. Staged entries and collapsed untracked folders count as working
   changes. Failed reads keep the Changes path, and only files inside the
   project are eligible for the editor fallback.
 - A file the panel is told to open is held at the top of the list until the

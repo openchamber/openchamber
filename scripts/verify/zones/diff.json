@@ -932,7 +932,7 @@
         {
           "id": "committed-turn-file",
           "kind": "path",
-          "title": "With snapshots off, a chip opens the working diff before commit and the file after commit",
+          "title": "With snapshots off, a chip opens the working diff, the committed file, and its rename",
           "steps": [
             {"do": "file.write", "path": ".git/config", "content": "[core]\nrepositoryformatversion = 0\nbare = false\n[user]\nname = Relay Desk\nemail = dev@relay-desk.test\n"},
             {"do": "file.write", "path": "opencode.json", "content": "{\"snapshots\":false}"},
@@ -953,7 +953,17 @@
             {"do": "see", "on": "panel", "text": "Working tree clean"},
             {"do": "click", "on": "chat.changedFile", "path": "src/api/retry.ts"},
             {"do": "see", "on": "files.tab", "text": "retry.ts"},
-            {"do": "see", "on": "files.line", "text": "const isAbortError"}
+            {"do": "see", "on": "files.line", "text": "const isAbortError"},
+            {"do": "file.write", "path": "legacy/src/api/retry.ts", "content": "another file with the same suffix\n"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "shell": true, "text": "git add legacy/src/api/retry.ts && git mv src/api/retry.ts src/api/retry-renamed.ts"},
+            {"do": "press", "key": "Enter"},
+            {"do": "file.expect", "path": "src/api/retry-renamed.ts", "contains": "const isAbortError"},
+            {"do": "session.idle", "session": "s"},
+            {"do": "click", "on": "chat.changedFile", "path": "src/api/retry.ts"},
+            {"do": "see", "on": "diff.mode", "text": "Changed: 2"},
+            {"do": "see", "on": "diff.file", "text": "retry-renamed.ts"},
+            {"do": "see", "on": "panel", "text": "Renamed from src/api/retry.ts"}
           ]
         },
         {
