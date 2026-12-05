@@ -43,7 +43,13 @@ const cooldownFromHeader = (response: Response) => {
   return DEFAULT_COOLDOWN_MS;
 };
 
-const cachedResultFor = (fingerprint: string, planLabel: string | null) => {
+const accountOf = ({ accountLabel, source }: ClaudeCredential) => ({
+  accountLabel: accountLabel ?? null,
+  accountSource: source === 'keychain' || source === 'credentials-file' ? 'claude-code' as const
+    : source === 'env' ? 'claude-env' as const : undefined,
+});
+
+const cachedResultFor = (fingerprint: string, credential: ClaudeCredential) => {
   if (!cachedUsage || cachedUsage.fingerprint !== fingerprint) return null;
   return buildResult({
     providerId,
@@ -51,7 +57,8 @@ const cachedResultFor = (fingerprint: string, planLabel: string | null) => {
     ok: true,
     configured: true,
     usage: cachedUsage.usage,
-    planLabel: planLabel ?? cachedUsage.planLabel
+    planLabel: credential.planLabel ?? cachedUsage.planLabel,
+    ...accountOf(credential),
   });
 };
 
@@ -90,7 +97,7 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
   }
 
   if (Date.now() < cooldownUntil) {
-    return cachedResultFor(fingerprint, credential.planLabel)
+    return cachedResultFor(fingerprint, credential)
       ?? failure('Rate limited. Retrying soon.');
   }
 
@@ -113,7 +120,7 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
 
   if (response.status === 429) {
     cooldownUntil = Date.now() + cooldownFromHeader(response);
-    return cachedResultFor(fingerprint, credential.planLabel)
+    return cachedResultFor(fingerprint, credential)
       ?? failure('Rate limited. Retrying soon.');
   }
 
@@ -148,7 +155,8 @@ const fetchQuotaUncoalesced = async (context: ClaudeCredentialContext, isCurrent
     ok: true,
     configured: true,
     usage,
-    planLabel: credential.planLabel
+    planLabel: credential.planLabel,
+    ...accountOf(credential),
   });
 };
 
