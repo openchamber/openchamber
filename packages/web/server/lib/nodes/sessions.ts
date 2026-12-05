@@ -187,34 +187,32 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs
   };
 
   const notOnHub = new Map<string, true>();
-  const probing = new Map<string, Promise<boolean | null>>();
-  const askHub = (sessionId: string) => {
-    const running = probing.get(sessionId);
+  const lookups = new Map<string, Promise<void>>();
+  const learnOwner = (sessionId: string) => {
+    const running = lookups.get(sessionId);
     if (running) return running;
-    const probe = new Promise<boolean | null>((resolve) => {
-      const timer = setTimeout(() => resolve(null), hubProbeMs);
-      timer.unref?.();
-      Promise.resolve().then(() => hubHolds(sessionId)).catch(() => null).then((onHub) => {
-        clearTimeout(timer);
-        resolve(onHub);
-      });
-    }).finally(() => { probing.delete(sessionId); });
-    probing.set(sessionId, probe);
-    return probe;
+    const lookup = Promise.resolve().then(() => hubHolds(sessionId)).catch(() => null).then((onHub) => {
+      if (onHub === true) index.observeHostId(sessionId);
+      if (onHub !== false) return;
+      notOnHub.set(sessionId, true);
+      if (notOnHub.size > NOT_ON_HUB_MEMORY) notOnHub.delete(notOnHub.keys().next().value ?? '');
+    }).finally(() => { lookups.delete(sessionId); });
+    lookups.set(sessionId, lookup);
+    return lookup;
   };
 
   const confirmHolder = async (sessionId: string) => {
     const holder = holderOf(sessionId);
     if (holder === null || notOnHub.has(sessionId)) return holder;
-    const onHub = await askHub(sessionId);
-    if (onHub === null) return holder;
-    if (onHub) {
-      index.observeHostId(sessionId);
-      return null;
-    }
-    notOnHub.set(sessionId, true);
-    if (notOnHub.size > NOT_ON_HUB_MEMORY) notOnHub.delete(notOnHub.keys().next().value ?? '');
-    return holder;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, hubProbeMs);
+      timer.unref?.();
+      void learnOwner(sessionId).then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    return holderOf(sessionId);
   };
 
   const forget = (nodeId: string) => {

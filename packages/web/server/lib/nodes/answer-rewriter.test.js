@@ -3,7 +3,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { describe, expect, it } from 'vitest';
 
-import { createAnswerRewriter } from './answer-rewriter.js';
+import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 
 const run = async (paths, chunks) => {
   const out = [];
@@ -39,10 +39,28 @@ describe('createAnswerRewriter', () => {
     }
   });
 
-  it('rewrites each line of a line-delimited answer', async () => {
-    const lines = `${JSON.stringify({ directory: '/a', status: { files: [{ path: 'x' }] } })}\n${JSON.stringify({ directory: '/b "q"', error: 'e' })}\n`;
-    const out = (await run([['directory']], splitEvery(lines, 5))).split('\n').filter(Boolean).map((line) => JSON.parse(line));
-    expect(out).toEqual([{ directory: '/nodes/n/a', status: { files: [{ path: 'x' }] } }, { directory: '/nodes/n/b "q"', error: 'e' }]);
+  it('rewrites each line of a line-delimited answer on its own, and passes a malformed line unchanged once warned', async () => {
+    const lines = [
+      JSON.stringify({ directory: '/a', status: { files: [{ path: 'x' }] } }),
+      '{"directory": "/broken", "status": "unterminated',
+      JSON.stringify({ directory: '/b "q"', error: 'e' }),
+      'also not json',
+      JSON.stringify({ directory: '/c' }),
+    ].join('\n') + '\n';
+    for (const size of [3, 1000]) {
+      let warned = 0;
+      const out = [];
+      await pipeline(Readable.from(splitEvery(lines, size)), createLineRewriter([['directory']], (value) => `/nodes/n${value}`, () => { warned += 1; }), async function* collect(source) {
+        for await (const chunk of source) out.push(String(chunk));
+      });
+      const result = out.join('').split('\n');
+      expect(JSON.parse(result[0])).toEqual({ directory: '/nodes/n/a', status: { files: [{ path: 'x' }] } });
+      expect(result[1]).toBe('{"directory": "/broken", "status": "unterminated');
+      expect(JSON.parse(result[2])).toEqual({ directory: '/nodes/n/b "q"', error: 'e' });
+      expect(result[3]).toBe('also not json');
+      expect(JSON.parse(result[4])).toEqual({ directory: '/nodes/n/c' });
+      expect(warned).toBe(1);
+    }
   });
 
   it('leaves values that are not strings, and keys named like a path elsewhere', async () => {

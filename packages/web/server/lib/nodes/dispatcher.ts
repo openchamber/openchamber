@@ -7,7 +7,7 @@ import type { UpstreamFailure, UpstreamPolicy, UpstreamRequester } from '../upst
 import { answerFailure, createUpstreamForwarder, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
 import { NodeError, failureCode, shortText } from './errors.js';
 import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './path-fields.js';
-import { createAnswerRewriter } from './answer-rewriter.js';
+import { createAnswerRewriter, createLineRewriter } from './answer-rewriter.js';
 import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
 import { classifyNodeRoute } from './policy.js';
@@ -85,9 +85,9 @@ export const nodeRouteOf = (req: DirectoryRequest, url: URL, sessions: NodeDispa
   return holder === null ? null : { kind: 'node', nodeId: holder, sessionId };
 };
 
-const REWRITTEN_ANSWERS: readonly { pattern: RegExp; paths: readonly AnswerPath[] }[] = Object.freeze([
+const REWRITTEN_ANSWERS: readonly { pattern: RegExp; paths: readonly AnswerPath[]; lines?: true }[] = Object.freeze([
   { pattern: /^\/api\/message-queue(?:\/|$)/, paths: [['session', 'directory'], ['sessions', '*', 'directory']] },
-  { pattern: /^\/api\/git\/status\/batch$/, paths: [['directory']] },
+  { pattern: /^\/api\/git\/status\/batch$/, paths: [['directory']], lines: true },
   { pattern: /^\/api\/git\/(?:projects|project-worktrees)$/, paths: [['projects', '*', 'directory'], ['projects', '*', 'root'], ['projects', '*', 'worktrees', '*', 'path']] },
 ]);
 
@@ -102,9 +102,12 @@ export const adaptSessionAnswer = (nodeId: string) => (payload: JsonValue): Json
   return adaptSessionRecord(nodeId, payload);
 };
 
-const answerRewriter = (nodeId: string, pathname: string) => {
+const answerRewriter = (nodeId: string, pathname: string, logger: { warn?: (message: string) => void }) => {
   const rewritten = REWRITTEN_ANSWERS.find((entry) => entry.pattern.test(pathname));
-  return rewritten ? () => createAnswerRewriter(rewritten.paths, (value) => keyOnNode(nodeId, value)) : null;
+  if (!rewritten) return null;
+  const rewrite = (value: string) => keyOnNode(nodeId, value);
+  if (!rewritten.lines) return () => createAnswerRewriter(rewritten.paths, rewrite);
+  return () => createLineRewriter(rewritten.paths, rewrite, () => logger.warn?.(`[nodes] a line of machine ${nodeId}'s answer to ${pathname} is not JSON; it passed unchanged`));
 };
 
 const readBody = (req: IncomingMessage, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
@@ -196,8 +199,8 @@ export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANS
       answerFailure(res, route.failure.status, route.failure.code, route.failure.message);
       return;
     }
-    const { nodeId } = route;
-    if (!NODE_ID.test(nodeId)) {
+    const { nodeId: routedNodeId } = route;
+    if (!NODE_ID.test(routedNodeId)) {
       answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
       return;
     }
@@ -208,7 +211,8 @@ export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANS
       return;
     }
     void (async () => {
-      if (route.sessionId !== undefined && await sessions.confirmHolder(route.sessionId) === null) {
+      const nodeId = route.sessionId === undefined ? routedNodeId : await sessions.confirmHolder(route.sessionId);
+      if (nodeId === null) {
         next();
         return;
       }
@@ -261,7 +265,7 @@ export function createNodeDispatcher({ nodes, sessions, maxBodyBytes = MAX_TRANS
       await forwarder.forward(req, res, nodeId, url.pathname, url.search, {
         body,
         adaptJson: adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId) : null,
-        rewriteAnswer: answerRewriter(nodeId, url.pathname),
+        rewriteAnswer: answerRewriter(nodeId, url.pathname, logger),
       });
     })().catch((error) => {
       const failure = describeNodeFailure(error);

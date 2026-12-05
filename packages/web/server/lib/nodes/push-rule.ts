@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { isString } from '../event-stream/guards.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import { hubServerIdOfRequest } from '../upstreams/own-origin.js';
+import type { EnqueueWatch } from './turn-messages.js';
 
 export const MACHINE_PUSH_WAIT_MS = 30_000;
 
@@ -49,6 +50,27 @@ export const admissionPatch = <Metadata,>(metadata: Metadata, messageId: string,
 
 export const deliveryPatch = (messageId: string, notified: 'hub' | 'machine'): ViaPatch => ({ openchamber: { via: { [messageId]: { notified } } } });
 
+export const isUndelivered = <Metadata,>(metadata: Metadata, messageId: string) => viaOf(metadata, messageId)?.notified === null;
+
+export const deliverOnce = (messageId: string, notified: 'hub' | 'machine') => <Metadata,>(current: Metadata): ViaPatch | null => (
+  isUndelivered(current, messageId) ? deliveryPatch(messageId, notified) : null
+);
+
+const DELIVERY_ATTEMPTS = 3;
+
+export const deliverOnRemote = async <Metadata,>({ messageId, read, compareAndSet }: {
+  messageId: string;
+  read: () => Promise<Metadata>;
+  compareAndSet: (expected: Metadata, patch: ViaPatch) => Promise<{ conflict: boolean }>;
+}) => {
+  for (let attempt = 0; attempt < DELIVERY_ATTEMPTS; attempt += 1) {
+    const current = await read();
+    if (!isUndelivered(current, messageId)) return;
+    if (!(await compareAndSet(current, deliveryPatch(messageId, 'hub'))).conflict) return;
+  }
+  throw new Error('the mark kept changing');
+};
+
 export type PushDecision = 'send' | 'skip' | 'wait';
 
 export const decideTurnPush = ({ side, via, ownServerId }: { side: 'hub' | 'machine'; via: Via | null; ownServerId: string | null }): PushDecision => {
@@ -65,6 +87,7 @@ export interface TurnPushGateOptions {
   markLocal: (sessionId: string, messageId: string) => Promise<void>;
   readNodeVia: (nodeId: string, sessionId: string, messageId: string) => Promise<Via | null>;
   markNode: (nodeId: string, sessionId: string, messageId: string) => Promise<void>;
+  turnMessageOf: (sessionId: string) => string | null;
   wait: (ms: number) => Promise<void>;
   logger?: { warn?: (message: string) => void };
 }
@@ -73,7 +96,7 @@ const quiet = (logger: TurnPushGateOptions['logger'], what: string) => <Failure,
   logger?.warn?.(`[nodes] ${what}: ${error instanceof Error ? error.message : 'error'}`);
 };
 
-export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, wait, logger = console }: TurnPushGateOptions) {
+export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, turnMessageOf, wait, logger = console }: TurnPushGateOptions) {
   const hubSide = async (nodeId: string, sessionId: string, messageId: string) => {
     let via: Via | null;
     try {
@@ -91,11 +114,12 @@ export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readN
     if (first === 'send') return async () => undefined;
     if (first === 'skip') return null;
     await wait(MACHINE_PUSH_WAIT_MS);
-    if (await decide() !== 'wait') return null;
+    if (await decide() === 'skip') return null;
     return () => markLocal(sessionId, messageId).catch(quiet(logger, 'could not mark a push sent here'));
   };
 
-  return async (sessionId: string, remoteKey: string | null, turnMessageId: string | null) => {
+  return async (sessionId: string, remoteKey: string | null) => {
+    const turnMessageId = turnMessageOf(sessionId);
     if (remoteKey === null) return turnMessageId === null ? async () => undefined : machineSide(sessionId, turnMessageId);
     if (remoteKey.startsWith(NODE_KEY_PREFIX)) return turnMessageId === null ? null : hubSide(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId, turnMessageId);
     return async () => undefined;
@@ -119,8 +143,9 @@ export const promptMessageIdOf = <Body,>(body: Body) => {
   return parsed.success ? parsed.data.id ?? parsed.data.messageID ?? null : null;
 };
 
-export function createViaRecorder({ writeVia, logger = console }: {
+export function createViaRecorder({ writeVia, watchEnqueued, logger = console }: {
   writeVia: (sessionId: string, via: Via) => Promise<void>;
+  watchEnqueued: (sessionId: string) => EnqueueWatch;
   logger?: { warn?: (message: string) => void };
 }): RequestHandler {
   return (req, res, next) => {
@@ -131,11 +156,23 @@ export function createViaRecorder({ writeVia, logger = console }: {
       return;
     }
     const header = req.headers[VIA_MESSAGE_HEADER];
-    const messageId = isString(header) && header.length > 0 ? header : promptMessageIdOf(req.body);
-    res.on('finish', () => {
-      if (res.statusCode < 200 || res.statusCode >= 300 || messageId === null) return;
+    const named = isString(header) && header.length > 0 ? header : promptMessageIdOf(req.body);
+    const watch = named === null ? watchEnqueued(sessionId) : null;
+    const record = (messageId: string | null) => {
+      if (messageId === null) return;
       writeVia(sessionId, { hub, messageId, notified: null }).catch(quiet(logger, 'could not record who carried a prompt'));
+    };
+    let finished = false;
+    res.on('finish', () => {
+      finished = true;
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        watch?.cancel();
+        return;
+      }
+      if (watch === null) record(named);
+      else void watch.settle().then(record);
     });
+    res.on('close', () => { if (!finished) watch?.cancel(); });
     next();
   };
 }

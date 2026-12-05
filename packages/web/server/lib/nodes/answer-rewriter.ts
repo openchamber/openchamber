@@ -1,7 +1,8 @@
 import { StringDecoder } from 'node:string_decoder';
 import { Transform } from 'node:stream';
 
-import { isString } from '../event-stream/guards.js';
+import type { JsonValue } from '../event-stream/contracts.js';
+import { isJsonObject, isString } from '../event-stream/guards.js';
 
 type Frame = { kind: 'object'; key: string | null; awaitingKey: boolean } | { kind: 'array' };
 
@@ -124,6 +125,71 @@ export function createAnswerRewriter(paths: readonly AnswerPath[], rewrite: (val
     flush(callback) {
       const rest = rewriteText(decoder.end());
       callback(null, inString && stringRole === 'captured' ? `${rest}"${raw}` : rest);
+    },
+  });
+}
+
+const MAX_LINE_LENGTH = 8 * 1024 * 1024;
+
+const rewriteAt = (value: JsonValue, path: readonly string[], rewrite: (value: string) => string): JsonValue => {
+  const [head, ...rest] = path;
+  if (head === undefined) return isString(value) ? rewrite(value) : value;
+  if (head === ANY_INDEX) return Array.isArray(value) ? value.map((entry) => rewriteAt(entry, rest, rewrite)) : value;
+  const field = isJsonObject(value) ? value[head] : undefined;
+  if (!isJsonObject(value) || field === undefined) return value;
+  return { ...value, [head]: rewriteAt(field, rest, rewrite) };
+};
+
+export function createLineRewriter(paths: readonly AnswerPath[], rewrite: (value: string) => string, onMalformed: () => void) {
+  let pending = '';
+  let passing = false;
+  let warned = false;
+  const malformed = () => {
+    if (warned) return;
+    warned = true;
+    onMalformed();
+  };
+  const rewriteLine = (line: string) => {
+    if (line.trim().length === 0) return line;
+    let parsed: JsonValue;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      malformed();
+      return line;
+    }
+    return JSON.stringify(paths.reduce<JsonValue>((value, path) => rewriteAt(value, path, rewrite), parsed));
+  };
+  const take = (text: string) => {
+    let out = '';
+    let rest = text;
+    let newline = rest.indexOf('\n');
+    while (newline !== -1) {
+      const line = rest.slice(0, newline);
+      out += passing ? `${line}\n` : `${rewriteLine(pending + line)}\n`;
+      pending = '';
+      passing = false;
+      rest = rest.slice(newline + 1);
+      newline = rest.indexOf('\n');
+    }
+    if (passing) return out + rest;
+    pending += rest;
+    if (pending.length > MAX_LINE_LENGTH) {
+      malformed();
+      out += pending;
+      pending = '';
+      passing = true;
+    }
+    return out;
+  };
+  const decoder = new StringDecoder('utf8');
+  return new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      callback(null, take(decoder.write(chunk)));
+    },
+    flush(callback) {
+      const tail = take(decoder.end());
+      callback(null, passing ? tail : tail + rewriteLine(pending));
     },
   });
 }

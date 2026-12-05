@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { HUB_CLIENT_KIND } from '../client-auth/hub-clients.js';
 import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../enterprise-mode.js';
 import type { JsonValue } from '../event-stream/contracts.js';
+import { isJsonObject } from '../event-stream/guards.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { getRemotes, getWorktrees, runGitCommand } from '../git/service.js';
 import { createNodeProjectsReader } from '../node-self/projects.js';
@@ -30,10 +31,11 @@ import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
-import { admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliveryPatch, viaOf } from './push-rule.js';
+import { admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, viaOf } from './push-rule.js';
 import type { ViaPatch } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
+import { createTurnMessages } from './turn-messages.js';
 
 export const readServerLabel = () => {
   try {
@@ -113,9 +115,9 @@ let active: ActiveMachines | null = null;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
-export const gateMachinePush = async (sessionId: string, remoteKey: string | null, turnMessageId: string | null) => (active ? active.gatePush(sessionId, remoteKey, turnMessageId) : async () => undefined);
+export const gateMachinePush = async (sessionId: string, remoteKey: string | null) => (active ? active.gatePush(sessionId, remoteKey) : async () => undefined);
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readHubSession, getServerId, authenticateClientToken, readSessionMetadata, writeSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readHubSession, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
   isSpaceSessionId?: (sessionId: string) => boolean;
   authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
   dataDir: string;
@@ -125,7 +127,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   readHubSession: (sessionId: string) => Promise<{ parentID?: string | null | undefined }>;
   getServerId: () => Promise<string | null>;
   readSessionMetadata: (sessionId: string) => Promise<Metadata>;
-  writeSessionMetadata: (sessionId: string, patch: ViaPatch) => Promise<Metadata>;
+  updateSessionMetadata: (sessionId: string, decide: (current: Metadata) => ViaPatch | null) => Promise<{ changed: boolean }>;
   globalEventHub: GlobalEventHub;
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
 }) {
@@ -189,6 +191,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   const events = createNodeEventSources({ host, sessions, hub: globalEventHub, broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }) });
 
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
+  const turnMessages = createTurnMessages();
+  const unsubscribeTurnMessages = globalEventHub.subscribeEvent((event) => { turnMessages.observe(event.payload); }, { remotes: true });
   const unsubscribeStatus = globalEventHub.subscribeEvent((event) => {
     for (const translated of event.translated()) if (translated.type === 'session.status') publisher.notify();
   });
@@ -200,34 +204,42 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
   });
 
-  const readNodeMetadata = async (nodeId: string, sessionId: string, messageId: string) => {
-    const answer = await host.request(nodeId, { path: `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`, headers: { accept: 'application/json' }, timeoutMs: METADATA_TIMEOUT_MS });
+  const nodeMetadataJson = async (nodeId: string, path: string, body: JsonValue | null = null) => {
+    const sent = body === null ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const headers = sent === null ? { accept: 'application/json' } : { accept: 'application/json', 'content-type': 'application/json' };
+    const answer = await host.request(nodeId, { method: sent === null ? 'GET' : 'POST', path, headers, body: sent, timeoutMs: METADATA_TIMEOUT_MS });
     if (answer.status !== 200) {
       answer.body.resume();
       throw new Error(`status ${answer.status}`);
     }
     const payload: JsonValue = JSON.parse(await readCappedText(answer.body, MAX_METADATA_BYTES));
-    return viaOf(z.object({ metadata: z.unknown() }).safeParse(payload).data?.metadata, messageId);
+    return isJsonObject(payload) ? { metadata: payload.metadata ?? null, conflict: payload.conflict === true } : { metadata: null, conflict: false };
   };
+  const metadataPath = (sessionId: string) => `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`;
+  const readNodeMetadata = async (nodeId: string, sessionId: string) => (await nodeMetadataJson(nodeId, metadataPath(sessionId))).metadata;
 
-  const markNode = async (nodeId: string, sessionId: string, messageId: string) => {
-    const body = Buffer.from(JSON.stringify({ patch: deliveryPatch(messageId, 'hub') }), 'utf8');
-    const answer = await host.request(nodeId, { method: 'POST', path: `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`, headers: { 'content-type': 'application/json', accept: 'application/json' }, body, timeoutMs: METADATA_TIMEOUT_MS });
-    answer.body.resume();
-    if (answer.status !== 200) throw new Error(`status ${answer.status}`);
-  };
+  const markNode = (nodeId: string, sessionId: string, messageId: string) => deliverOnRemote({
+    messageId,
+    read: () => readNodeMetadata(nodeId, sessionId),
+    compareAndSet: async (expected, patch) => {
+      const answer = await nodeMetadataJson(nodeId, `${metadataPath(sessionId)}/compare-and-set`, { expected, patch });
+      return { conflict: answer.conflict };
+    },
+  });
 
   const gatePush = createTurnPushGate({
     ownServerId: getServerId,
     readLocalVia: async (sessionId, messageId) => viaOf(await readSessionMetadata(sessionId), messageId),
-    markLocal: async (sessionId, messageId) => { await writeSessionMetadata(sessionId, deliveryPatch(messageId, 'machine')); },
-    readNodeVia: readNodeMetadata,
+    markLocal: async (sessionId, messageId) => { await updateSessionMetadata(sessionId, deliverOnce(messageId, 'machine')); },
+    readNodeVia: async (nodeId, sessionId, messageId) => viaOf(await readNodeMetadata(nodeId, sessionId), messageId),
     markNode,
+    turnMessageOf: turnMessages.turnMessageOf,
     wait: sleep,
   });
 
   const viaRecorder = createViaRecorder({
-    writeVia: async (sessionId, via) => { await writeSessionMetadata(sessionId, admissionPatch(await readSessionMetadata(sessionId), via.messageId, via.hub, Date.now())); },
+    watchEnqueued: turnMessages.watchEnqueued,
+    writeVia: async (sessionId, via) => { await updateSessionMetadata(sessionId, (current) => admissionPatch(current, via.messageId, via.hub, Date.now())); },
   });
 
   const noTransit = createNoTransitGuard({
@@ -258,6 +270,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     events.close();
     publisher.close();
     unsubscribeStatus();
+    unsubscribeTurnMessages();
     dispatcher.close();
     host.close();
     active = null;

@@ -47,6 +47,7 @@ let reach = 'online';
 const holders = new Map();
 const conflicts = new Set();
 const onHub = new Set();
+const confirmed = new Map();
 
 const requester = {
   request: (_nodeId, { method, path, headers, body }) => new Promise((resolve, reject) => {
@@ -73,7 +74,7 @@ beforeAll(async () => {
     },
     sessions: {
       holderOf: (id) => holders.get(id) ?? null,
-      confirmHolder: async (id) => (onHub.has(id) ? null : holders.get(id) ?? null),
+      confirmHolder: async (id) => (onHub.has(id) ? null : confirmed.get(id) ?? holders.get(id) ?? null),
       isConflicting: (id) => conflicts.has(id),
     },
     logger: { warn: () => undefined },
@@ -155,6 +156,14 @@ describe('routing', () => {
     expect(answer.status).toBe(200);
     expect(machine.seen[0].url).toBe('/api/openchamber/sessions/ses_remote/metadata');
     expect((await send('/api/openchamber/sessions/ses_local/metadata')).status).toBe(299);
+  });
+
+  it('sends a request by id to the owner confirmed after the wait, not the one first guessed', async () => {
+    holders.set('ses_moved', OTHER);
+    confirmed.set('ses_moved', NODE);
+    const answer = await send('/api/session/ses_moved/message');
+    expect(answer.status).toBe(200);
+    expect(machine.seen[0].url).toBe('/api/session/ses_moved/message');
   });
 
   it('leaves an id the hub holds to the hub, whatever the index of machines says', async () => {

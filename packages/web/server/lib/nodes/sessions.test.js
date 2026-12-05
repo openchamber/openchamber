@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
 
-import { createNodeSessions } from './sessions.js';
+import { createNodeSessions, upstreamKeyOfNode } from './sessions.js';
 
 const A = 'a1b2c3d4e5f6';
 const B = '0f0f0f0f0f0f';
@@ -142,5 +142,36 @@ describe('createNodeSessions', () => {
     expect(await Promise.all([stalled.confirmHolder('s1'), stalled.confirmHolder('s1'), stalled.confirmHolder('s1')])).toEqual([A, A, A]);
     expect(Date.now() - started).toBeLessThan(1_000);
     expect(asked).toBe(1);
+  });
+
+  it('answers with the owner after the wait: the hub when it learned the id meanwhile, and one lookup until the first settles', async () => {
+    const quiet = { warn: () => undefined };
+    const { host } = standIn({ lists: { [A]: [record('s1', '/a')] } });
+    let asked = 0;
+    let settle;
+    const sessions = createNodeSessions({ host, hubHolds: () => { asked += 1; return new Promise((resolve) => { settle = resolve; }); }, hubProbeMs: 20, readHubProjects: async () => [], logger: quiet });
+    await sessions.mergeSessionList({ data: [] });
+    const waiting = sessions.confirmHolder('s1');
+    sessions.index.observeHostRecords([{ id: 's1' }]);
+    expect(await waiting).toBeNull();
+
+    const other = createNodeSessions({ host, hubHolds: () => { asked += 1; return new Promise((resolve) => { settle = resolve; }); }, hubProbeMs: 20, readHubProjects: async () => [], logger: quiet });
+    asked = 0;
+    await other.mergeSessionList({ data: [] });
+    expect(await other.confirmHolder('s1')).toBe(A);
+    expect(await other.confirmHolder('s1')).toBe(A);
+    expect(asked).toBe(1);
+    settle(true);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(await other.confirmHolder('s1')).toBeNull();
+  });
+
+  it('drops a machine\'s event whose nested form names a hub session', async () => {
+    const { host } = standIn({ lists: {} });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    sessions.index.observeHostRecords([{ id: 'ses_hub' }]);
+    const form = (sessionID) => ({ type: 'form.created', data: { form: { id: 'form_1', sessionID } } });
+    expect(sessions.index.acceptEvent(upstreamKeyOfNode(A), form('ses_hub'))).toBe(false);
+    expect(sessions.index.acceptEvent(upstreamKeyOfNode(A), form('ses_machine'))).toBe(true);
   });
 });

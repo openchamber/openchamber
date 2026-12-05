@@ -25,6 +25,7 @@ const eventSchema = z.object({
       sessionID: z.string().optional().catch(undefined),
       metadata: z.object({ sessionID: z.string().optional().catch(undefined) }).passthrough().nullish().catch(undefined),
     }).passthrough().nullish().catch(undefined),
+    form: z.object({ sessionID: z.string().optional().catch(undefined) }).passthrough().nullish().catch(undefined),
   }).passthrough().optional(),
   location: z.object({ directory: z.unknown() }).passthrough().optional(),
 }).passthrough();
@@ -39,7 +40,7 @@ const isDirectory = (value: unknown): value is string => directorySchema.safePar
 
 type EventData = NonNullable<z.infer<typeof eventSchema>['data']>;
 
-export const namedSessionIds = (data: EventData | undefined) => [data?.sessionID, data?.info?.sessionID, data?.info?.metadata?.sessionID]
+export const namedSessionIds = (data: EventData | undefined) => [data?.sessionID, data?.info?.sessionID, data?.info?.metadata?.sessionID, data?.form?.sessionID]
   .filter((sessionID) => sessionID !== undefined);
 
 export const sessionIdsOfEvent = <Payload>(payload: Payload) => {

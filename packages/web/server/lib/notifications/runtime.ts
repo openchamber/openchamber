@@ -133,7 +133,7 @@ export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
   } | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   openRemoteFetch?: ((remoteKey: string) => TriggerSource['fetchImpl'] | null) | null;
-  gateTurnPush?: ((sessionId: string, remoteKey: string | null, turnMessageId: string | null) => Promise<(() => Promise<void>) | null>) | null;
+  gateTurnPush?: ((sessionId: string, remoteKey: string | null) => Promise<(() => Promise<void>) | null>) | null;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
   getIsWindowFocused?: WindowFocusResolver | null;
 }
@@ -717,7 +717,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        const afterPush = gateTurnPush ? await gateTurnPush(sessionId, spaceId, isString(info.parentID) ? info.parentID : null) : async () => undefined;
+        const afterPush = gateTurnPush ? await gateTurnPush(sessionId, spaceId) : async () => undefined;
         if (afterPush) await fanoutPush(
           {
             title,

@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 import { markHubRequest } from '../upstreams/own-origin.js';
 import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
-import { MACHINE_PUSH_WAIT_MS, MAX_TURN_MARKS, VIA_MESSAGE_HEADER, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, decideTurnPush, deliveryPatch, viaOf } from './push-rule.js';
+import { createTurnMessages } from './turn-messages.js';
+import { MACHINE_PUSH_WAIT_MS, MAX_TURN_MARKS, VIA_MESSAGE_HEADER, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, decideTurnPush, deliverOnRemote, deliverOnce, deliveryPatch, viaOf } from './push-rule.js';
 
 const HUB = 'hub-server-id-0001';
 
@@ -13,6 +14,10 @@ const store = (metadata = {}) => {
   return {
     read: () => current,
     write: (patch) => { current = mergeMetadataPatch(current, patch); },
+    update: (decide) => {
+      const patch = decide(current);
+      if (patch) current = mergeMetadataPatch(current, patch);
+    },
   };
 };
 const carried = (messageIds, at = 1) => messageIds.reduce((metadata, messageId, index) => mergeMetadataPatch(metadata, admissionPatch(metadata, messageId, HUB, at + index)), {});
@@ -50,17 +55,66 @@ describe('turn marks', () => {
 });
 
 const gate = ({ local = store(), node = store(), waits = [], onWait = () => undefined } = {}) => {
-  const run = createTurnPushGate({
+  let turnMessage = null;
+  const gatePush = createTurnPushGate({
     ownServerId: async () => HUB,
     readLocalVia: async (_sessionId, messageId) => viaOf(local.read(), messageId),
-    markLocal: async (_sessionId, messageId) => { local.write(deliveryPatch(messageId, 'machine')); },
+    markLocal: async (_sessionId, messageId) => { local.update(deliverOnce(messageId, 'machine')); },
     readNodeVia: async (_nodeId, _sessionId, messageId) => viaOf(node.read(), messageId),
-    markNode: async (_nodeId, _sessionId, messageId) => { node.write(deliveryPatch(messageId, 'hub')); },
+    markNode: async (_nodeId, _sessionId, messageId) => { node.update(deliverOnce(messageId, 'hub')); },
+    turnMessageOf: () => turnMessage,
     wait: async (ms) => { waits.push(ms); onWait(); },
     logger: { warn: () => undefined },
   });
+  const run = (sessionId, remoteKey, messageId) => {
+    turnMessage = messageId;
+    return gatePush(sessionId, remoteKey);
+  };
   return { run, waits };
 };
+
+describe('delivery marks', () => {
+  it('writes a delivery only over the same undelivered mark, never recreating a pruned one', () => {
+    const machine = store(carried(['msg_1']));
+    machine.update(deliverOnce('msg_gone', 'hub'));
+    expect(machine.read().openchamber.via.msg_gone).toBeUndefined();
+    machine.update(deliverOnce('msg_1', 'machine'));
+    machine.update(deliverOnce('msg_1', 'hub'));
+    expect(viaOf(machine.read(), 'msg_1').notified).toBe('machine');
+  });
+
+  it('prunes against the metadata it is applied to, so admissions in a row keep the newest marks', () => {
+    const machine = store();
+    for (let index = 0; index < MAX_TURN_MARKS + 7; index += 1) machine.update((current) => admissionPatch(current, `msg_${index}`, HUB, index));
+    expect(Object.keys(machine.read().openchamber.via)).toHaveLength(MAX_TURN_MARKS);
+  });
+
+  it('has the hub write through compare-and-set, again on a conflict, and not at all once the mark is gone', async () => {
+    const machine = store(carried(['msg_1']));
+    const sets = [];
+    let interfere = true;
+    await deliverOnRemote({
+      messageId: 'msg_1',
+      read: async () => machine.read(),
+      compareAndSet: async (expected, patch) => {
+        sets.push(patch);
+        if (interfere) {
+          interfere = false;
+          machine.update((current) => admissionPatch(current, 'msg_2', HUB, 5));
+        }
+        if (JSON.stringify(expected) !== JSON.stringify(machine.read())) return { conflict: true };
+        machine.write(patch);
+        return { conflict: false };
+      },
+    });
+    expect(sets).toHaveLength(2);
+    expect(viaOf(machine.read(), 'msg_1').notified).toBe('hub');
+    expect(viaOf(machine.read(), 'msg_2').notified).toBeNull();
+
+    const pruned = store(carried(['msg_other']));
+    await deliverOnRemote({ messageId: 'msg_1', read: async () => pruned.read(), compareAndSet: async () => { throw new Error('must not write'); } });
+  });
+});
 
 describe('createTurnPushGate', () => {
   it('a hub-prompted turn: the hub pushes and marks that turn, the machine stays quiet', async () => {
@@ -105,6 +159,15 @@ describe('createTurnPushGate', () => {
     expect(await answered.run('ses_1', null, 'msg_1')).toBeNull();
   });
 
+  it('keeps the machine\'s fallback when the mark disappeared during the wait', async () => {
+    const machine = store(carried(['msg_1']));
+    const pruned = gate({ local: machine, onWait: () => machine.write({ openchamber: { via: { msg_1: null } } }) });
+    const after = await pruned.run('ses_1', null, 'msg_1');
+    expect(after).not.toBeNull();
+    await after();
+    expect(machine.read().openchamber.via.msg_1).toBeUndefined();
+  });
+
   it('pushes at once for a turn whose message is unknown, and for a space', async () => {
     expect(await gate().run('ses_1', null, null)).not.toBeNull();
     expect(await gate().run('ses_1', 'node:a1b2c3d4e5f6', null)).toBeNull();
@@ -123,21 +186,66 @@ describe('createViaRecorder', () => {
     expect(admittedSessionOf('GET', '/api/session/ses_1/prompt')).toBeNull();
   });
 
-  it('records the message id a command carries as OpenCode names it', async () => {
-    const writes = [];
-    const recorder = createViaRecorder({ writeVia: async (sessionId, value) => { writes.push({ sessionId, value }); }, logger: { warn: () => undefined } });
-    const command = request('/api/session/ses_1/command', { name: 'review', messageID: 'msg_cmd' });
+  const enqueued = (sessionID, inboxID, type = 'user') => ({ id: `evt_${inboxID}`, type: 'session.inbox.enqueued', data: { sessionID, inboxID, item: { type, payload: { text: 'x' } } } });
+  const commandFromHub = (recorder, sessionId = 'ses_1') => {
+    const command = request(`/api/session/${sessionId}/command`, undefined);
     markHubRequest(command, HUB);
-    const res = response(200);
+    const res = response(204);
     recorder(command, res, () => undefined);
-    res.emit('finish');
-    await new Promise((resolve) => { setImmediate(resolve); });
-    expect(writes).toEqual([{ sessionId: 'ses_1', value: { hub: HUB, messageId: 'msg_cmd', notified: null } }]);
+    return res;
+  };
+
+  const manualClock = () => {
+    const pending = new Set();
+    return {
+      setTimer: (callback) => { pending.add(callback); return callback; },
+      clearTimer: (callback) => { pending.delete(callback); },
+      fire: () => { for (const callback of [...pending]) { pending.delete(callback); callback(); } },
+    };
+  };
+  const settled = () => new Promise((resolve) => { setImmediate(resolve); });
+
+  it('records a hub command under the user message OpenCode enqueued for it, also when the event comes after the answer', async () => {
+    const writes = [];
+    const turns = createTurnMessages(manualClock());
+    const recorder = createViaRecorder({ writeVia: async (sessionId, value) => { writes.push({ sessionId, value }); }, watchEnqueued: turns.watchEnqueued, logger: { warn: () => undefined } });
+
+    const during = commandFromHub(recorder);
+    turns.observe(enqueued('ses_other', 'msg_elsewhere'));
+    turns.observe(enqueued('ses_1', 'syn_1', 'synthetic'));
+    turns.observe(enqueued('ses_1', 'msg_cmd'));
+    during.emit('finish');
+
+    const late = commandFromHub(recorder, 'ses_2');
+    late.emit('finish');
+    turns.observe(enqueued('ses_2', 'msg_late'));
+
+    await settled();
+    expect(writes).toEqual([
+      { sessionId: 'ses_1', value: { hub: HUB, messageId: 'msg_cmd', notified: null } },
+      { sessionId: 'ses_2', value: { hub: HUB, messageId: 'msg_late', notified: null } },
+    ]);
+  });
+
+  it('records nothing for a command that enqueued no message here, or two at once', async () => {
+    const writes = [];
+    const clock = manualClock();
+    const turns = createTurnMessages(clock);
+    const recorder = createViaRecorder({ writeVia: async (sessionId, value) => { writes.push({ sessionId, value }); }, watchEnqueued: turns.watchEnqueued, logger: { warn: () => undefined } });
+    commandFromHub(recorder).emit('finish');
+    const both = commandFromHub(recorder, 'ses_2');
+    turns.observe(enqueued('ses_2', 'msg_a'));
+    turns.observe(enqueued('ses_2', 'msg_b'));
+    both.emit('finish');
+    await settled();
+    clock.fire();
+    await settled();
+    expect(writes).toEqual([]);
   });
 
   it('records the hub and the message of a prompt it carried, and nothing for a local one', async () => {
     const writes = [];
-    const recorder = createViaRecorder({ writeVia: async (sessionId, value) => { writes.push({ sessionId, value }); }, logger: { warn: () => undefined } });
+    const recorder = createViaRecorder({ writeVia: async (sessionId, value) => { writes.push({ sessionId, value }); }, watchEnqueued: createTurnMessages().watchEnqueued, logger: { warn: () => undefined } });
     const deliver = (req, statusCode) => {
       const res = response(statusCode);
       recorder(req, res, () => undefined);
