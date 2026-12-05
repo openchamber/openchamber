@@ -8,10 +8,11 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
-import { MachineRequestError, removeMachine, retryMachine, updateMachine, type Machine } from '@/lib/locations/nodes-api';
+import { removeMachine, retryMachine, updateMachine, type Machine } from '@/lib/locations/nodes-api';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
+import { machineErrorText, machineRequestErrorText } from './machine-error';
 
 const reachTone = {
   online: 'bg-[var(--status-success-background)] text-[var(--status-success-text)]',
@@ -43,7 +44,7 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
   });
   const slots = online && machine.slots ? t('settings.machines.slots.free', machine.slots) : null;
   const details = [...routeLabels, machine.last?.version, slots].filter(Boolean).join(' · ');
-  const error = !online ? machine.error : null;
+  const error = online ? null : machineErrorText(t, machine.errorCode, machine.error);
 
   const run = async (work: () => Promise<(previous: Machine | undefined) => Machine | null | undefined>) => {
     if (busy) return;
@@ -55,7 +56,10 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
       onChange(machine.id, change);
       setDialog(null);
     } catch (failure) {
-      if (isCurrentRuntime()) toast.error(failure instanceof MachineRequestError ? failure.message : t('settings.machines.requestFailed'));
+      if (isCurrentRuntime()) {
+        const { text, diagnostic } = machineRequestErrorText(t, failure, 'settings.machines.requestFailed');
+        toast.error(text, { description: diagnostic });
+      }
     } finally {
       setBusy(false);
     }
@@ -94,10 +98,11 @@ export function MachineRow({ machine, onChange }: MachineRowProps) {
                 {t(`settings.machines.reach.${machine.reach}`)}
               </span>
             </span>
-            <span className="block truncate typography-meta text-muted-foreground" title={error && details ? `${error} · ${details}` : error ?? details}>
-              {error && <span className="text-[var(--status-error-text)]" dir="auto">{error}{details && ' · '}</span>}
+            <span className="block truncate typography-meta text-muted-foreground" title={(online ? null : machine.error) ?? details}>
+              {error?.text && <span className="text-[var(--status-error-text)]" dir="auto">{error.text}{details && ' · '}</span>}
               <bdi>{details}</bdi>
             </span>
+            {error?.diagnostic && <span className="block truncate typography-meta text-muted-foreground" dir="ltr" title={error.diagnostic}>{error.diagnostic}</span>}
           </span>
         </CollapsibleTrigger>
         <DropdownMenu>

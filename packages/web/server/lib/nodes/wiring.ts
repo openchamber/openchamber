@@ -66,9 +66,10 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   const hubIdentity = async () => {
     const serverId = await getServerId();
     if (!serverId) throw new Error('This server has no identity yet; try again in a moment');
-    return { serverId, label: readServerLabel() };
+    return { serverId, label: readServerLabel(), version };
   };
-  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), isBlocked: areRemoteMachinesBlocked });
+  const installSpec = () => process.env.OPENCHAMBER_NODE_INSTALL_SPEC?.trim() || `@openchamber/web@${version}`;
+  const host = createNodesHost({ registry, hubIdentity, controlDirectory: path.join(directory, 'ssh'), installSpec, isBlocked: areRemoteMachinesBlocked });
 
   const status = createNodeStatusReader({
     readServerId: getServerId,

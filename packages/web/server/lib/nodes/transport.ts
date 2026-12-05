@@ -5,6 +5,7 @@ import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import type { OutgoingHttpHeaders } from 'node:http';
+import { Readable } from 'node:stream';
 import type { Duplex } from 'node:stream';
 
 import type { z } from 'zod';
@@ -34,13 +35,23 @@ export interface NodeRequest {
   timeoutMs: number;
 }
 
+export interface StreamRequest {
+  method?: string;
+  path: string;
+  headers?: OutgoingHttpHeaders;
+  body?: Readable | Buffer | null;
+  timeoutMs?: number;
+}
+
+export interface StreamAnswer {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Readable;
+}
+
 export interface RouteConnection {
-  agent: http.Agent;
   host: string;
-  hostname: string;
-  port: number;
-  secure: boolean;
-  privateOnly: boolean;
+  request: (request: StreamRequest) => Promise<StreamAnswer>;
   close: () => void;
 }
 
@@ -77,6 +88,7 @@ export const sshArgs = (destination: string, controlDirectory: string | null, op
     : [];
   return [
     '-o', 'BatchMode=yes',
+    '-o', 'StrictHostKeyChecking=accept-new',
     '-o', `ConnectTimeout=${SSH_CONNECT_TIMEOUT_SECONDS}`,
     '-o', 'ServerAliveInterval=15',
     ...control,
@@ -114,6 +126,31 @@ const privateOnlyLookup = (hostname: string, options: dns.LookupOptions, callbac
   });
 };
 
+const agentRequest = ({ agent, host, hostname, port, secure, privateOnly }: { agent: http.Agent; host: string; hostname: string; port: number; secure: boolean; privateOnly: boolean }) => (
+  { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs = 0 }: StreamRequest,
+) => new Promise<StreamAnswer>((resolve, reject) => {
+  const transport = secure ? https : http;
+  const requestHeaders: OutgoingHttpHeaders = { ...headers, host, 'accept-encoding': 'identity' };
+  if (Buffer.isBuffer(body)) requestHeaders['content-length'] = String(body.length);
+  const options: http.RequestOptions = { agent, hostname, port, method, path: requestPath, headers: requestHeaders };
+  if (privateOnly) options.lookup = privateOnlyLookup;
+  const request = transport.request(options, (response) => {
+    resolve({ status: response.statusCode ?? 0, headers: response.headers, body: response });
+  });
+  if (timeoutMs > 0) {
+    request.setTimeout(timeoutMs, () => request.destroy(new NodeError('node_unreachable', 'The machine did not answer in time')));
+  } else {
+    request.setTimeout(0);
+  }
+  request.on('error', (error) => reject(error instanceof NodeError ? error : new NodeError('node_unreachable', `The machine could not be reached: ${failureMessage(error)}`, { cause: failureCode(error) })));
+  if (body instanceof Readable) {
+    body.pipe(request);
+    body.on('error', (error) => request.destroy(error));
+  } else {
+    request.end(body ?? undefined);
+  }
+});
+
 const directConnection = (url: string): RouteConnection => {
   const parsed = new URL(url);
   const secure = parsed.protocol === 'https:';
@@ -122,7 +159,7 @@ const directConnection = (url: string): RouteConnection => {
   if (!secure && net.isIP(literal) && !isPrivateAddress(literal)) throw new NodeError('https_required', 'Over plain http the hub talks only to an address on your own network');
   const agent = new Agent({ keepAlive: true, maxSockets: MAX_SOCKETS_PER_NODE, timeout: FREE_SOCKET_TIMEOUT_MS });
   const port = parsed.port ? Number(parsed.port) : secure ? 443 : 80;
-  return { agent, host: parsed.host, hostname: literal, port, secure, privateOnly: !secure, close: () => agent.destroy() };
+  return { host: parsed.host, request: agentRequest({ agent, host: parsed.host, hostname: literal, port, secure, privateOnly: !secure }), close: () => agent.destroy() };
 };
 
 const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteConnection => {
@@ -137,41 +174,36 @@ const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteC
       }
     },
   });
-  return { agent, host: `127.0.0.1:${route.port}`, hostname: '127.0.0.1', port: route.port, secure: false, privateOnly: false, close: () => agent.destroy() };
+  const host = `127.0.0.1:${route.port}`;
+  return { host, request: agentRequest({ agent, host, hostname: '127.0.0.1', port: route.port, secure: false, privateOnly: false }), close: () => agent.destroy() };
 };
 
 export const openRouteConnection = (route: NodeRoute, controlDirectory: string | null): RouteConnection => (
   route.kind === 'direct' ? directConnection(route.url) : sshConnection(route, controlDirectory)
 );
 
-export const sendToNode = (connection: RouteConnection, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs }: NodeRequest) => new Promise<NodeAnswer>((resolve, reject) => {
-  const transport = connection.secure ? https : http;
-  const payload = body === null ? null : Buffer.from(body, 'utf8');
-  const requestHeaders: OutgoingHttpHeaders = { ...headers, host: connection.host, 'accept-encoding': 'identity' };
-  if (payload) {
-    requestHeaders['content-type'] = 'application/json';
-    requestHeaders['content-length'] = String(payload.length);
-  }
-  const options: http.RequestOptions = { agent: connection.agent, hostname: connection.hostname, port: connection.port, method, path: requestPath, headers: requestHeaders, timeout: timeoutMs };
-  if (connection.privateOnly) options.lookup = privateOnlyLookup;
-  const request = transport.request(options, (response) => {
-    const chunks: Buffer[] = [];
-    let received = 0;
-    response.on('data', (chunk: Buffer) => {
-      received += chunk.length;
-      if (received > MAX_ANSWER_BYTES) {
-        response.destroy(new NodeError('node_answer_too_large', 'The machine sent more than the hub reads'));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, text: Buffer.concat(chunks).toString('utf8') }));
-    response.on('error', reject);
+export const readAnswerText = (body: Readable, limit = MAX_ANSWER_BYTES) => new Promise<string>((resolve, reject) => {
+  const chunks: Buffer[] = [];
+  let received = 0;
+  body.on('data', (chunk: Buffer) => {
+    received += chunk.length;
+    if (received > limit) {
+      body.destroy(new NodeError('node_answer_too_large', 'The machine sent more than the hub reads'));
+      return;
+    }
+    chunks.push(chunk);
   });
-  request.on('timeout', () => request.destroy(new NodeError('node_unreachable', 'The machine did not answer in time')));
-  request.on('error', (error) => reject(error instanceof NodeError ? error : new NodeError('node_unreachable', `The machine could not be reached: ${failureMessage(error)}`, { cause: failureCode(error) })));
-  request.end(payload ?? undefined);
+  body.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+  body.on('error', reject);
 });
+
+export const sendToNode = async (connection: RouteConnection, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs }: NodeRequest): Promise<NodeAnswer> => {
+  const payload = body === null ? null : Buffer.from(body, 'utf8');
+  const requestHeaders: OutgoingHttpHeaders = { ...headers };
+  if (payload) requestHeaders['content-type'] = 'application/json';
+  const answer = await connection.request({ method, path: requestPath, headers: requestHeaders, body: payload, timeoutMs });
+  return { status: answer.status, headers: answer.headers, text: await readAnswerText(answer.body) };
+};
 
 export const parseJsonAnswer = <Parsed,>(answer: NodeAnswer, schema: z.ZodType<Parsed>): Parsed | null => {
   try {

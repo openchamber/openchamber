@@ -21,6 +21,7 @@ const machine = z.object({
   reach: z.enum(['checking', 'online', 'unreachable', 'needs_update', 'refused']),
   route: routeKind.nullable(),
   error: z.string().nullable(),
+  errorCode: z.string().nullable().default(null),
   slots: slots.nullable(),
   projects: z.array(z.object({
     directory: z.string(),
@@ -37,7 +38,7 @@ export type Machine = z.infer<typeof machine>;
 export type AddMachineRequest =
   | { method: 'pairing'; link: string }
   | { method: 'password'; url: string; password?: string }
-  | { method: 'ssh'; destination: string; port: number; command?: string };
+  | { method: 'ssh'; destination: string; port: number; command?: string; install?: boolean };
 
 export class MachineRequestError extends Error {
   constructor(message: string, readonly code?: string) {

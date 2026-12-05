@@ -10,7 +10,7 @@ export const NODES_ROUTE = '/api/openchamber/nodes';
 const addSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('pairing'), link: z.string().trim().min(1).max(16_384) }),
   z.object({ method: z.literal('password'), url: z.string().trim().min(1).max(2_000), password: z.string().max(1_000).nullable().optional() }),
-  z.object({ method: z.literal('ssh'), destination: z.string().trim().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().trim().max(300).nullable().optional() }),
+  z.object({ method: z.literal('ssh'), destination: z.string().trim().min(1).max(300), port: z.number().int().min(1).max(65_535), command: z.string().trim().max(300).nullable().optional(), install: z.boolean().optional() }),
 ]);
 
 const patchSchema = z.object({ name: z.string().trim().min(1).max(80).optional(), auto: z.boolean().optional() });
@@ -77,7 +77,7 @@ export function registerNodesRoutes(app: Application, { express, getHost, blocke
     const result = await host.add(request.method === 'password'
       ? { method: 'password', url: request.url, password: request.password || null }
       : request.method === 'ssh'
-        ? { method: 'ssh', destination: request.destination, port: request.port, command: request.command || null }
+        ? { method: 'ssh', destination: request.destination, port: request.port, command: request.command || null, install: request.install === true }
         : request);
     res.status(result.updated ? 200 : 201).json(result);
   }));

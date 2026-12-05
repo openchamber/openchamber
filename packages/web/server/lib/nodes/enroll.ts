@@ -6,12 +6,15 @@ import { z } from 'zod';
 
 import { NodeError, failureMessage, shortText } from './errors.js';
 import { parsePairingLink } from './pairing-link.js';
+import { installRemoteOpenChamber, listRemoteOpenChambers, shellQuote, startRemoteOpenChamber } from '../ssh/remote-openchamber.js';
+import type { RemoteOpenChamber, RunRemote } from '../ssh/remote-openchamber.js';
 import type { NodeEnrollment, NodeRecord, NodeRoute } from './registry.js';
 import { isPrivateAddress, openRouteConnection, parseJsonAnswer, sendToNode, sshArgs } from './transport.js';
 import type { RouteConnection } from './transport.js';
 
 const ENROLL_TIMEOUT_MS = 15_000;
 const SSH_COMMAND_TIMEOUT_MS = 60_000;
+const SSH_INSTALL_TIMEOUT_MS = 10 * 60_000;
 const SAFE_REMOTE_COMMAND = /^[A-Za-z0-9_./~@:+=-]+(?: [A-Za-z0-9_./~@:+=-]+)*$/;
 const STDERR_CHARACTERS = 400;
 
@@ -31,12 +34,13 @@ const connectUrlSchema = z.object({ connectUrl: z.string().min(1) });
 export interface HubIdentity {
   serverId: string;
   label: string;
+  version: string;
 }
 
 export type EnrollRequest =
   | { method: 'pairing'; link: string }
   | { method: 'password'; url: string; password: string | null }
-  | { method: 'ssh'; destination: string; port: number; command: string | null };
+  | { method: 'ssh'; destination: string; port: number; command: string | null; install: boolean };
 
 export const assertSafeToSendSecret = async (url: string) => {
   const parsed = new URL(url);
@@ -125,8 +129,8 @@ const redeemPairing = async (connection: RouteConnection, pairing: { pairingId: 
   return { clientId: result.client.id, clientKind: result.client.clientKind, token: result.clientToken };
 };
 
-const runSsh = (args: string[]) => new Promise<string>((resolve, reject) => {
-  execFile('ssh', args, { timeout: SSH_COMMAND_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+const runSsh = (args: string[], timeoutMs = SSH_COMMAND_TIMEOUT_MS) => new Promise<string>((resolve, reject) => {
+  execFile('ssh', args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
     if (!error) {
       resolve(stdout);
       return;
@@ -165,7 +169,7 @@ const enrollOver = async (route: NodeRoute, connection: RouteConnection, hub: Hu
   return enrollment;
 };
 
-export function createNodeEnrollment({ hubIdentity, controlDirectory }: { hubIdentity: () => Promise<HubIdentity>; controlDirectory: string | null }) {
+export function createNodeEnrollment({ hubIdentity, controlDirectory, installSpec }: { hubIdentity: () => Promise<HubIdentity>; controlDirectory: string | null; installSpec: () => string }) {
   const withConnection = async <Result,>(route: NodeRoute, work: (connection: RouteConnection) => Promise<Result>) => {
     const connection = openRouteConnection(route, controlDirectory);
     try {
@@ -202,8 +206,24 @@ export function createNodeEnrollment({ hubIdentity, controlDirectory }: { hubIde
     throw lastError ?? new NodeError('node_unreachable', 'No address in the link answered');
   };
 
-  const bySsh = async (destination: string, port: number, command: string | null, hub: HubIdentity) => {
-    const remoteCommand = (command ?? 'openchamber').trim();
+  const ensureInstalled = async (destination: string, port: number, hub: HubIdentity) => {
+    const run: RunRemote = (script) => runSsh(sshArgs(destination, controlDirectory, [], `sh -lc ${shellQuote(script)}`), SSH_INSTALL_TIMEOUT_MS);
+    const pick = (found: RemoteOpenChamber[]) => found.find((candidate) => candidate.version === hub.version) ?? null;
+    let binary = pick(await listRemoteOpenChambers(run));
+    if (!binary) {
+      await installRemoteOpenChamber(run, installSpec());
+      const found = await listRemoteOpenChambers(run);
+      binary = pick(found) ?? found[0] ?? null;
+    }
+    if (!binary) throw new NodeError('openchamber_missing', 'OpenChamber was installed on that machine but its command could not be found');
+    const running = await run(`curl -sf -o /dev/null --max-time 3 http://127.0.0.1:${port}/health && echo up || echo down`).catch(() => 'down');
+    if (running.trim() !== 'up') await startRemoteOpenChamber(run, { binPath: binary.binPath, port, bindHost: '127.0.0.1', password: null });
+    return binary.binPath;
+  };
+
+  const bySsh = async (destination: string, port: number, command: string | null, install: boolean, hub: HubIdentity) => {
+    const installed = install ? await ensureInstalled(destination, port, hub) : null;
+    const remoteCommand = (installed ?? command ?? 'openchamber').trim();
     if (!SAFE_REMOTE_COMMAND.test(remoteCommand)) throw new NodeError('invalid_command', 'The command may hold letters, digits, spaces and . / ~ @ : + = - _ only');
     const args = sshArgs(destination, controlDirectory, [], `${remoteCommand} connect-url --json --kind hub --port ${port}`);
     const output = await runSsh(args);
@@ -227,7 +247,7 @@ export function createNodeEnrollment({ hubIdentity, controlDirectory }: { hubIde
     switch (request.method) {
       case 'password': return byPassword(request.url, request.password, hub);
       case 'pairing': return byPairing(request.link, hub);
-      case 'ssh': return bySsh(request.destination, request.port, request.command, hub);
+      case 'ssh': return bySsh(request.destination, request.port, request.command, request.install, hub);
     }
   };
 

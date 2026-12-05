@@ -47,6 +47,7 @@ interface NodeState {
   projects: NodeProjectEntry[] | null;
   projectsReadAt: number;
   error: string | null;
+  errorCode: string | null;
   failures: number;
   checkedAt: number | null;
   timer: ReturnType<typeof setTimeout> | null;
@@ -67,6 +68,7 @@ export interface NodeView {
   reach: NodeReach;
   route: NodeRoute['kind'] | null;
   error: string | null;
+  errorCode: string | null;
   slots: NodeLiveStatus['slots'] | null;
   projects: NodeProjectEntry[] | null;
   checkedAt: string | null;
@@ -74,7 +76,8 @@ export interface NodeView {
 
 const routeLabel = (route: NodeRoute) => (route.kind === 'direct' ? new URL(route.url).host : `${route.destination} → 127.0.0.1:${route.port}`);
 
-export function createNodesHost({ registry, hubIdentity, controlDirectory, now = Date.now, logger = console, isBlocked }: {
+export function createNodesHost({ registry, hubIdentity, controlDirectory, installSpec, now = Date.now, logger = console, isBlocked }: {
+  installSpec: () => string;
   registry: NodeRegistry;
   hubIdentity: () => Promise<HubIdentity>;
   controlDirectory: string | null;
@@ -83,7 +86,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, now =
   isBlocked: () => boolean;
 }) {
   const states = new Map<string, NodeState>();
-  const enrollment = createNodeEnrollment({ hubIdentity, controlDirectory });
+  const enrollment = createNodeEnrollment({ hubIdentity, controlDirectory, installSpec });
   let closed = false;
   let changes: Promise<unknown> = Promise.resolve();
 
@@ -96,7 +99,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, now =
   const stateOf = (nodeId: string) => {
     let state = states.get(nodeId);
     if (!state) {
-      state = { reach: 'checking', route: null, routeIndex: null, status: null, projects: null, projectsReadAt: 0, error: null, failures: 0, checkedAt: null, timer: null, probing: null, connection: null };
+      state = { reach: 'checking', route: null, routeIndex: null, status: null, projects: null, projectsReadAt: 0, error: null, errorCode: null, failures: 0, checkedAt: null, timer: null, probing: null, connection: null };
       states.set(nodeId, state);
     }
     return state;
@@ -163,6 +166,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, now =
     }
     const token = await registry.tokenOf(nodeId);
     let lastError: string | null = null;
+    let lastCode: string | null = null;
     let refused = false;
     for (const [index, route] of node.routes.entries()) {
       try {
@@ -172,6 +176,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, now =
         state.routeIndex = index;
         state.status = result.status;
         state.error = null;
+        state.errorCode = null;
         state.failures = 0;
         state.checkedAt = now();
         if (result.status && token && now() - state.projectsReadAt >= PROJECTS_MAX_AGE_MS) {
@@ -186,6 +191,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, now =
         const code = failureCode(error);
         if (code === 'node_refused' || code === 'server_mismatch') refused = true;
         lastError = error instanceof Error ? error.message : String(error);
+        lastCode = code;
       }
     }
     state.reach = refused ? 'refused' : 'unreachable';
@@ -193,6 +199,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, now =
     state.routeIndex = null;
     state.status = null;
     state.error = lastError;
+    state.errorCode = lastCode;
     state.failures += 1;
     state.checkedAt = now();
     schedule(nodeId, Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** (state.failures - 1)));
@@ -223,6 +230,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, now =
       reach: state?.reach ?? 'checking',
       route: state?.route ?? null,
       error: state?.error ?? null,
+      errorCode: state?.errorCode ?? null,
       slots: state?.status?.slots ?? null,
       projects: state?.projects ?? null,
       checkedAt: state?.checkedAt ? new Date(state.checkedAt).toISOString() : null,

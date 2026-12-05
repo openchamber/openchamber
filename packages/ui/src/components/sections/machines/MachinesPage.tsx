@@ -7,10 +7,10 @@ import { toast } from '@/components/ui';
 import { useAgentSlots } from '@/hooks/useAgentSlots';
 import { useMachineList } from '@/hooks/useMachineList';
 import { useI18n } from '@/lib/i18n';
-import { MachineRequestError } from '@/lib/locations/nodes-api';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { AddMachineDialog } from './AddMachineDialog';
 import { MachineRow } from './MachineRow';
+import { machineRequestErrorText } from './machine-error';
 
 export function MachinesPage() {
   const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
@@ -41,6 +41,7 @@ function MachinesSettings() {
   const { t } = useI18n();
   const [adding, setAdding] = React.useState(false);
   const { machines, error, applyChange } = useMachineList();
+  const failureText = error ? machineRequestErrorText(t, error, 'settings.machines.loadFailed') : null;
 
   return (
     <SettingsPageLayout title={t('settings.machines.title')} description={t('settings.machines.description')} showSaveStatus>
@@ -49,10 +50,11 @@ function MachinesSettings() {
         settingsItem="machines.list"
         headerAction={<Button size="sm" onClick={() => setAdding(true)} data-settings-item="machines.add">{t('settings.machines.add.title')}</Button>}
       >
-        {error && (
-          <p role="status" className="typography-meta text-destructive" dir="auto">
-            {error instanceof MachineRequestError ? error.message : t('settings.machines.loadFailed')}
-          </p>
+        {failureText && (
+          <div role="status" className="typography-meta text-destructive">
+            <p dir="auto">{failureText.text}</p>
+            {failureText.diagnostic && <p className="whitespace-pre-wrap break-words text-muted-foreground" dir="ltr">{failureText.diagnostic}</p>}
+          </div>
         )}
         {machines === null && !error && <p className="typography-meta text-muted-foreground">{t('settings.machines.loading')}</p>}
         {machines?.length === 0 && <p className="typography-meta text-muted-foreground">{t('settings.machines.empty')}</p>}

@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { act } from 'react';
 import '@/stores/useDirectoryStore';
 
-test('shows the computed slot count and keeps an enrollment failure in the add dialog until retry succeeds', async () => {
+test('shows machine status and enrollment errors, and only requests SSH installation when selected', async () => {
   const browser = new Window({ url: 'http://localhost/' });
   const node = {
     id: 'node-test',
@@ -22,18 +22,34 @@ test('shows the computed slot count and keeps an enrollment failure in the add d
     projects: [{ directory: '/test', name: 'Tools', identity: 'example.com/team/tools', defaultBranch: 'main', worktrees: [] }],
     checkedAt: null,
   };
+  const offlineNode = { ...node, id: 'node-offline', name: 'Lab', reach: 'refused', error: 'The hub token expired', errorCode: 'node_refused' };
   let additions = 0;
+  let canLoadMachines = true;
+  const sshRequests: unknown[] = [];
   const fetchSettings = async (input: string, init?: RequestInit) => {
     const path = new URL(input, browser.location.href).pathname;
     if (path === '/api/config/settings') return Response.json({});
     if (path === '/api/openchamber/node/status') return Response.json({ slots: { total: 4, busy: 1, free: 3 } });
     if (path === '/api/openchamber/nodes' && init?.method === 'POST') {
+      if (additions >= 3 && typeof init.body === 'string') {
+        sshRequests.push(JSON.parse(init.body));
+        if (sshRequests.length === 1) return Response.json({ error: 'sh: custom-openchamber: not found', code: 'openchamber_missing' }, { status: 502 });
+        return Response.json({ error: 'ssh: Permission denied', code: 'ssh_failed' }, { status: 502 });
+      }
       expect(init.body).toBe(JSON.stringify({ method: 'pairing', link: 'workshop-link' }));
       additions += 1;
-      if (additions > 1) return Response.json({ node, updated: false }, { status: 201 });
+      if (additions === 3) return Response.json({ node, updated: false }, { status: 201 });
+      if (additions === 2) return Response.json({ error: 'The server sent a new error', code: 'future_code' }, { status: 400 });
       return Response.json({ error: 'The other computer did not answer', code: 'node_unreachable' }, { status: 503 });
     }
-    if (path === '/api/openchamber/nodes') return Response.json({ nodes: additions > 1 ? [node] : [] });
+    if (path === '/api/openchamber/nodes/node-offline/retry') {
+      return Response.json({ error: 'There is no such machine', code: 'node_not_found' }, { status: 404 });
+    }
+    if (path === '/api/openchamber/nodes') {
+      return canLoadMachines
+        ? Response.json({ nodes: additions >= 3 ? [node, offlineNode] : [] })
+        : Response.json({ error: 'Unexpected server failure', code: 'nodes_failed' }, { status: 500 });
+    }
     return Response.json({}, { status: 404 });
   };
   const globals = {
@@ -58,6 +74,7 @@ test('shows the computed slot count and keeps an enrollment failure in the add d
   const previous = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   Object.assign(globalThis, globals);
   const { createRoot } = await import('react-dom/client');
+  const { toast } = await import('@/components/ui');
   const { I18nProvider } = await import('@/lib/i18n');
   const { MachinesPage } = await import('./MachinesPage');
   const host = document.createElement('div');
@@ -68,6 +85,8 @@ test('shows the computed slot count and keeps an enrollment failure in the add d
     if (!button) throw new Error(`Missing button: ${label}`);
     await act(async () => button.click());
   };
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const dialogStatus = () => dialog()?.querySelector('[role="status"]');
   try {
     await act(async () => root.render(<I18nProvider><MachinesPage /></I18nProvider>));
     expect(host.textContent).toContain('No machines yet.');
@@ -78,14 +97,62 @@ test('shows the computed slot count and keeps an enrollment failure in the add d
     if (!link) throw new Error('Missing pairing link field');
     link.value = 'workshop-link';
     await click('Add');
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('The other computer did not answer');
+    expect(dialogStatus()?.textContent).toContain("Couldn't reach the machine.");
+    expect(dialogStatus()?.textContent).not.toContain('The other computer did not answer');
+    await click('Add');
+    expect(dialogStatus()?.textContent).toBe('The server sent a new error');
     await click('Add');
     expect(host.textContent).toContain('Workshop');
     expect(host.textContent).toContain('3 of 4 slots free');
+    expect(host.querySelector('[title="The hub token expired"]')?.textContent).toContain('The machine refused access.');
     const row = [...host.querySelectorAll('button')].find((item) => item.textContent?.includes('Workshop'));
     if (!row) throw new Error('Missing project expander');
     await act(async () => row.click());
     expect(host.textContent).toContain('example.com/team/tools');
+
+    await click('Add machine');
+    await click('SSH');
+    const destination = dialog()?.querySelector<HTMLInputElement>('input[name="destination"]');
+    const install = dialog()?.querySelector<HTMLElement>('[role="checkbox"][aria-label="Install OpenChamber there if needed"]');
+    const installHint = browser.document.querySelector('[role="dialog"] button[aria-label="More information"]');
+    if (!destination || !install || !installHint) throw new Error('Missing SSH options');
+    await act(async () => installHint.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(install.getAttribute('aria-checked')).toBe('false');
+    destination.value = 'user@workshop';
+    await click('Advanced');
+    const command = dialog()?.querySelector<HTMLInputElement>('input[name="command"]');
+    if (!command) throw new Error('Missing SSH command field');
+    command.value = 'custom-openchamber';
+    await click('Add');
+    expect(sshRequests).toEqual([{ method: 'ssh', destination: 'user@workshop', port: 3000, command: 'custom-openchamber' }]);
+    expect(dialogStatus()?.textContent).toContain("Couldn't find the OpenChamber command");
+    expect(dialogStatus()?.querySelector('.text-muted-foreground')?.textContent).toBe('sh: custom-openchamber: not found');
+
+    await act(async () => install.click());
+    await click('SSH');
+    expect(install.getAttribute('aria-checked')).toBe('true');
+    expect(command.closest('[hidden]')).not.toBeNull();
+    expect(dialog()?.textContent).not.toContain('OpenChamber must already run there.');
+    await click('Add');
+    expect(sshRequests[1]).toEqual({ method: 'ssh', destination: 'user@workshop', port: 3000, install: true });
+    expect(dialogStatus()?.textContent).toContain('The SSH command failed.');
+    expect(dialogStatus()?.querySelector('.text-muted-foreground')?.textContent).toBe('ssh: Permission denied');
+
+    await click('Cancel');
+    const actions = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Lab"]');
+    if (!actions) throw new Error('Missing machine actions');
+    await act(async () => actions.click());
+    const retry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'Retry');
+    if (!retry) throw new Error('Missing retry action');
+    await act(async () => retry.click());
+    const retryToast = toast.getToasts().at(-1);
+    if (!retryToast || !('title' in retryToast)) throw new Error('Missing retry error toast');
+    toast.dismiss(retryToast.id);
+    expect(retryToast.title).toBe('This machine is no longer listed. Add it again if you still need it.');
+
+    canLoadMachines = false;
+    await act(async () => root.render(<I18nProvider><MachinesPage key="load-failure" /></I18nProvider>));
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Couldn't complete the machine request. Try again.");
   } finally {
     await act(async () => root.unmount());
     browser.close();
