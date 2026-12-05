@@ -23,7 +23,14 @@ const styleString = (style?: React.CSSProperties): string => {
     .join('');
 };
 
-const applyPreStyles = (host: HTMLElement, wrap: boolean, codeStyle?: React.CSSProperties): void => {
+const renderCodeHtml = (
+  host: HTMLElement,
+  html: string,
+  preserveLineEndings: boolean,
+  wrap: boolean,
+  codeStyle?: React.CSSProperties,
+): void => {
+  host.innerHTML = preserveLineEndings ? html.replaceAll('\r', '&#13;') : html;
   const pre = host.querySelector('pre');
   if (pre) {
     pre.style.margin = '0';
@@ -50,6 +57,7 @@ interface HighlightedCodeProps {
   style?: React.CSSProperties;
   codeStyle?: React.CSSProperties;
   wrap?: boolean;
+  preserveLineEndings?: boolean;
 }
 
 export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
@@ -59,6 +67,7 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
   style,
   codeStyle,
   wrap = false,
+  preserveLineEndings = false,
 }) => {
   const { currentTheme } = useThemeSystem();
   const hostRef = React.useRef<HTMLDivElement>(null);
@@ -67,9 +76,9 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
   React.useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    host.innerHTML = getHighlightedCode(code, (language || 'text').toLowerCase()) ?? plainHtml(code);
-    applyPreStyles(host, wrap, codeStyle);
-  }, [code, language, wrap, codeStyle]);
+    const html = getHighlightedCode(code, (language || 'text').toLowerCase()) ?? plainHtml(code);
+    renderCodeHtml(host, html, preserveLineEndings, wrap, codeStyle);
+  }, [code, language, preserveLineEndings, wrap, codeStyle]);
 
   React.useEffect(() => {
     const host = hostRef.current;
@@ -78,13 +87,12 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
     let active = true;
     void highlightCode(code, (language || 'text').toLowerCase()).then((html) => {
       if (!active || !host || !html) return;
-      host.innerHTML = html;
-      applyPreStyles(host, wrap, codeStyle);
+      renderCodeHtml(host, html, preserveLineEndings, wrap, codeStyle);
     });
     return () => {
       active = false;
     };
-  }, [code, language, wrap, codeStyle]);
+  }, [code, language, preserveLineEndings, wrap, codeStyle]);
 
   return (
     <div

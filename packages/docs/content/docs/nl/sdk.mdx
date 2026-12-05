@@ -349,6 +349,8 @@ Met Code Mode van OpenCode aan roept de agent tools aan vanuit een kort script i
 
 Een extensie die alleen tools opmaakt, heeft geen pagina nodig. Zonder `panel.entry` verschijnt geen balkpictogram, alleen een kaart bij Instellingen → Extensies. Zonder pagina mag ze uitsluitend `tools` en `providerLogos` opgeven. Een Werkstatus-onderdeel, bestandseditor of schermvullende pagina met een eigen `entry` is de andere uitzondering, zoals hierboven beschreven.
 
+Voeg `"inputCode": { "field": "script", "language": "javascript" }` toe aan de toolregel om de invoer `script` als JavaScript met syntaxiskleuring te tonen. Gebruik de exacte naam van een invoerveld op het hoogste niveau. Ontbreekt de waarde, bestaat die alleen uit witruimte of is het geen tekst, dan verschijnt er geen codeblok. Met `"hideInputPreview": true` verbergt u de standaardvoorvertoning, ook als er geen code te tonen is. De tool en het model ontvangen dezelfde gegevens als voorheen.
+
 ### Een kaart voor één item
 
 Als een tool met één object antwoordt, zoals een issue, toont `output: "card"` het als een kaart in plaats van onbewerkte JSON. `card` bepaalt welk deel van de uitvoer waar komt:

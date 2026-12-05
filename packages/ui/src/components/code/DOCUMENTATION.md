@@ -27,3 +27,10 @@ Highlighted colours resolve through the host's `--md-syntax-*` CSS variables, so
 ### Why synchronous first paint and not effect-only highlighting
 
 Highlights runs on the main thread, so cached highlighted HTML can paint synchronously. Escaped plain code covers the interval before its import finishes.
+
+### Why the tool input preview encodes carriage returns
+
+The HTML parser turns raw CRLF into LF. `preserveLineEndings` encodes carriage
+returns in both the plain and highlighted HTML so the rendered code retains
+its line endings. Selection and copying still follow the browser's handling
+of block boundaries.

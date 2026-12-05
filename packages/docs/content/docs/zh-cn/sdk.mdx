@@ -349,6 +349,8 @@ host.onResolve(async ({ command, args }) => {
 
 只给工具定制样式的扩展根本不需要页面：不写 `panel.entry`，它就没有侧栏图标，只在 设置 → 扩展 里有一张卡片。没有页面时，它只能声明 `tools` 和 `providerLogos`，别的什么都不写。另一个例外是带自己 `entry` 的 Work Status 分区、文件编辑器或全屏页面，见上文。
 
+要将 `script` 输入显示为带语法高亮的 JavaScript，请在工具规则中添加 `"inputCode": { "field": "script", "language": "javascript" }`。请使用顶层输入字段的确切名称。字段缺失、值为空白或不是字符串时，不会显示代码块。添加 `"hideInputPreview": true` 可隐藏默认输入预览，即使没有可显示的代码。工具和模型收到的数据保持不变。
+
 ### 单个条目的卡片
 
 当工具返回单个对象（比如一个 issue）时，`output: "card"` 会把它绘制成卡片，而不是原始 JSON。`card` 指定输出的哪一部分放在哪里：
