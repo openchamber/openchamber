@@ -39,6 +39,18 @@ describe('getVisiblePermissionPatterns', () => {
 
     expect(getVisiblePermissionPatterns(['bunx eslint *', command], command)).toEqual(['bunx eslint *']);
   });
+
+  test('omits subcommand patterns already contained in a multiline or piped command', () => {
+    const command = "python3 - <<'PY' 2>&1 | head -20\nimport sys\nprint(sys.version)\nPY";
+
+    expect(getVisiblePermissionPatterns(["python3 - <<'PY' 2>&1", 'head -20'], command)).toEqual([]);
+  });
+
+  test('keeps a pattern that only appears inside a quoted argument', () => {
+    const command = "printf '%s\\n' 'echo from hook'";
+
+    expect(getVisiblePermissionPatterns(['echo from hook'], command)).toEqual(['echo from hook']);
+  });
 });
 
 describe('summarizePermission', () => {

@@ -28,7 +28,7 @@ const PERMISSION_BASH_CUSTOM_STYLE: React.CSSProperties = {
   padding: '0.5rem',
   fontSize: 'var(--text-meta)',
   lineHeight: '1.25rem',
-  background: 'color-mix(in srgb, var(--muted) 30%, transparent)',
+  background: 'transparent',
   borderRadius: '0.25rem',
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
@@ -72,7 +72,7 @@ const safetyKindLabelKey = (kind: string): I18nKey => SAFETY_KIND_LABEL_KEYS.get
 
 const useSourceShellCommand = (permission: PermissionRequest): string | undefined => {
   const directory = useChatTranscriptDirectory();
-  const source = permission.source?.type === 'tool' && !isShellAction(permission.action) ? permission.source : undefined;
+  const source = permission.source?.type === 'tool' ? permission.source : undefined;
   const messageID = source?.messageID;
   const callID = source?.id;
   const stored = useDirectorySync(
@@ -109,7 +109,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
   };
   const displayToolName = getToolDisplayName(toolName);
   const bashCommand = isBashTool
-    ? getMeta('command') || getMeta('cmd') || getMeta('script') || (permission.resources ?? []).join('\n')
+    ? getMeta('command') || getMeta('cmd') || getMeta('script') || sourceCommand || (permission.resources ?? []).join('\n')
     : '';
   const visiblePatterns = getVisiblePermissionPatterns(permission.resources, bashCommand);
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
@@ -163,7 +163,13 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
           )}
           {}
           {bashCommand && (
-            <div>
+            <ScrollableOverlay
+              outerClassName="max-h-48 rounded bg-muted/30"
+              className="overscroll-contain"
+              disableHorizontal
+              useScrollShadow
+              scrollShadowSize={16}
+            >
               <HighlightedCode
                 language="bash"
                 code={bashCommand}
@@ -171,7 +177,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                 codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
                 wrap
               />
-            </div>
+            </ScrollableOverlay>
           )}
         </>
       );
@@ -283,7 +289,13 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
           <div dir="auto" className="typography-meta text-muted-foreground mb-2">{description}</div>
         )}
         {!genericContent && sourceCommand && (
-          <div className="mb-2">
+          <ScrollableOverlay
+            outerClassName="mb-2 max-h-48 rounded bg-muted/30"
+            className="overscroll-contain"
+            disableHorizontal
+            useScrollShadow
+            scrollShadowSize={16}
+          >
             <HighlightedCode
               language="bash"
               code={sourceCommand}
@@ -291,7 +303,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
               codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
               wrap
             />
-          </div>
+          </ScrollableOverlay>
         )}
         {genericContent && (
           <div className="mb-2">

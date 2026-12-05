@@ -152,6 +152,8 @@ const PermissionDockRequest: React.FC<{
                         outerStyle={availableMaxHeight === undefined ? undefined : { maxHeight: Math.max(120, availableMaxHeight - 96) }}
                         className="overscroll-contain px-1.5"
                         disableHorizontal
+                        useScrollShadow
+                        scrollShadowSize={16}
                     >
                         <PermissionRequestContent permission={permission} />
                     </ScrollableOverlay>
