@@ -58,9 +58,10 @@ Scope reconciliation to the selected entity and Settings directory. Selecting
 another entity hydrates its form, and an older save completion must not replace
 its baseline. Agents keeps one baseline (the form as last read or written, and
 the stored entity) per selection, so a save of the agent the user left compares
-and writes against that agent's file, never the newly read one. Such a save
-writes the agent's form fields only: the permission editor belongs to the agent
-on screen, so its save runs only for that agent. When the agent is on screen, a
+and writes against that agent's file, never the newly read one. The permission
+editor is keyed by the selection and registers its save routine per selection,
+so a permission change queued on an agent the user has left is written to that
+agent by the editor instance it was made in. When the agent is on screen, a
 save advances its baseline only if the form still shows what was written. Coming
 back to an agent while its write is held reads the file before the write lands;
 leaving the baseline at that read lets the re-read after the write bring the form

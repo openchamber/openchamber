@@ -114,16 +114,15 @@ export const AgentsPage: React.FC = () => {
   const [isCreating, setIsCreating] = React.useState(false);
   const [storedAt, setStoredAt] = React.useState<{ legacy: boolean; path: string | null; source: AgentEntityEnvelope['source'] } | null>(null);
 
-  const permissionsSaveRef = React.useRef<(() => Promise<AutosaveResult>) | null>(null);
-  const registerPermissionsSave = React.useCallback(
-    (routine: (() => Promise<AutosaveResult>) | null) => {
-      permissionsSaveRef.current = routine;
-    },
-    [],
-  );
-
   const baselinesRef = React.useRef(new Map<string, Baseline>());
   const selectionKey = JSON.stringify([selectedAgentName, settingsDirectory, isNewAgent]);
+  const permissionsSavesRef = React.useRef(new Map<string, () => Promise<AutosaveResult>>());
+  const registerPermissionsSave = React.useCallback(
+    (routine: (() => Promise<AutosaveResult>) | null) => {
+      if (routine) permissionsSavesRef.current.set(selectionKey, routine);
+    },
+    [selectionKey],
+  );
   const selectionRef = React.useRef(selectionKey);
   selectionRef.current = selectionKey;
   const hydratedSelectionRef = React.useRef<string | null>(null);
@@ -294,7 +293,7 @@ export const AgentsPage: React.FC = () => {
     const agentName = selectedAgentName?.trim();
     if (isNewAgent || !agentName) return AUTOSAVE_UNCHANGED;
 
-    const permissionsSave = selectionRef.current === selectionKey ? permissionsSaveRef.current : null;
+    const permissionsSave = permissionsSavesRef.current.get(selectionKey);
     const permissionsResult = permissionsSave ? await permissionsSave() : AUTOSAVE_UNCHANGED;
     if (!saved || hydratedSelection !== selectionKey) return permissionsResult;
 
@@ -731,6 +730,7 @@ export const AgentsPage: React.FC = () => {
       {!isNewAgent && selectedAgent && (
         <div className="contents">
           <AgentPermissionsEditor
+            key={selectionKey}
             agent={selectedAgent}
             registerSave={registerPermissionsSave}
             requestSave={requestSave}
