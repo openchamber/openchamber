@@ -4,7 +4,9 @@
 
 This module owns Stats page presentation, calendar-range calculations and the
 in-memory report cache. `lib/opencode/session-stats` owns report requests and
-OpenCode project-ID resolution.
+OpenCode project-ID resolution. The History section shows the server's saved
+daily rollup (`packages/web/server/lib/usage-history`): this module owns how
+it is grouped, priced and drawn.
 
 ## Invariants
 
@@ -71,8 +73,47 @@ OpenCode project-ID resolution.
   only the rendered bar omits them. Output includes reasoning as model production.
 - Activity time runs left to right in every language because tooltip placement
   and keyboard navigation both measure from the left.
+- History follows the page's range and project. Its days are the history's
+  day keys compared with the viewer's local dates; an all-time range starts at
+  the first saved day. The project filter asks OpenCode which project the
+  selected folder belongs to, as the live report does, and shows the history
+  row listing that OpenCode project; until that answer arrives, or when it
+  fails, it matches the sidebar project's id. The Project grouping is hidden
+  while one project is selected.
+- Opening the page shows the saved history at once, then asks the server to
+  sync and shows the saved rows again, also after a sync that failed for some
+  projects, with the failure in the section's status line. A failed read keeps
+  what is shown. A runtime switch drops the history and the open page reads
+  it again from the new runtime; a run started for the old runtime stops at
+  its next step. VS Code has no OpenChamber server and shows no History
+  section. The History section stays on screen while the live report loads.
+- The project grouping names `global` "Without a project" and `chats` "Chats";
+  other keys take the sidebar project's label, else the folder name.
+- Usage OpenCode recorded outside any model (compaction) is its own group in
+  the provider and model groupings and part of its project in the project
+  grouping.
+- History cost is what OpenCode recorded. A model that recorded no cost but
+  used tokens (subscriptions) gets an estimate at API prices, shown with `≈`
+  and a hint, never added to the billed figure. The price is the provider's
+  own catalog price, else the price every models.dev entry of the same model
+  id agrees on; with no price or conflicting ones the tokens stay unpriced and
+  the hint says how many. The chart draws cost with estimates when any exists,
+  otherwise tokens.
 
 ## Decisions
+
+### Why estimates sit beside the billed cost and not in it
+
+A subscription reports `cost: 0`, so a billed total alone says a month of work
+was free. Adding an API-price figure into the same number would mix money
+spent with money that was never charged. The page shows both, the estimate
+marked, so each stays true.
+
+### Why the History section fetches the whole history once
+
+The saved rollup is small (one row per day, project and model), and the range
+and grouping change often. Filtering on the client keeps range switches
+instant; the server answers `from`/`to` for callers that want less.
 
 ### Why cached snapshots and not automatic rolling refreshes
 

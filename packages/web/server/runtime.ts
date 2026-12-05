@@ -107,6 +107,7 @@ import { createGoalPersistence } from './lib/session-goal/interruption.js';
 import { createContextObligatoryRuntime } from './lib/context-obligatory/runtime.js';
 import { createSessionWarmingRuntime } from './lib/session-warming/runtime.js';
 import { createSessionTodosRuntime } from './lib/session-todos/runtime.js';
+import { createUsageHistoryRuntime } from './lib/usage-history/runtime.js';
 import { isSpaceDirectory } from './lib/spaces/dispatcher.js';
 import { createTrackerRegistry } from './lib/trackers/registry.js';
 import { createTrackerSessionStatus } from './lib/trackers/session-status.js';
@@ -1453,6 +1454,9 @@ void sessionTodosRuntime.start().catch((error) => {
   console.warn('[session-todos] failed to start:', error?.message ?? error);
 });
 
+const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR] });
+usageHistoryRuntime.start();
+
 const chatDirectoryCleanupRuntime = createChatDirectoryCleanupRuntime({
   roots: [OPENCHAMBER_CHATS_DIR, path.join(OPENCHAMBER_DEFAULT_CONFIG_ROOT, 'chats')],
   createClient: () => openCodeSessionClient(''),
@@ -2067,17 +2071,20 @@ const browserControlBroker = createBrowserControlBroker({
   emitRequest: browserClientEvents.emitRequest,
 });
 
-const emitBrowserProviderResetEvent = ({ guestId, guestName }: BrowserProviderReset) => {
+const writeToUiSseClients = <Payload>(payload: Payload) => {
+  let delivered = 0;
   for (const client of uiOpenChamberEventClients) {
     try {
-      writeSseEvent(client, {
-        type: 'openchamber:browser-provider-reset',
-        properties: { guestId, guestName },
-      });
+      writeSseEvent(client, payload);
+      delivered += 1;
     } catch {
       uiOpenChamberEventClients.delete(client);
     }
   }
+  return delivered;
+};
+const emitBrowserProviderResetEvent = ({ guestId, guestName }: BrowserProviderReset) => {
+  writeToUiSseClients({ type: 'openchamber:browser-provider-reset', properties: { guestId, guestName } });
 };
 const browserControlRouter = createBrowserControlRouter({
   broker: browserControlBroker,
@@ -2094,18 +2101,7 @@ const browserControlRouter = createBrowserControlRouter({
 });
 
 const fileOpenRequester = createFileOpenRequester({
-  emit: (request) => {
-    let delivered = 0;
-    for (const client of uiOpenChamberEventClients) {
-      try {
-        writeSseEvent(client, { type: 'openchamber:file-open-request', properties: request });
-        delivered += 1;
-      } catch {
-        uiOpenChamberEventClients.delete(client);
-      }
-    }
-    return delivered;
-  },
+  emit: (request) => writeToUiSseClients({ type: 'openchamber:file-open-request', properties: request }),
 });
 
 const pluginNotificationEmitter = createPluginNotificationEmitter({
@@ -2185,18 +2181,7 @@ const openChamberControlService = createOpenChamberControlService({
   fileOpen: fileOpenRequester,
   projectContextRuntime,
   resolveProjectContextId: resolveMemoryProjectId,
-  showPlan: (request) => {
-    let delivered = 0;
-    for (const client of uiOpenChamberEventClients) {
-      try {
-        writeSseEvent(client, { type: 'openchamber:plan-open-request', properties: request });
-        delivered += 1;
-      } catch {
-        uiOpenChamberEventClients.delete(client);
-      }
-    }
-    return delivered;
-  },
+  showPlan: (request) => writeToUiSseClients({ type: 'openchamber:plan-open-request', properties: request }),
   isKnowledgeToolEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.agentKnowledgeToolEnabled !== false,
   isRenderToolEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.agentRenderToolEnabled !== false,
   isSecretToolEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.agentSecretToolEnabled !== false,
@@ -2288,6 +2273,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   contextObligatoryRuntime,
   sessionWarmingRuntime,
   sessionTodosRuntime,
+  usageHistoryRuntime,
   autoReviewRuntime,
   prWatchRuntime,
   extensionWaitsRuntime,
@@ -2850,6 +2836,7 @@ async function main(options: WebUiServerOptions = {}) {
     messageSearchRuntime,
     sessionWarmingRuntime,
     sessionTodosRuntime,
+    usageHistoryRuntime,
     scheduledWorktreeBridge,
     crypto,
     fs,
