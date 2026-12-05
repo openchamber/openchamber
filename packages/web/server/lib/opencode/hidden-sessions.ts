@@ -21,26 +21,42 @@ const hasSessionFields = (value: unknown): value is { id?: unknown } => value !=
 const optionalSession = <Session>(value: Session) => hasSessionFields(value) ? value : undefined;
 
 export const createHiddenSessionRegistry = () => {
-  const ids = new Set<unknown>();
+  const explicit = new Set<unknown>();
+  const learned = new Set<unknown>();
 
   const isHiddenRecord = <Record>(record: Record) => hasProperties(record) && hasProperties(record.metadata)
     && record.metadata.hidden === true && hiddenRecordSchema.safeParse(record).success;
-  const has = <SessionID, Record>(sessionID: SessionID, record?: Record) => ids.has(sessionID) || isHiddenRecord(record);
+  const isHidden = (sessionID: unknown) => explicit.has(sessionID) || learned.has(sessionID);
+  const has = <SessionID, Record>(sessionID: SessionID, record?: Record) => {
+    if (hasProperties(record) && hasProperties(record.metadata)) {
+      setLearned(sessionID, isHiddenRecord(record));
+    }
+    return isHidden(sessionID) || isHiddenRecord(record);
+  };
+  const setLearned = <SessionID>(sessionID: SessionID, hidden: boolean) => {
+    if (!sessionID) return;
+    if (hidden) learned.add(sessionID);
+    else learned.delete(sessionID);
+  };
   const learn = <Session>(sessions: Session[]) => {
     for (const session of sessions) {
       const fields = optionalSession(session);
-      if (isHiddenRecord(session) && fields?.id) ids.add(fields.id);
+      if (!fields?.id || !hasProperties(session) || !hasProperties(session.metadata)) continue;
+      setLearned(fields.id, isHiddenRecord(session));
     }
   };
   const visible = <Session>(sessions: Session[]) => {
     learn(sessions);
-    return sessions.filter((session) => !has(optionalSession(session)?.id, session));
+    return sessions.filter((session) => !isHidden(optionalSession(session)?.id));
   };
-  const visibleActive = <Value>(map: Record<string, Value>) => Object.fromEntries(Object.entries(map).filter(([id]) => !ids.has(id)));
+  const visibleActive = <Value>(map: Record<string, Value>) => Object.fromEntries(Object.entries(map).filter(([id]) => !isHidden(id)));
 
   return {
     add<SessionID>(sessionID: SessionID) {
-      if (sessionID) ids.add(sessionID);
+      if (sessionID) explicit.add(sessionID);
+    },
+    setHidden<SessionID>(sessionID: SessionID, hidden: boolean) {
+      setLearned(sessionID, hidden);
     },
     has,
     isHiddenPayload<Payload>(payload: Payload) {
@@ -48,12 +64,12 @@ export const createHiddenSessionRegistry = () => {
       if (!parsed.success) return false;
       const { type, data } = parsed.data;
       const recordId = data.info?.id ?? data.sessionID ?? data.id;
-      if (type.startsWith('session.') && recordId
-        && (isHiddenRecord({ metadata: data.metadata }) || isHiddenRecord({ metadata: data.info?.metadata }))) {
-        ids.add(recordId);
+      const metadata = data.metadata !== undefined ? data.metadata : data.info?.metadata;
+      if (type.startsWith('session.') && recordId && metadata !== undefined) {
+        setLearned(recordId, isHiddenRecord({ metadata }));
       }
-      if (ids.size === 0) return false;
-      return ids.has(data.sessionID) || ids.has(data.info?.id) || (type.startsWith('session.') && ids.has(data.id));
+      if (explicit.size === 0 && learned.size === 0) return false;
+      return isHidden(data.sessionID) || isHidden(data.info?.id) || (type.startsWith('session.') && isHidden(data.id));
     },
     filterSessionList<Body>(body: Body) {
       if (Array.isArray(body)) return visible(body);
@@ -61,7 +77,7 @@ export const createHiddenSessionRegistry = () => {
       return page.success ? { ...page.data, data: visible(page.data.data) } : body;
     },
     filterActive<Body>(body: Body) {
-      if (ids.size === 0) return body;
+      if (explicit.size === 0 && learned.size === 0) return body;
       const wrapped = activeAnswerSchema.safeParse(body);
       if (wrapped.success) return { ...wrapped.data, data: visibleActive(wrapped.data.data) };
       const bare = activeMapSchema.safeParse(body);

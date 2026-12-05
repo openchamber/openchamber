@@ -26,7 +26,7 @@ interface SessionIndexRuntimeOptions {
   getOpenCodeAuthHeaders: () => Record<string, string>;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeStatus'>;
   readArchiveOverlay: () => Promise<ArchiveOverlay>;
-  hiddenSessions: { add: (sessionID: string) => void; has: (sessionID: string) => boolean };
+  hiddenSessions: { add: (sessionID: string) => void; setHidden: (sessionID: string, hidden: boolean) => void; has: (sessionID: string) => boolean };
 }
 
 export const createSessionIndexRuntime = ({
@@ -58,7 +58,7 @@ export const createSessionIndexRuntime = ({
     },
     readArchiveOverlay,
     onEntry: (entry) => {
-      if (entry.hidden) hiddenSessions.add(entry.id);
+      hiddenSessions.setHidden(entry.id, entry.hidden);
     },
     onStale: () => {
       scheduleRebuild(connection, 0);
