@@ -1,3 +1,5 @@
+import type { IncomingHttpHeaders } from 'node:http';
+
 import type { Request, Response } from '../shared/http-contracts.js';
 
 const hubRequests = new WeakMap<object, string | null>();
@@ -5,13 +7,21 @@ const ownOriginClients = new WeakSet<Response>();
 
 export const OWN_ORIGIN = 'own';
 
-export const markHubRequest = (req: Request, hubServerId: string | null) => {
+export type HubCandidate = object & { headers: IncomingHttpHeaders };
+
+let hubIdentifier: ((req: HubCandidate) => Promise<boolean>) | null = null;
+
+export const markHubRequest = (req: HubCandidate, hubServerId: string | null) => {
   hubRequests.set(req, hubServerId);
+};
+
+export const setHubIdentifier = (identify: ((req: HubCandidate) => Promise<boolean>) | null) => {
+  hubIdentifier = identify;
 };
 
 export const hubServerIdOfRequest = (req: Request) => hubRequests.get(req) ?? null;
 
-export const isHubRequest = (req: Request) => hubRequests.has(req);
+export const isHubRequest = (req: HubCandidate) => hubRequests.has(req);
 
 type OriginRequest = object & { url?: string | undefined; originalUrl?: string | undefined };
 
@@ -39,4 +49,9 @@ export const withoutOwnOriginQuery = (requestUrl: string) => {
   params.delete('origin');
   const query = params.toString();
   return query ? `${requestUrl.slice(0, queryAt)}?${query}` : requestUrl.slice(0, queryAt);
+};
+
+export const wantsOwnState = async (req: HubCandidate & OriginRequest) => {
+  if (isOwnOriginRequest(req)) return true;
+  return hubIdentifier === null ? false : hubIdentifier(req).catch(() => false);
 };

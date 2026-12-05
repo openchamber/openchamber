@@ -1,6 +1,7 @@
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { spaceDirectoryHeaders, spaceIdOfDirectory, spaceRootDirectory } from '@/lib/spaces/space-route';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
+import { createProjectIdFromPath } from '@/lib/projectId';
 
 export type WorkLocation =
   | { kind: 'local'; directory: string; path: string }
@@ -33,6 +34,10 @@ export const directoryKeyOn = (location: WorkLocation, machinePath: string): str
   const path = machinePath.replace(/\\/g, '/');
   return `${nodeRootDirectory(location.nodeId)}${path.startsWith('/') ? path : `/${path}`}`;
 };
+
+export const machineProjectOf = (projectId: string, directory: string | null): { id: string; path: string } | null => (
+  directory && locationOf(directory).kind === 'node' && createProjectIdFromPath(directory) === projectId ? { id: projectId, path: directory } : null
+);
 
 export const machinePathOf = (directory: string): string => locationOf(directory).path;
 

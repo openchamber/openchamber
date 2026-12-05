@@ -11,11 +11,7 @@ export const isDirectoryOffline = (directory: string | null | undefined): boolea
   }
 };
 
-export const isDirectoryUnreachable = (directory: string | null | undefined): boolean => (
-  traitsOf(directory).liveness === 'nodes-mark' && isNodeUnreachable(nodeMarkOf(useNodesStore.getState().nodes, directory))
-);
-
-export const useDirectoryUnreachable = (directory: string | null | undefined): boolean => (
+const useDirectoryUnreachable = (directory: string | null | undefined): boolean => (
   useNodesStore((state) => traitsOf(directory).liveness === 'nodes-mark' && isNodeUnreachable(nodeMarkOf(state.nodes, directory)))
 );
 

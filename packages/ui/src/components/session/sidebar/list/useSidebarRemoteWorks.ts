@@ -7,7 +7,8 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useSidebarSpaces, useSpacesStore, type SpaceMark } from '@/lib/spaces/spaces-store';
-import { sidebarSectionActivityKey, type SessionSidebarBlock } from '../sessionSidebarRowModel';
+import { sidebarSectionActivityKey } from '../sessionSidebarRowModel';
+import type { SessionSidebarBlock } from '../sessionSidebarBlocks';
 import { machineSectionBlockId, machineSectionsOf, machineWorksOf, placeMachineSections, withMachineSectionsCollapsedByDefault, type MachineSection, type SidebarProjectMachine } from './machineProjects';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();

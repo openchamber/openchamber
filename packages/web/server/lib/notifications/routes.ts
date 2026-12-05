@@ -3,7 +3,7 @@ import type { JsonValue, SseWriter } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import type { createPushRuntime } from './push-runtime.js';
 import type { createSessionRuntime } from '../opencode/session-runtime.js';
-import { isOwnOriginRequest } from '../upstreams/own-origin.js';
+import { wantsOwnState } from '../upstreams/own-origin.js';
 import type { IncomingHttpHeaders } from 'node:http';
 
 interface NotificationRequest {
@@ -372,7 +372,8 @@ export const registerNotificationRoutes = (app: {
 
   app.get('/api/sessions/status', async (req, res) => {
     await ensureSessionWatcher();
-    const own = <Entry,>(records: Record<string, Entry>) => (isRemoteSession && isOwnOriginRequest(req)
+    const ownOnly = isRemoteSession !== undefined && await wantsOwnState(req);
+    const own = <Entry,>(records: Record<string, Entry>) => (ownOnly && isRemoteSession
       ? Object.fromEntries(Object.entries(records).filter(([sessionId]) => !isRemoteSession(sessionId)))
       : records);
     res.json({

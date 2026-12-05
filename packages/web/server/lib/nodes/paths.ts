@@ -50,14 +50,16 @@ export const createProjectIdFromKey = (projectPath: string) => {
   return `path_${Buffer.from(normalized, 'utf8').toString('base64url')}`;
 };
 
-const keyedPath = (nodeId: string, value: JsonValue | undefined) => {
-  if (!isString(value) || value.length === 0) return value;
+export const keyOnNode = (nodeId: string, value: string) => {
+  if (value.length === 0) return value;
   try {
     return nodeKeyOf(nodeId, value);
   } catch {
     return value;
   }
 };
+
+const keyedPath = (nodeId: string, value: JsonValue | undefined) => (isString(value) ? keyOnNode(nodeId, value) : value);
 
 const adaptLocation = (nodeId: string, location: JsonValue | undefined): JsonValue | undefined => {
   if (!isJsonObject(location)) return location;
@@ -79,18 +81,6 @@ const adaptLocation = (nodeId: string, location: JsonValue | undefined): JsonVal
 export const adaptSessionRecord = (nodeId: string, record: JsonValue): JsonValue => {
   if (!isJsonObject(record) || !('location' in record)) return record;
   return { ...record, location: adaptLocation(nodeId, record.location) };
-};
-
-const withKeyedDirectory = (nodeId: string, holder: JsonValue | undefined): JsonValue | undefined => (
-  isJsonObject(holder) && 'directory' in holder ? { ...holder, directory: keyedPath(nodeId, holder.directory) } : holder
-);
-
-export const adaptQueueAnswer = (nodeId: string, payload: JsonValue): JsonValue => {
-  if (!isJsonObject(payload)) return payload;
-  const adapted: JsonObject = { ...payload };
-  if (Array.isArray(payload.sessions)) adapted.sessions = payload.sessions.map((session) => withKeyedDirectory(nodeId, session) ?? null);
-  if (isJsonObject(payload.session)) adapted.session = withKeyedDirectory(nodeId, payload.session) ?? null;
-  return adapted;
 };
 
 const SESSION_CARRYING_EVENTS = new Set(['session.created', 'session.updated', 'session.moved', 'session.metadata.updated']);

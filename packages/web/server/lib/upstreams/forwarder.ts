@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { pipeline } from 'node:stream';
-import type { Duplex, Readable } from 'node:stream';
+import type { Duplex, Readable, Transform } from 'node:stream';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -180,6 +180,7 @@ export const MAX_ADAPTED_ANSWER_BYTES = 8 * 1024 * 1024;
 export interface ForwardOptions {
   body?: Buffer | null;
   adaptJson?: ((payload: JsonValue) => JsonValue) | null;
+  rewriteAnswer?: (() => Transform) | null;
 }
 
 interface ForwardTarget {
@@ -197,6 +198,7 @@ interface UpstreamAnswer {
 }
 
 const isJsonAnswer = (headers: IncomingHttpHeaders) => /^\s*application\/json\b/i.test(String(headers['content-type'] ?? ''));
+const isJsonOrLinesAnswer = (headers: IncomingHttpHeaders) => /^\s*application\/(?:json|x-ndjson)\b/i.test(String(headers['content-type'] ?? ''));
 
 const readCapped = (body: Readable, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
   const chunks: Buffer[] = [];
@@ -328,7 +330,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     res.end(text);
   };
 
-  const deliver = (upstream: UpstreamAnswer, res: Response, innerPath: string, adaptJson: ForwardOptions['adaptJson'], finish: (outcome: ForwardOutcome) => void, fail: (error: Error) => void) => {
+  const deliver = (upstream: UpstreamAnswer, res: Response, innerPath: string, { adaptJson, rewriteAnswer }: ForwardOptions, finish: (outcome: ForwardOutcome) => void, fail: (error: Error) => void) => {
     if (res.destroyed) {
       upstream.body.destroy();
       finish('done');
@@ -351,6 +353,12 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     }
     res.status(upstream.statusCode);
     applyResponseHeaders(upstream, res, innerPath);
+    if (rewriteAnswer && upstream.statusCode >= 200 && upstream.statusCode < 300 && isJsonOrLinesAnswer(upstream.headers)) {
+      res.removeHeader('content-length');
+      pipeline(upstream.body, rewriteAnswer(), res, () => {});
+      finish('done');
+      return;
+    }
     if (isEventStream(upstream)) {
       pipeEventStream(upstream.body, res);
       finish('done');
@@ -387,7 +395,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     res.on('close', onClientGone);
 
     upstreamRequest.on('response', (upstream: InsideResponse) => {
-      deliver({ statusCode: upstream.statusCode, headers: upstream.headers, body: upstream }, res, innerPath, options.adaptJson, finish, fail);
+      deliver({ statusCode: upstream.statusCode, headers: upstream.headers, body: upstream }, res, innerPath, options, finish, fail);
     });
     upstreamRequest.on('error', (error) => {
       if (res.destroyed) {
@@ -420,7 +428,7 @@ export function createUpstreamForwarder({ connections = null, requester = null, 
     const body = replaced ?? (hasBody(req) ? req : null);
     const { finish, fail } = settleOnce<ForwardOutcome>(resolve, reject);
     sender.request(id, { method: req.method ?? 'GET', path: `${innerPath}${search}`, headers, body }).then((answer) => {
-      deliver({ statusCode: answer.status, headers: answer.headers, body: answer.body }, res, innerPath, options.adaptJson, finish, fail);
+      deliver({ statusCode: answer.status, headers: answer.headers, body: answer.body }, res, innerPath, options, finish, fail);
     }, (error) => {
       if (res.destroyed) {
         finish('done');

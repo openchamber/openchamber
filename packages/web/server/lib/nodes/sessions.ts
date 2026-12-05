@@ -27,6 +27,7 @@ const SESSION_LIST_TIMEOUT_MS = 10_000;
 const MAX_SESSION_LIST_BYTES = 8 * 1024 * 1024;
 const KEY_PREFIX = 'node:';
 const NOT_ON_HUB_MEMORY = 10_000;
+const HUB_PROBE_MS = 1_500;
 
 const nextCursorSchema = z.string().min(1);
 const MACHINE_PATH = /^(?:\/|[A-Za-z]:\/)/;
@@ -60,10 +61,11 @@ const isRecord = (value: unknown): value is { [key: string]: unknown } => z.obje
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, hubHolds, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, readHubProjects, hubHolds, hubProbeMs = HUB_PROBE_MS, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
   readHubProjects: () => Promise<HubProject[]>;
   hubHolds: (sessionId: string) => Promise<boolean | null>;
+  hubProbeMs?: number;
   logger?: { warn?: (message: string) => void };
   now?: () => number;
 }) {
@@ -185,10 +187,26 @@ export function createNodeSessions({ host, readHubProjects, hubHolds, logger = c
   };
 
   const notOnHub = new Map<string, true>();
+  const probing = new Map<string, Promise<boolean | null>>();
+  const askHub = (sessionId: string) => {
+    const running = probing.get(sessionId);
+    if (running) return running;
+    const probe = new Promise<boolean | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), hubProbeMs);
+      timer.unref?.();
+      Promise.resolve().then(() => hubHolds(sessionId)).catch(() => null).then((onHub) => {
+        clearTimeout(timer);
+        resolve(onHub);
+      });
+    }).finally(() => { probing.delete(sessionId); });
+    probing.set(sessionId, probe);
+    return probe;
+  };
+
   const confirmHolder = async (sessionId: string) => {
     const holder = holderOf(sessionId);
     if (holder === null || notOnHub.has(sessionId)) return holder;
-    const onHub = await hubHolds(sessionId);
+    const onHub = await askHub(sessionId);
     if (onHub === null) return holder;
     if (onHub) {
       index.observeHostId(sessionId);

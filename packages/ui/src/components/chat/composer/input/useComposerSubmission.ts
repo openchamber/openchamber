@@ -55,7 +55,8 @@ import { buildOutgoingMessage, expandCommentSnippets } from '../../composer/subm
 import { buildCommandVariables, canRunCommand, findMagicPromptCommand, planLocalSlashCommand } from '../../composer/submit/slashCommands';
 import { refuseSpaceModel, stoppedSpaceText } from './refuseSpaceModel';
 import { stoppedSpaceOfTarget } from '@/lib/spaces/space-model-access';
-import { isDirectoryUnreachable } from '@/lib/locations/liveness';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { unavailableMachineOf } from '../state/machineTargetOptions';
 import { runSpaceAction } from '@/lib/spaces/space-repair';
 import { settleShownSpaceModel, toSendModel, type PendingSpaceSend } from '@/lib/spaces/space-send';
 import { useSendWhenSpaceReady } from '@/hooks/useSendWhenSpaceReady';
@@ -161,7 +162,7 @@ export function useComposerSubmission({
     const getSubmitErrorMessage = createComposerSubmitErrorMessage(t);
     const handleSubmit = async (options?: SubmitOptions) => {
         if (isMobileCommentOpen()) return;
-        if (newSessionDraftOpen && newSessionDraft.target !== 'chat' && isDirectoryUnreachable(newSessionDraft.directoryOverride)) return;
+        if (newSessionDraftOpen && newSessionDraft.target !== 'chat' && unavailableMachineOf(useNodesStore.getState().nodes, newSessionDraft.directoryOverride, '') !== null) return;
         if (options?.startedInDraft !== undefined && options.startedInDraft !== draftKey) return;
         if (largeTextPasteOffer && !options?.queuedOnly) return;
         const pendingQueueItem = options?.pendingQueueItem;

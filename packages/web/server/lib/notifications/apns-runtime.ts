@@ -560,7 +560,7 @@ export const createApnsRuntime = (deps: ApnsDependencies) => {
           await removeApnsTokenFromAllSessions(result.token);
         }
       }
-      return true;
+      return results.some((result) => isJsonObject(result) && result.ok === true);
     } catch (error) {
       console.warn('[APNs relay] request failed:', hasErrorProperties(error) ? describeRelayError(error) : String(error));
       return false;

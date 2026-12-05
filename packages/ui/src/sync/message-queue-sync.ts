@@ -35,6 +35,8 @@ export const subscribeMessageQueueSync = (runtimeKey: string): (() => void) => {
       for (const owner of upstreamOwners()) refreshOwner(owner);
     } else if (event.type === 'space-queue-stream') {
       refreshOwner(`space:${event.spaceId}`);
+    } else if (event.type === 'node-queue-stream') {
+      refreshOwner(`node:${event.nodeId}`);
     } else if (event.type === 'openchamber:message-queue.updated') {
       applyMessageQueueUpdatedEvent(event, runtimeKey);
     }

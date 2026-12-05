@@ -1137,7 +1137,9 @@ revision or a broadcast of one owner (`spaceId` or `nodeId` on
 `openchamber:message-queue.updated`, neither for the host) never clears or
 outdates another owner's sessions, and each owner's snapshot is read from its
 own server (`upstreamRootDirectory`), once when it first appears and again after
-a reconnect.
+a reconnect: the hub's stream, the machine's OpenCode stream
+(`openchamber:node-stream`) or the machine's control connection
+(`openchamber:node-queue-stream`), which carries the queue's broadcasts.
 
 The host also announces each step of a creation as
 `openchamber:space-progress`; the pipeline hands it to `sync-context.tsx`, which

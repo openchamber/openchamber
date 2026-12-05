@@ -21,6 +21,8 @@ import type { SessionMetadata } from '../openchamber-sessions/session-metadata-s
 import { createSpaceFetch } from '../spaces/space-fetch.js';
 import type { Application, ExpressFactory, Request, RequestHandler } from '../shared/http-contracts.js';
 import { readCappedText } from '../upstreams/event-sources.js';
+import { setHubIdentifier } from '../upstreams/own-origin.js';
+import type { HubCandidate } from '../upstreams/own-origin.js';
 import type { MergedSessionList } from '../upstreams/session-index.js';
 import { createNodeDispatcher } from './dispatcher.js';
 import { createNodeEventSources } from './events.js';
@@ -28,8 +30,8 @@ import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
-import { admittedSessionOf, createTurnPushGate, createViaRecorder, viaOf } from './push-rule.js';
-import type { Via } from './push-rule.js';
+import { admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliveryPatch, viaOf } from './push-rule.js';
+import type { ViaPatch } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
 
@@ -115,7 +117,7 @@ export const gateMachinePush = async (sessionId: string, remoteKey: string | nul
 
 export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readHubSession, getServerId, authenticateClientToken, readSessionMetadata, writeSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
   isSpaceSessionId?: (sessionId: string) => boolean;
-  authenticateClientToken: (token: string, req: Request) => Promise<ClientAuthentication>;
+  authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
   dataDir: string;
   version: string;
   readSettings: () => Promise<Settings>;
@@ -123,7 +125,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   readHubSession: (sessionId: string) => Promise<{ parentID?: string | null | undefined }>;
   getServerId: () => Promise<string | null>;
   readSessionMetadata: (sessionId: string) => Promise<Metadata>;
-  writeSessionMetadata: (sessionId: string, patch: { openchamber: { via: Via | { notified: 'machine' } } }) => Promise<Metadata>;
+  writeSessionMetadata: (sessionId: string, patch: ViaPatch) => Promise<Metadata>;
   globalEventHub: GlobalEventHub;
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
 }) {
@@ -198,36 +200,34 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
   });
 
-  const readNodeMetadata = async (nodeId: string, sessionId: string) => {
+  const readNodeMetadata = async (nodeId: string, sessionId: string, messageId: string) => {
     const answer = await host.request(nodeId, { path: `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`, headers: { accept: 'application/json' }, timeoutMs: METADATA_TIMEOUT_MS });
     if (answer.status !== 200) {
       answer.body.resume();
       throw new Error(`status ${answer.status}`);
     }
     const payload: JsonValue = JSON.parse(await readCappedText(answer.body, MAX_METADATA_BYTES));
-    return viaOf(z.object({ metadata: z.unknown() }).safeParse(payload).data?.metadata);
+    return viaOf(z.object({ metadata: z.unknown() }).safeParse(payload).data?.metadata, messageId);
   };
 
-  const markNode = async (nodeId: string, sessionId: string, notified: 'hub') => {
-    const body = Buffer.from(JSON.stringify({ patch: { openchamber: { via: { notified } } } }), 'utf8');
+  const markNode = async (nodeId: string, sessionId: string, messageId: string) => {
+    const body = Buffer.from(JSON.stringify({ patch: deliveryPatch(messageId, 'hub') }), 'utf8');
     const answer = await host.request(nodeId, { method: 'POST', path: `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`, headers: { 'content-type': 'application/json', accept: 'application/json' }, body, timeoutMs: METADATA_TIMEOUT_MS });
     answer.body.resume();
     if (answer.status !== 200) throw new Error(`status ${answer.status}`);
   };
 
-  const readLocalVia = async (sessionId: string) => viaOf(await readSessionMetadata(sessionId));
-
   const gatePush = createTurnPushGate({
     ownServerId: getServerId,
-    readLocalVia,
-    markLocal: async (sessionId, notified) => { await writeSessionMetadata(sessionId, { openchamber: { via: { notified } } }); },
+    readLocalVia: async (sessionId, messageId) => viaOf(await readSessionMetadata(sessionId), messageId),
+    markLocal: async (sessionId, messageId) => { await writeSessionMetadata(sessionId, deliveryPatch(messageId, 'machine')); },
     readNodeVia: readNodeMetadata,
     markNode,
     wait: sleep,
   });
 
   const viaRecorder = createViaRecorder({
-    writeVia: async (sessionId, via) => { await writeSessionMetadata(sessionId, { openchamber: { via } }); },
+    writeVia: async (sessionId, via) => { await writeSessionMetadata(sessionId, admissionPatch(await readSessionMetadata(sessionId), via.messageId, via.hub, Date.now())); },
   });
 
   const noTransit = createNoTransitGuard({
@@ -237,6 +237,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     },
     marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null,
   });
+
+  setHubIdentifier(noTransit.identify);
 
   const routeRemotes = (spaces: RequestHandler): RequestHandler => {
     const remotes = skipRemotesForHub((req, res, local) => spaces(req, res, () => {
@@ -252,6 +254,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   };
 
   const close = () => {
+    setHubIdentifier(null);
     events.close();
     publisher.close();
     unsubscribeStatus();

@@ -172,6 +172,7 @@ type TrackedItemsChangedEvent = { type: 'tracked-items-changed'; records: z.infe
 const eventStreamReadySchema = z.object({ connectionId: z.string().min(1).optional() });
 const sourceControlActivitySchema = z.object({ directory: z.string().min(1) });
 const spaceStreamConnectedSchema = z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
+const nodeQueueStreamConnectedSchema = z.object({ nodeId: z.string().regex(/^[0-9a-f]{12}$/), status: z.literal('connected') });
 
 type OpenChamberEvent =
   | AppearanceChangedEvent
@@ -192,6 +193,7 @@ type OpenChamberEvent =
   | { type: 'session-warming'; snapshot: SessionWarmingSnapshot }
   | { type: 'session-todos'; event: SessionTodosEvent }
   | { type: 'space-queue-stream'; spaceId: string }
+  | { type: 'node-queue-stream'; nodeId: string }
   | ScheduledTaskRanEvent
   | SessionCreatedEvent
   | WorktreeChangedEvent
@@ -471,6 +473,12 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:space-queue-stream') {
     const parsed = spaceStreamConnectedSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'space-queue-stream', spaceId: parsed.data.spaceId });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:node-queue-stream') {
+    const parsed = nodeQueueStreamConnectedSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'node-queue-stream', nodeId: parsed.data.nodeId });
     return;
   }
 

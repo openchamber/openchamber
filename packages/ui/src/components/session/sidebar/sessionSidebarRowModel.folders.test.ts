@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
-import { buildSessionSidebarRowModel, type SessionSidebarBlock, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry } from './sessionSidebarRowModel';
+import type { SessionSidebarBlock } from './sessionSidebarBlocks';
+import { buildSessionSidebarRowModel, type SessionSidebarRowModelArgs, type SessionSidebarTimelineEntry } from './sessionSidebarRowModel';
 import type { ProjectSection } from './projects/sessionProjectRender';
 import type { DirectoryOwner } from './sessions/sessionOwnership';
 import { getWorkFolderOwnerKey } from './sessions/sessionFolderIdentity';

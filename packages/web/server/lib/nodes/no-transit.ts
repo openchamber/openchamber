@@ -3,9 +3,10 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 
 import { isString } from '../event-stream/guards.js';
-import type { Request, RequestHandler } from '../shared/http-contracts.js';
+import type { RequestHandler } from '../shared/http-contracts.js';
 import { requestedDirectories } from '../upstreams/forwarder.js';
 import { isHubRequest, markHubRequest } from '../upstreams/own-origin.js';
+import type { HubCandidate } from '../upstreams/own-origin.js';
 import { isSpaceKey, isUnderNodesRoot, SESSION_ID_ROUTE } from './paths.js';
 
 const CLIENT_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
@@ -34,7 +35,7 @@ export const skipRemotesForHub = (remotes: RequestHandler): RequestHandler => (r
 };
 
 export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
-  hubOfToken: (token: string, req: Request) => Promise<{ hubServerId: string | null } | null>;
+  hubOfToken: (token: string, req: HubCandidate) => Promise<{ hubServerId: string | null } | null>;
   marksHub?: (method: string, pathname: string) => boolean;
 }) {
   const knownHubs = new Map<string, true>();
@@ -46,9 +47,19 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
     if (knownHubs.size > HUB_MEMORY) knownHubs.delete(knownHubs.keys().next().value ?? '');
   };
 
-  const middleware: RequestHandler = (req, res, next) => {
+  const identify = async (req: HubCandidate) => {
+    if (isHubRequest(req)) return true;
     const token = bearerOf(req);
-    if (token === null) {
+    if (token === null) return false;
+    const hub = await hubOfToken(token, req).catch(() => null);
+    if (!hub) return false;
+    remember(token);
+    markHubRequest(req, hub.hubServerId);
+    return true;
+  };
+
+  const middleware: RequestHandler = (req, res, next) => {
+    if (bearerOf(req) === null) {
       next();
       return;
     }
@@ -58,19 +69,13 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
       next();
       return;
     }
-    hubOfToken(token, req).then((hub) => {
-      if (!hub) {
-        next();
-        return;
-      }
-      remember(token);
-      markHubRequest(req, hub.hubServerId);
-      if (refused) {
+    void identify(req).then((isHub) => {
+      if (isHub && refused) {
         res.status(NO_TRANSIT.status).json({ error: NO_TRANSIT.message, code: NO_TRANSIT.code });
         return;
       }
       next();
-    }, () => next());
+    });
   };
 
   const guardUpgrade = (inner: UpgradeListener): UpgradeListener => (req, socket, head) => {
@@ -83,5 +88,5 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
     inner(req, socket, head);
   };
 
-  return { middleware, guardUpgrade };
+  return { middleware, guardUpgrade, identify };
 }

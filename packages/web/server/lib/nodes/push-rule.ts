@@ -6,42 +6,65 @@ import { hubServerIdOfRequest } from '../upstreams/own-origin.js';
 
 export const MACHINE_PUSH_WAIT_MS = 30_000;
 
-const viaSchema = z.object({
+export const MAX_TURN_MARKS = 20;
+
+const markSchema = z.object({
   hub: z.string().min(1),
-  messageId: z.string().nullish().catch(null),
   notified: z.enum(['hub', 'machine']).nullish().catch(null),
+  at: z.number().optional().catch(undefined),
 });
-const metadataSchema = z.object({ openchamber: z.object({ via: viaSchema.nullish().catch(null) }).passthrough().nullish().catch(null) }).passthrough();
+const metadataSchema = z.object({
+  openchamber: z.object({ via: z.record(z.string(), z.unknown()).nullish().catch(null) }).passthrough().nullish().catch(null),
+}).passthrough();
 
 export type Via = {
   hub: string;
-  messageId: string | null;
+  messageId: string;
   notified: 'hub' | 'machine' | null;
 };
 
-export const viaOf = <Metadata,>(metadata: Metadata): Via | null => {
+type MarkPatch = { hub?: string; notified?: 'hub' | 'machine' | null; at?: number } | null;
+export type ViaPatch = { openchamber: { via: { [messageId: string]: MarkPatch } } };
+
+const marksOf = <Metadata,>(metadata: Metadata) => {
   const parsed = metadataSchema.safeParse(metadata);
-  const via = parsed.success ? parsed.data.openchamber?.via : null;
-  return via ? { hub: via.hub, messageId: via.messageId ?? null, notified: via.notified ?? null } : null;
+  return (parsed.success ? parsed.data.openchamber?.via : null) ?? {};
 };
+
+export const viaOf = <Metadata,>(metadata: Metadata, messageId: string): Via | null => {
+  const mark = markSchema.safeParse(marksOf(metadata)[messageId]);
+  return mark.success ? { hub: mark.data.hub, messageId, notified: mark.data.notified ?? null } : null;
+};
+
+export const admissionPatch = <Metadata,>(metadata: Metadata, messageId: string, hub: string, now: number): ViaPatch => {
+  const via: ViaPatch['openchamber']['via'] = {};
+  const older = Object.entries(marksOf(metadata))
+    .filter(([id]) => id !== messageId)
+    .map(([id, mark]) => ({ id, at: markSchema.safeParse(mark).data?.at ?? 0 }))
+    .sort((left, right) => right.at - left.at);
+  for (const { id } of older.slice(MAX_TURN_MARKS - 1)) via[id] = null;
+  via[messageId] = { hub, notified: null, at: now };
+  return { openchamber: { via } };
+};
+
+export const deliveryPatch = (messageId: string, notified: 'hub' | 'machine'): ViaPatch => ({ openchamber: { via: { [messageId]: { notified } } } });
 
 export type PushDecision = 'send' | 'skip' | 'wait';
 
-export const decideTurnPush = ({ side, via, ownServerId, turnMessageId }: { side: 'hub' | 'machine'; via: Via | null; ownServerId: string | null; turnMessageId: string | null }): PushDecision => {
-  const carried = via !== null && via.messageId !== null && via.messageId === turnMessageId ? via : null;
-  if (side === 'hub') return carried !== null && ownServerId !== null && carried.hub === ownServerId && carried.notified === null ? 'send' : 'skip';
-  if (carried === null) return 'send';
-  return carried.notified === null ? 'wait' : 'skip';
+export const decideTurnPush = ({ side, via, ownServerId }: { side: 'hub' | 'machine'; via: Via | null; ownServerId: string | null }): PushDecision => {
+  if (side === 'hub') return via !== null && ownServerId !== null && via.hub === ownServerId && via.notified === null ? 'send' : 'skip';
+  if (via === null) return 'send';
+  return via.notified === null ? 'wait' : 'skip';
 };
 
 const NODE_KEY_PREFIX = 'node:';
 
 export interface TurnPushGateOptions {
   ownServerId: () => Promise<string | null>;
-  readLocalVia: (sessionId: string) => Promise<Via | null>;
-  markLocal: (sessionId: string, notified: 'machine') => Promise<void>;
-  readNodeVia: (nodeId: string, sessionId: string) => Promise<Via | null>;
-  markNode: (nodeId: string, sessionId: string, notified: 'hub') => Promise<void>;
+  readLocalVia: (sessionId: string, messageId: string) => Promise<Via | null>;
+  markLocal: (sessionId: string, messageId: string) => Promise<void>;
+  readNodeVia: (nodeId: string, sessionId: string, messageId: string) => Promise<Via | null>;
+  markNode: (nodeId: string, sessionId: string, messageId: string) => Promise<void>;
   wait: (ms: number) => Promise<void>;
   logger?: { warn?: (message: string) => void };
 }
@@ -51,30 +74,30 @@ const quiet = (logger: TurnPushGateOptions['logger'], what: string) => <Failure,
 };
 
 export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, wait, logger = console }: TurnPushGateOptions) {
-  const hubSide = async (nodeId: string, sessionId: string, turnMessageId: string | null) => {
+  const hubSide = async (nodeId: string, sessionId: string, messageId: string) => {
     let via: Via | null;
     try {
-      via = await readNodeVia(nodeId, sessionId);
+      via = await readNodeVia(nodeId, sessionId, messageId);
     } catch {
       return null;
     }
-    if (decideTurnPush({ side: 'hub', via, ownServerId: await ownServerId(), turnMessageId }) !== 'send') return null;
-    return () => markNode(nodeId, sessionId, 'hub').catch(quiet(logger, `could not mark a push for machine ${nodeId}`));
+    if (decideTurnPush({ side: 'hub', via, ownServerId: await ownServerId() }) !== 'send') return null;
+    return () => markNode(nodeId, sessionId, messageId).catch(quiet(logger, `could not mark a push for machine ${nodeId}`));
   };
 
-  const machineSide = async (sessionId: string, turnMessageId: string | null) => {
-    const decide = async () => decideTurnPush({ side: 'machine', via: await readLocalVia(sessionId).catch(() => null), ownServerId: null, turnMessageId });
+  const machineSide = async (sessionId: string, messageId: string) => {
+    const decide = async () => decideTurnPush({ side: 'machine', via: await readLocalVia(sessionId, messageId).catch(() => null), ownServerId: null });
     const first = await decide();
     if (first === 'send') return async () => undefined;
     if (first === 'skip') return null;
     await wait(MACHINE_PUSH_WAIT_MS);
     if (await decide() !== 'wait') return null;
-    return () => markLocal(sessionId, 'machine').catch(quiet(logger, 'could not mark a push sent here'));
+    return () => markLocal(sessionId, messageId).catch(quiet(logger, 'could not mark a push sent here'));
   };
 
   return async (sessionId: string, remoteKey: string | null, turnMessageId: string | null) => {
-    if (remoteKey === null) return machineSide(sessionId, turnMessageId);
-    if (remoteKey.startsWith(NODE_KEY_PREFIX)) return hubSide(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId, turnMessageId);
+    if (remoteKey === null) return turnMessageId === null ? async () => undefined : machineSide(sessionId, turnMessageId);
+    if (remoteKey.startsWith(NODE_KEY_PREFIX)) return turnMessageId === null ? null : hubSide(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId, turnMessageId);
     return async () => undefined;
   };
 }

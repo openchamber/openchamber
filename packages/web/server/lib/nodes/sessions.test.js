@@ -127,4 +127,20 @@ describe('createNodeSessions', () => {
     await sessions.mergeSessionList({ data: [] });
     expect(await sessions.confirmHolder('s1')).toBe(A);
   });
+
+  it('keeps the machine as holder when asking the hub throws at once or takes too long, and asks once for many requests', async () => {
+    const quiet = { warn: () => undefined };
+    const { host } = standIn({ lists: { [A]: [record('s1', '/a')] } });
+    const throwing = createNodeSessions({ host, hubHolds: () => { throw new Error('no port'); }, readHubProjects: async () => [], logger: quiet });
+    await throwing.mergeSessionList({ data: [] });
+    expect(await throwing.confirmHolder('s1')).toBe(A);
+
+    let asked = 0;
+    const stalled = createNodeSessions({ host, hubHolds: () => { asked += 1; return new Promise(() => undefined); }, hubProbeMs: 20, readHubProjects: async () => [], logger: quiet });
+    await stalled.mergeSessionList({ data: [] });
+    const started = Date.now();
+    expect(await Promise.all([stalled.confirmHolder('s1'), stalled.confirmHolder('s1'), stalled.confirmHolder('s1')])).toEqual([A, A, A]);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(asked).toBe(1);
+  });
 });

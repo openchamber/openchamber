@@ -35,6 +35,20 @@ describe('session runtime', () => {
     expect(runtime.getPendingBlockingRequestsSnapshot()).toEqual({});
   });
 
+  it('knows a downstream session from its first pending request or context reading, before any status', () => {
+    const runtime = createSessionRuntime({
+      writeSseEvent() {},
+      getNotificationClients: () => new Set(),
+      broadcastEvent: () => {},
+    });
+    runtimes.push(runtime);
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'perm-1', sessionID: 'remote-perm' } }, { spaceId: 'a1b2c3d4e5f6' });
+    runtime.processOpenCodeSsePayload({ type: 'form.created', properties: { form: { id: 'form-1', sessionID: 'remote-form' } } }, { spaceId: 'a1b2c3d4e5f6' });
+    runtime.processOpenCodeSsePayload({ type: 'message.updated', properties: { info: { sessionID: 'remote-context', role: 'assistant', tokens: { input: 10, output: 1 } } } }, { spaceId: 'a1b2c3d4e5f6' });
+    runtime.processOpenCodeSsePayload({ type: 'permission.asked', properties: { id: 'perm-2', sessionID: 'own' } });
+    expect(['remote-perm', 'remote-form', 'remote-context', 'own'].map(runtime.isRemoteSession)).toEqual([true, true, true, false]);
+  });
+
   it('keeps each session\'s latest context reading, unknown after a compaction, and drops a deleted session', () => {
     const runtime = createSessionRuntime({
       writeSseEvent() {},

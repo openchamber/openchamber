@@ -2111,8 +2111,14 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
 - A machine project with no match becomes a project of its own, id
   `createProjectIdFromPath(key)`, its name with the machine's name as a badge.
   `SessionSidebar.tsx` appends these after the registered projects. They sit in
-  one section per machine, "On <machine>", placed right after the projects
-  block and folded by default; a project leaves the section for the normal
+  one section per machine, "On <machine>", folded by default. The projects
+  block carries the sections (`groups`), and the row model places them: with
+  project grouping right after the project list, with time grouping right
+  under the Projects header, before the timeline rows, because there the
+  projects block is the whole timeline and a section after it ends up past
+  hundreds of rows. There the row before the first timeline row carries the
+  same hairline divider as the gap before a project header, so the timeline
+  rows read as the list's own and not as the last machine section's; a project leaves the section for the normal
   project list while one of its sessions is pinned or in work. The section's
   fold is stored inverted in the same set as other folds (present means open),
   so a new machine starts folded without a write. A section lists its projects

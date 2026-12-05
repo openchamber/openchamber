@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createNodeDispatcher } from './dispatcher.js';
+import { MAX_TRANSLATED_BODY_BYTES, createNodeDispatcher } from './dispatcher.js';
 import { BODY_PATH_FIELDS } from './path-fields.js';
 import { createProjectIdFromKey, nodeKeyOf } from './paths.js';
 
@@ -279,6 +279,64 @@ describe('queue answers', () => {
       machine.answer = null;
     }
   });
+
+  it('gives back a take answer larger than the hub would hold, so the taken items are not lost', async () => {
+    const directory = `directory=${encodeURIComponent(key('/Users/me/project'))}`;
+    const attachment = 'a'.repeat(12 * 1024 * 1024);
+    machine.answer = () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: 5, session: { sessionId: 'ses_q', directory: '/Users/me/project', items: [] }, item: { id: 'q1', attachments: [{ data: attachment }] } }) });
+    try {
+      const answer = await send(`/api/message-queue/sessions/ses_q/items/q1/take?${directory}`, { method: 'POST' });
+      expect(answer.status).toBe(200);
+      const taken = answer.json();
+      expect(taken.session.directory).toBe(key('/Users/me/project'));
+      expect(taken.item.attachments[0].data).toHaveLength(attachment.length);
+    } finally {
+      machine.answer = null;
+    }
+  });
+});
+
+describe('git batch answers', () => {
+  const directory = `directory=${encodeURIComponent(key('/Users/me'))}`;
+
+  it('asks for a machine\'s statuses by machine path and gives each line back under the key it was asked by', async () => {
+    machine.answer = (req, body) => {
+      const { directories } = JSON.parse(body.toString('utf8'));
+      return { status: 200, headers: { 'content-type': 'application/x-ndjson' }, body: directories.map((entry) => `${JSON.stringify({ directory: entry, isGitRepository: true, status: { files: [{ path: 'a.ts' }] } })}\n`).join('') };
+    };
+    try {
+      const asked = [key('/Users/me/a'), key('/Users/me/b')];
+      const answer = await send(`/api/git/status/batch?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directories: asked }) });
+      expect(JSON.parse(machine.seen[0].body.toString('utf8')).directories).toEqual(['/Users/me/a', '/Users/me/b']);
+      const lines = answer.text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      expect(lines.map((line) => line.directory)).toEqual(asked);
+      expect(lines[0].status.files[0].path).toBe('a.ts');
+    } finally {
+      machine.answer = null;
+    }
+  });
+
+  it('keys the projects and worktrees of a project batch', async () => {
+    machine.answer = (req) => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(req.url.startsWith('/api/git/projects')
+        ? { projects: [{ directory: '/Users/me/a', isGitRepository: true, root: '/Users/me/a' }] }
+        : { projects: [{ directory: '/Users/me/a', worktrees: [{ path: '/Users/me/a-wt', branch: 'b' }] }] }),
+    });
+    try {
+      for (const route of ['projects', 'project-worktrees']) {
+        const answer = await send(`/api/git/${route}?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directories: [key('/Users/me/a')] }) });
+        expect(JSON.parse(machine.seen[0].body.toString('utf8')).directories).toEqual(['/Users/me/a']);
+        const [project] = answer.json().projects;
+        expect(project.directory).toBe(key('/Users/me/a'));
+        if (route === 'projects') expect(project.root).toBe(key('/Users/me/a'));
+        else expect(project.worktrees[0].path).toBe(key('/Users/me/a-wt'));
+      }
+    } finally {
+      machine.answer = null;
+    }
+  });
 });
 
 describe('bodies', () => {
@@ -294,7 +352,7 @@ describe('bodies', () => {
     'POST /api/git/commit', 'POST /api/git/worktrees', 'POST /api/git/worktrees/validate', 'POST /api/git/worktrees/preview',
     'DELETE /api/git/worktrees', 'POST /api/git/worktrees/teardown', 'POST /api/git/worktrees/archives',
     'POST /api/git/validate-directory', 'POST /api/git/canonicalize-worktree-state', 'POST /api/git/status/batch',
-    'POST /api/git/integrate/plan', 'POST /api/git/integrate/abort',
+    'POST /api/git/integrate/plan', 'POST /api/git/integrate/abort', 'POST /api/git/projects', 'POST /api/git/project-worktrees',
   ].map((entry) => {
     const [method, pathname] = entry.split(' ');
     return { method, pathname, route: BODY_PATH_FIELDS.find((route) => route.method === method && route.pattern.test(pathname)) };
@@ -369,8 +427,10 @@ describe('bodies', () => {
     expect(machine.seen[0].body.toString('utf8')).toBe(text);
   });
 
-  it('answers 413 for a translated body over the limit', async () => {
-    const answer = await send(`/api/session?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/a'), pad: 'x'.repeat(1024 * 1024) }) });
+  it('keeps the body limit a route has on the hub: 50 MiB, 413 beyond', async () => {
+    const hunk = await send(`/api/git/apply-hunk?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: 'a.ts', patch: 'x'.repeat(2 * 1024 * 1024), action: 'stage' }) });
+    expect(hunk.status).toBe(200);
+    const answer = await send(`/api/session?${directory}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ directory: key('/a'), pad: 'x'.repeat(MAX_TRANSLATED_BODY_BYTES) }) });
     expect(answer.status).toBe(413);
     expect(machine.seen).toHaveLength(0);
   });

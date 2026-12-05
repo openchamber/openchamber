@@ -599,6 +599,11 @@ export const createSessionRuntime = <Client>({
   const processOpenCodeSsePayload = (input: JsonValue | undefined, { spaceId = null }: { spaceId?: string | null } = {}) => {
     const payload = eventFields(input);
     const properties = eventFields(payload?.properties);
+    if (spaceId) {
+      for (const sessionId of [properties?.sessionID, eventFields(properties?.info)?.sessionID, eventFields(properties?.form)?.sessionID].map(readRequestId)) {
+        if (sessionId) isolatedSessionIds.add(sessionId);
+      }
+    }
     processBlockingRequestPayload(input);
     if (payload?.type === 'session.compacted') {
       const sessionId = readRequestId(properties?.sessionID);

@@ -1,0 +1,53 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
+import { describe, expect, it } from 'vitest';
+
+import { createAnswerRewriter } from './answer-rewriter.js';
+
+const run = async (paths, chunks) => {
+  const out = [];
+  await pipeline(Readable.from(chunks.map((chunk) => Buffer.from(chunk))), createAnswerRewriter(paths, (value) => `/nodes/n${value}`), async function* collect(source) {
+    for await (const chunk of source) out.push(String(chunk));
+  });
+  return out.join('');
+};
+
+const splitEvery = (text, size) => {
+  const bytes = Buffer.from(text);
+  const chunks = [];
+  for (let at = 0; at < bytes.length; at += size) chunks.push(bytes.subarray(at, at + size));
+  return chunks;
+};
+
+describe('createAnswerRewriter', () => {
+  it('rewrites only the declared paths, however the answer is cut into chunks', async () => {
+    const answer = {
+      revision: 3,
+      session: { sessionId: 's', directory: '/repo', items: [{ text: 'see "/repo" \\ here', directory: '/not-me' }] },
+      sessions: [{ directory: '/a' }, { directory: '/b', note: 'é✓' }],
+      directory: '/root-level-stays',
+    };
+    const paths = [['session', 'directory'], ['sessions', '*', 'directory']];
+    for (const size of [1, 2, 3, 7, 1000]) {
+      const rewritten = JSON.parse(await run(paths, splitEvery(JSON.stringify(answer), size)));
+      expect(rewritten).toEqual({
+        ...answer,
+        session: { ...answer.session, directory: '/nodes/n/repo' },
+        sessions: [{ directory: '/nodes/n/a' }, { directory: '/nodes/n/b', note: 'é✓' }],
+      });
+    }
+  });
+
+  it('rewrites each line of a line-delimited answer', async () => {
+    const lines = `${JSON.stringify({ directory: '/a', status: { files: [{ path: 'x' }] } })}\n${JSON.stringify({ directory: '/b "q"', error: 'e' })}\n`;
+    const out = (await run([['directory']], splitEvery(lines, 5))).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    expect(out).toEqual([{ directory: '/nodes/n/a', status: { files: [{ path: 'x' }] } }, { directory: '/nodes/n/b "q"', error: 'e' }]);
+  });
+
+  it('leaves values that are not strings, and keys named like a path elsewhere', async () => {
+    const answer = { projects: [{ directory: '/p', root: null, worktrees: [{ path: '/w', head: 'h' }], status: { path: '/keep' } }] };
+    const out = JSON.parse(await run([['projects', '*', 'directory'], ['projects', '*', 'root'], ['projects', '*', 'worktrees', '*', 'path']], [JSON.stringify(answer)]));
+    expect(out).toEqual({ projects: [{ directory: '/nodes/n/p', root: null, worktrees: [{ path: '/nodes/n/w', head: 'h' }], status: { path: '/keep' } }] });
+  });
+});
