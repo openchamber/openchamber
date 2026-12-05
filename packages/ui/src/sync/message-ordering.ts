@@ -4,13 +4,29 @@ export const findMessageIndex = (messages: readonly Message[], messageID: string
   messages.findIndex((message) => message.id === messageID)
 )
 
-export const isSameCompletedCompaction = (a: Message, b: Message): boolean => {
-  if (a.role !== "compaction" || b.role !== "compaction" || a.status !== "completed" || b.status !== "completed") return false
-  const settlement = ({ reason, summary, model, cost, tokens }: typeof a) => JSON.stringify([
-    reason, summary, model?.providerID, model?.id, model?.variant, cost,
-    tokens?.input, tokens?.output, tokens?.reasoning, tokens?.cache.read, tokens?.cache.write,
-  ])
-  return settlement(a) === settlement(b)
+type Compaction = Extract<Message, { role: "compaction" }>
+
+const settlement = ({ status, reason, summary, model, cost, tokens, error }: Compaction) => JSON.stringify([
+  status, reason, summary, model?.providerID, model?.id, model?.variant, cost,
+  tokens?.input, tokens?.output, tokens?.reasoning, tokens?.cache.read, tokens?.cache.write,
+  error?.type, error?.message, error?.status,
+])
+
+export const findSettledCompactionTwin = (
+  settled: Message,
+  candidates: readonly Message[],
+  rest: readonly Message[] = [],
+): Message | undefined => {
+  if (settled.role !== "compaction" || settled.status === "running") return undefined
+  const key = settlement(settled)
+  const until = settled.time.created
+  const between = (started: number) => ({ time }: Message) => time.created > started && time.created < until
+  return candidates.find((candidate) => {
+    if (candidate.role !== "compaction" || settlement(candidate) !== key) return false
+    if (settled.status === "completed") return true
+    const started = candidate.time.created
+    return started <= until && !candidates.some(between(started)) && !rest.some(between(started))
+  })
 }
 
 export const insertMessageInEventOrder = <T extends Message>(messages: T[], message: T): number => {

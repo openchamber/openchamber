@@ -1,7 +1,7 @@
 import type { Message, Part } from "@/lib/opencode/model"
 import { confirmedOptimisticIDs, isPendingInboxMessage, mergeMessages, type OptimisticItem } from "./optimistic"
 import type { SessionMaterializationReason } from "./event-reducer"
-import { isSameCompletedCompaction } from "./message-ordering"
+import { findSettledCompactionTwin } from "./message-ordering"
 import { toolContentShellChars } from "@/lib/opencode/toolContentShells"
 import { withoutCachedTranscript } from "./transcript-cache"
 
@@ -333,8 +333,7 @@ function mergeMaterializedParts(
 }
 
 function settledCompactionTwin(existing: Message, incoming: readonly Message[], current: readonly Message[]): Message | undefined {
-  if (existing.role !== "compaction") return undefined
-  const twin = incoming.find((message) => isSameCompletedCompaction(message, existing))
+  const twin = findSettledCompactionTwin(existing, incoming, current)
   return twin && !current.some((message) => message.id === twin.id) ? twin : undefined
 }
 
