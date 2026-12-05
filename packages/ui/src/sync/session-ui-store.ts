@@ -1494,7 +1494,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       projectContextPins: options?.projectContextPins,
       lead: options?.lead === true ? true : undefined,
     }
-
+    setActiveSession("", "")
     set({
       newSessionDraft: nextDraft,
       currentSessionId: null,
