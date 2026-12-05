@@ -839,9 +839,9 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
                 <span className="min-w-0 whitespace-normal">{entry.action.label}</span>
               </button>
             ))}
-
-            {quickReplyGroup}
           </div>
+
+          {quickReplyGroup}
         </div>
       </div>,
       document.body

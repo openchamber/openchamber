@@ -835,6 +835,7 @@ describe('TextSelectionMenu render subscriptions', () => {
       await act(async () => dispatchFrameSelection(frame, { text: 'picked', anchor, rect: { top: 40, left: 80, width: 100, height: 20 } }));
       const button = document.querySelector<HTMLButtonElement>('[aria-label="Ship this"]');
       if (!button) throw new Error('Missing quick reply action');
+      expect(button.textContent).toBe('');
       await act(async () => button.click());
       const quotes = useInlineCommentDraftStore.getState().getDrafts(target);
       expect(quotes).toHaveLength(1);

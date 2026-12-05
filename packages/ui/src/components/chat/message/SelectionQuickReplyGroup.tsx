@@ -22,7 +22,9 @@ export function SelectionQuickReplyGroup({ mobile, getSelection, onSuccess }: Se
     />
   ));
 
-  if (mobile) return <>{buttons}</>;
+  if (mobile) {
+    return <div className="flex flex-wrap items-center gap-2 border-t border-[var(--interactive-border)] pt-2">{buttons}</div>;
+  }
 
   return (
     <>
