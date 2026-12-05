@@ -150,6 +150,14 @@ describe('an extension\'s OpenCode plugin on the guest routes', () => {
     expect(addGlobalEntry).not.toHaveBeenCalled();
   });
 
+  it('an approval checks the package on disk, not a listing read before the package changed', async () => {
+    const { install, approve, listing, packageRoot } = await harness();
+    await install();
+    expect((await listing()).guests[0].capabilities.requested).toEqual(['opencodePlugin']);
+    await writePackage(packageRoot, { id: 'teapot', plugin: false });
+    expect((await approve().expect(400)).body).toEqual({ error: 'invalid-request' });
+  });
+
   it('a package without a plugin has no button', async () => {
     const { app, root, state } = await harness();
     const other = path.join(root, 'plain');

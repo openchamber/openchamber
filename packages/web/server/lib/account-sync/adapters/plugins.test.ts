@@ -55,3 +55,42 @@ it('merges portable switches as a set and leaves machine-local paths in the owne
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+it('reports an incomplete scan when a synced plugin file became a symlink', async () => {
+  const root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? '/tmp', 'sync-plugins-link-'));
+  try {
+    const { adapter } = create(root);
+    const file = path.join(root, 'plugins', 'fixture.ts');
+    await writeFixtureFile(file, 'export default {};');
+    expect((await adapter.list()).scopes).toEqual([{ id: 'global', complete: true }]);
+    await fs.rm(file);
+    await fs.symlink(path.join(root, 'elsewhere.ts'), file);
+    const listing = await adapter.list();
+    expect(listing.items).toEqual([]);
+    expect(listing.scopes).toEqual([{ id: 'global', complete: false }]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it('removes a plugin ref listed in both global config files without blocking other changes', async () => {
+  const root = await fs.mkdtemp(path.join(process.env.TMPDIR ?? '/tmp', 'sync-plugins-twice-'));
+  try {
+    const { adapter, pluginSwitchStore } = create(root);
+    await fs.writeFile(path.join(root, 'opencode.json'), JSON.stringify({ plugin: ['twice-plugin', 'kept-plugin'] }));
+    await fs.writeFile(path.join(root, 'opencode.jsonc'), JSON.stringify({ plugin: ['twice-plugin'] }));
+    pluginSwitchStore.set('plugin:one', false);
+    const twice = await adapter.read('ref/twice-plugin');
+    const switches = await adapter.read('switches');
+    expect(await adapter.apply([
+      { type: 'delete', key: 'ref/twice-plugin', scope: 'global', expectedRevision: twice.revision },
+      { type: 'delete', key: 'switches', scope: 'global', expectedRevision: switches.revision },
+    ])).toEqual([
+      { key: 'ref/twice-plugin', result: 'applied', revision: null },
+      { key: 'switches', result: 'applied', revision: null },
+    ]);
+    expect((await adapter.list()).items.map((entry) => entry.key)).toEqual(['ref/kept-plugin']);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

@@ -93,12 +93,18 @@ function validateSkillName(skillName: string) {
   return SKILL_NAME_PATTERN.test(skillName);
 }
 
-function toFsPath(repoDir: string, repoRelPosixPath: string) {
-  const parts = String(repoRelPosixPath || '')
-    .split('/')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return path.join(repoDir, ...parts);
+async function selectedSkillDir(repoDir: string, repoRelPosixPath: string) {
+  let current = repoDir;
+  for (const part of repoRelPosixPath.split('/')) {
+    current = path.join(current, part);
+    const stat = await fs.promises.lstat(current).catch(() => null);
+    if (!stat) return { reason: 'SKILL.md not found in selected directory' };
+    if (!stat.isDirectory()) return { reason: 'Selected skill path is not a plain directory' };
+  }
+  const [root, resolved] = await Promise.all([fs.promises.realpath(repoDir), fs.promises.realpath(current)]);
+  const relative = path.relative(root, resolved);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return { reason: 'Selected skill path leaves the repository' };
+  return { dir: resolved };
 }
 
 async function ensureDir(dirPath: string) {
@@ -330,7 +336,12 @@ export async function installSkillsFromRepository({
         continue;
       }
 
-      const srcDir = toFsPath(tempBase, plan.skillDirPosix);
+      const selected = await selectedSkillDir(tempBase, plan.skillDirPosix);
+      if (!('dir' in selected)) {
+        skipped.push({ skillName: plan.skillName, reason: selected.reason });
+        continue;
+      }
+      const srcDir = selected.dir;
       const skillMdPath = path.join(srcDir, 'SKILL.md');
       if (!fs.existsSync(skillMdPath)) {
         skipped.push({ skillName: plan.skillName, reason: 'SKILL.md not found in selected directory' });

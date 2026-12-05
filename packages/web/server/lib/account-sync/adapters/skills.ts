@@ -101,7 +101,7 @@ export const createSkillsAdapter = (
     const listing = globalListing(items);
     const tree = await files.list();
     return {
-      ...listing,
+      scopes: [{ id: 'global', complete: tree.scopes.every((scope) => scope.complete) }],
       items: [...listing.items, ...tree.items.filter((entry) => {
         const [name] = logicalKeyComponents(entry.key);
         return name !== undefined && !protectedNames.has(name);

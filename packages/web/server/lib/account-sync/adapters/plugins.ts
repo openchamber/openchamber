@@ -40,7 +40,7 @@ export const createPluginsAdapter = ({ dataDir, openCodeConfigDir, pluginSwitchS
     async list() {
       const entries = globalListing(items());
       const tree = await files.list();
-      return { ...entries, items: [...entries.items, ...tree.items] };
+      return { scopes: [{ id: 'global', complete: tree.scopes.every((scope) => scope.complete) }], items: [...entries.items, ...tree.items] };
     },
     read: async (key) => key === KEY || key.startsWith('ref/') ? readLibraryItem(items(), key) : files.read(key),
     async apply(ops) {

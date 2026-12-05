@@ -360,6 +360,12 @@ export const cloneGitRepository = async (source: string, dest: string, { gitBina
       if (!fetched.ok) return { ok: false, code: isGitAuthFailure(fetched.stderr) ? 'clone-auth-failed' : 'clone-failed' };
       const head = await runGit(['-C', dest, 'rev-parse', 'FETCH_HEAD'], { ...local, capture: true });
       if (!head.ok || head.stdout.trim() !== commit) return { ok: false, code: 'clone-failed' };
+      const trusted = await runGit([...network.args, '-C', dest, 'fetch', '--no-tags', '--', source, ref ?? 'HEAD'], {
+        ...local, env: network.env, baseEnv: network.baseEnv,
+      });
+      if (!trusted.ok) return { ok: false, code: isGitAuthFailure(trusted.stderr) ? 'clone-auth-failed' : 'clone-failed' };
+      const reachable = await runGit(['-C', dest, 'merge-base', '--is-ancestor', commit, 'FETCH_HEAD'], local);
+      if (!reachable.ok) return { ok: false, code: 'clone-failed' };
       const checkout = await runGit(['-C', dest, 'checkout', '--quiet', '--detach', commit], local);
       return checkout.ok ? { ok: true } : { ok: false, code: 'clone-failed' };
     } finally {

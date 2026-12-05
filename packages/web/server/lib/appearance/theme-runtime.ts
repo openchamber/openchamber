@@ -399,7 +399,8 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
       const { name: filename, image } = background;
       const reference = image && document ? themeBackgroundImage(document) : current?.imageName;
       if (!BACKGROUND_IMAGE.name.test(filename) || filename.includes(':') || reference !== filename) throw new ThemeImportStorageError('invalid', 400);
-      if ([...themes].some(([key, theme]) => key !== id && theme.imageName?.toLowerCase() === filename.toLowerCase())) throw new ThemeImportStorageError('conflict', 409);
+      const shared = [...themes].some(([key, theme]) => key !== id && theme.imageName?.toLowerCase() === filename.toLowerCase());
+      if (shared && !image) throw new ThemeImportStorageError('conflict', 409);
       if (image) {
         if (image.length > BACKGROUND_IMAGE.maxBytes || !BACKGROUND_IMAGE.sniff(image)) throw new ThemeImportStorageError('invalid', 400);
         const existing = await fsPromises.lstat(path.join(themesDir, filename)).catch((error: Error) => {
@@ -409,7 +410,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
         if (existing) {
           if (!existing.isFile() || existing.size > BACKGROUND_IMAGE.maxBytes) throw new ThemeImportStorageError('conflict', 409);
           replaced = await fsPromises.readFile(path.join(themesDir, filename));
-          if (current?.imageName !== filename && !replaced.equals(image)) throw new ThemeImportStorageError('conflict', 409);
+          if ((shared || current?.imageName !== filename) && !replaced.equals(image)) throw new ThemeImportStorageError('conflict', 409);
         }
         await fsPromises.mkdir(themesDir, { recursive: true });
         await packages.writeAtomically(filename, image);
