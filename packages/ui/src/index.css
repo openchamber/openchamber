@@ -2313,13 +2313,13 @@ diffs-container {
   content: '';
   position: absolute;
   z-index: 1;
-  inset-block: 1px;
+  inset-block: 0;
   inline-size: 1.25rem;
   pointer-events: none;
 }
 
 .markdown-content [data-streamdown="table-wrapper"][data-chat-table="true"][data-table-overflow-start="true"] > .overlay-scrollbar-wrapper::before {
-  inset-inline-start: 1px;
+  inset-inline-start: 0;
   background-image: linear-gradient(to right, var(--surface-elevated), transparent);
 }
 
@@ -2328,7 +2328,7 @@ diffs-container {
 }
 
 .markdown-content [data-streamdown="table-wrapper"][data-chat-table="true"][data-table-overflow-end="true"] > .overlay-scrollbar-wrapper::after {
-  inset-inline-end: 1px;
+  inset-inline-end: 0;
   background-image: linear-gradient(to right, transparent, var(--surface-elevated));
 }
 
