@@ -1302,6 +1302,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ['connect link', 'qr code', 'public url', 'remote access'],
     isAvailable: (ctx) => !ctx.isVSCode && !ctx.enterpriseMode,
   },
+  { id: 'account.signin', page: 'account', titleKey: 'settings.account.section.account', keywords: ['sign in', 'sign out', 'login', 'logout', 'profile', 'openchamber.dev'], isAvailable: (ctx) => !ctx.isVSCode && ctx.accountsAvailable },
   {
     id: 'notifications.delivery',
     page: 'notifications',
@@ -1444,8 +1445,8 @@ const CHANGE_REQUEST_SEARCH_NOUNS = {
   change: ['change', 'code review', 'patchset'],
 } satisfies Record<ChangeRequestTerm, string[]>;
 
+const notInVSCode = (ctx: SettingsSearchAvailabilityContext) => !ctx.isVSCode;
 function sourceControlSearchItems(providers: readonly SourceControlProviderDescriptor[]): SettingsSearchItem[] {
-  const notInVSCode = (ctx: SettingsSearchAvailabilityContext) => !ctx.isVSCode;
   return providers.flatMap((descriptor) => {
     const term = descriptor.terminology.changeRequest;
     const id = `integrations.source-control.${descriptor.id}`;
@@ -1481,7 +1482,6 @@ function sourceControlSearchItems(providers: readonly SourceControlProviderDescr
 }
 
 function trackerSearchItems(trackers: readonly TrackerDescriptor[]): SettingsSearchItem[] {
-  const notInVSCode = (ctx: SettingsSearchAvailabilityContext) => !ctx.isVSCode;
   return trackers.flatMap((descriptor) => {
     const search = trackerPresentation(descriptor.id).settingsSearch;
     if (!search) return [];

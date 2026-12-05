@@ -76,6 +76,14 @@ export const useEnterprisePolicyStore = create<EnterprisePolicyStoreState>()((se
   },
 }));
 
+export const readEnterpriseModeNow = async (): Promise<boolean | null> => {
+  try {
+    return (await fetchEnterprisePolicy())?.enterpriseMode ?? false;
+  } catch {
+    return null;
+  }
+};
+
 export const useJevBlockedByEnterprise = (): boolean => {
   const enterpriseMode = useEnterpriseMode();
   const jevAvailable = useRoutingStore((state) => state.jevAvailable);

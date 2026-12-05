@@ -1,0 +1,81 @@
+import express from 'express';
+import { z } from 'zod';
+
+import type { Application, Request, Response } from '../shared/http-contracts.js';
+import { AccountUnavailableError, type OpenChamberAccountRuntime } from './runtime.js';
+
+const BASE = '/api/openchamber-account';
+
+const signInBodySchema = z.object({ installId: z.string().trim().min(8).max(128).nullish() }).catch({ installId: null });
+const accountIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
+
+const ENTERPRISE_ERROR = 'Enterprise mode turns OpenChamber accounts off on this server.';
+
+const refusal = (res: Response<unknown>, error: Error, fallback: string) => {
+  if (error instanceof AccountUnavailableError) {
+    switch (error.reason) {
+      case 'enterprise_mode':
+        return res.status(403).json({ error: ENTERPRISE_ERROR, code: 'enterprise_mode' });
+      case 'not_launched':
+        return res.status(404).json({ error: 'OpenChamber accounts are not available in this build.', code: 'not_launched' });
+      case 'not_enabled':
+        return res.status(503).json({ error: 'The account service does not take sign-ins yet.', code: 'not_enabled' });
+      case 'unreachable':
+        return res.status(502).json({ error: 'The account service could not be reached.', code: 'unreachable' });
+    }
+  }
+  console.warn('[openchamber-account]', fallback, error.message);
+  return res.status(500).json({ error: fallback });
+};
+
+const accountIdOf = (req: Request) => {
+  const parsed = accountIdSchema.safeParse(req.params.accountId);
+  return parsed.success ? parsed.data : null;
+};
+
+export const registerOpenChamberAccountRoutes = (app: Application, runtime: OpenChamberAccountRuntime) => {
+  app.get(`${BASE}/status`, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(runtime.status());
+  });
+
+  app.post(`${BASE}/refresh`, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(await runtime.refresh());
+  });
+
+  app.post(`${BASE}/sign-in`, express.json({ limit: '4kb' }), async (req, res) => {
+    try {
+      const { installId } = signInBodySchema.parse(req.body);
+      return res.json(await runtime.startSignIn({ installId: installId ?? null }));
+    } catch (error) {
+      return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Sign-in could not start');
+    }
+  });
+
+  app.delete(`${BASE}/sign-in`, (_req, res) => {
+    runtime.cancelSignIn();
+    return res.json(runtime.status());
+  });
+
+  app.post(`${BASE}/accounts/:accountId/sign-out`, async (req, res) => {
+    const accountId = accountIdOf(req);
+    if (!accountId) return res.status(400).json({ error: 'Unknown account' });
+    try {
+      return res.json(await runtime.signOut(accountId));
+    } catch (error) {
+      return refusal(res, error instanceof Error ? error : new Error(String(error)), 'Sign-out failed');
+    }
+  });
+
+  app.get(`${BASE}/accounts/:accountId/avatar`, (req, res) => {
+    const accountId = accountIdOf(req);
+    const avatar = accountId ? runtime.avatar(accountId) : null;
+    if (!avatar) return res.status(404).end();
+    res.setHeader('Content-Type', avatar.contentType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'");
+    return res.end(avatar.bytes);
+  });
+};

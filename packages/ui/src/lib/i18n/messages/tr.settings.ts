@@ -1,3 +1,4 @@
+import { accountSettingsI18n } from './account-settings.i18n';
 import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
 import { settingsLayoutI18n } from './settings-layout.i18n';
 import { mobileAppSettingsI18n } from './mobile-app-settings.i18n';
@@ -2854,6 +2855,7 @@ export const settingsDict = {
   ...guestIntegrationsI18n.tr,
   ...customProviderPricesI18n.tr,
   ...extensionsSettingsI18n.tr,
+  ...accountSettingsI18n.tr,
   ...settingsLayoutI18n.tr,
   ...desktopServerSettingsI18n.tr,
   ...mobileAppSettingsI18n.tr,

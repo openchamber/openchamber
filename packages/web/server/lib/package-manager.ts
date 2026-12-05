@@ -86,7 +86,7 @@ function sanitizeInstallScope(scope: string) {
   return 'web';
 }
 
-function getOrCreateInstallId(scope = 'web') {
+export function getOrCreateInstallId(scope = 'web') {
   const configDir = getOpenChamberConfigDir();
   const normalizedScope = sanitizeInstallScope(scope);
   const idPath = path.join(configDir, `install-id-${normalizedScope}`);

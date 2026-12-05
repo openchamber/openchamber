@@ -43,7 +43,7 @@ afterAll(() => {
 const WEB: SettingsSearchAvailabilityContext = {
   isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
   isDesktopLocalOrigin: false, isMac: false, isWindows: false, isLinux: false,
-  routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false,
+  routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false, accountsAvailable: false,
 };
 
 const render = (node: React.ReactNode, ctx: SettingsSearchAvailabilityContext | null = WEB) => renderToStaticMarkup(

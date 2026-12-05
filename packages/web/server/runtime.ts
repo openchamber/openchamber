@@ -108,6 +108,8 @@ import { createContextObligatoryRuntime } from './lib/context-obligatory/runtime
 import { createSessionWarmingRuntime } from './lib/session-warming/runtime.js';
 import { createSessionTodosRuntime } from './lib/session-todos/runtime.js';
 import { createUsageHistoryRuntime } from './lib/usage-history/runtime.js';
+import { startServerAccountRuntime } from './lib/openchamber-account/server.js';
+import { registerOpenChamberAccountRoutes } from './lib/openchamber-account/routes.js';
 import { isSpaceDirectory } from './lib/spaces/dispatcher.js';
 import { createTrackerRegistry } from './lib/trackers/registry.js';
 import { createTrackerSessionStatus } from './lib/trackers/session-status.js';
@@ -1456,6 +1458,7 @@ void sessionTodosRuntime.start().catch((error) => {
 
 const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR] });
 usageHistoryRuntime.start();
+const openChamberAccountRuntime = startServerAccountRuntime({ dataDir: OPENCHAMBER_DATA_DIR, appVersion: OPENCHAMBER_VERSION, broadcast: broadcastOpenChamberUiEvent });
 
 const chatDirectoryCleanupRuntime = createChatDirectoryCleanupRuntime({
   roots: [OPENCHAMBER_CHATS_DIR, path.join(OPENCHAMBER_DEFAULT_CONFIG_ROOT, 'chats')],
@@ -2274,6 +2277,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   sessionWarmingRuntime,
   sessionTodosRuntime,
   usageHistoryRuntime,
+  openChamberAccountRuntime,
   autoReviewRuntime,
   prWatchRuntime,
   extensionWaitsRuntime,
@@ -2791,6 +2795,7 @@ async function main(options: WebUiServerOptions = {}) {
   relayServiceInstance = relayService;
   relayService.registerRoutes(app, server);
   registerSharePageRoutes(app, sharePagesRuntime);
+  registerOpenChamberAccountRoutes(app, openChamberAccountRuntime);
   registerReceivedPageRoutes(app, receivedPagesRuntime);
 
   registerBrowserControlRoutes(app, { express, broker: browserControlBroker, preferredClient: browserClientEvents.preferredClient });

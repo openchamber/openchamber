@@ -24,6 +24,7 @@ import type { SyncEvent } from './opencode/events';
 import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
 import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
+import { accountChangedPropertiesSchema, type AccountChanged } from './account/status';
 
 type ScheduledTaskRanEvent = {
   type: 'scheduled-task-ran';
@@ -207,7 +208,8 @@ type OpenChamberEvent =
   | ReceivedPageChangedEvent
   | SessionFoldersChangedEvent
   | SessionDraftsChangedEvent
-  | AgentMemoryChangedEvent;
+  | AgentMemoryChangedEvent
+  | ({ type: 'account-changed' } & AccountChanged);
 type Listener = (event: OpenChamberEvent) => void;
 
 const worktreeChangedPropertiesSchema = z.object({
@@ -397,6 +399,12 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:source-control.activity') {
     const parsed = sourceControlActivitySchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'source-control-activity', directory: parsed.data.directory });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account.changed') {
+    const parsed = accountChangedPropertiesSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'account-changed', ...parsed.data });
     return;
   }
 

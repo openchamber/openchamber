@@ -10,6 +10,7 @@ import { SHARE_DOCUMENT_FILE, shareDocumentPlugin } from './vite-share-document'
 import { localeSlicesPlugins } from './vite-locale-slices';
 import { oneByteChunksPlugin } from './vite-one-byte-chunks';
 import { preloadAppGraph } from './vite-preload-app-graph';
+import { PRODUCTION_ACCOUNT_API_URL, resolveAccountApiUrl } from './server/lib/openchamber-account/endpoint';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'));
@@ -120,6 +121,8 @@ export default defineConfig({
     'process.env': {},
     global: 'globalThis',
     __APP_VERSION__: JSON.stringify(packageJson.version),
+    'import.meta.env.OPENCHAMBER_ACCOUNT_API_URL': JSON.stringify(resolveAccountApiUrl(process.env) ?? ''),
+    'import.meta.env.OPENCHAMBER_ACCOUNT_PRODUCTION_API_URL': JSON.stringify(PRODUCTION_ACCOUNT_API_URL),
   },
   optimizeDeps: {
     include: ['@opencode/client'],

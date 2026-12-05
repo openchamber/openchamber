@@ -120,7 +120,7 @@ import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 
 const MOBILE_SETTINGS_PAGES = [
-  'general',
+  'account', 'general',
   'isolated-spaces',
   'appearance',
   'chat',
