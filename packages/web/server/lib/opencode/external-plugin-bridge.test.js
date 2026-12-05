@@ -552,10 +552,13 @@ describe('external-plugin-bridge', () => {
       await evaluate(away);
       expect(away.effect).toBe('allow');
       mock.setSessionMetadata({ permissions: { mode: 'safety' } });
-      const unchecked = event('allow');
+      const unchecked = event('ask');
       await evaluate(unchecked);
       expect(unchecked.effect).toBe('ask');
       expect(fetchMock).not.toHaveBeenCalled();
+      const allowed = event('allow');
+      await evaluate(allowed);
+      expect(allowed.effect).toBe('allow');
 
       await runtime.syncBridge();
       mock.setSessionMetadata({ permissions: { mode: 'auto' } });
@@ -564,7 +567,7 @@ describe('external-plugin-bridge', () => {
       expect(auto.effect).toBe('allow');
 
       mock.setSessionMetadata({ permissions: { mode: 'safety' } });
-      const safety = event('allow');
+      const safety = event('ask');
       await evaluate(safety);
       expect(safety).toMatchObject({ effect: 'ask', message: 'Held by safety net' });
       expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:41234/api/openchamber/permission-evaluate');
