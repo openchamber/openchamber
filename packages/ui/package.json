@@ -52,7 +52,7 @@
     "@openchamber/sdk": "workspace:*",
     "@opencode/client": "2.4.4",
     "@opencode/schema": "2.4.4",
-    "@openuidev/lang-core": "1.2.0",
+    "@openuidev/lang-core": "1.2.1",
     "@pierre/diffs": "1.6.4",
     "@pierre/highlights": "0.5.0",
     "@replit/codemirror-vim": "^6.4.0",
