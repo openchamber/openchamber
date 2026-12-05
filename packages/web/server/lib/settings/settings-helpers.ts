@@ -88,11 +88,11 @@ const largeTextPasteBehaviorSchema = z.string().trim().pipe(z.enum(['ask', 'atta
 const documentAttachBehaviorSchema = z.string().trim().pipe(z.enum(['ask', 'save', 'convert']));
 const fileEditorKeymapSchema = z.string().trim().pipe(z.enum(['default', 'vim']));
 
-const AGENT_TOOL_BOOLEAN_KEYS = [
+const ACCEPTED_BOOLEAN_KEYS = [
   'agentControlToolEnabled', 'agentScheduleToolEnabled', 'agentMemoryToolEnabled', 'agentMemoryDreamingEnabled',
   'agentKnowledgeToolEnabled', 'agentWorkflowToolEnabled', 'agentWorkflowAutoApprove', 'agentWorkflowAutoApproveLeads', 'agentNotifyToolEnabled',
   'agentRenderToolEnabled', 'agentImageToolEnabled', 'agentSecretToolEnabled', 'agentUsageToolEnabled', 'agentTerminalToolEnabled',
-  'agentActionsToolEnabled',
+  'agentActionsToolEnabled', 'leadsAutoCompact',
 ] as const;
 
 const dreamingModelSchema = z.string().trim().refine((value) => value === '' || /^[^/\s]+\/\S+$/.test(value));
@@ -158,7 +158,7 @@ type BooleanSettingsKey =
   | 'showToolFileIcons' | 'showTurnChangedFiles' | 'keepEarlierReplies' | 'collapsibleUserMessages' | 'stickyUserHeader'
   | 'promptNavigatorEnabled' | 'wideChatLayoutEnabled' | 'showSplitAssistantMessageActions' | 'directoryShowHidden'
   | 'filesViewShowGitignored' | 'reportUsage' | 'responseStyleEnabled' | 'dictationEnabled' | 'dictationAutoSend'
-  | 'sttCorrectTranscript' | (typeof AGENT_TOOL_BOOLEAN_KEYS)[number];
+  | 'sttCorrectTranscript' | (typeof ACCEPTED_BOOLEAN_KEYS)[number];
 
 type StringSettingsKey =
   | 'themeId' | 'locale' | 'lightThemeId' | 'darkThemeId' | 'splashBgLight' | 'splashFgLight' | 'splashBgDark'
@@ -992,7 +992,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isString(candidate.browserProvider) && candidate.browserProvider.trim()) {
       result.browserProvider = candidate.browserProvider.trim();
     }
-    for (const key of AGENT_TOOL_BOOLEAN_KEYS) {
+    for (const key of ACCEPTED_BOOLEAN_KEYS) {
       if (isBoolean(candidate[key])) result[key] = candidate[key];
     }
     const dreamingModel = dreamingModelSchema.safeParse(candidate.agentMemoryDreamingModel);

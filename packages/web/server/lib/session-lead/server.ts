@@ -24,6 +24,7 @@ const childrenSchema = z.object({
 interface WorkflowApprovalSettings {
   agentWorkflowAutoApprove?: unknown;
   agentWorkflowAutoApproveLeads?: unknown;
+  leadsAutoCompact?: unknown;
 }
 
 interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'quiet' | 'listLeads'> {
@@ -65,6 +66,7 @@ export const createSessionLeadServer = ({
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
     readModel: (sessionId, directory) => readSessionModel({ fetchImpl: fetch, buildOpenCodeUrl, getOpenCodeAuthHeaders }, sessionId, directory),
+    readAutoCompact: async () => (await readWorkflowSettings().catch(() => null))?.leadsAutoCompact !== false,
     isSessionWarm,
     quiet,
     listChildren: async (sessionId) => childrenSchema.parse(await executeControl('session.list', { mine: true }, undefined, { contextSessionId: sessionId })).sessions,
