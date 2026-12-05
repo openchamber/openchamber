@@ -478,7 +478,7 @@ export const SessionTabsStrip: React.FC<{
             className="app-region-no-drag session-tab-slot flex h-7 w-44 shrink-0 items-center rounded-md bg-interactive-selection px-2"
             data-active="true"
           >
-            <div className="min-w-0 flex-1">{children}</div>
+            <div className="min-w-0 flex-1 overflow-hidden whitespace-nowrap">{children}</div>
           </div>
         ) : null}
       </div>
