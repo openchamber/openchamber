@@ -9,7 +9,7 @@ VS Code keeps its own on/off policy in the extension host (see *UI ownership*); 
 ## Modes
 
 - `ask`: every request OpenCode's rules ask about waits for the user.
-- `safety`: shell, edit, webfetch and MCP calls always go to the safety net, other actions when the rules ask; the net's "do not ask" runs the action, anything else shows the request with the reason.
+- `safety`: what OpenCode's rules ask about goes to the safety net; its "do not ask" runs the action, anything else shows the request with the reason. What the rules allow, a saved "Always allow" included, runs without the safety net.
 - `auto`: nothing asks except a configured deny, which stays a deny in every mode.
 
 A session without a mode follows its nearest ancestor that has one; with none in the chain, OpenCode's rules decide alone (the same as `ask`).
@@ -28,7 +28,7 @@ Before the modes lived in metadata, `permissionAutoAccept.sessions` in settings 
 
 ### Why the mode lives in session metadata and not in OpenChamber's settings
 
-The plugin reads the mode where OpenCode already is, on every evaluation, without the server; Auto then works with OpenChamber unreachable, a change applies from the next action even mid-turn, and the mode follows the session across clients. The server-side responder it replaced answered requests after they appeared, so a card flashed in Safety and Auto, and Safety only saw what the rules already asked about.
+The plugin reads the mode where OpenCode already is, on every evaluation, without the server; Auto then works with OpenChamber unreachable, a change applies from the next action even mid-turn, and the mode follows the session across clients. The server-side responder it replaced answered requests after they appeared, so a card flashed in Safety and Auto.
 
 ### Why a subagent loses the copied mode and a fork keeps it
 
@@ -36,13 +36,17 @@ A subagent is part of its parent's work, so it follows the parent's mode live. A
 
 ## Permission hook
 
-`hook.ts` is the OpenCode plugin that applies a session's mode inside OpenCode, in its `permission.evaluate` hook, before a request exists. It reads the mode from the session's `metadata.permissions.mode`, else from the nearest ancestor by `parentID` (or, for a session OpenChamber linked to a parent without one, `metadata.openchamber.parentID`), on every evaluation, so a change applies from the next action. Without a mode anywhere in the chain it changes nothing. OpenCode settles `deny` before the hook runs, so a configured deny stays a deny in every mode.
+`hook.ts` is the OpenCode plugin that applies a session's mode inside OpenCode, in its `permission.evaluate` hook, before a request exists. It reads the mode from the session's `metadata.permissions.mode`, else from the nearest ancestor by `parentID` (or, for a session OpenChamber linked to a parent without one, `metadata.openchamber.parentID`), on every evaluation, so a change applies from the next action. Without a mode anywhere in the chain it changes nothing. OpenCode settles `deny` before the hook runs, so a configured deny stays a deny in every mode. The hook acts only on an event whose `effect` is `ask`, OpenCode's own answer from the config and the saved "Always allow" rules; an `allow` returns before the session is read.
 
 - `ask`: nothing changes.
 - `auto`: `ask` becomes `allow`, without the server.
-- `safety`: shell, edit, webfetch and MCP calls (an event whose `metadata.input` is an object) always go to the server, any other action only when OpenCode would ask. The server's `allow` allows, anything else asks with the server's `message` on the request. A server that cannot be reached, a failure, an answer that is not JSON or the 6-second timeout ask.
+- `safety`: `ask` goes to the server. The server's `allow` allows, anything else asks with the server's `message` on the request. A server that cannot be reached, a failure, an answer that is not JSON or the 6-second timeout ask.
 
-When a session in the chain cannot be read, the mode is unknown: shell, edit, webfetch and MCP calls ask, other actions keep the configured effect.
+When a session in the chain cannot be read, the mode is unknown and the request asks, as the rules say. The route answers `allow` without judging an event that arrives with `effect: allow`: an OpenCode the user started keeps running the copy of the `openchamber` plugin it loaded until it restarts, and copies from before this rule send allowed actions too.
+
+### Why Safety judges only what the rules ask about
+
+Safety removes noise: it answers the cards the rules would raise, and what the rules allow runs as it would in Ask. Judging every shell command, file change, web fetch and MCP call as well was tried and held too many harmless commands (a read-only chain of `git log`, `rg`, `ls` and `gh api` scored 0.64 against the 0.6 threshold while the classifier's own kind was `read_only`), so users on the default config, which allows almost everything, got a card on every other action and switched to Accept everything. Protection beyond the rules comes back as separate work, once it holds far fewer harmless actions.
 
 The plugin forwards the event as OpenCode gave it, `source` included, to `POST /api/openchamber/permission-evaluate`, which checks the agent tool's callback token like the limit-failover route and hands it to the routing runtime's `evaluateHookPermission` (`../routing/DOCUMENTATION.md`). The managed OpenCode config always lists the plugin. The `openchamber` plugin for an OpenCode the user started (`../opencode/external-plugin-bridge.ts`) carries the same hook and reaches the route through the bridge file's address and token. Unlike that plugin's tools, the hook stays on while no OpenChamber server owns the bridge file: the mode belongs to the session, so Auto still allows and Safety, with no safety net to ask, asks the user. It stays out of an OpenCode OpenChamber started (`OPENCHAMBER_AGENT_TOOL_URL` set), where the managed plugin applies the mode.
 

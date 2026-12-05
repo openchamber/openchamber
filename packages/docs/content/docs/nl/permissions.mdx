@@ -5,7 +5,7 @@ description: Bepaal per sessie hoeveel de agent mag doen zonder het te vragen.
 
 # Toestemmingen en vangnet
 
-Elke actie van de agent wordt eerst getoetst aan de toestemmingsregels: een opdracht uitvoeren, een bestand bewerken, een MCP-tool aanroepen of een pagina ophalen. De toestemmingsmodus van OpenChamber bepaalt wat er daarna gebeurt: wie antwoordt als een regel 'vragen' voorschrijft, en bij Vangnet welke toegestane acties toch op u wachten.
+Elke actie van de agent wordt eerst getoetst aan de toestemmingsregels: een opdracht uitvoeren, een bestand bewerken, een MCP-tool aanroepen of een pagina ophalen. De toestemmingsmodus van OpenChamber bepaalt wat er gebeurt als een regel 'vragen' voorschrijft.
 
 ## Toestaan, vragen en weigeren
 
@@ -17,15 +17,15 @@ De toestemmingsregels staan in OpenCode. Elke regel geeft een actie een van drie
 
 Standaard zijn de meeste acties toegestaan. OpenCode vraagt alleen toestemming voordat de agent mappen buiten het project benadert of `.env`-bestanden leest. U kunt eigen regels toevoegen om bijvoorbeeld elke shell-opdracht eerst te laten vragen. Het regelformaat staat bij [Toestemmingen in de OpenCode-documentatie](https://opencode.ai/v2/docs/permissions/). In OpenChamber vindt u de rechten van een agent bij **Instellingen → Agents**.
 
-Geen enkele modus heft een `deny` op. Bij Telkens vragen en Alles accepteren wordt bij `allow` nooit iets gevraagd. Het vangnet bekijkt ook toegestane acties, zoals hieronder beschreven.
+Toestemmingsmodi veranderen alleen wie de vraag bij `ask` beantwoordt. Een `deny` blijft geblokkeerd en bij `allow` wordt sowieso niets gevraagd.
 
 ## De drie modi
 
-| Modus | Wat er gebeurt |
+| Modus | Wie beantwoordt `ask`? |
 | --- | --- |
-| **Telkens vragen** | Elk `ask` wacht op uw antwoord. Toegestane acties worden uitgevoerd. |
-| **Vangnet** | Jev bekijkt elke opdracht, bestandswijziging, webverzoek en MCP-aanroep, wat de regels er ook over zeggen, laat routineacties door en houdt riskante acties voor u tegen. |
-| **Alles accepteren** | Elk `ask` wordt direct toegestaan, zonder controle, en er verschijnt geen kaart. |
+| **Telkens vragen** | U. Elk verzoek wacht op uw antwoord. |
+| **Vangnet** | Jev laat routineacties door en houdt riskante acties voor u tegen. |
+| **Alles accepteren** | OpenChamber antwoordt altijd ja. Elk verzoek wordt direct toegestaan, zonder controle. |
 
 **Alles accepteren** heeft niets extra nodig. Het behandelt elk `ask` eenvoudigweg als toegestaan. Gebruik dit als u de taak vertrouwt en geen onderbrekingen wilt.
 
@@ -38,14 +38,13 @@ Subagents volgen de sessie die ze heeft gestart, ook als u de modus wijzigt terw
 
 ## Het vangnet
 
-In deze modus vraagt OpenChamber [Jev](/nl/classification-providers/) bij elke shellopdracht, bestandswijziging, elk webverzoek en elke MCP-aanroep of het om een routineactie gaat of om iets waarover u moet beslissen. Dat gebeurt ook als uw regels de actie toestaan, dus het vangnet werkt ook zonder toestemmingsregels. Andere acties worden alleen gecontroleerd als een regel `ask` voorschrijft. Jev ziet de volledige opdracht zoals de agent die heeft geschreven. Lezen, bouwen, tests uitvoeren, projectbestanden bewerken en gewone commits gaan door. Git-geschiedenis herschrijven, gegevens verwijderen, het systeem wijzigen, uitrollen, iets publiceren of bestanden naar buiten versturen wacht op u. Dat geldt ook voor onduidelijke acties.
+In deze modus vraagt OpenChamber [Jev](/nl/classification-providers/) bij elk verzoek waarvoor uw regels `ask` voorschrijven of het om een routineactie gaat of om iets waarover u moet beslissen. Acties die uw regels toestaan, worden zonder controle uitgevoerd, ook acties die u met 'Altijd toestaan' op een kaart hebt toegestaan. Jev ziet de volledige opdracht zoals de agent die heeft geschreven. Lezen, bouwen, tests uitvoeren, projectbestanden bewerken en gewone commits gaan door. Git-geschiedenis herschrijven, gegevens verwijderen, het systeem wijzigen, uitrollen, iets publiceren of bestanden naar buiten versturen wacht op u. Dat geldt ook voor onduidelijke acties.
 
 Een tegengehouden verzoek toont de gebruikelijke toestemmingskaart, met de extra regel **Het vangnet heeft deze actie tegengehouden zodat u kunt beslissen** en het soort actie. Als Jev niet binnen vier seconden kan antwoorden, wacht de actie ook op u. Een mislukte controle is nooit reden om een actie toe te staan.
 
-In deze modus gelden altijd twee dingen:
+Het mergen van een pull request of merge request waarvoor uw regels `ask` voorschrijven, wacht altijd op u, wat Jev er ook van zou vinden.
 
-- **Het mergen van een pull request of merge request wacht altijd op u**, wat Jev er ook van zou vinden.
-- **'Altijd toestaan' op een kaart zet het vangnet niet uit.** Na 'Altijd: git push *' wordt een latere `git push --force` toch gecontroleerd en verschijnt de kaart. Bij Telkens vragen werkt de opgeslagen regel zoals voorheen.
+Standaard zijn de meeste acties toegestaan, dus het vangnet heeft weinig te controleren. Wilt u dat het elke shellopdracht controleert, voeg dan een regel toe die vóór shellopdrachten vraagt.
 
 Het vangnet vereist een [classificatieprovider](/nl/classification-providers/). Zonder provider slaat de schildknop deze modus over en is de optie uitgeschakeld in de instellingen.
 

@@ -239,7 +239,11 @@ export async function exerciseDiffHunkActions(snapshotCase?: 'cold' | 'cached' |
     deferVersions = true;
     contentRevision += 1;
     await render();
-    expect(container.querySelector('[data-hunk-actions]')).toBeNull();
+    // The read keeps the hunks of the last patch in place, and their actions wait for it.
+    const waiting = [...container.querySelectorAll<HTMLButtonElement>('[data-hunk-actions] button')];
+    expect(container.querySelectorAll('[data-hunk-actions]')).toHaveLength(3);
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(waiting.every((button) => button.disabled)).toBe(true);
     const line = [...container.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-content] [data-line]') ?? []]
       .find((row) => row.textContent?.includes('changed25'));
     if (!line) throw new Error('Missing the second hunk');

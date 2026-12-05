@@ -5,7 +5,7 @@ description: Zdecyduj osobno dla każdej sesji, ile agent może zrobić bez pyta
 
 # Uprawnienia i siatka bezpieczeństwa
 
-Każde działanie agenta (uruchomienie polecenia, edycja pliku, wywołanie narzędzia MCP, pobranie strony) najpierw przechodzi przez jego reguły uprawnień. Tryby uprawnień OpenChamber decydują, co dzieje się dalej: kto odpowiada, gdy reguła mówi „ask”, a w siatce bezpieczeństwa także to, które dozwolone działania i tak czekają na Ciebie.
+Każde działanie agenta (uruchomienie polecenia, edycja pliku, wywołanie narzędzia MCP, pobranie strony) najpierw przechodzi przez jego reguły uprawnień. Tryby uprawnień OpenChamber decydują, co się dzieje, gdy reguła mówi „ask”.
 
 ## Allow, ask i deny
 
@@ -17,15 +17,15 @@ Reguły uprawnień żyją w OpenCode. Każda reguła daje działaniu jeden z trz
 
 Od razu po instalacji prawie wszystko jest dozwolone. OpenCode pyta tylko wtedy, gdy agent sięga do folderów spoza projektu albo czyta pliki `.env`. Dodaj własne reguły, żeby na przykład pytał przed każdym poleceniem w terminalu. Format reguł opisuje [dokumentacja OpenCode o uprawnieniach](https://opencode.ai/v2/docs/permissions/), a uprawnienia agenta zobaczysz w OpenChamber w **Ustawienia → Agenci**.
 
-Żaden tryb nie znosi „deny”. W trybach „Pytaj za każdym razem” i „Akceptuj wszystko” „allow” nigdy nie pyta. Siatka bezpieczeństwa sprawdza też dozwolone działania, jak opisano niżej.
+Tryby uprawnień zmieniają tylko to, kto odpowiada na „ask”. Nigdy nie znoszą „deny”, a „allow” w ogóle nie pyta.
 
 ## Trzy tryby
 
-| Tryb | Co się dzieje |
+| Tryb | Kto odpowiada na „ask” |
 | --- | --- |
-| **Pytaj za każdym razem** | Każde „ask” czeka na Twoją odpowiedź. Dozwolone działania są wykonywane. |
-| **Siatka bezpieczeństwa** | Jev sprawdza każde polecenie, zmianę pliku, pobranie z sieci i wywołanie MCP, niezależnie od tego, co mówią reguły, przepuszcza rutynowe, a ryzykowne zostawia Tobie. |
-| **Akceptuj wszystko** | Każde „ask” jest od razu dozwolone, bez sprawdzania, i nie pojawia się żadna karta. |
+| **Pytaj za każdym razem** | Ty. Każda prośba czeka na Twoją odpowiedź. |
+| **Siatka bezpieczeństwa** | Jev przepuszcza rutynowe działania, a ryzykowne zostawia Tobie. |
+| **Akceptuj wszystko** | OpenChamber, zawsze na tak. Każda prośba jest od razu dozwolona, bez sprawdzania. |
 
 **Akceptuj wszystko** nie potrzebuje niczego więcej: ten tryb po prostu traktuje każde „ask” jako dozwolone. Używaj go, gdy ufasz zadaniu i nie chcesz, żeby coś Ci przerywało.
 
@@ -38,14 +38,13 @@ Subagenci idą za sesją, która ich uruchomiła, także gdy zmienisz tryb w tra
 
 ## Siatka bezpieczeństwa
 
-W tym trybie OpenChamber pyta [Jev](/pl/classification-providers/) o każde polecenie w terminalu, zmianę pliku, pobranie z sieci i wywołanie MCP: czy to rutyna, czy decyzja należy do Ciebie? Pyta nawet wtedy, gdy Twoje reguły pozwalają na to działanie, więc siatka bezpieczeństwa działa bez żadnych reguł uprawnień. Inne działania są sprawdzane tylko wtedy, gdy reguła mówi „ask”. Jev widzi całe polecenie tak, jak napisał je agent. Czytanie, budowanie, uruchamianie testów, edycja plików projektu i zwykłe commity przechodzą. Przepisywanie historii git, usuwanie danych, zmiany w systemie, wdrożenia, publikowanie czegoś gdzieś albo wysyłanie plików na zewnątrz czekają na Ciebie, podobnie jak wszystko, co niejasne.
+W tym trybie OpenChamber pyta [Jev](/pl/classification-providers/) o każdą prośbę, przy której Twoje reguły mówią „ask”: czy to rutyna, czy decyzja należy do Ciebie? Działania, na które Twoje reguły pozwalają, wykonują się bez sprawdzania, również te, na które zezwolono przyciskiem „Zezwalaj zawsze” na karcie. Jev widzi całe polecenie tak, jak napisał je agent. Czytanie, budowanie, uruchamianie testów, edycja plików projektu i zwykłe commity przechodzą. Przepisywanie historii git, usuwanie danych, zmiany w systemie, wdrożenia, publikowanie czegoś gdzieś albo wysyłanie plików na zewnątrz czekają na Ciebie, podobnie jak wszystko, co niejasne.
 
 Wstrzymana prośba pokazuje zwykłą kartę uprawnień z jedną dodatkową linią, **Siatka bezpieczeństwa wstrzymała to działanie, żebyś zdecydował**, i rodzajem działania. Jeśli Jev nie odpowie w ciągu czterech sekund, działanie też czeka na Ciebie. Siatka bezpieczeństwa nigdy nie pozwala na coś tylko dlatego, że sprawdzenie się nie udało.
 
-W tym trybie zawsze obowiązują dwie rzeczy:
+Scalenie pull requesta lub merge requesta, przy którym Twoje reguły mówią „ask”, zawsze czeka na Ciebie, niezależnie od tego, co powiedziałby Jev.
 
-- **Scalenie pull requesta lub merge requesta zawsze czeka na Ciebie**, niezależnie od tego, co powiedziałby Jev.
-- **„Zezwalaj zawsze” na karcie nie wyłącza siatki bezpieczeństwa.** Po „Zawsze: git push *” późniejsze `git push --force` i tak jest sprawdzane i pokazuje swoją kartę. W trybie „Pytaj za każdym razem” zapisana reguła działa tak jak wcześniej.
+Domyślnie większość działań jest dozwolona, więc siatka bezpieczeństwa ma niewiele do sprawdzenia. Aby sprawdzała każde polecenie w terminalu, dodaj regułę, która pyta przed takimi poleceniami.
 
 Siatka bezpieczeństwa potrzebuje [dostawcy klasyfikacji](/pl/classification-providers/). Bez niego przycisk z tarczą pomija ten tryb, a w ustawieniach jest on wyłączony.
 
