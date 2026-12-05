@@ -76,7 +76,8 @@ new-session draft decline it.
   edge fade while tabs hide behind it.
 - A long title fades out at its end (`.session-tab-title` in `index.css`)
   rather than ending in an ellipsis, which read as clutter next to the state
-  mark.
+  mark. Only the wrapper clips the title. Its mask has vertical room for the
+  letter tails, offset by a negative margin so the title stays centered.
 - The running or unread mark sits at the tab's end and takes room only while
   shown. The project icon sits at the start; on hover or keyboard focus the
   close button takes its slot, so the tab reserves no room for a control.
