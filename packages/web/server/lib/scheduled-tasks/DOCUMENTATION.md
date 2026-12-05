@@ -97,6 +97,18 @@ and replaces its timers. A sync in that gap keeps the run that was armed and not
 claimed yet (`unstartedRunAt`); computing only the next future run moved a
 recurring task to its next time and dropped a one-time task for good.
 
+### Why a task timer wakes every minute
+
+A Node timer counts time on a clock that stops while the machine sleeps, so a
+single timer armed for 10:00 the evening before fires late by the whole night.
+A task timer waits at most a minute, then measures the rest against the wall
+clock again, so a task armed before a sleep runs at its time once the machine
+is awake. Listening for a resume event was the alternative; Node has none.
+Each armed task wakes once a minute until its time, then runs as before. A time
+that passed while the machine was asleep runs once at the first check after
+waking, as the late single timer also ran it, only later. Nothing runs for a
+time missed while the server was down.
+
 ### Why a one-time task waits for an unreachable folder
 
 A one-time task has one occurrence, so a project whose disk does not answer
