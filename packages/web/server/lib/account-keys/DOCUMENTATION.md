@@ -6,7 +6,7 @@ This module holds this server's keys for account storage and runs the key ceremo
 
 It does not own the byte formats and crypto (`@openchamber/account-core`), the sign-in and the token (`openchamber-account`, which hands over `credentials()` and calls back on sign-out), or what syncs (`account-sync`, which gets a `KeyAccess` from here through `onKeys`). The cutover manifests of a rotation are built by `account-sync/rotation.ts` and passed in as a `CutoverBuilder`, because they need the sync transport and the envelope reader.
 
-`ceremonies.ts` and `keys-api.ts` use fetch and WebCrypto only. The phone's key runtime (step 5) runs them as they are, over its own `AccountKeyStore`: the native `AccountKey` plugin for the two key pairs and secure storage for the state.
+The ceremonies, the `/v1/keys` client and the runtime state machine live in `@openchamber/account-core` (`src/keys/`), because the phone runs them too, over its own `AccountKeyStore` (the native `AccountKey` plugin for the key pairs and the state). This module keeps the key file (`key-file.ts`), the routes and the server composition (`server.ts`: unref'd timers, the outbound proxy, the cutover builder).
 
 ## Invariants
 
@@ -18,6 +18,7 @@ It does not own the byte formats and crypto (`@openchamber/account-core`), the s
 - Revocations waiting in the keyspace are rotated by the first enrolled device that sees them, after any status read (start, a channel message, the Account page, a commit refused with 423). The rotation marks exactly the waiting devices, wraps the new key to every remaining device and to the recovery key, and lists every namespace with objects in a cutover manifest.
 - Sign-out (here or on the site) removes the account's keys and its sync state from this machine; synced files stay. A token the service answers 401 asks the account runtime to check and sign out.
 - Only the first signed-in account syncs on a machine (`syncs: true`); keys are kept for every signed-in account.
+- An invitation (`POST .../keys/invitation`) lives in memory for 10 minutes. Requests are checked against its code locally, without reporting a mismatch to the service, so unrelated requests keep their attempts; the matching one is approved without a click, because only a device that scanned the QR can know the code.
 
 ## Decisions
 

@@ -10,6 +10,9 @@ import {
   encodeCutover,
   headSchema,
   enrolmentCodeKey,
+  enrolmentCommit,
+  enrolmentMatchChoices,
+  enrolmentMatchCode,
   enrolmentTag,
   envelopeDigest,
   formatRecoveryKit,
@@ -497,7 +500,33 @@ const generateMerge = () => {
   write('merge', { fields, diff3: diffs });
 };
 
+const generateEnrolmentMatch = async () => {
+  const secret = randomBytes(32);
+  const nonce = randomBytes(32);
+  const device = await newDeviceFixture(DEVICE_B);
+  const other = await newDeviceFixture(DEVICE_X);
+  const approver = await newDeviceFixture(DEVICE_A);
+  const input = {
+    secret, nonce, enrolmentId: 'enrol_vectors_0000001', encPub: Buffer.from(device.encPub, 'base64url'), signPub: Buffer.from(device.signPub, 'base64url'),
+    approverSignPub: Buffer.from(approver.signPub, 'base64url'),
+  };
+  const code = await enrolmentMatchCode(input);
+  const seed = randomBytes(16);
+  write('enrolment-match', {
+    secret: b64(secret), commit: b64(await enrolmentCommit(secret)), nonce: b64(nonce), enrolmentId: input.enrolmentId,
+    encPub: device.encPub, signPub: device.signPub, approverSignPub: approver.signPub, code,
+    codeWithOtherApprover: await enrolmentMatchCode({ ...input, approverSignPub: Buffer.from(other.signPub, 'base64url') }),
+    otherEncPub: other.encPub, codeWithOtherEnc: await enrolmentMatchCode({ ...input, encPub: Buffer.from(other.encPub, 'base64url') }),
+    otherSignPub: other.signPub, codeWithOtherSign: await enrolmentMatchCode({ ...input, signPub: Buffer.from(other.signPub, 'base64url') }),
+    seed: b64(seed), choices: await enrolmentMatchChoices(code, seed),
+  });
+};
+
 const main = async () => {
+  if (process.argv[2] === 'enrolment-match') {
+    await generateEnrolmentMatch();
+    return;
+  }
   generateBytes();
   await generateKdf();
   await generateObjectIds();
@@ -506,6 +535,7 @@ const main = async () => {
   await generateHeads();
   await generateKeyring();
   await generateEnrolment();
+  await generateEnrolmentMatch();
   await generateRecovery();
   await generateCutover();
   await generateOrgAdmin();

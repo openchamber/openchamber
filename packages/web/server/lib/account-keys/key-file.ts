@@ -39,7 +39,8 @@ const pendingSchema = z.discriminatedUnion('type', [
     head: pinSchema,
     selfWrap: z.string(),
   }),
-  z.object({ type: z.literal('enrol'), keyspace: z.string(), enrolmentId: z.string(), codeKey: z.string(), code: z.string(), expiresAt: z.number() }),
+  z.object({ type: z.literal('enrol'), keyspace: z.string(), enrolmentId: z.string(), codeKey: z.string(), code: z.string(), expiresAt: z.number(), secret: z.string().optional(),
+    challenge: z.object({ nonce: z.string(), deviceId: z.string(), approverSignPub: z.string() }).optional(), matchConfirmed: z.boolean().optional() }),
 ]);
 const accountSchema = z.object({
   deviceId: z.string(),

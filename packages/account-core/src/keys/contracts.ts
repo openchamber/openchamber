@@ -26,6 +26,9 @@ export type PendingEnrolment = {
   codeKey: string;
   code: string;
   expiresAt: number;
+  secret?: string | undefined;
+  challenge?: { nonce: string; deviceId: string; approverSignPub: string } | undefined;
+  matchConfirmed?: boolean | undefined;
 };
 
 export type PendingCeremony = PublishedCeremony | PendingEnrolment;
@@ -50,7 +53,6 @@ export interface AccountKeyStore {
   remove(): Promise<void>;
 }
 
-/** What the sync engine gets from the key runtime: the current keys of one keyspace, never the raw account key. */
 export interface StorageKeyAccess {
   readonly deviceId: string;
   readonly keyspace: string;

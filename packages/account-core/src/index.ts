@@ -19,4 +19,5 @@ export * from './wrap.ts';
 export * from './keys/ceremonies.ts';
 export * from './keys/contracts.ts';
 export * from './keys/keys-api.ts';
+export * from './keys/links.ts';
 export * from './keys/runtime.ts';

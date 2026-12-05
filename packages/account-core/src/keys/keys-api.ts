@@ -9,7 +9,6 @@ import { keysStatusSchema, type HeadWire } from '../protocol.ts';
 export class KeysApiError extends Error {
   readonly code: string;
   readonly status: number;
-  /** The state the server names for an enrolment that is no longer pending. */
   readonly enrolmentStatus: string | null;
 
   constructor(code: string, status: number, detail?: string, enrolmentStatus: string | null = null) {
@@ -32,6 +31,9 @@ const pendingEnrolmentSchema = z.object({
   signPub: z.string().optional(),
   enrolNonce: z.string().optional(),
   tag: z.string().optional(),
+  commit: b64.nullable().optional(),
+  challenge: z.object({ nonce: b64, deviceId: z.string() }).nullable().optional(),
+  reveal: b64.nullable().optional(),
 });
 export type PendingEnrolmentWire = z.infer<typeof pendingEnrolmentSchema>;
 
@@ -55,7 +57,7 @@ export const headFromWire = (wire: HeadWire): SignedHead => ({ bytes: fromBase64
 
 export type CeremonyBody = { prevHead: string; head: HeadWire; wrap: string };
 export type SetupBody = { head: HeadWire; keyring: string; wrap: string; recoveryWrap: string; recoveryBox: string; recoveryAdmissionHash: string };
-export type EnrolmentBody = { id: string; encPub: string; signPub: string; enrolNonce: string; tag: string };
+export type EnrolmentBody = { id: string; encPub: string; signPub: string; enrolNonce: string; tag: string; commit?: string };
 export type CutoverCommit = { oid: string; deleted: false; body?: string; blobId?: string; size: number; digest: string };
 export type RotateBody = {
   prevHead: string;
@@ -69,7 +71,7 @@ export type RotateBody = {
 
 const REQUEST_TIMEOUT_MS = 20_000;
 
-type RequestBody = SetupBody | EnrolmentBody | CeremonyBody | RotateBody | { admission: string } | Record<string, never>;
+type RequestBody = SetupBody | EnrolmentBody | CeremonyBody | RotateBody | { admission: string } | { nonce: string } | { secret: string } | Record<string, never>;
 
 const errorBodySchema = z.object({ error: z.string().optional(), message: z.string().optional(), status: z.string().optional() });
 
@@ -135,9 +137,28 @@ export const createKeysApi = (options: KeysApiOptions) => {
     setup: (body: SetupBody) => call('POST', '/v1/keys/setup', ceremonyAnswerSchema, body),
     createEnrolment: (body: EnrolmentBody) => call('POST', '/v1/keys/enrolments', z.object({ expiresAt: z.number() }), body),
     enrolment: async (id: string) => {
-      const answer = await call('GET', `/v1/keys/enrolments/${encodeURIComponent(id)}`,
-        z.object({ status: z.enum(['pending', 'approved', 'denied', 'expired', 'failed', 'cancelled']), wrap: b64.optional() }));
-      return { status: answer.status, wrap: answer.wrap ? fromBase64Url(answer.wrap) : null };
+      const answer = await call('GET', `/v1/keys/enrolments/${encodeURIComponent(id)}`, z.object({
+        status: z.enum(['pending', 'approved', 'denied', 'expired', 'failed', 'cancelled']), wrap: b64.optional(),
+        challenge: z.object({ nonce: b64, deviceId: z.string() }).nullable().optional(), reveal: b64.nullable().optional(),
+      }));
+      return { status: answer.status, wrap: answer.wrap ? fromBase64Url(answer.wrap) : null, challenge: answer.challenge ?? null, reveal: answer.reveal ?? null };
+    },
+    challengeEnrolment: async (id: string, nonce: string) => {
+      try {
+        await call('POST', `/v1/keys/enrolments/${encodeURIComponent(id)}/challenge`, z.object({ challenge: z.object({ nonce: b64, deviceId: z.string() }) }), { nonce });
+        return 'set' as const;
+      } catch (error) {
+        if (error instanceof KeysApiError && error.code === 'challenge_set') return 'taken' as const;
+        throw error;
+      }
+    },
+    revealEnrolment: async (id: string, secret: string) => {
+      try {
+        await call('POST', `/v1/keys/enrolments/${encodeURIComponent(id)}/reveal`, ok, { secret });
+      } catch (error) {
+        if (error instanceof KeysApiError && error.code === 'reveal_set') return;
+        throw error;
+      }
     },
     approve: (id: string, body: CeremonyBody) => call('POST', `/v1/keys/enrolments/${encodeURIComponent(id)}/approve`, ceremonyAnswerSchema, body),
     failEnrolment: async (id: string) => (await call('POST', `/v1/keys/enrolments/${encodeURIComponent(id)}/fail`, z.object({ status: z.string() }).passthrough())).status,

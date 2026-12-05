@@ -2,9 +2,12 @@ import { AccountCoreError } from '../errors.ts';
 import { accountKeyspace } from '../ids.ts';
 import { namespaceDataKey, objectIdKey } from '../kdf.ts';
 import type { ChannelMessage } from '../protocol.ts';
-import { approveEnrolment, cancelEnrolment, CeremonyError, ceremonyErrorOf, checkEnrolment, kitCheckMatches, prepareNewKit, prepareSetup, restoreFromKit, rotate, settlePublished, startEnrolment, unlock, type CeremonyContext, type CutoverBuilder, type NewKitMaterial, type Unlocked } from './ceremonies.ts';
+import { randomBytes, toBase64Url } from '../bytes.ts';
+import { enrolmentMatchChoices, ENROLMENT_SECRET_BYTES, generateEnrolmentCode } from '../enrolment.ts';
+import { accountLinkText } from './links.ts';
+import { approveByMatch, confirmMatchHere, enrolmentMatchFor, pinRequest, type PinnedRequest, approveEnrolment, cancelEnrolment, CeremonyError, ceremonyErrorOf, checkEnrolment, kitCheckMatches, prepareNewKit, prepareSetup, restoreFromKit, rotate, settlePublished, startEnrolment, unlock, type CeremonyContext, type CutoverBuilder, type NewKitMaterial, type Unlocked } from './ceremonies.ts';
 import { KeysUnreadableError, type AccountKeyStore, type StorageKeyAccess } from './contracts.ts';
-import { createKeysApi, KeysApiError, type AccountDevice, type KeysApiOptions, type KeysServerStatus } from './keys-api.ts';
+import { createKeysApi, KeysApiError, type AccountDevice, type KeysApiOptions, type KeysServerStatus, type PendingEnrolmentWire } from './keys-api.ts';
 
 
 export type AccountCredential = { accountId: string; apiUrl: string; token: string; deviceId: string };
@@ -18,9 +21,14 @@ export type PublicAccountKeys = {
   keys: KeyState;
   syncs: boolean;
   draft: 'setup' | 'new-kit' | null;
-  enrolment: { code: string; expiresAt: number } | null;
+  enrolment: { code: string; expiresAt: number; link: string; match: string | null; matchConfirmed: boolean } | null;
   enrolmentEnded: 'denied' | 'expired' | 'failed' | 'cancelled' | 'gone' | null;
-  pendingEnrolments: { id: string; deviceId: string; deviceName: string | null; kind: string | null; createdAt: number }[];
+  invitation: { link: string; expiresAt: number } | null;
+  joined: { deviceId: string; at: number } | null;
+  pendingEnrolments: {
+    id: string; deviceId: string; deviceName: string | null; kind: string | null; createdAt: number;
+    match: { state: 'waiting' } | { state: 'choose'; choices: string[] } | { state: 'elsewhere' } | { state: 'lost' } | null;
+  }[];
   devices: { id: string; name: string | null; kind: string; current: boolean }[];
   generation: number;
   waitingRevocations: number;
@@ -40,8 +48,12 @@ type Entry = {
   server: KeysServerStatus | null;
   accountDevices: AccountDevice[];
   draft: Draft | null;
-  enrolment: { code: string; expiresAt: number } | null;
+  enrolment: { code: string; expiresAt: number; enrolmentId: string; match: string | null; matchConfirmed: boolean } | null;
   enrolmentEnded: PublicAccountKeys['enrolmentEnded'];
+  invitation: { code: string; expiresAt: number; tried: Set<string> } | null;
+  challenges: Map<string, PinnedRequest>;
+  choices: Map<string, string[]>;
+  joined: { deviceId: string; at: number } | null;
   error: string | null;
   queue: Promise<unknown>;
   poll: (() => void) | null;
@@ -54,6 +66,7 @@ export type KeysListener = (accountId: string, access: EngineKeyAccess | null) =
 
 const DRAFT_TTL_MS = 30 * 60_000;
 const ENROLMENT_POLL_MS = 3_000;
+const INVITATION_TTL_MS = 10 * 60_000;
 const STATUS_POLL_MS = 5 * 60_000;
 const MAX_CEREMONY_RETRIES = 3;
 
@@ -70,14 +83,12 @@ export class KeysActionError extends Error {
   }
 }
 
-/** Timers the host provides; a server lets them not hold the process open. */
 export type RuntimeTimers = { after(callback: () => void, ms: number): () => void; every(callback: () => void, ms: number): () => void };
 
 export const createAccountKeysRuntime = (options: {
   storeFor: (accountId: string, deviceId: string) => AccountKeyStore;
   forgetAccount: (accountId: string, deviceId: string, keyspace: string) => Promise<void>;
   credentials: () => AccountCredential[];
-  /** Absent on devices that do not run the sync engine (phones): they leave rotation to one that does. */
   buildCutovers?: (credential: AccountCredential, token: () => Promise<string>) => CutoverBuilder;
   openChannel: (credential: AccountCredential, onMessage: (message: ChannelMessage | { t: 'open' }) => void) => () => void;
   broadcast: (event: AccountKeysChangedEvent) => void;
@@ -116,11 +127,18 @@ export const createAccountKeysRuntime = (options: {
       keys: entry.keys,
       syncs: entry.credential.accountId === syncAccountId(),
       draft: entry.draft?.kind ?? null,
-      enrolment: entry.keys === 'waiting-approval' ? entry.enrolment : null,
+      enrolment: entry.keys === 'waiting-approval' && entry.enrolment ? {
+        code: entry.enrolment.code, expiresAt: entry.enrolment.expiresAt, match: entry.enrolment.match, matchConfirmed: entry.enrolment.matchConfirmed,
+        link: accountLinkText({ type: 'add-device', accountId: entry.credential.accountId, enrolmentId: entry.enrolment.enrolmentId, code: entry.enrolment.code }),
+      } : null,
+      invitation: entry.invitation && entry.unlocked ? {
+        link: accountLinkText({ type: 'join-account', accountId: entry.credential.accountId, code: entry.invitation.code }), expiresAt: entry.invitation.expiresAt,
+      } : null,
+      joined: entry.joined,
       enrolmentEnded: entry.enrolmentEnded,
       pendingEnrolments: entry.keys === 'ready' || entry.keys === 'rotating'
         ? (server?.pendingEnrolments ?? []).map((pending) => ({
-          id: pending.id, deviceId: pending.deviceId, createdAt: pending.createdAt * 1000,
+          id: pending.id, deviceId: pending.deviceId, createdAt: pending.createdAt * 1000, match: matchOf(entry, pending),
           deviceName: names.get(pending.deviceId)?.name ?? null, kind: names.get(pending.deviceId)?.kind ?? null,
         }))
         : [],
@@ -219,6 +237,73 @@ export const createAccountKeysRuntime = (options: {
     }, ENROLMENT_POLL_MS);
   };
 
+  const matchOf = (entry: Entry, pending: PendingEnrolmentWire): PublicAccountKeys['pendingEnrolments'][number]['match'] => {
+    if (!pending.challenge) return null;
+    if (pending.challenge.deviceId !== entry.credential.deviceId) return { state: 'elsewhere' };
+    if (!entry.challenges.has(pending.id)) return { state: 'lost' };
+    const choices = entry.choices.get(pending.id);
+    return choices ? { state: 'choose', choices } : { state: 'waiting' };
+  };
+
+  const prepareMatches = async (entry: Entry) => {
+    const pending = entry.server?.pendingEnrolments ?? [];
+    for (const id of [...entry.challenges.keys()]) {
+      if (!pending.some((enrolment) => enrolment.id === id)) {
+        entry.challenges.delete(id);
+        entry.choices.delete(id);
+      }
+    }
+    let waiting = false;
+    for (const enrolment of pending) {
+      const pinned = entry.challenges.get(enrolment.id);
+      if (!pinned || entry.choices.has(enrolment.id)) continue;
+      if (enrolment.encPub !== pinned.encPub || enrolment.signPub !== pinned.signPub || enrolment.commit !== pinned.commit) {
+        entry.challenges.delete(enrolment.id);
+        continue;
+      }
+      const code = await enrolmentMatchFor(entry.ctx, pinned, enrolment.reveal);
+      if (code === null) {
+        waiting = true;
+        continue;
+      }
+      entry.choices.set(enrolment.id, await enrolmentMatchChoices(code, randomBytes(16)));
+    }
+    if (waiting) schedulePoll(entry);
+  };
+
+  const tryInvitation = async (entry: Entry) => {
+    const invitation = entry.invitation;
+    if (!invitation) return;
+    if (invitation.expiresAt <= now()) {
+      entry.invitation = null;
+      return;
+    }
+    const unlocked = entry.unlocked;
+    const server = entry.server;
+    if (!unlocked || !server) return;
+    for (const enrolment of server.pendingEnrolments) {
+      if (invitation.tried.has(enrolment.id)) continue;
+      invitation.tried.add(enrolment.id);
+      try {
+        const devices = await entry.ctx.api.devices().catch(() => entry.accountDevices);
+        const result = await approveEnrolment(entry.ctx, unlocked, enrolment, invitation.code, devices.find((device) => device.id === enrolment.deviceId)?.kind, {
+          reportMismatch: false, stillWanted: () => entry.invitation === invitation && invitation.expiresAt > now(),
+        });
+        if (!result.ok) continue;
+        entry.unlocked = result.unlocked;
+        entry.invitation = null;
+        entry.joined = { deviceId: enrolment.deviceId, at: now() };
+        entry.server = await entry.ctx.api.status();
+        entry.accountDevices = await entry.ctx.api.devices().catch(() => entry.accountDevices);
+        return;
+      } catch (error) {
+        invitation.tried.delete(enrolment.id);
+        logger.warn(`[account-keys] could not add a device through the invitation: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+    schedulePoll(entry);
+  };
+
   const rotateIfWaiting = async (entry: Entry) => {
     const buildCutovers = options.buildCutovers;
     if (!buildCutovers) return;
@@ -263,11 +348,13 @@ export const createAccountKeysRuntime = (options: {
         entry.keys = 'ready';
         if (server.revocations.length > 0 || server.pendingEnrolments.length > 0) entry.accountDevices = await entry.ctx.api.devices().catch(() => entry.accountDevices);
         await rotateIfWaiting(entry);
+        await tryInvitation(entry);
+        await prepareMatches(entry);
       } else if (pending?.type === 'enrol') {
         const progress = await checkEnrolment(entry.ctx, pending);
         if (progress.state === 'waiting') {
           entry.keys = 'waiting-approval';
-          entry.enrolment = { code: progress.code, expiresAt: progress.expiresAt };
+          entry.enrolment = { code: progress.code, expiresAt: progress.expiresAt, enrolmentId: progress.enrolmentId, match: progress.match, matchConfirmed: progress.matchConfirmed };
           schedulePoll(entry);
         } else if (progress.state === 'done') {
           entry.unlocked = progress.unlocked;
@@ -328,6 +415,10 @@ export const createAccountKeysRuntime = (options: {
       draft: null,
       enrolment: null,
       enrolmentEnded: null,
+      invitation: null,
+      challenges: new Map(),
+      choices: new Map(),
+      joined: null,
       error: null,
       queue: Promise.resolve(),
       poll: null,
@@ -501,7 +592,30 @@ export const createAccountKeysRuntime = (options: {
         entry.keys = 'ready';
       });
     },
-    startEnrolment: (accountId: string) => {
+    openInvitation: (accountId: string) => {
+      const entry = entryOf(accountId);
+      return act(entry, async () => {
+        if (entry.keys !== 'ready' || !entry.unlocked) throw new KeysActionError('not-ready', 409, 'This device does not hold the account key');
+        entry.invitation = { code: generateEnrolmentCode(), expiresAt: now() + INVITATION_TTL_MS, tried: new Set() };
+        entry.joined = null;
+        schedulePoll(entry);
+      });
+    },
+    closeInvitation: (accountId: string) => {
+      const entry = entryOf(accountId);
+      return act(entry, async () => {
+        entry.invitation = null;
+      });
+    },
+    confirmMatchHere: (accountId: string) => {
+      const entry = entryOf(accountId);
+      return act(entry, async () => {
+        await confirmMatchHere(entry.ctx);
+        if (entry.enrolment) entry.enrolment = { ...entry.enrolment, matchConfirmed: true };
+        await refreshOnce(entry);
+      });
+    },
+    startEnrolment: (accountId: string, presetCode?: string) => {
       const entry = entryOf(accountId);
       return act(entry, async () => {
         const earlier = (await entry.ctx.store.read())?.pending;
@@ -514,8 +628,8 @@ export const createAccountKeysRuntime = (options: {
             return null;
           }
         }
-        const started = await startEnrolment(entry.ctx);
-        entry.enrolment = started;
+        const started = await startEnrolment(entry.ctx, presetCode);
+        entry.enrolment = { ...started, match: null, matchConfirmed: false };
         entry.enrolmentEnded = null;
         entry.keys = 'waiting-approval';
         schedulePoll(entry);
@@ -551,6 +665,51 @@ export const createAccountKeysRuntime = (options: {
           try {
             const result = await approveEnrolment(entry.ctx, entry.unlocked, enrolment, code, devices.find((device) => device.id === enrolment.deviceId)?.kind);
             if (!result.ok) return { approved: false as const, attemptsLeft: result.attemptsLeft };
+            entry.unlocked = result.unlocked;
+            entry.server = await entry.ctx.api.status();
+            return { approved: true as const };
+          } catch (error) {
+            if (!(error instanceof KeysApiError && error.code === 'head_changed') || attempt >= MAX_CEREMONY_RETRIES - 1) throw error;
+          }
+        }
+      });
+    },
+    startMatch: (accountId: string, enrolmentId: string) => {
+      const entry = entryOf(accountId);
+      return act(entry, async () => {
+        if (entry.keys !== 'ready' && entry.keys !== 'rotating') throw new KeysActionError('not-ready', 409, 'This device does not hold the account key');
+        entry.server = await entry.ctx.api.status();
+        const request = entry.server.pendingEnrolments.find((pending) => pending.id === enrolmentId);
+        if (!request) throw new KeysActionError('enrolment-ended', 410, 'That request is no longer waiting');
+        const pinned = pinRequest(request, randomBytes(ENROLMENT_SECRET_BYTES));
+        if (!pinned) throw new KeysActionError('match-unsupported', 409, 'That device cannot compare codes; type its code instead');
+        const outcome = await entry.ctx.api.challengeEnrolment(enrolmentId, toBase64Url(pinned.nonce));
+        if (outcome === 'taken') throw new KeysActionError('match-elsewhere', 409, 'Another device is already confirming this request');
+        entry.challenges.set(enrolmentId, pinned);
+        entry.choices.delete(enrolmentId);
+        entry.server = await entry.ctx.api.status();
+        await prepareMatches(entry);
+        schedulePoll(entry);
+      });
+    },
+    confirmMatch: (accountId: string, enrolmentId: string, chosen: string) => {
+      const entry = entryOf(accountId);
+      return act(entry, async () => {
+        const pinned = entry.challenges.get(enrolmentId);
+        if (!pinned) throw new KeysActionError('match-not-started', 409, 'Start confirming this request first');
+        for (let attempt = 0; ; attempt++) {
+          entry.server = await entry.ctx.api.status();
+          if (!entry.unlocked || entry.unlocked.head.digest !== entry.server.head?.digest) entry.unlocked = await unlock(entry.ctx);
+          await rotateIfWaiting(entry);
+          const enrolment = entry.server.pendingEnrolments.find((pending) => pending.id === enrolmentId);
+          if (!enrolment) throw new KeysActionError('enrolment-ended', 410, 'That request is no longer waiting');
+          const devices = await entry.ctx.api.devices().catch(() => entry.accountDevices);
+          entry.accountDevices = devices;
+          try {
+            const result = await approveByMatch(entry.ctx, entry.unlocked, enrolment, pinned, chosen, devices.find((device) => device.id === enrolment.deviceId)?.kind);
+            entry.challenges.delete(enrolmentId);
+            entry.choices.delete(enrolmentId);
+            if (!result.ok) return { approved: false as const, reason: result.reason };
             entry.unlocked = result.unlocked;
             entry.server = await entry.ctx.api.status();
             return { approved: true as const };

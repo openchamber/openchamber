@@ -7,7 +7,9 @@ import { KeysActionError, type AccountKeysRuntime } from '@openchamber/account-c
 const BASE = '/api/openchamber-account';
 const idSchema = z.string().regex(/^[A-Za-z0-9_-]{1,80}$/);
 const checkSchema = z.object({ check: z.string().min(1).max(16) });
+const enrolSchema = z.object({ code: z.string().max(32).optional() });
 const codeSchema = z.object({ code: z.string().min(1).max(32) });
+const matchSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
 const kitSchema = z.object({ kit: z.string().min(1).max(128) });
 
 const fail = (res: Response<unknown>, error: Error) => {
@@ -58,7 +60,14 @@ export const registerAccountKeysRoutes = (app: Application, runtime: AccountKeys
     if (!parsed.success) throw new KeysActionError('wrong-check', 400, 'Type the last four characters of the kit');
     await runtime.confirmDraft(accountId, parsed.data.check);
   });
-  handle('/enrol', 'post', (_req, accountId) => runtime.startEnrolment(accountId));
+  handle('/enrol', 'post', (req, accountId) => {
+    const parsed = enrolSchema.safeParse(req.body ?? {});
+    if (!parsed.success) throw new KeysActionError('bad-code', 400, 'The code is 12 letters and digits');
+    return runtime.startEnrolment(accountId, parsed.data.code);
+  });
+  handle('/invitation', 'post', async (_req, accountId) => { await runtime.openInvitation(accountId); });
+  handle('/enrol/match-seen', 'post', async (_req, accountId) => { await runtime.confirmMatchHere(accountId); });
+  handle('/invitation', 'delete', async (_req, accountId) => { await runtime.closeInvitation(accountId); });
   handle('/enrol', 'delete', async (_req, accountId) => { await runtime.cancelEnrolment(accountId); });
   handle('/restore', 'post', async (req, accountId) => {
     const parsed = kitSchema.safeParse(req.body);
@@ -75,6 +84,30 @@ export const registerAccountKeysRoutes = (app: Application, runtime: AccountKeys
     if (!accountId || !enrolmentId || !parsed.success) return res.status(400).json({ error: 'Type the code shown on the new device', code: 'bad-code' });
     try {
       return res.json(await runtime.approveEnrolment(accountId, enrolmentId, parsed.data.code));
+    } catch (error) {
+      return fail(res, error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+  app.post(`${BASE}/accounts/:accountId/keys/enrolments/:enrolmentId/match`, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const accountId = param(req, 'accountId');
+    const enrolmentId = param(req, 'enrolmentId');
+    if (!accountId || !enrolmentId) return res.status(400).json({ error: 'Unknown request', code: 'bad-request' });
+    try {
+      await runtime.startMatch(accountId, enrolmentId);
+      return res.json({ accounts: runtime.status() });
+    } catch (error) {
+      return fail(res, error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+  app.post(`${BASE}/accounts/:accountId/keys/enrolments/:enrolmentId/match/confirm`, json, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const accountId = param(req, 'accountId');
+    const enrolmentId = param(req, 'enrolmentId');
+    const parsed = matchSchema.safeParse(req.body);
+    if (!accountId || !enrolmentId || !parsed.success) return res.status(400).json({ error: 'Pick the code shown on the new device', code: 'bad-code' });
+    try {
+      return res.json(await runtime.confirmMatch(accountId, enrolmentId, parsed.data.code));
     } catch (error) {
       return fail(res, error instanceof Error ? error : new Error(String(error)));
     }

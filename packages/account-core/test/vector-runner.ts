@@ -12,6 +12,9 @@ import {
   diff3,
   encodeCutover,
   enrolmentCodeKey,
+  enrolmentCommit,
+  enrolmentMatchChoices,
+  enrolmentMatchCode,
   enrolmentTag,
   envelopeDigest,
   formatRecoveryKit,
@@ -54,6 +57,7 @@ import {
 import bytesVectors from '../vectors/bytes.json' with { type: 'json' };
 import cutoverVectors from '../vectors/cutover.json' with { type: 'json' };
 import enrolmentVectors from '../vectors/enrolment.json' with { type: 'json' };
+import enrolmentMatchVectors from '../vectors/enrolment-match.json' with { type: 'json' };
 import envelopeVectors from '../vectors/envelope.json' with { type: 'json' };
 import headVectors from '../vectors/head.json' with { type: 'json' };
 import kdfVectors from '../vectors/kdf.json' with { type: 'json' };
@@ -280,6 +284,26 @@ const enrolmentCases = (): Case[] => {
   ];
 };
 
+const enrolmentMatchCases = (): Case[] => {
+  const v = enrolmentMatchVectors;
+  const input = { secret: u(v.secret), nonce: u(v.nonce), enrolmentId: v.enrolmentId, encPub: u(v.encPub), signPub: u(v.signPub), approverSignPub: u(v.approverSignPub) };
+  return [
+    { suite: 'enrolment', name: 'match code', run: async () => {
+      same(b(await enrolmentCommit(input.secret)), v.commit, 'commit');
+      same(await enrolmentMatchCode(input), v.code, 'code');
+      same(await enrolmentMatchCode({ ...input, encPub: u(v.otherEncPub) }), v.codeWithOtherEnc, 'code with another encryption key');
+      same(await enrolmentMatchCode({ ...input, signPub: u(v.otherSignPub) }), v.codeWithOtherSign, 'code with another signing key');
+      same(await enrolmentMatchCode({ ...input, approverSignPub: u(v.otherSignPub) }), v.codeWithOtherApprover, 'code with another approver');
+      if (v.codeWithOtherEnc === v.code || v.codeWithOtherSign === v.code || v.codeWithOtherApprover === v.code) throw new Mismatch('A swapped key gave the same match code');
+      if (await enrolmentMatchCode({ ...input, enrolmentId: 'enrol_vectors_0000002' }) === v.code) throw new Mismatch('Another enrolment gave the same match code');
+      if (await enrolmentMatchCode({ ...input, nonce: u(v.secret) }) === v.code) throw new Mismatch('Another challenge gave the same match code');
+      const choices = await enrolmentMatchChoices(v.code, u(v.seed));
+      same(choices.join(','), v.choices.join(','), 'choices');
+      if (!choices.includes(v.code) || new Set(choices).size !== 3) throw new Mismatch('Choices must hold the code and two other codes');
+    } },
+  ];
+};
+
 const recoveryCases = (): Case[] => {
   const v = recoveryVectors;
   return [
@@ -341,7 +365,7 @@ const mergeCases = (): Case[] => [
 export const runVectors = async (compression: Compression): Promise<VectorResult[]> => {
   const cases = [
     ...bytesCases(), ...kdfCases(), ...objectIdCases(), ...envelopeCases(compression), ...wrapCases(), ...headCases(),
-    ...keyringCases(), ...enrolmentCases(), ...recoveryCases(), ...cutoverCases(), ...orgAdminCases(compression), ...mergeCases(),
+    ...keyringCases(), ...enrolmentCases(), ...enrolmentMatchCases(), ...recoveryCases(), ...cutoverCases(), ...orgAdminCases(compression), ...mergeCases(),
   ];
   const results: VectorResult[] = [];
   for (const entry of cases) {

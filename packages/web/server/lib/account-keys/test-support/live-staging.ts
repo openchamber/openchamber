@@ -75,10 +75,10 @@ const t = Math.floor(Date.now() / 1000);
 const accountId = `acc_keys${randomHex(11)}`;
 const email = `keys-live-${randomHex(4)}@example.invalid`;
 const session = randomHex(32);
-const names = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
+const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'] as const;
 type Name = (typeof names)[number];
 const newDevice = () => ({ id: `dev_keys${randomHex(11)}`, token: `oc_app_${randomHex(32)}` });
-const devices = { a: newDevice(), b: newDevice(), c: newDevice(), d: newDevice(), e: newDevice(), f: newDevice() };
+const devices = { a: newDevice(), b: newDevice(), c: newDevice(), d: newDevice(), e: newDevice(), f: newDevice(), g: newDevice() };
 
 d1([
   `INSERT INTO accounts (id, workos_user_id, email, email_verified, first_name, created_at, updated_at) VALUES ('${accountId}', 'user_keys_${randomHex(8)}', '${email}', 1, 'Keys', ${t}, ${t})`,
@@ -216,7 +216,10 @@ const makeDevice = async (name: Name): Promise<Device> => {
 };
 
 const pageKeysSchema = z.object({
-  accountId: z.string(), keys: z.string(), generation: z.number(), enrolmentEnded: z.string().nullable(), pendingEnrolments: z.array(z.object({ id: z.string() })),
+  accountId: z.string(), keys: z.string(), generation: z.number(), enrolmentEnded: z.string().nullable(),
+  pendingEnrolments: z.array(z.object({ id: z.string(), match: z.object({ state: z.string(), choices: z.array(z.string()).optional() }).nullable().optional() })),
+  enrolment: z.object({ code: z.string(), match: z.string().nullable().optional() }).nullable().optional(),
+  invitation: z.object({ link: z.string(), expiresAt: z.number() }).nullable().optional(),
 });
 type PageKeys = z.infer<typeof pageKeysSchema>;
 const pageKeysListSchema = z.object({ accounts: z.array(pageKeysSchema) });
@@ -245,19 +248,11 @@ const approveWith = async (approver: Device, code: string) => {
   return approver.api('POST', keysRoute(`/enrolments/${request?.id ?? ''}/approve`), { code });
 };
 
-const enrol = async (device: Device, approver: Device) => {
-  const started = await device.api('POST', keysRoute('/enrol'));
-  const startedCode = String(started.json.code);
-  check(started.status === 200 && /^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(startedCode), `${device.name} shows a 12-character enrolment code`);
-  const answer = await approveWith(approver, startedCode);
-  check(answer.json.approved === true, `${approver.name} approves ${device.name} with the typed code`);
-  await eventually(stateIs(device, 'ready'), `${device.name} holds the account key`);
-};
-
 const all = {
   a: await makeDevice('a'), b: await makeDevice('b'), c: await makeDevice('c'), d: await makeDevice('d'), e: await makeDevice('e'), f: await makeDevice('f'),
+  g: await makeDevice('g'),
 };
-const { a, b, c, d, e, f } = all;
+const { a, b, c, d, e, f, g } = all;
 let kit = '';
 
 const keyFileOf = async (device: Device) => JSON.parse(await fs.readFile(path.join(device.dataDir, 'account-keys.json'), 'utf8'));
@@ -298,7 +293,45 @@ try {
     return (await a.keys()).pendingEnrolments.length === 0;
   }, 'the request is gone on A');
   check((await b.keys()).keys === 'needs-enrolment', 'B is back to joining');
-  await enrol(b, a);
+
+  log('== B joins by comparing codes, after one wrong pick');
+  const requestOn = async (approver: Device) => eventually(async () => {
+    await approver.api('POST', '/api/openchamber-account/keys/refresh');
+    return (await approver.keys()).pendingEnrolments[0] ?? null;
+  }, `${approver.name} sees the request`);
+  const matchOf = async (request: { id: string }) => eventually(async () => {
+    await a.api('POST', '/api/openchamber-account/keys/refresh');
+    const current = (await a.keys()).pendingEnrolments.find((entry) => entry.id === request.id);
+    return current?.match?.state === 'choose' ? current.match.choices ?? null : null;
+  }, 'A shows three codes to pick from');
+  const shownOnB = async () => eventually(async () => {
+    await b.api('POST', '/api/openchamber-account/keys/refresh');
+    return (await b.keys()).enrolment?.match ?? null;
+  }, 'B shows its code');
+  check((await b.api('POST', keysRoute('/enrol'))).status === 200, 'B asks to join');
+  const firstRequest = await requestOn(a);
+  check((await a.api('POST', keysRoute(`/enrolments/${firstRequest.id}/match`))).status === 200, 'A starts comparing codes');
+  const firstChoices = await matchOf(firstRequest);
+  const firstShown = await shownOnB();
+  check(firstChoices.length === 3 && firstChoices.includes(firstShown), 'B\'s code is among the three A offers');
+  check((await b.keys()).keys === 'waiting-approval', 'B waits while A compares');
+  const wrong = await a.api('POST', keysRoute(`/enrolments/${firstRequest.id}/match/confirm`), { code: firstChoices.find((choice: string) => choice !== firstShown) ?? "" });
+  check(wrong.json.approved === false && wrong.json.reason === 'mismatch', 'picking a code B does not show adds nothing');
+  await eventually(async () => {
+    await b.api('POST', '/api/openchamber-account/keys/refresh');
+    return (await b.keys()).enrolmentEnded === 'denied';
+  }, 'the wrong pick declines B\'s request');
+  check((await b.api('POST', keysRoute('/enrol'))).status === 200, 'B asks to join again');
+  const secondRequest = await requestOn(a);
+  check((await a.api('POST', keysRoute(`/enrolments/${secondRequest.id}/match`))).status === 200, 'A starts comparing codes again');
+  const secondChoices = await matchOf(secondRequest);
+  const secondShown = await shownOnB();
+  const right = await a.api('POST', keysRoute(`/enrolments/${secondRequest.id}/match/confirm`), { code: secondShown });
+  check(right.json.approved === true && secondChoices.includes(secondShown), 'A adds B by picking the code B shows');
+  await b.api('POST', '/api/openchamber-account/keys/refresh');
+  check((await b.keys()).keys === 'waiting-approval', 'B does not take the key before the person confirms the code on B too');
+  check((await b.api('POST', keysRoute('/enrol/match-seen'))).status === 200, 'B confirms it showed the picked code');
+  await eventually(stateIs(b, 'ready'), 'B holds the account key, sealed to its own key by the device it compared with');
 
   log('== sync works between A and B, and after B restarts');
   await fs.writeFile(path.join(a.syncDir, 'live/one.txt'), 'first from A');
@@ -310,6 +343,18 @@ try {
   await fs.writeFile(path.join(a.syncDir, 'live/two.txt'), 'second from A');
   await syncNow(a);
   await eventually(sees(b, 'live/two.txt', 'second from A'), 'B still decrypts after the restart');
+
+  log('== G joins through an invitation A shows');
+  await g.start();
+  await eventually(stateIs(g, 'needs-enrolment'), 'G is asked to join');
+  check((await a.api('POST', keysRoute('/invitation'))).status === 200, 'A shows an invitation');
+  const invitation = (await a.keys()).invitation;
+  const invitedCode = invitation ? new URL(invitation.link).searchParams.get('c') ?? '' : '';
+  check(invitation !== null && invitation !== undefined && invitedCode.length === 12, 'the invitation link carries a 12-character code');
+  check((await g.api('POST', keysRoute('/enrol'), { code: invitedCode })).status === 200, 'G asks to join with the scanned code');
+  await eventually(stateIs(g, 'ready'), 'A adds G on its own, because G proved it holds the invitation code');
+  check((await a.keys()).invitation === null, 'the invitation closes once used');
+  await g.stop();
 
   log('== restore C from the kit');
   await c.start();

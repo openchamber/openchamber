@@ -2,7 +2,7 @@ import { aad, bytesEqual, crockfordFromBits, groupCode, normalizeCrockford, rand
 import { PUBLIC_KEY_BYTES } from './device-keys.ts';
 import { fail } from './errors.ts';
 import { assertDeviceId, assertKeyspaceId } from './ids.ts';
-import { hkdfHmacKey, hmacSha256, LABEL, owned } from './kdf.ts';
+import { hkdfHmacKey, hmacSha256, LABEL, owned, sha256 } from './kdf.ts';
 
 export const ENROLMENT_CODE_LENGTH = 12;
 export const ENROLMENT_PBKDF2_ITERATIONS = 600_000;
@@ -44,3 +44,43 @@ export const enrolmentTag = async (input: EnrolmentTagInput): Promise<Uint8Array
 
 export const enrolmentTagMatches = async (input: EnrolmentTagInput, tag: Uint8Array): Promise<boolean> =>
   bytesEqual(await enrolmentTag(input), tag);
+
+export const ENROLMENT_SECRET_BYTES = 32;
+export const ENROLMENT_MATCH_DIGITS = 6;
+
+export const enrolmentCommit = (secret: Uint8Array): Promise<Uint8Array> => {
+  if (secret.length !== ENROLMENT_SECRET_BYTES) return fail('invalid-input', 'Enrolment secret must be 32 bytes');
+  return sha256(secret);
+};
+
+export type EnrolmentMatchInput = {
+  secret: Uint8Array;
+  nonce: Uint8Array;
+  enrolmentId: string;
+  encPub: Uint8Array;
+  signPub: Uint8Array;
+  approverSignPub: Uint8Array;
+};
+
+const digitsOf = (bytes: Uint8Array): string => {
+  const value = ((bytes[0]! << 24) | (bytes[1]! << 16) | (bytes[2]! << 8) | bytes[3]!) >>> 0;
+  return String(value % 10 ** ENROLMENT_MATCH_DIGITS).padStart(ENROLMENT_MATCH_DIGITS, '0');
+};
+
+export const enrolmentMatchCode = async (input: EnrolmentMatchInput): Promise<string> => {
+  if (input.secret.length !== ENROLMENT_SECRET_BYTES || input.nonce.length !== ENROLMENT_SECRET_BYTES) {
+    return fail('invalid-input', 'Enrolment secret and challenge are 32 bytes');
+  }
+  if ([input.encPub, input.signPub, input.approverSignPub].some((key) => key.length !== PUBLIC_KEY_BYTES)) return fail('invalid-input', 'Public keys are 65 bytes');
+  return digitsOf(await sha256(aad(`${LABEL} enrol match`, assertDeviceId(input.enrolmentId), input.encPub, input.signPub, input.approverSignPub, input.nonce, input.secret)));
+};
+
+export const enrolmentMatchChoices = async (code: string, seed: Uint8Array): Promise<string[]> => {
+  const choices = [code];
+  for (let index = 0; choices.length < 3; index++) {
+    const decoy = digitsOf(await sha256(aad(`${LABEL} enrol match decoy`, seed, utf8(String(index)))));
+    if (!choices.includes(decoy)) choices.push(decoy);
+  }
+  const at = (seed[0] ?? 0) % choices.length;
+  return [...choices.slice(1, at + 1), code, ...choices.slice(at + 1)];
+};

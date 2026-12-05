@@ -1,13 +1,16 @@
-import { fromBase64Url, randomBytes, toBase64Url } from '../bytes.ts';
+import { bytesEqual, fromBase64Url, randomBytes, toBase64Url } from '../bytes.ts';
 import { ecdhSharedSecret, ecdsaSign, exportEcPrivateJwk, exportRawPublicKey, generateEcdhPair, generateEcdsaPair, importEcdhPrivateJwk, importEcdsaPrivateJwk, publicKeyFromPrivateJwk, type DeviceKeys, type SharedSecretSource, type Signer } from '../device-keys.ts';
-import { enrolmentCodeKey, enrolmentTag, enrolmentTagMatches, ENROLMENT_NONCE_BYTES, formatEnrolmentCode, generateEnrolmentCode, normalizeEnrolmentCode } from '../enrolment.ts';
+import {
+  enrolmentCodeKey, enrolmentCommit, enrolmentMatchCode, enrolmentTag, enrolmentTagMatches, ENROLMENT_NONCE_BYTES, ENROLMENT_SECRET_BYTES, formatEnrolmentCode,
+  generateEnrolmentCode, normalizeEnrolmentCode,
+} from '../enrolment.ts';
 import { AccountCoreError } from '../errors.ts';
 import { advancePin, assertKeyCommit, encodeHead, headDigest, isEnrolled, parseHead, signHead, verifyChainFrom, verifyChainFromFirst, verifyFirstHead, type Head, type HeadDevice, type VerifiedHead } from '../head.ts';
 import { newEnrolmentId, newIncarnation } from '../ids.ts';
 import { keyCommit } from '../kdf.ts';
 import { openKeyring, sealKeyring, type Keyring } from '../keyring.ts';
 import { formatRecoveryKit, generateRecoverySecret, openRecoveryBox, parseRecoveryKit, recoveryAdmission, recoveryAdmissionHash, sealRecoveryBox } from '../recovery.ts';
-import { openKeyGrant, sealKeyGrant } from '../wrap.ts';
+import { openKeyGrant, sealKeyGrant, WRAP_MODE_SEALED } from '../wrap.ts';
 
 import type { AccountKeyState, AccountKeyStore, KeyspaceRecord, PendingEnrolment, PublishedCeremony } from './contracts.ts';
 import { headToWire, KeysApiError, type CutoverCommit, type KeysApi, type PendingEnrolmentWire, type RotateBody } from './keys-api.ts';
@@ -297,24 +300,35 @@ export const prepareSetup = async (ctx: CeremonyContext): Promise<PreparedSetup>
 };
 
 
-export type StartedEnrolment = { code: string; expiresAt: number };
+export type StartedEnrolment = { code: string; expiresAt: number; enrolmentId: string };
 
-export const startEnrolment = async (ctx: CeremonyContext): Promise<StartedEnrolment> => {
+export const startEnrolment = async (ctx: CeremonyContext, presetCode?: string): Promise<StartedEnrolment> => {
   const status = await ctx.api.status();
   if (status.state !== 'ready') fail('not-set-up', 'The account storage is not set up yet');
   if (status.enrolled) fail('already-set-up', 'This device is already part of the account storage');
   const keys = await deviceKeysOf(ctx, true);
   const enrolmentId = newEnrolmentId();
   const enrolNonce = randomBytes(ENROLMENT_NONCE_BYTES);
-  const code = generateEnrolmentCode();
+  let code = generateEnrolmentCode();
+  if (presetCode !== undefined) {
+    try {
+      code = normalizeEnrolmentCode(presetCode);
+    } catch {
+      fail('bad-code', 'The code is 12 letters and digits');
+    }
+  }
   const codeKey = await enrolmentCodeKey(code, enrolNonce);
   const tag = await enrolmentTag({ codeKey, keyspace: ctx.keyspace, enrolmentId, deviceId: ctx.deviceId, encPub: keys.encPublicKey, signPub: keys.signPublicKey });
-  const pending: PendingEnrolment = { type: 'enrol', keyspace: ctx.keyspace, enrolmentId, codeKey: toBase64Url(codeKey), code, expiresAt: nowOf(ctx) + 10 * 60_000 };
+  const secret = randomBytes(ENROLMENT_SECRET_BYTES);
+  const pending: PendingEnrolment = {
+    type: 'enrol', keyspace: ctx.keyspace, enrolmentId, codeKey: toBase64Url(codeKey), code, expiresAt: nowOf(ctx) + 10 * 60_000, secret: toBase64Url(secret),
+  };
   await setPending(ctx, pending);
   let expiresAt: number;
   try {
     ({ expiresAt } = await ctx.api.createEnrolment({
       id: enrolmentId, encPub: toBase64Url(keys.encPublicKey), signPub: toBase64Url(keys.signPublicKey), enrolNonce: toBase64Url(enrolNonce), tag: toBase64Url(tag),
+      commit: toBase64Url(await enrolmentCommit(secret)),
     }));
   } catch (error) {
     await setPending(ctx, null);
@@ -322,11 +336,11 @@ export const startEnrolment = async (ctx: CeremonyContext): Promise<StartedEnrol
   }
   const settled = { ...pending, expiresAt: expiresAt * 1000 };
   await setPending(ctx, settled);
-  return { code: formatEnrolmentCode(code), expiresAt: settled.expiresAt };
+  return { code: formatEnrolmentCode(code), expiresAt: settled.expiresAt, enrolmentId };
 };
 
 export type EnrolmentProgress =
-  | { state: 'waiting'; code: string; expiresAt: number }
+  | { state: 'waiting'; code: string; expiresAt: number; enrolmentId: string; match: string | null; matchConfirmed: boolean }
   | { state: 'done'; unlocked: Unlocked }
   | { state: 'ended'; reason: 'denied' | 'expired' | 'failed' | 'cancelled' | 'gone' };
 
@@ -341,7 +355,24 @@ export const checkEnrolment = async (ctx: CeremonyContext, pending: PendingEnrol
     }
     throw error;
   }
-  if (answer.status === 'pending') return { state: 'waiting', code: formatEnrolmentCode(pending.code), expiresAt: pending.expiresAt };
+  const waiting = async (current: PendingEnrolment): Promise<EnrolmentProgress> => ({
+    state: 'waiting', code: formatEnrolmentCode(current.code), expiresAt: current.expiresAt, enrolmentId: current.enrolmentId,
+    match: await matchShownHere(ctx, current), matchConfirmed: current.matchConfirmed === true,
+  });
+  if (answer.status === 'pending') {
+    let current = pending;
+    if (answer.challenge && pending.secret && !pending.challenge) {
+      const approverSignPub = await approverKeyOf(ctx, answer.challenge.deviceId);
+      if (approverSignPub) {
+        current = { ...pending, challenge: { nonce: answer.challenge.nonce, deviceId: answer.challenge.deviceId, approverSignPub } };
+        await setPending(ctx, current);
+      }
+    }
+    if (current.challenge && current.secret && !answer.reveal && answer.challenge?.nonce === current.challenge.nonce) {
+      await ctx.api.revealEnrolment(current.enrolmentId, current.secret);
+    }
+    return waiting(current);
+  }
   if (answer.status !== 'approved' || !answer.wrap) {
     await setPending(ctx, null);
     return { state: 'ended', reason: answer.status === 'approved' ? 'gone' : answer.status };
@@ -354,9 +385,21 @@ export const checkEnrolment = async (ctx: CeremonyContext, pending: PendingEnrol
   const me = newest.head.devices.find((device) => device.id === ctx.deviceId) ?? fail('not-enrolled', 'The approval did not add this device');
   if (me.revokedSeq !== null) fail('revoked', 'This device was removed from the account');
   const adding = parsed.find((entry) => entry.head.seq === me.addedSeq) ?? fail('fork-detected', 'The head that added this device is missing');
+  const sealed = answer.wrap[1] === WRAP_MODE_SEALED;
+  if (sealed) {
+    const pinned = pending.challenge ?? fail('not-enrolled', 'A sealed approval needs the codes compared on both devices');
+    if (pending.matchConfirmed !== true) return waiting(pending);
+    const authority = parsed.find((entry) => entry.head.seq === adding.head.seq - 1) ?? fail('fork-detected', 'The head before the approval is missing');
+    const signer = adding.head.signer;
+    const signerKey = signer.type === 'device' ? authority.head.devices.find((device) => device.id === signer.id)?.signPub : undefined;
+    if (signer.type !== 'device' || signer.id !== pinned.deviceId || signerKey !== pinned.approverSignPub) {
+      fail('fork-detected', 'The approval was not made by the device whose code was compared');
+    }
+  }
   const grant = await openKeyGrant({
-    wrap: answer.wrap, recipient: keys, mode: 'code-bound', codeKey: fromBase64Url(pending.codeKey), purpose: 'device-key',
-    keyspace: ctx.keyspace, incarnation: adding.head.incarnation, generation: adding.head.generation, binding: pending.enrolmentId, expectedHead: adding.digest,
+    wrap: answer.wrap, recipient: keys, purpose: 'device-key', keyspace: ctx.keyspace, incarnation: adding.head.incarnation, generation: adding.head.generation,
+    expectedHead: adding.digest,
+    ...(sealed ? { mode: 'sealed' as const, binding: '' } : { mode: 'code-bound' as const, codeKey: fromBase64Url(pending.codeKey), binding: pending.enrolmentId }),
   });
   await assertKeyCommit(adding.head, grant.key);
   await ctx.afterPublish?.('enrol');
@@ -375,7 +418,31 @@ export const checkEnrolment = async (ctx: CeremonyContext, pending: PendingEnrol
   return { state: 'done', unlocked: { keyspace: ctx.keyspace, incarnation: newest.head.incarnation, head: newest, keyring } };
 };
 
-/** Cancels on the server first: a request approved meanwhile is finished, never thrown away with its code key. */
+const approverKeyOf = async (ctx: CeremonyContext, deviceId: string): Promise<string | null> => {
+  const heads = await ctx.api.heads(0);
+  const first = heads.find((signed) => parseHead(signed.bytes).seq === 1);
+  if (!first) return null;
+  const newest = await verifyChainFrom(await verifyFirstHead(first), heads);
+  const device = newest.head.devices.find((candidate) => candidate.id === deviceId && candidate.revokedSeq === null);
+  return device?.signPub ?? null;
+};
+
+const matchShownHere = async (ctx: CeremonyContext, pending: PendingEnrolment): Promise<string | null> => {
+  if (!pending.challenge || !pending.secret) return null;
+  const own = await deviceKeysOf(ctx, false);
+  return enrolmentMatchCode({
+    secret: fromBase64Url(pending.secret), nonce: fromBase64Url(pending.challenge.nonce), enrolmentId: pending.enrolmentId,
+    encPub: own.encPublicKey, signPub: own.signPublicKey, approverSignPub: fromBase64Url(pending.challenge.approverSignPub),
+  });
+};
+
+export const confirmMatchHere = async (ctx: CeremonyContext): Promise<void> => {
+  const state = await readState(ctx);
+  const pending = state.pending;
+  if (pending?.type !== 'enrol' || !pending.challenge) return fail('not-enrolled', 'There is no code to confirm');
+  await setPending(ctx, { ...pending, matchConfirmed: true });
+};
+
 export const cancelEnrolment = async (ctx: CeremonyContext, pending: PendingEnrolment): Promise<EnrolmentProgress | null> => {
   const outcome = await ctx.api.cancelEnrolment(pending.enrolmentId);
   if (outcome === 'approved') return checkEnrolment(ctx, pending);
@@ -388,7 +455,10 @@ const headKind = (kind: string | undefined): DeviceKind => (kind === 'mobile' ? 
 
 export type ApproveResult = { ok: true; unlocked: Unlocked } | { ok: false; reason: 'wrong-code'; attemptsLeft: boolean };
 
-export const approveEnrolment = async (ctx: CeremonyContext, unlocked: Unlocked, enrolment: PendingEnrolmentWire, typedCode: string, kind: string | undefined): Promise<ApproveResult> => {
+export const approveEnrolment = async (
+  ctx: CeremonyContext, unlocked: Unlocked, enrolment: PendingEnrolmentWire, typedCode: string, kind: string | undefined,
+  { reportMismatch = true, stillWanted }: { reportMismatch?: boolean; stillWanted?: () => boolean } = {},
+): Promise<ApproveResult> => {
   let code: string;
   try {
     code = normalizeEnrolmentCode(typedCode);
@@ -401,9 +471,55 @@ export const approveEnrolment = async (ctx: CeremonyContext, unlocked: Unlocked,
   const codeKey = await enrolmentCodeKey(code, fromBase64Url(enrolment.enrolNonce));
   const tagInput = { codeKey, keyspace: ctx.keyspace, enrolmentId: enrolment.id, deviceId: enrolment.deviceId, encPub, signPub };
   if (!await enrolmentTagMatches(tagInput, fromBase64Url(enrolment.tag))) {
+    if (!reportMismatch) return { ok: false, reason: 'wrong-code', attemptsLeft: true };
     const status = await ctx.api.failEnrolment(enrolment.id).catch(() => 'pending');
     return { ok: false, reason: 'wrong-code', attemptsLeft: status === 'pending' };
   }
+  if (stillWanted && !stillWanted()) return { ok: false, reason: 'wrong-code', attemptsLeft: true };
+  return admit(ctx, unlocked, enrolment, kind, { mode: 'code-bound', codeKey });
+};
+
+export type MatchApproveResult = { ok: true; unlocked: Unlocked } | { ok: false; reason: 'mismatch' | 'not-revealed' };
+
+export type PinnedRequest = { id: string; deviceId: string; encPub: string; signPub: string; commit: string; nonce: Uint8Array };
+
+export const pinRequest = (enrolment: PendingEnrolmentWire, nonce: Uint8Array): PinnedRequest | null =>
+  enrolment.encPub && enrolment.signPub && enrolment.commit
+    ? { id: enrolment.id, deviceId: enrolment.deviceId, encPub: enrolment.encPub, signPub: enrolment.signPub, commit: enrolment.commit, nonce }
+    : null;
+
+export const enrolmentMatchFor = async (ctx: CeremonyContext, pinned: PinnedRequest, reveal: string | null | undefined): Promise<string | null> => {
+  if (!reveal) return null;
+  const secret = fromBase64Url(reveal);
+  if (secret.length !== ENROLMENT_SECRET_BYTES || !bytesEqual(await enrolmentCommit(secret), fromBase64Url(pinned.commit))) return null;
+  const own = await deviceKeysOf(ctx, false);
+  return enrolmentMatchCode({
+    secret, nonce: pinned.nonce, enrolmentId: pinned.id, encPub: fromBase64Url(pinned.encPub), signPub: fromBase64Url(pinned.signPub),
+    approverSignPub: own.signPublicKey,
+  });
+};
+
+export const approveByMatch = async (
+  ctx: CeremonyContext, unlocked: Unlocked, current: PendingEnrolmentWire, pinned: PinnedRequest, chosen: string, kind: string | undefined,
+): Promise<MatchApproveResult> => {
+  if (current.id !== pinned.id || current.encPub !== pinned.encPub || current.signPub !== pinned.signPub || current.commit !== pinned.commit) {
+    return { ok: false, reason: 'mismatch' };
+  }
+  const expected = await enrolmentMatchFor(ctx, pinned, current.reveal);
+  if (expected === null) return { ok: false, reason: 'not-revealed' };
+  if (chosen !== expected) {
+    await ctx.api.denyEnrolment(pinned.id).catch(() => undefined);
+    return { ok: false, reason: 'mismatch' };
+  }
+  return admit(ctx, unlocked, { ...current, encPub: pinned.encPub, signPub: pinned.signPub }, kind, { mode: 'sealed' });
+};
+
+const admit = async (
+  ctx: CeremonyContext, unlocked: Unlocked, enrolment: PendingEnrolmentWire, kind: string | undefined,
+  grantMode: { mode: 'code-bound'; codeKey: Uint8Array } | { mode: 'sealed' },
+): Promise<{ ok: true; unlocked: Unlocked }> => {
+  if (!enrolment.encPub || !enrolment.signPub) return fail('not-enrolled', 'This device cannot see the enrolment');
+  const encPub = fromBase64Url(enrolment.encPub);
   const keys = await deviceKeysOf(ctx, false);
   const prev = unlocked.head;
   if (prev.head.devices.some((device) => device.id === enrolment.deviceId)) fail('already-set-up', 'That device is already in the account storage');
@@ -413,8 +529,9 @@ export const approveEnrolment = async (ctx: CeremonyContext, unlocked: Unlocked,
     }],
   }, { type: 'device', id: ctx.deviceId }, nowOf(ctx)), keys);
   const wrap = await sealKeyGrant({
-    purpose: 'device-key', mode: 'code-bound', codeKey, recipientPublicKey: encPub, keyspace: ctx.keyspace, incarnation: unlocked.incarnation,
-    generation: prev.head.generation, binding: enrolment.id, key: currentKey(unlocked), head: signed.digest,
+    purpose: 'device-key', recipientPublicKey: encPub, keyspace: ctx.keyspace, incarnation: unlocked.incarnation,
+    generation: prev.head.generation, key: currentKey(unlocked), head: signed.digest,
+    ...(grantMode.mode === 'code-bound' ? { mode: 'code-bound' as const, codeKey: grantMode.codeKey, binding: enrolment.id } : { mode: 'sealed' as const, binding: '' }),
   });
   await ctx.api.approve(enrolment.id, { prevHead: prev.digest, head: headToWire(signed), wrap: toBase64Url(wrap) });
   await ctx.afterPublish?.('approve');

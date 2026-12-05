@@ -50,6 +50,25 @@ if (command === 'create') {
     }), { mode: 0o600 });
   }
   console.log(JSON.stringify(provisioned));
+} else if (command === 'add-device') {
+  const file = rest[0] ?? '';
+  const provisioned = provisionedSchema.parse(JSON.parse(await fs.readFile(file, 'utf8')));
+  const t = Math.floor(Date.now() / 1000);
+  const device = { id: `dev_page${randomHex(11)}`, token: `oc_app_${randomHex(32)}`, dataDir: path.resolve(rest[1] ?? '') };
+  const name = rest[2] ?? `Machine ${String.fromCharCode(65 + provisioned.devices.length)}`;
+  d1([
+    `INSERT INTO devices (id, owner_account_id, enrolled_by_account_id, name, kind, created_at) VALUES ('${device.id}', '${provisioned.accountId}', '${provisioned.accountId}', '${name.replace(/'/g, '')}', 'desktop', ${t})`,
+    `INSERT INTO device_tokens (token_hash, device_id, created_at) VALUES ('${hex(device.token)}', '${device.id}', ${t})`,
+  ].join('; '));
+  const profile = { id: provisioned.accountId, email: provisioned.email, emailVerified: true, pendingEmail: null, firstName: 'Page', lastName: null, avatarUrl: null, managed: null, createdAt: t };
+  await fs.mkdir(device.dataDir, { recursive: true });
+  await fs.writeFile(path.join(device.dataDir, 'openchamber-account.json'), JSON.stringify({
+    version: 1,
+    accounts: [{ apiUrl: API, accountId: provisioned.accountId, deviceId: device.id, siteUrl: SITE, token: device.token, profile, avatar: null, installId: null, signedInAt: Date.now(), checkedAt: Date.now() }],
+    pendingRevocations: [],
+  }), { mode: 0o600 });
+  await fs.writeFile(file, JSON.stringify({ ...provisioned, devices: [...provisioned.devices, device] }));
+  console.log(JSON.stringify(device));
 } else if (command === 'revoke' || command === 'delete' || command === 'reset' || command === 'approve') {
   const provisioned = provisionedSchema.parse(JSON.parse(await fs.readFile(rest[0] ?? '', 'utf8')));
   d1(`UPDATE account_sessions SET authenticated_at = ${Math.floor(Date.now() / 1000)} WHERE token_hash = '${hex(provisioned.session)}'`);

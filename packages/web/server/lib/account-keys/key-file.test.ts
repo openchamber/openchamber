@@ -28,6 +28,18 @@ describe('account key file', () => {
     if (process.platform !== 'win32') expect((await fs.stat(path.join(dataDir, 'account-keys.json'))).mode & 0o777).toBe(0o600);
   });
 
+  it('keeps a pinned challenge and the confirmation of an enrolment across a restart', async () => {
+    const store = createKeyFile(dataDir).forAccount('acc_1', 'dev_00000000000000000001');
+    await store.deviceKeys(true);
+    const pending = {
+      type: 'enrol' as const, keyspace: 'acct:acc_1', enrolmentId: 'enrol_1', codeKey: 'a', code: 'ABCD', expiresAt: 1, secret: 's',
+      challenge: { nonce: 'n', deviceId: 'dev_2', approverSignPub: 'k' }, matchConfirmed: true,
+    };
+    await store.write({ deviceId: 'dev_00000000000000000001', keyspaces: {}, pending });
+    const read = await createKeyFile(dataDir).forAccount('acc_1', 'dev_00000000000000000001').read();
+    expect(read?.pending).toEqual(pending);
+  });
+
   it('never makes new keys over a damaged file', async () => {
     const file = path.join(dataDir, 'account-keys.json');
     await fs.writeFile(file, '{"version":1,"accounts":');

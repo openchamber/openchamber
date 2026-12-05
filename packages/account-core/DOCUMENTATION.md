@@ -4,7 +4,7 @@
 
 `@openchamber/account-core` owns the byte formats of account storage and the crypto around them: the data envelope (E1), wraps (W1), heads and their chain rules, the keyring, enrolment codes and tags, the recovery kit and box, object ids and logical keys, cutover manifests, the org admin sealed record, the three-way merges, and the zod contracts of `/v1/keys` and `/v1/sync`. It uses WebCrypto only, so the same code runs in the OpenChamber server, in Bun, in browsers and in the iOS and Android WebViews.
 
-It does not own where keys live, how ceremonies are sequenced, or what syncs. Device key storage and ceremonies belong to `packages/web/server/lib/account-keys` and the mobile key runtime; the sync engine is `packages/web/server/lib/account-sync`. Compression is injected (`Compression`): Node `zlib` on the server, `fflate` in the app.
+It also owns the key ceremonies and the key runtime both the server and the phone run (`src/keys/`: `ceremonies.ts`, the `/v1/keys` client `keys-api.ts`, the `AccountKeyStore` contract, the runtime state machine in `runtime.ts`, and the QR links in `links.ts`). It does not own where keys live or what syncs: the server keeps its keys in `packages/web/server/lib/account-keys`, the phone in the native `AccountKey` plugin (`packages/ui/src/lib/account/phoneKeys.ts`), and the sync engine is `packages/web/server/lib/account-sync`. The runtime gets its timers, fetch and channel from the host, so a server can keep them from holding the process open and a phone can use its native HTTP. Compression is injected (`Compression`): Node `zlib` on the server, `fflate` in the app.
 
 ## Invariants
 
@@ -14,6 +14,9 @@ It does not own where keys live, how ceremonies are sequenced, or what syncs. De
 - A head transition is valid only under the rules in `head.ts`: devices are appended or revoked and never change; a revocation or a new recovery bumps the generation; the key commitment and the keyring digest change exactly with the generation; every public key a head adds must import as a P-256 point; an org admin head carries `orgEncPub` and changes it exactly with the generation. `encodeHead` refuses a head that breaks the single-head rules, so the vector generator writes invalid heads through `headSchema` directly.
 - A key from a grant is trusted only after `assertKeyCommit` against a verified head. `openKeyGrant` checks the payload fields; it does not make the key trustworthy by itself.
 - `vectors/*.json` are generated once by `bun test/generate-vectors.ts` and committed. Regenerating replaces every random input; the website copies these files and asserts the same bytes, so regenerate only when a format changes on purpose and copy the result there.
+
+- A device is added through the 12-character code, a QR link that carries the same code, an invitation code the enrolled device made, or the match code. The match code is derived from the revealed secret, the challenge nonce, the enrolment id, both public keys of the new device and the signing key of the approving device, and each side computes it from what it holds; a server could swap keys otherwise. The approver pins the request's keys and commitment before it sends its challenge and checks the revealed secret against that commitment; the new device pins the challenge before it reveals. A new device accepts a sealed grant only after the person confirmed the code on it too, and only when the head that added it is signed by the approver whose key went into the code; every other path stays code-bound.
+- A phone never rotates (`buildCutovers` is absent there); the first computer that syncs does it.
 
 ## Running the vectors
 
