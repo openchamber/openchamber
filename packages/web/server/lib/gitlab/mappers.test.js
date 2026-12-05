@@ -20,6 +20,15 @@ describe('GitLab provider mappers', () => {
       ...projectPayload,
       http_url_to_repo: 'https://127.0.0.1/internal.git',
     }, identity)).toBeNull();
+    for (const webUrl of [
+      'http://other.example.com/group/team/repo',
+      'http://gitlab.example.com:8080/group/team/repo',
+      'http://gitlab.example.com/group/team/other',
+      'http://user@gitlab.example.com/group/team/repo',
+    ]) {
+      expect(mapGitLabProject({ ...projectPayload, web_url: webUrl }, identity)).toBeNull();
+      expect(mapGitLabProject({ ...projectPayload, http_url_to_repo: `${webUrl}.git` }, identity)).toBeNull();
+    }
     expect(mapGitLabProject({
       ...projectPayload,
       ssh_url_to_repo: 'git@gitlab.example.com:other/repo.git',
@@ -33,6 +42,22 @@ describe('GitLab provider mappers', () => {
       ssh_url_to_repo: 'https://gitlab-ssh.example.net/group/team/repo.git',
     }, identity)).toBeNull();
     expect(mapGitLabProject({ ...projectPayload, ssh_url_to_repo: 42 }, identity)).toBeNull();
+  });
+
+  it.each([
+    ['http://gitlab.example.com', identity.instance],
+    ['http://gitlab.example.com:8443', 'https://gitlab.example.com:8443'],
+    ['http://localhost:8929', 'http://localhost:8929'],
+  ])('maps project URLs from %s for an instance at %s', (reportedOrigin, instance) => {
+    const path = projectPayload.path_with_namespace;
+    expect(mapGitLabProject({
+      ...projectPayload,
+      web_url: `${reportedOrigin}/${path}`,
+      http_url_to_repo: `${reportedOrigin}/${path}.git`,
+    }, { ...identity, instance })).toMatchObject({
+      url: `${instance}/${path}`,
+      cloneUrl: `${instance}/${path}.git`,
+    });
   });
 
   it('accepts an SSH clone host that differs from the web address', () => {
