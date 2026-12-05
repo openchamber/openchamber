@@ -257,6 +257,18 @@ gap.
 - **Message `tokens` are context-sized** (2.4.4, #67833): the `contextTokens`
   field is gone, and `tokens` already describes the context window, so summing
   them gives the context size directly.
+- **A new session without a configured default model takes the last used
+  one** (2.4.5, #68099): `model.default` falls back to the model of the most
+  recently updated unarchived top-level session, across all projects, before
+  the first available model.
+- **The model can cancel its own background work** (2.4.5, #68207): the
+  built-in `cancel` tool takes the ids from `<background-result>` tags.
+  There is still no HTTP route for it, so `stopBackgroundShell` and
+  `stopSubagent` keep their cancellation note.
+- **ripgrep on the agent's shell `PATH`** (2.4.5) comes only from OpenCode's
+  own release builds, which embed `rg`, or from `OPENCODE_RIPGREP_PATH`. The
+  bundled server ships no `rg`, so the shell finds one only on the system
+  `PATH` or after OpenCode's grep tool downloaded it.
 - **Tool results carry no structured output on the wire.** The UI reads
   `content` text and `metadata`; a tool's `output` schema change (2.3.0 made
   edit/write strings and patch `{}`) does not reach it.
@@ -343,7 +355,7 @@ Two pieces of the staged server keep outbound requests on HTTP/1.1 and move
 with `@opencode/core`:
 
 - `packages/web/package.json` pins `undici` exactly to the version
-  `@opencode/core` pins (8.12.3 for 2.4.4). Set it to the new core's pin, so
+  `@opencode/core` pins (8.12.3 for 2.4.5). Set it to the new core's pin, so
   `bun.lock` keeps a single `undici` 8 copy. `opencode-server/http1-fetch.mjs`
   branches on the runtime's undici major (`process.versions.undici`), so a new
   major needs those branches checked too.

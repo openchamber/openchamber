@@ -13,7 +13,7 @@
     # compiles, then exits on start with "Export named 'extension' not found
     # in module 'ws'" (its ws workaround, anomalyco/opencode#61518), so keep
     # nixpkgs on Bun 1.4.4 or newer.
-    opencode.url = "github:anomalyco/opencode/v2.4.4";
+    opencode.url = "github:anomalyco/opencode/v2.4.5";
   };
 
   outputs =
@@ -75,10 +75,10 @@
                     # so a nixpkgs update in flake.lock can change it.
                     hash =
                       {
-                        "v2.4.4" = {
-                          aarch64-darwin = "sha256-LZGpF9q4xyk56xQXEQ8jatf7ExWsQstLlahAm+r1atE=";
-                          aarch64-linux = "sha256-nFQnXEX9xGiipXzWkFLSi3VNU8o/uw53wE93olovbME=";
-                          x86_64-linux = "sha256-9UT1bxXzWyavSQuQed8P7jBGd21qIPQYIA7fnn2K2jI=";
+                        "v2.4.5" = {
+                          aarch64-darwin = "sha256-diezEWTM2hTkK6dD8Dm9TI384U7fxtklXCvdZTy0p8g=";
+                          aarch64-linux = "sha256-lDEEZsLHGVvMgI7dsQqURo+Fo/dUyMisoOy2bb9qUGA=";
+                          x86_64-linux = "sha256-LhAICCt8oDBwcwwxDf11PBxJPgKx9gz0TcLcWEoSxp4=";
                         };
                       }.${opencodeTag}.${system}
                         or (builtins.fromJSON (builtins.readFile "${opencode}/nix/hashes.json")).nodeModules.${system};
