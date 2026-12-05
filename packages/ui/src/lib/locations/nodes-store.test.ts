@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { applyNodeMarks, machineProjectAt, nodeProjectsOn, parseNodeMarks, useNodesStore } from './nodes-store';
+import { applyNodeMarks, machineProjectAt, machineProjectOfSession, nodeProjectsOn, parseNodeMarks, useNodesStore } from './nodes-store';
 import { isDirectoryListIncomplete, isDirectoryOffline } from './liveness';
 
 const ID = 'a1b2c3d4e5f6';
@@ -106,6 +106,22 @@ describe('the nodes mark of the global session list', () => {
     expect(machineProjectAt(mark, `/nodes/${ID}/home/me/other`)?.name).toBe('home');
     expect(machineProjectAt(mark, `/nodes/${ID}/srv`)).toBeNull();
     expect(machineProjectAt(null, `/nodes/${ID}/home/me/app`)).toBeNull();
+  });
+
+  test("a machine worktree outside its project's folder finds the project through a session of the same OpenCode project", () => {
+    applyNodeMarks(parseNodeMarks([wire()]));
+    const mark = useNodesStore.getState().nodes.get(ID) ?? null;
+    const worktree = { directory: `/nodes/${ID}/home/me/.wt/app-fix`, projectID: 'oc-app' };
+    const sessions = [
+      { directory: `/nodes/${OTHER}/home/me/app`, projectID: 'oc-app' },
+      { directory: `/nodes/${ID}/srv/other`, projectID: 'oc-other' },
+      { directory: `/nodes/${ID}/home/me/app`, projectID: 'oc-app' },
+      worktree,
+    ];
+    expect(machineProjectOfSession(mark, worktree, sessions)?.name).toBe('app');
+    expect(machineProjectOfSession(mark, { ...worktree, projectID: 'oc-unknown' }, sessions)).toBeNull();
+    expect(machineProjectOfSession(mark, { directory: `/nodes/${ID}/home/me/app/src`, projectID: null }, [])?.name).toBe('app');
+    expect(machineProjectOfSession(null, worktree, sessions)).toBeNull();
   });
 });
 

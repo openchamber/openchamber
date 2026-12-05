@@ -113,3 +113,16 @@ export const machineProjectAt = (mark: NodeMark | null, directory: string | null
   }
   return found;
 };
+
+type SessionPlace = { directory?: string | null; projectID?: string | null };
+
+export const machineProjectOfSession = (mark: NodeMark | null, session: SessionPlace | null, sessions: Iterable<SessionPlace>): NodeProject | null => {
+  const enclosing = machineProjectAt(mark, session?.directory);
+  if (enclosing || !mark || !session?.projectID) return enclosing;
+  for (const other of sessions) {
+    const project = other.projectID === session.projectID ? machineProjectAt(mark, other.directory) : null;
+    if (project) return project;
+  }
+  return null;
+};
+

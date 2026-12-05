@@ -15,7 +15,8 @@ import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { useSpaceNameOf } from '@/lib/spaces/space-mark';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
-import { machineProjectAt, useNodeMark } from '@/lib/locations/nodes-store';
+import { machineProjectOfSession, useNodeMark } from '@/lib/locations/nodes-store';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { resolveUsageTone } from '@/lib/quota';
@@ -138,7 +139,12 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
   const spaceProjectDirectory = useSpaceProjectDirectory(directory);
   const spaceName = useSpaceNameOf(directory);
   const machineMark = useNodeMark(nodeIdOfLocation(directory));
-  const machineProject = React.useMemo(() => machineProjectAt(machineMark, directory), [directory, machineMark]);
+  const sessionRecords = useGlobalSessionsStore((state) => (machineMark ? state.entityById : null));
+  const machineProject = React.useMemo(() => machineProjectOfSession(
+    machineMark,
+    { directory, projectID: sessionId ? sessionRecords?.get(sessionId)?.projectID ?? null : null },
+    sessionRecords?.values() ?? [],
+  ), [directory, machineMark, sessionId, sessionRecords]);
   const machineName = machineMark ? machineMark.name || t('sessions.sidebar.grouping.machineUnnamed') : null;
   const anchorProjectDirectory = spaceProjectDirectory ?? machineProject?.hubProjectDirectory ?? null;
   const projectLabel = useProjectsStore(
