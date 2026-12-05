@@ -2,6 +2,8 @@ import type { createAgentMemoryRuntime } from '../../agent-memory/runtime.js';
 import type { createEnvironmentStore } from '../../environment/store.js';
 import type { createProjectContextRuntime } from '../../project-context/runtime.js';
 import type { ProjectIdentityRuntime } from '../../project-identity/runtime.js';
+import type { createProjectConfigRuntime } from '../../projects/project-config.js';
+import type { createScheduledTasksRuntime } from '../../scheduled-tasks/runtime.js';
 import type { createSettingsRuntime } from '../../settings/settings-runtime.js';
 import type { createThemeRuntime } from '../../appearance/theme-runtime.js';
 import type { createMagicPromptRuntime } from '../../magic-prompts/runtime.js';
@@ -22,4 +24,7 @@ export type AccountSyncServices = {
   pluginSwitchStore: ReturnType<typeof createPluginSwitchStore>;
   refreshPluginSwitches: () => Promise<void>;
   watchCredentials: (notify: (hint?: DirtyHint) => void) => () => void;
+  projectConfigRuntime: ReturnType<typeof createProjectConfigRuntime>;
+  scheduledTasksRuntime: Pick<ReturnType<typeof createScheduledTasksRuntime>, 'syncProject' | 'syncAllProjects'>;
+  deviceId: string;
 };

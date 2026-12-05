@@ -7,12 +7,14 @@ import { fromBase64Url } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import type { Application } from '../shared/http-contracts.js';
+import { createKnowledgeSyncEngine } from './adapters/knowledge-engine.js';
+import { planDiff } from './adapters/plans.js';
 import { createSyncChannel } from './channel.js';
 import { nodeCompression } from './compression.js';
 import type { AccountSyncAdapter, AccountSyncAdapterDevice } from './adapters/index.js';
 import type { ItemBody, SyncPolicy } from './contracts.js';
 import { createKeyringKeyAccess, readDevSyncConfig } from './dev-keys.js';
-import { createSyncEngine, SECRET_NAMESPACES, type SyncEngine } from './engine.js';
+import { SECRET_NAMESPACES, type SyncEngine } from './engine.js';
 import { createSyncScheduler } from './scheduler.js';
 import { writeFileDurable } from './state-store.js';
 import type { SyncStatusSnapshot } from './status.js';
@@ -35,7 +37,7 @@ type KindPreferences = z.infer<typeof kindsSchema>;
 const choiceSchema = z.object({ choice: z.enum(['account', 'local']) });
 const confirmSchema = z.object({ namespace: z.string(), token: z.string() });
 const nowSchema = z.object({ namespace: z.string().optional() });
-const parseJson = express.json({ limit: '16kb' });
+const parseJson = express.json({ limit: '1mb' });
 
 const unrefTimer = (callback: () => void, ms: number) => {
   const handle = setTimeout(callback, ms);
@@ -53,6 +55,13 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
   let scheduler: ReturnType<typeof createSyncScheduler> | null = null;
 
   const kindEnabled = (namespace: string) => kinds[namespace] ?? !OFF_BY_DEFAULT.has(namespace);
+  const queueIdleUploads = (namespace?: string) => {
+    for (const adapter of adapters) {
+      if (adapter.upload.mode === 'idle' && kindEnabled(adapter.namespace) && (!namespace || namespace === adapter.namespace)) {
+        scheduler?.markDirty(adapter.namespace);
+      }
+    }
+  };
 
   const loadKinds = async () => {
     try {
@@ -79,7 +88,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       },
     });
     const transport = createHttpSyncTransport({ baseUrl: config.url, token: async () => config.token });
-    engine = createSyncEngine({
+    engine = createKnowledgeSyncEngine({
       dataDir: options.dataDir,
       keys: createKeyringKeyAccess(config.deviceId, config.keyring),
       transport,
@@ -98,10 +107,17 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       onMessage: (message) => {
         if (message.t === 'sync') nextScheduler.requestPull(message.namespace);
       },
-      onOpen: () => nextScheduler.requestPull(),
+      onOpen: () => {
+        nextScheduler.requestPull();
+        queueIdleUploads();
+      },
     });
-    stops = adapters.map((adapter) => adapter.watch((hint) => nextScheduler.markDirty(adapter.namespace, hint)));
+    stops = adapters.map((adapter) => adapter.watch((hint) => {
+      if (running.status().namespaces[adapter.namespace]?.deferred.length) nextScheduler.requestPull(adapter.namespace);
+      nextScheduler.markDirty(adapter.namespace, adapter.upload.mode === 'idle' ? hint : undefined);
+    }));
     nextScheduler.start();
+    queueIdleUploads();
     channel.start();
     stops.push(() => channel.stop(), () => nextScheduler.stop());
     logger.info(`[account-sync] syncing ${adapters.map((adapter) => adapter.namespace).join(', ')} with ${config.url}`);
@@ -156,7 +172,10 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       kinds = { ...kinds, ...parsed.data };
       await writeFileDurable(kindsFile, JSON.stringify(kinds));
       for (const [namespace, enabled] of Object.entries(parsed.data)) {
-        if (enabled) scheduler?.requestPull(namespace);
+        if (enabled) {
+          scheduler?.requestPull(namespace);
+          queueIdleUploads(namespace);
+        }
       }
       return res.json({ kinds });
     });
@@ -165,6 +184,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       if (!parsed.success || !engine) return res.status(400).json({ error: engine ? 'Expected { choice: "account" | "local" }' : 'Account sync is off' });
       await engine.chooseFirstSync(parsed.data.choice);
       scheduler?.requestPull();
+      queueIdleUploads();
       return res.json({ ok: true });
     });
     app.post('/api/openchamber-account/sync/confirm-deletes', parseJson, async (req, res) => {
@@ -181,6 +201,13 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       if (!conflict) return res.status(404).json({ error: 'No conflict for this item' });
       const wire = (item: ItemBody | null) => item && { contentType: item.contentType, meta: item.meta, body: Buffer.from(item.body).toString('base64') };
       return res.json({ namespace, key, base: wire(conflict.base), local: wire(conflict.local), remote: wire(conflict.remote) });
+    });
+    app.get('/api/openchamber-account/sync/plan-conflict', async (req, res) => {
+      const key = String(req.query.key ?? '');
+      const conflict = options.readPolicy().accountSync && kindEnabled('plans') ? await engine?.readConflict('plans', key) : null;
+      const diff = conflict ? planDiff(conflict) : null;
+      if (!diff || diff.clean) return res.status(404).json({ error: 'No conflicting plan text for this item' });
+      return res.json({ key, chunks: diff.chunks });
     });
     app.post('/api/openchamber-account/sync/now', parseJson, async (req, res) => {
       const parsed = nowSchema.safeParse(req.body ?? {});

@@ -20,6 +20,10 @@ import { createSkillCatalogsAdapter } from './skill-catalogs.js';
 import { createSkillsAdapter } from './skills.js';
 import { createSnippetsAdapter } from './snippets.js';
 import { createThemesAdapter } from './themes.js';
+import { createMemorySyncAdapter } from './memory.js';
+import { createNotesTodosSyncAdapters } from './notes.js';
+import { createPlansSyncAdapter } from './plans.js';
+import { createTasksSyncAdapter } from './tasks.js';
 
 export type AccountSyncAdapter = SyncAdapter & { machineBound?: () => string[]; missing?: SignInsAdapter['missing'] };
 export type AccountSyncAdapterDevice = { deviceId: string; incarnation: string; stagingKey: Uint8Array; canUseSecrets: () => boolean };
@@ -51,6 +55,10 @@ const factories: AccountSyncAdapterFactory[] = [
   createPluginsAdapter,
   createSkillCatalogsAdapter,
   secrets,
+  createMemorySyncAdapter,
+  createNotesTodosSyncAdapters,
+  createPlansSyncAdapter,
+  createTasksSyncAdapter,
 ];
 
 export const createAccountSyncAdapters = (services: AccountSyncServices, device: AccountSyncAdapterDevice): AccountSyncAdapter[] =>

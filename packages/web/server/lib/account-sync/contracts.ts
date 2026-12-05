@@ -3,7 +3,7 @@ import type { ConflictRegion, JsonObject, SyncOverview, PullPage, SnapshotPage, 
 export type ItemBody = { body: Uint8Array; contentType: string; meta: JsonObject };
 export type LocalItem = { key: string; scope: string; fingerprint: string };
 export type ScopeListing = { id: string; complete: boolean };
-export type Listing = { scopes: ScopeListing[]; items: LocalItem[] };
+export type Listing = { scopes: ScopeListing[]; items: LocalItem[]; skipped?: { key: string; title: string; reason: 'machine-bound' }[] };
 
 export type ApplyOp =
   | { type: 'put'; key: string; scope: string; item: ItemBody; expectedRevision: string | null }

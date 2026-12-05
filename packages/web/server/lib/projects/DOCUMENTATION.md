@@ -191,6 +191,15 @@ would lose an intervening append. A malformed registry fails without repair.
 
 ## Invariants
 
+`importScheduledTask` updates an authored definition by ID under the
+checkout file lock and uses the project-config atomic writer. It checks the
+current revision and keeps local run state, cleanup choices and session
+targets. Imported tasks start disabled. `runsOn` records the device that
+enabled the definition, and `syncEnabled` preserves that device's intent on
+other devices without changing their local `enabled` flag. Consuming a
+one-time occurrence changes local run state only. The task subscription
+announces authored changes and imports after the write.
+
 - `project-id`, `project-config`, `project-setup`, `worktree-setup`, `session-directory`, `routes`, and `project-directory-runtime` have TypeScript
   implementations and retain their `.js` import specifiers. Setup contracts live
   in `contracts.ts`. Raw shared documents have arbitrary, unvalidated values;

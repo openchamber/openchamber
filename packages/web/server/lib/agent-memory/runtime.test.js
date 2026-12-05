@@ -38,6 +38,19 @@ afterEach(async () => {
   await fsPromises.rm(rootDir, { recursive: true, force: true });
 });
 
+test('import keeps two similar entries distinct and refuses a stale revision', async () => {
+  const { entry } = await runtime.create(GLOBAL, { title: 'Build', body: 'Use the default target.' });
+  const imported = { id: 'preserved', title: entry.title, body: entry.body, type: 'fact', createdAt: 39, updatedAt: 45 };
+  const hints = [];
+  const stop = runtime.subscribe((hint) => hints.push(hint));
+  expect(await runtime.importEntry(GLOBAL, imported.id, imported, (current) => current === null, () => true)).toBe('applied');
+  expect((await runtime.read(GLOBAL)).entries).toEqual(expect.arrayContaining([entry, imported]));
+  expect(await runtime.importEntry(GLOBAL, imported.id, null, (current) => current === null, () => true)).toBe('changed');
+  await runtime.remove(GLOBAL, imported.id, { origin: 'user' });
+  stop();
+  expect(hints).toEqual([undefined, { origin: 'user' }]);
+});
+
 describe('scope resolution', () => {
   test('the two scopes are separate files', async () => {
     await runtime.create(GLOBAL, { title: 'Speaks Ukrainian', body: 'Replies should be in Ukrainian.' });

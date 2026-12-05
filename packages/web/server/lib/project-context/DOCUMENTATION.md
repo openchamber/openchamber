@@ -277,6 +277,25 @@ and I/O failures are `500`.
 
 ## Change notifications
 
+### Personal account imports
+
+`importPersonalEntry` checks the current item under the context lock and
+preserves its ID and timestamps. It defers while the checkout uses repository
+storage or while a todo needs a plan or predecessor that has not arrived.
+Imports use the personal document writer, with the same todo graph checks
+as local edits.
+
+`importPersonalPlan` checks the raw markdown and manifest entry under the
+context lock. It replaces the markdown atomically, commits the manifest,
+and restores the previous body if the manifest write fails and the file
+still contains the import. Importing past an occupied filename is refused.
+An ordinary text save advances the manifest edit time even when its text
+stays the same, so the conflict picker can choose the local version.
+Pinning and session linking do not advance that time.
+
+The store subscription receives a user hint for panel mutations. Imports and
+agent changes announce their commit with no hint.
+
 After `writeContext` atomically commits `context.json`, the runtime calls its optional `onChanged(projectId)` dependency. The server broadcasts `openchamber:project-context-changed` with `{ projectId }` on the existing OpenChamber control stream. It carries the path-derived owner id, not the bounded storage stem or any note content. Failed writes and missing-entry no-ops announce nothing. Updating or deleting a shared plan through the API announces the same way after the file write, since shared plans have no manifest entry.
 
 Clients re-read authoritative context for the visible owner. This is a commit notification, not a filesystem watcher; direct changes to shared plan files outside the API retain their existing read-on-open behavior.

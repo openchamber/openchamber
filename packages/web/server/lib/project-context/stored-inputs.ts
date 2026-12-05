@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
-import type { PlanLinks, NoteOrigin, PlanSessions, ProjectNote, ProjectTodo, StoredPlan } from './contracts.js';
+import type { PlanLinks, NoteOrigin, PlanSessions, ProjectNote, ProjectTodo, StoredContext, StoredPlan } from './contracts.js';
 import {
   isNoteInput, isTodoInput, isPlanInput, isOriginInput, isSessionInput, isSessionMapInput, isText, isTimestamp, isNoteSource, PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_TITLE_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS, PLAN_FILE_PATTERN,
 } from './contracts.js';
@@ -17,6 +17,25 @@ export const withLinks = <T extends object>(record: T, { planId, dependsOn }: { 
   if (planId !== undefined) next = planId === null ? withoutKey(next, 'planId') : { ...next, planId };
   if (dependsOn !== undefined) next = dependsOn.length ? { ...next, dependsOn } : withoutKey(next, 'dependsOn');
   return next;
+};
+
+export const withoutRemovedDependencies = (previous: ProjectTodo[], next: ProjectTodo[]) => {
+  const kept = new Set(next.map((todo) => todo.id));
+  const removed = new Set(previous.map((todo) => todo.id).filter((id) => !kept.has(id)));
+  if (removed.size === 0) return next;
+  return next.map((todo) => (todo.dependsOn?.some((id) => removed.has(id))
+    ? withLinks(todo, { dependsOn: todo.dependsOn.filter((id) => !removed.has(id)) })
+    : todo));
+};
+
+export const withPlanUnlinked = <T extends StoredContext>(context: T, planId: string): T => {
+  const linked = (entry: Pick<PlanLinks, 'planId'>) => entry.planId === planId;
+  if (![...context.notes, ...context.todos].some(linked)) return context;
+  return {
+    ...context,
+    notes: context.notes.map((note) => (linked(note) ? withLinks(note, { planId: null }) : note)),
+    todos: context.todos.map((todo) => (linked(todo) ? withLinks(todo, { planId: null, dependsOn: [] }) : todo)),
+  };
 };
 
 export const optionalTextInput = z.string().optional();
@@ -153,14 +172,16 @@ export const planLinksInput = z.tuple([z.unknown(), z.number()]).transform(([val
     if (seenIds.has(id) || seenFiles.has(fileKey)) continue;
     seenIds.add(id);
     seenFiles.add(fileKey);
-    result.push({
+    const plan: StoredPlan = {
       id,
       file,
       title: planTitleInput.parse(entry.title) || 'Plan',
       createdAt: isTimestamp(entry.createdAt) ? entry.createdAt : now,
       pinned: entry.pinned === true,
       shared,
-    });
+    };
+    if (isTimestamp(entry.updatedAt)) plan.updatedAt = entry.updatedAt;
+    result.push(plan);
   }
   return result.sort((a, b) => b.createdAt - a.createdAt);
 });
