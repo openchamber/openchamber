@@ -13,6 +13,9 @@ describe.skipIf(process.platform !== 'linux' || process.getuid?.() === 0)('Linux
     prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-npm-update-'));
     binDir = path.join(prefix, 'bin');
     scopeDir = path.join(prefix, 'lib', 'node_modules', '@openchamber');
+    for (const name of Object.keys(process.env)) {
+      if (name.toLowerCase().startsWith('npm_config_')) vi.stubEnv(name, undefined);
+    }
     vi.stubEnv('npm_config_prefix', prefix);
     vi.stubEnv('npm_config_userconfig', path.join(prefix, 'user.npmrc'));
     vi.stubEnv('npm_config_globalconfig', path.join(prefix, 'global.npmrc'));
