@@ -5,13 +5,15 @@
 The index holds one compact entry for every session OpenCode has, archived and
 hidden ones included: id, parent, link kind (`metadata.openchamber.kind`),
 directory, title, the creation, update, idle and archive times, and whether the
-session is pinned, in work or hidden. Eligible leads also have their directory
+session is pinned, in work or hidden, and its own permission mode
+(`metadata.permissions.mode`). Eligible leads also have their directory
 in a lead-only lookup. The index never
 holds a session record. It owns the answers that need the complete set and
 nothing else: every child's parent today, and what the main process used to
 walk the whole list for (the hidden-session registry, message search's root
-sessions, the chat-folder cleanup's inventory and the lead sleep scheduler
-on connect).
+sessions, the chat-folder cleanup's inventory, the lead sleep scheduler
+on connect and the permission modes an app older than the server reads,
+`../permission-auto-accept/legacy-clients.ts`).
 
 `index.ts` keeps the entries; `runtime.ts` connects it to OpenCode and the global
 event stream and hands its answers to the consumers; `routes.ts` serves them to

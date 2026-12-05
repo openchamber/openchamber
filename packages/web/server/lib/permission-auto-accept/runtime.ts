@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { PERMISSION_MODES, isPermissionMode, toPermissionMode } from './modes.js';
+import { createLegacyPermissionClients } from './legacy-clients.js';
 import { withAgentPolicy } from '../enterprise-mode.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
@@ -8,6 +9,7 @@ import { sessionWalkParentId } from '../session-lineage.js';
 import { isString } from '../event-stream/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { GlobalStreamEvent } from '../event-stream/global-hub.js';
+import type { Application } from '../shared/http-contracts.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { PermissionMode } from './modes.js';
 import type { PermissionAutoAcceptOptions, PermissionDirectory } from './contracts.js';
@@ -49,6 +51,7 @@ export function createPermissionAutoAcceptRuntime({
   updateMetadata,
   resolveLegacyEnabledMode = async () => 'auto',
   readDefaultMode = async () => withAgentPolicy((await readSettingsFromDiskMigrated()) ?? {})[DEFAULT_MODE_SETTINGS_KEY],
+  legacyClients = null,
 }: PermissionAutoAcceptOptions) {
   let migration: Promise<void> | null = null;
   let migrated = false;
@@ -60,6 +63,8 @@ export function createPermissionAutoAcceptRuntime({
     await updateMetadata(sessionId.trim(), withSessionMode(next), isString(directory) ? directory : '');
     return next;
   };
+
+  const legacy = legacyClients ? createLegacyPermissionClients({ setSessionMode, globalEventHub, ...legacyClients }) : null;
 
   const effectiveMode = async (sessionId: string, directory: string) => {
     let current: string | null = sessionId;
@@ -157,14 +162,16 @@ export function createPermissionAutoAcceptRuntime({
     const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
       if (status?.type === 'connect') void migrate();
     });
+    const stopLegacyClients = legacy?.start();
     void migrate();
     return () => {
       unsubscribeEvent();
       unsubscribeStatus();
+      stopLegacyClients?.();
     };
   };
 
-  return { setSessionMode, effectiveMode, migrate, start };
+  return { setSessionMode, effectiveMode, migrate, start, registerLegacyRoutes: (app: Application) => legacy?.registerRoutes(app) };
 }
 
 export type PermissionAutoAcceptRuntime = ReturnType<typeof createPermissionAutoAcceptRuntime>;
