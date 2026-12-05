@@ -19,7 +19,7 @@ function resolveWriteTarget(filePath: string) {
   return target;
 }
 
-export function writeFileAtomic(filePath: string, content: string) {
+export function writeFileAtomic(filePath: string, content: string, { requireAtomic = false } = {}) {
   const target = resolveWriteTarget(filePath);
   const exists = fs.existsSync(target);
   if (exists) {
@@ -41,7 +41,7 @@ export function writeFileAtomic(filePath: string, content: string) {
     try {
       fs.renameSync(tmp, target);
     } catch (error) {
-      if (!isTransientWindowsReplaceError(error)) {
+      if (requireAtomic || !isTransientWindowsReplaceError(error)) {
         throw error;
       }
       fs.copyFileSync(tmp, target);

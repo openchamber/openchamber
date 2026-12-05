@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import fileSystem from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -7,6 +8,7 @@ import type { z } from 'zod';
 
 import { createFolderChangeWatch } from '../../fs/folder-change-watch.js';
 import type { ApplyOp, ApplyResult, DirtyHint, ItemBody, Listing, SyncAdapter, UploadMode } from '../contracts.js';
+import { writeFileDurable } from '../state-store.js';
 
 export const JSON_CONTENT_TYPE = 'application/json';
 export const FILE_CONTENT_TYPE = 'application/octet-stream';
@@ -49,7 +51,7 @@ export const createLock = () => {
   };
 };
 
-const isMissing = (error: Error) => 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR');
+const isMissing = (error: Error) => 'code' in error && error.code === 'ENOENT';
 
 export const readOptionalFile = async (file: string): Promise<Uint8Array | null> => {
   try {
@@ -60,20 +62,24 @@ export const readOptionalFile = async (file: string): Promise<Uint8Array | null>
   }
 };
 
-export const writeUserFile = async (file: string, bytes: Uint8Array, executable: boolean): Promise<void> => {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.tmp-${process.pid}-${createHash('sha256').update(String(Math.random())).digest('hex').slice(0, 8)}`;
-  const handle = await fs.open(temporary, 'wx', executable ? 0o755 : 0o644);
+export const writeUserFile = (file: string, bytes: Uint8Array, executable: boolean, existingMode?: number): void => {
+  fileSystem.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.tmp-${randomUUID()}`;
+  const mode = existingMode === undefined ? executable ? 0o755 : 0o644
+    : executable ? (existingMode & 0o777) | 0o100 : existingMode & 0o666;
+  const fd = fileSystem.openSync(temporary, 'wx', mode);
   try {
-    await handle.writeFile(bytes);
-    await handle.sync();
+    try {
+      fileSystem.writeFileSync(fd, bytes);
+      if (existingMode !== undefined && process.platform !== 'win32') fileSystem.fchmodSync(fd, mode);
+      fileSystem.fsyncSync(fd);
+    } finally {
+      fileSystem.closeSync(fd);
+    }
+    fileSystem.renameSync(temporary, file);
   } finally {
-    await handle.close();
+    fileSystem.rmSync(temporary, { force: true });
   }
-  await fs.rename(temporary, file).catch(async (error: Error) => {
-    await fs.rm(temporary, { force: true });
-    throw error;
-  });
 };
 
 export const watchFolder = (root: string, markDirty: (hint?: DirtyHint) => void, fingerprint: () => Promise<string>, pollMs = 1000) => {
@@ -88,39 +94,100 @@ export type FileTreeOptions = {
   scope?: string;
   include: (relativePath: string) => boolean;
   keyPrefix?: string[];
+  alternateRoots?: string[];
 };
 
-const walk = async (root: string, relative = ''): Promise<string[]> => {
-  let entries;
-  try {
-    entries = await fs.readdir(path.join(root, relative), { withFileTypes: true });
-  } catch (error) {
-    if (error instanceof Error && isMissing(error)) return [];
-    throw error;
-  }
-  const files: string[] = [];
+export const safeFileComponent = (part: string) =>
+  part.length > 0 && !part.startsWith('.') && !/[\\/\0:<>"|?*]/.test(part) && !/[. ]$/.test(part)
+  && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part);
+
+const walk = async (root: string, visit: (name: string, kind: 'link' | 'file') => void, relative = ''): Promise<void> => {
+  const entries = await fs.readdir(path.join(root, relative), { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name.includes('.tmp-')) continue;
+    if (!safeFileComponent(entry.name) || entry.name.includes('.tmp-')) continue;
     const child = relative ? `${relative}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) files.push(...await walk(root, child));
-    else if (entry.isFile()) files.push(child);
+    if (entry.isDirectory()) await walk(root, visit, child);
+    else if (entry.isFile()) visit(child, 'file');
+    else visit(child, 'link');
   }
-  return files;
 };
 
 export const createFileTreeAdapter = (options: FileTreeOptions): SyncAdapter => {
   const scope = options.scope ?? 'global';
   const prefix = options.keyPrefix ?? [];
   const lock = createLock();
-  const relativeOf = (key: string) => logicalKeyComponents(key).slice(prefix.length).join('/');
-  const fileOf = (key: string) => path.join(options.root, ...relativeOf(key).split('/'));
-  const fingerprintTree = async () => {
-    const parts: string[] = [];
-    for (const file of await walk(options.root)) {
-      const stat = await fs.stat(path.join(options.root, file)).catch(() => null);
-      if (stat) parts.push(`${file}:${stat.mtimeMs}:${stat.size}`);
+  const roots = [options.root, ...(options.alternateRoots ?? [])];
+  const relativeOf = (key: string) => {
+    const components = logicalKeyComponents(key);
+    const files = components.slice(prefix.length);
+    if (logicalKey(...components) !== key || !prefix.every((part, index) => components[index] === part)
+      || files.length === 0 || !files.every(safeFileComponent) || !options.include(files.join('/'))) return null;
+    return files.join('/');
+  };
+  const statOf = (file: string) => fs.lstat(file).catch((error: Error) => {
+    if (isMissing(error)) return null;
+    throw error;
+  });
+  const targetsOf = (relative: string) => {
+    const targets = [];
+    for (const root of roots) {
+      let file = root;
+      const parts = relative.split('/');
+      for (const part of parts) {
+        const stat = fileSystem.lstatSync(file, { throwIfNoEntry: false });
+        if (stat && !stat.isDirectory()) throw new Error('Sync path is not a directory');
+        const candidate = path.join(file, part);
+        if (stat && Buffer.byteLength(part) !== part.length && !fileSystem.lstatSync(candidate, { throwIfNoEntry: false })) {
+          const names = fileSystem.readdirSync(file).filter((name) => name.normalize('NFC') === part);
+          if (names.length > 1) throw new Error('Several files share a normalized sync name');
+          file = path.join(file, names[0] ?? part);
+        } else file = candidate;
+      }
+      const stat = fileSystem.lstatSync(file, { throwIfNoEntry: false });
+      if (stat && !stat.isFile()) throw new Error('Sync path is not a regular file');
+      if (stat) targets.push({ file, stat });
     }
-    return parts.join('\n');
+    return targets;
+  };
+  const scan = async () => {
+    const items = new Map<string, Listing['items'][number]>();
+    let complete = true;
+    for (const root of roots) {
+      const rootStat = await statOf(root);
+      if (rootStat && !rootStat.isDirectory()) throw new Error('Sync folder is not a directory');
+      if (!rootStat) continue;
+      const files: string[] = [];
+      await walk(root, (file, kind) => {
+        if (kind === 'link') complete = false;
+        else if (options.include(file)) files.push(file);
+      });
+      for (const file of files) {
+        const key = logicalKey(...prefix, ...file.split('/'));
+        if (items.has(key)) continue;
+        const stat = await fs.lstat(path.join(root, file));
+        if (!stat.isFile()) throw new Error('Sync file changed during listing');
+        items.set(key, { key, scope, fingerprint: `${root}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}:${stat.mode}` });
+      }
+    }
+    return { scopes: [{ id: scope, complete }], items: [...items.values()] };
+  };
+  const snapshotFile = (bytes: Uint8Array, mode: number) => {
+    const executable = process.platform !== 'win32' && (mode & 0o111) !== 0;
+    return { item: fileItem(bytes, executable ? { executable: true } : {}), revision: revisionOf(`${revisionOf(bytes)}:${executable}`) };
+  };
+  const readSnapshot = async (target: ReturnType<typeof targetsOf>[number]) => {
+    const handle = await fs.open(target.file, fileSystem.constants.O_RDONLY | (fileSystem.constants.O_NOFOLLOW ?? 0));
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new Error('Sync path is not a regular file');
+      if (stat.size <= MAX_ITEM_BYTES) return snapshotFile(await handle.readFile(), stat.mode);
+      const bytes = Buffer.alloc(MAX_ITEM_BYTES + 1);
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+      if (bytesRead !== bytes.length) throw new Error('Over-limit file changed during the sync read');
+      return snapshotFile(bytes, stat.mode);
+    } finally {
+      await handle.close();
+    }
   };
 
   return {
@@ -132,51 +199,62 @@ export const createFileTreeAdapter = (options: FileTreeOptions): SyncAdapter => 
     pad: false,
     available: () => ({ ok: true }),
     scopeOf: () => scope,
-    async list(): Promise<Listing> {
-      const items = [];
-      for (const file of await walk(options.root)) {
-        if (!options.include(file)) continue;
-        const stat = await fs.stat(path.join(options.root, file));
-        if (stat.size > MAX_ITEM_BYTES) continue;
-        items.push({ key: logicalKey(...prefix, ...file.split('/')), scope, fingerprint: `${stat.mtimeMs}:${stat.size}` });
-      }
-      return { scopes: [{ id: scope, complete: true }], items };
-    },
+    list: scan,
     async read(key) {
-      const bytes = await readOptionalFile(fileOf(key));
-      if (!bytes) throw new Error(`${relativeOf(key)} disappeared`);
-      const stat = await fs.stat(fileOf(key));
-      return { item: fileItem(bytes, (stat.mode & 0o111) !== 0 ? { executable: true } : {}), revision: revisionOf(bytes) };
+      const relative = relativeOf(key);
+      const target = relative && targetsOf(relative)[0];
+      if (!target) throw new Error(`${key} disappeared`);
+      return readSnapshot(target);
     },
     apply: (ops: ApplyOp[]) => lock(async () => {
       const results: ApplyResult[] = [];
       for (const op of ops) {
         const relative = relativeOf(op.key);
-        if (!options.include(relative) || relative.split('/').some((part) => part === '..' || part === '' || part.startsWith('.'))) {
+        if (!relative || op.scope !== scope) {
           results.push({ key: op.key, result: 'rejected', reason: 'not a file this kind syncs' });
           continue;
         }
-        const current = await readOptionalFile(fileOf(op.key));
-        if ((current ? revisionOf(current) : null) !== op.expectedRevision) {
+        const targets = targetsOf(relative);
+        const current = targets[0];
+        if (current && current.stat.size > MAX_ITEM_BYTES) {
+          results.push({ key: op.key, result: 'deferred', reason: 'Local file exceeds the sync size limit' });
+          continue;
+        }
+        const snapshot = current ? snapshotFile(fileSystem.readFileSync(current.file), current.stat.mode) : null;
+        if ((snapshot?.revision ?? null) !== op.expectedRevision) {
           results.push({ key: op.key, result: 'changed' });
           continue;
         }
         if (op.type === 'put') {
-          await writeUserFile(fileOf(op.key), op.item.body, op.item.meta.executable === true);
-          results.push({ key: op.key, result: 'applied', revision: revisionOf(op.item.body) });
+          const executable = op.item.meta.executable === true;
+          if (executable && process.platform === 'win32') {
+            results.push({ key: op.key, result: 'deferred', reason: 'Executable file permissions are unavailable on this machine' });
+            continue;
+          }
+          writeUserFile(current?.file ?? path.join(options.root, relative), op.item.body, executable, current?.stat.mode);
+          results.push({ key: op.key, result: 'applied', revision: revisionOf(`${revisionOf(op.item.body)}:${executable}`) });
+        } else if (targets.length > 1) {
+          results.push({ key: op.key, result: 'deferred', reason: 'A second local file has the same logical key' });
         } else {
-          await fs.rm(fileOf(op.key), { force: true });
+          if (current) fileSystem.unlinkSync(current.file);
           results.push({ key: op.key, result: 'applied', revision: null });
         }
       }
       return results;
     }),
-    watch: (markDirty) => watchFolder(options.root, markDirty, fingerprintTree),
-    async snapshot(dir) {
-      await fs.cp(options.root, dir, { recursive: true }).catch((error: Error) => {
-        if (!isMissing(error)) throw error;
-      });
+    watch(markDirty) {
+      const fingerprint = async () => JSON.stringify(await scan());
+      const stops = roots.map((root) => watchFolder(root, markDirty, fingerprint));
+      return () => { for (const stop of stops) stop(); };
     },
-    titleOf: (key) => relativeOf(key),
+    async snapshot(dir) {
+      for (const entry of (await scan()).items) {
+        const relative = relativeOf(entry.key);
+        const target = relative && targetsOf(relative)[0];
+        if (!target || !relative) throw new Error('Sync file disappeared during backup');
+        if (target.stat.size <= MAX_ITEM_BYTES) await writeFileDurable(path.join(dir, relative), await fs.readFile(target.file));
+      }
+    },
+    titleOf: (key) => relativeOf(key) ?? key,
   };
 };

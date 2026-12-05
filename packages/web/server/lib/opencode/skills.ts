@@ -12,6 +12,7 @@ import {
   isPlainObject,
 } from './config-files.js';
 import { parseMdFile, parseMdFileAsync, writeMdFile } from './markdown-files.js';
+import { removeSkillDirectories } from '../skills-catalog/installed-skill-files.js';
 import { isString } from '../shared/guards.js';
 import type { MarkdownDocument } from './markdown-files.js';
 import type { DiscoveredSkill, SkillSupportingFile } from './skill-files.js';
@@ -504,8 +505,8 @@ function assertValidSkillName(skillName: string) {
   }
 }
 
-let skillWriteQueue: Promise<void> = Promise.resolve();
-function serializeSkillWrite(write: () => Promise<void>) {
+let skillWriteQueue: Promise<unknown> = Promise.resolve();
+function serializeSkillWrite<Result>(write: () => Promise<Result>) {
   const run = skillWriteQueue.then(write, write);
   skillWriteQueue = run.catch(() => {});
   return run;
@@ -687,66 +688,18 @@ function getSkillDirAt(location: SkillLocation, skillName: string, workingDirect
   return getProjectSkillDir(workingDirectory, skillName);
 }
 
-function deleteSkill(skillName: string, workingDirectory: Directory, location?: SkillLocation) {
-  if (location) {
-    const dir = getSkillDirAt(location, skillName, workingDirectory);
-    if (!dir || !fs.existsSync(dir)) {
-      throw new Error(`Skill "${skillName}" not found`);
-    }
-    fs.rmSync(dir, { recursive: true, force: true });
-    console.log(`Deleted skill directory: ${dir}`);
-    return;
+function deleteSkill(skillName: string, workingDirectory: Directory, location?: SkillLocation, publish?: () => void) {
+  if (!skillName || path.basename(skillName) !== skillName || skillName === '.' || skillName === '..' || /[\\\0:]/.test(skillName)) {
+    throw new Error('Invalid skill folder name');
   }
-
-  let deleted = false;
-
-  if (workingDirectory) {
-    const projectDir = getProjectSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(projectDir)) {
-      fs.rmSync(projectDir, { recursive: true, force: true });
-      console.log(`Deleted project-level skill directory: ${projectDir}`);
-      deleted = true;
-    }
-    
-    const claudeDir = getClaudeSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(claudeDir)) {
-      fs.rmSync(claudeDir, { recursive: true, force: true });
-      console.log(`Deleted claude-compat skill directory: ${claudeDir}`);
-      deleted = true;
-    }
-
-    const projectAgentsDir = getProjectAgentsSkillDir(workingDirectory, skillName);
-    if (fs.existsSync(projectAgentsDir)) {
-      fs.rmSync(projectAgentsDir, { recursive: true, force: true });
-      console.log(`Deleted project-level agents skill directory: ${projectAgentsDir}`);
-      deleted = true;
-    }
-  }
-
-  const userDir = getUserSkillDir(skillName);
-  if (fs.existsSync(userDir)) {
-    fs.rmSync(userDir, { recursive: true, force: true });
-    console.log(`Deleted user-level skill directory: ${userDir}`);
-    deleted = true;
-  }
-
-  const userAgentsDir = getUserAgentsSkillDir(skillName);
-  if (fs.existsSync(userAgentsDir)) {
-    fs.rmSync(userAgentsDir, { recursive: true, force: true });
-    console.log(`Deleted user-level agents skill directory: ${userAgentsDir}`);
-    deleted = true;
-  }
-
-  const userClaudeDir = getUserClaudeSkillDir(skillName);
-  if (fs.existsSync(userClaudeDir)) {
-    fs.rmSync(userClaudeDir, { recursive: true, force: true });
-    console.log(`Deleted user-level claude skill directory: ${userClaudeDir}`);
-    deleted = true;
-  }
-
-  if (!deleted) {
-    throw new Error(`Skill "${skillName}" not found`);
-  }
+  const all = (['project', 'user'] as const).flatMap((scope) =>
+    (['opencode', 'claude', 'agents'] as const).map((source) => ({ scope, source })));
+  const directories = [...new Set((location ? [location] : all)
+    .map((where) => getSkillDirAt(where, skillName, workingDirectory))
+    .filter((directory): directory is string => directory !== null && fs.existsSync(directory)))];
+  if (!directories.length) throw new Error(`Skill "${skillName}" not found`);
+  if (publish) removeSkillDirectories(directories, publish);
+  else for (const directory of directories) fs.rmSync(directory, { recursive: true, force: true });
 }
 
 function isPathInside(candidatePath: string, parentPath: string) {
@@ -878,6 +831,7 @@ async function renameSkillNow(oldName: string, newName: string, workingDirectory
 }
 
 export {
+  serializeSkillWrite,
   getSkillSources,
   discoverSkills,
   mergeDiscoveredSkills,

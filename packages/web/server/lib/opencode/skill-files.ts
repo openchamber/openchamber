@@ -3,6 +3,7 @@ import path from 'path';
 import os from 'os';
 import { OPENCODE_CONFIG_DIR, getAncestors, findWorktreeRoot } from './config-files.js';
 import { isString } from '../shared/object-guards.js';
+import { SKILL_INSTALLATION_MARKER } from '../skills-catalog/installed-skill-files.js';
 import type { MarkdownDocument } from './markdown-files.js';
 
 export interface DiscoveredSkill {
@@ -169,7 +170,7 @@ async function listSkillSupportingFiles(skillDir: string) {
 
       if (entry.isDirectory()) {
         await walkDir(fullPath, relPath);
-      } else if (entry.name !== 'SKILL.md') {
+      } else if (entry.name !== 'SKILL.md' && entry.name !== SKILL_INSTALLATION_MARKER) {
         files.push({
           name: entry.name,
           path: relPath,

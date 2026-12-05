@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer, type AddressInfo } from 'node:net';
+import { createServer } from 'node:net';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,8 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 import type { JsonObject, JsonValue } from '@openchamber/account-core';
 
+import type { SyncPolicy } from '../contracts.js';
+import type { SyncStatusSnapshot } from '../status.js';
 import { startFakeSyncServer, type FakeSyncServer } from './fake-sync-server.js';
 import { newSharedKeyring } from './test-keys.js';
+import { isString } from '../../shared/object-guards.js';
 
 const serverEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../index.js');
 
@@ -19,9 +22,9 @@ export type StandInstance = {
   home: string;
   dataDir: string;
   openCodeConfigDir: string;
-  api<Result = JsonObject>(route: string, init?: { method?: string; body?: JsonValue; query?: Record<string, string> }): Promise<Result>;
+  api<Result = JsonObject>(route: string, init?: { method?: string; body?: unknown; query?: Record<string, string> }): Promise<Result>;
   syncNow(namespace?: string): Promise<void>;
-  syncStatus(): Promise<JsonObject>;
+  syncStatus(): Promise<{ configured: boolean; policy: SyncPolicy; status: SyncStatusSnapshot | null }>;
   restart(): Promise<void>;
   log(): string;
 };
@@ -31,8 +34,8 @@ export type Stand = { server: FakeSyncServer; instances: StandInstance[]; stop()
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer();
   probe.listen(0, '127.0.0.1', () => {
-    // SAFETY: a TCP listener reports an AddressInfo, never a pipe path, once it is listening.
-    const port = (probe.address() as AddressInfo | null)?.port ?? 0;
+    const address = probe.address();
+    const port = address && !isString(address) ? address.port : 0;
     probe.close(() => resolve(port));
   });
   probe.on('error', reject);
@@ -74,7 +77,7 @@ export const startStand = async ({ instances = 2, extraEnv = {}, startOpenCode =
           ...cleanEnv(), HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: path.join(base, 'xdg-data'),
           XDG_CACHE_HOME: path.join(base, 'xdg-cache'), XDG_STATE_HOME: path.join(base, 'xdg-state'),
           OPENCHAMBER_DATA_DIR: dataDir, OPENCHAMBER_RELAY_HOST: 'off', OPENCHAMBER_ACCOUNT_SYNC_DEV_CONFIG: configFile,
-          OPENCHAMBER_SKIP_OPENCODE_START: startOpenCode ? 'false' : 'true', ...extraEnv,
+          OPENCHAMBER_SKIP_OPENCODE_START: startOpenCode ? undefined : 'true', ...extraEnv,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { isRecord, isString } from '../shared/object-guards.js';
 import { writeFileAtomic } from './atomic-write.js';
-import { isPathSpec, isPluginControlSpec, parsePathSpec } from './plugin-spec.js';
+import { isPathSpec, isPluginControlSpec, isPortablePluginSwitch, parsePathSpec } from './plugin-spec.js';
 
 export type PluginSwitchRead =
   | { ok: true; resources: string[] }
@@ -99,10 +99,11 @@ export const pluginSwitchState = (read: PluginSwitchRead, resource: string, conf
 
 const hasErrorFields = (value: unknown): value is { message?: unknown; code?: unknown } => value != null;
 
-export const createPluginSwitchStore = ({ filePath }: { filePath: string }): PluginSwitchStore => {
+export const createPluginSwitchStore = ({ filePath }: { filePath: string }) => {
   const lastGoodPath = `${filePath}.last-good`;
+  const listeners = new Set<(user: boolean) => void>();
 
-  const parse = (text: string): PluginSwitchRead => {
+  const parse = (text: string): PluginSwitchRead | { ok: true; resources: string[]; syncSet: boolean } => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(text);
@@ -116,18 +117,25 @@ export const createPluginSwitchStore = ({ filePath }: { filePath: string }): Plu
     if (!resources.every(isPluginResource)) {
       return { ok: false, error: new Error('plugin switch state contains a value that is not a plugin resource') };
     }
-    return { ok: true, resources: Array.from(new Set(resources)) };
+    const sorted = Array.from(new Set(resources));
+    if ('syncSet' in parsed && parsed.syncSet === true) return { ok: true, resources: sorted, syncSet: true };
+    return { ok: true, resources: sorted };
   };
 
-  const read = (): PluginSwitchRead => {
+  const readDocument = () => {
     let text;
     try {
       text = fs.readFileSync(filePath, 'utf8');
     } catch (error) {
-      if (hasErrorFields(error) && error.code === 'ENOENT') return { ok: true, resources: [] };
-      return { ok: false, error };
+      if (hasErrorFields(error) && error.code === 'ENOENT') return { ok: true as const, resources: [] };
+      return { ok: false as const, error };
     }
     return parse(text);
+  };
+
+  const read = (): PluginSwitchRead => {
+    const current = readDocument();
+    return current.ok ? { ok: true, resources: current.resources } : current;
   };
 
   const readLastGood = (): PluginSwitchRead => {
@@ -140,16 +148,20 @@ export const createPluginSwitchStore = ({ filePath }: { filePath: string }): Plu
 
   const serialize = (resources: string[]) => `${JSON.stringify({ version: FILE_VERSION, disabled: Array.from(new Set(resources)).sort() }, null, 2)}\n`;
 
-  const write = (resources: string[]) => {
+  const write = (resources: string[], syncSet: boolean, user: boolean) => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    writeFileAtomic(filePath, serialize(resources));
+    const sorted = Array.from(new Set(resources)).sort();
+    const document = { version: FILE_VERSION, disabled: sorted };
+    if (syncSet && !sorted.some(isPortablePluginSwitch)) Object.assign(document, { syncSet: true });
+    writeFileAtomic(filePath, `${JSON.stringify(document, null, 2)}\n`);
+    for (const listener of listeners) listener(user);
   };
 
   const set = (resource: string, enabled: boolean) => {
     if (!isPluginResource(resource)) {
       throw new Error(`Invalid plugin resource for a switch: ${resource}`);
     }
-    const current = read();
+    const current = readDocument();
     if (!current.ok) throw current.error;
 
     const disabled = new Set(current.resources);
@@ -161,7 +173,7 @@ export const createPluginSwitchStore = ({ filePath }: { filePath: string }): Plu
       changed = true;
     }
 
-    if (changed) write(Array.from(disabled));
+    if (changed) write(Array.from(disabled), isPortablePluginSwitch(resource) || ('syncSet' in current && current.syncSet === true), true);
     return { changed };
   };
 
@@ -191,5 +203,27 @@ export const createPluginSwitchStore = ({ filePath }: { filePath: string }): Plu
     return current.resources.map((resource) => ({ action: 'integration.use', resource, effect: 'deny' }));
   };
 
-  return { filePath, read, set, denials };
+  const readSyncResources = () => {
+    const current = readDocument();
+    if (!current.ok) throw current.error;
+    const portable = current.resources.filter(isPortablePluginSwitch);
+    return portable.length || ('syncSet' in current && current.syncSet === true) ? portable : null;
+  };
+
+  const importResources = (mutate: (current: string[] | null) => string[] | null | undefined) => {
+    const next = mutate(readSyncResources());
+    if (next === undefined) return;
+    if (next && !next.every(isPortablePluginSwitch)) throw new Error('Invalid imported plugin switch');
+    const current = readDocument();
+    if (!current.ok) throw current.error;
+    write([...current.resources.filter((resource) => !isPortablePluginSwitch(resource)), ...(next ?? [])], next !== null, false);
+  };
+
+  return {
+    filePath, read, set, denials, readSyncResources, importResources,
+    subscribeChanges(listener: (user: boolean) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
 };

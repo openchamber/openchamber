@@ -40,6 +40,17 @@ Source strings and subpaths retain their runtime string checks. Disk JSON, expir
 
 ### Installation conversion contracts
 
+The installer records `HEAD` per installed skill. A pinned import fetches the
+named commit and verifies it after checkout. The installer copies into a
+sibling staging folder and retains the previous installation until the new
+copy and its provenance are published. User-scope installs write a local
+marker before publishing the directory. A missing registry after a crash
+does not make the copied files authored content. The recorded file digest
+keeps remote changes from replacing or deleting an edited installation.
+Web catalog installs register provenance under the skill mutation queue,
+including direct Git installs. Registry reads for sync are strict; the
+Installed badge continues to accept older records with no commit.
+
 `../opencode/config-files.d.ts` exposes the existing `OPENCODE_CONFIG_DIR` string used
 by `install.ts`. Its implementation derives the path from environment variables
 and the home directory. Conversion imports that owner value.
@@ -87,7 +98,7 @@ The following functions are exported and used by the web server:
 
 ### Install provenance (`installed-sources.js`)
 The catalog's Installed badge used to match by name alone, so every same-named entry from every source read as installed (#4756). An install that names its catalog `sourceId` now records `{ skillName, skillDir, sourceId, scope, source, sourceRef }` in `skills-installed-sources.json` in the OpenChamber data dir (`version: 1`, mode 0600, atomic rename through a per-write temporary name).
-- `appendInstalledSources(entries)`: record installs, deduped on source, subpath and scope. Best-effort: a failed write logs and leaves the install successful.
+- `appendInstalledSources(entries)`: record installs, deduped on source, subpath and scope. A pinned user reinstall replaces the previous record for that location. Web installs roll back if the new provenance cannot be recorded.
 - `readInstalledSources()`: entries keyed by skill name. A missing or malformed file means "no records", never an error.
 - `removeInstalledSources(skillName)`: forget a deleted skill's records, called after a skill delete.
 - `isInstalledFromSource(byName, skillName, sourceId, skillDir)`: the badge rule. A name with records reads as installed only for a recorded source and subpath; a name without records (installed before the registry existed, or by hand) keeps the plain name match.

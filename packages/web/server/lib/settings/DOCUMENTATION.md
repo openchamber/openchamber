@@ -19,6 +19,13 @@ This module owns OpenChamber's settings persistence: the instance and profile fi
 
 ## Decisions
 
+### Catalog imports preserve the local Git identity
+
+`readAuthoritativeSkillCatalogs` checks the current instance settings file
+without using a last-valid display fallback. The adapter compares and imports
+catalogs inside `updateSettingsFromDisk` so it shares the feature write queue
+and preserves unrelated settings.
+
 ### Why settings use the existing folder scheduler
 
 Both files share the signal, settle and safety-check mechanism used by themes.
