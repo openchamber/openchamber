@@ -53,4 +53,13 @@ describe('stepHistory after a change on disk', () => {
     expect(stepHistory(undo, disk, ',')?.text).toBe(disk.replace('tea,2.20', 'tea,2.00'));
     expect(undo).toEqual([]);
   });
+
+  test('undoing a whole-row clear made in a sorted view brings back rows deleted on disk in file order', () => {
+    const rows = [['tea', '2.00', '40'], ['coffee', '3.50', '25'], ['water', '1.50', '90']];
+    // Sorted by price: water, tea, coffee.
+    const cells = [3, 1, 2].flatMap((record) => rows[record - 1].map((expected, column) => ({ record, column, expected, value: '' })));
+    const result = undoAfterDiskChange({ change: { kind: 'cells', cells }, text: 'item,price,stock\n,,\n,,\n,,\n' }, () => 'item,price,stock\n,,\n');
+    expect(result.undone).toBe(PRICES);
+    expect(result.redone).toBe(result.disk);
+  });
 });
