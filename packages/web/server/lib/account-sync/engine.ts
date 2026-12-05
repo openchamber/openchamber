@@ -505,6 +505,19 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       for (const namespace of board.namespacesIn('needs-choice')) engine.firstSync[namespace] = { choice, at };
       await store.writeEngine(engine);
     }),
+    readConflict: async (namespace: string, key: string): Promise<{ base: ItemBody | null; local: ItemBody | null; remote: ItemBody | null } | null> => {
+      const adapter = adapters.get(namespace);
+      const state = await store.readNamespace(namespace);
+      const item = state?.items[key];
+      if (!adapter || !item || item.status !== 'conflict') return null;
+      const engine = await loadEngine();
+      const baseBytes = item.baseHash ? await store.readBase(namespace, item.oid, item.baseHash) : null;
+      const base = baseBytes ? decodeStoredItem(baseBytes) : null;
+      const pending = await store.readPending(namespace, item.oid);
+      const remote = pending ? (await codec.open(namespace, item.oid, pending)).item : null;
+      const local = item.localHash === null ? null : (await adapter.read(key)).item;
+      return { base: base && hashItem(engine.hashKey, base) === item.baseHash ? base : null, local, remote };
+    },
     confirmDeletes: (namespace: string, token: string) => enqueue(async () => {
       const state = await store.readNamespace(namespace);
       if (!state) return;

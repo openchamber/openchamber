@@ -1,0 +1,156 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import { z } from 'zod';
+
+import type { Application } from '../shared/http-contracts.js';
+import { createSyncChannel } from './channel.js';
+import { nodeCompression } from './compression.js';
+import type { ItemBody, SyncAdapter, SyncPolicy } from './contracts.js';
+import { createKeyringKeyAccess, readDevSyncConfig } from './dev-keys.js';
+import { createSyncEngine, SECRET_NAMESPACES, type SyncEngine } from './engine.js';
+import { createSyncScheduler } from './scheduler.js';
+import { writeFileDurable } from './state-store.js';
+import type { SyncStatusSnapshot } from './status.js';
+import { createHttpSyncTransport } from './transport.js';
+
+export const OFF_BY_DEFAULT = new Set(['ssh-keys']);
+
+export type AccountSyncServerOptions = {
+  dataDir: string;
+  adapters: () => SyncAdapter[];
+  isIdle: () => boolean;
+  broadcast: (event: { type: string; properties: { status: SyncStatusSnapshot } }) => void;
+  readPolicy: () => SyncPolicy;
+  env?: NodeJS.ProcessEnv;
+  logger?: Pick<Console, 'warn' | 'info'>;
+};
+
+const kindsSchema = z.record(z.string(), z.boolean());
+const choiceSchema = z.object({ choice: z.enum(['account', 'local']) });
+const confirmSchema = z.object({ namespace: z.string(), token: z.string() });
+const nowSchema = z.object({ namespace: z.string().optional() });
+
+const unrefTimer = (callback: () => void, ms: number) => {
+  const handle = setTimeout(callback, ms);
+  handle.unref?.();
+  return () => clearTimeout(handle);
+};
+
+export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
+  const logger = options.logger ?? console;
+  const kindsFile = path.join(options.dataDir, 'account-sync', 'kinds.json');
+  let kinds: Record<string, boolean> = {};
+  let engine: SyncEngine | null = null;
+  let adapters: SyncAdapter[] = [];
+  let stops: (() => void)[] = [];
+  let scheduler: ReturnType<typeof createSyncScheduler> | null = null;
+
+  const kindEnabled = (namespace: string) => kinds[namespace] ?? !OFF_BY_DEFAULT.has(namespace);
+
+  const loadKinds = async () => {
+    try {
+      kinds = kindsSchema.parse(JSON.parse(await fs.readFile(kindsFile, 'utf8')));
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) logger.warn(`[account-sync] kinds.json is not readable, using defaults: ${error instanceof Error ? error.message : error}`);
+      kinds = {};
+    }
+  };
+
+  const start = async () => {
+    const config = readDevSyncConfig(options.env);
+    if (!config) return;
+    await loadKinds();
+    adapters = options.adapters();
+    const transport = createHttpSyncTransport({ baseUrl: config.url, token: async () => config.token });
+    engine = createSyncEngine({
+      dataDir: options.dataDir,
+      keys: createKeyringKeyAccess(config.deviceId, config.keyring),
+      transport,
+      compression: nodeCompression,
+      adapters,
+      policy: options.readPolicy,
+      kindEnabled,
+      onStatus: (status) => options.broadcast({ type: 'openchamber:account-sync-changed', properties: { status } }),
+    });
+    const running = engine;
+    const nextScheduler = createSyncScheduler({ engine: running, adapters, isIdle: options.isIdle, schedule: unrefTimer });
+    scheduler = nextScheduler;
+    const channel = createSyncChannel({
+      url: `${config.url.replace(/^http/, 'ws')}/v1/account/channel`,
+      token: async () => config.token,
+      onMessage: (message) => {
+        if (message.t === 'sync') nextScheduler.requestPull(message.namespace);
+      },
+      onOpen: () => nextScheduler.requestPull(),
+    });
+    stops = adapters.map((adapter) => adapter.watch((hint) => nextScheduler.markDirty(adapter.namespace, hint)));
+    nextScheduler.start();
+    channel.start();
+    stops.push(() => channel.stop(), () => nextScheduler.stop());
+    logger.info(`[account-sync] syncing ${adapters.map((adapter) => adapter.namespace).join(', ')} with ${config.url}`);
+  };
+
+  const stop = () => {
+    for (const run of stops) run();
+    stops = [];
+    engine = null;
+    scheduler = null;
+  };
+
+  const registerRoutes = (app: Application) => {
+    app.get('/api/openchamber-account/sync/status', (_req, res) => {
+      const policy = options.readPolicy();
+      res.json({
+        configured: engine !== null,
+        policy,
+        kinds: Object.fromEntries(adapters.map((adapter) => [adapter.namespace, {
+          enabled: kindEnabled(adapter.namespace),
+          secret: SECRET_NAMESPACES.has(adapter.namespace),
+        }])),
+        status: engine?.status() ?? null,
+      });
+    });
+    app.put('/api/openchamber-account/sync/kinds', async (req, res) => {
+      const parsed = kindsSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: 'Expected { namespace: boolean }' });
+      kinds = { ...kinds, ...parsed.data };
+      await writeFileDurable(kindsFile, JSON.stringify(kinds));
+      for (const [namespace, enabled] of Object.entries(parsed.data)) {
+        if (enabled) scheduler?.requestPull(namespace);
+      }
+      return res.json({ kinds });
+    });
+    app.post('/api/openchamber-account/sync/first-sync', async (req, res) => {
+      const parsed = choiceSchema.safeParse(req.body);
+      if (!parsed.success || !engine) return res.status(400).json({ error: engine ? 'Expected { choice: "account" | "local" }' : 'Account sync is off' });
+      await engine.chooseFirstSync(parsed.data.choice);
+      scheduler?.requestPull();
+      return res.json({ ok: true });
+    });
+    app.post('/api/openchamber-account/sync/confirm-deletes', async (req, res) => {
+      const parsed = confirmSchema.safeParse(req.body);
+      if (!parsed.success || !engine) return res.status(400).json({ error: engine ? 'Expected { namespace, token }' : 'Account sync is off' });
+      await engine.confirmDeletes(parsed.data.namespace, parsed.data.token);
+      scheduler?.markDirty(parsed.data.namespace, { origin: 'user' });
+      return res.json({ ok: true });
+    });
+    app.get('/api/openchamber-account/sync/conflict', async (req, res) => {
+      const namespace = String(req.query.namespace ?? '');
+      const key = String(req.query.key ?? '');
+      const conflict = engine ? await engine.readConflict(namespace, key) : null;
+      if (!conflict) return res.status(404).json({ error: 'No conflict for this item' });
+      const wire = (item: ItemBody | null) => item && { contentType: item.contentType, meta: item.meta, body: Buffer.from(item.body).toString('base64') };
+      return res.json({ namespace, key, base: wire(conflict.base), local: wire(conflict.local), remote: wire(conflict.remote) });
+    });
+    app.post('/api/openchamber-account/sync/now', async (req, res) => {
+      const parsed = nowSchema.safeParse(req.body ?? {});
+      if (!parsed.success || !engine) return res.status(400).json({ error: 'Account sync is off' });
+      if (parsed.data.namespace) await engine.syncNamespace(parsed.data.namespace);
+      else await engine.syncAll();
+      return res.json({ status: engine.status() });
+    });
+  };
+
+  return { start, stop, registerRoutes, status: () => engine?.status() ?? null };
+};

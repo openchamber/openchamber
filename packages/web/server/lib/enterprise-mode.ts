@@ -40,6 +40,8 @@ export interface EnterprisePolicy {
   permissionModes: PermissionMode[] | null;
   permissionDefaultMode: PermissionMode | null;
   workflows: WorkflowPolicy;
+  accountSync: boolean;
+  accountSyncSecrets: boolean;
 }
 
 export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary' | 'permissionModes' | 'permissionDefaultMode' | 'workflows'> & { networkAccessBlocked: boolean };
@@ -74,6 +76,8 @@ const policyFileSchema = z.object({
   opencodeBinary: optionalText,
   hideBuiltinSkillCatalogs: z.boolean().optional(),
   desktopBackgroundServer: z.boolean().optional(),
+  accountSync: z.boolean().optional(),
+  accountSyncSecrets: z.boolean().optional(),
   permissionModes: z.array(z.enum(PERMISSION_MODES)).min(1).optional(),
   permissionDefaultMode: z.enum(PERMISSION_MODES).optional(),
   workflows: z.object({
@@ -108,7 +112,7 @@ const parsePolicyFile = (text: string) => {
     const field = issue.path.length > 0 ? `"${issue.path.join('.')}": ` : '';
     throw new Error(`${field}${issue.message}`);
   }
-  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowWebhooks, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs, desktopBackgroundServer, permissionModes, permissionDefaultMode, workflows } = parsed.data;
+  const { enterpriseMode, organization, relayUrl, allowNetworkAccess, allowWebhooks, allowedExtensions, allowLocalExtensions, jev, opencodeBinary, hideBuiltinSkillCatalogs, desktopBackgroundServer, accountSync, accountSyncSecrets, permissionModes, permissionDefaultMode, workflows } = parsed.data;
   return {
     enterpriseMode: enterpriseMode === true,
     organization: organization ?? null,
@@ -121,6 +125,8 @@ const parsePolicyFile = (text: string) => {
     opencodeBinary: opencodeBinary ?? null,
     hideBuiltinSkillCatalogs: hideBuiltinSkillCatalogs === true,
     desktopBackgroundServer,
+    accountSync,
+    accountSyncSecrets,
     permissionModes: permissionModes ? withAsk(permissionModes) : null,
     permissionDefaultMode: permissionDefaultMode ?? null,
     workflows: {
@@ -214,6 +220,8 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
       permissionModes: ['ask'],
       permissionDefaultMode: 'ask',
       workflows: CLOSED_WORKFLOW_POLICY,
+      accountSync: false,
+      accountSyncSecrets: false,
     };
   }
 
@@ -253,6 +261,8 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
     permissionModes: fromFile?.permissionModes ?? null,
     permissionDefaultMode: fromFile?.permissionDefaultMode ?? null,
     workflows: fromFile?.workflows ?? NO_WORKFLOW_POLICY,
+    accountSync: fromFile?.accountSync ?? (enterpriseMode ? envFlag(env, 'OPENCHAMBER_ALLOW_ACCOUNT_SYNC') : true),
+    accountSyncSecrets: fromFile?.accountSyncSecrets ?? (enterpriseMode ? envFlag(env, 'OPENCHAMBER_ALLOW_ACCOUNT_SYNC_SECRETS') : true),
   };
 };
 
