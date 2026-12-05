@@ -1,6 +1,6 @@
 import React from 'react';
-import { ReceivedPagesList } from '@/components/chat/sharePages/received/ReceivedPagesList';
-import { hasReceivedPages, useReceivedPages } from '@/components/chat/sharePages/received/receivedPagesStore';
+import { SharedPagesList } from '@/components/chat/sharePages/SharedPagesList';
+import { useSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { createPortal } from 'react-dom';
 import { arrayMove } from '@dnd-kit/sortable';
 import { isIMECompositionEvent } from '@/lib/ime';
@@ -10,6 +10,7 @@ import { ProjectContextPanel } from '@/components/layout/RightSidebarTabs';
 import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
 import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
 import { useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
+import { openSession } from '@/lib/router/openSessionFromRoute';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { PauseClock } from '@/components/ui/pause-clock';
@@ -80,7 +81,7 @@ export const MobileWorkspaceDrawer: React.FC<{
   const hiddenTabs = useUIStore((state) => state.mobileWorkspaceHiddenTabs);
   const setTabOrder = useUIStore((state) => state.setMobileWorkspaceTabOrder);
   const extensionTabs = usePhoneGuestPanelModes();
-  const receivedPagesShown = hasReceivedPages(useReceivedPages());
+  const receivedPagesShown = useSharedPagesSurfaceShown();
   const directory = useEffectiveDirectory() ?? null;
   const workflowsShown = useWorkflowsSurfaceShown(directory);
   const guests = useGuestsStore((state) => state.guests);
@@ -333,7 +334,10 @@ export const MobileWorkspaceDrawer: React.FC<{
         {visitedTabs.has('pages') ? (
           <div className={cn('h-full overflow-y-auto', tab !== 'pages' && 'hidden')}>
             <ErrorBoundary>
-              <ReceivedPagesList onOpen={(page, title) => onOpenReceivedPage({ receivedId: page.receivedId, title })} />
+              <SharedPagesList
+                onOpenReceived={(page, title) => onOpenReceivedPage({ receivedId: page.receivedId, title })}
+                onOpenSession={(sessionId) => { onClose(); void openSession(sessionId); }}
+              />
             </ErrorBoundary>
           </div>
         ) : null}

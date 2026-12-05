@@ -1,21 +1,16 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Button } from '@/components/ui/button';
-import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
-import { copyTextToClipboard } from '@/lib/clipboard';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import type { RenderedPageShare } from '@/lib/opencode/tools';
 import type { ToolPart } from '@/lib/opencode/model';
 import {
-  cancelSharePageRecipient,
   fetchSharePageGroup,
   fetchSharePagePreview,
   isSharingTurnedOff,
@@ -28,12 +23,11 @@ import {
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { SHARE_VIEWER_SOURCE, shareSubmitMessageSchema, type ViewerMessage } from '@/share-document/protocol';
 import { useRenderPageHtml } from '../message/parts/renderPageImages';
+import { RecipientRow } from './RecipientRow';
 import { buildSharePageDocument } from './shareDocument';
 import { useSharePageGroup } from './useSharePageGroup';
 
 type SharedPage = { html: string; ui?: string; title: string; share: RenderedPageShare };
-
-type Translate = ReturnType<typeof useI18n>['t'];
 
 export function SharedPageCard({ part, page, plainPage }: {
   part: ToolPart;
@@ -71,7 +65,7 @@ export function SharedPageCard({ part, page, plainPage }: {
           {group.documentState === 'preparing' ? <DocumentUpload part={part} page={page} onUploaded={state.accept} onTurnedOff={state.turnOff} /> : null}
           <ul className="mt-2.5 flex flex-col gap-2">
             {group.recipients.map((recipient) => (
-              <RecipientRow
+              <CardRecipientRow
                 key={recipient.recipientId}
                 part={part}
                 page={page}
@@ -212,65 +206,7 @@ function UploadOnce({ run, onDone, onFailed }: {
   return null;
 }
 
-const formatMoment = (at: number, now: number) => {
-  const locale = getCurrentIntlLocale();
-  const date = new Date(at);
-  const sameDay = date.toDateString() === new Date(now).toDateString();
-  const time = new Intl.DateTimeFormat(locale, sameDay
-    ? { hour: '2-digit', minute: '2-digit' }
-    : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
-  return { time, sameDay };
-};
-
-const formatTimeLeft = (expiresAt: number, now: number): string | null => {
-  const left = expiresAt - now;
-  if (left <= 0) return null;
-  const format = new Intl.RelativeTimeFormat(getCurrentIntlLocale(), { numeric: 'always' });
-  const hours = Math.floor(left / 3_600_000);
-  if (hours >= 24) return format.format(Math.round(left / 86_400_000), 'day');
-  if (hours >= 1) return format.format(hours, 'hour');
-  return format.format(Math.max(1, Math.floor(left / 60_000)), 'minute');
-};
-
-function useMinuteClock(): number {
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
-}
-
-type StatusLook = { icon: IconName | null; text: string; color?: string };
-
-function recipientLook(recipient: ShareRecipient, now: number, t: Translate): StatusLook {
-  switch (recipient.status) {
-    case 'preparing':
-      return { icon: null, text: t('chat.sharePage.status.preparing') };
-    case 'open': {
-      const opened = recipient.opens.length ? Math.max(...recipient.opens) : null;
-      if (opened === null) return { icon: 'time', text: t('chat.sharePage.status.notOpened') };
-      const { time, sameDay } = formatMoment(opened, now);
-      return { icon: 'eye', text: sameDay ? t('chat.sharePage.status.openedAt', { time }) : t('chat.sharePage.status.openedOn', { date: time }) };
-    }
-    case 'answered': {
-      const color = 'var(--status-success)';
-      if (recipient.answeredAt === null) return { icon: 'checkbox-circle', text: t('chat.sharePage.status.answered'), color };
-      const { time, sameDay } = formatMoment(recipient.answeredAt, now);
-      return { icon: 'checkbox-circle', text: sameDay ? t('chat.sharePage.status.answeredAt', { time }) : t('chat.sharePage.status.answeredOn', { date: time }), color };
-    }
-    case 'locked':
-      return { icon: 'lock', text: t('chat.sharePage.status.locked'), color: 'var(--status-error)' };
-    case 'expired':
-      return { icon: 'time', text: t('chat.sharePage.status.expired') };
-    case 'cancelled':
-      return { icon: 'close-circle', text: t('chat.sharePage.status.cancelled') };
-    case 'failed':
-      return { icon: 'error-warning', text: t('chat.sharePage.status.failed'), color: 'var(--status-error)' };
-  }
-}
-
-function RecipientRow({ part, page, group, recipient, onGroup, reload, onTurnedOff }: {
+function CardRecipientRow({ part, page, group, recipient, onGroup, reload, onTurnedOff }: {
   part: ToolPart;
   page: SharedPage;
   group: SharePageGroup;
@@ -280,74 +216,17 @@ function RecipientRow({ part, page, group, recipient, onGroup, reload, onTurnedO
   onTurnedOff: () => void;
 }) {
   const { t } = useI18n();
-  const now = useMinuteClock();
-  const look = recipientLook(recipient, now, t);
-  const timeLeft = recipient.status === 'open' && group.expiresAt !== null ? formatTimeLeft(group.expiresAt, now) : null;
-  const { confirm, dialog } = useConfirmDialog();
-  const [busy, setBusy] = React.useState(false);
   const [retrying, setRetrying] = React.useState(false);
-
-  const cancel = async () => {
-    const confirmed = await confirm({
-      title: t('chat.sharePage.cancelConfirm.title', { label: recipient.label }),
-      message: t('chat.sharePage.cancelConfirm.message', { label: recipient.label }),
-      action: t('chat.sharePage.cancel'),
-      decline: t('chat.sharePage.cancelConfirm.keep'),
-      destructive: true,
-    });
-    if (!confirmed) return;
-    setBusy(true);
-    try {
-      const next = await cancelSharePageRecipient(part.sessionID, part.callID, recipient.recipientId);
-      if (next) onGroup(next);
-      else await reload();
-    } catch (error) {
-      if (error instanceof Error && isSharingTurnedOff(error)) onTurnedOff();
-      else toast.error(t('chat.sharePage.cancelFailed'), { description: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <li className="min-w-0">
-      <div className="flex min-w-0 items-center gap-2 text-[0.8125rem]">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-medium text-foreground" dir="auto">{recipient.label}</span>
-        <span className="flex min-w-0 flex-1 items-center gap-1 text-muted-foreground" style={look.color ? { color: look.color } : undefined}>
-          {recipient.status === 'preparing' ? <Spinner className="size-3 shrink-0" aria-hidden /> : look.icon ? <Icon name={look.icon} className="size-3.5 shrink-0" /> : null}
-          <span className="min-w-0 truncate">
-            {look.text}
-            {timeLeft ? <span className="text-muted-foreground"> · {t('chat.sharePage.expires', { time: timeLeft })}</span> : null}
-          </span>
-        </span>
-        {recipient.status === 'open' ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" size="xs" variant="ghost" className="shrink-0 pointer-coarse:size-9" disabled={busy} aria-label={t('chat.sharePage.recipientActions', { label: recipient.label })}>
-                <Icon name="more" className="size-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem variant="destructive" onSelect={() => { void cancel(); }}>
-                <Icon name="close-circle" className="size-3.5 shrink-0" />
-                {t('chat.sharePage.cancel')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </div>
-      {recipient.status === 'answered' && recipient.answerSummary ? (
-        <p dir="auto" className="mt-0.5 line-clamp-4 whitespace-pre-line text-[0.8125rem] text-foreground oc-ui-start-align">{recipient.answerSummary}</p>
-      ) : null}
-      {recipient.status === 'failed' && recipient.error ? (
-        <p dir="auto" className="mt-0.5 text-[0.8125rem] text-muted-foreground">{recipient.error}</p>
-      ) : null}
-      {recipient.status === 'open' && recipient.link && recipient.pin ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <CopyButton icon="link" label={t('chat.sharePage.copyLink')} value={recipient.link} />
-          <CopyButton icon="key" label={t('chat.sharePage.copyPin')} value={recipient.pin} />
-        </div>
-      ) : null}
+    <RecipientRow
+      sessionId={part.sessionID}
+      callId={part.callID}
+      recipient={{ ...recipient, expiresAt: recipient.expiresAt ?? group.expiresAt }}
+      documentReady={group.documentState === 'ready'}
+      onGroup={onGroup}
+      reload={reload}
+      onTurnedOff={onTurnedOff}
+    >
       {recipient.status === 'failed' && group.documentState === 'ready' ? (
         <div className="mt-1.5 flex items-center gap-1.5">
           {retrying ? (
@@ -367,29 +246,7 @@ function RecipientRow({ part, page, group, recipient, onGroup, reload, onTurnedO
           </Button>
         </div>
       ) : null}
-      {dialog}
-    </li>
-  );
-}
-
-function CopyButton({ icon, label, value }: { icon: IconName; label: string; value: string }) {
-  const { t } = useI18n();
-  const [copied, setCopied] = React.useState(false);
-  React.useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-  const copy = async () => {
-    const result = await copyTextToClipboard(value);
-    if (result.ok) setCopied(true);
-    else toast.error(t('chat.sharePage.copyFailed'));
-  };
-  return (
-    <Button type="button" size="sm" variant="outline" className="pointer-coarse:h-9" onClick={() => { void copy(); }}>
-      <Icon name={copied ? 'check' : icon} className="size-3.5" />
-      {label}
-    </Button>
+    </RecipientRow>
   );
 }
 

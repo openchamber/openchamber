@@ -117,7 +117,7 @@ import {
 } from './ipadSidebarResize';
 import { ReceivedPagePanel } from '@/components/chat/sharePages/received/ReceivedPagePanel';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
-import { hasReceivedPages, useReceivedPagesStore } from '@/components/chat/sharePages/received/receivedPagesStore';
+import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { LazyPluginPane } from '@/components/layout/LazyPluginPane';
 
 const MOBILE_SETTINGS_PAGES = [
@@ -179,7 +179,7 @@ const MobileShell: React.FC<{ onActiveConnectionDeleted: () => void }> = ({ onAc
     const { mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs } = useUIStore.getState();
     const extensions = phoneGuestPanelModes(useGuestsStore.getState().guests);
     const shown = shownMobileWorkspaceTabs(mobileWorkspaceTabOrder, mobileWorkspaceHiddenTabs, extensions);
-    const pagesShown = hasReceivedPages(useReceivedPagesStore.getState());
+    const pagesShown = isSharedPagesSurfaceShown();
     setWorkspaceTab((current) => (shown.some((id) => id === current) || (current === 'pages' && pagesShown) || current === 'workflows' ? current : shown[0]));
     setWorkspaceOpen(true);
   }, []);

@@ -1,7 +1,7 @@
 import React from 'react';
 import { useStableCallback } from '@/hooks/useStableCallback';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
-import { hasReceivedPages, useReceivedPages } from '@/components/chat/sharePages/received/receivedPagesStore';
+import { useSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import {
   DndContext,
@@ -321,7 +321,7 @@ export const ContextPanelRail: React.FC = () => {
   const clearGuestBadge = useGuestBadgeStore((state) => state.clearBadge);
   const tabs = panelState?.tabs ?? EMPTY_TABS;
   const workflowsShown = useWorkflowsSurfaceShown(effectiveDirectory || null);
-  const receivedPagesShown = hasReceivedPages(useReceivedPages());
+  const receivedPagesShown = useSharedPagesSurfaceShown();
   const subagentsShown = useSubagentsSurfaceShown();
   const shownModes = React.useMemo(
     () => shownContextModes(panelState, contextSurfaceZones),

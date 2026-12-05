@@ -26,6 +26,9 @@ const recipientSchema = z.object({
   delivery: z.object({ messageId: z.string(), delivered: z.boolean() }).nullable(),
   relayClosed: z.boolean(),
   error: z.string().nullable(),
+  sentAt: z.number().optional(),
+  expiresAt: z.number().optional(),
+  dismissed: z.boolean().optional(),
 });
 
 const groupSchema = z.object({

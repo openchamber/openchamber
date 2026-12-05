@@ -6,12 +6,16 @@ import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import type { ReceivedPageItem } from '@/lib/received-pages/api';
 
-import { reloadReceivedPages, useReceivedPages } from './receivedPagesStore';
+import { useSharedPagesFeeds } from '@/hooks/useSharedPagesFeeds';
+
+import { reloadReceivedPages, useReceivedPagesStore } from './receivedPagesStore';
 import { receivedStatusLook } from './status';
 
-export function ReceivedPagesList({ onOpen }: { onOpen: (page: ReceivedPageItem, title: string) => void }) {
+export function ReceivedPagesList({ onOpen, captioned = false }: { onOpen: (page: ReceivedPageItem, title: string) => void; captioned?: boolean }) {
   const { t } = useI18n();
-  const { pages, error, turnedOff } = useReceivedPages();
+  useSharedPagesFeeds();
+  const { pages, error, turnedOff } = useReceivedPagesStore();
+  if (captioned && (turnedOff || !pages?.length)) return null;
 
   const message = (text: ReactNode) => (
     <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">{text}</div>
@@ -27,8 +31,8 @@ export function ReceivedPagesList({ onOpen }: { onOpen: (page: ReceivedPageItem,
   }
   if (pages.length === 0) return message(t('chat.sharedPage.list.empty'));
 
-  return (
-    <ul className="flex flex-col gap-0.5 overflow-y-auto p-2" aria-label={t('contextPanel.mode.pages')}>
+  const list = (
+    <ul className="flex flex-col gap-0.5 overflow-y-auto p-2" aria-label={captioned ? t('chat.sharedPage.list.receivedCaption') : t('contextPanel.mode.pages')}>
       {pages.map((page) => {
         const title = page.title || t('chat.sharedPage.untitled');
         const look = receivedStatusLook(page);
@@ -56,5 +60,12 @@ export function ReceivedPagesList({ onOpen }: { onOpen: (page: ReceivedPageItem,
         );
       })}
     </ul>
+  );
+  if (!captioned) return list;
+  return (
+    <section className="flex flex-col pt-2">
+      <h3 className="px-3 typography-ui-label font-medium oc-group-label">{t('chat.sharedPage.list.receivedCaption')}</h3>
+      {list}
+    </section>
   );
 }
