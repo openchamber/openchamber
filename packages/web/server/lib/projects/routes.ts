@@ -1,5 +1,4 @@
 import { isRecord as isObjectRecord } from '../shared/guards.js';
-import path from 'node:path';
 import { z } from 'zod';
 import { createProjectIdFromPath } from './project-id.js';
 import { actionPlatformOf, isProjectSetupValidationError } from './project-setup.js';
@@ -45,11 +44,11 @@ export const registerProjectDirectoryRoutes = (app: Application, dependencies: P
         return res.status(400).json({ error: 'Path is required' });
       }
 
-      if (create) {
-        await fsPromises.mkdir(path.resolve(requestedPath), { recursive: true });
+      let validated = await validateDirectoryPath(requestedPath);
+      if (!validated.ok && create && validated.reason === 'not-found' && validated.requestedDirectory) {
+        await fsPromises.mkdir(validated.requestedDirectory, { recursive: true });
+        validated = await validateDirectoryPath(requestedPath);
       }
-
-      const validated = await validateDirectoryPath(requestedPath);
       if (!validated.ok) {
         return res.status(400).json({ error: validated.error });
       }

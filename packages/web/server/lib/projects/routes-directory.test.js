@@ -20,17 +20,30 @@ const createApp = (overrides = {}) => {
   return { app, dependencies };
 };
 
+const missingThenValid = (directory) => {
+  let calls = 0;
+  return vi.fn(async () => {
+    calls += 1;
+    return calls === 1
+      ? { ok: false, error: 'Directory not found', reason: 'not-found', requestedDirectory: directory }
+      : { ok: true, directory };
+  });
+};
+
 describe('OpenChamber project directory route', () => {
   it('creates and activates a requested project outside the active workspace', async () => {
-    const { app, dependencies } = createApp();
+    const { app, dependencies } = createApp({
+      validateDirectoryPath: missingThenValid('/projects/testing-one'),
+    });
 
     const response = await request(app)
       .post('/api/openchamber/directory')
       .send({ path: '/projects/testing-one', create: true })
       .expect(200);
 
-    expect(dependencies.fsPromises.mkdir).toHaveBeenCalledWith(path.resolve('/projects/testing-one'), { recursive: true });
+    expect(dependencies.fsPromises.mkdir).toHaveBeenCalledWith('/projects/testing-one', { recursive: true });
     expect(dependencies.validateDirectoryPath).toHaveBeenCalledWith('/projects/testing-one');
+    expect(dependencies.validateDirectoryPath).toHaveBeenCalledTimes(2);
     expect(response.body).toMatchObject({
       success: true,
       restarted: false,
@@ -41,6 +54,47 @@ describe('OpenChamber project directory route', () => {
       },
     });
     expect(response.body.settings.activeProjectId).toBe(response.body.settings.projects[0].id);
+  });
+
+  it('does not create a directory that already validates', async () => {
+    const { app, dependencies } = createApp();
+
+    await request(app)
+      .post('/api/openchamber/directory')
+      .send({ path: '/projects/existing', create: true })
+      .expect(200);
+
+    expect(dependencies.validateDirectoryPath).toHaveBeenCalledOnce();
+    expect(dependencies.fsPromises.mkdir).not.toHaveBeenCalled();
+  });
+
+  it('refuses a path the validator rejects without creating it', async () => {
+    const { app, dependencies } = createApp({
+      validateDirectoryPath: vi.fn(async () => ({ ok: false, error: 'A directory under /spaces/ belongs to an isolated space' })),
+    });
+
+    const response = await request(app)
+      .post('/api/openchamber/directory')
+      .send({ path: '/spaces/a1b2c3d4e5f6/repo', create: true })
+      .expect(400);
+
+    expect(response.body).toEqual({ error: 'A directory under /spaces/ belongs to an isolated space' });
+    expect(dependencies.validateDirectoryPath).toHaveBeenCalledOnce();
+    expect(dependencies.fsPromises.mkdir).not.toHaveBeenCalled();
+  });
+
+  it('creates the path that validation resolved', async () => {
+    const { app, dependencies } = createApp({
+      validateDirectoryPath: missingThenValid('/home/user/project'),
+    });
+
+    await request(app)
+      .post('/api/openchamber/directory')
+      .send({ path: '~/project', create: true })
+      .expect(200);
+
+    expect(dependencies.fsPromises.mkdir).toHaveBeenCalledWith('/home/user/project', { recursive: true });
+    expect(dependencies.validateDirectoryPath).toHaveBeenLastCalledWith('~/project');
   });
 
   it('does not create a directory for the existing activation flow', async () => {
@@ -124,6 +178,7 @@ describe('OpenChamber project directory route', () => {
 
   it('reports persistence failure rather than successful activation', async () => {
     const { app, dependencies } = createApp({
+      validateDirectoryPath: missingThenValid('/projects/new'),
       persistSettings: vi.fn(async () => { throw new Error('Settings write failed'); }),
     });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
