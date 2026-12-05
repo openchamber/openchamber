@@ -390,7 +390,13 @@ folds into the completed compaction that carries its exact settlement
 it settles, so an empty native summary matches and two compactions with the
 same summary do not; a page's record takes the place of an event-derived copy
 left when the started event was missed; and a running compaction that started
-after the ended event was emitted is never the one it settles. A delta replaces the session's message
+after the ended event was emitted is never the one it settles. A failed event
+converges the same way, with one more condition. A failure has no summary, and
+two attempts can fail with the same reason, error, cost and tokens, so a failed
+event or copy also has to belong to that attempt: the record started no later
+than the failure, and the transcript holds no record created between the two.
+A failure this client never saw start, after other records, keeps its own card
+until a page returns its record. A delta replaces the session's message
 array, so it clones the `message` slice like `message.updated` does. The
 timeline notice shows the summary as it grows (open while it streams only when
 "Expand reasoning while it streams" is on) and collapses it behind a toggle
