@@ -48,6 +48,7 @@ export const storedDraftSchema = z.object({
   text: z.string().max(MAX_TEXT_LENGTH),
   mentions: z.array(z.string().max(4096)).max(500),
   attachments: z.array(storedAttachmentSchema).max(MAX_ATTACHMENTS),
+  detachedAttachments: z.array(draftDataAttachmentSchema).optional(),
   attachmentNotes: z.array(draftAttachmentNoteSchema).max(MAX_ATTACHMENTS).optional(),
   suppressedAttachmentNotes: z.array(id).max(MAX_ATTACHMENTS).optional(),
   createdAt: z.number(),
@@ -59,6 +60,9 @@ const storeSchema = z.object({ version: z.literal(1), drafts: z.array(storedDraf
 type StoredAttachment = z.infer<typeof storedAttachmentSchema>;
 export type StoredDraft = z.infer<typeof storedDraftSchema>;
 type DraftStore = z.infer<typeof storeSchema>;
+
+export const findDraftAttachment = (draft: StoredDraft, attachmentId: string) =>
+  draft.attachments.find((entry) => entry.id === attachmentId) ?? draft.detachedAttachments?.find((entry) => entry.id === attachmentId);
 
 const incomingAttachmentSchema = z.object({
   id,
@@ -235,6 +239,12 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
       if (change.draft && change.draft.id !== draftId) throw new Error('Draft id mismatch');
       await saveDraft(store, draftId, change.draft);
       if (!change.draft) await removeAttachmentFiles(draftId);
+    } else if (current?.detachedAttachments?.some((entry) => entry.id === change.attachmentId) && !change.data) {
+      id.parse(change.attachmentId);
+      await fsPromises.unlink(attachmentPath(draftId, change.attachmentId)).catch((error) => { if (!isMissingFileError(error)) throw error; });
+      await saveDraft(store, draftId, {
+        ...current, detachedAttachments: current.detachedAttachments.filter((entry) => entry.id !== change.attachmentId),
+      });
     } else {
       id.parse(change.attachmentId);
       const attachment = current?.attachments.find((entry) => entry.id === change.attachmentId);
@@ -305,6 +315,7 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
           await writeAttachment(draftId.data, attachment.id, data);
         }
         const attachments = prepared.map(({ attachment }) => attachment);
+        const detachedAttachments = existing?.detachedAttachments?.filter((entry) => !attachments.some((attachment) => attachment.id === entry.id));
         const at = now();
         const draft = {
           id: draftId.data,
@@ -315,12 +326,14 @@ export const createSessionDraftsStore = (dependencies: SessionDraftDependencies)
           text: body.data.text,
           mentions: body.data.mentions ?? [],
           attachments,
+          detachedAttachments,
           attachmentNotes: existing?.attachmentNotes,
           createdAt: existing?.createdAt ?? at,
           updatedAt: at,
         };
         await saveDraft(store, draft.id, draft);
-        await removeAttachmentFiles(draft.id, new Set(attachments.filter((attachment) => attachment.kind === 'data').map((attachment) => attachment.id)));
+        const keptData = [...attachments.filter((attachment) => attachment.kind === 'data'), ...detachedAttachments ?? []];
+        await removeAttachmentFiles(draft.id, new Set(keptData.map((attachment) => attachment.id)));
         announce('user');
         return res.json({ draft: toPublicDraft(draft) });
       } catch (error) {

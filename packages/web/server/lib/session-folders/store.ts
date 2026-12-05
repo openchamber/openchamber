@@ -149,12 +149,17 @@ const isMissingFileError = (error: unknown): error is { code: 'ENOENT' } => (
   && error.code === 'ENOENT'
 );
 
+const redirectState = (snapshot: StoredFolderSnapshot) => Object.entries(snapshot.foldersMap)
+  .flatMap(([scope, folders]) => [...folderAliases(folders)].map(([from, to]) => JSON.stringify([scope, from, to])))
+  .sort().join('\0');
+
 export const createSessionFoldersStore = (dependencies: SessionFoldersDependencies) => {
   const {
     fsPromises,
     path,
     openchamberDataDir,
     onChanged = () => {},
+    onRedirectsChanged,
     now = Date.now,
   } = dependencies;
 
@@ -203,10 +208,11 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
   const notify = (origin?: 'user') => {
     for (const listener of listeners) listener(origin);
   };
-  const announce = (updatedAt: number, origin?: 'user') => {
+  const announce = (before: StoredFolderSnapshot, next: FolderSnapshot, origin?: 'user') => {
     notify(origin);
     try {
-      onChanged(updatedAt);
+      onChanged(next.updatedAt);
+      if (onRedirectsChanged && redirectState(before) !== redirectState(next)) onRedirectsChanged(next.updatedAt);
     } catch {
       return;
     }
@@ -260,7 +266,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
         throw new SessionFoldersError('Session folders too large', 413);
       }
       await writeSnapshot(snapshot);
-      announce(snapshot.updatedAt, 'user');
+      announce(current, snapshot, 'user');
     }
     return { snapshot, changed, exists: changed || current !== EMPTY_SNAPSHOT };
   });
@@ -281,7 +287,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
         throw new SessionFoldersError('Session folders too large', 413);
       }
       await writeSnapshot(snapshot);
-      announce(snapshot.updatedAt);
+      announce(current, snapshot);
     }
     return { snapshot, changed, value };
   });
@@ -294,7 +300,7 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
       ? { ...merged, updatedAt: Math.max(merged.updatedAt, now(), (hasFiniteRevision(current.updatedAt) ? current.updatedAt : 0) + 1) }
       : merged;
     await writeSnapshot(outgoing);
-    if (changed) announce(outgoing.updatedAt, 'user');
+    if (changed) announce(current, outgoing, 'user');
     else if (JSON.stringify(current.deletedFolderIds) !== JSON.stringify(outgoing.deletedFolderIds)) notify('user');
     return { snapshot: outgoing, changed };
   });
@@ -311,8 +317,9 @@ export const createSessionFoldersStore = (dependencies: SessionFoldersDependenci
     if (Buffer.byteLength(JSON.stringify(snapshot), 'utf8') > MAX_SESSION_FOLDERS_BODY_BYTES) {
       throw new SessionFoldersError('Session folders too large', 413);
     }
-    await writeSnapshot({ ...snapshot, updatedAt });
-    announce(updatedAt);
+    const next = { ...snapshot, updatedAt };
+    await writeSnapshot(next);
+    announce(current, next);
     return value;
   });
 

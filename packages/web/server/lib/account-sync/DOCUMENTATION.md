@@ -291,6 +291,8 @@ After both arrive, the next scan joins them under the lower id through the
 store's sibling merge, rewrites parent and order references and records a
 tombstone for the duplicate. The surviving folder carries the old id in
 `mergedFolderIds` so later child updates and draft targets still find it.
+A late rename cannot revive the duplicate; its session changes still join
+the surviving folder. A redirect change refreshes the draft list.
 Removing a bound checkout from the project list keeps its local folders.
 The engine can send a delete for any tombstoned id
 that it already observed. A tombstone from before the engine saw the folder
@@ -337,9 +339,10 @@ remote discard defers if it would remove a draft holding local-only
 attachments; its downloaded files are kept too. Remote text edits can
 land while the local file references and confirmed absolute mentions stay
 on their owner. Local notes missing from the incoming manifest can be
-published again on the next local save. Removing metadata does not make the adapter delete an
-unmatched local attachment file; the owning routes clean up during a local
-save or discard. If a device discards a draft before opening its pending
+published again on the next local save. A manifest can hide a removed
+portable attachment before its tombstone arrives. The store keeps the
+bytes until the tombstone matches their revision. If a device discards a
+draft before opening its pending
 attachments, only a device that had materialized those bodies can send
 their tombstones with the current engine.
 

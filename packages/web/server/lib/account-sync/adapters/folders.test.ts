@@ -178,12 +178,15 @@ it('repairs late references to a merged folder after the duplicate is gone', asy
   await b.sync();
   await b.sync();
   expect(await b.folders()).toMatchObject([{ id: 'a-folder', mergedFolderIds: ['z-folder'] }]);
+  await a.rename('z-folder', 'Renamed before the merge arrived');
   await a.create('late-child', 'Late child', 'c', 'z-folder');
   await a.sync();
   await b.sync();
   await b.sync();
   await a.sync();
   for (const host of [a, b]) {
+    expect(await host.folders()).toHaveLength(2);
+    expect(await host.folders()).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'a-folder', name: 'Inbox', sessionIds: ['a', 'b'] })]));
     expect(await host.folders()).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'late-child', parentId: 'a-folder' })]));
     const target = await host.store.readTargetResolver();
     expect(target(host.directory, '', 'z-folder')).toBe('a-folder');

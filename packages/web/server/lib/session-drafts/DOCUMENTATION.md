@@ -67,6 +67,10 @@ paths that stayed on another machine and are separate from sendable files.
 The draft list resolves merged folder targets through the folder store and
 keeps the original id in the persisted draft.
 
+A removed attachment may remain detached on disk until its sync tombstone
+arrives. Detached attachments are absent from HTTP responses, and the store
+uses the body revision to protect edits before unlinking the file.
+
 ## TypeScript conversion boundary
 
 `routes.ts` imports Express for its JSON middleware and receives the Express app

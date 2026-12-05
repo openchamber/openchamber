@@ -133,6 +133,33 @@ it('applies remote text without dropping local-only files and confirmed mentions
   expect(await a.adapter.read(draftKey)).toEqual(await b.adapter.read(draftKey));
 });
 
+it('cleans up a portable attachment removed remotely without touching a local-only file', async () => {
+  const a = await setup('a');
+  const b = await setup('b');
+  const pathFile = { id: 'local', kind: 'path' as const, filename: 'local.txt', path: '/here/local-file', mimeType: 'text/plain', size: 1 };
+  await a.write('Two attachments', [
+    { id: 'small', kind: 'data', filename: 'small.bin', mimeType: 'application/octet-stream', size: 3 }, pathFile,
+  ]);
+  await a.writeAttachment('small', new Uint8Array([0, 1, 2]));
+  await a.sync();
+  await b.sync();
+  await b.store.openDraft('draft');
+
+  await b.write('Remove the upload', []);
+  const previous = await a.adapter.read(draftKey);
+  const incoming = await b.adapter.read(draftKey);
+  expect(await a.adapter.apply([{ type: 'put', key: draftKey, scope: projectScope, item: incoming.item, expectedRevision: previous.revision }]))
+    .toEqual([{ key: draftKey, result: 'applied', revision: incoming.revision }]);
+  expect(await a.draft()).toMatchObject({ text: 'Remove the upload', attachments: [pathFile] });
+  expect(await fs.stat(a.store.attachmentPath('draft', 'small'))).toHaveProperty('size', 3);
+
+  await b.sync();
+  await a.sync();
+  await a.sync();
+  expect(await a.draft()).toMatchObject({ text: 'Remove the upload', attachments: [pathFile] });
+  await expect(fs.stat(a.store.attachmentPath('draft', 'small'))).rejects.toHaveProperty('code', 'ENOENT');
+});
+
 it('does not delete an account draft when another checkout becomes the only local project', async () => {
   const a = await setup('a');
   const b = await setup('b');

@@ -53,12 +53,28 @@ const normalizeSiblings = (current: StoredFolderSnapshot, directories: Iterable<
     const before = current.foldersMap[directory] ?? [];
     const aliases = folderAliases(before);
     const retired = new Set<string>();
+    const join = (winner: SessionFolder, loser: SessionFolder) => {
+      const joined = joinSiblingFolders({ ...winner, sessionSources: sourcesOf(winner, deviceId) }, { ...loser, sessionSources: sourcesOf(loser, deviceId) });
+      joined.sessionIds.sort();
+      joined.mergedFolderIds = [...new Set([...(joined.mergedFolderIds ?? []), loser.id])].sort();
+      aliases.set(loser.id, winner.id);
+      retired.add(loser.id);
+      return joined;
+    };
     const reparent = (folder: SessionFolder) => {
       if (!folder.parentId) return folder;
       const parentId = resolveFolderAlias(folder.parentId, aliases);
       return parentId === folder.parentId ? folder : { ...folder, parentId: parentId === folder.id ? null : parentId };
     };
-    let folders = before.map(reparent);
+    const live = new Map(before.map((folder) => [folder.id, folder]));
+    for (const folder of before) {
+      const target = resolveFolderAlias(folder.id, aliases);
+      const winner = target !== folder.id ? live.get(target) : undefined;
+      if (!winner) continue;
+      live.set(target, join(winner, folder));
+      live.delete(folder.id);
+    }
+    let folders = [...live.values()].map(reparent);
     for (;;) {
       const byName = new Map<string, SessionFolder>();
       const unique: SessionFolder[] = [];
@@ -71,11 +87,7 @@ const normalizeSiblings = (current: StoredFolderSnapshot, directories: Iterable<
           continue;
         }
         const [winner, loser] = folder.id < other.id ? [folder, other] : [other, folder];
-        const joined = joinSiblingFolders({ ...winner, sessionSources: sourcesOf(winner, deviceId) }, { ...loser, sessionSources: sourcesOf(loser, deviceId) });
-        joined.sessionIds.sort();
-        joined.mergedFolderIds = [...new Set([...(joined.mergedFolderIds ?? []), loser.id])].sort();
-        aliases.set(loser.id, winner.id);
-        retired.add(loser.id);
+        const joined = join(winner, loser);
         byName.set(key, joined);
         unique[unique.indexOf(other)] = joined;
       }
@@ -199,8 +211,12 @@ export const createFoldersAdapter = ({ sessionFoldersStore: store, projectIdenti
         const tombstones = current.deletedFolderIds ?? {};
         const deletedAt = Object.hasOwn(tombstones, id) ? tombstones[id] : undefined;
         if (op.type === 'put' && component !== 'order' && deletedAt !== undefined && at - deletedAt <= TOMBSTONE_TTL_MS) {
-          value.push({ key: op.key, result: 'deferred', reason: 'folder deleted locally' });
-          continue;
+          const folders = snapshot.foldersMap[project.directory] ?? [];
+          const winner = resolveFolderAlias(id, folderAliases(folders));
+          if (winner === id || !folders.some((folder) => folder.id === winner)) {
+            value.push({ key: op.key, result: 'deferred', reason: 'folder deleted locally' });
+            continue;
+          }
         }
         try {
           const imported = applyAt(snapshot, project.directory, component, op, at);

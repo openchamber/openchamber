@@ -53,5 +53,6 @@ export interface SessionFoldersDependencies {
   path: Pick<typeof import('node:path'), 'join' | 'dirname'>;
   openchamberDataDir: string;
   onChanged?: ((updatedAt: number) => void) | undefined;
+  onRedirectsChanged?: ((updatedAt: number) => void) | undefined;
   now?: (() => number) | undefined;
 }

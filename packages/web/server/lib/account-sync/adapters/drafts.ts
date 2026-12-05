@@ -3,19 +3,19 @@ import path from 'node:path';
 import { logicalKey, logicalKeyComponents, type JsonObject } from '@openchamber/account-core';
 import { z } from 'zod';
 import {
-  draftAttachmentNoteSchema, draftDataAttachmentSchema, draftStorageIdSchema, storedDraftSchema, type StoredDraft,
+  draftAttachmentNoteSchema, draftDataAttachmentSchema, draftStorageIdSchema, findDraftAttachment, storedDraftSchema, type StoredDraft,
 } from '../../session-drafts/routes.js';
 import type { ApplyOp, ApplyResult, SyncAdapter } from '../contracts.js';
 import { createProjectScopeBindings, projectScopeOf } from './projects.js';
 import type { AccountSyncServices } from './services.js';
-import { FILE_CONTENT_TYPE, fileItem, fileStamp, JSON_CONTENT_TYPE, jsonItem, MAX_ITEM_BYTES, parseJsonItem, revisionOf, watchFolder } from './support.js';
+import { FILE_CONTENT_TYPE, fileItem, fileStamp, JSON_CONTENT_TYPE, jsonItem, MAX_ITEM_BYTES, parseJsonItem, readOptionalFile, revisionOf, watchFolder } from './support.js';
 
 const isAbsolute = (value: string) => path.posix.isAbsolute(value) || path.win32.isAbsolute(value);
 const isRelativeDirectory = (value: string) =>
   !isAbsolute(value) && !value.includes('\0') && value.split(/[\\/]/).every((part) => part !== '..' && part !== '.');
 
 const manifestSchema = storedDraftSchema.omit({
-  id: true, directory: true, projectId: true, attachments: true, attachmentNotes: true, suppressedAttachmentNotes: true,
+  id: true, directory: true, projectId: true, attachments: true, detachedAttachments: true, attachmentNotes: true, suppressedAttachmentNotes: true,
 }).extend({
   relativeDirectory: z.string().max(4096).refine(isRelativeDirectory),
   attachments: z.array(draftDataAttachmentSchema.extend({
@@ -75,8 +75,11 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
   const file = path.join(dataDir, 'session-drafts.json');
   const attachmentItem = async (draft: StoredDraft, id: string) => {
     const attachment = draft.attachments.find((entry) => entry.id === id);
-    if (!attachment || attachment.kind !== 'data' || attachment.pending) return null;
-    return fileItem(new Uint8Array(await fs.readFile(store.attachmentPath(draft.id, id))));
+    const file = store.attachmentPath(draft.id, id);
+    if (attachment?.kind === 'data' && !attachment.pending) return fileItem(new Uint8Array(await fs.readFile(file)));
+    if (!draft.detachedAttachments?.some((entry) => entry.id === id)) return null;
+    const bytes = await readOptionalFile(file);
+    return bytes ? fileItem(bytes) : null;
   };
   const readItem = async (draft: StoredDraft, scope: string, root: string, attachmentId: string | null) =>
     attachmentId ? attachmentItem(draft, attachmentId) : draftItem(scope, root, draft);
@@ -99,15 +102,17 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
       }
       const value = { key: op.key, result: 'applied' as const, revision: op.type === 'put' ? revisionOf(op.item.body) : null };
       if (attachmentId) {
-        const attachment = current?.attachments.find((entry) => entry.id === attachmentId);
+        const attachment = current && findDraftAttachment(current, attachmentId);
+        const detached = current?.detachedAttachments?.some((entry) => entry.id === attachmentId);
         if (!attachment) return keep('deferred', 'draft attachment not declared');
         if (isLocalOnly(attachment)) return keep('deferred', 'attachment is local to this machine');
         if (op.type === 'delete') {
-          if (current?.attachments.some(isLocalOnly)) {
+          if (!detached && current?.attachments.some(isLocalOnly)) {
             return keep('deferred', 'draft has local-only attachments');
           }
           return { type: 'attachment', attachmentId, data: null, value };
         }
+        if (detached) return keep('deferred', 'draft attachment not declared');
         if (!item && !store.isOpen(id)) return keep('deferred', 'lazy');
         if (op.item.contentType !== FILE_CONTENT_TYPE || op.item.body.length > MAX_ITEM_BYTES || Object.keys(op.item.meta).length !== 0) {
           return keep('rejected', 'invalid draft attachment body');
@@ -129,10 +134,12 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
         }
         const draft: StoredDraft = {
           ...manifest, id, projectId: project.id, directory: path.join(project.directory, relativeDirectory),
-          attachments: [...attachments.map(({ key: _key, ...entry }) => {
+          attachments: await Promise.all(attachments.map(async ({ key: _key, ...entry }) => {
             const old = current?.attachments.find((existing) => existing.id === entry.id);
-            return { ...entry, pending: old?.kind === 'data' ? old.pending : true as const };
-          })],
+            const detached = current?.detachedAttachments?.some((existing) => existing.id === entry.id);
+            const ready = detached && await fileStamp(store.attachmentPath(id, entry.id));
+            return { ...entry, pending: ready ? undefined : old?.kind === 'data' ? old.pending : true as const };
+          })),
         };
         const portable = draftItem(scope, project.directory, draft);
         if (op.item.contentType !== JSON_CONTENT_TYPE || Object.keys(op.item.meta).length !== 0 || !Buffer.from(portable.body).equals(op.item.body)) {
@@ -140,11 +147,18 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
         }
         const mentions = [...draft.mentions, ...(current?.mentions.filter(isAbsolute) ?? [])];
         if (mentions.length > 500) return keep('deferred', 'draft has local-only mentions');
+        const detachedAttachments = [
+          ...current?.detachedAttachments ?? [],
+          ...(current?.attachments.flatMap((entry) =>
+            entry.kind === 'data' && !entry.pending && !isLocalOnly(entry) ? [draftDataAttachmentSchema.parse(entry)] : [],
+          ) ?? []),
+        ].filter((entry) => !attachments.some((incoming) => incoming.id === entry.id));
         return {
           type: 'draft', value,
           draft: {
             ...draft,
             attachments: [...draft.attachments, ...localOnly],
+            detachedAttachments,
             suppressedAttachmentNotes: localOnly.map((attachment) => attachment.id),
             mentions,
           },
@@ -183,6 +197,10 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
           if (!fingerprint) throw new Error('Stored draft attachment is missing');
           items.push({ key: attachmentKey(scope, draft.id, attachment.id), scope, fingerprint });
         }
+        for (const attachment of draft.detachedAttachments ?? []) {
+          const fingerprint = await fileStamp(store.attachmentPath(draft.id, attachment.id));
+          if (fingerprint) items.push({ key: attachmentKey(scope, draft.id, attachment.id), scope, fingerprint });
+        }
       }
       return { scopes: [...scopes.values()], items };
     },
@@ -195,7 +213,7 @@ export const createDraftsAdapter = ({ sessionDraftsStore: store, projectIdentity
       return { item, revision: revisionOf(item.body) };
     },
     async apply(ops) {
-      const rank = (op: ApplyOp) => parseKey(op.key)?.attachmentId ? (op.type === 'delete' ? 0 : 2) : 1;
+      const rank = (op: ApplyOp) => parseKey(op.key)?.attachmentId ? (op.type === 'delete' ? 1 : 3) : (op.type === 'put' ? 0 : 2);
       const results = [];
       for (const op of [...ops].sort((a, b) => rank(a) - rank(b))) results.push(await applyOne(op));
       return results;

@@ -185,6 +185,7 @@ scope while the adapter applies those objects.
 
 `mergedFolderIds` stores sibling redirects with the surviving folder.
 `readTargetResolver` applies the redirects to draft targets on read; it
-does not rewrite the draft or its sync revision. `retainScopes` lets the
+does not rewrite the draft or its sync revision. A redirect change
+publishes a draft-list refresh after the folder write. `retainScopes` lets the
 adapter keep already bound checkout scopes on disk when the project
 leaves this server's sidebar. Explicit folder deletes still apply.

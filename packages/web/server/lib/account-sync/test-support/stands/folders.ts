@@ -27,6 +27,24 @@ const create = (instance: StandInstance, directory: string, id: string, name: st
     ] },
   });
 const drafts = async (instance: StandInstance) => (await instance.api<{ drafts: StoredDraft[] }>('/api/session-drafts')).drafts;
+const watchDraftChanges = async (instance: StandInstance) => {
+  const response = await fetch(`${instance.url}/api/openchamber/events`, { signal: AbortSignal.timeout(40_000) });
+  if (!response.ok || !response.body) throw new Error('The event stream is unavailable');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  return {
+    async changed() {
+      let text = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return false;
+        text += decoder.decode(value, { stream: true });
+        if (text.includes('"openchamber:session-drafts-changed"')) return true;
+      }
+    },
+    close: () => reader.cancel().catch(() => {}),
+  };
+};
 const upload = (id: string, data: Buffer) => ({
   id, filename: `${id}.bin`, mimeType: 'application/octet-stream', size: data.length,
   dataUrl: `data:application/octet-stream;base64,${data.toString('base64')}`,
@@ -60,12 +78,23 @@ try {
   for (const instance of [a, b]) await instance.api('/api/openchamber-account/sync/kinds', { method: 'PUT', body: { folders: false } });
   await create(a, pa.path, 'twin-a', 'Same name', 'twin-session-a');
   await create(b, pb.path, 'twin-b', 'same name', 'twin-session-b');
-  for (const instance of [a, b]) await instance.api('/api/openchamber-account/sync/kinds', { method: 'PUT', body: { folders: true } });
+  await b.api('/api/session-drafts/redirect-probe', {
+    method: 'PUT', body: { directory: pb.path, projectId: pb.id, text: 'Saved before the merge', targetFolderId: 'twin-b' },
+  });
+  if ((await drafts(b))[0]?.targetFolderId !== 'twin-b') throw new Error('The draft must name the losing folder before the merge');
   const joined = (folders: SessionFolder[]) => {
     const twins = folders.filter((folder) => folder.name.toLowerCase() === 'same name');
     return twins.length === 1 && twins[0]?.id === 'twin-a' && twins[0].sessionIds.length === 2;
   };
-  await eventually(async () => joined(await getFolders(a, pa.path)) && joined(await getFolders(b, pb.path)), 'independently created same-name folders converge with both session lists', 30_000);
+  const draftChanges = await watchDraftChanges(b);
+  try {
+    for (const instance of [a, b]) await instance.api('/api/openchamber-account/sync/kinds', { method: 'PUT', body: { folders: true } });
+    await eventually(async () => joined(await getFolders(a, pa.path)) && joined(await getFolders(b, pb.path)), 'independently created same-name folders converge with both session lists', 30_000);
+    check(await draftChanges.changed() && (await drafts(b))[0]?.targetFolderId === 'twin-a', 'a folder merge refreshes drafts that named the old folder');
+  } finally { await draftChanges.close(); }
+  await b.api('/api/session-drafts/redirect-probe', { method: 'DELETE' });
+  await b.syncNow('drafts');
+  await a.syncNow('drafts');
   await b.api('/api/session-folders', { method: 'PATCH', body: { changes: [{ type: 'delete', scopeKey: pb.path, folderIds: ['original'] }] } });
   await b.syncNow('folders');
   await a.syncNow('folders');
