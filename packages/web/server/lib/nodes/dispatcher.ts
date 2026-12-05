@@ -107,7 +107,7 @@ const answerRewriter = (nodeId: string, pathname: string, logger: { warn?: (mess
   if (!rewritten) return null;
   const rewrite = (value: string) => keyOnNode(nodeId, value);
   if (!rewritten.lines) return () => createAnswerRewriter(rewritten.paths, rewrite);
-  return () => createLineRewriter(rewritten.paths, rewrite, () => logger.warn?.(`[nodes] a line of machine ${nodeId}'s answer to ${pathname} is not JSON; it passed unchanged`));
+  return () => createLineRewriter(rewritten.paths, rewrite, () => logger.warn?.(`[nodes] a line of machine ${nodeId}'s answer to ${pathname} is not JSON or is longer than the hub rewrites; it passed unchanged`));
 };
 
 const readBody = (req: IncomingMessage, cap: number) => new Promise<Buffer | null>((resolve, reject) => {

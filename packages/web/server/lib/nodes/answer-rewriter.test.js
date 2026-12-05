@@ -68,4 +68,21 @@ describe('createAnswerRewriter', () => {
     const out = JSON.parse(await run([['projects', '*', 'directory'], ['projects', '*', 'root'], ['projects', '*', 'worktrees', '*', 'path']], [JSON.stringify(answer)]));
     expect(out).toEqual({ projects: [{ directory: '/nodes/n/p', root: null, worktrees: [{ path: '/nodes/n/w', head: 'h' }], status: { path: '/keep' } }] });
   });
+
+  it('treats a long line the same however it is cut: rewritten up to the cap, passed whole beyond it', async () => {
+    const short = JSON.stringify({ directory: '/a', pad: 'x'.repeat(40) });
+    const long = JSON.stringify({ directory: '/b', pad: 'y'.repeat(200) });
+    const text = `${short}\n${long}\n`;
+    for (const size of [5, 64, 120, text.length]) {
+      const out = [];
+      let warned = 0;
+      await pipeline(Readable.from(splitEvery(text, size)), createLineRewriter([['directory']], (value) => `/nodes/n${value}`, () => { warned += 1; }, 100), async function* collect(source) {
+        for await (const chunk of source) out.push(String(chunk));
+      });
+      const [first, second] = out.join('').split('\n');
+      expect(JSON.parse(first).directory).toBe('/nodes/n/a');
+      expect(second).toBe(long);
+      expect(warned).toBe(1);
+    }
+  });
 });

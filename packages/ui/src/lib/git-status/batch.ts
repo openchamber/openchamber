@@ -45,7 +45,17 @@ subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
   pending = [];
 });
 
-async function* readStatusEntries(response: Response) {
+const parseEntry = (line: string) => {
+  if (!line.trim()) return null;
+  try {
+    const parsed = entrySchema.safeParse(JSON.parse(line));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+};
+
+export async function* readStatusEntries(response: Response) {
   if (!response.ok || !response.body) throw new Error(`Git status batch failed (${response.status})`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -58,11 +68,13 @@ async function* readStatusEntries(response: Response) {
       while ((newline = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
-        if (line.trim()) yield entrySchema.parse(JSON.parse(line));
+        const entry = parseEntry(line);
+        if (entry) yield entry;
       }
       if (done) break;
     }
-    if (buffer.trim()) yield entrySchema.parse(JSON.parse(buffer));
+    const last = parseEntry(buffer);
+    if (last) yield last;
   } finally {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();

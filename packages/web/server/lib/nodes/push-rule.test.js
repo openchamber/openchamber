@@ -54,23 +54,20 @@ describe('turn marks', () => {
   });
 });
 
-const gate = ({ local = store(), node = store(), waits = [], onWait = () => undefined } = {}) => {
-  let turnMessage = null;
+const gate = ({ local = store(), node = store(), waits = [], onWait = () => undefined, recover = null } = {}) => {
+  const recovered = [];
   const gatePush = createTurnPushGate({
     ownServerId: async () => HUB,
     readLocalVia: async (_sessionId, messageId) => viaOf(local.read(), messageId),
     markLocal: async (_sessionId, messageId) => { local.update(deliverOnce(messageId, 'machine')); },
     readNodeVia: async (_nodeId, _sessionId, messageId) => viaOf(node.read(), messageId),
     markNode: async (_nodeId, _sessionId, messageId) => { node.update(deliverOnce(messageId, 'hub')); },
-    turnMessageOf: () => turnMessage,
+    recoverTurnMessage: async (sessionId, nodeId) => { recovered.push({ sessionId, nodeId }); return recover; },
     wait: async (ms) => { waits.push(ms); onWait(); },
     logger: { warn: () => undefined },
   });
-  const run = (sessionId, remoteKey, messageId) => {
-    turnMessage = messageId;
-    return gatePush(sessionId, remoteKey);
-  };
-  return { run, waits };
+  const run = (sessionId, remoteKey, messageId) => gatePush(sessionId, remoteKey, messageId === undefined ? undefined : { messageID: messageId });
+  return { run, waits, recovered };
 };
 
 describe('delivery marks', () => {
@@ -168,10 +165,24 @@ describe('createTurnPushGate', () => {
     expect(machine.read().openchamber.via.msg_1).toBeUndefined();
   });
 
-  it('pushes at once for a turn whose message is unknown, and for a space', async () => {
+  it('pushes at once for a turn that answered no user message, and for a space', async () => {
     expect(await gate().run('ses_1', null, null)).not.toBeNull();
     expect(await gate().run('ses_1', 'node:a1b2c3d4e5f6', null)).toBeNull();
     expect(await gate().run('ses_1', 'a1b2c3d4e5f6', 'msg_1')).not.toBeNull();
+  });
+
+  it('reads an unstamped turn\'s message from the durable log, on its own side', async () => {
+    const machine = store(carried(['msg_1']));
+    const hubSide = gate({ node: machine, recover: 'msg_1' });
+    expect(await hubSide.run('ses_1', 'node:a1b2c3d4e5f6', undefined)).not.toBeNull();
+    expect(hubSide.recovered).toEqual([{ sessionId: 'ses_1', nodeId: 'a1b2c3d4e5f6' }]);
+    const machineSide = gate({ local: machine, recover: 'msg_1' });
+    await machineSide.run('ses_1', null, undefined);
+    expect(machineSide.recovered).toEqual([{ sessionId: 'ses_1', nodeId: null }]);
+    expect(machineSide.waits).toEqual([MACHINE_PUSH_WAIT_MS]);
+    const stamped = gate({ node: store(carried(['msg_1'])) });
+    await stamped.run('ses_1', 'node:a1b2c3d4e5f6', 'msg_1');
+    expect(stamped.recovered).toEqual([]);
   });
 });
 
@@ -205,21 +216,25 @@ describe('createViaRecorder', () => {
   };
   const settled = () => new Promise((resolve) => { setImmediate(resolve); });
 
-  it('records a hub command under the user message OpenCode enqueued for it, also when the event comes after the answer', async () => {
+  it('records a hub command under the one user message enqueued in its window, also when the event comes after the answer', async () => {
     const writes = [];
-    const turns = createTurnMessages(manualClock());
+    const clock = manualClock();
+    const turns = createTurnMessages(clock);
     const recorder = createViaRecorder({ writeVia: async (sessionId, value) => { writes.push({ sessionId, value }); }, watchEnqueued: turns.watchEnqueued, logger: { warn: () => undefined } });
 
     const during = commandFromHub(recorder);
-    turns.observe(enqueued('ses_other', 'msg_elsewhere'));
-    turns.observe(enqueued('ses_1', 'syn_1', 'synthetic'));
-    turns.observe(enqueued('ses_1', 'msg_cmd'));
+    turns.stamp(enqueued('ses_other', 'msg_elsewhere'));
+    turns.stamp(enqueued('ses_1', 'syn_1', 'synthetic'));
+    turns.stamp(enqueued('ses_1', 'msg_cmd'));
     during.emit('finish');
 
     const late = commandFromHub(recorder, 'ses_2');
     late.emit('finish');
-    turns.observe(enqueued('ses_2', 'msg_late'));
+    turns.stamp(enqueued('ses_2', 'msg_late'));
 
+    await settled();
+    expect(writes).toEqual([]);
+    clock.fire();
     await settled();
     expect(writes).toEqual([
       { sessionId: 'ses_1', value: { hub: HUB, messageId: 'msg_cmd', notified: null } },
@@ -227,17 +242,17 @@ describe('createViaRecorder', () => {
     ]);
   });
 
-  it('records nothing for a command that enqueued no message here, or two at once', async () => {
+  it('records nothing for a command whose window saw no user message, or a second one even after the first', async () => {
     const writes = [];
     const clock = manualClock();
     const turns = createTurnMessages(clock);
     const recorder = createViaRecorder({ writeVia: async (sessionId, value) => { writes.push({ sessionId, value }); }, watchEnqueued: turns.watchEnqueued, logger: { warn: () => undefined } });
     commandFromHub(recorder).emit('finish');
     const both = commandFromHub(recorder, 'ses_2');
-    turns.observe(enqueued('ses_2', 'msg_a'));
-    turns.observe(enqueued('ses_2', 'msg_b'));
+    turns.stamp(enqueued('ses_2', 'msg_a'));
     both.emit('finish');
     await settled();
+    turns.stamp(enqueued('ses_2', 'msg_b'));
     clock.fire();
     await settled();
     expect(writes).toEqual([]);

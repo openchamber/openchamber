@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { isString } from '../event-stream/guards.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import { hubServerIdOfRequest } from '../upstreams/own-origin.js';
+import { turnMessageOfStamp } from './turn-messages.js';
 import type { EnqueueWatch } from './turn-messages.js';
 
 export const MACHINE_PUSH_WAIT_MS = 30_000;
@@ -87,7 +88,7 @@ export interface TurnPushGateOptions {
   markLocal: (sessionId: string, messageId: string) => Promise<void>;
   readNodeVia: (nodeId: string, sessionId: string, messageId: string) => Promise<Via | null>;
   markNode: (nodeId: string, sessionId: string, messageId: string) => Promise<void>;
-  turnMessageOf: (sessionId: string) => string | null;
+  recoverTurnMessage: (sessionId: string, nodeId: string | null) => Promise<string | null>;
   wait: (ms: number) => Promise<void>;
   logger?: { warn?: (message: string) => void };
 }
@@ -96,7 +97,7 @@ const quiet = (logger: TurnPushGateOptions['logger'], what: string) => <Failure,
   logger?.warn?.(`[nodes] ${what}: ${error instanceof Error ? error.message : 'error'}`);
 };
 
-export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, turnMessageOf, wait, logger = console }: TurnPushGateOptions) {
+export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, recoverTurnMessage, wait, logger = console }: TurnPushGateOptions) {
   const hubSide = async (nodeId: string, sessionId: string, messageId: string) => {
     let via: Via | null;
     try {
@@ -118,11 +119,17 @@ export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readN
     return () => markLocal(sessionId, messageId).catch(quiet(logger, 'could not mark a push sent here'));
   };
 
-  return async (sessionId: string, remoteKey: string | null) => {
-    const turnMessageId = turnMessageOf(sessionId);
-    if (remoteKey === null) return turnMessageId === null ? async () => undefined : machineSide(sessionId, turnMessageId);
-    if (remoteKey.startsWith(NODE_KEY_PREFIX)) return turnMessageId === null ? null : hubSide(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId, turnMessageId);
-    return async () => undefined;
+  const turnMessageOf = async <Stamp,>(sessionId: string, nodeId: string | null, stamp: Stamp) => {
+    const turn = turnMessageOfStamp(stamp);
+    return turn.known ? turn.messageId : recoverTurnMessage(sessionId, nodeId).catch(() => null);
+  };
+
+  return async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp) => {
+    if (remoteKey !== null && !remoteKey.startsWith(NODE_KEY_PREFIX)) return async () => undefined;
+    const nodeId = remoteKey === null ? null : remoteKey.slice(NODE_KEY_PREFIX.length);
+    const turnMessageId = await turnMessageOf(sessionId, nodeId, stamp);
+    if (nodeId === null) return turnMessageId === null ? async () => undefined : machineSide(sessionId, turnMessageId);
+    return turnMessageId === null ? null : hubSide(nodeId, sessionId, turnMessageId);
   };
 }
 

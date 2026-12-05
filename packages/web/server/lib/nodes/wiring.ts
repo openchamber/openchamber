@@ -19,6 +19,7 @@ import { createNodeStatusReader } from '../node-self/status.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import { createSpaceFetch } from '../spaces/space-fetch.js';
 import type { Application, ExpressFactory, Request, RequestHandler } from '../shared/http-contracts.js';
 import { readCappedText } from '../upstreams/event-sources.js';
@@ -35,7 +36,7 @@ import { admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorde
 import type { ViaPatch } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
-import { createTurnMessages } from './turn-messages.js';
+import { createTurnMessages, turnMessageFromLog } from './turn-messages.js';
 
 export const readServerLabel = () => {
   try {
@@ -80,6 +81,8 @@ const MODELS_TTL_MS = 60_000;
 const HUB_PROJECTS_TTL_MS = 60_000;
 const METADATA_TIMEOUT_MS = 5_000;
 const MAX_METADATA_BYTES = 1024 * 1024;
+const TURN_LOG_LIMIT = 200;
+const MAX_TURN_LOG_BYTES = 8 * 1024 * 1024;
 
 const catalogModelSchema = z.object({ providerID: z.string().min(1), id: z.string().min(1) }).passthrough();
 
@@ -115,16 +118,19 @@ let active: ActiveMachines | null = null;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
-export const gateMachinePush = async (sessionId: string, remoteKey: string | null) => (active ? active.gatePush(sessionId, remoteKey) : async () => undefined);
+export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: string | null, stamp: Stamp) => (active ? active.gatePush(sessionId, remoteKey, stamp) : async () => undefined);
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readHubSession, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
+const ownTurns = createTurnMessages();
+export const stampOwnTurn = (payload: JsonValue) => ownTurns.stamp(payload);
+
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, openCodeClient, getServerId, authenticateClientToken, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
   isSpaceSessionId?: (sessionId: string) => boolean;
   authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
   dataDir: string;
   version: string;
   readSettings: () => Promise<Settings>;
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
-  readHubSession: (sessionId: string) => Promise<{ parentID?: string | null | undefined }>;
+  openCodeClient: () => SessionClient;
   getServerId: () => Promise<string | null>;
   readSessionMetadata: (sessionId: string) => Promise<Metadata>;
   updateSessionMetadata: (sessionId: string, decide: (current: Metadata) => ViaPatch | null) => Promise<{ changed: boolean }>;
@@ -160,7 +166,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readSlotSetting: async () => (await readMachineSettings(readSettings)).nodeAgentSlots ?? null,
     machine: () => ({ cores: os.cpus().length, totalMemoryBytes: os.totalmem() }),
     readSessionStates,
-    readSessionParent: async (sessionId) => (await readHubSession(sessionId)).parentID ?? null,
+    readSessionParent: async (sessionId) => (await openCodeClient().session.get({ sessionID: sessionId })).parentID ?? null,
     readModels,
   });
 
@@ -172,7 +178,9 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   });
   const hubProjects = cached<NodeProject[]>(HUB_PROJECTS_TTL_MS, projects);
 
-  const hubHolds = (sessionId: string) => readHubSession(sessionId).then(() => true, (error) => (isSessionNotFound(error) ? false : null));
+  const hubHolds = (sessionId: string, signal: AbortSignal) => Promise.resolve()
+    .then(() => openCodeClient().session.get({ sessionID: sessionId }, { signal }))
+    .then(() => true, (error) => (isSessionNotFound(error) ? false : null));
   const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds });
   const dispatcher = createNodeDispatcher({
     nodes: {
@@ -191,8 +199,6 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   const events = createNodeEventSources({ host, sessions, hub: globalEventHub, broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }) });
 
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
-  const turnMessages = createTurnMessages();
-  const unsubscribeTurnMessages = globalEventHub.subscribeEvent((event) => { turnMessages.observe(event.payload); }, { remotes: true });
   const unsubscribeStatus = globalEventHub.subscribeEvent((event) => {
     for (const translated of event.translated()) if (translated.type === 'session.status') publisher.notify();
   });
@@ -218,6 +224,16 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   const metadataPath = (sessionId: string) => `/api/openchamber/sessions/${encodeURIComponent(sessionId)}/metadata`;
   const readNodeMetadata = async (nodeId: string, sessionId: string) => (await nodeMetadataJson(nodeId, metadataPath(sessionId))).metadata;
 
+  const readNodeLog = async (nodeId: string, sessionId: string) => {
+    const answer = await host.request(nodeId, { path: `/api/session/${encodeURIComponent(sessionId)}/message?order=desc&limit=${TURN_LOG_LIMIT}`, headers: { accept: 'application/json' }, timeoutMs: METADATA_TIMEOUT_MS });
+    if (answer.status !== 200) {
+      answer.body.resume();
+      throw new Error(`status ${answer.status}`);
+    }
+    const payload: JsonValue = JSON.parse(await readCappedText(answer.body, MAX_TURN_LOG_BYTES));
+    return isJsonObject(payload) ? payload.data ?? null : null;
+  };
+
   const markNode = (nodeId: string, sessionId: string, messageId: string) => deliverOnRemote({
     messageId,
     read: () => readNodeMetadata(nodeId, sessionId),
@@ -233,12 +249,14 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     markLocal: async (sessionId, messageId) => { await updateSessionMetadata(sessionId, deliverOnce(messageId, 'machine')); },
     readNodeVia: async (nodeId, sessionId, messageId) => viaOf(await readNodeMetadata(nodeId, sessionId), messageId),
     markNode,
-    turnMessageOf: turnMessages.turnMessageOf,
+    recoverTurnMessage: async (sessionId, nodeId) => turnMessageFromLog(nodeId === null
+      ? (await openCodeClient().message.list({ sessionID: sessionId, limit: TURN_LOG_LIMIT, order: 'desc' })).data
+      : await readNodeLog(nodeId, sessionId)),
     wait: sleep,
   });
 
   const viaRecorder = createViaRecorder({
-    watchEnqueued: turnMessages.watchEnqueued,
+    watchEnqueued: ownTurns.watchEnqueued,
     writeVia: async (sessionId, via) => { await updateSessionMetadata(sessionId, (current) => admissionPatch(current, via.messageId, via.hub, Date.now())); },
   });
 
@@ -270,7 +288,6 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     events.close();
     publisher.close();
     unsubscribeStatus();
-    unsubscribeTurnMessages();
     dispatcher.close();
     host.close();
     active = null;

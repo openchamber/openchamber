@@ -129,7 +129,7 @@ export function createAnswerRewriter(paths: readonly AnswerPath[], rewrite: (val
   });
 }
 
-const MAX_LINE_LENGTH = 8 * 1024 * 1024;
+export const MAX_LINE_LENGTH = 64 * 1024 * 1024;
 
 const rewriteAt = (value: JsonValue, path: readonly string[], rewrite: (value: string) => string): JsonValue => {
   const [head, ...rest] = path;
@@ -140,7 +140,7 @@ const rewriteAt = (value: JsonValue, path: readonly string[], rewrite: (value: s
   return { ...value, [head]: rewriteAt(field, rest, rewrite) };
 };
 
-export function createLineRewriter(paths: readonly AnswerPath[], rewrite: (value: string) => string, onMalformed: () => void) {
+export function createLineRewriter(paths: readonly AnswerPath[], rewrite: (value: string) => string, onMalformed: () => void, maxLineLength = MAX_LINE_LENGTH) {
   let pending = '';
   let passing = false;
   let warned = false;
@@ -160,13 +160,18 @@ export function createLineRewriter(paths: readonly AnswerPath[], rewrite: (value
     }
     return JSON.stringify(paths.reduce<JsonValue>((value, path) => rewriteAt(value, path, rewrite), parsed));
   };
+  const boundedLine = (line: string) => {
+    if (line.length <= maxLineLength) return rewriteLine(line);
+    malformed();
+    return line;
+  };
   const take = (text: string) => {
     let out = '';
     let rest = text;
     let newline = rest.indexOf('\n');
     while (newline !== -1) {
-      const line = rest.slice(0, newline);
-      out += passing ? `${line}\n` : `${rewriteLine(pending + line)}\n`;
+      const segment = rest.slice(0, newline);
+      out += passing ? `${segment}\n` : `${boundedLine(pending + segment)}\n`;
       pending = '';
       passing = false;
       rest = rest.slice(newline + 1);
@@ -174,7 +179,7 @@ export function createLineRewriter(paths: readonly AnswerPath[], rewrite: (value
     }
     if (passing) return out + rest;
     pending += rest;
-    if (pending.length > MAX_LINE_LENGTH) {
+    if (pending.length > maxLineLength) {
       malformed();
       out += pending;
       pending = '';
@@ -189,7 +194,7 @@ export function createLineRewriter(paths: readonly AnswerPath[], rewrite: (value
     },
     flush(callback) {
       const tail = take(decoder.end());
-      callback(null, passing ? tail : tail + rewriteLine(pending));
+      callback(null, passing ? tail : tail + boundedLine(pending));
     },
   });
 }

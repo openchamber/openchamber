@@ -174,4 +174,24 @@ describe('createNodeSessions', () => {
     expect(sessions.index.acceptEvent(upstreamKeyOfNode(A), form('ses_hub'))).toBe(false);
     expect(sessions.index.acceptEvent(upstreamKeyOfNode(A), form('ses_machine'))).toBe(true);
   });
+
+  it('aborts a stalled read of the hub, then answers by the index for a while instead of waiting on it again', async () => {
+    const { host } = standIn({ lists: { [A]: [record('s1', '/a')] } });
+    let clock = 0;
+    let asked = 0;
+    const aborted = [];
+    const hubHolds = (_id, signal) => {
+      asked += 1;
+      return new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { aborted.push(true); reject(new Error('aborted')); }); });
+    };
+    const sessions = createNodeSessions({ host, hubHolds, hubLookupMs: 5, hubProbeMs: 60_000, readHubProjects: async () => [], logger: { warn: () => undefined }, now: () => clock });
+    await sessions.mergeSessionList({ data: [] });
+    expect(await sessions.confirmHolder('s1')).toBe(A);
+    expect(aborted).toEqual([true]);
+    expect(await sessions.confirmHolder('s1')).toBe(A);
+    expect(asked).toBe(1);
+    clock += 31_000;
+    expect(await sessions.confirmHolder('s1')).toBe(A);
+    expect(asked).toBe(2);
+  });
 });
