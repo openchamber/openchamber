@@ -162,7 +162,7 @@ export function useComposerSubmission({
     const getSubmitErrorMessage = createComposerSubmitErrorMessage(t);
     const handleSubmit = async (options?: SubmitOptions) => {
         if (isMobileCommentOpen()) return;
-        if (newSessionDraftOpen && newSessionDraft.target !== 'chat' && unavailableMachineOf(useNodesStore.getState().nodes, newSessionDraft.directoryOverride, '') !== null) return;
+        if (newSessionDraftOpen && newSessionDraft.target !== 'chat' && unavailableMachineOf(useNodesStore.getState().nodes, useNodesStore.getState().loaded, newSessionDraft.directoryOverride, '') !== null) return;
         if (options?.startedInDraft !== undefined && options.startedInDraft !== draftKey) return;
         if (largeTextPasteOffer && !options?.queuedOnly) return;
         const pendingQueueItem = options?.pendingQueueItem;

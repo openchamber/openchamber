@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseNodeMarks, type NodeMark } from '@/lib/locations/nodes-store';
 import { createProjectIdFromPath } from '@/lib/projectId';
-import { machineDraftProjects, machineTargetOptions, unavailableMachineOf } from './machineTargetOptions';
+import { keptMachineProject, machineDraftProjects, machineTargetOptions, spaceHostProjectOf, unavailableMachineOf } from './machineTargetOptions';
 
 const ISLAND = 'a1b2c3d4e5f6';
 const ATTIC = '0f0f0f0f0f0f';
@@ -29,12 +29,27 @@ describe('machines offered as the place of a new session', () => {
     expect([...projects.values()]).toEqual([{ id: createProjectIdFromPath(`/nodes/${ISLAND}/srv/tool`), path: `/nodes/${ISLAND}/srv/tool`, label: 'tool', kind: 'project' }]);
   });
 
-  test('the chosen machine is unavailable while not online or gone from a loaded list, never before the list is read', () => {
+  test('the chosen machine is unavailable while not online or gone from a loaded list, even an empty one, never before the list is read', () => {
     const offline = nodesOf(machine(ISLAND, 'island', 'online'), machine(ATTIC, 'attic', 'unreachable'));
-    expect(unavailableMachineOf(offline, `/nodes/${ISLAND}/srv/app`, 'Unnamed')).toBeNull();
-    expect(unavailableMachineOf(offline, `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBe('attic');
-    expect(unavailableMachineOf(offline, '/nodes/123456abcdef/srv/app', 'Unnamed')).toBe('Unnamed');
-    expect(unavailableMachineOf(new Map(), `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBeNull();
-    expect(unavailableMachineOf(offline, '/Users/me/app', 'Unnamed')).toBeNull();
+    expect(unavailableMachineOf(offline, true, `/nodes/${ISLAND}/srv/app`, 'Unnamed')).toBeNull();
+    expect(unavailableMachineOf(offline, true, `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBe('attic');
+    expect(unavailableMachineOf(offline, true, '/nodes/123456abcdef/srv/app', 'Unnamed')).toBe('Unnamed');
+    expect(unavailableMachineOf(new Map(), true, `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBe('Unnamed');
+    expect(unavailableMachineOf(new Map(), false, `/nodes/${ATTIC}/srv/app`, 'Unnamed')).toBeNull();
+    expect(unavailableMachineOf(offline, true, '/Users/me/app', 'Unnamed')).toBeNull();
+  });
+
+  test("a draft keeps its machine project when the machine leaves the list, so it never turns into this computer's project", () => {
+    const key = `/nodes/${ATTIC}/srv/tool`;
+    expect(keptMachineProject(createProjectIdFromPath(key), key)).toEqual({ id: createProjectIdFromPath(key), path: key, label: 'tool', kind: 'project' });
+    expect(keptMachineProject('made-up', key)).toBeNull();
+  });
+
+
+  test('an isolated space starts only from a project of this computer, never from a machine project or the chats', () => {
+    expect(spaceHostProjectOf({ id: 'app', path: '/Users/me/app' })).toEqual({ id: 'app', path: '/Users/me/app' });
+    expect(spaceHostProjectOf({ id: 'tool', path: `/nodes/${ISLAND}/srv/tool`, kind: 'project' })).toBeNull();
+    expect(spaceHostProjectOf({ id: 'chats', path: '', kind: 'chat' })).toBeNull();
   });
 });
+

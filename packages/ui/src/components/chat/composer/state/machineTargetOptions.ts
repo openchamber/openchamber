@@ -1,4 +1,6 @@
-import { locationOf } from '@/lib/locations/location';
+import { locationOf, machinePathOf, machineProjectOf } from '@/lib/locations/location';
+import { traitsOf } from '@/lib/locations/traits';
+import { formatDirectoryName } from '@/lib/utils';
 import { nodeProjectsOn, type NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { unmatchedMachineProjects } from '@/components/session/sidebar/list/machineProjects';
@@ -26,10 +28,19 @@ export const machineDraftProjects = (
   return new Map(unmatchedMachineProjects(nodes, hubRoots).map((project) => [project.id, { id: project.id, path: project.path, label: project.label, kind: 'project' as const }]));
 };
 
-export const unavailableMachineOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string | null, unnamed: string): string | null => {
+export const keptMachineProject = (projectId: string, directory: string | null): { id: string; path: string; label: string; kind: 'project' } | null => {
+  const project = machineProjectOf(projectId, directory);
+  return project ? { ...project, label: formatDirectoryName(machinePathOf(project.path), null) || project.path, kind: 'project' } : null;
+};
+
+export const unavailableMachineOf = (nodes: ReadonlyMap<string, NodeMark>, loaded: boolean, directory: string | null, unnamed: string): string | null => {
   const location = locationOf(directory);
-  if (location.kind !== 'node' || nodes.size === 0) return null;
+  if (location.kind !== 'node' || !loaded) return null;
   const mark = nodes.get(location.nodeId);
   if (mark?.reach === 'online') return null;
   return mark?.name || unnamed;
 };
+
+export const spaceHostProjectOf = (project: { id: string; path: string; kind?: 'chat' | 'project' } | null): { id: string; path: string } | null => (
+  project && project.kind !== 'chat' && !traitsOf(project.path).foreignDisk ? { id: project.id, path: project.path } : null
+);

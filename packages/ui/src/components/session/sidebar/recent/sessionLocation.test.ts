@@ -33,6 +33,19 @@ const resolveLocations = (
 };
 
 describe('resolveSidebarSessionLocations', () => {
+  test('a session in a machine project of its own names the project and the machine, with the machine mark', () => {
+    const machineDirectory = '/nodes/f0f00f5875a1/home/exedev/mh-proj';
+    const machineProjects = [...projects, { id: 'machine-proj', normalizedPath: machineDirectory, label: 'mh-proj' }];
+    const records = [session('machine', machineDirectory)];
+    const ownership = createSessionOwnershipIndex(records, machineProjects, new Map(), false);
+    const location = resolveSidebarSessionLocations({
+      sessions: records, projects: machineProjects, ownerBySessionId: ownership.bySessionId,
+      availableWorktreesByProject: new Map(), gitBranches: new Map(), homeDirectory: null, hideBranchMatchingProjectLabel: true,
+      machineNameById: new Map([['f0f00f5875a1', 'island-sideboard']]),
+    }).get('machine');
+    expect(location).toMatchObject({ projectId: 'machine-proj', projectLabel: 'mh-proj', branchLabel: 'island-sideboard', place: 'machine' });
+  });
+
   test('keeps a restored missing-worktree session in Timeline with its actual request directory', () => {
     const restored = session('restored', '/worktrees/deleted');
     const ownership = createSessionOwnershipIndex(

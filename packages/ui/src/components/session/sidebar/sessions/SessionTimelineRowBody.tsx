@@ -94,6 +94,14 @@ export const TimelineProjectName: React.FC<{ project: TimelineRowProject; fallba
   </>;
 };
 
+export const RowPlaceSlot: React.FC<{ mark: RowPlaceMark }> = ({ mark }) => (
+  <RowMarkTooltip label={mark.label}>
+    <span className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">
+      <Icon name={rowPlaceIcon(mark.place)} className="h-3 w-3 text-muted-foreground" aria-hidden={false} role="img" aria-label={mark.label} />
+    </span>
+  </RowMarkTooltip>
+);
+
 export const SessionTimelineRowBody: React.FC<Props> = ({
   compact = false,
   project,

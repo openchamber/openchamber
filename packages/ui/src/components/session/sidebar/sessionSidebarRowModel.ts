@@ -1078,9 +1078,9 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
           && getSessionFolderScopes(rootGroup).some(({ scopeKey }) => (args.foldersMap[scopeKey] ?? EMPTY_FOLDERS).length > 0);
         return hasFolders ? [{ section, rootGroup }] : [];
       });
-      if (entries.length === 0 && foldered.length === 0) block.groups?.forEach(appendProjectGroup);
-      if (entries.length > 0 || foldered.length > 0) {
-        const collapsed = appendActivityHeader('timeline', undefined, undefined, () => [...collectWorkEntryActivityNodes(entries), ...foldered.flatMap(({ rootGroup }) => rootGroup.sessions.filter((node) => !isMovedToZone(node.session.id)))]);
+      const headed = entries.length > 0 || foldered.length > 0 || (block.groups?.length ?? 0) > 0;
+      if (headed) {
+        const collapsed = appendActivityHeader('timeline', undefined, undefined, () => [...collectWorkEntryActivityNodes(entries), ...foldered.flatMap(({ rootGroup }) => rootGroup.sessions.filter((node) => !isMovedToZone(node.session.id))), ...(block.groups ?? []).flatMap((group) => args.sections.filter((section) => group.projectIds.includes(section.project.id)).flatMap((section) => collectGroupActivityNodes(section.groups, { projectId: section.project.id, movedSessionIds, movedGroupKeys })))]);
         if (!collapsed) {
           block.groups?.forEach(appendProjectGroup);
           for (const { section, rootGroup } of foldered) {
@@ -1095,7 +1095,7 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
           }
         }
       }
-      if (!((entries.length > 0 || foldered.length > 0) && args.collapsedActivities.has('timeline'))) {
+      if (!(headed && args.collapsedActivities.has('timeline'))) {
         const listedProjects = new Set(timeEntries.map((entry) => entry.kind === 'session' ? entry.item.projectId : entry.projectId));
         const shown = new Set<string>();
         for (const section of args.sections) {

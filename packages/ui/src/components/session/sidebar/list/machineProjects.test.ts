@@ -143,6 +143,16 @@ describe('a machine project that matches no hub project, built into the sidebar'
     ]);
   });
 
+  test('with the list grouped by time and only machine projects left, the Projects header stays and its fold counts them', () => {
+    expect(outline(sidebarRows([machineSession], opened, []))).toEqual([
+      'header:timeline', 'caption:On island-sideboard', `project:${machineDirectory}`, 'session:ses_machine',
+    ]);
+    const folded = sidebarRows([machineSession], new Set([...opened, 'timeline']), []);
+    const header = folded.find((row) => row.kind === 'activity-header');
+    expect(header?.kind === 'activity-header' ? header.collapsedNodes?.map((node) => node.session.id) : null).toEqual(['ses_machine']);
+    expect(folded).toHaveLength(1);
+  });
+
   test('a machine project with no sessions yet still shows, so the first session can start there', () => {
     expect(outline(sidebarRows([], opened))).toEqual(['project:/Users/me/app', 'caption:On island-sideboard', `project:${machineDirectory}`]);
   });

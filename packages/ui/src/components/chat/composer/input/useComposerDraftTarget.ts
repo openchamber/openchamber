@@ -12,6 +12,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useDraftHeading } from '../../useDraftHeading';
 import { useDraftTarget } from '../../composer/state/useDraftTarget';
 import { isSpaceCreationRequest } from '@/lib/spaces/space-creation-requests';
+import { spaceHostProjectOf } from '../state/machineTargetOptions';
 import { isDraftSendWaiting, subscribeDraftSendWaiting } from '@/lib/worktrees/pendingDraftWorktree';
 import type { ChatInputProps } from './chatInputProps';
 
@@ -77,9 +78,8 @@ export function useComposerDraftTarget({
     );
 
     const handleCreateSpace = React.useMemo(() => {
-        if (!isolatedSpacesEnabled || isVSCode || !selectedDraftProject || selectedDraftProject.kind === 'chat') return undefined;
-        const project = { id: selectedDraftProject.id, path: selectedDraftProject.path };
-        return () => setNewSpaceProject(project);
+        const project = isolatedSpacesEnabled && !isVSCode ? spaceHostProjectOf(selectedDraftProject) : null;
+        return project ? () => setNewSpaceProject(project) : undefined;
     }, [isVSCode, isolatedSpacesEnabled, selectedDraftProject]);
 
     const [newWorktreeProject, setNewWorktreeProject] = React.useState<{ id: string; path: string } | null>(null);

@@ -25,7 +25,7 @@ import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
-import { machineDraftProjects, machineTargetOptions, unavailableMachineOf } from './machineTargetOptions';
+import { keptMachineProject, machineDraftProjects, machineTargetOptions, unavailableMachineOf } from './machineTargetOptions';
 import { isVSCodeRuntime } from '@/lib/desktop';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
@@ -68,6 +68,7 @@ export function useDraftTarget(enabled: boolean) {
     }), [t]);
     const projects = React.useMemo(() => [chatProject, ...configuredProjects], [chatProject, configuredProjects]);
     const machineNodes = useNodesStore((state) => (isVSCodeRuntime() ? NO_MACHINES : state.nodes));
+    const machinesLoaded = useNodesStore((state) => !isVSCodeRuntime() && state.loaded);
     const machineProjects = React.useMemo(() => machineDraftProjects(machineNodes, configuredProjects), [configuredProjects, machineNodes]);
     const activeProjectId = useProjectsStore((state) => state.activeProjectId);
     const setActiveProjectIdOnly = useProjectsStore((state) => state.setActiveProjectIdOnly);
@@ -80,7 +81,7 @@ export function useDraftTarget(enabled: boolean) {
     const selectedDraftProject = React.useMemo(() => {
         if (newSessionDraft?.target === 'chat') return chatProject;
         const explicit = newSessionDraft?.selectedProjectId
-            ? projects.find((project) => project.id === newSessionDraft.selectedProjectId) ?? machineProjects.get(newSessionDraft.selectedProjectId) ?? null
+            ? projects.find((project) => project.id === newSessionDraft.selectedProjectId) ?? machineProjects.get(newSessionDraft.selectedProjectId) ?? keptMachineProject(newSessionDraft.selectedProjectId, newSessionDraft.directoryOverride ?? null)
             : null;
         if (explicit) {
             return explicit;
@@ -94,7 +95,7 @@ export function useDraftTarget(enabled: boolean) {
         }
 
         return configuredProjects[0] ?? chatProject;
-    }, [activeProjectId, chatProject, configuredProjects, machineProjects, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects]);
+    }, [activeProjectId, chatProject, configuredProjects, machineProjects, newSessionDraft?.directoryOverride, newSessionDraft?.selectedProjectId, newSessionDraft?.target, projects]);
 
     const selectedDraftProjectPath = React.useMemo(
         () => selectedDraftProject?.kind === 'chat' ? null : normalizePath(selectedDraftProject?.path ?? null),
@@ -305,7 +306,7 @@ export function useDraftTarget(enabled: boolean) {
         [machineNodes, selectedDraftDirectory, selectedDraftProjectPath, t],
     );
 
-    const unavailableDraftMachine = unavailableMachineOf(machineNodes, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed'));
+    const unavailableDraftMachine = unavailableMachineOf(machineNodes, machinesLoaded, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed'));
 
     const selectedDraftDirectoryBootstrapPending = useWorktreeBootstrapPending(selectedDraftDirectory);
     const draftDirectoryNeedsFreshStatusRef = React.useRef<string | null>(null);

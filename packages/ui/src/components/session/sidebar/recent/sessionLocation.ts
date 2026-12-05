@@ -5,6 +5,7 @@ import { formatDirectoryName } from '@/lib/utils';
 import { formatProjectLabel, normalizePath } from '../utils';
 import { buildWorktreeByPathIndex, findPrefixWorktreeEntry, resolveBranchLiveFirst } from '../worktreeIndex';
 import type { RowPlace } from '../types';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 
 type SidebarSessionLocationProject = {
   id: string;
@@ -67,12 +68,13 @@ export const resolveSidebarSessionLocations = ({
       });
       continue;
     }
-    if (owner && indexedOwner?.kind === 'node') {
+    const nodeId = indexedOwner?.nodeId ?? nodeIdOfLocation(directory);
+    if (owner && indexedOwner && nodeId) {
       locations.set(session.id, {
         projectId: owner.id,
         groupDirectory: indexedOwner.scopeDirectory,
         projectLabel: formatProjectLabel(owner.label?.trim() || formatDirectoryName(owner.normalizedPath, homeDirectory) || owner.normalizedPath),
-        branchLabel: (indexedOwner.nodeId && machineNameById?.get(indexedOwner.nodeId)) || null,
+        branchLabel: machineNameById?.get(nodeId) || null,
         place: 'machine',
         worktree: null,
       });

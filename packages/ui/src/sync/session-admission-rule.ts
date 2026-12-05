@@ -3,7 +3,7 @@ import type { Session } from '@/lib/opencode/model';
 import { resolveGlobalSessionDirectory } from '@/stores/globalSessionStructure';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
-import { spaceIdOfLocation } from '@/lib/locations/location';
+import { upstreamKeyOf } from '@/lib/locations/location';
 import { normalizePath } from '@/lib/pathNormalization';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { isSpaceArchiveDirectory } from '@/lib/spaces/space-archives';
@@ -31,6 +31,6 @@ export const isSessionDirectoryAdmitted = (
 ): boolean => {
   const normalized = normalizePath(directory);
   if (!normalized) return false;
-  return isChatDirectoryPath(normalized) || spaceIdOfLocation(normalized) !== null || isSpaceArchiveDirectory(normalized)
+  return isChatDirectoryPath(normalized) || upstreamKeyOf(normalized) !== 'host' || isSpaceArchiveDirectory(normalized)
     || resolveProjectForSessionDirectory(projects, worktrees, normalized) !== null;
 };

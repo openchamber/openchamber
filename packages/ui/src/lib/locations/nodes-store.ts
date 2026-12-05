@@ -47,6 +47,7 @@ export const parseNodeMarks = (value: unknown): NodeMark[] | null => {
 
 type NodesState = {
   nodes: ReadonlyMap<string, NodeMark>;
+  loaded: boolean;
   applyMarks: (marks: readonly NodeMark[]) => void;
   noteStream: (nodeId: string, status: 'connected' | 'disconnected') => void;
   resetForRuntimeSwitch: () => void;
@@ -56,7 +57,8 @@ const EMPTY: ReadonlyMap<string, NodeMark> = new Map();
 
 export const useNodesStore = create<NodesState>((set) => ({
   nodes: EMPTY,
-  applyMarks: (marks) => set({ nodes: new Map(marks.map((mark) => [mark.id, mark])) }),
+  loaded: false,
+  applyMarks: (marks) => set({ nodes: new Map(marks.map((mark) => [mark.id, mark])), loaded: true }),
   noteStream: (nodeId, status) => set((current) => {
     const mark = current.nodes.get(nodeId);
     if (!mark) return current;
@@ -66,7 +68,7 @@ export const useNodesStore = create<NodesState>((set) => ({
     if (mark.state === 'stale' && mark.reach !== 'online') return current;
     return { nodes: new Map(current.nodes).set(nodeId, { ...mark, state: 'stale', reach: mark.reach === 'online' ? 'unreachable' : mark.reach }) };
   }),
-  resetForRuntimeSwitch: () => set({ nodes: EMPTY }),
+  resetForRuntimeSwitch: () => set({ nodes: EMPTY, loaded: false }),
 }));
 
 export const nodeMarkOf = (nodes: ReadonlyMap<string, NodeMark>, directory: string | null | undefined): NodeMark | null => {
@@ -88,7 +90,7 @@ const sameNodeMarks = (left: ReadonlyMap<string, NodeMark>, right: readonly Node
 
 export const applyNodeMarks = (marks: readonly NodeMark[] | null): void => {
   const state = useNodesStore.getState();
-  if (marks === null || sameNodeMarks(state.nodes, marks)) return;
+  if (marks === null || (state.loaded && sameNodeMarks(state.nodes, marks))) return;
   state.applyMarks(marks);
 };
 
@@ -98,4 +100,16 @@ export const nodeProjectsOn = (nodes: ReadonlyMap<string, NodeMark>, hubProjectD
   return Array.from(nodes.values()).flatMap((node) => node.projects
     .filter((project) => normalizePath(project.hubProjectDirectory) === target)
     .map((project) => ({ node, project })));
+};
+
+export const machineProjectAt = (mark: NodeMark | null, directory: string | null | undefined): NodeProject | null => {
+  const target = normalizePath(directory);
+  if (!mark || !target) return null;
+  let found: NodeProject | null = null;
+  for (const project of mark.projects) {
+    const root = normalizePath(project.directory);
+    if (!root || (target !== root && !target.startsWith(`${root}/`))) continue;
+    if (!found || root.length > (normalizePath(found.directory)?.length ?? 0)) found = project;
+  }
+  return found;
 };

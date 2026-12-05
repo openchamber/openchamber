@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
-import { resolveAdmittedLineageDirectory } from './session-admission-rule';
+import { isSessionDirectoryAdmitted, resolveAdmittedLineageDirectory } from './session-admission-rule';
 
 const session = (id: string, directory: string, parentID?: string): Session => ({
   id,
@@ -34,5 +34,14 @@ describe('resolveAdmittedLineageDirectory', () => {
   test('admits nothing for a root session or an unknown one', () => {
     expect(resolveAdmittedLineageDirectory('outside', records, isAdmitted)).toBeNull();
     expect(resolveAdmittedLineageDirectory('missing', records, isAdmitted)).toBeNull();
+  });
+});
+
+describe('isSessionDirectoryAdmitted', () => {
+  test("a folder of another server is admitted by that server, a host folder only by a registered project", () => {
+    expect(isSessionDirectoryAdmitted('/nodes/f0f00f5875a1/home/exedev/mh-proj', [], new Map())).toBe(true);
+    expect(isSessionDirectoryAdmitted('/spaces/a1b2c3d4e5f6/repo', [], new Map())).toBe(true);
+    expect(isSessionDirectoryAdmitted('/nodes/not-a-machine/repo', [], new Map())).toBe(false);
+    expect(isSessionDirectoryAdmitted('/Users/me/elsewhere', [], new Map())).toBe(false);
   });
 });

@@ -245,7 +245,12 @@ session of an isolated space has the space's name where the branch goes and
 `place: 'space'` on its location, so the zone rows of the desktop and the phone
 mark it with the container icon the space's group carries, never with the
 branch icon. A session on another machine has the machine's name there and
-`place: 'machine'`, marked with the computer icon. The phone lists the same rows (see The phone). VS Code excludes
+`place: 'machine'`, marked with the computer icon; the place comes from the
+session's own folder, so a session in a machine project that matches no
+project of this computer is marked too. A one-line zone row has no second line
+for the name, so the place icon sits in the row's lead slot (where a chevron or
+a lead's avatar would sit, which win over it), named in its tooltip ("Machine:
+<name>"). The phone lists the same rows (see The phone). VS Code excludes
 worktrees and, when a workspace folder is open, managed Chats. Empty VS Code
 windows show Chats. Folder windows retain their workspace-scoped grouped list
 and inline archived buckets. In empty windows the archived toggle shows a Chats

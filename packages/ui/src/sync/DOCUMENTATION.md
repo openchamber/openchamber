@@ -603,8 +603,13 @@ reports the authoritative state.
 
 `session-admission.ts` owns admission of host sessions whose folder is outside
 the registered project and worktree topology. The raw global cache stays
-complete for cleanup and lineage. Managed chats and isolated spaces retain their
-own directory ownership.
+complete for cleanup and lineage. Managed chats, isolated spaces and other
+machines retain their own directory ownership: a folder of another server
+(`upstreamKeyOf` is not the host) is always admitted, because that server
+decides what it lists and trusts, and this computer can neither register nor
+trust a `/nodes/` key as a project of its own. Before this, opening a machine
+session went the trust-and-register way, which never admits a key, and the chat
+fell back to a new-session draft.
 
 A folder is registered in two cases only: the user opens a session there
 (`setCurrentSession`), or this client sees OpenCode move

@@ -35,7 +35,7 @@ import { SessionRowActions } from './SessionRowActions';
 import { SessionRowPrBadge } from './SessionRowPrBadge';
 import { SessionRowRename } from './SessionRowRename';
 import { SessionRowTooltipBody } from './SessionRowTooltipBody';
-import { SessionTimelineRowBody } from './SessionTimelineRowBody';
+import { RowPlaceSlot, SessionTimelineRowBody } from './SessionTimelineRowBody';
 import { holdSessionRowPosition } from './holdSessionRowPosition';
 import { selectBlockingBadgeSessions } from './sessionNodeItemUtils';
 import { areSessionNodeItemPropsEqual } from './sessionNodeItemMemo';
@@ -286,11 +286,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     : null;
   const leadIconClassName = alwaysShowActions ? 'opacity-0' : 'group-hover:opacity-0 group-has-[:focus-visible]:opacity-0';
   const leadAvatar = getLeadAvatar(session);
+  const placeMark = rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: tooltipBranchLabel ? t('sessions.sidebar.group.machineNamed', { machine: tooltipBranchLabel }) : t('sessions.sidebar.group.machine') });
   const treeSlot = isTwoLineRow
     ? null
     : leadAvatar
       ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
-      : treeChevron ?? <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />;
+      : treeChevron ?? (placeMark ? <RowPlaceSlot mark={placeMark} /> : <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />);
 
   const streamingIndicator = isZombie
     ? <Icon name="error-warning" className="h-4 w-4 text-status-warning" />
@@ -339,7 +340,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
           ? 'font-semibold text-foreground'
           : isStreaming ? 'text-foreground' : 'oc-title-rest'}
       branchLabel={tooltipBranchLabel}
-      placeMark={rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: t('sessions.sidebar.group.machine') })}
+      placeMark={placeMark}
       statusDot={liveStateMark}
       pinnedMarker={isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? <PinnedMark /> : null}
       timeSlot={showActivityDuration && !waitingOnUser
