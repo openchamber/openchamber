@@ -18,11 +18,16 @@ export const accountKeysSchema = z.object({
   keys: keyStateSchema,
   syncs: z.boolean(),
   draft: z.enum(['setup', 'new-kit']).nullable(),
-  enrolment: z.object({ code: z.string(), expiresAt: z.number() }).nullable(),
+  enrolment: z.object({ code: z.string(), expiresAt: z.number(), link: z.string().optional(), match: z.string().nullable().optional(), matchConfirmed: z.boolean().optional() }).nullable(),
   enrolmentEnded: z.enum(['denied', 'expired', 'failed', 'cancelled', 'gone']).nullable(),
   pendingEnrolments: z.array(z.object({
     id: z.string(), deviceId: z.string(), deviceName: z.string().nullable(), kind: z.string().nullable(), createdAt: z.number(),
+    match: z.union([
+      z.object({ state: z.literal('waiting') }), z.object({ state: z.literal('choose'), choices: z.array(z.string()) }), z.object({ state: z.literal('elsewhere') }), z.object({ state: z.literal('lost') }),
+    ]).nullable().optional(),
   })),
+  invitation: z.object({ link: z.string(), expiresAt: z.number() }).nullable().optional(),
+  joined: z.object({ deviceId: z.string(), at: z.number() }).nullable().optional(),
   devices: z.array(z.object({ id: z.string(), name: z.string().nullable(), kind: z.string(), current: z.boolean() })),
   generation: z.number(),
   waitingRevocations: z.number(),
@@ -44,6 +49,7 @@ export const syncSnapshotSchema = z.object({
     lastSyncedAt: z.number().nullable(),
     pending: z.number(),
     conflicts: z.array(z.object({ key: z.string(), title: z.string() })),
+    deferred: z.array(z.object({ key: z.string(), title: z.string().optional(), reason: z.string() })).catch([]),
     skipped: z.array(z.object({ key: z.string(), title: z.string(), reason: z.string() })),
     rejected: z.array(z.object({ oid: z.string(), reason: z.string() })),
     pendingDeletes: z.object({ token: z.string(), keys: z.array(z.string()) }).nullable().catch(null),
@@ -93,6 +99,17 @@ const request = async <Schema extends z.ZodType>(method: string, route: string, 
 const keysRoute = (accountId: string, suffix: string) => `/accounts/${encodeURIComponent(accountId)}/keys${suffix}`;
 const kitSchema = z.object({ kit: z.string() });
 
+export const planConflictSchema = z.object({
+  key: z.string(),
+  token: z.string(),
+  local: z.string(),
+  chunks: z.array(z.discriminatedUnion('type', [
+    z.object({ type: z.literal('ok'), lines: z.array(z.string()) }),
+    z.object({ type: z.literal('conflict'), base: z.array(z.string()), local: z.array(z.string()), remote: z.array(z.string()) }),
+  ])),
+});
+export type PlanConflict = z.infer<typeof planConflictSchema>;
+
 const serverStorageApi = {
   keys: () => request('GET', '/keys', accountKeysListSchema),
   refreshKeys: () => request('POST', '/keys/refresh', accountKeysListSchema),
@@ -101,7 +118,13 @@ const serverStorageApi = {
   draft: (accountId: string) => request('GET', keysRoute(accountId, '/draft'), z.object({ kind: z.enum(['setup', 'new-kit']), kit: z.string() })),
   discardDraft: (accountId: string) => request('DELETE', keysRoute(accountId, '/draft'), accountKeysListSchema),
   confirmDraft: (accountId: string, check: string) => request('POST', keysRoute(accountId, '/draft/confirm'), accountKeysListSchema, { check }),
-  startEnrolment: (accountId: string) => request('POST', keysRoute(accountId, '/enrol'), z.union([z.object({ code: z.string(), expiresAt: z.number() }), accountKeysListSchema])),
+  startEnrolment: (accountId: string, code?: string) => request('POST', keysRoute(accountId, '/enrol'), z.union([z.object({ code: z.string(), expiresAt: z.number() }), accountKeysListSchema]), code ? { code } : {}),
+  confirmMatchSeen: (accountId: string) => request('POST', keysRoute(accountId, '/enrol/match-seen'), accountKeysListSchema, {}),
+  openInvitation: (accountId: string) => request('POST', keysRoute(accountId, '/invitation'), accountKeysListSchema, {}),
+  closeInvitation: (accountId: string) => request('DELETE', keysRoute(accountId, '/invitation'), accountKeysListSchema),
+  startMatch: (accountId: string, enrolmentId: string) => request('POST', keysRoute(accountId, `/enrolments/${encodeURIComponent(enrolmentId)}/match`), accountKeysListSchema, {}),
+  confirmMatch: (accountId: string, enrolmentId: string, code: string) =>
+    request('POST', keysRoute(accountId, `/enrolments/${encodeURIComponent(enrolmentId)}/match/confirm`), z.object({ approved: z.boolean(), reason: z.string().optional() }), { code }),
   cancelEnrolment: (accountId: string) => request('DELETE', keysRoute(accountId, '/enrol'), accountKeysListSchema),
   approve: (accountId: string, enrolmentId: string, code: string) =>
     request('POST', keysRoute(accountId, `/enrolments/${encodeURIComponent(enrolmentId)}/approve`), z.object({ approved: z.boolean(), attemptsLeft: z.boolean().optional() }), { code }),
@@ -126,6 +149,9 @@ const serverStorageApi = {
     return { blob: await response.blob(), filename: named?.[1] ?? 'openchamber-export.tar.gz' };
   },
   syncNow: () => request('POST', '/sync/now', z.object({ status: syncSnapshotSchema }), {}),
+  setRetired: (namespace: string, retired: boolean) => request('POST', '/sync/retire', z.object({ ok: z.boolean() }), { namespace, retired }),
+  planConflict: (key: string) => request('GET', `/sync/plan-conflict?key=${encodeURIComponent(key)}`, planConflictSchema),
+  resolvePlan: (key: string, token: string, local: string, text: string) => request('POST', '/sync/plan-resolve', z.object({ ok: z.boolean() }), { key, token, local, text }),
 };
 
 export type AccountStorageHandlers = { keys: (accounts: AccountKeys[]) => void; sync?: (status: SyncSnapshot) => void; stale?: () => void };
@@ -147,7 +173,6 @@ const serverStorageBackend: AccountStorageBackend = {
 
 let phoneBackend: Promise<AccountStorageBackend> | null = null;
 
-/** The server's routes on web, desktop and hosted mobile; the phone's own key runtime in the native app. */
 export const accountStorageBackend = (): Promise<AccountStorageBackend> => {
   if (!isCapacitorApp()) return Promise.resolve(serverStorageBackend);
   phoneBackend ??= import('./phoneStorage').then((module) => module.createPhoneStorageBackend());

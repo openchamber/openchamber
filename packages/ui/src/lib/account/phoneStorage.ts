@@ -1,6 +1,8 @@
 import { KeysActionError } from '@openchamber/account-core';
 
+import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { readEnterpriseModeNow } from '@/stores/useEnterprisePolicyStore';
+import { useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
 import { phoneKeysRuntime, refreshPhoneCredentials, subscribePhoneKeys } from './phoneKeys';
 import { accountKeysListSchema, StorageRequestError, type AccountStorageBackend, type SyncStatus } from './storage';
@@ -24,9 +26,12 @@ const accounts = () => accountKeysListSchema.parse({ accounts: phoneKeysRuntime(
 
 const notOnPhone = (): Promise<never> => Promise.reject(new StorageRequestError('not-on-phone', 'Sync runs on computers; the phone holds keys only'));
 
-/** Account storage on the phone itself: the phone is a key holder that approves devices and restores from the kit, and syncs no files. */
 export const createPhoneStorageBackend = (): AccountStorageBackend => {
-  const refreshCredentials = async () => refreshPhoneCredentials((await readEnterpriseModeNow()) === false);
+  const refreshCredentials = async () => {
+    const signedIn = useOpenChamberAccountStore.getState().status?.available === true;
+    const allowed = signedIn && (!getRuntimeApiBaseUrl() || (await readEnterpriseModeNow()) === false);
+    await refreshPhoneCredentials(allowed);
+  };
   return {
     kind: 'phone',
     keys: () => guarded(async () => {
@@ -53,7 +58,24 @@ export const createPhoneStorageBackend = (): AccountStorageBackend => {
       await phoneKeysRuntime().confirmDraft(accountId, check);
       return accounts();
     }),
-    startEnrolment: (accountId) => guarded(async () => (await phoneKeysRuntime().startEnrolment(accountId)) ?? accounts()),
+    startEnrolment: (accountId, code) => guarded(async () => (await phoneKeysRuntime().startEnrolment(accountId, code)) ?? accounts()),
+    confirmMatchSeen: (accountId) => guarded(async () => {
+      await phoneKeysRuntime().confirmMatchHere(accountId);
+      return accounts();
+    }),
+    openInvitation: (accountId) => guarded(async () => {
+      await phoneKeysRuntime().openInvitation(accountId);
+      return accounts();
+    }),
+    closeInvitation: (accountId) => guarded(async () => {
+      await phoneKeysRuntime().closeInvitation(accountId);
+      return accounts();
+    }),
+    startMatch: (accountId, enrolmentId) => guarded(async () => {
+      await phoneKeysRuntime().startMatch(accountId, enrolmentId);
+      return accounts();
+    }),
+    confirmMatch: (accountId, enrolmentId, code) => guarded(() => phoneKeysRuntime().confirmMatch(accountId, enrolmentId, code)),
     cancelEnrolment: (accountId) => guarded(async () => {
       await phoneKeysRuntime().cancelEnrolment(accountId);
       return accounts();
@@ -77,6 +99,9 @@ export const createPhoneStorageBackend = (): AccountStorageBackend => {
     confirmDeletes: notOnPhone,
     syncNow: notOnPhone,
     exportArchive: notOnPhone,
+    setRetired: notOnPhone,
+    planConflict: notOnPhone,
+    resolvePlan: notOnPhone,
     subscribe: (handlers) => subscribePhoneKeys((event) => {
       const parsed = accountKeysListSchema.safeParse(event.properties);
       if (parsed.success) handlers.keys(parsed.data.accounts);

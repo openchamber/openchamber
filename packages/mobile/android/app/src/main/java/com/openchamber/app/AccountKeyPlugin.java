@@ -155,8 +155,12 @@ public class AccountKeyPlugin extends Plugin {
         return KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(open(decode(sealed))));
     }
 
+    private boolean softwareAgreement(String alias) {
+        return preferences().contains(PREFIX + alias + ".enc.private");
+    }
+
     private PublicKey encPublic(String alias) throws Exception {
-        if (!agreementInKeystore()) return softwarePublic(alias);
+        if (softwareAgreement(alias)) return softwarePublic(alias);
         KeyStore store = keyStore();
         return store.containsAlias(PREFIX + alias + ".enc") ? store.getCertificate(PREFIX + alias + ".enc").getPublicKey() : null;
     }
@@ -249,7 +253,7 @@ public class AccountKeyPlugin extends Plugin {
             PublicKey peer = KeyFactory.getInstance("EC").generatePublic(
                 new ECPublicKeySpec(AccountKeyFormats.pointFromRaw(decode(call.getString("peerPublicKey"))), own.getParams()));
             KeyAgreement agreement;
-            if (agreementInKeystore()) {
+            if (!softwareAgreement(alias)) {
                 agreement = KeyAgreement.getInstance("ECDH", KEYSTORE);
                 agreement.init(keyStore().getKey(PREFIX + alias + ".enc", null));
             } else {

@@ -1,47 +1,22 @@
 import React from 'react';
 
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
-import { SettingsCheckboxRow, SettingsControlGroup, SettingsGroupTitle, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SettingsControlGroup, SettingsGroupTitle, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import type { AccountKeys, NamespaceSyncState, SyncStatus } from '@/lib/account/storage';
+import type { AccountKeys, SyncStatus } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 
+import { EnrolmentRequest, type EnrolmentRequestActions } from './EnrolmentRequest';
+import { ExtensionRemovals } from './ExtensionRemovals';
+import { InvitePanel } from './InvitePanel';
+import { SignInsHereToo } from './SignInsHereToo';
+import { SyncKinds, type SyncKindActions } from './SyncKinds';
+
 type T = ReturnType<typeof useI18n>['t'];
-type Request = AccountKeys['pendingEnrolments'][number];
 
-const KIND_LABEL_KEYS = {
-  profile: 'settings.account.storage.kind.profile',
-  themes: 'settings.account.storage.kind.themes',
-  'magic-prompts': 'settings.account.storage.kind.magic-prompts',
-  snippets: 'settings.account.storage.kind.snippets',
-  agents: 'settings.account.storage.kind.agents',
-  commands: 'settings.account.storage.kind.commands',
-  skills: 'settings.account.storage.kind.skills',
-  plugins: 'settings.account.storage.kind.plugins',
-  'skill-catalogs': 'settings.account.storage.kind.skill-catalogs',
-  'opencode-config': 'settings.account.storage.kind.opencode-config',
-  mcp: 'settings.account.storage.kind.mcp',
-} as const satisfies Record<string, Parameters<T>[0]>;
-type KnownKind = keyof typeof KIND_LABEL_KEYS;
-const KIND_ORDER: readonly string[] = Object.keys(KIND_LABEL_KEYS);
-const isKnownKind = (kind: string): kind is KnownKind => Object.hasOwn(KIND_LABEL_KEYS, kind);
 type StatusLine = { text: string; tone: 'muted' | 'error'; busy: boolean };
-
-const kindStateText = (t: T, state: NamespaceSyncState, message: string | null): string | null => {
-  switch (state) {
-    case 'dirty': return t('settings.account.storage.kindState.dirty');
-    case 'conflict': return t('settings.account.storage.kindState.conflict');
-    case 'needs-update': return t('settings.account.storage.kindState.needs-update');
-    case 'needs-confirmation': return t('settings.account.storage.kindState.needs-confirmation');
-    case 'blocked-by-policy': return t('settings.account.storage.kindState.blocked-by-policy');
-    case 'retired': return t('settings.account.storage.kindState.retired');
-    case 'error': return t('settings.account.storage.kindState.error', { message: message ?? '' });
-    default: return null;
-  }
-};
 
 const statusLine = (t: T, locale: string, sync: SyncStatus | null): StatusLine => {
   const status = sync?.status;
@@ -54,61 +29,22 @@ const statusLine = (t: T, locale: string, sync: SyncStatus | null): StatusLine =
   return { text: t('settings.account.storage.status.syncedAt', { time }), tone: 'muted', busy: false };
 };
 
-const JoinRequest: React.FC<{ request: Request; onApprove: (code: string) => Promise<string | null>; onDeny: () => void; busy: boolean }> = ({ request, onApprove, onDeny, busy }) => {
-  const { t } = useI18n();
-  const [code, setCode] = React.useState('');
-  const [error, setError] = React.useState<string | null>(null);
-  const codeId = React.useId();
-  const name = request.deviceName ?? t('settings.account.storage.requests.unnamed');
-  return (
-    <form
-      className="space-y-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void onApprove(code).then((problem) => {
-          setError(problem);
-          if (!problem) setCode('');
-        });
-      }}
-    >
-      <label htmlFor={codeId} className="typography-meta text-muted-foreground">{t('settings.account.storage.requests.codeLabel', { device: name })}</label>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          id={codeId}
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-          placeholder="XXXX-XXXX-XXXX"
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={16}
-          className="w-44 font-mono uppercase tracking-wider"
-        />
-        <Button size="sm" type="submit" disabled={busy || code.replace(/[\s-]/g, '').length !== 12}>{t('settings.account.storage.requests.approve')}</Button>
-        <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={onDeny}>{t('settings.account.storage.requests.deny')}</Button>
-      </div>
-      <p className="min-h-4 typography-meta text-[var(--status-error)]">{error}</p>
-    </form>
-  );
-};
-
 export const ReadyStorage: React.FC<{
   keys: AccountKeys;
   sync: SyncStatus | null;
   busy: boolean;
-  onApprove: (request: Request, code: string) => Promise<string | null>;
-  onDeny: (request: Request) => void;
-  onToggleKind: (namespace: string, enabled: boolean) => void;
+  requestActions: EnrolmentRequestActions;
+  onOpenInvitation: () => void;
+  onCloseInvitation: () => void;
+  kindActions: SyncKindActions;
   onFirstSync: (choice: 'account' | 'local') => void;
-  onConfirmDeletes: (namespace: string, token: string) => void;
   onSyncNow: () => void;
   onNewKit: () => void;
   withSync: boolean;
-}> = ({ keys, sync, busy, onApprove, onDeny, onToggleKind, onFirstSync, onConfirmDeletes, onSyncNow, onNewKit, withSync }) => {
+}> = ({ keys, sync, busy, requestActions, onOpenInvitation, onCloseInvitation, kindActions, onFirstSync, onSyncNow, onNewKit, withSync }) => {
   const { t, locale } = useI18n();
   const status = statusLine(t, locale, sync);
   const namespaces = sync?.status?.namespaces ?? {};
-  const kinds = Object.keys(sync?.kinds ?? {}).filter(isKnownKind)
-    .sort((left, right) => KIND_ORDER.indexOf(left) - KIND_ORDER.indexOf(right));
   const needsChoice = Object.values(namespaces).some((namespace) => namespace.state === 'needs-choice');
 
   return (
@@ -136,42 +72,17 @@ export const ReadyStorage: React.FC<{
         <SettingsControlGroup title={t('settings.account.storage.requests.title')}>
           <div className="space-y-2">
             {keys.pendingEnrolments.map((request) => (
-              <JoinRequest key={request.id} request={request} busy={busy} onApprove={(code) => onApprove(request, code)} onDeny={() => onDeny(request)} />
+              <EnrolmentRequest key={request.id} request={request} busy={busy} actions={requestActions} />
             ))}
           </div>
         </SettingsControlGroup>
       ) : null}
 
-      {withSync && kinds.length > 0 ? (
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5">
-            <SettingsGroupTitle>{t('settings.account.storage.kinds.title')}</SettingsGroupTitle>
-            <SettingsInfoHint>{t('settings.account.storage.kinds.info')}</SettingsInfoHint>
-          </div>
-          <div className="grid gap-x-6 gap-y-1 @xl:grid-cols-2">
-            {kinds.map((kind) => {
-              const enabled = sync?.kinds[kind]?.enabled ?? false;
-              const state = namespaces[kind];
-              const note = enabled && state ? kindStateText(t, state.state, state.error?.message ?? null) : null;
-              return (
-                <SettingsCheckboxRow
-                  key={kind}
-                  checked={enabled}
-                  disabled={busy || state?.state === 'blocked-by-policy'}
-                  onChange={(value) => onToggleKind(kind, value)}
-                  label={t(KIND_LABEL_KEYS[kind])}
-                  description={note}
-                  footer={enabled && state?.pendingDeletes ? (
-                    <Button size="xs" variant="outline" disabled={busy} onClick={() => state.pendingDeletes && onConfirmDeletes(kind, state.pendingDeletes.token)}>
-                      {t('settings.account.storage.kindState.confirmDeletes', { count: state.pendingDeletes.keys.length })}
-                    </Button>
-                  ) : undefined}
-                />
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
+      {withSync && sync ? <SyncKinds sync={sync} busy={busy} actions={kindActions} /> : null}
+
+      {withSync ? <SignInsHereToo /> : null}
+
+      {withSync ? <ExtensionRemovals enabled={sync?.configured ?? false} /> : null}
 
       <div className="space-y-1">
         <SettingsGroupTitle>{t('settings.account.storage.devices.title')}</SettingsGroupTitle>
@@ -186,6 +97,8 @@ export const ReadyStorage: React.FC<{
           ))}
         </p>
       </div>
+
+      <InvitePanel invitation={keys.invitation ?? null} busy={busy} onOpen={onOpenInvitation} onClose={onCloseInvitation} />
 
       {withSync ? <div className="flex items-center gap-1.5">
         <Button size="sm" variant="ghost" disabled={busy || keys.keys !== 'ready'} onClick={onNewKit}>{t('settings.account.storage.newKit')}</Button>

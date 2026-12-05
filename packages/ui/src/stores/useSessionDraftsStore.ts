@@ -15,6 +15,13 @@ const attachmentSchema = z.object({
   path: z.string().optional(),
 });
 
+const attachmentNoteSchema = z.object({
+  id: z.string().min(1),
+  reason: z.enum(['too-large', 'machine-bound']),
+  size: z.number(),
+  filename: z.string().optional(),
+});
+
 const draftSchema = z.object({
   id: z.string().min(1),
   directory: z.string().min(1),
@@ -24,6 +31,7 @@ const draftSchema = z.object({
   text: z.string(),
   mentions: z.array(z.string()),
   attachments: z.array(attachmentSchema),
+  attachmentNotes: z.array(attachmentNoteSchema).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -32,6 +40,7 @@ const listSchema = z.object({ drafts: z.array(draftSchema) });
 const savedSchema = z.object({ draft: draftSchema });
 
 export type SessionDraft = z.infer<typeof draftSchema>;
+export type SessionDraftAttachmentNote = z.infer<typeof attachmentNoteSchema>;
 type SessionDraftAttachment = z.infer<typeof attachmentSchema>;
 
 type SessionDraftContent = {
@@ -177,6 +186,7 @@ const unsyncedRowOf = (draftId: string, body: PutBody, previous: SessionDraft | 
     attachments: body.attachments.map(({ id, filename, mimeType, size, path }) => (
       path ? { id, filename, mimeType, size, kind: 'path' as const, path } : { id, filename, mimeType, size, kind: 'data' as const }
     )),
+    attachmentNotes: previous?.attachmentNotes,
     createdAt: previous?.createdAt ?? at,
     updatedAt: at,
   };

@@ -141,19 +141,15 @@ const appVersion = async () => {
   }
 };
 
-const signOutListeners = new Set<(accountId: string, deviceId: string) => void>();
-
-/** Account storage removes the account's keys from the phone when it leaves, signed out here or on the website. */
-export const onPhoneAccountSignedOut = (listener: (accountId: string, deviceId: string) => void): (() => void) => {
-  signOutListeners.add(listener);
-  return () => signOutListeners.delete(listener);
-};
-
 const announceSignedOut = (entries: StoredAccount[]) => {
-  for (const entry of entries) for (const listener of signOutListeners) listener(entry.accountId, entry.deviceId);
+  if (entries.length === 0) return;
+  void import('./phoneKeys')
+    .then(async ({ forgetPhoneAccount }) => {
+      for (const entry of entries) await forgetPhoneAccount(entry.accountId, entry.deviceId);
+    })
+    .catch(() => undefined);
 };
 
-/** The phone's own account tokens for the account API this build talks to, for the phone's key runtime. */
 export const readPhoneAccountCredentials = async (): Promise<{ accountId: string; apiUrl: string; token: string; deviceId: string }[]> => {
   const apiUrl = buildConfig.url;
   if (!apiUrl) return [];

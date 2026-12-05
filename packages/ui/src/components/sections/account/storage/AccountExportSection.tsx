@@ -6,7 +6,6 @@ import { toast } from '@/components/ui';
 import { StorageRequestError, type AccountStorageBackend } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
-/** One archive of everything the account holds, read and decrypted by this machine. */
 export const AccountExportSection: React.FC<{ backend: AccountStorageBackend; secretsAllowed: boolean }> = ({ backend, secretsAllowed }) => {
   const { t } = useI18n();
   const [includeSecrets, setIncludeSecrets] = React.useState(false);

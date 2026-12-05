@@ -13,7 +13,10 @@ import {
 import { registerPlugin } from '@capacitor/core';
 import { z } from 'zod';
 
-import { onPhoneAccountSignedOut, readPhoneAccountCredentials } from './phoneAccount';
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { everyDelay } from '@/lib/timing/everyDelay';
+
+import { readPhoneAccountCredentials } from './phoneAccount';
 
 type AccountKeyPlugin = {
   ensureKeys(options: { alias: string }): Promise<{ encPublicKey: string; signPublicKey: string; created: boolean; secureEnclave: boolean; freshInstall: boolean }>;
@@ -37,7 +40,8 @@ const stateSchema = z.object({
   keyspaces: z.record(z.string(), z.object({ incarnation: z.string(), generation: z.number().int().min(1), selfWrap: z.string(), pin: pinSchema })),
   pending: z.discriminatedUnion('type', [
     z.object({ type: z.enum(['setup', 'restore', 'rotate']), keyspace: z.string(), incarnation: z.string(), generation: z.number().int().min(1), head: pinSchema, selfWrap: z.string() }),
-    z.object({ type: z.literal('enrol'), keyspace: z.string(), enrolmentId: z.string(), codeKey: z.string(), code: z.string(), expiresAt: z.number() }),
+    z.object({ type: z.literal('enrol'), keyspace: z.string(), enrolmentId: z.string(), codeKey: z.string(), code: z.string(), expiresAt: z.number(), secret: z.string().optional(),
+    challenge: z.object({ nonce: z.string(), deviceId: z.string(), approverSignPub: z.string() }).optional(), matchConfirmed: z.boolean().optional() }),
   ]).nullable(),
 });
 
@@ -50,7 +54,6 @@ const deviceKeysFrom = (alias: string, encPublicKey: string, signPublicKey: stri
   sign: async (message) => fromBase64((await AccountKey.sign({ alias, message: toBase64(message) })).signature),
 });
 
-/** The phone's `AccountKeyStore`: key pairs in the Secure Enclave or Android Keystore, state beside them in the Keychain or encrypted preferences. */
 export const phoneKeyStore = (accountId: string, deviceId: string): AccountKeyStore => {
   const alias = aliasOf(accountId, deviceId);
   return {
@@ -84,7 +87,6 @@ export const phoneKeyStore = (accountId: string, deviceId: string): AccountKeySt
   };
 };
 
-/** fetch over Capacitor's native HTTP: the account API's CORS rules refuse credentialed calls from the WebView. */
 export const nativeFetch: typeof fetch = async (input, init) => {
   const { CapacitorHttp } = await import('@capacitor/core');
   const url = input instanceof URL ? input.href : typeof input === 'string' ? input : input.url;
@@ -99,12 +101,11 @@ export const nativeFetch: typeof fetch = async (input, init) => {
 
 const channelUrl = (apiUrl: string) => `${apiUrl.replace(/^http/, 'ws')}/v1/account/channel`;
 
-/** The change channel, signed in through the subprotocol the service accepts from a WebView. */
 const openChannel = (credential: AccountCredential, onMessage: (message: ChannelMessage | { t: 'open' }) => void) => {
   let socket: WebSocket | null = null;
   let stopped = false;
   let delay = 1_000;
-  let retry: number | null = null;
+  let retry: (() => void) | null = null;
   const connect = () => {
     if (stopped) return;
     const current = new WebSocket(channelUrl(credential.apiUrl), ['openchamber.channel', `token.${credential.token}`]);
@@ -123,14 +124,14 @@ const openChannel = (credential: AccountCredential, onMessage: (message: Channel
     };
     current.onclose = () => {
       if (socket !== current || stopped) return;
-      retry = window.setTimeout(connect, delay);
+      retry = afterDelay(delay, connect);
       delay = Math.min(60_000, delay * 2);
     };
   };
   connect();
   return () => {
     stopped = true;
-    if (retry !== null) window.clearTimeout(retry);
+    retry?.();
     socket?.close();
   };
 };
@@ -139,7 +140,6 @@ let runtime: AccountKeysRuntime | null = null;
 let credentials: AccountCredential[] = [];
 const listeners = new Set<(event: AccountKeysChangedEvent) => void>();
 
-/** The phone's key runtime: the same state machine the server runs, without rotation, which a computer that syncs does. */
 export const phoneKeysRuntime = (): AccountKeysRuntime => {
   if (runtime) return runtime;
   const created = createAccountKeysRuntime({
@@ -151,26 +151,28 @@ export const phoneKeysRuntime = (): AccountKeysRuntime => {
     fetchImpl: nativeFetch,
     deviceKind: 'mobile',
     timers: {
-      after: (callback, ms) => {
-        const handle = window.setTimeout(callback, ms);
-        return () => window.clearTimeout(handle);
-      },
-      every: (callback, ms) => {
-        const handle = window.setInterval(callback, ms);
-        return () => window.clearInterval(handle);
-      },
+      after: (callback, ms) => afterDelay(ms, callback),
+      every: (callback, ms) => everyDelay(ms, callback),
     },
   });
-  onPhoneAccountSignedOut((accountId, deviceId) => { void created.forget(accountId, deviceId).catch(() => undefined); });
   created.start();
   runtime = created;
   return created;
 };
 
-/** Reads the phone's signed-in accounts again; enterprise mode or a missing API leaves none. */
 export const refreshPhoneCredentials = async (allowed: boolean) => {
   credentials = allowed ? await readPhoneAccountCredentials() : [];
   phoneKeysRuntime().accountsChanged();
+};
+
+export const forgetPhoneAccount = async (accountId: string, deviceId: string) => {
+  credentials = credentials.filter((entry) => entry.accountId !== accountId || entry.deviceId !== deviceId);
+  if (runtime) {
+    await runtime.forget(accountId, deviceId).catch(() => undefined);
+    runtime.accountsChanged();
+    return;
+  }
+  await phoneKeyStore(accountId, deviceId).remove().catch(() => undefined);
 };
 
 export const subscribePhoneKeys = (listener: (event: AccountKeysChangedEvent) => void) => {

@@ -1,3 +1,4 @@
+import { useAccountLinkStore } from '@/lib/account/accountLinkStore';
 import React from 'react';
 import { z } from 'zod';
 import { Capacitor } from '@capacitor/core';
@@ -152,6 +153,12 @@ const execute = (intent: NavigationIntent): boolean => {
       handlers.openChanges({ path: intent.path, staged: intent.staged });
       return true;
 
+    case 'account-link':
+      if (!handlers.openSettings) return false;
+      useAccountLinkStore.getState().put(intent.link);
+      handlers.openSettings('account');
+      return true;
+
     case 'settings':
       if (!handlers.openSettings) return false;
       if (intent.section === 'usage' && intent.providerId) {
@@ -233,6 +240,8 @@ useProjectsStore.subscribe((state, previous) => {
 const applyDeepLinkIntent = (intent: NavigationIntent): void => {
   void queue.apply(intent);
 };
+
+export const openDeepLinkUrl = (raw: string): void => applyDeepLinkUrl(raw);
 
 const applyDeepLinkUrl = (raw: string | null | undefined): void => {
   const intent = parseDeepLink(raw);

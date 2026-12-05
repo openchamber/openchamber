@@ -23,9 +23,9 @@ export const useAccountStorage = (enabled: boolean): AccountStorageView => {
     const current = ++seq.current;
     try {
       const target = await accountStorageBackend();
+      setBackend(target);
       const [nextKeys, nextSync] = await Promise.all([target.keys(), target.syncStatus()]);
       if (current !== seq.current) return;
-      setBackend(target);
       setKeys(nextKeys.accounts);
       setSync(nextSync);
       setLoadFailed(false);
@@ -41,6 +41,7 @@ export const useAccountStorage = (enabled: boolean): AccountStorageView => {
     void reload();
     void accountStorageBackend().then((target) => {
       if (cancelled) return;
+      setBackend(target);
       void target.refreshKeys().then((answer) => setKeys(answer.accounts)).catch(() => undefined);
       unsubscribe = target.subscribe({
         keys: (accounts) => {
