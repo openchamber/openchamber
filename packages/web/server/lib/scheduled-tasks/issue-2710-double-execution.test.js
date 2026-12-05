@@ -548,3 +548,36 @@ describe('issue 2710: daily scheduled task double execution at the configured ti
     runtime.stop();
   });
 });
+
+// https://github.com/openchamber/openchamber/issues/8196: Node timers stop
+// counting while the machine sleeps, so the wall clock jumps ahead of them.
+describe('issue 8196: a task armed before the machine slept runs on time after waking', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    opencode.sessionCreates.length = 0;
+    installOpenCodeFetch();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['once', { kind: 'once', date: '2026-01-02', time: '10:00' }],
+    ['daily', { kind: 'daily', times: ['10:00'] }],
+  ])('runs a %s 10:00 task at 10:00 after sleeping from 18:46 to 09:42', async (_kind, schedule) => {
+    vi.setSystemTime(UTC(2026, 0, 1, 18, 45, 0));
+    const { runtimes } = await startInstances(1, makeTask(schedule));
+    await vi.advanceTimersByTimeAsync(MINUTE);
+
+    vi.setSystemTime(UTC(2026, 0, 2, 9, 42, 0));
+    await vi.advanceTimersByTimeAsync(18 * MINUTE + 3_000);
+
+    expect(opencode.sessionCreates).toHaveLength(1);
+    expect(opencode.sessionCreates[0]).toBeGreaterThanOrEqual(UTC(2026, 0, 2, 10, 0, 0));
+    expect(opencode.sessionCreates[0]).toBeLessThanOrEqual(UTC(2026, 0, 2, 10, 0, 3));
+
+    runtimes.forEach((runtime) => runtime.stop());
+  });
+});
