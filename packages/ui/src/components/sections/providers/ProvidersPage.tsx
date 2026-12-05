@@ -37,7 +37,10 @@ import {
   getKeyMethod,
   getSignInMethods,
   getProviderConnections,
+  borrowsAccountsOnLimit,
+  getKeyIntegrationId,
   getSignInIntegrationId,
+  getUnusedAccountIds, serverMovesStrandedKeys,
   getAccountSwitching,
   readProviderApiKeySetting,
   type CredentialConnection,
@@ -581,11 +584,12 @@ export const ProvidersPage: React.FC = () => {
 
   const providerModels = Array.isArray(selectedProvider.models) ? selectedProvider.models : [];
   const canHideModels = !settingsOnlyProviders.includes(selectedProvider);
-  const selectedIntegration = findIntegrationForProvider(integrations ?? [], selectedProvider.id);
   const signInMethods = getSignInMethods(
     findIntegrationForProvider(integrations ?? [], getSignInIntegrationId(selectedProvider.id)),
   );
-  const showApiKeyAuth = shouldShowApiKeyAuth(selectedIntegration);
+  const keyIntegrationId = getKeyIntegrationId(selectedProvider);
+  const keyIntegration = findIntegrationForProvider(integrations ?? [], keyIntegrationId);
+  const showApiKeyAuth = shouldShowApiKeyAuth(keyIntegration);
   const integrationsLoaded = integrations !== null;
   const sourcesLoaded = Boolean(selectedSources);
   const isEditableCustomProvider = isConfigDefinedCustomProvider(selectedProvider, selectedSources);
@@ -608,12 +612,8 @@ export const ProvidersPage: React.FC = () => {
   const usedIntegrationId = selectedProvider.integrationID ?? selectedProvider.id;
   const usedCredentials = getCredentialConnections(findIntegrationForProvider(integrations ?? [], usedIntegrationId));
   const activeAccountId = usedCredentials[0]?.id ?? null;
-  const unusedAccountIds = new Set(
-    providerConnections.flatMap((connection) => (
-      connection.type === 'credential' && !usedCredentials.some((used) => used.id === connection.id)
-        ? [connection.id]
-        : []
-    )),
+  const unusedAccountIds = getUnusedAccountIds(
+    providerConnections, usedCredentials, keyIntegrationId !== selectedProvider.id && serverMovesStrandedKeys(),
   );
   const storedCredentials = providerConnections.filter(
     (connection): connection is CredentialConnection => connection.type === 'credential',
@@ -737,9 +737,9 @@ export const ProvidersPage: React.FC = () => {
         ) : (
           <ProviderAuthMethodCards
             key={selectedProvider.id}
-            integrationId={selectedProvider.id}
+            integrationId={keyIntegrationId}
             showApiKey={showApiKeyAuth}
-            keyMethod={getKeyMethod(selectedIntegration)}
+            keyMethod={getKeyMethod(keyIntegration)}
             signInIntegrationId={getSignInIntegrationId(selectedProvider.id)}
             signInMethods={signInMethods}
             credentials={storedCredentials}
@@ -762,7 +762,7 @@ export const ProvidersPage: React.FC = () => {
         )}
 
         {usedCredentials.length > 0 && !isVSCodeRuntime() ? (
-          <ProviderAccountSwitchToggle providerId={selectedProvider.id} accountCount={usedCredentials.length} />
+          <ProviderAccountSwitchToggle providerId={selectedProvider.id} accountCount={usedCredentials.length} borrows={borrowsAccountsOnLimit(usedIntegrationId)} />
         ) : null}
 
         {enterpriseLocked ? (

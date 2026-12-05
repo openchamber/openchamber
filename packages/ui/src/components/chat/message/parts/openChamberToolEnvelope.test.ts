@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { JsonValue } from '@/lib/opencode/model';
-import { hasOpenChamberView, openChamberVerbKey, parseOpenChamberEnvelope, secretRowView, sessionsListedSchema, tightestWindow } from './openChamberToolEnvelope';
+import { hasOpenChamberView, leadDigestSchema, openChamberVerbKey, parseOpenChamberEnvelope, readLeadDigestView, secretRowView, sessionsListedSchema, tightestWindow } from './openChamberToolEnvelope';
 
 const envelope = (body: { [key: string]: JsonValue }) => JSON.stringify({ schemaVersion: 1, ...body });
 
@@ -81,6 +81,9 @@ describe('hasOpenChamberView', () => {
     expect(view('lead.digest', { sessionId: 'ses_1', saved: true, digest: { needsYou: [{ question: 'Q?', options: ['a'] }], now: ['x'], news: [], suggestions: [], updatedAt: 1 } })).toBe(true);
     expect(view('lead.digest', { sessionId: 'ses_1', saved: true, digest: { needsYou: [], now: [], news: [], suggestions: [], updatedAt: 1 } })).toBe(false);
     expect(view('lead.digest', { sessionId: 'ses_1', saved: true, digest: {} })).toBe(false);
+    expect(view('lead.digest', { sessionId: 'ses_1', saved: true, questions: ['relay'], tracks: [], news: 2 })).toBe(true);
+    expect(view('lead.digest', { sessionId: 'ses_1', empty: false, digest: { questions: [], tracks: [{ id: 'sync', title: 'Sync', line: 'x' }], news: [], suggestions: [], updatedAt: 1 } })).toBe(true);
+    expect(view('lead.digest', { sessionId: 'ses_1', empty: true, digest: null })).toBe(false);
     expect(view('browser.click', { ok: true, clicked: 'button', label: 'Save', url: 'http://localhost:3000/' })).toBe(true);
     expect(view('browser.scroll', { ok: true, scrollY: 400, maxScrollY: 1200, atTop: false, atBottom: false })).toBe(true);
     expect(view('browser.inspect', { ok: true, selector: '#save', tag: 'button', label: 'Save', styles: { color: 'red' } })).toBe(true);
@@ -207,5 +210,47 @@ describe('secretRowView for secret.request', () => {
     expect(request({ status: 'saved', file: '/data/secrets/abc' })).toEqual({ key: 'chat.toolPart.openchamber.action.secretRequestSaved', file: '/data/secrets/abc' });
     expect(request({ status: 'declined' })?.key).toBe('chat.toolPart.openchamber.action.secretRequestDeclined');
     expect(request({ answered: false, reason: 'chat' })?.key).toBe('chat.toolPart.openchamber.action.secretRequestNotGiven');
+  });
+});
+
+describe('readLeadDigestView', () => {
+  test('a write shows the changes the call sent, with closed items, whether the fields came as lists or as text', () => {
+    const answer = { sessionId: 'ses_1', saved: true, questions: ['relay'], tracks: ['sync'], news: 3, answeredRemoved: ['license'], droppedFromSuggestions: ['Drop v1'] };
+    const view = readLeadDigestView(leadDigestSchema.parse(answer), {
+      questions: JSON.stringify([
+        { id: 'relay', title: 'Relay', about: 'About', question: 'Keep it?', options: [{ label: 'Keep', effect: 'Nothing changes' }, 'Drop'], recommended: 'Keep' },
+        { id: 'old', close: true },
+      ]),
+      tracks: [{ id: 'sync', title: 'Sync', line: 'tests running', sessionId: 'ses_2' }, { id: 'docs', close: true }],
+      news: 'Merged the fix\nCI is green',
+    });
+    expect(view).toEqual({
+      questions: [
+        { id: 'relay', closed: false, title: 'Relay', question: 'Keep it?', options: [{ label: 'Keep', effect: 'Nothing changes' }, { label: 'Drop', effect: undefined }], recommended: 'Keep' },
+        { id: 'old', closed: true, title: '', question: '', options: [], recommended: undefined },
+      ],
+      tracks: [{ id: 'sync', closed: false, title: 'Sync', line: 'tests running' }, { id: 'docs', closed: true, title: '', line: '' }],
+      news: ['Merged the fix', 'CI is green'],
+      suggestions: [],
+      answeredRemoved: ['license'],
+      dropped: ['Drop v1'],
+    });
+  });
+
+  test('a call from before question cards still shows the digest its answer carried', () => {
+    const view = readLeadDigestView(leadDigestSchema.parse({ saved: true, digest: { needsYou: [{ question: 'Q?', options: ['a', 'b'], recommended: 'a' }], now: ['x'], news: ['n'], suggestions: [], updatedAt: 1 } }), {});
+    expect(view?.questions).toEqual([{ id: 'Q?', closed: false, title: 'Q?', question: '', options: [{ label: 'a' }, { label: 'b' }], recommended: 'a' }]);
+    expect(view?.tracks).toEqual([{ id: '0', closed: false, title: '', line: 'x' }]);
+    expect(view?.news).toEqual(['n']);
+  });
+
+  test('a read shows the stored digest', () => {
+    const view = readLeadDigestView(leadDigestSchema.parse({ sessionId: 'ses_1', empty: false, digest: {
+      questions: [{ id: 'relay', title: 'Relay', about: 'About', question: 'Keep it?', options: [{ label: 'Keep' }], at: 1 }],
+      tracks: [], news: [{ text: 'Merged', at: 2 }], suggestions: ['Speed up CI'], updatedAt: 3,
+    } }), undefined);
+    expect(view?.questions.map((item) => item.title)).toEqual(['Relay']);
+    expect(view?.news).toEqual(['Merged']);
+    expect(view?.suggestions).toEqual(['Speed up CI']);
   });
 });

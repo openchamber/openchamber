@@ -17,9 +17,13 @@ export const useLimitFailoverNotices = (): void => {
     const provider = (id: string) => providers.find((candidate) => candidate.id === id);
     if (failover.kind === 'account') {
       const providerName = provider(failover.providerId)?.name || failover.providerId;
-      toast.info(failover.fromAccount
-        ? t('chat.limitFailover.toast.account', { provider: providerName, from: failover.fromAccount, to: failover.toAccount })
-        : t('chat.limitFailover.toast.accountUnknown', { provider: providerName, to: failover.toAccount }));
+      const account = { provider: providerName, to: failover.toAccount };
+      if (failover.fromAccount) {
+        const from = { ...account, from: failover.fromAccount };
+        toast.info(failover.borrowed ? t('chat.limitFailover.toast.accountBorrowed', from) : t('chat.limitFailover.toast.account', from));
+      } else {
+        toast.info(failover.borrowed ? t('chat.limitFailover.toast.accountBorrowedUnknown', account) : t('chat.limitFailover.toast.accountUnknown', account));
+      }
       return;
     }
     toast.info(t('chat.limitFailover.toast.model', {

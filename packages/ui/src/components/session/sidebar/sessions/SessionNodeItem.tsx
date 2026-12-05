@@ -10,7 +10,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isSessionPinned } from '@/lib/sessionPins';
-import { isLeadSession } from '@/lib/sessionLead';
+import { getLeadAvatar } from '@/lib/sessionLead';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
 import { openGuestSurface } from '@/lib/guests/open-surface';
@@ -284,11 +284,11 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     ? <SessionLeadToggle expanded={isExpanded} alwaysShowActions={alwaysShowActions} onToggle={toggleSubsessions} />
     : null;
   const leadIconClassName = alwaysShowActions ? 'opacity-0' : 'group-hover:opacity-0 group-has-[:focus-visible]:opacity-0';
-  const isLead = isLeadSession(session);
+  const leadAvatar = getLeadAvatar(session);
   const treeSlot = isTwoLineRow
     ? null
-    : isLead
-      ? <SessionLeadSlot chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
+    : leadAvatar
+      ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
       : treeChevron ?? <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />;
 
   const streamingIndicator = isZombie
@@ -329,7 +329,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       project={timelineProject}
       projectLabel={tooltipProjectLabel}
       title={sessionTitle}
-      titleMark={isTwoLineRow && isLead ? <SessionLeadSlot chevron={null} alwaysShowActions={alwaysShowActions} /> : null}
+      titleMark={isTwoLineRow && leadAvatar ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={null} alwaysShowActions={alwaysShowActions} /> : null}
       titleClassName={isRowSelected || (isHighlighted && !repeat)
         ? 'text-interactive-selection-foreground'
         : isHighlighted
@@ -374,6 +374,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                 data-session-row-box=""
                 data-session-scope={selectionScopeKey ?? ''}
                 data-session-archived={archivedBucket ? '1' : '0'}
+                data-theme-part="session-row" data-session-activity={waitingOnUser ? 'waiting' : isStreaming ? 'busy' : isFailed ? 'failed' : 'idle'}
                 aria-current={isActive ? 'page' : showsOpenHiddenSession ? 'true' : undefined}
                 onClick={interactions.handleRowBackgroundClick}
                 style={{ paddingInlineStart: isTwoLineRow ? sessionDetailedRowPaddingLeft(depth) : sessionTreeRowPaddingLeft(depth) }}

@@ -44,7 +44,7 @@ export const settingsDict = {
   'settings.themeImport.empty': '在 Open VSX 中未找到主题。',
   'settings.themeImport.noReadableThemes': '无法读取此扩展包中的任何颜色主题。',
   'settings.themeImport.back': '返回搜索',
-  'settings.themeImport.chooseFile': '选择 JSON 文件',
+  'settings.themeImport.chooseFile': '选择主题文件',
   'settings.themeImport.importSelected': '导入所选变体',
   'settings.themeImport.installed': '已导入',
   'settings.themeImport.partialError': '部分主题无法保存。已成功导入的主题会保留。您可以重试其余变体。',

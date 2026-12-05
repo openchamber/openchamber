@@ -21,7 +21,7 @@ export const settingsDict = {
   'settings.themeImport.empty': 'Open VSX üzerinde tema bulunamadı.',
   'settings.themeImport.noReadableThemes': 'Bu paketteki renk temalarının hiçbiri okunamadı.',
   'settings.themeImport.back': 'Aramaya dön',
-  'settings.themeImport.chooseFile': 'JSON dosyası seç',
+  'settings.themeImport.chooseFile': 'Tema dosyası seç',
   'settings.themeImport.importSelected': 'Seçili varyantları içe aktar',
   'settings.themeImport.installed': 'İçe aktarıldı',
   'settings.themeImport.partialError': 'Bazı temalar kaydedilemedi. Başarılı içe aktarımlar korundu. Kalan varyantları yeniden deneyebilirsiniz.',

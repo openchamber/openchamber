@@ -95,4 +95,12 @@ describe("permission mode cycle", () => {
     expect(nextPermissionMode("ask", false)).toBe("auto")
     expect(nextPermissionMode("auto", false)).toBe("ask")
   })
+
+  test("offers only the modes the administrator's policy allows, and shows another stored mode as ask", () => {
+    expect(nextPermissionMode("ask", true, ["ask", "safety"])).toBe("safety")
+    expect(nextPermissionMode("safety", true, ["ask", "safety"])).toBe("ask")
+    expect(displayedPermissionMode("auto", true, ["ask", "safety"])).toBe("ask")
+    expect(nextPermissionMode("auto", true, ["ask", "safety"])).toBe("safety")
+    expect(nextPermissionMode("ask", false, ["ask", "safety"])).toBe("ask")
+  })
 })

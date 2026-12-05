@@ -14,23 +14,29 @@ type SettingsColorFieldLabels = {
   hex: string;
 };
 
+type SettingsColorPreset = { value: string; paint: string; title: string; label: string };
+
 export const SettingsColorField: React.FC<{
   value: string;
   onChange: (value: string) => void;
   labels: SettingsColorFieldLabels;
   legacyCss?: string | null;
-}> = ({ value, onChange, labels, legacyCss = null }) => {
+  presets?: readonly SettingsColorPreset[];
+  hexAlways?: boolean;
+}> = ({ value, onChange, labels, legacyCss = null, presets, hexAlways = false }) => {
   const selected = value.toLowerCase();
-  const isPreset = COLOR_PRESETS.some((color) => color === selected);
-  const isLegacy = selected !== '' && !isHexColor(selected) && legacyCss !== null;
+  const swatches = presets ?? COLOR_PRESETS.map((color) => ({ value: color, paint: color, title: color, label: labels.swatch(color) }));
+  const isPreset = swatches.some((preset) => preset.value === selected);
+  const isLegacy = selected !== '' && !isPreset && !isHexColor(selected) && legacyCss !== null;
   const isCustom = selected !== '' && !isPreset && !isLegacy;
   const pickerRef = React.useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = React.useState(value);
-  React.useEffect(() => setDraft(value), [value]);
+  const [draft, setDraft] = React.useState(isCustom ? value : '');
+  React.useEffect(() => setDraft(isCustom ? value : ''), [value, isCustom]);
 
   const draftInvalid = draft.trim() !== '' && !isHexColor(draft.trim());
   const commitDraft = () => {
     const next = draft.trim();
+    if (next === '' && !isCustom) return;
     if (next === '' || isHexColor(next)) onChange(next.toLowerCase());
   };
 
@@ -49,16 +55,16 @@ export const SettingsColorField: React.FC<{
       {isLegacy ? (
         <span aria-hidden="true" className={cn(SWATCH_CLASS, SELECTED_CLASS)} style={{ backgroundColor: legacyCss }} />
       ) : null}
-      {COLOR_PRESETS.map((color) => (
+      {swatches.map((preset) => (
         <button
-          key={color}
+          key={preset.value}
           type="button"
-          onClick={() => onChange(color)}
-          aria-pressed={selected === color}
-          className={cn(SWATCH_CLASS, selected === color && SELECTED_CLASS)}
-          style={{ backgroundColor: color }}
-          title={color}
-          aria-label={labels.swatch(color)}
+          onClick={() => onChange(preset.value)}
+          aria-pressed={selected === preset.value}
+          className={cn(SWATCH_CLASS, selected === preset.value && SELECTED_CLASS)}
+          style={{ backgroundColor: preset.paint }}
+          title={preset.title}
+          aria-label={preset.label}
         />
       ))}
       <button
@@ -84,7 +90,7 @@ export const SettingsColorField: React.FC<{
         onChange={(event) => onChange(event.target.value.toLowerCase())}
         className="sr-only"
       />
-      {isCustom ? (
+      {isCustom || hexAlways ? (
         <Input
           value={draft}
           onChange={(event) => setDraft(event.target.value)}

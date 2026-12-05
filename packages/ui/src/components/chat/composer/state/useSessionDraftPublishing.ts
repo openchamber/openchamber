@@ -34,13 +34,13 @@ const signatureOf = (snapshot: Snapshot): string => JSON.stringify([
 
 const hasContent = (snapshot: Snapshot): boolean => Boolean(snapshot.text.trim()) || snapshot.attachments.length > 0;
 
-const publish = (snapshot: Snapshot, hadContent: boolean, onTooLarge: () => void): void => {
+const publish = async (snapshot: Snapshot, hadContent: boolean, onTooLarge: () => void): Promise<void> => {
   const drafts = useSessionDraftsStore.getState();
   if (!hasContent(snapshot) && !hasUnloadedSessionDraftAttachments(snapshot.draftId)) {
-    if (hadContent) void drafts.discard(snapshot.draftId).catch(() => undefined);
+    if (hadContent) await drafts.discard(snapshot.draftId).catch(() => undefined);
     return;
   }
-  void drafts.save(snapshot.draftId, snapshot).catch((error) => {
+  await drafts.save(snapshot.draftId, snapshot).catch((error) => {
     if (error instanceof SessionDraftTooLargeError) onTooLarge();
   });
 };
@@ -67,6 +67,7 @@ export function useSessionDraftPublishing(options: {
   const lastSignatureRef = React.useRef(new Map<string, string>());
   const hadContentRef = React.useRef(new Map<string, boolean>());
   const warnedTooLargeRef = React.useRef(new Set<string>());
+  const pendingWrites = React.useRef(new Set<Promise<void>>());
 
   const flush = React.useCallback(() => {
     const pending = pendingRef.current;
@@ -77,11 +78,13 @@ export function useSessionDraftPublishing(options: {
     const signature = signatureOf(snapshot);
     if (lastSignatureRef.current.get(snapshot.draftId) === signature) return;
     lastSignatureRef.current.set(snapshot.draftId, signature);
-    publish(snapshot, hadContentRef.current.get(snapshot.draftId) === true, () => {
+    const write = publish(snapshot, hadContentRef.current.get(snapshot.draftId) === true, () => {
       if (warnedTooLargeRef.current.has(snapshot.draftId)) return;
       warnedTooLargeRef.current.add(snapshot.draftId);
       toast.info(tRef.current('sessions.sidebar.draft.tooLarge'));
     });
+    pendingWrites.current.add(write);
+    void write.finally(() => pendingWrites.current.delete(write)).catch(() => undefined);
     hadContentRef.current.set(snapshot.draftId, hasContent(snapshot));
   }, []);
 
@@ -110,9 +113,17 @@ export function useSessionDraftPublishing(options: {
     };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('pagehide', flush);
+    const onFlush = (event: Event) => {
+      flush();
+      if (event instanceof CustomEvent && event.detail?.waitUntil instanceof Function) {
+        event.detail.waitUntil(Promise.allSettled([...pendingWrites.current]));
+      }
+    };
+    window.addEventListener('openchamber:flush-persisted-state', onFlush);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', flush);
+      window.removeEventListener('openchamber:flush-persisted-state', onFlush);
     };
   }, [flush]);
 }

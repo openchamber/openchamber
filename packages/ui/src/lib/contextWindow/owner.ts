@@ -7,7 +7,10 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useInputStore } from '@/sync/input-store';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { invokeDesktop, isElectronShell } from '@/lib/desktop';
+import { focusDesktopWindow, invokeDesktop, isElectronShell } from '@/lib/desktop';
+import { focusChatInput } from '@/components/chat/composer/editor/dom';
+import { usePendingComposerReferences } from '@/components/chat/composer/pendingComposerReferences';
+import type { ComposerReference } from '@/components/chat/composer/composerReferences';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -366,6 +369,11 @@ const openSessionForPanel = (message: Extract<ContextWindowMessage, { kind: 'ope
   post({ kind: 'session-opened', ownerId: message.ownerId, requestId: message.requestId, error });
 };
 
+const focusComposerForPanel = (): void => {
+  focusChatInput();
+  if (isElectronShell()) void focusDesktopWindow();
+};
+
 const onPanelGone = (current: Owner): void => {
   current.ready = false;
   waitForPanel(PANEL_REPLY_MS);
@@ -413,6 +421,18 @@ const onMessage = (event: MessageEvent): void => {
     case 'open-session':
       openSessionForPanel(message, detached);
       return;
+    case 'focus-composer':
+      if (detached) focusComposerForPanel();
+      return;
+    case 'pending-text':
+      if (detached) useInputStore.getState().setPendingInputText(message.text, 'append');
+      return;
+    case 'pending-references': {
+      if (!detached) return;
+      // SAFETY: the panel window posts the references its own composer code built (pendingComposerReferences.ts), copied by the channel's structured clone.
+      usePendingComposerReferences.getState().push(message.references as ComposerReference[], message.target);
+      return;
+    }
     case 'prefs': {
       if (!detached) return;
       // SAFETY: the panel window's ui-store storage sends fields it persisted from the same UIStore shape (storage.ts).

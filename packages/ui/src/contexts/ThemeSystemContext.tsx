@@ -10,6 +10,10 @@ import type { Theme, ThemeMode } from '@/types/theme';
 import { isDesktopLocalOriginActive, isDesktopShell as detectDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { setDesktopWindowTheme } from '@/lib/desktopNative';
 import { CSSVariableGenerator } from '@/lib/theme/cssGenerator';
+import { applyThemeBackgroundImage } from '@/lib/theme/themeBackground';
+import { applyThemeLook } from '@/lib/theme/themeLook';
+import { applyThemeFonts } from '@/lib/theme/themeFonts';
+import { isThemePackageSource, sendThemePackage, themePackageError, type ThemePackageSource } from '@/lib/theme/themePackage';
 import { type SettingsSyncedDetail, getSettingsReadRevision, updateDesktopSettings } from '@/lib/persistence';
 import {
   themes,
@@ -358,6 +362,9 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     }
     const restoreTransitions = suppressTransitionsForThemeSwitch();
     cssGenerator.apply(currentTheme);
+    applyThemeLook(currentTheme, (theme) => cssGenerator.generate(theme));
+    applyThemeBackgroundImage(currentTheme, getRuntimeKey());
+    applyThemeFonts(currentTheme, getRuntimeKey());
     applyVSCodeRuntimeClass(isVSCode);
     updateBrowserChrome(currentTheme);
 
@@ -657,7 +664,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     [availableThemes],
   );
 
-  const importTheme = useCallback(async (definition: ThemeDefinition, { activate = true }: { activate?: boolean } = {}): Promise<Theme> => {
+  const importTheme = useCallback(async (source: ThemeDefinition | ThemePackageSource, { activate = true }: { activate?: boolean } = {}): Promise<Theme> => {
     if (isVSCode) throw new ThemeImportError('unsupported');
     const runtimeKey = getRuntimeKey();
     const initialPreferences = preferences;
@@ -665,12 +672,14 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     const importRequest = ++themeImportRequestRef.current;
     let theme: Theme;
     try {
-      const response = await runtimeFetch('/api/config/themes', {
+      const isPackage = isThemePackageSource(source);
+      const response = isPackage ? await sendThemePackage(source) : await runtimeFetch('/api/config/themes', {
         method: 'POST',
         credentials: isDesktopLocalOriginActive() ? 'omit' : 'include',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ theme: definition }),
+        body: JSON.stringify({ theme: source }),
       });
+      if (!response.ok && isPackage) throw await themePackageError(response);
       if (!response.ok) throw new ThemeImportError(response.status === 409 ? 'conflict' : response.status === 413 ? 'size' : 'save');
       const payload = await response.json();
       theme = themeSchema.parse(payload?.theme);

@@ -90,7 +90,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     const column = el('div', 'chat-message-column relative');
     const shell = el('div');
     const width = el('div');
-    const bubble = el('div', undefined, { 'data-user-message-bubble': '' });
+    const bubble = el('div', undefined, { 'data-user-message-bubble': '', 'data-theme-part': 'user-message' });
     bubble.style.backgroundColor = 'var(--chat-user-message-bg)';
     bubble.style.borderRadius = 'var(--radius-xl)';
     bubble.style.borderBottomRightRadius = 'var(--radius-sm)';

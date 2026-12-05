@@ -45,6 +45,11 @@ belong to `../DOCUMENTATION.md`.
   file that enables enterprise mode. Policy polling rewrites managed config
   when its effective value changes, including when the policy file first
   appears.
+- The policy's agent limits (`permissionModes`, `permissionDefaultMode`,
+  `workflows`) apply at every read through `withAgentPolicy`, over the stored
+  settings, which stay untouched so lifting the policy restores the user's
+  choices. They come from the file only, with or without enterprise mode; a
+  broken file allows Ask only, defaults to Ask and turns workflows off.
 - Provider-route matching retains case folding, duplicate separators, escapes,
   MCP OAuth exceptions and refusal of ambiguous paths. MCP integration ids
   contain 16 hexadecimal digits. Credential creation is refused in enterprise

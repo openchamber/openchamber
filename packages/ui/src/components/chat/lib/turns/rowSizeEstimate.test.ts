@@ -6,7 +6,7 @@ import { buildTimelineRows, deepExpansionKey, type TimelineRow } from './timelin
 import type { TimelineEntry } from './timelineEntries';
 import type { ChatMessageEntry } from './types';
 
-const metrics: RowSizeMetrics = { columnWidth: 360, lineHeight: 36, showReasoningTraces: true, collapsibleThinkingBlocks: true };
+const metrics: RowSizeMetrics = { columnWidth: 360, lineHeight: 36, showReasoningTraces: true, collapsibleThinkingBlocks: true, collapsibleUserMessages: true };
 
 const text = (id: string, value: string): TextPart => ({ type: 'text', id, text: value, sessionID: 'session', messageID: 'message', time: { start: 1, end: 2 } });
 const reasoning = (id: string, value: string): ReasoningPart => ({ type: 'reasoning', id, text: value, sessionID: 'session', messageID: 'message', time: { start: 1, end: 2 } });
@@ -70,6 +70,14 @@ test('text grows with its length at the column width', () => {
     // 2000 characters at about 45 a line are some 45 lines of 26 px.
     expect(long - short).toBeGreaterThan(1000);
     expect(long - short).toBeLessThan(1400);
+});
+
+test('a long prompt is as tall as its collapsed text while prompts collapse', () => {
+    const [head] = rowsOf([assistant('answer', [text('done', 'Done.')])], 'A line of a long prompt that wraps on a phone. '.repeat(40));
+    const collapsed = estimateTimelineRowSize(head, metrics)!;
+    const open = estimateTimelineRowSize(head, { ...metrics, collapsibleUserMessages: false })!;
+    expect(collapsed).toBeLessThan(200);
+    expect(open).toBeGreaterThan(collapsed * 3);
 });
 
 test('a prompt with nothing of its own is a thin row', () => {

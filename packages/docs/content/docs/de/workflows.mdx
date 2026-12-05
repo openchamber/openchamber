@@ -1,13 +1,15 @@
 ---
 title: Workflows
-description: Lass einen Agenten eine große Aufgabe auf viele Agenten verteilen, die im Hintergrund laufen.
+description: Skripte, die einen ganzen Ablauf über viele Agenten steuern, auf deine Antworten warten und von selbst starten können.
 ---
 
 # Workflows
 
-Ein Workflow teilt eine große Aufgabe in viele kleine Teile und gibt jedem Teil einen eigenen Agenten. Der Agent in deiner Sitzung schreibt ein kurzes Skript, das festlegt, welche Agenten starten und was jeder gefragt wird. OpenChamber führt das Skript im Hintergrund aus, sodass deine Sitzung frei bleibt, während die Agenten arbeiten. Wenn der Lauf endet, kommt sein Bericht in die Sitzung zurück.
+Ein Workflow ist ein Skript, das einen ganzen Ablauf über viele Agenten steuert. Es legt fest, welche Agenten starten, lässt sie parallel oder in Phasen laufen, gibt weiter, was ein Agent zurückgibt, führt einfache Codeschritte ohne Modell aus und kann anhalten, um dich etwas zu fragen: siehe [Schritte und Fragen im Skript](#schritte-und-fragen-im-skript). Ein gespeicherter Workflow ist eine Datei in deinem Projekt, in `.openchamber/workflows/`, und läuft wieder, wann immer du ihn brauchst. Für eine einmalige Aufgabe kann der Agent in deiner Sitzung auch direkt einen schreiben. Ein Lauf arbeitet im Hintergrund, sodass deine Sitzung frei bleibt, und ein aus einer Sitzung gestarteter Lauf meldet sich am Ende dort zurück.
 
-Workflows passen zu Arbeit mit vielen ähnlichen, voneinander unabhängigen Teilen: ein Review jeder geänderten Datei, ein Audit jeder API-Route, eine Migration über viele Dateien oder eine Recherche, bei der jede Quelle einzeln geprüft wird. Ein einzelnes Feature oder ein paar Schritte gehen in einer Sitzung schneller.
+Ein Lauf kann tagelang auf deine Antwort warten, auch über einen Neustart von OpenChamber hinweg, und macht an derselben Stelle weiter, sobald du am Desktop oder auf dem Handy antwortest. Ein gespeicherter Workflow kann auch von selbst starten: nach Zeitplan, bei einem Ereignis, etwa wenn ein Pull Request gemergt wird oder seine Checks fehlschlagen, oder per Webhook. Über einen Webhook startet ein anderer Dienst wie GitHub, Sentry oder Linear den Workflow, wenn dort etwas passiert, und übergibt die Daten dieses Ereignisses. Siehe [Einen gespeicherten Workflow von selbst starten lassen](#einen-gespeicherten-workflow-von-selbst-starten-lassen) und [Per Webhook starten](#per-webhook-starten).
+
+Workflows passen zu Arbeit mit vielen ähnlichen Teilen, etwa einem Review jeder geänderten Datei, zu Abläufen aus mehreren Schritten mit einer Entscheidung von dir in der Mitte und zu Aufgaben, die sich wiederholen. Ein einzelnes Feature oder ein paar Schritte gehen in einer Sitzung schneller.
 
 ## Einschalten
 

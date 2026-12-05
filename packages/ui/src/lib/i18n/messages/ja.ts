@@ -18,6 +18,7 @@ import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
 import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
@@ -39,6 +40,7 @@ import { receivedPagesI18n } from './received-pages.i18n';
 import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -229,6 +231,7 @@ export const dict: Record<I18nKey, string> = {
   ...uiBlocksI18n.ja,
   ...updateDialogCanaryI18n.ja, ...updateIdleI18n.ja,
   ...aboutReleaseNotesI18n.ja,
+  ...themePackageI18n.ja,
   ...connectionUnavailableI18n.ja,
   ...updateCheckErrorsI18n.ja,
   ...secretRequestI18n.ja,
@@ -250,6 +253,7 @@ export const dict: Record<I18nKey, string> = {
   ...memoryDreamingI18n.ja,
   ...usageToolI18n.ja,
   ...externalOpenCodePluginI18n.ja,
+  ...enterpriseAgentPolicyI18n.ja,
   ...openchamberToolsLayoutI18n.ja,
   ...openchamberToolOutputI18n.ja,
   ...opencodeToolOutputI18n.ja,
@@ -3924,6 +3928,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.dispatchedSession.completedUntitled': 'セッション完了',
   'chat.dispatchedSession.failedUntitled': 'セッション失敗',
   'chat.dispatchedSession.cancelledUntitled': 'セッション停止',
+  'chat.dispatchedSession.waiting': 'セッション待機中: {title}',
+  'chat.dispatchedSession.waitingUntitled': 'セッション待機中',
+  'chat.dispatchedSession.needsDecision': 'セッションに判断が必要: {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': 'セッションに判断が必要',
   'chat.dispatchedSession.showAnswer': '回答を表示',
   'chat.dispatchedSession.hideAnswer': '回答を隠す',
   'chat.dispatchedSession.open': 'セッションを開く',

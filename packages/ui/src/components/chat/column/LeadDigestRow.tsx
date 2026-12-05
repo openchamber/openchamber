@@ -7,14 +7,18 @@ import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
-import { Input } from '@/components/ui/input';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
-import { useI18n } from '@/lib/i18n';
-import { getLeadDigest, type LeadQuestion, type LeadReply } from '@/lib/sessionLead';
+import { useI18n, type I18nKey } from '@/lib/i18n';
+import { answeredQuestionKey, getLeadDigest, type LeadReply } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
 import { useSession } from '@/sync/live-session-hooks';
 import { dismissLeadSuggestions, sendLeadReply } from '@/sync/session-lead';
-import { useLeadReplies, type LeadReplies } from './leadReplies';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { EMPTY_DIGEST_DRAFT, keepDigestItems, sendsOnLastChoice, type DigestDraft } from './leadDigestDraft';
+import { LeadQuestionCard } from './LeadQuestionCard';
+import { useLeadReplies } from './leadReplies';
+import { LeadTrackRow } from './LeadTrackRow';
+import { countTrackStates, useLeadChildren, type LeadChild, type TrackState } from './leadTracks';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
@@ -29,6 +33,15 @@ const relativeTime = (t: Translate, at: number, now: number): string => {
   return t('common.relative.daysAgoShort', { count: Math.floor(hours / 24) });
 };
 
+const STATE_SUMMARY_KEYS = {
+  asksYou: 'chat.leadDigest.summary.asksYou',
+  working: 'chat.leadDigest.summary.working',
+  waiting: 'chat.leadDigest.summary.waiting',
+  needsLead: 'chat.leadDigest.summary.needsLead',
+  failed: 'chat.leadDigest.summary.failed',
+  done: 'chat.leadDigest.summary.done',
+} satisfies Record<TrackState['kind'], I18nKey>;
+
 const SectionTitle: React.FC<{ waiting?: boolean; children: React.ReactNode }> = ({ waiting = false, children }) => (
   <h3 className={cn('typography-micro font-medium', waiting ? 'text-status-warning' : 'text-muted-foreground')}>{children}</h3>
 );
@@ -37,26 +50,7 @@ const ItemText: React.FC<{ text: string }> = ({ text }) => (
   <SimpleMarkdownRenderer content={text} className="typography-meta text-foreground [&_p]:my-0" enableFileReferences={false} />
 );
 
-const DigestList: React.FC<{ title: string; items: string[] }> = ({ title, items }) => {
-  if (items.length === 0) return null;
-  return (
-    <section className="flex flex-col gap-1">
-      <SectionTitle>{title}</SectionTitle>
-      <SimpleMarkdownRenderer
-        content={items.map((item) => `- ${item}`).join('\n')}
-        className="typography-meta text-foreground [&_ul]:my-0 [&_ul]:ps-4"
-        enableFileReferences={false}
-      />
-    </section>
-  );
-};
-
-type DraftAnswer = { answer: string; typed: boolean };
-type Draft = { answers: ReadonlyMap<string, DraftAnswer>; suggestions: ReadonlyMap<string, boolean> };
-
-type DigestDraft = Draft & { digestAt: number; sent: LeadReplies };
-
-const emptyDraft = (digestAt: number): DigestDraft => ({ answers: new Map(), suggestions: new Map(), digestAt, sent: { answers: new Map(), suggestions: new Map() } });
+type Draft = Pick<DigestDraft, 'answers' | 'suggestions'>;
 
 const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V | undefined): Map<string, V> => {
   const next = new Map(map);
@@ -66,61 +60,6 @@ const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V | unde
 };
 
 const merged = <V,>(left: ReadonlyMap<string, V>, right: ReadonlyMap<string, V>) => (right.size === 0 ? left : new Map([...left, ...right]));
-
-const QuestionItem: React.FC<{
-  item: LeadQuestion;
-  sent: string | undefined;
-  draft: DraftAnswer | undefined;
-  disabled: boolean;
-  onPick: (option: string) => void;
-  onType: (text: string) => void;
-  onSubmit: () => void;
-}> = ({ item, sent, draft, disabled, onPick, onType, onSubmit }) => {
-  const { t } = useI18n();
-  const options = item.recommended ? [item.recommended, ...item.options.filter((option) => option !== item.recommended)] : item.options;
-  const picked = draft && !draft.typed ? draft.answer : undefined;
-  return (
-    <li className="flex flex-col gap-1.5" data-lead-question="">
-      <ItemText text={item.question} />
-      {sent !== undefined ? (
-        <p className="typography-micro text-muted-foreground">{t('chat.leadDigest.answered', { answer: sent })}</p>
-      ) : (
-        <>
-          {options.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {options.map((option) => (
-                <Button
-                  key={option}
-                  size="xs"
-                  variant={picked === option ? 'default' : 'chip'}
-                  aria-pressed={picked === option}
-                  disabled={disabled}
-                  onClick={() => onPick(option)}
-                >
-                  {option}
-                  {option === item.recommended ? <span className="font-normal opacity-70">{t('chat.leadDigest.recommended')}</span> : null}
-                </Button>
-              ))}
-            </div>
-          ) : null}
-          <Input
-            inputSize="compact"
-            value={draft?.typed ? draft.answer : ''}
-            disabled={disabled}
-            placeholder={t('chat.leadDigest.ownAnswer')}
-            aria-label={t('chat.leadDigest.ownAnswer')}
-            onChange={(event) => onType(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              onSubmit();
-            }}
-          />
-        </>
-      )}
-    </li>
-  );
-};
 
 const SuggestionItem: React.FC<{
   item: string;
@@ -152,29 +91,42 @@ const SuggestionItem: React.FC<{
 export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: string | undefined }> = ({ sessionId, directory }) => {
   const { t } = useI18n();
   const session = useSession(sessionId, directory);
-  const digest = getLeadDigest(session);
+  const digest = React.useMemo(() => getLeadDigest(session), [session]);
   const now = useMinuteTickerNow(digest !== null);
   const replies = useLeadReplies(sessionId ?? '', directory, digest?.updatedAt ?? Number.POSITIVE_INFINITY);
+  const childIds = React.useMemo(() => (
+    digest ? [...digest.tracks, ...digest.questions].flatMap((item) => (item.sessionId ? [item.sessionId] : [])) : []
+  ), [digest]);
+  const childrenById = useLeadChildren(childIds);
   const popupRef = React.useRef<HTMLDivElement>(null);
   const [open, setOpen] = React.useState(false);
   const [sending, setSending] = React.useState(false);
-  const [stored, setStored] = React.useState<DigestDraft | null>(null);
+  const [stored, setStored] = React.useState<DigestDraft>(EMPTY_DIGEST_DRAFT);
   const sendingRef = React.useRef(false);
   if (!digest || !sessionId || !directory) return null;
 
-  const digestAt = digest.updatedAt;
-  const current = stored?.digestAt === digestAt ? stored : emptyDraft(digestAt);
+  const current = sending ? stored : keepDigestItems(stored, digest.questions, digest.suggestions);
+  if (current !== stored) setStored(current);
   const draft: Draft = current;
   const setDraft = (next: Draft) => setStored({ ...current, ...next });
-  const sentAnswers = merged(replies.answers, current.sent.answers);
-  const sentSuggestions = merged(replies.suggestions, current.sent.suggestions);
+  const sentSuggestions = merged(replies.suggestions, current.sentSuggestions);
 
-  const openQuestions = digest.needsYou.filter((item) => !sentAnswers.has(item.question));
+  const openQuestions = digest.questions.filter((item) => (
+    !current.sentAnswers.has(answeredQuestionKey(item)) && !replies.answered.has(answeredQuestionKey(item)) && !replies.answered.has(item.id) && !replies.answered.has(item.title)
+  ));
   const openSuggestions = digest.suggestions.filter((item) => !sentSuggestions.has(item));
+  const news = digest.news.filter((item) => replies.lastOwnAt === null || item.at > replies.lastOwnAt);
+  if (openQuestions.length + digest.suggestions.length + digest.tracks.length + news.length === 0) return null;
   const replyOf = (next: Draft): LeadReply => ({
-    answers: openQuestions.flatMap(({ question }) => {
-      const answer = next.answers.get(question)?.answer.trim();
-      return answer ? [{ question, answer }] : [];
+    answers: openQuestions.flatMap((item) => {
+      const { id, at, title } = item;
+      const entry = next.answers.get(answeredQuestionKey(item));
+      const note = entry?.note.trim();
+      if (!entry?.pick && !note) return [];
+      const answer: LeadReply['answers'][number] = { id, at, question: title };
+      if (entry?.pick) answer.answer = entry.pick;
+      if (note) answer.note = note;
+      return [answer];
     }),
     suggestions: openSuggestions.flatMap((item) => {
       const accepted = next.suggestions.get(item);
@@ -187,19 +139,15 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   const send = (toSend: LeadReply) => {
     if (sendingRef.current || toSend.answers.length + toSend.suggestions.length === 0) return;
     const finishes = toSend.answers.length === openQuestions.length && toSend.suggestions.length === openSuggestions.length;
+    const answeredKeys = openQuestions.filter((item) => toSend.answers.some(({ id }) => id === item.id)).map(answeredQuestionKey);
     sendingRef.current = true;
     setSending(true);
     void sendLeadReply(sessionId, directory, toSend).then(() => {
-      setStored((latest) => {
-        const base = latest?.digestAt === digestAt ? latest : emptyDraft(digestAt);
-        return {
-          ...base,
-          sent: {
-            answers: new Map([...base.sent.answers, ...toSend.answers.map(({ question, answer }) => [question, answer] as const)]),
-            suggestions: new Map([...base.sent.suggestions, ...toSend.suggestions.map(({ item, accepted }) => [item, accepted] as const)]),
-          },
-        };
-      });
+      setStored((latest) => ({
+        ...latest,
+        sentAnswers: new Set([...latest.sentAnswers, ...answeredKeys]),
+        sentSuggestions: new Map([...latest.sentSuggestions, ...toSend.suggestions.map(({ item, accepted }) => [item, accepted] as const)]),
+      }));
       if (finishes) setOpen(false);
       const declined = toSend.suggestions.filter((entry) => !entry.accepted).map((entry) => entry.item);
       if (declined.length > 0) {
@@ -212,30 +160,37 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
   };
   const decide = (next: Draft) => {
     setDraft(next);
-    const nextReply = replyOf(next);
-    if (nextReply.answers.length === openQuestions.length && nextReply.suggestions.length === openSuggestions.length) send(nextReply);
+    if (sendsOnLastChoice(next, openQuestions.map(answeredQuestionKey), openSuggestions)) send(replyOf(next));
   };
-  const pick = (question: string, option: string) => {
-    const previous = draft.answers.get(question);
-    const unpick = previous?.typed === false && previous.answer === option;
-    decide({ ...draft, answers: withEntry(draft.answers, question, unpick ? undefined : { answer: option, typed: false }) });
+  const pick = (key: string, option: string) => {
+    const previous = draft.answers.get(key);
+    decide({ ...draft, answers: withEntry(draft.answers, key, { ...previous, note: previous?.note ?? '', pick: previous?.pick === option ? undefined : option }) });
   };
-  const typeAnswer = (question: string, text: string) => setDraft({
+  const writeNote = (key: string, change: { note?: string; noteOpen?: boolean }) => setDraft({
     ...draft,
-    answers: withEntry(draft.answers, question, text ? { answer: text, typed: true } : undefined),
+    answers: withEntry(draft.answers, key, { note: '', ...draft.answers.get(key), ...change }),
   });
   const judge = (item: string, accepted: boolean) => decide({
     ...draft,
     suggestions: withEntry(draft.suggestions, item, draft.suggestions.get(item) === accepted ? undefined : accepted),
   });
+  const openChild = (child: LeadChild) => {
+    setOpen(false);
+    useSessionUIStore.getState().setCurrentSession(child.session.id, child.session.directory ?? null);
+  };
 
   const waiting = openQuestions.length;
-  const summary = (digest.now[0] ?? digest.news[0] ?? digest.needsYou[0]?.question ?? digest.suggestions[0] ?? '').replace(/`/g, '');
+  const stateSummary = countTrackStates(digest.tracks.map((track) => (track.sessionId ? childrenById.get(track.sessionId)?.state : null)))
+    .map(({ kind, count }) => t(STATE_SUMMARY_KEYS[kind], { count }))
+    .join(', ');
+  const [firstTrack] = digest.tracks;
+  const firstLine = firstTrack ? [firstTrack.title, firstTrack.line].filter(Boolean).join(': ') : undefined;
+  const summary = stateSummary || (firstLine ?? news[0]?.text ?? openQuestions[0]?.title ?? digest.suggestions[0] ?? '').replace(/`/g, '');
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         data-lead-digest=""
-        className="group/digest relative z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1.5 bg-background px-4 text-start typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
+        className="group/digest relative z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1.5 px-4 text-start typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none"
       >
         <Icon name="arrow-right-s" className="size-3.5 shrink-0 transition-transform group-data-[popup-open]/digest:rotate-90 rtl:group-data-[popup-open]/digest:-rotate-90" />
         {waiting > 0 ? (
@@ -255,22 +210,27 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
             className={cn(dropdownMenuPopupClass, 'data-[starting-style]:scale-[0.98] data-[ending-style]:scale-[0.98] [&:not([data-ending-style])]:duration-150 flex max-h-[min(60vh,var(--available-height))] w-[calc(var(--anchor-width)-1.5rem)] flex-col focus-visible:outline-none')}
           >
             <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3">
-              {digest.needsYou.length > 0 ? (
-                <section className="flex flex-col gap-1">
-                  <SectionTitle waiting={waiting > 0}>{t('chat.leadDigest.needsYou')}</SectionTitle>
-                  <ul className="flex flex-col gap-3">
-                    {digest.needsYou.map((item) => (
-                      <QuestionItem
-                        key={item.question}
-                        item={item}
-                        sent={sentAnswers.get(item.question)}
-                        draft={draft.answers.get(item.question)}
-                        disabled={sending}
-                        onPick={(option) => pick(item.question, option)}
-                        onType={(text) => typeAnswer(item.question, text)}
-                        onSubmit={() => send(reply)}
-                      />
-                    ))}
+              {openQuestions.length > 0 ? (
+                <section className="flex flex-col gap-1.5">
+                  <SectionTitle waiting>{t('chat.leadDigest.needsYou')}</SectionTitle>
+                  <ul className="flex flex-col gap-2">
+                    {openQuestions.map((item) => {
+                      const key = answeredQuestionKey(item);
+                      return (
+                        <LeadQuestionCard
+                          key={key}
+                          item={item}
+                          origin={item.sessionId ? childrenById.get(item.sessionId)?.session.title : undefined}
+                          age={relativeTime(t, item.at, now)}
+                          draft={draft.answers.get(key)}
+                          disabled={sending}
+                          onPick={(option) => pick(key, option)}
+                          onNote={(note) => writeNote(key, { note })}
+                          onOpenNote={() => writeNote(key, { noteOpen: true })}
+                          onAnswerWithNote={() => send(reply)}
+                        />
+                      );
+                    })}
                   </ul>
                 </section>
               ) : null}
@@ -291,8 +251,32 @@ export const LeadDigestRow: React.FC<{ sessionId: string | null; directory: stri
                   </ul>
                 </section>
               ) : null}
-              <DigestList title={t('chat.leadDigest.news')} items={digest.news} />
-              <DigestList title={t('chat.leadDigest.now')} items={digest.now} />
+              {digest.tracks.length > 0 ? (
+                <section className="flex flex-col gap-1">
+                  <SectionTitle>{t('chat.leadDigest.now')}</SectionTitle>
+                  <ul className="-mx-2 flex flex-col">
+                    {digest.tracks.map((track) => (
+                      <LeadTrackRow
+                        key={track.id}
+                        track={track}
+                        child={track.sessionId ? childrenById.get(track.sessionId) : undefined}
+                        now={now}
+                        onOpen={openChild}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              {news.length > 0 ? (
+                <section className="flex flex-col gap-1">
+                  <SectionTitle>{t('chat.leadDigest.news')}</SectionTitle>
+                  <SimpleMarkdownRenderer
+                    content={news.map((item) => `- ${item.text}`).join('\n')}
+                    className="typography-meta text-foreground [&_ul]:my-0 [&_ul]:ps-4"
+                    enableFileReferences={false}
+                  />
+                </section>
+              ) : null}
             </div>
             {openQuestions.length + openSuggestions.length > 0 ? (
               <div className="flex shrink-0 justify-end border-t border-[var(--interactive-border)] px-4 py-2">

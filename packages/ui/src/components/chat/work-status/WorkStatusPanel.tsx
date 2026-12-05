@@ -119,6 +119,7 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
   return (
     <aside
       ref={overlayRef}
+      data-theme-part="work-status"
       aria-label={t('chat.workStatus.ariaLabel')}
       aria-hidden={!interactive}
       inert={!interactive}
@@ -126,7 +127,7 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
         'relative flex shrink-0 flex-col self-start overflow-hidden',
         overlay
           ? 'absolute inset-e-3 top-3 z-30 max-h-[calc(100%-1.5rem)] rounded-xl'
-          : 'mb-2 ms-1 me-1.5 max-h-[calc(100%-0.5rem)] rounded-[10px] bg-background',
+          : 'mb-2 ms-1 me-1.5 max-h-[calc(100%-0.5rem)] rounded-[calc(10px*var(--oc-corners,1))] bg-background',
         'motion-reduce:transition-none',
         'oc-panel-edge',
       )}

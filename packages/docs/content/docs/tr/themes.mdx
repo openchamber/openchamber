@@ -1,23 +1,44 @@
 ---
 title: Temalar
-description: OpenChamber'ı yerleşik ve kullanıcı tanımlı temalarla özelleştirin.
+description: OpenChamber'ı yerleşik temalarla ve kendi temalarınızla özelleştirin.
 ---
 
 # Temalar
 
-OpenChamber yerleşik temaları ve özel tema JSON dosyalarını destekler.
+OpenChamber yerleşik temalarla gelir, VS Code temalarını içe aktarır ve kendi yaptığınız ya da başkasından aldığınız temaları yükler. Bir tema seçmek için **Ayarlar → Görünüm** sayfasını kullanın. VS Code eklentisi ise VS Code'un kendi temasını izler.
+
+## Tema dosyası yükleme
+
+Paylaşılan bir tema, temayı resmi ve yazı tipleriyle birlikte içeren tek bir `.octheme` dosyası olarak gelir. Yüklemek için:
+
+- dosyayı **Ayarlar → Görünüm** içindeki tema listesine bırakın, ya da
+- **Temalara göz at** penceresini açın, **Tema dosyası seç** düğmesine basın ve dosyayı seçin.
+
+Bir web sitesindeki yükleme düğmesi masaüstü uygulamasını açar, uygulama da yüklemeden önce onay ister. Yükleme bağlantıları yalnızca `openchamber.dev` üzerindeki temalar için çalışır.
+
+Tema yüklendikten sonra OpenChamber ona geçer. Aynı kimliğe sahip bir tema zaten yüklüyse, onu değiştirmeden önce sorar.
+
+## Temanızı paylaşma
+
+**Ayarlar → Görünüm** içinde temalarınızdan birinin yanındaki indirme düğmesi, temayı resmi ve yazı tipleriyle birlikte bir `.octheme` dosyası olarak kaydeder. Bu dosyayı istediğiniz kişiye gönderin, o da yukarıda anlatıldığı gibi yükler.
+
+Yanındaki çöp kutusu düğmesi temayı, dosyasıyla gelen resim ve yazı tipleriyle birlikte siler.
 
 ## VS Code teması içe aktarma
 
-Open VSX üzerinde arama yapmak için **Ayarlar → Görünüm → VS Code teması içe aktar** yolunu açın. Sonuçlar simge, ad ve yazarı gösterir. Bir paket seçin, renk önizlemelerini karşılaştırın ve istediğiniz varyantları içe aktarın. Toplu içe aktarma mevcut temayı korur. Yalnızca Microsoft Marketplace üzerinde yayımlanan temalar Open VSX üzerinde bulunmayabilir.
+Open VSX üzerinde arama yapmak için **Ayarlar → Görünüm → Temalara göz at** yolunu açın. Sonuçlar simge, ad ve yazarı gösterir. Bir paket seçin, renk önizlemelerini karşılaştırın ve istediğiniz varyantları içe aktarın. Toplu içe aktarma mevcut temayı korur. Open VSX ayrı bir katalogdur; yalnızca Microsoft Marketplace üzerinde yayımlanan temalar görünmeyebilir.
 
-En fazla 512 KiB boyutunda yerel bir `.json` veya `.jsonc` için **JSON dosyası seç** düğmesini kullanın. Masaüstünde varsa `~/.vscode/extensions` klasörü açılır. Dosya içe aktarma arayüz, sözdizimi ve diff renklerini dönüştürüp temayı etkinleştirir. İçe aktarılan temanın yanındaki çöp kutusu temayı bağlı sunucudan siler. Seçili tema silinirse o modun varsayılan temasına dönülür.
+**Tema dosyası seç** ayrıca 512 KiB'a kadar yerel bir VS Code `.json` veya `.jsonc` dosyasını da kabul eder. Masaüstünde, varsa yerel `~/.vscode/extensions` klasörü açılır. OpenChamber arayüz, genel sözdizimi ve diff renklerini dönüştürür, ardından dosyadaki temayı ve açık ya da koyu modunu seçer. Seçili bir temayı silmek o modun varsayılan temasını geri getirir.
 
-Tema, masaüstü veya mobil uygulamadan içe aktarıldığında da bağlı OpenChamber sunucusuna kaydedilir. Aynı dosyayı yeniden içe aktarmak kopya oluşturmaz ve sunucuda düzenlenmiş bir temanın üzerine yazmaz. VS Code uzantısı ise VS Code'un kendi temasını kullanır.
+Tema, masaüstü veya mobilden içe aktarırken de bağlı OpenChamber sunucusuna kaydedilir. Aynı dosyayı yeniden içe aktarmak kopya oluşturmaz ve sunucuda düzenlenmiş bir temanın üzerine yazmaz.
 
-Dosya `include` kullanıyorsa veya ayrı bir token dosyasına başvuruyorsa VS Code komut paletinde **Developer: Generate Color Theme From Current Settings** komutunu çalıştırıp oluşturulan JSON dosyasını içe aktarın.
+Dosya `include` kullanıyorsa veya ayrı bir token dosyasına başvuruyorsa, VS Code komut paletinde **Developer: Generate Color Theme From Current Settings** komutunu çalıştırın ve oluşturulan JSON dosyasını içe aktarın.
 
-## Özel tema ekleme
+## Kendi temanızı oluşturma
+
+En hızlı yol bir ajandan istemektir: sohbete `/new-theme` yazıp ne istediğinizi ekleyin, örneğin `/new-theme sohbetin arkasında ~/Pictures/forest.jpg olan sıcak koyu tema`. Ajan temayı tema klasörünüze yazar. Temayı **Ayarlar → Görünüm** içinden seçin; sonraki düzenlemeleri anında uygulanır.
+
+Elle yazmak için:
 
 1. Tema dizinini oluşturun:
 
@@ -25,16 +46,112 @@ Dosya `include` kullanıyorsa veya ayrı bir token dosyasına başvuruyorsa VS C
 mkdir -p ~/.config/openchamber/themes
 ```
 
-2. JSON dosyanızı bu dizine ekleyin, örneğin `my-theme.json`.
-3. OpenChamber'ı açın, sonra **Settings -> Theme -> Reload themes** yoluna gidin.
-4. Temanızı açılır menüden seçin. Hemen uygulanır.
+2. Bir [yerleşik tema JSON dosyasını](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes) ya da [başlangıç örneğini](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme) bu dizine `my-theme.json` olarak kopyalayın. Benzersiz bir `metadata.id` ve kendi `metadata.name` değerinizi verin, ardından renkleri düzenleyin.
+3. **Ayarlar → Görünüm** sayfasını açın. OpenChamber yeni dosyayı birkaç saniye içinde algılar.
+4. Listeden temanızı seçin. Hemen uygulanır.
+
+Kaydedilen düzenlemeler de aynı şekilde, açık olan her pencerede görünür. Açık/koyu bir çift için farklı kimliklere sahip iki dosya oluşturun ve `metadata.variant` değerini `light` veya `dark` yapın.
+
+Arka planlar, gövde metni ve vurgu rengiyle başlayın. Kenarlıkları ve seçili satırları sade tutun, satır içi koda da kendine ait okunaklı bir renk verin. Paletinizi sohbette, ayarlarda ve diff'lerde kontrol edin. Renkleriniz yazdığınız gibi kullanılır; VS Code içe aktarmalarında yapılan otomatik ayarlamalar bu dosyalarda çalışmaz.
+
+## Arka plan, köşeler ve bölümler
+
+Bir tema dosyası renklerden fazlasını yapabilir. İçindeki her şey OpenChamber'ın web, masaüstü ve mobilde kendisinin uyguladığı bir değerdir; tema CSS ya da kod içermez.
+
+### Arka plan resmi
+
+Resmi (PNG, JPEG veya WebP, en fazla 16 MB) tema dosyasının yanına koyun ve adını `background` içinde verin:
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+Paneller açılıp kapanırken resim sohbetin arkasında yerinde durur. 0 ile 1 arasındaki `dim`, metin okunur kalsın diye resmi `dimColor` ile karartır (siz belirtmezseniz sohbetin arka plan rengi). `fit`; `cover`, `contain` veya `tile` alır, `position` ise `center`, `top`, `bottom`, `left`, `right` ya da `top-left` gibi bir köşe alır. Üste `grid` çizgilerinden veya `dots` noktalarından bir `pattern` gelebilir, isterseniz hiç resim olmadan da:
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### Köşeler
+
+`"corners": 0` tüm köşeleri keskin yapar, `1` OpenChamber'ın kendi köşelerini korur, `2` ise onları iki kat yuvarlak yapar.
+
+### Bölümler
+
+`parts`, uygulamanın bölümleri için seçenekleri ayarlar:
+
+| Bölüm | Seçenekler |
+|---|---|
+| `header` | Sohbetin üstündeki çubuğun `background` değeri |
+| `iconRail` | Pencere kenarındaki panel simgelerinin `background` değeri |
+| `sidebar` | `background`, sohbete bakan taraftaki `edge` |
+| `chat` | Sohbet sütununun `background` değeri |
+| `contextPanel` | Yan veya alt panelin `background` değeri |
+| `workStatus` | Sohbetin yanındaki çalışma durumu panelinin `background` değeri |
+| `userMessage` | `background`, `foreground`, `border`, `accentEdge`, `corners` (`round` veya `square`) |
+| `composer` | `background`, `border`, `shadow`, ve yazarken `focusBorderColor` ile `focusShadow` |
+| `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge` ve `busy`, `waiting` ya da `failed` durumundaki satırların görünümü |
+
+Örneğin parlayan bir mesaj kutusu ve parlak kenarlı mesajlar:
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+[Tam biçim başvurusu](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts) her seçeneği değerleriyle listeler.
+
+### Uygulamanın ne yaptığına tepki verme
+
+`states`, bir durum sürdüğü sürece temayı değiştirir:
+
+| Grup | Durumlar |
+|---|---|
+| `activity` | Açık oturum: ajan çalışırken `busy`, bir izin isteği ya da soru sizi beklerken `waiting`, hatayla biten bir çalıştırmadan sonra `failed`, diğer durumlarda `idle` |
+| `agent` | Mesaj kutusunda seçili ajan, örneğin `build` veya `plan` |
+| `daypart` | Yerel saatinize göre 5:00'ten itibaren `morning`, 12:00'den itibaren `day`, 17:00'den itibaren `evening`, 22:00'den itibaren `night` |
+
+Her durum renkleri, arka planın `dim` ve `pattern` değerlerini ve bölüm seçeneklerini değiştirebilir. Bu örnek, ajan çalışırken mesaj kutusunu renklendirir ve geceleri resmi karartır:
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### Yazı tipleri
+
+Bir tema en fazla iki yazı tipi dosyası getirebilir (WOFF2, WOFF, TTF veya OTF, her biri en fazla 8 MB). Bunları tema dosyasının yanına koyun ve `fontFiles` içinde adlandırın; arayüz için `ui`, kod için `code`:
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+Bunlar arayüz ve kod yazı tipleri olur; ancak **Ayarlar → Görünüm** içinde bir yazı tipi seçtiyseniz o önceliklidir. Temayı başkalarına göndermeden önce yazı tipinin lisansının paylaşmaya izin verdiğini kontrol edin.
+
+Bir seçenek hiçbir şey yapmıyor gibi görünüyorsa adını ve değerini kontrol edin: OpenChamber kullanamadığı bir değeri atlar ve temanın geri kalanını uygular.
 
 ## Tema konumu
 
 - macOS/Linux: `~/.config/openchamber/themes/`
 
+Bu klasör, OpenChamber sunucunuzun çalıştığı makinededir. Uzak bir sunucuya bağlanıyorsanız dosyaları oraya kaydedin. Özel bir OpenChamber veri dizini kendi `themes` klasörünü kullanır.
+
 ## Tam JSON biçimi başvurusu
 
-Ana depo dokümanlarındaki tam biçim kılavuzunu kullanın:
+Ana depo belgelerindeki tam biçim kılavuzunu kullanın:
 
 - [`docs/CUSTOM_THEMES.md`](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md)

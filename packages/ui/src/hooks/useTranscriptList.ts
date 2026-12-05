@@ -4,6 +4,7 @@ import React from 'react';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 import { useTranscriptSelectionHold } from '@/hooks/useTranscriptSelectionHold';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { useUIStore } from '@/stores/useUIStore';
 import type { TimelineRow } from '@/components/chat/lib/turns/timelineRows';
 import type { ListMetrics } from '@/components/chat/timeline/types';
 import type { TimelineRowContextValue } from '@/components/chat/timeline/timelineRowContext';
@@ -72,8 +73,13 @@ export const useTranscriptList = ({
 
     const endPinningReleasedRef = React.useRef(endPinningReleased);
     endPinningReleasedRef.current = endPinningReleased;
-    const sizeMetricsRef = React.useRef({ showReasoningTraces, collapsibleThinkingBlocks });
-    sizeMetricsRef.current = { showReasoningTraces, collapsibleThinkingBlocks };
+    const releasedAheadRef = React.useRef(false);
+    React.useLayoutEffect(() => {
+        releasedAheadRef.current = false;
+    }, [endPinningReleased]);
+    const collapsibleUserMessages = useUIStore((state) => state.collapsibleUserMessages);
+    const sizeMetricsRef = React.useRef({ showReasoningTraces, collapsibleThinkingBlocks, collapsibleUserMessages });
+    sizeMetricsRef.current = { showReasoningTraces, collapsibleThinkingBlocks, collapsibleUserMessages };
     const reportAtEnd = useStableEvent((isAtEnd: boolean) => onIsAtEndChange?.(isAtEnd));
     const reportMetrics = useStableEvent((metrics: ListMetrics) => onListMetricsChange?.(metrics));
     const reportData = useStableEvent(() => onTimelineDataChange?.());
@@ -104,6 +110,7 @@ export const useTranscriptList = ({
     React.useLayoutEffect(() => {
         if (!scroller || !header || !list || !footer) return;
         let engine = engineRef.current;
+        const created = !engine;
         if (!engine) {
             engine = new TranscriptList({
                 scroller,
@@ -112,7 +119,7 @@ export const useTranscriptList = ({
                 footer,
                 memoryScope: `${getRuntimeKey()}\u0000${sessionKey}`,
                 renderer: rendererRef.current ??= new NativeRowRenderer(hub, environmentRef.current.rowContext, environmentRef.current.nativeContext),
-                sizeAnchoring: () => endPinningReleasedRef.current,
+                sizeAnchoring: () => endPinningReleasedRef.current || releasedAheadRef.current,
                 onTotalSize: () => {},
                 onIsAtEndChange: reportAtEnd,
                 onMetricsChange: reportMetrics,
@@ -121,27 +128,38 @@ export const useTranscriptList = ({
                 rowsMoving: () => isFoldMotionRunning(scroller),
             });
             engineRef.current = engine;
-            const created = engine;
+            const built = engine;
             listRef.current = {
-                getState: () => created.getState(),
+                getState: () => built.getState(),
                 getScrollableNode: () => scroller,
                 rows: () => rowsRef.current.rows,
-                scrollToEnd: (options) => created.scrollToEnd(options?.animated === true),
-                scrollToOffset: ({ offset, animated }) => created.scrollToOffset(offset, animated === true),
-                scrollToIndex: ({ index, animated, viewPosition, viewOffset }) => created.scrollToIndex(index, { animated, viewPosition, viewOffset }),
+                resumeEnd: () => {
+                    releasedAheadRef.current = false;
+                },
+                releaseEnd: () => {
+                    if (endPinningReleasedRef.current || releasedAheadRef.current) return;
+                    releasedAheadRef.current = true;
+                    built.takeAnchor();
+                },
+                scrollToEnd: (options) => built.scrollToEnd(options?.animated === true),
+                scrollToOffset: ({ offset, animated }) => built.scrollToOffset(offset, animated === true),
+                scrollToIndex: ({ index, animated, viewPosition, viewOffset }) => built.scrollToIndex(index, { animated, viewPosition, viewOffset }),
             };
             engine.setRows(rowsRef.current.rows, rowsRef.current.stickyRowIndices);
-            reportData();
         }
         engine.connect();
         const disconnectBlur = connectCodeActionBlur(scroller);
         const connected = engine;
+        const settleAnchor = () => connected.settleAnchor();
+        scroller.addEventListener('pointerdown', settleAnchor, { capture: true, passive: true });
         hub.setRowHolder((anchor) => {
             const key = connected.rowKeyOfNode(anchor);
             return key === null ? () => {} : connected.hold([key]);
         });
         registerList?.(listRef.current);
+        if (created) reportData();
         return () => {
+            scroller.removeEventListener('pointerdown', settleAnchor, { capture: true });
             disconnectBlur();
             hub.setRowHolder(null);
             engine.disconnect();

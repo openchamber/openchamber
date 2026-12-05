@@ -1,13 +1,15 @@
 ---
 title: Workflowy
-description: Pozwól agentowi rozdzielić duże zadanie między wielu agentów, którzy pracują w tle.
+description: Skrypty, które prowadzą cały proces przez wielu agentów, czekają na Twoje odpowiedzi i mogą uruchamiać się same.
 ---
 
 # Workflowy
 
-Workflow dzieli duże zadanie na wiele małych części i każdej z nich daje osobnego agenta. Agent w Twojej sesji pisze krótki skrypt, który określa, jakich agentów uruchomić i o co zapytać każdego z nich. OpenChamber wykonuje skrypt w tle, więc sesja pozostaje wolna, gdy agenci pracują. Po zakończeniu uruchomienia raport wraca do sesji.
+Workflow to skrypt, który prowadzi cały proces przez wielu agentów. Decyduje, jakich agentów uruchomić, uruchamia ich równolegle albo fazami, przekazuje następnemu to, co zwrócił poprzedni agent, wykonuje kroki zwykłego kodu bez modelu i może się zatrzymać, żeby Cię o coś zapytać: zobacz [Kroki i pytania w skrypcie](#kroki-i-pytania-w-skrypcie). Zapisany workflow to plik w Twoim projekcie, w `.openchamber/workflows/`, i uruchamia się ponownie, kiedy tylko go potrzebujesz. Do jednorazowego zadania agent w Twojej sesji może też napisać workflow na bieżąco. Uruchomienie pracuje w tle, więc sesja pozostaje wolna, a uruchomienie wystartowane z sesji po zakończeniu wysyła do niej raport.
 
-Workflowy pasują do pracy złożonej z wielu podobnych, niezależnych części: przeglądu każdego zmienionego pliku, audytu każdej trasy API, migracji obejmującej wiele plików albo researchu, w którym każde źródło jest sprawdzane osobno. Pojedyncza funkcja albo kilka kroków szybciej idzie w jednej sesji.
+Uruchomienie może czekać na Twoją odpowiedź całymi dniami, także po restarcie OpenChamber, i wznawia się w tym samym miejscu, gdy tylko odpowiesz na komputerze albo na telefonie. Zapisany workflow może też uruchamiać się sam: według harmonogramu, po zdarzeniu, takim jak scalenie pull requesta albo niepowodzenie jego checków, lub z webhooka. Webhook pozwala innej usłudze, na przykład GitHubowi, Sentry albo Linearowi, uruchomić workflow, gdy coś się tam wydarzy, i przekazuje mu dane tego zdarzenia. Zobacz [Zapisany workflow, który uruchamia się sam](#zapisany-workflow-który-uruchamia-się-sam) i [Uruchamianie webhookiem](#uruchamianie-webhookiem).
+
+Workflowy pasują do pracy złożonej z wielu podobnych części, na przykład przeglądu każdego zmienionego pliku, do procesów z kilku kroków, w których w połowie potrzebna jest Twoja decyzja, i do zadań, które się powtarzają. Pojedyncza funkcja albo kilka kroków szybciej idzie w jednej sesji.
 
 ## Włączanie
 

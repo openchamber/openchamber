@@ -5,19 +5,40 @@ description: Dostosuj OpenChamber za pomocą wbudowanych i własnych motywów.
 
 # Motywy
 
-OpenChamber obsługuje wbudowane motywy oraz własne pliki JSON z motywami.
+OpenChamber ma wbudowane motywy, importuje motywy VS Code i wczytuje motywy, które tworzysz sam albo dostajesz od kogoś innego. Wybierz motyw w **Ustawienia → Wygląd**. Rozszerzenie VS Code korzysta natomiast z motywu samego VS Code.
 
-## Importuj motyw VS Code
+## Instalowanie pliku motywu
 
-Otwórz **Ustawienia → Wygląd → Importuj motyw VS Code**, aby wyszukać motywy w Open VSX. Wyniki pokazują ikonę, nazwę i autora. Wybierz pakiet, porównaj podglądy kolorów i zaimportuj wybrane warianty. Import zbiorczy zachowuje bieżący motyw. Motywy dostępne tylko w Microsoft Marketplace mogą być nieobecne w Open VSX.
+Udostępniony motyw przychodzi jako jeden plik `.octheme`, który zawiera motyw razem z obrazem i czcionkami. Aby go zainstalować:
 
-Użyj **Wybierz plik JSON** dla lokalnego pliku `.json` lub `.jsonc` do 512 KiB. Aplikacja desktopowa otwiera `~/.vscode/extensions`, jeśli katalog istnieje. Import przekształca kolory interfejsu, składni i diff oraz aktywuje motyw pliku. Kosz obok zaimportowanego motywu usuwa go z połączonego serwera. Usunięcie wybranego motywu przywraca domyślny motyw danego trybu.
+- upuść plik na listę motywów w **Ustawienia → Wygląd** albo
+- otwórz **Przeglądaj motywy**, kliknij **Wybierz plik motywu** i wskaż plik.
 
-Motyw jest zapisywany na połączonym serwerze OpenChamber, również przy imporcie z aplikacji desktopowej lub mobilnej. Ponowny import tego samego pliku nie tworzy duplikatu ani nie nadpisuje motywu zmienionego na serwerze. Rozszerzenie VS Code korzysta z motywu samego VS Code.
+Na stronie internetowej przycisk instalacji otwiera aplikację desktopową, która pyta o zgodę przed instalacją. Linki instalacyjne działają tylko dla motywów z `openchamber.dev`.
+
+Po instalacji OpenChamber przełącza się na nowy motyw. Jeśli motyw o tym samym ID jest już zainstalowany, OpenChamber pyta przed jego zastąpieniem.
+
+## Udostępnianie własnego motywu
+
+Przycisk pobierania obok jednego z Twoich motywów w **Ustawienia → Wygląd** zapisuje go jako plik `.octheme`, razem z obrazem i czcionkami. Wyślij ten plik komu chcesz, a ta osoba zainstaluje go w sposób opisany wyżej.
+
+Przycisk kosza obok usuwa motyw razem z obrazem i czcionkami, które przyszły z jego plikiem.
+
+## Importowanie motywu VS Code
+
+Otwórz **Ustawienia → Wygląd → Przeglądaj motywy**, aby wyszukać motywy w Open VSX. Wyniki pokazują ikonę, nazwę i autora. Wybierz pakiet, porównaj podglądy kolorów i zaimportuj wybrane warianty. Import zbiorczy zachowuje bieżący motyw. Open VSX to osobny katalog, więc motywy opublikowane tylko w Microsoft Marketplace mogą się nie pojawić.
+
+**Wybierz plik motywu** przyjmuje też lokalny plik VS Code `.json` lub `.jsonc` do 512 KiB. Aplikacja desktopowa otwiera lokalny folder `~/.vscode/extensions`, jeśli istnieje. OpenChamber konwertuje kolory interfejsu, ogólnej składni i diffów, a potem wybiera motyw z pliku i jego tryb jasny lub ciemny. Usunięcie wybranego motywu przywraca motyw domyślny dla tego trybu.
+
+Motyw jest zapisywany na podłączonym serwerze OpenChamber, także przy imporcie z aplikacji desktopowej lub mobilnej. Ponowny import tego samego pliku nie tworzy duplikatu i nie nadpisuje motywu edytowanego na serwerze.
 
 Jeśli plik używa `include` lub odwołuje się do osobnego pliku tokenów, uruchom **Developer: Generate Color Theme From Current Settings** w palecie poleceń VS Code i zaimportuj wygenerowany JSON.
 
-## Dodaj własny motyw
+## Tworzenie własnego motywu
+
+Najszybciej poprosić agenta: wpisz na czacie `/new-theme` i opisz, czego chcesz, na przykład `/new-theme ciepły ciemny motyw z ~/Pictures/forest.jpg za czatem`. Agent zapisze motyw w Twoim folderze motywów. Wybierz go w **Ustawienia → Wygląd**, a jego późniejsze zmiany będą widoczne od razu.
+
+Aby napisać motyw ręcznie:
 
 1. Utwórz katalog motywów:
 
@@ -25,16 +46,112 @@ Jeśli plik używa `include` lub odwołuje się do osobnego pliku tokenów, uruc
 mkdir -p ~/.config/openchamber/themes
 ```
 
-2. Dodaj swój plik JSON do tego katalogu (na przykład `my-theme.json`).
-3. Otwórz OpenChamber, a następnie przejdź do **Settings -> Theme -> Reload themes**.
-4. Wybierz swój motyw z listy rozwijanej. Zostanie zastosowany od razu.
+2. Skopiuj do tego katalogu [JSON wbudowanego motywu](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes) albo [przykład startowy](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme) jako `my-theme.json`. Nadaj mu unikalne `metadata.id` i własne `metadata.name`, a potem zmień kolory.
+3. Otwórz **Ustawienia → Wygląd**. OpenChamber wykryje nowy plik w ciągu kilku sekund.
+4. Wybierz swój motyw z listy. Zostanie zastosowany od razu.
+
+Zapisane zmiany pojawiają się w ten sam sposób, w każdym otwartym oknie. Aby utworzyć parę jasną i ciemną, przygotuj dwa pliki z różnymi ID i ustaw `metadata.variant` na `light` lub `dark`.
+
+Zacznij od teł, tekstu głównego i koloru akcentu. Obramowania i zaznaczone wiersze niech będą stonowane, a kod w tekście niech ma własny, czytelny kolor. Sprawdź paletę na czacie, w ustawieniach i w diffach. Twoje kolory są używane dokładnie tak, jak je zapiszesz; automatyczne korekty stosowane przy imporcie z VS Code nie działają na tych plikach.
+
+## Tło, rogi i części
+
+Plik motywu potrafi więcej niż kolory. Wszystko w nim to wartości, które OpenChamber stosuje sam, w przeglądarce, na komputerze i na telefonie; motyw nie zawiera CSS ani kodu.
+
+### Obraz tła
+
+Umieść obraz (PNG, JPEG lub WebP, do 16 MB) obok pliku motywu i podaj jego nazwę w `background`:
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+Obraz stoi w miejscu za czatem, gdy panele się otwierają i zamykają. `dim`, od 0 do 1, przyciemnia go kolorem `dimColor` (kolorem tła czatu, jeśli nie podasz innego), żeby tekst był czytelny. `fit` przyjmuje `cover`, `contain` lub `tile`, a `position` przyjmuje `center`, `top`, `bottom`, `left`, `right` albo róg, np. `top-left`. Na wierzch można dodać `pattern` z linii `grid` lub `dots`, nawet bez obrazu:
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### Rogi
+
+`"corners": 0` robi wszystkie rogi kwadratowe, `1` zostawia rogi OpenChamber, a `2` zaokrągla je dwa razy mocniej.
+
+### Części
+
+`parts` ustawia opcje dla części aplikacji:
+
+| Część | Opcje |
+|---|---|
+| `header` | `background` paska nad czatem |
+| `iconRail` | `background` ikon paneli przy krawędzi okna |
+| `sidebar` | `background`, `edge` po stronie czatu |
+| `chat` | `background` kolumny czatu |
+| `contextPanel` | `background` panelu bocznego lub dolnego |
+| `workStatus` | `background` panelu stanu pracy obok czatu |
+| `userMessage` | `background`, `foreground`, `border`, `accentEdge`, `corners` (`round` lub `square`) |
+| `composer` | `background`, `border`, `shadow` oraz `focusBorderColor` i `focusShadow` podczas pisania |
+| `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge` i wygląd wierszy w stanie `busy`, `waiting` lub `failed` |
+
+Na przykład świecące pole wiadomości i wiadomości z jasną krawędzią:
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+[Pełna dokumentacja formatu](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts) wymienia każdą opcję z jej wartościami.
+
+### Reagowanie na to, co robi aplikacja
+
+`states` zmienia motyw, dopóki coś trwa:
+
+| Grupa | Stany |
+|---|---|
+| `activity` | Otwarta sesja: `busy`, gdy agent pracuje, `waiting`, gdy czeka na Ciebie prośba o uprawnienie lub pytanie, `failed` po uruchomieniu zakończonym błędem, w pozostałych przypadkach `idle` |
+| `agent` | Agent wybrany w polu wiadomości, np. `build` lub `plan` |
+| `daypart` | `morning` od 5:00, `day` od 12:00, `evening` od 17:00, `night` od 22:00, według Twojego czasu lokalnego |
+
+Każdy stan może zmienić kolory, `dim` i `pattern` tła oraz opcje części. Ten przykład koloruje pole wiadomości, gdy agent pracuje, i przyciemnia obraz w nocy:
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### Czcionki
+
+Motyw może zawierać do dwóch plików czcionek (WOFF2, WOFF, TTF lub OTF, każdy do 8 MB). Umieść je obok pliku motywu i wskaż w `fontFiles`: `ui` dla interfejsu i `code` dla kodu:
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+Stają się czcionkami interfejsu i kodu, chyba że wybierzesz czcionkę w **Ustawienia → Wygląd**; wtedy ona ma pierwszeństwo. Zanim wyślesz motyw innym, sprawdź, czy licencja czcionki pozwala na jej udostępnianie.
+
+Jeśli opcja zdaje się nic nie robić, sprawdź jej nazwę i wartość: OpenChamber pomija wartość, której nie może użyć, i stosuje resztę motywu.
 
 ## Lokalizacja motywów
 
 - macOS/Linux: `~/.config/openchamber/themes/`
 
+Ten folder znajduje się na maszynie, na której działa Twój serwer OpenChamber. Jeśli łączysz się ze zdalnym serwerem, zapisz pliki tam. Własny katalog danych OpenChamber używa swojego folderu `themes`.
+
 ## Pełna dokumentacja formatu JSON
 
-Skorzystaj z pełnego przewodnika po formacie w dokumentacji głównego repozytorium:
+Skorzystaj z pełnego opisu formatu w dokumentacji głównego repozytorium:
 
 - [`docs/CUSTOM_THEMES.md`](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md)

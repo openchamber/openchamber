@@ -24,6 +24,10 @@ environment.respond(async (url, init) => {
     return Response.json({ results });
   }
   if (url.pathname === '/api/location' || url.pathname === '/api/session') return Response.json({}, { status: 401 });
+  if (url.pathname === '/api/agent') {
+    const directory = new Headers(init?.headers).get('x-opencode-directory') ?? '';
+    return Response.json({ _tag: 'LocationNotFoundError', message: `Location not found: ${directory}` }, { status: 404 });
+  }
   throw new Error(`Unexpected request: ${url}`);
 });
 const settle = environment.settle;
@@ -89,6 +93,7 @@ describe('home directory on a first visit to a password-protected server', () =>
 describe('saved directory restoration', () => {
   afterEach(() => switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: 'test' }));
   const prepare = async () => {
+    probeDirectory = async () => 'available';
     const { useDirectoryStore } = await import('./useDirectoryStore');
     await (await import('./useDirectoryStore')).ensureHomeDirectoryResolved();
     useDirectoryStore.getState().setDirectory('/saved/chat');
@@ -139,6 +144,16 @@ describe('saved directory restoration', () => {
       expect(storage.getItem('lastDirectory')).toBe(change === 'runtime' ? '/saved/chat' : '/new/project');
     });
   }
+
+  test('returning to a server whose remembered directory is gone moves to the chats root', async () => {
+    const store = await prepare();
+    probeDirectory = async (directory) => (directory === '/saved/chat' ? 'missing' : 'available');
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://remote.test', runtimeKey: 'remote' });
+    for (let step = 0; step < 4; step += 1) await settle();
+    expect(store.getState()).toMatchObject({ currentDirectory: CHATS_ROOT, hasPersistedDirectory: false });
+    expect(storage.getItem('lastDirectory')).toBeNull();
+    expect(settingsUpdates().at(-1)).toEqual({ lastDirectory: '' });
+  });
 
   test('does not clear the saved directory if the runtime changes while resolving the fallback', async () => {
     const store = await prepare();

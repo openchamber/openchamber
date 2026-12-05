@@ -5,19 +5,40 @@ description: Pas OpenChamber aan met ingebouwde en eigen thema's.
 
 # Thema's
 
-OpenChamber ondersteunt ingebouwde thema's en eigen JSON-themabestanden.
+OpenChamber heeft ingebouwde thema's, importeert VS Code-thema's en laadt thema's die u zelf maakt of van iemand anders krijgt. Kies er een in **Instellingen → Weergave**. De VS Code-extensie volgt in plaats daarvan het thema van VS Code zelf.
+
+## Een themabestand installeren
+
+Een gedeeld thema komt als één `.octheme`-bestand met het thema, de afbeelding en de lettertypen. Zo installeert u het:
+
+- sleep het bestand op de themalijst in **Instellingen → Weergave**, of
+- open **Thema's verkennen**, klik op **Themabestand kiezen** en selecteer het.
+
+Op een website opent een installatieknop de desktop-app, die eerst om bevestiging vraagt. Installatielinks werken alleen voor thema's op `openchamber.dev`.
+
+Zodra het thema is geïnstalleerd, schakelt OpenChamber ernaar over. Is er al een thema met dezelfde ID geïnstalleerd, dan vraagt OpenChamber eerst of het vervangen mag worden.
+
+## Uw thema delen
+
+De downloadknop naast een van uw thema's in **Instellingen → Weergave** slaat het op als `.octheme`-bestand, inclusief afbeelding en lettertypen. Stuur dat bestand naar wie u wilt, en die installeert het zoals hierboven beschreven.
+
+De prullenbakknop ernaast verwijdert het thema, samen met de afbeelding en lettertypen die met het bestand zijn meegekomen.
 
 ## Een VS Code-thema importeren
 
-Open **Instellingen → Uiterlijk → VS Code-thema importeren** om in Open VSX te zoeken. Resultaten tonen het pictogram, de naam en de maker. Kies een pakket, vergelijk de kleurvoorbeelden en importeer de gewenste varianten. Bij een batchimport blijft uw huidige thema actief. Open VSX is een aparte catalogus. Thema's die alleen op Microsoft Marketplace staan, verschijnen mogelijk niet.
+Open **Instellingen → Weergave → Thema's verkennen** om in Open VSX te zoeken. Resultaten tonen het pictogram, de naam en de maker. Kies een pakket, vergelijk de kleurvoorbeelden en importeer de gewenste varianten. Bij een batchimport blijft uw huidige thema actief. Open VSX is een aparte catalogus. Thema's die alleen op Microsoft Marketplace staan, verschijnen mogelijk niet.
 
-Gebruik **JSON-bestand kiezen** voor een lokaal `.json`- of `.jsonc`-bestand van maximaal 512 KiB. Op de desktop wordt de lokale map `~/.vscode/extensions` geopend als die bestaat. OpenChamber zet de interface-, algemene syntaxis- en diffkleuren om en selecteert daarna het thema en de lichte of donkere modus uit het bestand. Via de prullenbak naast een geïmporteerd thema in de keuzelijst verwijdert u het van de verbonden server. Verwijdert u het geselecteerde thema, dan wordt de standaard voor die modus hersteld.
+**Themabestand kiezen** accepteert ook een lokaal VS Code-bestand `.json` of `.jsonc` tot 512 KiB. Op desktop opent het dialoogvenster de lokale map `~/.vscode/extensions` als die bestaat. OpenChamber zet de kleuren voor de interface, algemene syntaxis en diffs om en selecteert daarna het thema uit het bestand met de lichte of donkere modus. Als u een geselecteerd thema verwijdert, keert de standaardinstelling voor die modus terug.
 
-Het thema wordt op de verbonden OpenChamber-server opgeslagen, ook bij import vanaf desktop of mobiel. Hetzelfde bestand opnieuw importeren maakt geen duplicaat en overschrijft geen thema dat op de server is bewerkt. De VS Code-extensie volgt het thema van VS Code zelf.
+Het thema wordt opgeslagen op de verbonden OpenChamber-server, ook bij importeren vanaf desktop of mobiel. Hetzelfde bestand opnieuw importeren maakt geen duplicaat en overschrijft geen thema dat op de server is bewerkt.
 
-Als het bestand `include` gebruikt of naar een apart tokenbestand verwijst, voert u **Developer: Generate Color Theme From Current Settings** uit in het opdrachtenpalet van VS Code en importeert u de gegenereerde JSON.
+Als het bestand `include` gebruikt of naar een apart tokenbestand verwijst, voer dan **Developer: Generate Color Theme From Current Settings** uit in het opdrachtenpalet van VS Code en importeer de gegenereerde JSON.
 
-## Een eigen thema toevoegen
+## Een eigen thema maken
+
+Het snelst gaat het met een agent: typ in een chat `/new-theme` met wat u wilt, bijvoorbeeld `/new-theme warm donker thema met ~/Pictures/forest.jpg achter de chat`. De agent schrijft het thema in uw themamap. Kies het in **Instellingen → Weergave**, dan worden latere wijzigingen meteen zichtbaar.
+
+Zo schrijft u er zelf een:
 
 1. Maak de themamap aan:
 
@@ -25,16 +46,112 @@ Als het bestand `include` gebruikt of naar een apart tokenbestand verwijst, voer
 mkdir -p ~/.config/openchamber/themes
 ```
 
-2. Plaats uw JSON-bestand in die map, bijvoorbeeld `my-theme.json`.
-3. Open OpenChamber en ga naar **Instellingen → Thema → Thema's opnieuw laden**.
-4. Kies uw thema in de keuzelijst. Het wordt meteen toegepast.
+2. Kopieer een [ingebouwd thema-JSON](https://github.com/openchamber/openchamber/tree/main/packages/ui/src/lib/theme/themes) of het [startvoorbeeld](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#create-your-own-theme) naar die map als `my-theme.json`. Geef het een unieke `metadata.id` en een eigen `metadata.name`, en pas daarna de kleuren aan.
+3. Open **Instellingen → Weergave**. OpenChamber pikt het nieuwe bestand binnen een paar seconden op.
+4. Kies uw thema in de lijst. Het wordt meteen toegepast.
+
+Opgeslagen wijzigingen verschijnen op dezelfde manier, in elk open venster. Voor een licht/donker-paar maakt u twee bestanden met verschillende ID's en zet u `metadata.variant` op `light` of `dark`.
+
+Begin met de achtergronden, de hoofdtekst en de accentkleur. Houd randen en geselecteerde rijen subtiel en geef inline code een eigen, goed leesbare kleur. Controleer uw palet in de chat, de instellingen en diffs. Uw kleuren worden gebruikt zoals u ze schrijft; de automatische aanpassingen voor VS Code-imports draaien niet op deze bestanden.
+
+## Achtergrond, hoeken en onderdelen
+
+Een themabestand kan meer dan kleuren. Alles erin is een waarde die OpenChamber zelf toepast, op web, desktop en mobiel; een thema bevat geen CSS en geen code.
+
+### Een achtergrondafbeelding
+
+Zet de afbeelding (PNG, JPEG of WebP, tot 16 MB) naast het themabestand en noem haar in `background`:
+
+```json
+{
+  "background": { "image": "forest.jpg", "dim": 0.6 }
+}
+```
+
+De afbeelding blijft stil achter de chat staan terwijl panelen open- en dichtgaan. `dim`, van 0 tot 1, maakt haar donkerder met `dimColor` (de achtergrondkleur van de chat als u er geen opgeeft), zodat tekst leesbaar blijft. `fit` accepteert `cover`, `contain` of `tile`, en `position` accepteert `center`, `top`, `bottom`, `left`, `right` of een hoek zoals `top-left`. Er kan een `pattern` van `grid`-lijnen of `dots` overheen, desgewenst ook zonder afbeelding:
+
+```json
+{
+  "background": { "pattern": { "kind": "grid", "color": "rgb(0 229 255 / 0.04)", "size": 32 } }
+}
+```
+
+### Hoeken
+
+`"corners": 0` maakt alle hoeken recht, `1` houdt de eigen hoeken van OpenChamber, en `2` maakt ze twee keer zo rond.
+
+### Onderdelen
+
+`parts` stelt opties in voor onderdelen van de app:
+
+| Onderdeel | Opties |
+|---|---|
+| `header` | `background` van de balk boven de chat |
+| `iconRail` | `background` van de paneelpictogrammen aan de rand van het venster |
+| `sidebar` | `background`, `edge` aan de kant naar de chat |
+| `chat` | `background` van de chatkolom |
+| `contextPanel` | `background` van een zij- of onderpaneel |
+| `workStatus` | `background` van het werkstatuspaneel naast de chat |
+| `userMessage` | `background`, `foreground`, `border`, `accentEdge`, `corners` (`round` of `square`) |
+| `composer` | `background`, `border`, `shadow`, en `focusBorderColor` en `focusShadow` terwijl u typt |
+| `sessionRow` | `selectedBackground`, `selectedForeground`, `selectedEdge`, en een uiterlijk voor rijen die `busy`, `waiting` of `failed` zijn |
+
+Bijvoorbeeld een gloeiend berichtvak en berichten met een felle rand:
+
+```json
+{
+  "parts": {
+    "composer": { "border": { "color": "#00e5ff" }, "shadow": { "color": "rgb(0 229 255 / 0.12)", "blur": 20 } },
+    "userMessage": { "accentEdge": { "color": "#fcee0a", "width": 3 } }
+  }
+}
+```
+
+De [volledige formaatbeschrijving](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md#background-corners-and-parts) noemt elke optie met haar waarden.
+
+### Reageren op wat de app doet
+
+`states` verandert het thema zolang iets geldt:
+
+| Groep | Toestanden |
+|---|---|
+| `activity` | De open sessie: `busy` terwijl de agent werkt, `waiting` terwijl een toestemming of vraag op u wacht, `failed` na een run die met een fout eindigde, anders `idle` |
+| `agent` | De agent die in het berichtvak is gekozen, zoals `build` of `plan` |
+| `daypart` | `morning` vanaf 5:00, `day` vanaf 12:00, `evening` vanaf 17:00, `night` vanaf 22:00, in uw lokale tijd |
+
+Elke toestand kan kleuren, `dim` en `pattern` van de achtergrond en opties van onderdelen veranderen. Dit kleurt het berichtvak terwijl de agent werkt en maakt de afbeelding 's nachts donkerder:
+
+```json
+{
+  "states": {
+    "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+    "daypart": { "night": { "background": { "dim": 0.85 } } }
+  }
+}
+```
+
+### Lettertypen
+
+Een thema kan maximaal twee lettertypebestanden meebrengen (WOFF2, WOFF, TTF of OTF, elk tot 8 MB). Zet ze naast het themabestand en benoem ze in `fontFiles`, `ui` voor de interface en `code` voor code:
+
+```json
+{
+  "fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+}
+```
+
+Ze worden de lettertypen voor de interface en code, tenzij u een lettertype hebt gekozen in **Instellingen → Weergave**; dat gaat dan voor. Controleer of de licentie van een lettertype delen toestaat voordat u het thema naar anderen stuurt.
+
+Als een optie niets lijkt te doen, controleer dan haar naam en waarde: OpenChamber slaat een waarde over die het niet kan gebruiken en past de rest van het thema toe.
 
 ## Themalocatie
 
 - macOS/Linux: `~/.config/openchamber/themes/`
 
+Deze map hoort bij de machine waarop uw OpenChamber-server draait. Als u verbinding maakt met een externe server, sla de bestanden daar op. Een aangepaste OpenChamber-gegevensmap gebruikt een eigen map `themes`.
+
 ## Volledige beschrijving van het JSON-formaat
 
-Raadpleeg de formaatgids in de hoofdrepository:
+Gebruik de volledige formaatgids in de documentatie van de hoofdrepository:
 
 - [`docs/CUSTOM_THEMES.md`](https://github.com/openchamber/openchamber/blob/main/docs/CUSTOM_THEMES.md)

@@ -189,7 +189,7 @@ function MarkdownCodeActions({ source, proposal, command }: {
   return (
     <div
       data-streamdown="code-block-actions"
-      className="pointer-events-auto flex shrink-0 items-center gap-2 rounded-md border border-sidebar bg-sidebar/80 px-1.5 py-1 supports-[backdrop-filter]:bg-sidebar/70 supports-[backdrop-filter]:backdrop-blur"
+      className="pointer-events-auto flex shrink-0 items-center gap-2 px-1.5 py-1"
     >
       {command}
       {!proposal && <HoverTooltip label={wrapLabel}>

@@ -20,6 +20,7 @@ import { SessionAuthGate } from '@/components/auth/SessionAuthGate';
 import { MobileApp } from './MobileApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
 import { startServerAvailabilityWatch } from '@/lib/serverAvailability';
+import { installPenDragRelay } from '@/lib/penDragRelay';
 
 export function renderMobileApp(apis: RuntimeAPIs) {
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
@@ -30,6 +31,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
   });
 
   installMobileWidgetSnapshotBridge();
+  installPenDragRelay();
   seedHostStatusWhenSessionListLoads();
 
   getDeviceInfo();

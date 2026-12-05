@@ -3,7 +3,7 @@ import * as React from 'react';
 import type { ToolInput } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
-import { leadBriefReadSchema, leadBriefSavedSchema, leadDigestSavedSchema, readLeadBriefCall, type OpenChamberEnvelope } from './openChamberToolEnvelope';
+import { leadBriefReadSchema, leadBriefSavedSchema, leadDigestSchema, readLeadBriefCall, readLeadDigestView, type OpenChamberEnvelope } from './openChamberToolEnvelope';
 import { RawToggleContext, usePanelsAvailable } from './toolResultContext';
 import { Actions, Section, Warning } from './ToolResultParts';
 
@@ -57,24 +57,29 @@ const DigestLines: React.FC<{ label: string; items: string[] }> = ({ label, item
     )
 );
 
-const LeadDigestBody: React.FC<{ data: unknown }> = ({ data }) => {
+const LeadDigestBody: React.FC<{ data: unknown; input: ToolInput | undefined }> = ({ data, input }) => {
     const { t } = useI18n();
-    const parsed = leadDigestSavedSchema.safeParse(data);
+    const parsed = leadDigestSchema.safeParse(data);
     if (!parsed.success) return null;
-    const { digest, droppedFromSuggestions } = parsed.data;
+    const digest = readLeadDigestView(parsed.data, input);
     return (
         <>
-            {digest.needsYou.length > 0 ? (
+            {digest.questions.length > 0 ? (
                 <Section label={t('chat.leadDigest.needsYou')}>
                     <ul className="min-w-0 space-y-1">
-                        {digest.needsYou.map(({ question, options, recommended }) => (
-                            <li key={question} className="min-w-0 typography-meta">
-                                <div className="break-words text-foreground">{question}</div>
-                                {options.length > 0 ? (
-                                    <div className="break-words text-muted-foreground">
-                                        {options.map((option) => (option === recommended ? `${option} (${t('chat.leadDigest.recommended')})` : option)).join(' · ')}
-                                    </div>
-                                ) : null}
+                        {digest.questions.map(({ id, closed, title, question, options, recommended }) => (
+                            <li key={id} className="min-w-0 typography-meta">
+                                {closed ? <div className="break-words text-muted-foreground">{t('chat.toolPart.openchamber.lead.digestItemClosed', { id })}</div> : (
+                                    <>
+                                        <div className="break-words text-foreground">{title}</div>
+                                        {question ? <div className="break-words text-foreground">{question}</div> : null}
+                                        {options.length > 0 ? (
+                                            <div className="break-words text-muted-foreground">
+                                                {options.map(({ label }) => (label === recommended ? `${label} (${t('chat.leadDigest.recommended')})` : label)).join(' · ')}
+                                            </div>
+                                        ) : null}
+                                    </>
+                                )}
                             </li>
                         ))}
                     </ul>
@@ -82,8 +87,27 @@ const LeadDigestBody: React.FC<{ data: unknown }> = ({ data }) => {
             ) : null}
             <DigestLines label={t('chat.leadDigest.suggestions')} items={digest.suggestions} />
             <DigestLines label={t('chat.leadDigest.news')} items={digest.news} />
-            <DigestLines label={t('chat.leadDigest.now')} items={digest.now} />
-            <Warning text={droppedFromSuggestions.length > 0 ? t('chat.toolPart.openchamber.lead.dropped', { items: droppedFromSuggestions.join('; ') }) : undefined} />
+            {digest.tracks.length > 0 ? (
+                <Section label={t('chat.leadDigest.now')}>
+                    <ul className="min-w-0 space-y-0.5">
+                        {digest.tracks.map(({ id, closed, title, line }) => (
+                            <li key={id} className="typography-meta break-words">
+                                {closed ? <span className="text-muted-foreground">{t('chat.toolPart.openchamber.lead.digestItemClosed', { id })}</span> : (
+                                    <>
+                                        {title ? <span className="text-foreground">{title}</span> : null}
+                                        {title && line ? ' ' : null}
+                                        <span className={title ? 'text-muted-foreground' : 'text-foreground'}>{line}</span>
+                                    </>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </Section>
+            ) : null}
+            {digest.answeredRemoved.length > 0 ? (
+                <div className="typography-meta break-words text-muted-foreground">{t('chat.toolPart.openchamber.lead.answeredRemoved', { ids: digest.answeredRemoved.join(', ') })}</div>
+            ) : null}
+            <Warning text={digest.dropped.length > 0 ? t('chat.toolPart.openchamber.lead.dropped', { items: digest.dropped.join('; ') }) : undefined} />
             <Actions />
         </>
     );
@@ -99,6 +123,6 @@ export const LeadToolOutput: React.FC<{
     <RawToggleContext.Provider value={rawToggle}>
         {envelope.action === 'lead.brief'
             ? <LeadBriefBody data={envelope.data} input={input} directory={directory} isMobile={isMobile} />
-            : <LeadDigestBody data={envelope.data} />}
+            : <LeadDigestBody data={envelope.data} input={input} />}
     </RawToggleContext.Provider>
 );
