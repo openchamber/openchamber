@@ -16,6 +16,7 @@ import { registerNodeSelfRoutes } from '../node-self/routes.js';
 import { createNodeStatusPublisher } from '../node-self/status-publisher.js';
 import { createNodeStatusReader } from '../node-self/status.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
+import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import { createSpaceFetch } from '../spaces/space-fetch.js';
 import type { Application, ExpressFactory, Request, RequestHandler } from '../shared/http-contracts.js';
@@ -26,7 +27,7 @@ import { createNodeEventSources } from './events.js';
 import type { NodeUiEvent } from './events.js';
 import { createNodesHost } from './host.js';
 import { registerNodesRoutes } from './http.js';
-import { createNoTransitGuard } from './no-transit.js';
+import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
 import { admittedSessionOf, createTurnPushGate, createViaRecorder, viaOf } from './push-rule.js';
 import type { Via } from './push-rule.js';
 import { createNodeRegistry } from './registry.js';
@@ -110,19 +111,19 @@ let active: ActiveMachines | null = null;
 
 export const mergeMachineSessions = <Payload,>(payload: Payload) => (active ? active.mergeSessionList(payload) : Promise.resolve(payload));
 export const openMachineFetch = (remoteKey: string) => active?.remoteFetch(remoteKey) ?? null;
-export const gateMachinePush = async (sessionId: string, remoteKey: string | null) => (active ? active.gatePush(sessionId, remoteKey) : async () => undefined);
+export const gateMachinePush = async (sessionId: string, remoteKey: string | null, turnMessageId: string | null) => (active ? active.gatePush(sessionId, remoteKey, turnMessageId) : async () => undefined);
 
-export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readSessionParent, getServerId, authenticateClientToken, readSessionMetadata, writeSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
+export function createMachinesRuntime<Settings>({ dataDir, version, readSettings, readSessionStates, readHubSession, getServerId, authenticateClientToken, readSessionMetadata, writeSessionMetadata, globalEventHub, broadcastUiEvent, isSpaceSessionId = () => false }: {
   isSpaceSessionId?: (sessionId: string) => boolean;
   authenticateClientToken: (token: string, req: Request) => Promise<ClientAuthentication>;
   dataDir: string;
   version: string;
   readSettings: () => Promise<Settings>;
   readSessionStates: () => Readonly<Record<string, { status: string }>>;
-  readSessionParent: (sessionId: string) => Promise<string | null>;
+  readHubSession: (sessionId: string) => Promise<{ parentID?: string | null | undefined }>;
   getServerId: () => Promise<string | null>;
   readSessionMetadata: (sessionId: string) => Promise<Metadata>;
-  writeSessionMetadata: (sessionId: string, patch: { openchamber: { via: Via | { notified: 'machine' } | null } }) => Promise<Metadata>;
+  writeSessionMetadata: (sessionId: string, patch: { openchamber: { via: Via | { notified: 'machine' } } }) => Promise<Metadata>;
   globalEventHub: GlobalEventHub;
   broadcastUiEvent: (event: NodeUiEvent, options: { remote: boolean }) => void;
 }) {
@@ -155,7 +156,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     readSlotSetting: async () => (await readMachineSettings(readSettings)).nodeAgentSlots ?? null,
     machine: () => ({ cores: os.cpus().length, totalMemoryBytes: os.totalmem() }),
     readSessionStates,
-    readSessionParent,
+    readSessionParent: async (sessionId) => (await readHubSession(sessionId)).parentID ?? null,
     readModels,
   });
 
@@ -167,7 +168,8 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
   });
   const hubProjects = cached<NodeProject[]>(HUB_PROJECTS_TTL_MS, projects);
 
-  const sessions = createNodeSessions({ host, readHubProjects: hubProjects });
+  const hubHolds = (sessionId: string) => readHubSession(sessionId).then(() => true, (error) => (isSessionNotFound(error) ? false : null));
+  const sessions = createNodeSessions({ host, readHubProjects: hubProjects, hubHolds });
   const dispatcher = createNodeDispatcher({
     nodes: {
       isKnown: host.isKnown,
@@ -180,7 +182,7 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
         close: () => undefined,
       },
     },
-    sessions: { holderOf: sessions.holderOf, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
+    sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
   const events = createNodeEventSources({ host, sessions, hub: globalEventHub, broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }) });
 
@@ -226,7 +228,6 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
 
   const viaRecorder = createViaRecorder({
     writeVia: async (sessionId, via) => { await writeSessionMetadata(sessionId, { openchamber: { via } }); },
-    readVia: readLocalVia,
   });
 
   const noTransit = createNoTransitGuard({
@@ -237,14 +238,12 @@ export function createMachinesRuntime<Settings>({ dataDir, version, readSettings
     marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null,
   });
 
-  const routeRemotes = (spaces: RequestHandler): RequestHandler => (req, res, next) => {
-    noTransit.middleware(req, res, () => {
-      spaces(req, res, () => {
-        const local = () => viaRecorder(req, res, next);
-        if (areRemoteMachinesBlocked()) local();
-        else dispatcher.middleware(req, res, local);
-      });
-    });
+  const routeRemotes = (spaces: RequestHandler): RequestHandler => {
+    const remotes = skipRemotesForHub((req, res, local) => spaces(req, res, () => {
+      if (areRemoteMachinesBlocked()) local();
+      else dispatcher.middleware(req, res, local);
+    }));
+    return (req, res, next) => noTransit.middleware(req, res, () => remotes(req, res, () => viaRecorder(req, res, next)));
   };
 
   const registerRoutes = (app: Application, express: ExpressFactory) => {

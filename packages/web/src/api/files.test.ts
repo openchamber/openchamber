@@ -54,6 +54,27 @@ describe('createWebFilesAPI', () => {
     runtimeFetchMock.mockReset();
   });
 
+  it('sends a request for a machine\'s file to that machine, whichever folder is open', async () => {
+    const { createWebFilesAPI } = await import('./files');
+    let open = '/repo';
+    const api = createWebFilesAPI({ urls, getDirectory: () => open });
+    const directoryOfCall = (index: number) => decodeURIComponent(runtimeFetchMock.mock.calls[index]?.[1]?.headers?.['x-opencode-directory'] ?? '');
+    runtimeFetchMock.mockReset();
+    runtimeFetchMock.mockImplementation(async () => Response.json({ success: true, path: '/x', entries: [] }));
+
+    await api.writeFile?.('/nodes/a1b2c3d4e5f6/Users/me/repo/a.ts', 'text');
+    open = '/nodes/0f0f0f0f0f0f/Users/me/repo';
+    await api.writeFile?.('/nodes/a1b2c3d4e5f6/Users/me/repo/a.ts', 'text');
+    open = '/nodes/a1b2c3d4e5f6/Users/me/repo';
+    await api.writeFile?.('/nodes/a1b2c3d4e5f6/Users/me/repo/a.ts', 'text');
+
+    expect([0, 1, 2].map(directoryOfCall)).toEqual([
+      '/nodes/a1b2c3d4e5f6/', '/nodes/a1b2c3d4e5f6/', '/nodes/a1b2c3d4e5f6/Users/me/repo',
+    ]);
+    expect(runtimeFetchMock.mock.calls[0]?.[1]?.headers?.['x-opencode-directory-encoding']).toBe('uri');
+    runtimeFetchMock.mockReset();
+  });
+
   it('preserves the directory permission failure contract', async () => {
     const { createWebFilesAPI } = await import('./files');
     const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });

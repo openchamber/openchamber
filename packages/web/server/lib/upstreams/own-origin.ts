@@ -1,6 +1,6 @@
 import type { Request, Response } from '../shared/http-contracts.js';
 
-const hubRequests = new WeakMap<Request, string | null>();
+const hubRequests = new WeakMap<object, string | null>();
 const ownOriginClients = new WeakSet<Response>();
 
 export const OWN_ORIGIN = 'own';
@@ -13,7 +13,9 @@ export const hubServerIdOfRequest = (req: Request) => hubRequests.get(req) ?? nu
 
 export const isHubRequest = (req: Request) => hubRequests.has(req);
 
-const asksOwnOrigin = (req: Pick<Request, 'url' | 'originalUrl'>) => {
+type OriginRequest = object & { url?: string | undefined; originalUrl?: string | undefined };
+
+const asksOwnOrigin = (req: OriginRequest) => {
   try {
     return new URL(req.originalUrl || req.url || '/', 'http://localhost').searchParams.get('origin') === OWN_ORIGIN;
   } catch {
@@ -21,7 +23,7 @@ const asksOwnOrigin = (req: Pick<Request, 'url' | 'originalUrl'>) => {
   }
 };
 
-export const isOwnOriginRequest = (req: Request) => hubRequests.has(req) || asksOwnOrigin(req);
+export const isOwnOriginRequest = (req: OriginRequest) => hubRequests.has(req) || asksOwnOrigin(req);
 
 export const markOwnOriginClient = (res: Response) => {
   ownOriginClients.add(res);

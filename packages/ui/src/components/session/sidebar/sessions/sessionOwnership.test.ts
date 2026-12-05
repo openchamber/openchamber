@@ -43,7 +43,8 @@ describe('createSessionOwnershipIndex', () => {
       { nodeId: island, directory: `/nodes/${island}/srv/tool`, projectDirectory: `/nodes/${island}/srv/tool` },
     ];
 
-    const ownership = createSessionOwnershipIndex(sessions, projects, new Map(), false, [], [], [], undefined, nodeWorks);
+    const sameRepositoryOnThisComputer = [{ id: 'island-app', worktree: '/Users/me/app' }];
+    const ownership = createSessionOwnershipIndex(sessions, projects, new Map(), false, [], sameRepositoryOnThisComputer, [], undefined, nodeWorks);
 
     expect(ownership.bySessionId.get('on-island')).toEqual({ projectId: 'app', projectRoot: '/Users/me/app', scopeDirectory: `/nodes/${island}/home/me/app`, kind: 'node', nodeId: island });
     expect(ownership.bySessionId.get('island-worktree')).toEqual({ projectId: 'app', projectRoot: '/Users/me/app', scopeDirectory: `/nodes/${island}/home/me/.wt/app-fix`, kind: 'node', nodeId: island });

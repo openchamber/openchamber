@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { isString } from '../event-stream/guards.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import { hubServerIdOfRequest } from '../upstreams/own-origin.js';
 
@@ -26,10 +27,11 @@ export const viaOf = <Metadata,>(metadata: Metadata): Via | null => {
 
 export type PushDecision = 'send' | 'skip' | 'wait';
 
-export const decideTurnPush = ({ side, via, ownServerId }: { side: 'hub' | 'machine'; via: Via | null; ownServerId: string | null }): PushDecision => {
-  if (side === 'hub') return via !== null && ownServerId !== null && via.hub === ownServerId && via.notified === null ? 'send' : 'skip';
-  if (via === null) return 'send';
-  return via.notified === null ? 'wait' : 'skip';
+export const decideTurnPush = ({ side, via, ownServerId, turnMessageId }: { side: 'hub' | 'machine'; via: Via | null; ownServerId: string | null; turnMessageId: string | null }): PushDecision => {
+  const carried = via !== null && via.messageId !== null && via.messageId === turnMessageId ? via : null;
+  if (side === 'hub') return carried !== null && ownServerId !== null && carried.hub === ownServerId && carried.notified === null ? 'send' : 'skip';
+  if (carried === null) return 'send';
+  return carried.notified === null ? 'wait' : 'skip';
 };
 
 const NODE_KEY_PREFIX = 'node:';
@@ -49,70 +51,67 @@ const quiet = (logger: TurnPushGateOptions['logger'], what: string) => <Failure,
 };
 
 export function createTurnPushGate({ ownServerId, readLocalVia, markLocal, readNodeVia, markNode, wait, logger = console }: TurnPushGateOptions) {
-  const hubSide = async (nodeId: string, sessionId: string) => {
+  const hubSide = async (nodeId: string, sessionId: string, turnMessageId: string | null) => {
     let via: Via | null;
     try {
       via = await readNodeVia(nodeId, sessionId);
     } catch {
       return null;
     }
-    if (decideTurnPush({ side: 'hub', via, ownServerId: await ownServerId() }) !== 'send') return null;
+    if (decideTurnPush({ side: 'hub', via, ownServerId: await ownServerId(), turnMessageId }) !== 'send') return null;
     return () => markNode(nodeId, sessionId, 'hub').catch(quiet(logger, `could not mark a push for machine ${nodeId}`));
   };
 
-  const machineSide = async (sessionId: string) => {
-    const read = () => readLocalVia(sessionId).catch(() => null);
-    const first = decideTurnPush({ side: 'machine', via: await read(), ownServerId: null });
+  const machineSide = async (sessionId: string, turnMessageId: string | null) => {
+    const decide = async () => decideTurnPush({ side: 'machine', via: await readLocalVia(sessionId).catch(() => null), ownServerId: null, turnMessageId });
+    const first = await decide();
     if (first === 'send') return async () => undefined;
     if (first === 'skip') return null;
     await wait(MACHINE_PUSH_WAIT_MS);
-    if (decideTurnPush({ side: 'machine', via: await read(), ownServerId: null }) !== 'wait') return null;
+    if (await decide() !== 'wait') return null;
     return () => markLocal(sessionId, 'machine').catch(quiet(logger, 'could not mark a push sent here'));
   };
 
-  return async (sessionId: string, remoteKey: string | null) => {
-    if (remoteKey === null) return machineSide(sessionId);
-    if (remoteKey.startsWith(NODE_KEY_PREFIX)) return hubSide(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId);
+  return async (sessionId: string, remoteKey: string | null, turnMessageId: string | null) => {
+    if (remoteKey === null) return machineSide(sessionId, turnMessageId);
+    if (remoteKey.startsWith(NODE_KEY_PREFIX)) return hubSide(remoteKey.slice(NODE_KEY_PREFIX.length), sessionId, turnMessageId);
     return async () => undefined;
   };
 }
 
-const ADMISSION_ROUTES = Object.freeze([
-  /^\/api\/session\/([^/]+)\/(?:prompt|command)$/,
-  /^\/api\/message-queue\/sessions\/([^/]+)\/items$/,
-]);
+const PROMPT_ROUTE = /^\/api\/session\/([^/]+)\/(?:prompt|command)$/;
 
 export const admittedSessionOf = (method: string, pathname: string) => {
   if (method.toUpperCase() !== 'POST') return null;
-  for (const route of ADMISSION_ROUTES) {
-    const sessionId = route.exec(pathname)?.[1];
-    if (sessionId) return decodeURIComponent(sessionId);
-  }
-  return null;
+  const sessionId = PROMPT_ROUTE.exec(pathname)?.[1];
+  return sessionId ? decodeURIComponent(sessionId) : null;
 };
 
-const messageIdSchema = z.object({ messageID: z.string().min(1).optional(), messageId: z.string().min(1).optional() }).passthrough();
+export const VIA_MESSAGE_HEADER = 'x-openchamber-via-message';
 
-export function createViaRecorder({ writeVia, readVia, logger = console }: {
-  writeVia: (sessionId: string, via: Via | null) => Promise<void>;
-  readVia: (sessionId: string) => Promise<Via | null>;
+const messageIdSchema = z.object({ id: z.string().min(1).optional(), messageID: z.string().min(1).optional() }).passthrough();
+
+export const promptMessageIdOf = <Body,>(body: Body) => {
+  const parsed = messageIdSchema.safeParse(body);
+  return parsed.success ? parsed.data.id ?? parsed.data.messageID ?? null : null;
+};
+
+export function createViaRecorder({ writeVia, logger = console }: {
+  writeVia: (sessionId: string, via: Via) => Promise<void>;
   logger?: { warn?: (message: string) => void };
 }): RequestHandler {
   return (req, res, next) => {
     const sessionId = admittedSessionOf(req.method ?? 'GET', req.path);
-    if (sessionId === null) {
+    const hub = sessionId === null ? null : hubServerIdOfRequest(req);
+    if (sessionId === null || hub === null) {
       next();
       return;
     }
-    const hub = hubServerIdOfRequest(req);
+    const header = req.headers[VIA_MESSAGE_HEADER];
+    const messageId = isString(header) && header.length > 0 ? header : promptMessageIdOf(req.body);
     res.on('finish', () => {
-      if (res.statusCode < 200 || res.statusCode >= 300) return;
-      const body = messageIdSchema.safeParse(req.body);
-      const messageId = body.success ? body.data.messageID ?? body.data.messageId ?? null : null;
-      const record = hub
-        ? writeVia(sessionId, { hub, messageId, notified: null })
-        : readVia(sessionId).then((via) => (via === null ? undefined : writeVia(sessionId, null)));
-      record.catch(quiet(logger, 'could not record who carried a prompt'));
+      if (res.statusCode < 200 || res.statusCode >= 300 || messageId === null) return;
+      writeVia(sessionId, { hub, messageId, notified: null }).catch(quiet(logger, 'could not record who carried a prompt'));
     });
     next();
   };

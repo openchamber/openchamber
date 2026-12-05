@@ -59,8 +59,12 @@ export const useNodesStore = create<NodesState>((set) => ({
   applyMarks: (marks) => set({ nodes: new Map(marks.map((mark) => [mark.id, mark])) }),
   noteStream: (nodeId, status) => set((current) => {
     const mark = current.nodes.get(nodeId);
-    if (status === 'connected' || !mark || mark.state === 'stale') return current;
-    return { nodes: new Map(current.nodes).set(nodeId, { ...mark, state: 'stale' }) };
+    if (!mark) return current;
+    if (status === 'connected') {
+      return mark.reach === 'unreachable' ? { nodes: new Map(current.nodes).set(nodeId, { ...mark, reach: 'online' }) } : current;
+    }
+    if (mark.state === 'stale' && mark.reach !== 'online') return current;
+    return { nodes: new Map(current.nodes).set(nodeId, { ...mark, state: 'stale', reach: mark.reach === 'online' ? 'unreachable' : mark.reach }) };
   }),
   resetForRuntimeSwitch: () => set({ nodes: EMPTY }),
 }));

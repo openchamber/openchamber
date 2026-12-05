@@ -120,7 +120,7 @@ export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
   prepareNotificationLastMessage: typeof import('./message.js').prepareNotificationLastMessage;
   emitDesktopNotification: ReturnType<typeof createNotificationEmitterRuntime>['emitDesktopNotification'];
   broadcastUiNotification: ReturnType<typeof createNotificationEmitterRuntime>['broadcastUiNotification'];
-  sendPushToAllUiSessions?: (payload: TriggerPushPayload, options: PushOptions) => PromiseLike<void> | void;
+  sendPushToAllUiSessions?: (payload: TriggerPushPayload, options: PushOptions) => PromiseLike<boolean | void> | boolean | void;
   sendApnsToAllUiSessions?: ReturnType<typeof createApnsRuntime>['sendApnsToAllUiSessions'];
   clearApnsNotifications?: ReturnType<typeof createApnsRuntime>['clearApnsNotifications'] | null;
   openPushTagsStore?: PushTagsStore | null;
@@ -133,7 +133,7 @@ export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
   } | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   openRemoteFetch?: ((remoteKey: string) => TriggerSource['fetchImpl'] | null) | null;
-  gateTurnPush?: ((sessionId: string, remoteKey: string | null) => Promise<(() => Promise<void>) | null>) | null;
+  gateTurnPush?: ((sessionId: string, remoteKey: string | null, turnMessageId: string | null) => Promise<(() => Promise<void>) | null>) | null;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
   getIsWindowFocused?: WindowFocusResolver | null;
 }
@@ -717,7 +717,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           showInOpenClients(notificationPayload);
         }
 
-        const afterPush = gateTurnPush ? await gateTurnPush(sessionId, spaceId) : async () => undefined;
+        const afterPush = gateTurnPush ? await gateTurnPush(sessionId, spaceId, isString(info.parentID) ? info.parentID : null) : async () => undefined;
         if (afterPush) await fanoutPush(
           {
             title,
@@ -734,7 +734,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             },
           },
           { requireNoSse: true },
-        ).then(afterPush);
+        ).then((sent) => (sent ? afterPush() : undefined));
         sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
 

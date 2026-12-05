@@ -24,7 +24,8 @@ import { spaceIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
-import { nodeProjectsOn, useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
+import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
+import { machineTargetOptions } from './machineTargetOptions';
 import { isVSCodeRuntime } from '@/lib/desktop';
 
 const NO_MACHINES: ReadonlyMap<string, NodeMark> = new Map();
@@ -287,11 +288,6 @@ export function useDraftTarget(enabled: boolean) {
     }, [isolatedSpacesEnabled, selectedDraftProjectPath, spacesJourney, t]);
 
     const machineNodes = useNodesStore((state) => (isVSCodeRuntime() ? NO_MACHINES : state.nodes));
-    const machineBranchOptions = React.useMemo(() => nodeProjectsOn(machineNodes, selectedDraftProjectPath).flatMap(({ node, project }) => {
-        const value = normalizePath(project.directory);
-        if (!value || node.reach !== 'online') return [];
-        return [{ value, label: node.name || t('sessions.sidebar.grouping.machineUnnamed') }];
-    }), [machineNodes, selectedDraftProjectPath, t]);
 
     const draftSpace = draftSpaceTarget(newSessionDraft?.pendingWorktreeRequestId, spacesJourney);
     const draftSpaceDirectory = draftSpace?.kind === 'ready' ? normalizePath(draftSpace.directory) : null;
@@ -302,6 +298,13 @@ export function useDraftTarget(enabled: boolean) {
             ?? selectedDraftProjectPath,
         [draftSpaceDirectory, newSessionDraft?.bootstrapPendingDirectory, newSessionDraft?.directoryOverride, selectedDraftProjectPath],
     );
+
+    const machineBranchOptions = React.useMemo(
+        () => machineTargetOptions(machineNodes, selectedDraftProjectPath, selectedDraftDirectory, t('sessions.sidebar.grouping.machineUnnamed')),
+        [machineNodes, selectedDraftDirectory, selectedDraftProjectPath, t],
+    );
+
+    const unavailableDraftMachine = machineBranchOptions.find((option) => option.unavailable)?.label ?? null;
 
     const selectedDraftDirectoryBootstrapPending = useWorktreeBootstrapPending(selectedDraftDirectory);
     const draftDirectoryNeedsFreshStatusRef = React.useRef<string | null>(null);
@@ -485,6 +488,7 @@ export function useDraftTarget(enabled: boolean) {
         worktreeBranchOptions,
         spaceBranchOptions,
         machineBranchOptions,
+        unavailableDraftMachine,
         draftBranchItems,
         shouldShowDraftBranchSelector,
         handleDraftProjectChange,

@@ -3,6 +3,7 @@ import { isJsonObject, isString } from '../event-stream/guards.js';
 import { NODE_ID } from './registry.js';
 
 export const NODES_ROOT = '/nodes';
+export const SESSION_ID_ROUTE = /^\/api\/(?:session|openchamber\/sessions)\/([^/]+)(?:\/|$)/;
 
 const NODE_KEY = /^\/nodes\/([0-9a-f]{12})(\/.*)?$/;
 const DRIVE_PATH = /^[A-Za-z]:(?:\/|$)/;
@@ -78,6 +79,18 @@ const adaptLocation = (nodeId: string, location: JsonValue | undefined): JsonVal
 export const adaptSessionRecord = (nodeId: string, record: JsonValue): JsonValue => {
   if (!isJsonObject(record) || !('location' in record)) return record;
   return { ...record, location: adaptLocation(nodeId, record.location) };
+};
+
+const withKeyedDirectory = (nodeId: string, holder: JsonValue | undefined): JsonValue | undefined => (
+  isJsonObject(holder) && 'directory' in holder ? { ...holder, directory: keyedPath(nodeId, holder.directory) } : holder
+);
+
+export const adaptQueueAnswer = (nodeId: string, payload: JsonValue): JsonValue => {
+  if (!isJsonObject(payload)) return payload;
+  const adapted: JsonObject = { ...payload };
+  if (Array.isArray(payload.sessions)) adapted.sessions = payload.sessions.map((session) => withKeyedDirectory(nodeId, session) ?? null);
+  if (isJsonObject(payload.session)) adapted.session = withKeyedDirectory(nodeId, payload.session) ?? null;
+  return adapted;
 };
 
 const SESSION_CARRYING_EVENTS = new Set(['session.created', 'session.updated', 'session.moved', 'session.metadata.updated']);

@@ -9,10 +9,10 @@ const B = '0f0f0f0f0f0f';
 const node = (id, name) => ({ id, name, serverId: `srv-${id}`, source: 'ssh', routes: [], clientId: 'c', auto: true, satellite: [], addedAt: '', lastSeenAt: null, last: null });
 const record = (id, directory) => ({ id, title: id, location: { directory, project: { id: 'x', directory } }, secret: 'dropped' });
 
-const standIn = ({ lists, reach = {} }) => {
+const standIn = ({ lists, reach = {}, known = [node(A, 'island'), node(B, 'box')], blocked = false }) => {
   const requests = [];
   const host = {
-    known: async () => [node(A, 'island'), node(B, 'box')],
+    known: async () => known,
     liveOf: (nodeId) => ({
       reach: reach[nodeId] ?? 'online',
       route: 'ssh',
@@ -24,7 +24,7 @@ const standIn = ({ lists, reach = {} }) => {
       return { status: 200, headers: { 'content-type': 'application/json' }, body: Readable.from([JSON.stringify({ data: lists[nodeId] ?? [] })]) };
     },
     want: () => undefined,
-    isBlocked: () => false,
+    isBlocked: () => blocked,
   };
   return { host, requests };
 };
@@ -33,7 +33,7 @@ describe('createNodeSessions', () => {
   it('merges each machine\'s own list, keyed, with the nodes mark on the first page', async () => {
     const { host, requests } = standIn({ lists: { [A]: [record('s1', '/home/me/repo')] } });
     let now = 0;
-    const sessions = createNodeSessions({ host, readHubProjects: async () => [{ directory: '/Users/me/repo', identity: 'github.com/me/repo' }], logger: { warn: () => undefined }, now: () => now });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [{ directory: '/Users/me/repo', identity: 'github.com/me/repo' }], logger: { warn: () => undefined }, now: () => now });
     const merged = await sessions.mergeSessionList({ data: [{ id: 'h1' }], cursor: null });
     expect(requests.map((entry) => entry.path)).toEqual(['/api/session?origin=own&limit=100', '/api/session?origin=own&limit=100']);
     expect(merged.data.map((entry) => entry.id)).toEqual(['h1', 's1']);
@@ -60,7 +60,7 @@ describe('createNodeSessions', () => {
     const lists = { [A]: [record('shared', '/a'), record('h1', '/a')], [B]: [] };
     const { host } = standIn({ lists });
     let now = 0;
-    const sessions = createNodeSessions({ host, readHubProjects: async () => [], logger: { warn: () => undefined }, now: () => now });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined }, now: () => now });
     await sessions.mergeSessionList({ data: [{ id: 'h1' }] });
     lists[B] = [record('shared', '/b')];
     now += 2_000;
@@ -82,7 +82,7 @@ describe('createNodeSessions', () => {
     const reach = {};
     const { host } = standIn({ lists: { [A]: [record('s1', '/a')] }, reach });
     let now = 0;
-    const sessions = createNodeSessions({ host, readHubProjects: async () => [], logger: { warn: () => undefined }, now: () => now });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined }, now: () => now });
     await sessions.mergeSessionList({ data: [] });
     reach[A] = 'unreachable';
     now += 5_000;
@@ -93,8 +93,38 @@ describe('createNodeSessions', () => {
 
   it('drops a record that names another machine\'s key or a space', async () => {
     const { host } = standIn({ lists: { [A]: [record('s1', `/nodes/${B}/x`), record('s2', '/spaces/a1b2c3d4e5f6/r'), record('s3', '/ok')] } });
-    const sessions = createNodeSessions({ host, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    const sessions = createNodeSessions({ host, hubHolds: async () => false, readHubProjects: async () => [], logger: { warn: () => undefined } });
     const merged = await sessions.mergeSessionList({ data: [] });
     expect(merged.data.map((entry) => entry.id)).toEqual(['s3']);
+  });
+
+  it('marks an empty list of machines while the feature is on, and none while it is off', async () => {
+    const quiet = { warn: () => undefined };
+    const none = createNodeSessions({ host: standIn({ lists: {}, known: [] }).host, hubHolds: async () => false, readHubProjects: async () => { throw new Error('not read'); }, logger: quiet });
+    expect(await none.mergeSessionList({ data: [{ id: 'h1' }] })).toEqual({ data: [{ id: 'h1' }], nodes: [] });
+    const off = createNodeSessions({ host: standIn({ lists: {}, blocked: true }).host, hubHolds: async () => false, readHubProjects: async () => [], logger: quiet });
+    expect(await off.mergeSessionList({ data: [{ id: 'h1' }] })).toEqual({ data: [{ id: 'h1' }] });
+  });
+
+  it('gives an id back to the hub once the hub answers for it, and drops the machine\'s copy', async () => {
+    const { host } = standIn({ lists: { [A]: [record('older', '/a'), record('own', '/a')] } });
+    const asked = [];
+    const sessions = createNodeSessions({ host, hubHolds: async (id) => { asked.push(id); return id === 'older'; }, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    await sessions.mergeSessionList({ data: [] });
+    expect(sessions.holderOf('older')).toBe(A);
+    expect(await sessions.confirmHolder('older')).toBeNull();
+    expect(sessions.holderOf('older')).toBeNull();
+    expect(await sessions.confirmHolder('own')).toBe(A);
+    expect(await sessions.confirmHolder('own')).toBe(A);
+    expect(asked).toEqual(['older', 'own']);
+    const merged = await sessions.mergeSessionList({ data: [] });
+    expect(merged.data.map((entry) => entry.id)).toEqual(['own']);
+  });
+
+  it('keeps the machine as holder when the hub cannot be asked', async () => {
+    const { host } = standIn({ lists: { [A]: [record('s1', '/a')] } });
+    const sessions = createNodeSessions({ host, hubHolds: async () => null, readHubProjects: async () => [], logger: { warn: () => undefined } });
+    await sessions.mergeSessionList({ data: [] });
+    expect(await sessions.confirmHolder('s1')).toBe(A);
   });
 });

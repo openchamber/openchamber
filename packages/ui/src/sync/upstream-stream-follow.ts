@@ -3,6 +3,7 @@ import { useNodesStore } from "@/lib/locations/nodes-store"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { isSpaceStopped, refreshSpacesJourney, useSpacesStore } from "@/lib/spaces/spaces-store"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { useMessageQueueStore } from "@/stores/messageQueueStore"
 import type { UpstreamStream } from "./upstream-stream"
 
 const refreshDirectoriesOf = (belongs: (directory: string) => boolean, extra: string | null | undefined): void => {
@@ -29,7 +30,9 @@ const followSpaceStream = ({ spaceId, status }: Extract<UpstreamStream, { kind: 
 const followNodeStream = ({ nodeId, status }: Extract<UpstreamStream, { kind: "node" }>): void => {
   useNodesStore.getState().noteStream(nodeId, status)
   void useGlobalSessionsStore.getState().refreshSessionHead().catch(() => undefined)
-  if (status === "connected") refreshDirectoriesOf((directory) => nodeIdOfLocation(directory) === nodeId, null)
+  if (status !== "connected") return
+  refreshDirectoriesOf((directory) => nodeIdOfLocation(directory) === nodeId, null)
+  void useMessageQueueStore.getState().refreshUpstreamQueue(`node:${nodeId}`)
 }
 
 export const followUpstreamStream = (stream: UpstreamStream, runtimeKey: string): void => {

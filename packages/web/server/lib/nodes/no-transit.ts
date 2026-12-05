@@ -5,11 +5,11 @@ import type { Duplex } from 'node:stream';
 import { isString } from '../event-stream/guards.js';
 import type { Request, RequestHandler } from '../shared/http-contracts.js';
 import { requestedDirectories } from '../upstreams/forwarder.js';
-import { markHubRequest } from '../upstreams/own-origin.js';
-import { isSpaceKey, isUnderNodesRoot } from './paths.js';
+import { isHubRequest, markHubRequest } from '../upstreams/own-origin.js';
+import { isSpaceKey, isUnderNodesRoot, SESSION_ID_ROUTE } from './paths.js';
 
 const CLIENT_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
-const OWN_STATE_ROUTES = new Set(['/api/session', '/api/event', '/api/global/event', '/api/openchamber/events']);
+const OWN_STATE_ROUTES = new Set(['/api/session', '/api/event', '/api/global/event', '/api/openchamber/events', '/api/sessions/status']);
 const SPACE_PREFIX = '/api/spaces/';
 const HUB_MEMORY = 256;
 
@@ -27,6 +27,11 @@ const fingerprint = (token: string) => crypto.createHash('sha256').update(token)
 
 export const namesAnotherUpstream = (req: DirectoryRequest, url: URL) => url.pathname.toLowerCase().startsWith(SPACE_PREFIX)
   || requestedDirectories(req, url).some((directory) => isUnderNodesRoot(directory) || isSpaceKey(directory));
+
+export const skipRemotesForHub = (remotes: RequestHandler): RequestHandler => (req, res, next) => {
+  if (isHubRequest(req)) next();
+  else remotes(req, res, next);
+};
 
 export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
   hubOfToken: (token: string, req: Request) => Promise<{ hubServerId: string | null } | null>;
@@ -49,7 +54,7 @@ export function createNoTransitGuard({ hubOfToken, marksHub = () => false }: {
     }
     const url = new URL(req.originalUrl ?? req.url, 'http://localhost');
     const refused = namesAnotherUpstream(req, url);
-    if (!refused && !OWN_STATE_ROUTES.has(url.pathname) && !marksHub(req.method ?? 'GET', url.pathname)) {
+    if (!refused && !OWN_STATE_ROUTES.has(url.pathname) && !SESSION_ID_ROUTE.test(url.pathname) && !marksHub(req.method ?? 'GET', url.pathname)) {
       next();
       return;
     }

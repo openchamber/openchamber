@@ -2105,6 +2105,9 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
   with the folder name and the machine's name beside it. The ownership index
   learns that OpenCode project id from sessions in the machine project's own
   folder, so a worktree session with no such sibling yet stays out of the tree.
+  It never falls back to this computer's own OpenCode project of the same id
+  (the same repository has the same id on both), which would list a machine
+  session as a session of this computer.
 - A machine project with no match becomes a project of its own, id
   `createProjectIdFromPath(key)`, its name with the machine's name as a badge.
   `SessionSidebar.tsx` appends these after the registered projects. They sit in
@@ -2112,7 +2115,15 @@ Another machine the server forwards to (`lib/locations/nodes-store.ts`, the
   block and folded by default; a project leaves the section for the normal
   project list while one of its sessions is pinned or in work. The section's
   fold is stored inverted in the same set as other folds (present means open),
-  so a new machine starts folded without a write.
+  so a new machine starts folded without a write. A section lists its projects
+  even with no sessions yet, so the first session can start there. With time
+  grouping the timeline leaves out the sessions of sectioned projects, as it
+  does for a project group, so they are listed once, under the section.
+
+A session of another server (a space or a machine) is always a known session
+of the sidebar list (`list/sessionCollection.ts` asks `upstreamKeyOf`): its
+folder is never a registered project of this computer, so the registered-folder
+filter would otherwise drop every machine session before ownership sees it.
 
 A machine project has no Edit, Close or reveal action (it is not in the
 projects store and its folder is not on this disk), no folder probe, and its

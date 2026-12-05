@@ -16,7 +16,7 @@ import type { StreamAnswer, StreamRequest } from './transport.js';
 
 export const NODE_EVENT_PATH = '/api/event?origin=own';
 export const NODE_CONTROL_PATH = '/api/openchamber/events?origin=own';
-const STATUS_PATH = '/api/sessions/status';
+const STATUS_PATH = '/api/sessions/status?origin=own';
 
 export const NODE_STATUS_EVENT = 'openchamber:node.status';
 export const DISPATCH_OUTBOX_EVENT = 'openchamber:dispatch.outbox';
@@ -62,8 +62,8 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
 
   const inject = (nodeId: string, payload: JsonValue, directory: string) => hub.injectEvent({ payload, directory, nodeId });
 
-  const announce = (nodeId: string, status: 'connected' | 'disconnected', wasReady: boolean) => {
-    inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, status, wasReady, timestamp: now() } }, 'global');
+  const announce = (nodeId: string, state: 'connected' | 'disconnected', wasReady: boolean) => {
+    inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, state, wasReady, timestamp: now() } }, 'global');
   };
 
   const directoryKeyOf = (nodeId: string, machinePath: string) => {

@@ -11,6 +11,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "This machine's session list may be out of date.",
     "chat.chatInput.machines.section": "Machines",
     "chat.chatInput.machines.thisComputer": "This computer",
+    "chat.chatInput.machines.unavailable": "{machine} isn't reachable. Wait until it's back or pick another place for this session.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (not reachable)",
   },
   de: {
     "sessions.sidebar.group.machine": "Maschine",
@@ -23,6 +25,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "Die Sitzungsliste dieser Maschine ist möglicherweise veraltet.",
     "chat.chatInput.machines.section": "Maschinen",
     "chat.chatInput.machines.thisComputer": "Dieser Computer",
+    "chat.chatInput.machines.unavailable": "{machine} ist nicht erreichbar. Warte, bis die Maschine wieder da ist, oder wähle einen anderen Ort für diese Sitzung.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (nicht erreichbar)",
   },
   fr: {
     "sessions.sidebar.group.machine": "Machine",
@@ -35,6 +39,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "La liste des sessions de cette machine n'est peut-être pas à jour.",
     "chat.chatInput.machines.section": "Machines",
     "chat.chatInput.machines.thisComputer": "Cet ordinateur",
+    "chat.chatInput.machines.unavailable": "{machine} est injoignable. Attendez son retour ou choisissez un autre emplacement pour cette session.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (injoignable)",
   },
   nl: {
     "sessions.sidebar.group.machine": "Machine",
@@ -47,6 +53,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "De sessielijst van deze machine is mogelijk verouderd.",
     "chat.chatInput.machines.section": "Machines",
     "chat.chatInput.machines.thisComputer": "Deze computer",
+    "chat.chatInput.machines.unavailable": "{machine} is niet bereikbaar. Wacht tot de machine terug is of kies een andere plek voor deze sessie.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (niet bereikbaar)",
   },
   es: {
     "sessions.sidebar.group.machine": "Máquina",
@@ -59,6 +67,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "La lista de sesiones de esta máquina puede estar desactualizada.",
     "chat.chatInput.machines.section": "Máquinas",
     "chat.chatInput.machines.thisComputer": "Este ordenador",
+    "chat.chatInput.machines.unavailable": "{machine} no está disponible. Espera a que vuelva o elige otro lugar para esta sesión.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (no disponible)",
   },
   ja: {
     "sessions.sidebar.group.machine": "マシン",
@@ -71,6 +81,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "このマシンのセッション一覧は最新でない可能性があります。",
     "chat.chatInput.machines.section": "マシン",
     "chat.chatInput.machines.thisComputer": "このコンピューター",
+    "chat.chatInput.machines.unavailable": "{machine} に接続できません。復帰を待つか、このセッションの別の場所を選んでください。",
+    "chat.chatInput.machines.unavailableShort": "{machine}（接続できません）",
   },
   'pt-BR': {
     "sessions.sidebar.group.machine": "Máquina",
@@ -83,6 +95,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "A lista de sessões desta máquina pode estar desatualizada.",
     "chat.chatInput.machines.section": "Máquinas",
     "chat.chatInput.machines.thisComputer": "Este computador",
+    "chat.chatInput.machines.unavailable": "{machine} não está acessível. Aguarde até que volte ou escolha outro lugar para esta sessão.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (inacessível)",
   },
   uk: {
     "sessions.sidebar.group.machine": "Машина",
@@ -95,6 +109,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "Список сесій цієї машини може бути застарілим.",
     "chat.chatInput.machines.section": "Машини",
     "chat.chatInput.machines.thisComputer": "Цей комп'ютер",
+    "chat.chatInput.machines.unavailable": "{machine} недоступна. Зачекайте, поки вона повернеться, або виберіть інше місце для цієї сесії.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (недоступна)",
   },
   ko: {
     "sessions.sidebar.group.machine": "머신",
@@ -107,6 +123,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "이 머신의 세션 목록이 최신이 아닐 수 있습니다.",
     "chat.chatInput.machines.section": "머신",
     "chat.chatInput.machines.thisComputer": "이 컴퓨터",
+    "chat.chatInput.machines.unavailable": "{machine}에 연결할 수 없습니다. 다시 연결될 때까지 기다리거나 이 세션을 실행할 다른 곳을 선택하세요.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (연결 불가)",
   },
   pl: {
     "sessions.sidebar.group.machine": "Maszyna",
@@ -119,6 +137,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "Lista sesji tej maszyny może być nieaktualna.",
     "chat.chatInput.machines.section": "Maszyny",
     "chat.chatInput.machines.thisComputer": "Ten komputer",
+    "chat.chatInput.machines.unavailable": "Maszyna {machine} jest nieosiągalna. Poczekaj, aż wróci, albo wybierz inne miejsce dla tej sesji.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (nieosiągalna)",
   },
   'zh-CN': {
     "sessions.sidebar.group.machine": "机器",
@@ -131,6 +151,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "这台机器的会话列表可能不是最新的。",
     "chat.chatInput.machines.section": "机器",
     "chat.chatInput.machines.thisComputer": "这台电脑",
+    "chat.chatInput.machines.unavailable": "无法连接 {machine}。请等待它恢复，或为此会话选择其他位置。",
+    "chat.chatInput.machines.unavailableShort": "{machine}（无法连接）",
   },
   'zh-TW': {
     "sessions.sidebar.group.machine": "機器",
@@ -143,6 +165,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "這台機器的工作階段清單可能不是最新的。",
     "chat.chatInput.machines.section": "機器",
     "chat.chatInput.machines.thisComputer": "這台電腦",
+    "chat.chatInput.machines.unavailable": "無法連線至 {machine}。請等待它恢復，或為此工作階段選擇其他位置。",
+    "chat.chatInput.machines.unavailableShort": "{machine}（無法連線）",
   },
   tr: {
     "sessions.sidebar.group.machine": "Makine",
@@ -155,6 +179,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "Bu makinenin oturum listesi güncel olmayabilir.",
     "chat.chatInput.machines.section": "Makineler",
     "chat.chatInput.machines.thisComputer": "Bu bilgisayar",
+    "chat.chatInput.machines.unavailable": "{machine} erişilebilir değil. Geri gelmesini bekleyin veya bu oturum için başka bir yer seçin.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (erişilemiyor)",
   },
   ar: {
     "sessions.sidebar.group.machine": "جهاز",
@@ -167,6 +193,8 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "قد تكون قائمة جلسات هذا الجهاز قديمة.",
     "chat.chatInput.machines.section": "الأجهزة",
     "chat.chatInput.machines.thisComputer": "هذا الحاسوب",
+    "chat.chatInput.machines.unavailable": "لا يمكن الوصول إلى {machine}. انتظر حتى يعود أو اختر مكانًا آخر لهذه الجلسة.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (غير متاح)",
   },
   he: {
     "sessions.sidebar.group.machine": "מחשב",
@@ -179,5 +207,7 @@ export const machinesInWindowI18n = {
     "sessions.sidebar.machines.listStale": "ייתכן שרשימת השיחות של המחשב הזה אינה עדכנית.",
     "chat.chatInput.machines.section": "מחשבים",
     "chat.chatInput.machines.thisComputer": "המחשב הזה",
+    "chat.chatInput.machines.unavailable": "לא ניתן להגיע אל {machine}. המתינו עד שיחזור או בחרו מקום אחר לסשן הזה.",
+    "chat.chatInput.machines.unavailableShort": "{machine} (לא זמין)",
   },
 };

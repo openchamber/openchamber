@@ -1026,7 +1026,7 @@ describe("a session in an isolated space", () => {
 
     useMessageQueueStore.setState({ queuedMessages: { ...useMessageQueueStore.getState().queuedMessages, [key]: [{ id: "h1", content: "host", text: "host", createdAt: 1 }] } })
     respond = () => json({ revision: 2, sessions: [] })
-    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    await useMessageQueueStore.getState().refreshUpstreamQueue(`space:${SPACE}`)
     expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/message-queue", directory: `/spaces/${SPACE}` })
     expect(Object.keys(useMessageQueueStore.getState().queuedMessages)).toEqual([key])
   })
@@ -1034,7 +1034,7 @@ describe("a session in an isolated space", () => {
   test("a space that cannot be read keeps what was last known of its queue", async () => {
     useMessageQueueStore.setState({ queuedMessages: { [spaceKey]: [{ id: "s0", content: "space", text: "space", createdAt: 1 }] } })
     respond = () => new Response("{}", { status: 503 })
-    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    await useMessageQueueStore.getState().refreshUpstreamQueue(`space:${SPACE}`)
     expect(useMessageQueueStore.getState().queuedMessages[spaceKey]?.map((m) => m.id)).toEqual(["s0"])
   })
 
@@ -1056,5 +1056,48 @@ describe("a session in an isolated space", () => {
 
     applyMessageQueueUpdatedEvent(fromSpace(SPACE, 2, spaceSession([])), "runtime-a")
     expect(useMessageQueueStore.getState().queuedMessages[spaceKey]).toBeUndefined()
+  })
+})
+
+describe("a session on another machine", () => {
+  const MACHINE = "f0f00f5875a1"
+  const machineDirectory = `/nodes/${MACHINE}/home/me/repo`
+  const machineTarget = createMessageQueueTarget("machine-session", machineDirectory, "runtime-a")!
+  const machineKey = getMessageQueueKey(machineTarget)
+  const machineSession = (items: ServerItem[]): ServerSession => ({ sessionId: "machine-session", directory: machineDirectory, items, sendingId: null })
+  const fromMachine = (revision: number, changed: ServerSession): MessageQueueUpdatedEvent => ({
+    type: "openchamber:message-queue.updated",
+    properties: { revision, session: changed, nodeId: MACHINE },
+  })
+  const fromHub = (revision: number, changed: ServerSession): MessageQueueUpdatedEvent => ({
+    type: "openchamber:message-queue.updated",
+    properties: { revision, session: changed },
+  })
+
+  beforeEach(() => {
+    useMessageQueueStore.getState().forgetQueue(machineTarget)
+  })
+
+  test("the hub's snapshot and revisions leave the machine's queue alone, and the machine's own revisions apply", async () => {
+    respond = () => json({ revision: 50, sessions: [] })
+    await useMessageQueueStore.getState().hydrate()
+
+    applyMessageQueueUpdatedEvent(fromMachine(1, machineSession([serverItem("m1", "next")])), "runtime-a")
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]?.map((m) => m.id)).toEqual(["m1"])
+
+    respond = () => json({ revision: 60, sessions: [] })
+    await useMessageQueueStore.getState().hydrate()
+    applyMessageQueueUpdatedEvent(fromHub(61, machineSession([])), "runtime-a")
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]?.map((m) => m.id)).toEqual(["m1"])
+
+    applyMessageQueueUpdatedEvent(fromMachine(2, machineSession([])), "runtime-a")
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]).toBeUndefined()
+  })
+
+  test("the machine's queue is read from the machine after a reconnect", async () => {
+    respond = () => json({ revision: 3, sessions: [machineSession([serverItem("m2", "later")])] })
+    await useMessageQueueStore.getState().refreshUpstreamQueue(`node:${MACHINE}`)
+    expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/message-queue", directory: `/nodes/${MACHINE}` })
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]?.map((m) => m.id)).toEqual(["m2"])
   })
 })

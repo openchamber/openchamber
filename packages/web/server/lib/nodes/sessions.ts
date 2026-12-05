@@ -26,6 +26,7 @@ const SESSION_MAX_PAGES = 10;
 const SESSION_LIST_TIMEOUT_MS = 10_000;
 const MAX_SESSION_LIST_BYTES = 8 * 1024 * 1024;
 const KEY_PREFIX = 'node:';
+const NOT_ON_HUB_MEMORY = 10_000;
 
 const nextCursorSchema = z.string().min(1);
 const MACHINE_PATH = /^(?:\/|[A-Za-z]:\/)/;
@@ -59,9 +60,10 @@ const isRecord = (value: unknown): value is { [key: string]: unknown } => z.obje
 
 const fieldOf = (value: JsonValue | undefined, key: string) => (value !== undefined && isJsonObject(value) ? value[key] : undefined);
 
-export function createNodeSessions({ host, readHubProjects, logger = console, now = Date.now }: {
+export function createNodeSessions({ host, readHubProjects, hubHolds, logger = console, now = Date.now }: {
   host: NodeSessionsHost;
   readHubProjects: () => Promise<HubProject[]>;
+  hubHolds: (sessionId: string) => Promise<boolean | null>;
   logger?: { warn?: (message: string) => void };
   now?: () => number;
 }) {
@@ -164,9 +166,8 @@ export function createNodeSessions({ host, readHubProjects, logger = console, no
     if (Array.isArray(hostRecords)) index.observeHostRecords(hostRecords);
     if (host.isBlocked()) return payload;
     const nodes = await host.known();
-    if (nodes.length === 0) return payload;
     await Promise.all(nodes.map(refresh));
-    const mark = await markOf(nodes);
+    const mark = nodes.length === 0 ? [] : await markOf(nodes);
     const records = mark.flatMap((entry) => entry.records);
     const marks = mark.map(({ records: _records, ...entry }) => entry);
     if (Array.isArray(payload)) return [...payload, ...records];
@@ -183,12 +184,27 @@ export function createNodeSessions({ host, readHubProjects, logger = console, no
     return key === null ? null : nodeIdOfUpstreamKey(key);
   };
 
+  const notOnHub = new Map<string, true>();
+  const confirmHolder = async (sessionId: string) => {
+    const holder = holderOf(sessionId);
+    if (holder === null || notOnHub.has(sessionId)) return holder;
+    const onHub = await hubHolds(sessionId);
+    if (onHub === null) return holder;
+    if (onHub) {
+      index.observeHostId(sessionId);
+      return null;
+    }
+    notOnHub.set(sessionId, true);
+    if (notOnHub.size > NOT_ON_HUB_MEMORY) notOnHub.delete(notOnHub.keys().next().value ?? '');
+    return holder;
+  };
+
   const forget = (nodeId: string) => {
     index.forget(upstreamKeyOfNode(nodeId));
     readAt.delete(nodeId);
   };
 
-  return { index, mergeSessionList, holderOf, forget };
+  return { index, mergeSessionList, holderOf, confirmHolder, forget };
 }
 
 export type NodeSessions = ReturnType<typeof createNodeSessions>;

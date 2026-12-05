@@ -696,6 +696,7 @@ export const createSessionRuntime = <Client>({
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot: () => Object.fromEntries(contextReadings),
+    isRemoteSession: (sessionId: string) => isolatedSessionIds.has(sessionId),
     trackWaitingPage,
     resetAllSessionActivityToIdle,
     interruptBusySessionsAfterRestart,

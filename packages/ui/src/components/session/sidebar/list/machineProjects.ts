@@ -2,6 +2,7 @@ import type { NodeMark } from '@/lib/locations/nodes-store';
 import { normalizePath } from '@/lib/pathNormalization';
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { formatDirectoryName } from '@/lib/utils';
+import type { SessionSidebarBlock } from '../sessionSidebarRowModel';
 import type { SidebarNodeWork } from '../sessions/sessionOwnership';
 import type { SidebarMachineWork } from '../types';
 
@@ -15,7 +16,7 @@ type MachineProjectEntry = {
   machine: SidebarProjectMachine;
 };
 
-type MachineSection = { nodeId: string; name: string; projectIds: string[] };
+export type MachineSection = { nodeId: string; name: string; projectIds: string[] };
 
 const hubRootOf = (hubProjectDirectory: string | null, hubRoots: ReadonlySet<string>): string | null => {
   const root = normalizePath(hubProjectDirectory);
@@ -75,6 +76,26 @@ export const machineSectionsOf = (projects: readonly { id: string; machine?: Sid
 };
 
 export const machineSectionBlockId = (nodeId: string): string => `node:${nodeId}`;
+
+export const placeMachineSections = (
+  blocks: readonly SessionSidebarBlock[],
+  sections: readonly MachineSection[],
+  nameOf: (section: MachineSection) => string,
+): readonly SessionSidebarBlock[] => {
+  if (sections.length === 0) return blocks;
+  const sectioned = sections.flatMap((section) => section.projectIds);
+  return blocks.flatMap((block): SessionSidebarBlock[] => (block.kind !== 'projects' ? [block] : [
+    { kind: 'projects', excludedProjectIds: new Set([...(block.excludedProjectIds ?? []), ...sectioned]) },
+    ...sections.map((section): SessionSidebarBlock => ({
+      kind: 'project-group',
+      id: machineSectionBlockId(section.nodeId),
+      name: nameOf(section),
+      projectIds: section.projectIds,
+      hideWhenEmpty: true,
+      preview: false,
+    })),
+  ]));
+};
 
 export const withMachineSectionsCollapsedByDefault = (stored: ReadonlySet<string>, keys: readonly string[]): ReadonlySet<string> => {
   if (keys.length === 0) return stored;

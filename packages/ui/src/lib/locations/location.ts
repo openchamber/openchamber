@@ -1,5 +1,5 @@
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
-import { spaceDirectoryHeaders, spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceDirectoryHeaders, spaceIdOfDirectory, spaceRootDirectory } from '@/lib/spaces/space-route';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 
 export type WorkLocation =
@@ -50,6 +50,11 @@ const upstreamKeyOfLocation = (location: WorkLocation): UpstreamKey => {
 };
 
 export const upstreamKeyOf = (directory: string | null | undefined): UpstreamKey => upstreamKeyOfLocation(locationOf(directory));
+
+export const upstreamRootDirectory = (key: UpstreamKey): string | null => {
+  if (key === 'host') return null;
+  return key.startsWith('space:') ? spaceRootDirectory(key.slice('space:'.length)) : nodeRootDirectory(key.slice('node:'.length));
+};
 
 export const isSameUpstream = (a: string | null | undefined, b: string | null | undefined): boolean => upstreamKeyOf(a) === upstreamKeyOf(b);
 

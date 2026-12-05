@@ -17,7 +17,8 @@ import {
 } from '@openchamber/ui/lib/api/files-errors';
 import { parseFileTextEncoding } from '@openchamber/ui/lib/api/files-api';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
-import { spaceIdOfDirectory, spaceRootDirectory } from '@openchamber/ui/lib/spaces/space-route';
+import { directoryKeyOn, isSameUpstream, locationOf, remoteDirectoryHeaders } from '@openchamber/ui/lib/locations/location';
+import { spaceRootDirectory } from '@openchamber/ui/lib/spaces/space-route';
 import { shareFileFromNativeApp } from '@openchamber/ui/lib/nativeFileShare';
 
 const normalizePath = (path: string): string => path.replace(/\\/g, '/');
@@ -80,12 +81,20 @@ const toDirectoryListResult = (fallbackDirectory: string, payload: WebDirectoryL
 };
 
 
+const upstreamRootOf = (path: string | undefined): string | null => {
+  const location = locationOf(path);
+  if (location.kind === 'space') return spaceRootDirectory(location.spaceId);
+  if (location.kind === 'node') return directoryKeyOn(location, '/');
+  return null;
+};
+
 const directoryHeaders = (getDirectory?: () => string | undefined, override?: string, path?: string): Record<string, string> | undefined => {
   const current = getDirectory?.();
-  const pathSpace = spaceIdOfDirectory(path);
+  const pathRoot = upstreamRootOf(path);
   const directory = override
-    || (pathSpace !== null && spaceIdOfDirectory(current) !== pathSpace ? spaceRootDirectory(pathSpace) : current);
-  return directory ? { 'x-opencode-directory': directory } : undefined;
+    || (pathRoot !== null && !isSameUpstream(current, path) ? pathRoot : current);
+  if (!directory) return undefined;
+  return (locationOf(directory).kind === 'node' ? remoteDirectoryHeaders(directory) : null) ?? { 'x-opencode-directory': directory };
 };
 
 const contentSearchResponseSchema = z.object({

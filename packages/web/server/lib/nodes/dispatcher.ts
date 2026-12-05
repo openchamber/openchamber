@@ -7,13 +7,13 @@ import type { UpstreamFailure, UpstreamPolicy, UpstreamRequester } from '../upst
 import { answerFailure, createUpstreamForwarder, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
 import { NodeError, failureCode, shortText } from './errors.js';
 import { bodyRouteOf, machinePathFor, translateBody, translateQuery } from './path-fields.js';
-import { adaptSessionRecord, isUnderNodesRoot, parseNodeKey } from './paths.js';
+import { adaptQueueAnswer, adaptSessionRecord, isUnderNodesRoot, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
 import { classifyNodeRoute } from './policy.js';
+import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
 import { NODE_ID } from './registry.js';
 
 export const MAX_TRANSLATED_BODY_BYTES = 1024 * 1024;
 
-const SESSION_ID_ROUTE = /^\/api\/session\/([^/]+)(?:\/|$)/;
 const ADAPTED_ROUTES: readonly { method: string; pattern: RegExp }[] = Object.freeze([
   { method: 'GET', pattern: /^\/api\/session$/ },
   { method: 'POST', pattern: /^\/api\/session$/ },
@@ -37,10 +37,11 @@ export interface NodeDispatcherNodes {
 
 export interface NodeDispatcherSessions {
   holderOf(sessionId: string): string | null;
+  confirmHolder(sessionId: string): Promise<string | null>;
   isConflicting(sessionId: string): boolean;
 }
 
-export type NodeRoute = { kind: 'node'; nodeId: string } | { kind: 'refused'; failure: UpstreamFailure } | null;
+export type NodeRoute = { kind: 'node'; nodeId: string; sessionId?: string } | { kind: 'refused'; failure: UpstreamFailure } | null;
 
 const STATUS_OF_CODE = new Map(Object.entries({
   node_not_found: 404,
@@ -79,8 +80,10 @@ export const nodeRouteOf = (req: DirectoryRequest, url: URL, sessions: NodeDispa
     return { kind: 'refused', failure: { status: 409, code: 'session_id_conflict', message: 'Two places hold a session with this id; open it from its folder.' } };
   }
   const holder = sessions.holderOf(sessionId);
-  return holder === null ? null : { kind: 'node', nodeId: holder };
+  return holder === null ? null : { kind: 'node', nodeId: holder, sessionId };
 };
+
+const QUEUE_ROUTE = /^\/api\/message-queue(?:\/|$)/;
 
 const adaptsAnswer = (method: string, pathname: string) => ADAPTED_ROUTES.some((route) => route.method === method && route.pattern.test(pathname));
 
@@ -89,7 +92,14 @@ export const adaptSessionAnswer = (nodeId: string) => (payload: JsonValue): Json
   if (isJsonObject(payload) && Array.isArray(payload.data)) {
     return { ...payload, data: payload.data.map((record) => adaptSessionRecord(nodeId, record)) };
   }
+  if (isJsonObject(payload) && isJsonObject(payload.data)) return { ...payload, data: adaptSessionRecord(nodeId, payload.data) };
   return adaptSessionRecord(nodeId, payload);
+};
+
+const answerAdapter = (nodeId: string, method: string, pathname: string) => {
+  if (adaptsAnswer(method, pathname)) return adaptSessionAnswer(nodeId);
+  if (QUEUE_ROUTE.test(pathname)) return (payload: JsonValue) => adaptQueueAnswer(nodeId, payload);
+  return null;
 };
 
 const readBody = (req: IncomingMessage, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
@@ -192,6 +202,10 @@ export function createNodeDispatcher({ nodes, sessions, logger = console }: {
       return;
     }
     void (async () => {
+      if (route.sessionId !== undefined && await sessions.confirmHolder(route.sessionId) === null) {
+        next();
+        return;
+      }
       if (!await nodes.isKnown(nodeId)) {
         answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
         return;
@@ -207,10 +221,11 @@ export function createNodeDispatcher({ nodes, sessions, logger = console }: {
         return;
       }
       stripCredentialQuery(url);
+      delete req.headers[VIA_MESSAGE_HEADER];
       const bodyRoute = bodyRouteOf(method, url.pathname);
       let body: Buffer | null = null;
       if (bodyRoute && !req.readableEnded) {
-        const raw = await readBody(req, MAX_TRANSLATED_BODY_BYTES);
+        const raw = await readBody(req, bodyRoute.maxBytes ?? MAX_TRANSLATED_BODY_BYTES);
         if (raw === null) {
           answerFailure(res, 413, 'body_too_large', 'This request body is larger than the hub reads for a machine.');
           return;
@@ -223,6 +238,10 @@ export function createNodeDispatcher({ nodes, sessions, logger = console }: {
             answerFailure(res, 400, 'invalid_body', 'This request body is not JSON.');
             return;
           }
+          if (admittedSessionOf(method, url.pathname) !== null) {
+            const messageId = promptMessageIdOf(parsed);
+            if (messageId) req.headers[VIA_MESSAGE_HEADER] = messageId;
+          }
           const translated = translateBody(nodeId, bodyRoute, parsed);
           if (!translated.ok) {
             answerFailure(res, outsideNode.status, outsideNode.code, outsideNode.message);
@@ -233,8 +252,7 @@ export function createNodeDispatcher({ nodes, sessions, logger = console }: {
           body = raw;
         }
       }
-      const adaptJson = adaptsAnswer(method, url.pathname) ? adaptSessionAnswer(nodeId) : null;
-      await forwarder.forward(req, res, nodeId, url.pathname, url.search, { body, adaptJson });
+      await forwarder.forward(req, res, nodeId, url.pathname, url.search, { body, adaptJson: answerAdapter(nodeId, method, url.pathname) });
     })().catch((error) => {
       const failure = describeNodeFailure(error);
       answerFailure(res, failure.status, failure.code, failure.message);

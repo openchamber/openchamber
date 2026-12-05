@@ -128,11 +128,20 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
   const lists = new Map<string, UpstreamSessionList>();
   const claims = new Map<unknown, string>();
 
+  const dropClaimedRecord = <Id>(id: Id) => {
+    const owner = claims.get(id);
+    if (owner === undefined) return;
+    claims.delete(id);
+    const entry = lists.get(owner);
+    if (entry) entry.records = entry.records.filter((record) => optionalSessionField(record, 'id') !== id);
+  };
+
   const rememberHostId = <Id>(id: Id) => {
     if (!idSchema.safeParse(id).success) return;
     hostIds.delete(id);
     hostIds.set(id, true);
     if (hostIds.size > HOST_ID_MEMORY) hostIds.delete(hostIds.keys().next().value);
+    dropClaimedRecord(id);
   };
   const isHostSessionId = <Id>(id: Id) => hostIds.has(id);
   const claimedBy = <Id>(id: Id) => claims.get(id) ?? null;
@@ -161,6 +170,7 @@ export function createUpstreamSessionIndex({ logTag, describe, ownsDirectory, co
   return {
     isHostSessionId,
     claimedBy,
+    observeHostId: rememberHostId,
     observeHostRecords<Record>(records: Record[]) {
       for (const record of records) if (isRecord(record)) rememberHostId(record.id);
     },
