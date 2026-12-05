@@ -53,7 +53,7 @@ export const reconcileItem = async (input: ReconcileInput): Promise<Decision> =>
   if (!remote) {
     if (!localChanged) return { type: 'none' };
     if (state?.status === 'needs-update') return { type: 'none' };
-    if (state?.status === 'conflict' && state.conflictLocalHash === localHash) return { type: 'none' };
+    if (state?.status === 'conflict') return { type: 'none' };
     return { type: 'upload' };
   }
   if (localHash === remoteHash) return { type: 'record' };

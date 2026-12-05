@@ -17,6 +17,9 @@ The key runtime provides `KeyAccess`, `@openchamber/account-core` owns byte form
 - Every pulled object passes `acceptObject` (oid derived from the header key, `q` and digest against what this device saw, generation and cutover manifest) before it can reach an adapter. Rejected objects are listed in status and never applied.
 - An object written with a newer `schemaVersion` is held (`needs-update`), kept in `pending/`, and the local copy is never uploaded over it.
 - An upload's `q` is the highest `q` this device knows for the object plus 1; after a merge or a conflict the remote side's record is taken first, so the upload lands above both.
+- An item whose scope the adapter could not read (not listed, its scope not `complete`) is held: its unsent local edit is not uploaded, never as a delete, and a remote change to it waits in `pending/` as `deferred` until the scope reads again.
+- A conflict stays a conflict until it is resolved explicitly (`resolveConflict`, `POST /api/openchamber-account/sync/resolve`). Writing the chosen text through the owning store and then resolving uploads it above both sides; any other local change (a pin, a rename) leaves the conflict open. "Keep mine" is a resolve without a write.
+- Items an adapter keeps local on purpose are reported by `list()` as `skipped` with reason `machine-bound`, and the status lists them.
 - Outgoing deletes over the guard (more than 10 and 30 percent of live objects, or more than 100) pause the push until `confirmDeletes` is called with the token of that exact set.
 - `secrets` and `ssh-keys` sync only when policy allows `accountSyncSecrets`; nothing syncs when `accountSync` is off. The engine checks this, not the adapter.
 - A round never throws to its caller: failures become the namespace's `error` in status.

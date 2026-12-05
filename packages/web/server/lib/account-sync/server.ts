@@ -7,14 +7,13 @@ import { fromBase64Url } from '@openchamber/account-core';
 import { z } from 'zod';
 
 import type { Application } from '../shared/http-contracts.js';
-import { createKnowledgeSyncEngine } from './adapters/knowledge-engine.js';
 import { planDiff } from './adapters/plans.js';
 import { createSyncChannel } from './channel.js';
 import { nodeCompression } from './compression.js';
 import type { AccountSyncAdapter, AccountSyncAdapterDevice } from './adapters/index.js';
 import type { ItemBody, SyncPolicy } from './contracts.js';
 import { createKeyringKeyAccess, readDevSyncConfig } from './dev-keys.js';
-import { SECRET_NAMESPACES, type SyncEngine } from './engine.js';
+import { createSyncEngine, SECRET_NAMESPACES, type SyncEngine } from './engine.js';
 import { createSyncScheduler } from './scheduler.js';
 import { writeFileDurable } from './state-store.js';
 import type { SyncStatusSnapshot } from './status.js';
@@ -36,6 +35,7 @@ const kindsSchema = z.record(z.string(), z.boolean());
 type KindPreferences = z.infer<typeof kindsSchema>;
 const choiceSchema = z.object({ choice: z.enum(['account', 'local']) });
 const confirmSchema = z.object({ namespace: z.string(), token: z.string() });
+const resolveSchema = z.object({ namespace: z.string(), key: z.string() });
 const nowSchema = z.object({ namespace: z.string().optional() });
 const parseJson = express.json({ limit: '1mb' });
 
@@ -88,7 +88,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       },
     });
     const transport = createHttpSyncTransport({ baseUrl: config.url, token: async () => config.token });
-    engine = createKnowledgeSyncEngine({
+    engine = createSyncEngine({
       dataDir: options.dataDir,
       keys: createKeyringKeyAccess(config.deviceId, config.keyring),
       transport,
@@ -185,6 +185,13 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       await engine.chooseFirstSync(parsed.data.choice);
       scheduler?.requestPull();
       queueIdleUploads();
+      return res.json({ ok: true });
+    });
+    app.post('/api/openchamber-account/sync/resolve', parseJson, async (req, res) => {
+      const parsed = resolveSchema.safeParse(req.body);
+      if (!parsed.success || !engine) return res.status(400).json({ error: engine ? 'Expected { namespace, key }' : 'Account sync is off' });
+      if (!await engine.resolveConflict(parsed.data.namespace, parsed.data.key)) return res.status(404).json({ error: 'No conflict for this item' });
+      scheduler?.markDirty(parsed.data.namespace, { origin: 'user' });
       return res.json({ ok: true });
     });
     app.post('/api/openchamber-account/sync/confirm-deletes', parseJson, async (req, res) => {

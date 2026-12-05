@@ -8,7 +8,7 @@ import { createProjectContextRuntime } from '../../project-context/runtime.js';
 import { createProjectIdentityRuntime } from '../../project-identity/runtime.js';
 import { createProjectConfigRuntime } from '../../projects/project-config.js';
 import { projectConfigFileStemOf } from '../../projects/project-id.js';
-import { createKnowledgeSyncEngine } from '../adapters/knowledge-engine.js';
+import { createSyncEngine } from '../engine.js';
 import { nodeCompression } from '../compression.js';
 import type { SyncAdapter } from '../contracts.js';
 import { createHttpSyncTransport } from '../transport.js';
@@ -69,7 +69,7 @@ export const knowledgePair = async (factory: (machine: KnowledgeMachine) => Sync
     const adapters = factory(machine);
     const token = server.addDevice(machine.deviceId);
     const beforeApply = new Map<string, () => Promise<void>>();
-    const engine = createKnowledgeSyncEngine({
+    const engine = createSyncEngine({
       dataDir: machine.dataDir, keys: createTestKeys(machine.deviceId, shared), adapters, now,
       transport: createHttpSyncTransport({ baseUrl: server.url, token: async () => token }),
       compression: nodeCompression, policy: () => ({ accountSync: true, accountSyncSecrets: false }), kindEnabled: () => true,

@@ -50,6 +50,9 @@ it('returns only the overlapping edit as a conflict region', async () => {
     const resolved = original.replace('First paragraph.', 'Chosen text.');
     await b.projectContextRuntime.updatePlan(b.project, plan.id, { raw: resolved });
     await b.engine.syncNamespace('plans');
+    expect((await a.projectContextRuntime.readPlan(a.project, plan.id))?.raw).toBe(top);
+    expect(await b.engine.resolveConflict('plans', `${projectScope}/${plan.id}`)).toBe(true);
+    await b.engine.syncNamespace('plans');
     await a.engine.syncNamespace('plans');
     expect((await a.projectContextRuntime.readPlan(a.project, plan.id))?.raw).toBe(resolved);
     expect(await b.engine.readConflict('plans', `${projectScope}/${plan.id}`)).toBeNull();
