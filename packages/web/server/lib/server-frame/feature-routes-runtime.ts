@@ -532,7 +532,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
 
     registerQuotaRoutes(app, { getQuotaProviders });
     registerSmallModelRoutes(app, { getSmallModelService });
-    registerSessionGoalRoutes(app);
+    registerSessionGoalRoutes(app, openChamberSessionService);
     const gitBinary = resolveGitBinaryForSpawn();
     const sourceControlAuthStore = createSourceControlAuthStore({
       filePath: path.join(openchamberDataDir, 'source-control-auth.json'),

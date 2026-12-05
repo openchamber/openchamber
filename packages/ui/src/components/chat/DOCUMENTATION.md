@@ -99,9 +99,12 @@ OpenCode access.
 - Goal creation requires an available progress-checking model and the web
   server's loop; managing an existing goal remains available without that model.
   VS Code does not offer arming because its extension cannot drive the loop.
-- Goal dialog updates seed only untouched input, including an asynchronously
-  loaded file objective. Completed goals remain read-only because saving over
-  the outcome would create another active goal.
+- Updates to the goal the dialog shows seed only untouched input, including an
+  asynchronously loaded file objective; a replaced or removed goal starts the
+  form over from the goal as it is now. Completed goals remain read-only because
+  saving over the outcome would create another active goal. A Save edits only
+  the goal the form was filled from: when that goal completed or was replaced
+  before the Save landed, the Save fails with the update toast.
 - Goal usage stays absent until accounting supplies a number or a budget makes
   it useful. The goal's audit can continue after the agent becomes idle.
 - Review offers inspect the whole working tree because sessions sharing a
