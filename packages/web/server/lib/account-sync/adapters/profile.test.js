@@ -35,7 +35,7 @@ const createSettings = async () => {
     fsPromises: fs, path, crypto,
     SETTINGS_FILE_PATH: path.join(root, 'settings.json'),
     sanitizeProjects: (projects) => (Array.isArray(projects) ? projects : []),
-    sanitizeSettingsUpdate: (settings) => settings,
+    sanitizeSettingsUpdate: (settings) => Object.fromEntries(Object.entries(settings).filter(([key, value]) => key !== 'fontSize' || typeof value === 'number')),
     mergePersistedSettings: (current, changes) => ({ ...current, ...changes }),
     normalizeSettingsPaths: (settings) => ({ settings, changed: false }),
     normalizeStringArray: (values) => (Array.isArray(values) ? values.filter((value) => typeof value === 'string') : []),
@@ -91,6 +91,38 @@ describe('profile adapter', () => {
     const [result] = await b.adapter.apply([{ type: 'put', key: PROFILE_KEY, scope: 'global', item: before.item, expectedRevision: before.revision }]);
     expect(result?.result).toBe('changed');
     expect((await b.settingsRuntime.readSettingsFromDisk()).themeId).toBe('moved');
+  });
+
+  it('does not replace a first local preference saved after the scan found none', async () => {
+    const a = await machine('a');
+    const b = await machine('b');
+    await a.settingsRuntime.persistSettings({ themeId: 'nord' });
+    const read = await a.adapter.read(PROFILE_KEY);
+    await b.settingsRuntime.persistSettings({ locale: 'uk' });
+    const [result] = await b.adapter.apply([{ type: 'put', key: PROFILE_KEY, scope: 'global', item: read.item, expectedRevision: null }]);
+    expect(result?.result).toBe('changed');
+    expect((await b.settingsRuntime.readSettingsFromDisk()).locale).toBe('uk');
+  });
+
+  it('clears the synced preferences when the profile is deleted elsewhere, keeping machine-bound ones', async () => {
+    const b = await machine('b');
+    await b.settingsRuntime.persistSettings({ themeId: 'nord', nativeNotificationsEnabled: true });
+    const before = await b.adapter.read(PROFILE_KEY);
+    const [result] = await b.adapter.apply([{ type: 'delete', key: PROFILE_KEY, scope: 'global', expectedRevision: before.revision }]);
+    expect(result?.result).toBe('applied');
+    const settings = await b.settingsRuntime.readSettingsFromDisk();
+    expect(settings.themeId).toBeUndefined();
+    expect(settings.nativeNotificationsEnabled).toBe(true);
+  });
+
+  it('rejects a profile value this build cannot store and leaves the files as they were', async () => {
+    const b = await machine('b');
+    await b.settingsRuntime.persistSettings({ themeId: 'nord' });
+    const before = await b.adapter.read(PROFILE_KEY);
+    const body = new TextEncoder().encode(JSON.stringify({ fontSize: 'not a number', themeId: 'dracula' }));
+    const [result] = await b.adapter.apply([{ type: 'put', key: PROFILE_KEY, scope: 'global', item: { ...before.item, body }, expectedRevision: before.revision }]);
+    expect(result?.result).toBe('rejected');
+    expect((await b.settingsRuntime.readSettingsFromDisk()).themeId).toBe('nord');
   });
 
   it('carries profile edits both ways and merges different keys edited on both machines', async () => {

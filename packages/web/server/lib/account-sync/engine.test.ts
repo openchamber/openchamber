@@ -201,6 +201,24 @@ describe('safety', () => {
     expect(await a.read('p1/held.md')).toBe(await b.read('p1/held.md'));
   });
 
+  it('holds a deletion seen in a pull-only round once its store cannot be read', async () => {
+    const a = await makeInstance('a');
+    const b = await makeInstance('b');
+    await a.write('p1/kept.md', 'kept');
+    await a.write('p1/gone.md', 'gone');
+    await a.sync();
+    await b.sync();
+    await a.remove('p1/gone.md');
+    await a.engine.syncNamespace(NAMESPACE, 'pull-only');
+    a.adapter.hooks.unreadableScopes = new Set(['p1']);
+    await a.sync();
+    expect(server.rows(NAMESPACE).filter((row) => row.deleted)).toHaveLength(0);
+    a.adapter.hooks.unreadableScopes = new Set();
+    await a.sync();
+    await b.sync();
+    expect(await b.read('p1/gone.md')).toBeNull();
+  });
+
   it('holds a mass delete until that exact set is confirmed', async () => {
     const a = await makeInstance('a');
     const b = await makeInstance('b');

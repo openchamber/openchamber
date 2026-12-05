@@ -1096,8 +1096,8 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       await refreshCanonicalPaths(await readSettingsFromDisk({ surface }), pathsIn);
       const { current, next, changedKeys, refusedKeys, retried } = await exclusive.exclusiveSave(async (attempt) => ({ ...await applyChanges(resolveChanges, surface), retried: attempt > 1 }));
       await applyRuntimeSettings(retried ? {} : current, next, changedKeys);
-      if (refusedKeys.length > 0) throw new Error(`Cannot replace unreadable preferences.json; not saved: ${refusedKeys.join(', ')}`);
       profileSync.notify(changeOfSave(changedKeys, client));
+      if (refusedKeys.length > 0) throw new Error(`Cannot replace unreadable preferences.json; not saved: ${refusedKeys.join(', ')}`);
       return formatSettingsResponse(next);
     });
   };

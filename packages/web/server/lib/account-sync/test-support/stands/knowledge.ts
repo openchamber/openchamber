@@ -121,12 +121,12 @@ try {
   await a.syncNow('plans');
   await kinds(b, true);
   await b.syncNow('plans');
-  const conflict = await b.api<{ chunks: { type: string; local?: string[]; remote?: string[] }[] }>(conflictPath, { query: { key: `${scope}/${plan.id}` } });
+  const conflict = await b.api<{ token: string; chunks: { type: string; local?: string[]; remote?: string[] }[] }>(conflictPath, { query: { key: `${scope}/${plan.id}` } });
   const blocks = conflict.chunks.filter(({ type }) => type === 'conflict');
   check(blocks.length === 1 && blocks[0]?.local?.join('') === 'Choice B.\n' && blocks[0]?.remote?.join('') === 'Choice A.\n', 'the plan picker gets a single conflicting fragment');
   const chosen = merged.replace('First edit by A.', 'Choice B.');
   await putPlan(b, rightPlan, chosen);
-  await b.api('/api/openchamber-account/sync/resolve', { body: { namespace: 'plans', key: `${scope}/${plan.id}` } });
+  await b.api('/api/openchamber-account/sync/resolve', { body: { namespace: 'plans', key: `${scope}/${plan.id}`, token: conflict.token } });
   await eventually(async () => (await a.api<ReadPlan>(leftPlan)).raw === chosen, 'keeping the local fragment and resolving reaches both servers');
 
   const definition = { name: 'Report', schedule: { kind: 'daily', times: ['23:00'], timezone: 'UTC' }, execution: { prompt: 'Summarize changes', useDefaults: true } };

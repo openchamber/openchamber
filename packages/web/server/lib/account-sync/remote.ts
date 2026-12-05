@@ -34,7 +34,7 @@ export const highestSeen = (item: { remote: RemoteRecord | null; pendingRemote: 
 const fetchEnvelope = async (transport: SyncTransport, item: SyncItem): Promise<Uint8Array> =>
   item.body !== undefined ? fromBase64Url(item.body) : transport.downloadBlob(item.blobId ?? '');
 
-const collectPages = async (transport: SyncTransport, namespace: string, since: number): Promise<{ items: SyncItem[]; cursor: number; snapshot: Set<string> | null }> => {
+const collectPages = async (transport: SyncTransport, namespace: string, since: number, fallback = true): Promise<{ items: SyncItem[]; cursor: number; snapshot: Set<string> | null }> => {
   try {
     const items: SyncItem[] = [];
     let cursor = since;
@@ -46,7 +46,7 @@ const collectPages = async (transport: SyncTransport, namespace: string, since: 
       if (cursor >= page.version) return { items, cursor, snapshot: null };
     }
   } catch (error) {
-    if (!(error instanceof SyncTransportError) || (error.code !== 'cursor_expired' && error.code !== 'invalid_request')) throw error;
+    if (!fallback || !(error instanceof SyncTransportError) || (error.code !== 'cursor_expired' && error.code !== 'invalid_request')) throw error;
   }
   const overview = await transport.overview();
   const at = overview.namespaces.find((entry) => entry.namespace === namespace)?.version ?? 0;
@@ -58,7 +58,7 @@ const collectPages = async (transport: SyncTransport, namespace: string, since: 
     after = page.nextAfter;
   } while (after);
   const snapshot = new Set(items.map((item) => item.oid));
-  const rest = await collectPages(transport, namespace, at);
+  const rest = await collectPages(transport, namespace, at, false);
   return { items: [...items, ...rest.items], cursor: rest.cursor, snapshot };
 };
 

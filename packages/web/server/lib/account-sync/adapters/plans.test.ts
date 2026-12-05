@@ -51,7 +51,9 @@ it('returns only the overlapping edit as a conflict region', async () => {
     await b.projectContextRuntime.updatePlan(b.project, plan.id, { raw: resolved });
     await b.engine.syncNamespace('plans');
     expect((await a.projectContextRuntime.readPlan(a.project, plan.id))?.raw).toBe(top);
-    expect(await b.engine.resolveConflict('plans', `${projectScope}/${plan.id}`)).toBe(true);
+    const shown = await b.engine.readConflict('plans', `${projectScope}/${plan.id}`);
+    expect(await b.engine.resolveConflict('plans', `${projectScope}/${plan.id}`, 'a stale token')).toBe(false);
+    expect(await b.engine.resolveConflict('plans', `${projectScope}/${plan.id}`, shown?.token ?? '')).toBe(true);
     await b.engine.syncNamespace('plans');
     await a.engine.syncNamespace('plans');
     expect((await a.projectContextRuntime.readPlan(a.project, plan.id))?.raw).toBe(resolved);

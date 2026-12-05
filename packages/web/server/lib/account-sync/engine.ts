@@ -118,7 +118,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
     const listedKeys = new Set(listing.items.map((entry) => entry.key));
     const isHeld = (key: string) => {
       const item = state.items[key];
-      return !listedKeys.has(key) && !!item && item.localHash !== null && scopeComplete.get(item.scope) !== true;
+      return !listedKeys.has(key) && !!item && (item.localHash !== null || item.baseHash !== null) && scopeComplete.get(item.scope) !== true;
     };
     const locals = new Map<string, LocalView>();
     const reads = new Map<string, { item: ItemBody; revision: string }>();
@@ -523,7 +523,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       for (const namespace of board.namespacesIn('needs-choice')) engine.firstSync[namespace] = { choice, at };
       await store.writeEngine(engine);
     }),
-    readConflict: async (namespace: string, key: string): Promise<{ base: ItemBody | null; local: ItemBody | null; remote: ItemBody | null } | null> => {
+    readConflict: async (namespace: string, key: string): Promise<{ base: ItemBody | null; local: ItemBody | null; remote: ItemBody | null; token: string } | null> => {
       const adapter = adapters.get(namespace);
       const state = await store.readNamespace(namespace);
       const item = state?.items[key];
@@ -534,12 +534,12 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
       const pending = await store.readPending(namespace, item.oid);
       const remote = pending ? (await codec.open(namespace, item.oid, pending)).item : null;
       const local = item.localHash === null ? null : (await adapter.read(key)).item;
-      return { base: base && hashItem(engine.hashKey, base) === item.baseHash ? base : null, local, remote };
+      return { base: base && hashItem(engine.hashKey, base) === item.baseHash ? base : null, local, remote, token: item.pendingRemote?.digest ?? '' };
     },
-    resolveConflict: (namespace: string, key: string) => enqueue(async () => {
+    resolveConflict: (namespace: string, key: string, token: string) => enqueue(async () => {
       const state = await store.readNamespace(namespace);
       const item = state?.items[key];
-      if (!state || !item || item.status !== 'conflict') return false;
+      if (!state || !item || item.status !== 'conflict' || (item.pendingRemote?.digest ?? '') !== token) return false;
       item.status = 'dirty';
       item.reason = null;
       item.conflictLocalHash = null;

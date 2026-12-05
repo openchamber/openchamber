@@ -35,7 +35,7 @@ const kindsSchema = z.record(z.string(), z.boolean());
 type KindPreferences = z.infer<typeof kindsSchema>;
 const choiceSchema = z.object({ choice: z.enum(['account', 'local']) });
 const confirmSchema = z.object({ namespace: z.string(), token: z.string() });
-const resolveSchema = z.object({ namespace: z.string(), key: z.string() });
+const resolveSchema = z.object({ namespace: z.string(), key: z.string(), token: z.string() });
 const nowSchema = z.object({ namespace: z.string().optional() });
 const parseJson = express.json({ limit: '1mb' });
 
@@ -103,7 +103,10 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     scheduler = nextScheduler;
     const channel = createSyncChannel({
       url: `${config.url.replace(/^http/, 'ws')}/v1/account/channel`,
-      token: async () => config.token,
+      token: async () => {
+        if (!options.readPolicy().accountSync) throw new Error('Account sync is disabled by policy');
+        return config.token;
+      },
       onMessage: (message) => {
         if (message.t === 'sync') nextScheduler.requestPull(message.namespace);
       },
@@ -123,11 +126,13 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     logger.info(`[account-sync] syncing ${adapters.map((adapter) => adapter.namespace).join(', ')} with ${config.url}`);
   };
 
-  const stop = () => {
+  const stop = async () => {
     for (const run of stops) run();
     stops = [];
+    const running = engine;
     engine = null;
     scheduler = null;
+    await running?.drain();
   };
 
   const registerRoutes = (app: Application) => {
@@ -158,7 +163,7 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       }
       res.json({
         configured: engine !== null,
-        policy,
+        policy: { accountSync: policy.accountSync, accountSyncSecrets: policy.accountSyncSecrets },
         kinds: Object.fromEntries(adapters.map((adapter) => [adapter.namespace, {
           enabled: kindEnabled(adapter.namespace),
           secret: SECRET_NAMESPACES.has(adapter.namespace),
@@ -189,8 +194,8 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
     });
     app.post('/api/openchamber-account/sync/resolve', parseJson, async (req, res) => {
       const parsed = resolveSchema.safeParse(req.body);
-      if (!parsed.success || !engine) return res.status(400).json({ error: engine ? 'Expected { namespace, key }' : 'Account sync is off' });
-      if (!await engine.resolveConflict(parsed.data.namespace, parsed.data.key)) return res.status(404).json({ error: 'No conflict for this item' });
+      if (!parsed.success || !engine) return res.status(400).json({ error: engine ? 'Expected { namespace, key, token }' : 'Account sync is off' });
+      if (!await engine.resolveConflict(parsed.data.namespace, parsed.data.key, parsed.data.token)) return res.status(409).json({ error: 'This conflict is no longer the one shown' });
       scheduler?.markDirty(parsed.data.namespace, { origin: 'user' });
       return res.json({ ok: true });
     });
@@ -207,14 +212,14 @@ export const createAccountSyncServer = (options: AccountSyncServerOptions) => {
       const conflict = engine && !SECRET_NAMESPACES.has(namespace) ? await engine.readConflict(namespace, key) : null;
       if (!conflict) return res.status(404).json({ error: 'No conflict for this item' });
       const wire = (item: ItemBody | null) => item && { contentType: item.contentType, meta: item.meta, body: Buffer.from(item.body).toString('base64') };
-      return res.json({ namespace, key, base: wire(conflict.base), local: wire(conflict.local), remote: wire(conflict.remote) });
+      return res.json({ namespace, key, token: conflict.token, base: wire(conflict.base), local: wire(conflict.local), remote: wire(conflict.remote) });
     });
     app.get('/api/openchamber-account/sync/plan-conflict', async (req, res) => {
       const key = String(req.query.key ?? '');
       const conflict = options.readPolicy().accountSync && kindEnabled('plans') ? await engine?.readConflict('plans', key) : null;
       const diff = conflict ? planDiff(conflict) : null;
       if (!diff || diff.clean) return res.status(404).json({ error: 'No conflicting plan text for this item' });
-      return res.json({ key, chunks: diff.chunks });
+      return res.json({ key, token: conflict?.token ?? '', chunks: diff.chunks });
     });
     app.post('/api/openchamber-account/sync/now', parseJson, async (req, res) => {
       const parsed = nowSchema.safeParse(req.body ?? {});

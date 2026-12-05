@@ -18,7 +18,8 @@ The key runtime provides `KeyAccess`, `@openchamber/account-core` owns byte form
 - An object written with a newer `schemaVersion` is held (`needs-update`), kept in `pending/`, and the local copy is never uploaded over it.
 - An upload's `q` is the highest `q` this device knows for the object plus 1; after a merge or a conflict the remote side's record is taken first, so the upload lands above both.
 - An item whose scope the adapter could not read (not listed, its scope not `complete`) is held: its unsent local edit is not uploaded, never as a delete, and a remote change to it waits in `pending/` as `deferred` until the scope reads again.
-- A conflict stays a conflict until it is resolved explicitly (`resolveConflict`, `POST /api/openchamber-account/sync/resolve`). Writing the chosen text through the owning store and then resolving uploads it above both sides; any other local change (a pin, a rename) leaves the conflict open. "Keep mine" is a resolve without a write.
+- A conflict stays a conflict until it is resolved explicitly (`resolveConflict`, `POST /api/openchamber-account/sync/resolve`). Writing the chosen text through the owning store and then resolving uploads it above both sides; any other local change (a pin, a rename) leaves the conflict open. "Keep mine" is a resolve without a write. The resolve carries the `token` that `GET /sync/conflict` or `/sync/plan-conflict` returned; when another pull replaced the remote side meanwhile, the resolve answers 409 and the picker reloads.
+- An item counts as held when its scope is not complete and this device has a local copy or a synced base for it, so a deletion noticed earlier is not sent while the store cannot be read either.
 - Items an adapter keeps local on purpose are reported by `list()` as `skipped` with reason `machine-bound`, and the status lists them.
 - Outgoing deletes over the guard (more than 10 and 30 percent of live objects, or more than 100) pause the push until `confirmDeletes` is called with the token of that exact set.
 - `secrets` and `ssh-keys` sync only when policy allows `accountSyncSecrets`; nothing syncs when `accountSync` is off. The engine checks this, not the adapter.
@@ -355,3 +356,7 @@ composer still needs to show skipped and pending attachment notices, and
 the Account page needs the per-kind toggles, first-sync choice and skipped
 lists. The existing sync status, kinds and first-sync HTTP routes serve
 those controls.
+
+### profile
+
+One item, `preferences`, holds the syncable profile values per key and per surface (`key@surface`) from `preferences.json`, without `updatedAt`. Instance, device, derived, computed, secret and desktop-shell keys stay local, and so do `MACHINE_BOUND_PROFILE_KEYS` in `lib/settings/settings-profile-sync.ts` (including `customProviderLogos`, whose images live in this machine's data folder). Imports go through the settings write queue and lock: an expected revision of `null` means "no syncable values yet", and any value saved meanwhile answers `changed`. Both files are validated before either is replaced; a value this build cannot store answers `rejected` and the files stay as they were. A tombstone clears the syncable values and keeps the local ones. An empty profile lists no item, so a fresh device has no first-sync data. Every save, import and external edit is announced through `subscribeSettingsChanges` with its origin and the saving client's id; a window skips the announcement of its own save.

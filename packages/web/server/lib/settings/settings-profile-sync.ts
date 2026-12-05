@@ -19,7 +19,7 @@ const registry: { fields: Record<string, { perSurface?: boolean; derived?: boole
   createRequire(import.meta.url)('./settings-registry.json');
 
 export const MACHINE_BOUND_PROFILE_KEYS = new Set([
-  'nativeNotificationsEnabled', 'messageStreamTransport', 'liveBrowserTabLimit', 'agentBrowserSharesLogins',
+  'nativeNotificationsEnabled', 'messageStreamTransport', 'liveBrowserTabLimit', 'agentBrowserSharesLogins', 'customProviderLogos',
 ]);
 
 const SURFACES: SettingsSurface[] = ['web', 'desktop', 'vscode', 'mobile'];
@@ -107,7 +107,10 @@ export const applyProfileUnits = (previous: PreferenceFields, units: ProfileUnit
 type ProfileSyncDependencies = {
   enqueue: <Result>(task: () => Promise<Result>) => Promise<Result>;
   exclusive: { exclusiveSave: <Result>(save: (attempt: number) => Promise<Result>) => Promise<Result> };
-  settingsFileState: { readForWrite: (source: 'settings') => Promise<{ document?: SettingsDocument | undefined; revision?: number | undefined }> };
+  settingsFileState: {
+    readForWrite: (source: 'settings') => Promise<{ document?: SettingsDocument | undefined; revision?: number | undefined }>;
+    validate: (source: 'settings' | 'preferences', text: string) => void;
+  };
   readPreferenceFields: () => Promise<PreferenceReadResult>;
   writeJsonFileAtomic: (filePath: string, text: string, options: { expectedRevision: number }) => Promise<void>;
   settingsFilePath: string;
@@ -115,7 +118,7 @@ type ProfileSyncDependencies = {
   applyRuntimeSettings: (before: SettingsDocument, after: SettingsDocument, changedKeys: string[]) => Promise<void> | void;
 };
 
-export type ProfileImportResult = { result: 'applied'; revision: string } | { result: 'changed' };
+export type ProfileImportResult = { result: 'applied'; revision: string } | { result: 'changed' } | { result: 'rejected' };
 
 export const createProfileSync = (deps: ProfileSyncDependencies) => {
   const listeners = new Set<(change: SettingsChange) => void>();
@@ -138,13 +141,22 @@ export const createProfileSync = (deps: ProfileSyncDependencies) => {
         const current = await deps.readPreferenceFields();
         if (current.status === 'failed') throw new Error('preferences.json cannot be read');
         const previous = current.status === 'ok' ? current.fields : {};
-        if (expectedRevision !== null && profileRevisionOf(profileUnitsOf(previous)) !== expectedRevision) return { result: 'changed' as const };
+        const present = profileUnitsOf(previous);
+        if (expectedRevision === null ? Object.keys(present).length > 0 : profileRevisionOf(present) !== expectedRevision) return { result: 'changed' as const };
         const { fields, changedKeys } = applyProfileUnits(previous, units, Date.now());
         const instance = await deps.settingsFileState.readForWrite('settings');
         const instanceDocument = instancePartOf(instance.document ?? {});
         if (changedKeys.length > 0) {
-          await deps.writeJsonFileAtomic(deps.settingsFilePath, JSON.stringify(legacySettingsDocumentOf(instanceDocument, fields), null, 2), { expectedRevision: instance.revision ?? 0 });
-          await deps.writeJsonFileAtomic(deps.preferencesFilePath, serializePreferencesDocument(fields), { expectedRevision: current.revision ?? 0 });
+          const legacyText = JSON.stringify(legacySettingsDocumentOf(instanceDocument, fields), null, 2);
+          const preferencesText = serializePreferencesDocument(fields);
+          try {
+            deps.settingsFileState.validate('settings', legacyText);
+            deps.settingsFileState.validate('preferences', preferencesText);
+          } catch {
+            return { result: 'rejected' as const };
+          }
+          await deps.writeJsonFileAtomic(deps.settingsFilePath, legacyText, { expectedRevision: instance.revision ?? 0 });
+          await deps.writeJsonFileAtomic(deps.preferencesFilePath, preferencesText, { expectedRevision: current.revision ?? 0 });
         }
         return {
           result: 'applied' as const,
@@ -162,7 +174,8 @@ export const createProfileSync = (deps: ProfileSyncDependencies) => {
       await deps.applyRuntimeSettings(outcome.before, outcome.after, outcome.changedKeys);
       notify({ source: 'preferences', changedKeys: outcome.changedKeys, origin: 'import' });
     }
-    return outcome.result === 'applied' ? { result: 'applied', revision: outcome.revision } : { result: 'changed' };
+    if (outcome.result === 'applied') return { result: 'applied', revision: outcome.revision };
+    return { result: outcome.result };
   };
 
   return {

@@ -87,6 +87,7 @@ export const createSyncScheduler = (options: SyncSchedulerOptions) => {
         }
       }
       for (const [namespace, mode] of rounds) {
+        if (stopped) break;
         pulls.delete(namespace);
         if (mode === 'full') uploads.delete(namespace);
         await options.engine.syncNamespace(namespace, mode);
