@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const CLIPBOARD_READ_HOSTNAME = 'localhost';
 const CLIPBOARD_WRITE_PERMISSION = 'clipboard-sanitized-write';
@@ -42,6 +44,31 @@ export const shouldAllowBrowserPanelCertificateError = ({ url, error }) => {
     return parsed.protocol === 'https:' && LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
+  }
+};
+
+const OVERRIDABLE_CERTIFICATE_ERRORS = new Set([
+  'net::ERR_CERT_AUTHORITY_INVALID',
+  'net::ERR_CERT_COMMON_NAME_INVALID',
+  'net::ERR_CERT_DATE_INVALID',
+]);
+const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.home.arpa', '.internal', '.lan', '.test'];
+
+const isCertificateExceptionHost = (hostname) => {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const address = host.startsWith('[') ? host.slice(1, -1) : host;
+  return Boolean(host) && (isIP(address) !== 0 || !host.includes('.') || LOCAL_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix)));
+};
+
+export const browserPanelCertificateException = ({ url, error, fingerprint }) => {
+  if (!OVERRIDABLE_CERTIFICATE_ERRORS.has(error) || !fingerprint) return null;
+  try {
+    const { protocol, hostname, port } = new URL(url);
+    if (protocol !== 'https:' || !isCertificateExceptionHost(hostname)) return null;
+    const site = `${hostname}:${port || '443'}`;
+    return { site, key: JSON.stringify([site, fingerprint]) };
+  } catch {
+    return null;
   }
 };
 
