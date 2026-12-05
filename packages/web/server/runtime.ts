@@ -189,10 +189,9 @@ import { setHostCallbackRoute } from './lib/guests/host-callback.js';
 import { createOutboundHandles } from './lib/source-control/outbound-handles.js';
 import { createNotificationChannelAccounts, notificationChannelsPersistPath } from './lib/notifications/channel-accounts.js';
 import { createExtensionNotificationChannels } from './lib/notifications/extension-channels.js';
-import { createProjectConfigRuntime } from './lib/projects/project-config.js';
 import { ensureChatsDir, migrateLegacyUserDirs } from './lib/data-dir-migration.js';
-import { createProjectContextRuntime } from './lib/project-context/runtime.js';
-import { createAgentMemoryRuntime } from './lib/agent-memory/runtime.js';
+import { composeProjectStorage } from './lib/project-identity/project-storage.js';
+import { registerProjectIdentityRoutes } from './lib/project-identity/routes.js';
 import { createAgentMemoryActions } from './lib/agent-memory/actions.js';
 import { createMemoryProjectResolver } from './lib/agent-memory/project-resolution.js';
 import { createSpacesHost } from './lib/spaces/host.js';
@@ -261,6 +260,9 @@ import type { JsonValue } from './lib/shared/json-values.js';
 import type { TranslatedEvent } from './lib/event-stream/translate-v2.js';
 import type { MemoryChangedEvent } from './lib/agent-memory/contracts.js';
 import type { ControlInput, SessionReadAction, SessionReadResults } from './lib/openchamber-control/contracts.js';
+import { createAccountSyncServer } from './lib/account-sync/server.js';
+import { createAccountSyncAdapters } from './lib/account-sync/adapters/index.js';
+import { createMagicPromptRuntime } from './lib/magic-prompts/runtime.js';
 
 type BootstrapResult = ReturnType<ReturnType<typeof createBootstrapRuntime>['setupBaseRoutes']>;
 type StartupPipelineInput = Parameters<ReturnType<typeof createStartupPipelineRuntime>['run']>[0];
@@ -476,8 +478,8 @@ const maybeCacheSessionInfoFromEvent: typeof notificationTemplateRuntime.maybeCa
 const buildTemplateVariables: typeof notificationTemplateRuntime.buildTemplateVariables = (...args) => notificationTemplateRuntime.buildTemplateVariables(...args);
 const getCachedZenModels: typeof notificationTemplateRuntime.getCachedZenModels = (...args) => notificationTemplateRuntime.getCachedZenModels(...args);
 
-const OPENCHAMBER_DATA_DIR = OPENCHAMBER_USER_CONFIG_ROOT;
-const SETTINGS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'settings.json');
+const OPENCHAMBER_DATA_DIR = OPENCHAMBER_USER_CONFIG_ROOT, SETTINGS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'settings.json');
+const magicPromptRuntime = createMagicPromptRuntime({ fsPromises, path, filePath: path.join(OPENCHAMBER_DATA_DIR, 'magic-prompts.json') });
 const pluginSwitchStore = createPluginSwitchStore({ filePath: path.join(OPENCHAMBER_DATA_DIR, 'plugin-switches.json') });
 const PUSH_SUBSCRIPTIONS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'push-subscriptions.json');
 const APNS_TOKENS_FILE_PATH = path.join(OPENCHAMBER_DATA_DIR, 'apns-tokens.json');
@@ -589,6 +591,7 @@ const settingsRuntime = createSettingsRuntime({
     if (!isString(directory)) return;
     void openCodeLifecycleRuntime.noteCurrentDirectory(directory, openCodeTrust.isTrusted).catch(() => {});
   },
+  onProjectsChanged: (projects) => projectIdentityRuntime.reconcile(sanitizeProjectList(projects)),
 });
 
 const readSettingsFromDiskMigrated: typeof settingsRuntime.readSettingsFromDiskMigrated = (...args) => settingsRuntime.readSettingsFromDiskMigrated(...args);
@@ -745,34 +748,13 @@ const movedUserDirs = await migrateLegacyUserDirs({
   legacyRoot: OPENCHAMBER_DEFAULT_CONFIG_ROOT,
   warn: (message) => console.warn(`[data-dir] ${message}`),
 });
-if (movedUserDirs.length > 0) {
-  console.log(`[data-dir] Copied ${movedUserDirs.join(', ')} into ${OPENCHAMBER_USER_CONFIG_ROOT}`);
-}
+if (movedUserDirs.length > 0) console.log(`[data-dir] Copied ${movedUserDirs.join(', ')} into ${OPENCHAMBER_USER_CONFIG_ROOT}`);
 
-const projectConfigRuntime = createProjectConfigRuntime({
-  fsPromises,
-  path,
+const { projectIdentityRuntime, projectConfigRuntime, projectContextRuntime, agentMemoryRuntime, storageIdOf, projectIdsSharingStorage, startProjectIdentities } = composeProjectStorage({
+  dataDir: OPENCHAMBER_USER_CONFIG_ROOT,
   projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
-  switchNotesTodosStorage: (projectId, change) => projectContextRuntime.switchNotesTodosStorage(projectId, change),
-});
-
-const projectContextRuntime = createProjectContextRuntime({
-  fsPromises,
-  path,
-  projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
-  resolveSharedPlansDir: (projectId) => projectConfigRuntime.resolveSharedPlansDir(projectId),
-  resolveNotesTodosFile: (projectId) => projectConfigRuntime.resolveNotesTodosFile(projectId),
-  onChanged: (projectId) => broadcastOpenChamberUiEvent({
-    type: 'openchamber:project-context-changed',
-    properties: { projectId },
-  }),
-});
-
-const agentMemoryRuntime = createAgentMemoryRuntime({
-  fsPromises,
-  path,
-  projectsDirPath: OPENCHAMBER_PROJECTS_CONFIG_DIR,
-  userConfigRoot: OPENCHAMBER_USER_CONFIG_ROOT,
+  onContextChanged: (projectId) => broadcastOpenChamberUiEvent({ type: 'openchamber:project-context-changed', properties: { projectId } }),
+  adoptEnvironment: (source, target) => environmentStore.adoptProject(source, target),
 });
 
 const isAgentMemoryEnabled = async () => {
@@ -879,8 +861,7 @@ const {
   logger: console,
 });
 
-const ENV_SKIP_OPENCODE_START = process.env.OPENCODE_SKIP_START === 'true' ||
-                                    process.env.OPENCHAMBER_SKIP_OPENCODE_START === 'true';
+const ENV_SKIP_OPENCODE_START = process.env.OPENCODE_SKIP_START === 'true' || process.env.OPENCHAMBER_SKIP_OPENCODE_START === 'true';
 const ENV_DESKTOP_NOTIFY = (() => {
   if (process.env.OPENCHAMBER_DESKTOP_NOTIFY === 'true') {
     return true;
@@ -1456,7 +1437,7 @@ void sessionTodosRuntime.start().catch((error) => {
   console.warn('[session-todos] failed to start:', error?.message ?? error);
 });
 
-const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR] });
+const usageHistoryRuntime = createUsageHistoryRuntime({ dataDir: OPENCHAMBER_DATA_DIR, buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR], storageIdOf });
 usageHistoryRuntime.start();
 const openChamberAccountRuntime = startServerAccountRuntime({ dataDir: OPENCHAMBER_DATA_DIR, appVersion: OPENCHAMBER_VERSION, broadcast: broadcastOpenChamberUiEvent });
 
@@ -1650,7 +1631,7 @@ const buildAugmentedPath: typeof serverUtilsRuntime.buildAugmentedPath = (...arg
 const buildManagedOpenCodePath: typeof serverUtilsRuntime.buildManagedOpenCodePath = (...args) => serverUtilsRuntime.buildManagedOpenCodePath(...args);
 
 const savesSecrets = !process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE;
-const environmentStore = createEnvironmentStore({ filePath: path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'environment.json'), savesSecrets });
+const environmentStore = createEnvironmentStore({ filePath: path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'environment.json'), savesSecrets, storageIdOf });
 const listConfiguredProjects = async () => {
   const settings = await readSettingsFromDiskMigrated();
   return sanitizeProjects(settings?.projects || []) ?? [];
@@ -1662,6 +1643,7 @@ const environmentRuntime = composeEnvironmentRuntime({
   commandBaseEnv: () => ({ ...process.env, PATH: buildAugmentedPath() }),
   readOpenCodeServiceEnv: () => readOpenCodeServiceEnv(OPENCODE_CONFIG_DIR),
   isEnterpriseMode: () => isEnterpriseMode(),
+  projectIdsSharing: projectIdsSharingStorage,
 });
 const staticRoutesRuntime = createStaticRoutesRuntime({
   fs,
@@ -2163,6 +2145,8 @@ function executeServiceControl(action: string, input?: ControlInput, contextDire
 
 const browserUploadStore = createUploadStore();
 const sessionFoldersStore = createSessionFoldersStore({ fsPromises, path, openchamberDataDir: OPENCHAMBER_DATA_DIR, onChanged: (updatedAt) => broadcastOpenChamberUiEvent({ type: 'openchamber:session-folders-changed', properties: { updatedAt } }) });
+const accountSync = createAccountSyncServer({ dataDir: OPENCHAMBER_DATA_DIR, isIdle: () => getActiveSessionCount() === 0, broadcast: broadcastOpenChamberUiEvent, readPolicy: () => readEnterprisePolicy(), adapters: () => createAccountSyncAdapters({
+  dataDir: OPENCHAMBER_DATA_DIR, homeDir: os.homedir(), openCodeConfigDir: OPENCODE_CONFIG_DIR, settingsRuntime, projectIdentityRuntime, projectContextRuntime, agentMemoryRuntime, environmentStore, themeRuntime, magicPromptRuntime, pluginSwitchStore, refreshPluginSwitches: async () => { await managedConfigRuntime?.refreshManagedConfigFile(); } }) });
 const openChamberControlService = createOpenChamberControlService({
   sessionFoldersStore,
   isHiddenSession: (sessionID, record) => hiddenSessions.has(sessionID, record),
@@ -2403,6 +2387,7 @@ async function main(options: WebUiServerOptions = {}) {
   });
   await ensureChatsDir({ fsPromises, chatsDir: OPENCHAMBER_CHATS_DIR, warn: (message) => console.warn(`[data-dir] ${message}`) });
   await scheduledChatsScope.refreshRealRoot();
+  await startProjectIdentities(async () => sanitizeProjectList((await readSettingsFromDiskMigrated()).projects));
 
   const requestReachedLanAddress = (req: Request) => {
     const raw = isString(req?.socket?.localAddress) ? req.socket.localAddress : '';
@@ -2817,6 +2802,8 @@ async function main(options: WebUiServerOptions = {}) {
 
   quietCompaction.registerRoutes(app);
   sessionIndexRuntime.registerRoutes(app);
+  registerProjectIdentityRoutes(app, { projectIdentityRuntime });
+  accountSync.registerRoutes(app); void accountSync.start().catch((error) => console.warn('[account-sync] not started:', error));
   registerSessionProjectRoutes(app, {
     validateDirectoryPath,
     openCodeTrust,
@@ -2834,9 +2821,8 @@ async function main(options: WebUiServerOptions = {}) {
     },
   });
   await featureRoutesRuntime.registerRoutes(app, {
-    settingsRuntime,
-    environmentStore,
-    environmentRuntime,
+    settingsRuntime, magicPromptRuntime,
+    environmentStore, environmentRuntime,
     listConfiguredProjects,
     messageSearchRuntime,
     sessionWarmingRuntime,

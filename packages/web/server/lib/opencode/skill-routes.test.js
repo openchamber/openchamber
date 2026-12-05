@@ -397,11 +397,11 @@ describe('skill-routes directory soft fallback', () => {
         projectRoot,
         overrides: {
           resolveCatalogGitIdentity: async () => ({ ok: true, identity: { transport: 'https', credentialId: 'ref', endpoint: 'https://github.com/owner/repo.git' } }),
-          installSkillsFromRepository: async () => ({
-            ok: true,
-            installed: [{ skillName: 'skill-creator', skillDir: 'skills/skill-creator', scope: 'user', source: 'opencode' }],
-            skipped: [],
-          }),
+          installSkillsFromRepository: async ({ recordInstall }) => {
+            const entry = { skillName: 'skill-creator', skillDir: 'skills/skill-creator', scope: 'user', source: 'opencode', commit: 'a'.repeat(40) };
+            recordInstall(entry);
+            return { ok: true, installed: [entry], skipped: [] };
+          },
         },
       });
 
@@ -424,6 +424,7 @@ describe('skill-routes directory soft fallback', () => {
         skillDir: 'skills/skill-creator',
         sourceId: 'acme',
         sourceRef: 'owner/repo',
+        commit: 'a'.repeat(40),
       }));
     } finally {
       if (previousDataDir === undefined) delete process.env.OPENCHAMBER_DATA_DIR;

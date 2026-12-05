@@ -309,5 +309,5 @@ export const createThemePackages = <Listed extends ListedTheme>({ fsPromises, pa
     return { bytes: writeStoredZip(files), fileName: `${id}.octheme` };
   });
 
-  return { inspect, install, download, exportPackage, removePackageAssets, serialize };
+  return { inspect, install, download, exportPackage, removePackageAssets, serialize, writeAtomically };
 };

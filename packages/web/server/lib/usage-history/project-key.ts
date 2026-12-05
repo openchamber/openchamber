@@ -17,8 +17,13 @@ const isInside = (child: string, root: string) => {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 };
 
-export const usageProjectKey = (project: UsageProjectSource, chatRoots: readonly string[]): string => {
+export const usageProjectKey = (
+  project: UsageProjectSource,
+  chatRoots: readonly string[],
+  storageIdOf: (projectId: string) => string = (projectId) => projectId,
+): string => {
   if (project.id === OPENCODE_GLOBAL_PROJECT_ID) return GLOBAL_PROJECT_KEY;
   if (chatRoots.some((root) => isInside(project.canonical, root))) return CHATS_PROJECT_KEY;
-  return createProjectIdFromPath(project.canonical) || GLOBAL_PROJECT_KEY;
+  const projectId = createProjectIdFromPath(project.canonical);
+  return projectId ? storageIdOf(projectId) : GLOBAL_PROJECT_KEY;
 };

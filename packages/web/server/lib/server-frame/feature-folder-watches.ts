@@ -1,11 +1,11 @@
 import { createThemeFolderWatch } from '../appearance/theme-watch.js';
 import type { createSettingsRuntime } from '../settings/settings-runtime.js';
-import type { SettingsFileChange } from '../settings/settings-file-state.js';
+import type { SettingsChange } from '../settings/settings-profile-sync.js';
 
 type SettingsRuntime = ReturnType<typeof createSettingsRuntime>;
 type ThemeWatchOptions = Parameters<typeof createThemeFolderWatch>[0];
 type FolderWatchDependencies = Pick<ThemeWatchOptions, 'fsPromises' | 'path'> & {
-  settingsRuntime: Pick<SettingsRuntime, 'watchSettingsFiles' | 'reconcileExternalSettings' | 'subscribeTakenInSettings'>;
+  settingsRuntime: Pick<SettingsRuntime, 'watchSettingsFiles' | 'reconcileExternalSettings' | 'subscribeSettingsChanges'>;
   customThemesDir?: string | null;
 };
 
@@ -23,7 +23,7 @@ export const createFeatureFolderWatches = () => {
   };
   const start = async (
     dependencies: FolderWatchDependencies,
-    announceChange: (type: string, properties?: SettingsFileChange) => void,
+    announceChange: (type: string, properties?: SettingsChange) => void,
   ) => {
     stop();
     const { fsPromises, path, customThemesDir } = dependencies;
@@ -31,14 +31,10 @@ export const createFeatureFolderWatches = () => {
       fsPromises, path, themesDir: customThemesDir,
       onChange: () => announceChange('openchamber:themes-changed'),
     }) : null;
-    unsubscribeTakenIn = dependencies.settingsRuntime.subscribeTakenInSettings((changes) => {
-      for (const change of changes) announceChange('openchamber:settings-changed', change);
-    });
+    unsubscribeTakenIn = dependencies.settingsRuntime.subscribeSettingsChanges((change) => announceChange('openchamber:settings-changed', change));
     const next = dependencies.settingsRuntime.watchSettingsFiles({
       onChange: async (properties) => {
-        const changes = await dependencies.settingsRuntime.reconcileExternalSettings(properties);
-        if (settingsWatch !== next) return;
-        for (const change of changes) announceChange('openchamber:settings-changed', change);
+        await dependencies.settingsRuntime.reconcileExternalSettings(properties);
       },
     });
     settingsWatch = next;

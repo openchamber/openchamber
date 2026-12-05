@@ -179,11 +179,11 @@ export interface HistoryRangeResult {
   days: HistoryDay[];
 }
 
-export function readHistoryRange(history: HistoryFile, range: HistoryRange, chatRoots: readonly string[]): HistoryRangeResult {
+export function readHistoryRange(history: HistoryFile, range: HistoryRange, chatRoots: readonly string[], storageIdOf?: (projectId: string) => string): HistoryRangeResult {
   const keyOf = new Map<string, string>();
   const projects = new Map<string, HistoryProject>();
   for (const [id, state] of Object.entries(history.projects)) {
-    const key = usageProjectKey({ id, canonical: state.canonical }, chatRoots);
+    const key = usageProjectKey({ id, canonical: state.canonical }, chatRoots, storageIdOf);
     keyOf.set(id, key);
     const project = projects.get(key);
     if (project) project.opencodeProjectIDs.push(id);

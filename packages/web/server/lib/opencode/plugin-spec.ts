@@ -57,6 +57,12 @@ export function isPluginControlSpec(spec: string) {
   return spec === '*' || spec.endsWith('.*') || spec.startsWith('opencode.');
 }
 
+const portableNpmRef = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[a-z0-9*^~][a-z0-9.*^~+-]*)?$/i;
+const portableGitRef = /^(?:github|gitlab|bitbucket|gist):[a-z0-9._-]+\/[a-z0-9._-]+(?:#[a-z0-9._/-]+)?$/i;
+
+export const isPortablePluginRef = (ref: string) => !isPluginControlSpec(ref) && (portableNpmRef.test(ref) || portableGitRef.test(ref));
+export const isPortablePluginSwitch = (resource: string) => resource.startsWith('plugin:') && isPortablePluginRef(resource.slice('plugin:'.length));
+
 export function parsedKindForSpec(spec: string) {
   if (isPluginControlSpec(spec)) return 'control';
   if (isPathSpec(spec)) return 'path';

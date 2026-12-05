@@ -20,6 +20,15 @@
         "scripts/**/*.{js,cjs,mjs,ts}"
       ]
     },
+    "packages/account-core": {
+      "entry": [
+        "test/**/*.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "test/**/*.ts"
+      ]
+    },
     "packages/ui": {
       "entry": [
         "src/apps/renderVSCodeApp.tsx",

@@ -72,6 +72,13 @@ This module owns what the server keeps and serves for how OpenChamber looks: cus
 
 ## Decisions
 
+### Account sync imports use the theme-package queue
+
+`readSyncThemes` reads regular files and rejects invalid or duplicate themes.
+`importTheme` compares the current data and atomically publishes the selected
+JSON or image under the same queue as package imports and deletes. A linked or
+shared image stays outside an import's write ownership.
+
 ### Why project settings have separate read and saved shapes
 
 Disk settings expose unchecked `projects`; the settings sanitizer establishes project IDs, paths and icon metadata before icon routes use them. The saved-settings response runs that sanitizer too. Its project list can therefore be typed, while the disk read remains unchecked.

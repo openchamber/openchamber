@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { SettingsSyncedDetail } from '@/lib/persistence';
+import { settingsClientId } from '@/lib/settings/surface';
 import { useSettingsFileSync } from './useSettingsFileSync';
 
 class MockEventSource {
@@ -72,11 +73,11 @@ test('a second file change while the first read is outstanding applies only the 
     useSettingsFileSync();
     return null;
   }
-  const announceFileChange = () => {
+  const announceFileChange = (client?: string) => {
     const stream = MockEventSource.instances.at(-1);
     if (!stream) throw new Error('The hook did not open the control stream');
     stream.onmessage?.({ data: JSON.stringify({
-      type: 'openchamber:settings-changed', properties: { source: 'preferences', changedKeys: ['themeId'] },
+      type: 'openchamber:settings-changed', properties: { source: 'preferences', changedKeys: ['themeId'], client },
     }) });
   };
   try {
@@ -99,6 +100,17 @@ test('a second file change while the first read is outstanding applies only the 
     expect(synced.map((detail) => detail.settings.themeId)).toEqual(['newer-theme']);
     expect(synced[0]?.adoptTheme).toBe(true);
     expect(synced[0]?.bootstrap).toBe(false);
+
+    await act(async () => {
+      announceFileChange(settingsClientId);
+      for (let round = 0; round < 5; round += 1) await flush();
+    });
+    expect(reads).toHaveLength(2);
+    await act(async () => {
+      announceFileChange('another-window');
+      for (let round = 0; round < 5; round += 1) await flush();
+    });
+    expect(reads).toHaveLength(3);
   } finally {
     window.removeEventListener('openchamber:settings-synced', listener);
     await act(async () => root.unmount());
