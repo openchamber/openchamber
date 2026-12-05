@@ -45,6 +45,7 @@ export async function requestJson<T>(fetch: TrackerFetch, path: string, request:
 }
 
 const text = z.string().trim().min(1);
+const title = z.string().trim().max(4_096).catch('');
 const optionalText = z.string().trim().nullish().catch(null).transform((value) => value || null);
 
 const categorySchema = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
@@ -83,11 +84,19 @@ const containerSchema = containerRefSchema.extend({
   parent: containerRefSchema.nullish().catch(null),
 });
 
+const labelSchema = z.object({ id: text, name: text, color: labelColor });
+const fieldSchema = z.object({ id: text, label: text, value: z.string().max(1_024) });
+const relatedExtras = {
+  labels: listOf(labelSchema).optional(),
+  fields: listOf(fieldSchema).optional(),
+  progress: progressSchema.optional(),
+};
+
 const summaryFields = {
   provider: text,
   id: text,
   identifier: text,
-  title: text,
+  title,
   url: text,
   state: stateSchema,
   priority: prioritySchema.nullish().catch(null),
@@ -97,15 +106,12 @@ const summaryFields = {
 };
 
 
-const relatedSchema: z.ZodType<TrackerItemSummary> = z.object(summaryFields);
+const relatedSchema: z.ZodType<TrackerItemSummary> = z.object({ ...summaryFields, ...relatedExtras });
 
 const summaryObject = z.object({
   ...summaryFields,
-
-  labels: listOf(z.object({ id: text, name: text, color: labelColor })).optional(),
-  fields: listOf(z.object({ id: text, label: text, value: text })).optional(),
+  ...relatedExtras,
   parent: relatedSchema.nullish().catch(null),
-  progress: progressSchema.optional(),
 });
 const summarySchema: z.ZodType<TrackerItemSummary> = summaryObject;
 

@@ -176,6 +176,19 @@ test('an open Work Status frame can read fresh state over the relay after using 
   });
 });
 
+test('a malformed tracker request from the owning frame gets HOST_REJECTED before any tracker call', async () => {
+  await withStatusFrame(async ({ send, result, calls }) => {
+    // SAFETY: a frame can send any payload; the extra provider field is exactly what the message parser must refuse.
+    const malformed = {
+      ...envelope, id: 'tracker-bad', type: 'tracker',
+      payload: { op: 'list', options: { state: 'open', provider: 'linear' } },
+    } as GuestMessage;
+    await send(malformed);
+    expect(result('tracker-bad')).toMatchObject({ ok: false, code: 'HOST_REJECTED' });
+    expect(calls).toEqual([]);
+  });
+});
+
 test('switching to relay never resends an in-flight write', async () => {
   await withStatusFrame(async ({ send, result, switchToRelay, calls, finishWrite }) => {
     await send({ ...envelope, id: 'write', type: 'service-request', payload: { method: 'POST', path: '/unlock' } });

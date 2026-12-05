@@ -20,7 +20,6 @@ import {
   type HostMessage,
   type HostReadyContext,
   type ResolveResultPayload,
-  trackerProviderIdOf,
 } from '@openchamber/sdk';
 import { guestMessageSchema } from '@openchamber/sdk/schemas';
 
@@ -40,6 +39,7 @@ import {
   pushGuestHostState,
   guestSessionLifecyclePhase,
   toGuestSessionSnapshot,
+  refuseTrackerMessage,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
@@ -72,10 +72,8 @@ import {
   startGuestOauth,
 } from '@/lib/guests/oauth';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
-import { trackerGuestConnection } from '@/lib/guests/tracker-connection';
-import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
-import { useTrackerAuthEntry, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
+import { useGuestTracker } from '@/lib/guests/useGuestTracker';
 import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from '@/lib/guests/start-session';
 import { useGuestsStore } from '@/lib/guests/store';
 import { openGuestSessionFromFrame } from '@/lib/guests/workspace';
@@ -199,15 +197,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const oauthStatus = useGuestOauthStore((state) => state.byId[guestId]);
   const setOauthStatus = useGuestOauthStore((state) => state.setStatus);
   const refreshOauth = useGuestOauthStore((state) => state.refresh);
-  const runtimeTrackers = React.useContext(RuntimeAPIContext)?.trackers;
-  const refreshTrackerStatus = useTrackerAuthStore((state) => state.refreshStatus);
-  const trackerProvider = guest?.tracker && !guest.integration ? trackerProviderIdOf(guestId) : null;
-  const trackerEntry = useTrackerAuthEntry(trackerProvider);
-  const trackerStatus = trackerProvider ? trackerEntry.status : null;
-  const connection = React.useMemo(
-    () => (trackerProvider ? trackerGuestConnection(trackerStatus) : oauthStatus?.connection ?? EMPTY_GUEST_CONNECTION),
-    [oauthStatus?.connection, trackerProvider, trackerStatus],
-  );
+  const tracker = useGuestTracker(guest, guestId, oauthStatus?.connection);
+  const connection = tracker.connection;
   const { item: railItem, postItem } = usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen });
   const item = headless ? null : itemProp !== undefined ? itemProp : railItem;
   const clearBadge = useGuestBadgeStore((state) => state.clearBadge);
@@ -490,8 +481,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   }, [guest?.id, guest?.revision, hasIntegration, refreshOauth]);
 
   React.useEffect(() => {
-    if (trackerProvider) void refreshTrackerStatus(runtimeTrackers, trackerProvider, { force: true });
-  }, [refreshTrackerStatus, runtimeTrackers, trackerProvider]);
+    tracker.refresh();
+  }, [tracker.refresh]);
 
   React.useEffect(() => {
     if (guest && !guestEnabled) {
@@ -577,7 +568,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       const frame = iframeRef.current;
       if (!frame || event.source !== frame.contentWindow) return;
       const parsed = guestMessageSchema.safeParse(event.data);
-      if (!parsed.success) return;
+      if (!parsed.success) {
+        const refusal = refuseTrackerMessage(event.data);
+        if (refusal) postToGuest(refusal);
+        return;
+      }
       if (disposed || getRuntimeKey() !== runtimeKey || (backgroundAction && !backgroundAction.isActive())
         || (isActiveRef.current && !isActiveRef.current())) return;
       const message = withOwnProviderId(parsed.data, guestIdRef.current);
@@ -845,6 +840,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           return proxyGuestServiceRequest(guestIdRef.current, request, getSurfaceViewerId(guestIdRef.current));
         },
         serviceStatus: () => loadGuestServiceStatus(guestIdRef.current),
+        trackerRead: tracker.read,
         file: (request) => {
           if (!guestEnabledRef.current) {
             return Promise.resolve({
@@ -996,7 +992,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       unsubscribeEvents?.();
       window.removeEventListener('message', onMessage);
     };
-  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, frameKey, guestEnabled, guestEntry, headless, popover, postToGuest, pushHostState, refreshOauth, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface]);
+  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, frameKey, guestEnabled, guestEntry, headless, popover, postToGuest, pushHostState, refreshOauth, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, src, srcDoc, stopOauthPoll, surface, tracker.read]);
   React.useLayoutEffect(() => { statusControlsRef.current?.retire(); }, [statusContextKey]);
 
   React.useEffect(() => {
