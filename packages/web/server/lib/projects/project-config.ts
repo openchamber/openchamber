@@ -717,11 +717,11 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const activeLoopFilePaths = new Set();
       const pendingLoops = new Map<string, ResolvedLoop>();
       const loopsByPath = new Map<string, ResolvedLoop>();
+      const heldLoopPaths = new Set<string>();
       for (const loop of loops) {
-        if (!loop || !isString(loop.filePath) || !loop.filePath) {
-          continue;
-        }
+        if (!loop || !isString(loop.filePath) || !loop.filePath) continue;
         activeLoopFilePaths.add(loop.filePath);
+        if (loop.held) heldLoopPaths.add(loop.filePath);
         if (hasLoopDefinition(loop)) {
           pendingLoops.set(loopGroup(loop), loop);
           loopsByPath.set(loop.filePath, loop);
@@ -770,11 +770,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
           continue;
         }
 
-        if (task.loopFile && consumedLoopPaths.has(task.loopFile)) {
-          continue;
-        }
-
-        nextTasks.push(task);
+        if (task.loopFile && consumedLoopPaths.has(task.loopFile)) continue;
+        const held = Boolean(task.enabled && task.loopFile && heldLoopPaths.has(task.loopFile));
+        if (held) replacedIDs.add(task.id);
+        nextTasks.push(held ? { ...task, enabled: false } : task);
       }
 
       for (const loop of pendingLoops.values()) {

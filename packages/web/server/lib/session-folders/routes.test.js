@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import path from 'path';
 
 import { registerSessionFoldersRoutes } from './routes.js';
+import { createSessionFoldersStore } from './store.js';
 
 const createRouteRegistry = () => {
   const routes = new Map();
@@ -62,6 +63,37 @@ const folderPayload = (updatedAt) => ({
 const folder = (id, name, sessionIds) => ({ id, name, sessionIds, createdAt: 1 });
 
 describe('session folders routes', () => {
+  it('imports exact folder ids, times and session origins after preceding route writes', async () => {
+    let text;
+    const store = createSessionFoldersStore({
+      path, openchamberDataDir: '/data', now: () => 10,
+      fsPromises: {
+        mkdir: async () => {}, unlink: async () => {}, rename: async () => {},
+        readFile: async () => text ?? missingFile(), writeFile: async (_file, next) => { text = next; },
+      },
+    });
+    const onChanged = vi.fn();
+    const stop = store.subscribe(onChanged);
+    const created = store.applyChanges([{ type: 'create', scopeKey: '/repo', folder: { id: 'local', name: 'Local', parentId: null, createdAt: 4 } }]);
+    try {
+      await store.importSnapshot((current) => {
+        expect(current.foldersMap['/repo']).toMatchObject([{ id: 'local' }]);
+        const remote = { id: 'remote', name: 'Imported', parentId: null, createdAt: 2, sessionIds: ['session'], sessionSources: { session: 'device' } };
+        return { snapshot: { ...current, foldersMap: { ...current.foldersMap, '/other': [remote] } }, value: null };
+      });
+      await created;
+      const stored = await store.readSnapshot();
+      expect(stored).toMatchObject({
+        updatedAt: 11,
+        foldersMap: {
+          '/repo': [{ id: 'local', createdAt: 4 }],
+          '/other': [{ id: 'remote', createdAt: 2, sessionSources: { session: 'device' } }],
+        },
+      });
+      expect(onChanged.mock.calls).toEqual([['user'], [undefined]]);
+    } finally { stop(); }
+  });
+
   it('uses unique temp files for concurrent saves', async () => {
     const { app, getRoute } = createRouteRegistry();
     const tempPaths = [];
@@ -70,7 +102,6 @@ describe('session folders routes', () => {
       mkdir: vi.fn(async () => {}),
       writeFile: vi.fn(async (tempPath) => {
         tempPaths.push(tempPath);
-        await new Promise((resolve) => setTimeout(resolve, 0));
       }),
       rename: vi.fn(async () => {}),
     };

@@ -44,13 +44,15 @@ export const createProfileAdapter = (services: Pick<AccountSyncServices, 'settin
     async apply(ops) {
       const results: ApplyResult[] = [];
       for (const op of ops) {
-        if (op.key !== PROFILE_KEY || op.type === 'delete') {
-          results.push({ key: op.key, result: 'rejected', reason: 'The profile is never deleted by sync' });
+        if (op.key !== PROFILE_KEY) {
+          results.push({ key: op.key, result: 'rejected', reason: 'The profile has a single item' });
           continue;
         }
-        const units: ProfileUnits = parseJsonItem(op.item, jsonObjectSchema);
+        const units: ProfileUnits = op.type === 'delete' ? {} : parseJsonItem(op.item, jsonObjectSchema);
         const outcome = await settingsRuntime.importProfile(units, op.expectedRevision);
-        results.push(outcome.result === 'applied' ? { key: op.key, result: 'applied', revision: outcome.revision } : { key: op.key, result: 'changed' });
+        if (outcome.result === 'applied') results.push({ key: op.key, result: 'applied', revision: outcome.revision });
+        else if (outcome.result === 'rejected') results.push({ key: op.key, result: 'rejected', reason: 'This version cannot read a profile value' });
+        else results.push({ key: op.key, result: 'changed' });
       }
       return results;
     },

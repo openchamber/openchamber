@@ -869,6 +869,19 @@ describe('project-config loop reconciliation', () => {
     }
   });
 
+  it('turns off an enabled loop task when its imported file is held and unparseable', async () => {
+    const { runtime, cleanup } = await createRuntime();
+    try {
+      const filePath = '/home/.agents/loops/daily-digest.md';
+      await runtime.reconcileLoopTasks('project-test', [{ ...loop('daily-digest'), scope: 'user', filePath }]);
+      const after = await runtime.reconcileLoopTasks('project-test', [{ scope: 'user', filePath, definition: null, held: true }]);
+      expect(after.map((task) => [task.loopFile, task.enabled])).toEqual([[filePath, false]]);
+      expect((await runtime.listScheduledTasks('project-test'))[0].enabled).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('unschedules orphan duplicates of the same loop file', async () => {
     // Zombie cleanup: two tasks driving one file (e.g. left over from a
     // rename under the old name-identity rules) — the later one is removed.

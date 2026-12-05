@@ -47,6 +47,24 @@ describe('parseLoopDefinition', () => {
     }
   });
 
+  it('marks an unparseable imported loop as held until it is approved', async () => {
+    const { projectPath, cleanup } = await createProject();
+    const home = path.join(projectPath, 'home');
+    const store = createPersonalLoopFiles(home, 5_000_000);
+    const mock = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    try {
+      await store.importFile('broken.md', Buffer.from('---\nname: [\n---\n'), (current) => current === null);
+      await writeFile(path.join(store.root, 'local.md'), '---\nname: [\n---\n');
+      expect(discoverLoops(null)).toEqual([
+        { scope: 'user', filePath: path.join(store.root, 'broken.md'), definition: null, held: true },
+        { scope: 'user', filePath: path.join(store.root, 'local.md'), definition: null, held: false },
+      ]);
+    } finally {
+      mock.mockRestore();
+      await cleanup();
+    }
+  });
+
   it('imports exact personal loop bytes and keeps the previous file on a stale write', async () => {
     const { projectPath, cleanup } = await createProject();
     const store = createPersonalLoopFiles(projectPath, 5_000_000);

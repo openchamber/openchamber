@@ -18,7 +18,8 @@ The key runtime provides `KeyAccess`, `@openchamber/account-core` owns byte form
 - An object written with a newer `schemaVersion` is held (`needs-update`), kept in `pending/`, and the local copy is never uploaded over it.
 - An upload's `q` is the highest `q` this device knows for the object plus 1; after a merge or a conflict the remote side's record is taken first, so the upload lands above both.
 - An item whose scope the adapter could not read (not listed, its scope not `complete`) is held: its unsent local edit is not uploaded, never as a delete, and a remote change to it waits in `pending/` as `deferred` until the scope reads again.
-- A conflict stays a conflict until it is resolved explicitly (`resolveConflict`, `POST /api/openchamber-account/sync/resolve`). Writing the chosen text through the owning store and then resolving uploads it above both sides; any other local change (a pin, a rename) leaves the conflict open. "Keep mine" is a resolve without a write.
+- A conflict stays a conflict until it is resolved explicitly (`resolveConflict`, `POST /api/openchamber-account/sync/resolve`). Writing the chosen text through the owning store and then resolving uploads it above both sides; any other local change (a pin, a rename) leaves the conflict open. "Keep mine" is a resolve without a write. The resolve carries the `token` that `GET /sync/conflict` or `/sync/plan-conflict` returned; when another pull replaced the remote side meanwhile, the resolve answers 409 and the picker reloads.
+- An item counts as held when its scope is not complete and this device has a local copy or a synced base for it, so a deletion noticed earlier is not sent while the store cannot be read either.
 - Items an adapter keeps local on purpose are reported by `list()` as `skipped` with reason `machine-bound`, and the status lists them.
 - Outgoing deletes over the guard (more than 10 and 30 percent of live objects, or more than 100) pause the push until `confirmDeletes` is called with the token of that exact set.
 - `secrets` and `ssh-keys` sync only when policy allows `accountSyncSecrets`; nothing syncs when `accountSync` is off. The engine checks this, not the adapter.
@@ -43,6 +44,11 @@ A remote object for a key this device never saw needs a scope before it is appli
 ### Why `@openchamber/account-core` is copied into the server build
 
 The published `@openchamber/web` cannot depend on a private workspace package, and the desktop app bundles the server with every package left external. `build:server` compiles account-core and copies its `dist` to `build/server/vendor/account-core`, then points the built server's imports at that copy (`scripts/build-server.mjs`). npm, the desktop bundle, Docker and Nix all ship `build/`, so none of them needs anything of its own; in development the server imports the workspace package as usual. Publishing account-core instead would make the formats a public package before the account direction is announced.
+
+### Account sync in the test runtime
+
+The development server connects account sync only when it has a stand
+configuration or an account that holds keys on this machine.
 
 ### Why the fake server lives here
 
@@ -187,7 +193,10 @@ panel edits upload immediately. `importEntry` preserves IDs and timestamps
 without running similarity matching. `readSyncEntries` distinguishes a failed
 scope from an empty one, and the store subscription distinguishes human edits
 from agent and import writes. The receiving store computes the threat flag
-locally. Dreaming history, snapshots and undo state are local.
+locally. Dreaming history, snapshots and undo state are local. While memory
+sync is on, dreaming waits until the namespace has finished a round since the
+server started, so a device that starts offline or waits for a first-sync
+choice does not rewrite memory before it reconciled the account copy.
 
 ### notes
 
@@ -244,7 +253,9 @@ Concurrent loop edits merge YAML fields and the prompt. A combined edit
 keeps the later side's YAML formatting where possible. If one side has
 unparseable frontmatter, the later whole file wins.
 The loop store writes imports atomically and holds the imported file paused
-until someone enables it on that machine. Repository loop files and task rows
+until someone enables it on that machine. A held file that no longer parses
+turns its existing task off. A sync change that turns a task off here or moves
+it to another device cancels its queued session prompt, as a local edit does. Repository loop files and task rows
 derived from any loop stay out of sync. Both task definitions and personal
 loop files upload after a five-second debounce.
 
@@ -261,3 +272,103 @@ The guest store checks the revision under its write lock and runs new sources th
 The engine resolves a concurrent edit and tombstone in favor of the edit, before calling an adapter. An offline approval can therefore bring an extension back. A tombstone that reaches the guest store disables the installed copy and leaves its local data.
 
 The store publication hook wakes sync on installs, Git updates, enable and disable changes, approvals, and removals. The store-file watcher covers edits made outside the app. The account routes expose the per-machine switch and deferred reasons. `GET /api/guests/sync-removals` lists IDs awaiting a local removal decision. The existing Guests routes expose missing grants and perform explicit enable or uninstall actions. Web and Electron use the server that owns the store; hosted and native mobile connections use that same server's state. VS Code has no extension store or adapter of its own.
+Folders and drafts use the project identity registry to map a logical project
+key back to the local checkout. A missing project or an identity with several
+local checkouts defers imports. Each kind binds an identity to the first
+unambiguous checkout it sees. Another checkout cannot report the original's
+items missing and delete them from the account. The binding persists across
+restarts; reassigning it needs an explicit choice. The registry signals sync
+when its mapping changes. Adapters watch their store's JSON file for editor saves.
+Web, Electron, hosted mobile and Capacitor clients use the server's existing
+folder and draft routes. VS Code has no server implementation for these kinds.
+The existing `accountSync` policy blocks both namespaces in enterprise mode
+unless the administrator allows it.
+
+### folders
+
+`<P>/<folderId>` holds the folder id, name, parent, creation time, session ids
+and their source device ids. `<P>/order` contains the ordered folder ids. A
+folder id of `order` or beginning with `:` is prefixed with `:` to keep the keys
+distinct. The store's absolute checkout path is resolved from `<P>` locally;
+collapsed state, checkout-specific archive scopes and unregistered worktree
+scopes stay local. Path identities only resolve to the original path id.
+
+The adapter merges fields three ways and treats session ids as a set. A
+session assigned concurrently to two folders keeps the lower folder id.
+Two
+independently created same-name siblings already have different object keys.
+After both arrive, the next scan joins them under the lower id through the
+store's sibling merge, rewrites parent and order references and records a
+tombstone for the duplicate. The surviving folder carries the old id in
+`mergedFolderIds` so later child updates and draft targets still find it.
+A late rename cannot revive the duplicate; its session changes still join
+the surviving folder. A redirect change refreshes the draft list.
+Removing a bound checkout from the project list keeps its local folders.
+The engine can send a delete for any tombstoned id
+that it already observed. A tombstone from before the engine saw the folder
+has no stored project scope or sync revision. It prevents local resurrection
+for the store's retention period; publishing it as a new remote delete needs
+an explicit tombstone API in the engine.
+
+`importSnapshot` checks revisions and exchanges the snapshot under the same
+queue as HTTP edits. `GET /api/session-folders` carries `sessionSources` for
+remote session rows. Clients still need to render unavailable sessions and
+identify their device. Pins and sidebar composition belong to profile sync.
+
+### drafts
+
+`<P>/<draftId>` contains the draft text, timestamps, its directory relative
+to the checkout, and a manifest of attachment keys and sizes. The local
+project id and absolute directory are restored when the draft arrives.
+Drafts targeting an unregistered directory, including managed chat scratch
+directories and worktrees outside the checkout, stay local. Absolute
+confirmed file mentions stay local; the authored text is carried as written.
+`<P>/<draftId>/att/<attId>` contains raw attachment bytes. Drafts and
+attachments use the engine's default merge, with hashes as bases since this
+merge never reads the old body. The configured debounce is 10 seconds;
+the existing scheduler runs store changes marked `user` immediately.
+
+The engine downloads and authenticates an attachment envelope during pull.
+The adapter defers writing bytes for a draft that has not opened locally
+with reason `lazy`. Its encrypted body remains in the engine's pending store.
+The existing attachment GET opens the draft for one pull-only round and
+marks the namespace dirty; the round imports pending bytes before the GET
+tries to serve them. Once materialized, attachments receive updates during
+normal sync. To defer the network fetch itself, the engine would need to
+resolve authenticated manifest keys to object ids before blob download,
+retain unseen blob references durably as the cursor advances, and recheck
+generation, version and digest on open. The adapter does not move that
+authority outside the engine.
+
+An attachment above 5 MB is skipped by the engine and remains on its source.
+A path attachment's path and bytes never sync. Both cases add entries in
+`attachmentNotes` on `GET /api/session-drafts`. They contain the attachment
+id, reason and size, plus a display filename for oversized uploads. Imported
+drafts list portable attachments even when their bytes are pending. A
+remote discard defers if it would remove a draft holding local-only
+attachments; its downloaded files are kept too. Remote text edits can
+land while the local file references and confirmed absolute mentions stay
+on their owner. Local notes missing from the incoming manifest can be
+published again on the next local save. When a manifest removes a
+portable attachment, the source can clean up its unchanged file and publish
+the tombstone, even if the device that removed it never opened the file.
+The draft revision includes local file stamps to detect edits during the
+import. Before a scan, the store moves an attachment left in its recovery
+folder by an interrupted removal back when the saved manifest still lists
+it, and deletes it otherwise. An attachment still missing after that marks
+its project scope incomplete instead of stopping the scan. Cleanup compares the current file with its last saved stamp and
+preserves a file that changed independently of the draft.
+If a device discards a draft before opening its pending
+attachments, only a device that had materialized those bodies can send
+their tombstones with the current engine.
+
+The shared draft store imports metadata and bodies through `importItem`
+under the route save queue, and publishes change and open signals. The
+composer still needs to show skipped and pending attachment notices, and
+the Account page needs the per-kind toggles, first-sync choice and skipped
+lists. The existing sync status, kinds and first-sync HTTP routes serve
+those controls.
+
+### profile
+
+One item, `preferences`, holds the syncable profile values per key and per surface (`key@surface`) from `preferences.json`, without `updatedAt`. Instance, device, derived, computed, secret and desktop-shell keys stay local, and so do `MACHINE_BOUND_PROFILE_KEYS` in `lib/settings/settings-profile-sync.ts` (including `customProviderLogos`, whose images live in this machine's data folder). Imports go through the settings write queue and lock: an expected revision of `null` means "no syncable values yet", and any value saved meanwhile answers `changed`. Both files are validated before either is replaced; a value this build cannot store answers `rejected` and the files stay as they were. A tombstone clears the syncable values and keeps the local ones. An empty profile lists no item, so a fresh device has no first-sync data. Every save, import and external edit is announced through `subscribeSettingsChanges` with its origin and the saving client's id; a window skips the announcement of its own save.

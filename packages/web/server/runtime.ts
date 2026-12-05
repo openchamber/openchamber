@@ -116,7 +116,7 @@ import { sourceControlProviderDescriptors } from './lib/source-control/provider-
 import { measureMemoryIndex } from './lib/session-knowledge/runtime.js';
 import { createManagedSessionKnowledgeRuntime } from './lib/session-knowledge/managed-runtime.js';
 import { createSessionLeadServer } from './lib/session-lead/server.js';
-import { createMemoryDreaming } from './lib/agent-memory/dreaming.js';
+import { createMemoryDreaming, isMemorySyncReconciled } from './lib/agent-memory/dreaming.js';
 import { isAutoModel, JEV_BACKGROUND_TIMEOUT_MS } from './lib/routing/defaults.js';
 import { createMessageSearchRuntime } from './lib/message-search/runtime.js';
 import { applyOwnedArchiveState } from './lib/opencode/proxy.js';
@@ -240,6 +240,7 @@ import { createOpenCodeClient } from './lib/openchamber-sessions/opencode-client
 import { createScheduledTaskService } from './lib/scheduled-tasks/service.js';
 import { createModelCatalogReader } from './lib/scheduled-tasks/model-catalog.js';
 import { createOpenChamberControlService, type ControlOptions, type SessionActionResult } from './lib/openchamber-control/service.js';
+import { createSessionDraftsStore } from './lib/session-drafts/routes.js';
 import { createSessionFoldersStore } from './lib/session-folders/store.js';
 import { createPluginNotificationEmitter } from './lib/notifications/emit-route.js';
 import { OpenChamberControlError } from './lib/openchamber-control/error.js';
@@ -2006,7 +2007,7 @@ const memoryDreaming = createMemoryDreaming({
   emitMemoryChanged: emitAgentMemoryChangedEvent,
   isDirectoryTrusted: (directory) => openCodeTrust.isTrusted(directory).catch(() => false),
   resolveSessionDefaults,
-  isAutoModel,
+  isAutoModel, memorySyncReady: () => isMemorySyncReconciled(accountSync.status()),
 });
 const readModelCatalog = createModelCatalogReader({
   buildOpenCodeUrl,
@@ -2142,13 +2143,12 @@ function executeServiceControl(action: string, input?: ControlInput, contextDire
   return openChamberControlService.execute(action, input, contextDirectory, options);
 }
 
-const browserUploadStore = createUploadStore();
-const sessionFoldersStore = createSessionFoldersStore({ fsPromises, path, openchamberDataDir: OPENCHAMBER_DATA_DIR, onChanged: (updatedAt) => broadcastOpenChamberUiEvent({ type: 'openchamber:session-folders-changed', properties: { updatedAt } }) });
+const browserUploadStore = createUploadStore(); const sessionFoldersStore = createSessionFoldersStore({ fsPromises, path, openchamberDataDir: OPENCHAMBER_DATA_DIR, onChanged: (updatedAt) => broadcastOpenChamberUiEvent({ type: 'openchamber:session-folders-changed', properties: { updatedAt } }), onRedirectsChanged: (updatedAt) => broadcastOpenChamberUiEvent({ type: 'openchamber:session-drafts-changed', properties: { updatedAt } }) });
+const sessionDraftsStore = createSessionDraftsStore({ fsPromises, path, openchamberDataDir: OPENCHAMBER_DATA_DIR, readTargetResolver: sessionFoldersStore.readTargetResolver, onChanged: (updatedAt) => broadcastOpenChamberUiEvent({ type: 'openchamber:session-drafts-changed', properties: { updatedAt } }), onOpen: (): Promise<void> | undefined => accountSync.pull('drafts') });
 const accountSync = createAccountSyncServer({ dataDir: OPENCHAMBER_DATA_DIR, keys: accounts.keys, isIdle: () => getActiveSessionCount() === 0, broadcast: broadcastOpenChamberUiEvent, readPolicy: () => readEnterprisePolicy(), adapters: (device) => createAccountSyncAdapters({
-  dataDir: OPENCHAMBER_DATA_DIR, homeDir: os.homedir(), openCodeConfigDir: OPENCODE_CONFIG_DIR, openchamberVersion: OPENCHAMBER_VERSION, gitBinary: resolveGitBinaryForSpawn, settingsRuntime, projectIdentityRuntime, projectContextRuntime, agentMemoryRuntime, environmentStore, themeRuntime, magicPromptRuntime, pluginSwitchStore, refreshPluginSwitches: async () => { await managedConfigRuntime?.refreshManagedConfigFile(); }, projectConfigRuntime, scheduledTasksRuntime, deviceId: device.deviceId, watchCredentials: (notify) => globalMessageStreamHub.subscribeEvent(({ payload }) => { if (isRecord(payload) && (payload.type === 'credential.updated' || payload.type === 'credential.switched')) notify(); }) }, device) });
+  dataDir: OPENCHAMBER_DATA_DIR, homeDir: os.homedir(), openCodeConfigDir: OPENCODE_CONFIG_DIR, openchamberVersion: OPENCHAMBER_VERSION, gitBinary: resolveGitBinaryForSpawn, settingsRuntime, projectIdentityRuntime, projectContextRuntime, agentMemoryRuntime, environmentStore, themeRuntime, magicPromptRuntime, pluginSwitchStore, refreshPluginSwitches: async () => { await managedConfigRuntime?.refreshManagedConfigFile(); }, projectConfigRuntime, scheduledTasksRuntime, deviceId: device.deviceId, sessionFoldersStore, sessionDraftsStore, watchCredentials: (notify) => globalMessageStreamHub.subscribeEvent(({ payload }) => { if (isRecord(payload) && (payload.type === 'credential.updated' || payload.type === 'credential.switched')) notify(); }) }, device) });
 const openChamberControlService = createOpenChamberControlService({
-  sessionFoldersStore,
-  isHiddenSession: (sessionID, record) => hiddenSessions.has(sessionID, record),
+  sessionFoldersStore, isHiddenSession: (sessionID, record) => hiddenSessions.has(sessionID, record),
   chatsScope: scheduledChatsScope,
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
   updateSessionMetadata: updateSessionMetadataWith,
@@ -2249,7 +2249,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   shutdownTimeoutMs: SHUTDOWN_TIMEOUT,
   getExitOnShutdown: () => exitOnShutdown,
   getIsShuttingDown: () => isShuttingDown,
-  setIsShuttingDown: (value) => { isShuttingDown = value; if (value) managedConfigRuntime?.stopPluginReloads(); },
+  setIsShuttingDown: (value) => { isShuttingDown = value; if (value) { void accountSync.stop(); managedConfigRuntime?.stopPluginReloads(); } },
   syncToHmrState,
   openCodeWatcherRuntime,
   chatDirectoryCleanupRuntime,
@@ -2309,7 +2309,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getRelayService: () => relayServiceInstance,
   getRelayReconcileTimer: () => relayReconcileTimer,
   getSpacesHost: () => spacesHost,
-  stopFolderWatches: async () => { accountSync.stop(); stopEnterprisePolicyWatch(); featureRoutesRuntime.stopFolderWatches(); await managedConfigRuntime?.close(); },
+  stopFolderWatches: async () => { await accountSync.stop(); stopEnterprisePolicyWatch(); featureRoutesRuntime.stopFolderWatches(); await managedConfigRuntime?.close(); },
 });
 
 const gracefulShutdown: typeof gracefulShutdownRuntime.gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(...args);
@@ -2837,7 +2837,7 @@ async function main(options: WebUiServerOptions = {}) {
     resolveGitBinaryForSpawn,
     createFsSearchRuntime: createFsSearchRuntimeFactory,
     openchamberDataDir: OPENCHAMBER_DATA_DIR,
-    sessionFoldersStore,
+    sessionFoldersStore, sessionDraftsStore,
     openchamberVersion: OPENCHAMBER_VERSION,
     onGuestDeactivated: async (event) => {
       guestSurfaceRuntime?.endForGuest(event.guestId);

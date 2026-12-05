@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isRecord, isString } from '../shared/guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 
-const secretFields = new Set(['apikey', 'clientsecret', 'password', 'passphrase', 'token', 'secret', 'authorization', 'accesstoken', 'refreshtoken', 'idtoken', 'privatekey']);
+const secretFields = new Set(['apikey', 'clientsecret', 'password', 'passphrase', 'token', 'secret', 'authorization', 'accesstoken', 'refreshtoken', 'idtoken', 'privatekey', 'authtoken', 'bearertoken', 'secretaccesskey', 'sessiontoken']);
 const secretMaps = new Set(['headers', 'env', 'environment']);
 const safeCommandFlags = new Set(['-y', '--yes', '--stdio']);
 

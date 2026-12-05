@@ -125,6 +125,27 @@ describe('theme runtime', () => {
     }
   });
 
+  it('reuses a background another theme shares when the bytes match, and refuses different bytes', async () => {
+    const themesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'theme-sync-shared-'));
+    const runtime = createThemeRuntime({ fsPromises: fs, path, themesDir, maxThemeJsonBytes: 512_000, logger: { warn() {} } });
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const other = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+    const theme = (id) => ({ ...validTheme(id), background: { image: 'shared.png' } });
+    const change = (id, image) => () => ({ result: 'applied', document: theme(id), background: { name: 'shared.png', image } });
+    try {
+      expect(await runtime.importTheme('first', change('first', png))).toBe('applied');
+      await expect(runtime.importTheme('second', change('second', other))).rejects.toMatchObject({ code: 'conflict' });
+      expect(await runtime.importTheme('second', change('second', png))).toBe('applied');
+      expect((await runtime.readThemeBackgroundImage('second')).bytes).toEqual(png);
+      await expect(runtime.importTheme('second', change('second', other))).rejects.toMatchObject({ code: 'conflict' });
+      await expect(runtime.importTheme('second', () => ({ result: 'applied', background: { name: 'shared.png', image: null } })))
+        .rejects.toMatchObject({ code: 'conflict' });
+      expect((await runtime.readThemeBackgroundImage('first')).bytes).toEqual(png);
+    } finally {
+      await fs.rm(themesDir, { recursive: true, force: true });
+    }
+  });
+
   describe('readCustomThemesFromDisk', () => {
     it('loads compact authored roles without requiring derived colors', async () => {
       const theme = validTheme('compact');

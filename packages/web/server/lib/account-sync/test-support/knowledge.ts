@@ -11,6 +11,7 @@ import { projectConfigFileStemOf } from '../../projects/project-id.js';
 import { createSyncEngine } from '../engine.js';
 import { nodeCompression } from '../compression.js';
 import type { SyncAdapter } from '../contracts.js';
+import type { AccountSyncServices } from '../adapters/services.js';
 import { createHttpSyncTransport } from '../transport.js';
 import { startFakeSyncServer } from './fake-sync-server.js';
 import { createTestKeys, newSharedKeyring } from './test-keys.js';
@@ -47,9 +48,14 @@ const makeMachine = (root: string, name: string) => {
   });
   const projectConfigRuntime = createProjectConfigRuntime({ fsPromises, path, projectsDirPath, storageIdOf });
   const agentMemoryRuntime = createAgentMemoryRuntime({ fsPromises, path, projectsDirPath, userConfigRoot: homeDir, storageIdOf });
+  const cancelledPrompts: string[] = [];
+  const scheduledTasksRuntime: AccountSyncServices['scheduledTasksRuntime'] = {
+    syncProject: (id) => projectConfigRuntime.listScheduledTasks(id), syncAllProjects: async () => {},
+    cancelWaitingPrompt: async (_project, taskId) => { cancelledPrompts.push(String(taskId)); },
+  };
   return {
-    homeDir, project, projectFolder, deviceId, dataDir, projectIdentityRuntime, projectContextRuntime, projectConfigRuntime, agentMemoryRuntime,
-    scheduledTasksRuntime: { syncProject: (id: string) => projectConfigRuntime.listScheduledTasks(id), syncAllProjects: async () => {} },
+    homeDir, project, projectFolder, deviceId, dataDir, projectIdentityRuntime, projectContextRuntime, projectConfigRuntime, agentMemoryRuntime, cancelledPrompts,
+    scheduledTasksRuntime,
     attach: (pathOnly = false) => {
       localOnly = pathOnly;
       return projectIdentityRuntime.reconcile([{ id: project, path: projectFolder }]);

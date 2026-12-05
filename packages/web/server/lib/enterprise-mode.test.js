@@ -120,6 +120,7 @@ describe('enterprise policy', () => {
       expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"enterpriseMode": true}' }))).toMatchObject({ accountSync: false, accountSyncSecrets: false });
       expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "accountSync": true}' }))).toMatchObject({ accountSync: true, accountSyncSecrets: false });
       expect(readEnterprisePolicy(machine({}, { env: { OPENCHAMBER_ENTERPRISE_MODE: '1', OPENCHAMBER_ALLOW_ACCOUNT_SYNC: '1' } }))).toMatchObject({ accountSync: true, accountSyncSecrets: false });
+      expect(readEnterprisePolicy(machine({ [LINUX_POLICY]: '{"enterpriseMode": true, "accountSync": true}' }, { env: { OPENCHAMBER_ALLOW_ACCOUNT_SYNC_SECRETS: '1' } }))).toMatchObject({ accountSync: true, accountSyncSecrets: false });
     });
 
     it('is off when the policy file is broken', () => {

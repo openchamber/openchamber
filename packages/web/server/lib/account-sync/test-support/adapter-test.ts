@@ -20,7 +20,7 @@ export const adapterTest = () => {
   let server: FakeSyncServer;
   let shared: SharedKeyring;
   beforeEach(async () => {
-    root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-sync-adapters-'));
+    root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'oc-sync-adapters-')));
     server = await startFakeSyncServer();
     shared = newSharedKeyring();
   });

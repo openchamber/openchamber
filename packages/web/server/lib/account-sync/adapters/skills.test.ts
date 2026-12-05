@@ -97,3 +97,20 @@ it('syncs the Git commit and reinstalls it after the branch has advanced', async
     await fs.rm(root, { force: true, recursive: true });
   }
 }, 20_000);
+
+it('reports an incomplete scan when a synced skill file became a symlink', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sync-skills-link-'));
+  try {
+    const adapter = createSkillsAdapter({ dataDir: root, homeDir: root, openCodeConfigDir: root });
+    const file = path.join(root, 'skills', 'fixture', 'SKILL.md');
+    await writeFixtureFile(file, 'body');
+    expect((await adapter.list()).scopes).toEqual([{ id: 'global', complete: true }]);
+    await fs.rm(file);
+    await fs.symlink(path.join(root, 'elsewhere.md'), file);
+    const listing = await adapter.list();
+    expect(listing.items).toEqual([]);
+    expect(listing.scopes).toEqual([{ id: 'global', complete: false }]);
+  } finally {
+    await fs.rm(root, { force: true, recursive: true });
+  }
+});

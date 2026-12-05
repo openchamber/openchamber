@@ -261,8 +261,8 @@ export const readEnterprisePolicy = (options: EnterprisePolicyOptions = {}): Ent
     permissionModes: fromFile?.permissionModes ?? null,
     permissionDefaultMode: fromFile?.permissionDefaultMode ?? null,
     workflows: fromFile?.workflows ?? NO_WORKFLOW_POLICY,
-    accountSync: fromFile?.accountSync ?? (enterpriseMode ? envFlag(env, 'OPENCHAMBER_ALLOW_ACCOUNT_SYNC') : true),
-    accountSyncSecrets: fromFile?.accountSyncSecrets ?? (enterpriseMode ? envFlag(env, 'OPENCHAMBER_ALLOW_ACCOUNT_SYNC_SECRETS') : true),
+    accountSync: fromFile?.accountSync ?? (fileGoverns ? false : enterpriseMode ? envFlag(env, 'OPENCHAMBER_ALLOW_ACCOUNT_SYNC') : true),
+    accountSyncSecrets: fromFile?.accountSyncSecrets ?? (fileGoverns ? false : enterpriseMode ? envFlag(env, 'OPENCHAMBER_ALLOW_ACCOUNT_SYNC_SECRETS') : true),
   };
 };
 

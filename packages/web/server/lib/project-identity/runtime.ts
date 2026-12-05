@@ -220,7 +220,7 @@ export const createProjectIdentityRuntime = (deps: ProjectIdentityDependencies) 
     }
   });
 
-  return { load, reconcile, storageIdOf, identityOf, projectIdsWithIdentity, identityIds, subscribe };
+  return { load, reconcile, storageIdOf, identityOf, projectIdsWithIdentity, identityIds, subscribe, projectIds: () => [...records.keys()] };
 };
 
 export type ProjectIdentityRuntime = ReturnType<typeof createProjectIdentityRuntime>;

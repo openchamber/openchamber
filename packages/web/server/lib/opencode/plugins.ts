@@ -472,13 +472,13 @@ export function readSyncPluginEntries(configDir: string) {
 export function importSyncPluginEntry(configDir: string, spec: string, mutate: (current: ReturnType<typeof readSyncPluginEntries>[number] | undefined) => 'put' | 'delete' | undefined) {
   const sources = syncPluginSources(configDir);
   const matched = sources.flatMap((source) => source.entries.filter(({ entry }) => entry.package === spec).map(({ entry }) => ({ source, entry })));
-  const current = matched[0]?.entry;
+  const current = matched.find(({ entry }) => entry.options)?.entry ?? matched[0]?.entry;
   const operation = mutate(current);
   if (operation === 'delete' && current) {
-    const target = matched[0]?.source;
-    if (!target || matched.length !== 1) throw new Error('Plugin ref has more than one local entry');
-    target.config[PLUGIN_SECTION.v2] = pluginArrayForWrite(target.config).filter((raw) => toPluginEntity(raw)?.package !== spec);
-    writeConfig(target.config, target.file);
+    for (const target of new Set(matched.map(({ source }) => source))) {
+      target.config[PLUGIN_SECTION.v2] = pluginArrayForWrite(target.config).filter((raw) => toPluginEntity(raw)?.package !== spec);
+      writeConfig(target.config, target.file);
+    }
   }
   if (operation === 'put' && !current) {
     const target = sources.find((source) => source.entries.length > 0) ?? sources[0] ?? { file: path.join(configDir, 'opencode.json'), config: {} };

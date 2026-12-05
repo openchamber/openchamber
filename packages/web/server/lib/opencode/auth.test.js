@@ -30,6 +30,37 @@ it('imports only stored keys and preserves the active OAuth login', async () => 
   }
 });
 
+it('finishes a key replacement that stopped after creating the new key', async () => {
+  const old = { ...entry('openai', false, { type: 'key', key: 'fixture-old-key' }), id: 'cred_old' };
+  let rows = [old];
+  let crash = true;
+  configureOpenCodeCredentials({
+    list: async () => rows,
+    create: async (input) => {
+      const created = { ...input, active: true };
+      rows.push(created);
+      if (crash) throw new Error('interrupted');
+      return created;
+    },
+    remove: async (id) => { rows = rows.filter((row) => row.id !== id); },
+  });
+  try {
+    const replace = () => importStoredApiKey('openai', (current) => ({
+      result: current?.key, next: current?.key === 'fixture-old-key' ? { key: 'fixture-new-key' } : undefined,
+    }));
+    await expect(replace()).rejects.toThrow('interrupted');
+    expect(rows.map((row) => row.id)).toEqual(['cred_old', 'cred_old-sync-1']);
+    expect(await readStoredApiKeys()).toEqual({ keys: new Map([['openai', { key: 'fixture-new-key' }]]), ambiguous: [] });
+    crash = false;
+    expect(await replace()).toBe('fixture-new-key');
+    expect(rows).toEqual([expect.objectContaining({ id: 'cred_old-sync-1', value: { type: 'key', key: 'fixture-new-key' } })]);
+    await importStoredApiKey('openai', () => ({ result: undefined, next: { key: 'fixture-third-key' } }));
+    expect(rows.map((row) => row.id)).toEqual(['cred_old-sync-2']);
+  } finally {
+    configureOpenCodeCredentials(null);
+  }
+});
+
 it('does not import a provider key after OpenCode switches during the credential read', async () => {
   let connection = 'first';
   let writes = 0;

@@ -64,7 +64,12 @@ export const createTasksSyncAdapter = ({ projectConfigRuntime: store, projectIde
       (task) => (task ? revision(itemOf(task)) : null) === op.expectedRevision,
       (task) => op.type === 'put' && revision(itemOf(task)) === revision(op.item),
       () => identity.storageIdOf(project) === scope);
-    if (result === 'applied') await scheduler.syncProject(project);
+    if (result === 'applied') {
+      const previous = found[0]?.task;
+      const next = (await store.listSyncTasks(project)).find((task) => task.id === id);
+      if (previous?.targetSessionId && previous.enabled && !next?.enabled) await scheduler.cancelWaitingPrompt(project, id);
+      await scheduler.syncProject(project);
+    }
     return entryResult(op, result);
   };
   const applyLoop = async (op: ApplyOp, name: string) => {

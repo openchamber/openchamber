@@ -12,6 +12,8 @@ import { createOpenCodeConfigAdapter } from './opencode-config.js';
 import { createSecretsAdapter } from './secrets.js';
 import { createSignInsAdapter, type SignInsAdapter } from './sign-ins.js';
 import { createSshKeysAdapter } from './ssh-keys.js';
+import { createDraftsAdapter } from './drafts.js';
+import { createFoldersAdapter } from './folders.js';
 import type { AccountSyncServices } from './services.js';
 import { createAgentCommandAdapters } from './agents-commands.js';
 import { createMagicPromptsAdapter } from './magic-prompts.js';
@@ -61,6 +63,8 @@ const factories: AccountSyncAdapterFactory[] = [
   createPlansSyncAdapter,
   createTasksSyncAdapter,
   createExtensionsAdapter,
+  createFoldersAdapter,
+  createDraftsAdapter,
 ];
 
 export const createAccountSyncAdapters = (services: AccountSyncServices, device: AccountSyncAdapterDevice): AccountSyncAdapter[] =>

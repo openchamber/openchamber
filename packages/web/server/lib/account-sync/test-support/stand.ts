@@ -32,10 +32,11 @@ export type StandInstance = {
 
 export type Stand = { server: FakeSyncServer; instances: StandInstance[]; stop(): Promise<void> };
 
+const addressSchema = z.object({ port: z.number() });
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer();
   probe.listen(0, '127.0.0.1', () => {
-    const address = z.object({ port: z.number() }).safeParse(probe.address());
+    const address = addressSchema.safeParse(probe.address());
     probe.close(() => {
       if (address.success) resolve(address.data.port);
       else reject(address.error);
