@@ -40,7 +40,7 @@ import { createIntegratePublisher } from './integrate-publish.js';
 import { BRANCH_CREATION_SOURCE_RE, findRestackedParent, isOwnRemoteCopy } from './branch-restack.js';
 import { createRemoteProvisioning } from './remote-provisioning.js';
 import { contributorProvenanceResult, createWorktreeResume } from './worktree-resume.js';
-import { cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
+import { assertValidBranchName, cleanBranchName, existingBranchLocalRefs, parseRemoteBranchRef } from './existing-branch-refs.js';
 import { createStashOperations } from './stash.js';
 import { decodeDetectedText } from '../fs/text-encoding.js';
 import type { SimpleGit, BranchSummary, FileStatusResult, RemoteWithRefs } from 'simple-git';
@@ -6286,9 +6286,9 @@ export async function deleteBranch(directory: string, branch: string, options: {
   const { git } = await createRepositoryGitContext(directory);
 
   try {
-    const branchName = branch.startsWith('refs/heads/')
-      ? branch.substring('refs/heads/'.length)
-      : branch;
+    const branchName = branch.startsWith('refs/heads/') ? branch.substring('refs/heads/'.length) : branch;
+    await assertValidBranchName(branchName, async (candidate) =>
+      runGitCommand(directory, ['check-ref-format', `refs/heads/${candidate}`], { timeoutMs: GIT_PROBE_TIMEOUT_MS }));
     if (options.ifExists) {
       const found = await runGitCommand(directory, ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
       if (!found.success) {

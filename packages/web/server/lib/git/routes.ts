@@ -1533,7 +1533,7 @@ export function registerGitRoutes(app: Application, {
       res.json(result);
     } catch (error) {
       console.error('Failed to delete branch:', error);
-      res.status(500).json({ error: messageOf(error) || 'Failed to delete branch' });
+      res.status(errorFields(error)?.statusCode === 400 ? 400 : 500).json({ error: messageOf(error) || 'Failed to delete branch' });
     }
   });
 
