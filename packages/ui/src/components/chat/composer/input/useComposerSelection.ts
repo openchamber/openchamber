@@ -135,6 +135,7 @@ export function useComposerSelection({
         const ui = useUIStore.getState();
         return !(ui.isSettingsDialogOpen
             || ui.isCommandPaletteOpen
+            || ui.isFileContentSearchOpen
             || ui.isHelpDialogOpen
             || ui.isSessionSwitcherOpen
             || ui.isAboutDialogOpen);
