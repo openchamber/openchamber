@@ -508,6 +508,7 @@ export const createSyncEngine = (options: SyncEngineOptions) => {
 
   return {
     status: () => board.snapshot(),
+    drain: (): Promise<void> => enqueue(async () => undefined),
     syncNamespace: (namespace: string, mode: RoundMode = 'full') => enqueue(async () => {
       const adapter = adapters.get(namespace);
       if (adapter) await runNamespace(adapter, mode);
