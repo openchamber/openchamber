@@ -86,6 +86,9 @@ const getToolIconName = (toolName: string): IconName => {
     if (tool === 'subagent') {
         return 'ai-agent';
     }
+    if (tool === 'cancel') {
+        return 'stop';
+    }
     if (tool === 'openchamber') {
         return 'openchamber';
     }
