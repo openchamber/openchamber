@@ -174,7 +174,11 @@ export function createProviderReadCache({
       return !matches || matches(parsed.subpath, parsed.params, body);
     };
     for (const [key, entry] of entries) if (picked(key, entry.body)) entries.delete(key);
-    for (const [key, flight] of inFlight) if (picked(key, undefined)) flight.stale = true;
+    for (const [key, flight] of inFlight) {
+      if (!picked(key, undefined)) continue;
+      flight.stale = true;
+      inFlight.delete(key);
+    }
   };
 
   const remember = (key: string, body: ProviderReadBody, ttlMs: number) => {

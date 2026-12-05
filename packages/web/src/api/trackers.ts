@@ -52,7 +52,7 @@ type Wire = { kind: 'tracker'; descriptors: TrackerDescriptor[] } | { kind: 'leg
 
 
 async function readWire(fetch: TrackerFetch): Promise<Wire> {
-  const response = await fetch('/api/tracker/providers', { headers: { Accept: 'application/json' } });
+  const response = await fetch('/api/tracker/providers?patterns=full', { headers: { Accept: 'application/json' } });
   if (response.status === 404) return { kind: 'legacy-linear' };
   if (!response.ok) throw await failureOf(response, 'Failed to load trackers');
 
@@ -112,6 +112,7 @@ export const createWebTrackerAPI = ({
     set('people', options?.people);
     set('priority', options?.priority);
     set('containerId', options?.containerId);
+    set('instance', options?.instance);
     const query = params.toString();
     return query ? `?${query}` : '';
   };
@@ -183,19 +184,25 @@ export const createWebTrackerAPI = ({
       await call(provider, `/read-cache/refresh?${new URLSearchParams({ scope: 'item', identifier }).toString()}`, { method: 'POST' }, z.unknown(), 'Failed to refresh tracker item');
     },
 
-    async get(provider, id): Promise<TrackerItemResult> {
+    async get(provider, id, instance): Promise<TrackerItemResult> {
       if (await onLegacyWire()) return legacy.get(provider, id);
-      return call(provider, `/items/get?${new URLSearchParams({ id }).toString()}`, GET, itemResultSchema, 'Failed to load tracker item');
+      const params = new URLSearchParams({ id });
+      if (instance) params.set('instance', instance);
+      return call(provider, `/items/get?${params.toString()}`, GET, itemResultSchema, 'Failed to load tracker item');
     },
 
-    async states(provider, containerId): Promise<TrackerStatesResult> {
+    async states(provider, containerId, instance): Promise<TrackerStatesResult> {
       if (await onLegacyWire()) return legacy.states(provider, containerId);
-      return call(provider, `/states?${new URLSearchParams({ containerId }).toString()}`, GET, statesResultSchema, 'Failed to load workflow states');
+      const params = new URLSearchParams({ containerId });
+      if (instance) params.set('instance', instance);
+      return call(provider, `/states?${params.toString()}`, GET, statesResultSchema, 'Failed to load workflow states');
     },
 
     async updateState(provider, input: TrackerStateUpdateInput): Promise<TrackerItemResult> {
       if (await onLegacyWire()) return legacy.updateState(provider, input);
-      return call(provider, '/items/update', { method: 'POST', body: JSON.stringify({ id: input.id, stateId: input.stateId }) }, itemResultSchema, 'Failed to update tracker item');
+      const body: TrackerStateUpdateInput = { id: input.id, stateId: input.stateId };
+      if (input.instance) body.instance = input.instance;
+      return call(provider, '/items/update', { method: 'POST', body: JSON.stringify(body) }, itemResultSchema, 'Failed to update tracker item');
     },
 
     async mappingGet(provider): Promise<TrackerMappingResult> {
@@ -218,7 +225,7 @@ export const createWebTrackerAPI = ({
       if (await onLegacyWire()) return legacy.sessionStatusPost(provider, input);
       return call(provider, '/session-status', {
         method: 'POST',
-        body: JSON.stringify({ kind: input.kind, sessionId: input.sessionId, identifier: input.identifier, sessionOrigin: input.sessionOrigin }),
+        body: JSON.stringify({ kind: input.kind, sessionId: input.sessionId, identifier: input.identifier, instance: input.instance, sessionOrigin: input.sessionOrigin }),
       }, sessionStatusResultSchema, 'Failed to post session status');
     },
 

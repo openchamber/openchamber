@@ -152,6 +152,22 @@ describe('provider read cache', () => {
     expect(calls.list).toBe(4);
   });
 
+  it('does not make a read started after a switch join one already in flight', async () => {
+    const { app, cache, calls, hold } = setup();
+    const release = hold();
+    const before = request(app).get('/api/source-control/github/pulls/list?page=1').then((response) => response);
+    await vi.waitFor(() => expect(calls.list).toBe(1));
+    // The account changes while the first read is still at the provider.
+    cache.clear();
+    const after = request(app).get('/api/source-control/github/pulls/list?page=1').then((response) => response);
+    await vi.waitFor(() => expect(calls.list).toBe(2));
+    release();
+    await Promise.all([before, after]);
+    // The stale answer is never cached: the read after the switch answers the next one.
+    await request(app).get('/api/source-control/github/pulls/list?page=1').expect(200);
+    expect(calls.list).toBe(2);
+  });
+
   it('forgets a provider\'s answers when asked to refresh, and only that provider\'s', async () => {
     const { app, calls } = setup();
     await request(app).get('/api/source-control/github/pulls/list').expect(200);

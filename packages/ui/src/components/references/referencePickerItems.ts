@@ -63,7 +63,9 @@ export const referenceNumberLabel = (reference: RepositoryReference, descriptor:
 const KEY_MARKERS = { pull: '!', issue: '#', discussion: '~' } as const satisfies Record<RepositoryReferenceKind, string>;
 
 export const referencePickerItemKey = (item: ReferencePickerItem | ReferencePickerSelection): string => {
-    if (item.source === 'tracker') return `${item.provider}:${item.item.identifier.toUpperCase()}`;
+    if (item.source === 'tracker') return item.item.instance
+        ? `${item.provider}:${item.item.instance.toLowerCase()}:${item.item.identifier.toUpperCase()}`
+        : `${item.provider}:${item.item.identifier.toUpperCase()}`;
     const { sourceRepo, number, kind, provider } = item.reference;
     return `${provider}:${sourceRepo.owner.toLowerCase()}/${sourceRepo.repo.toLowerCase()}${KEY_MARKERS[kind]}${number}`;
 };

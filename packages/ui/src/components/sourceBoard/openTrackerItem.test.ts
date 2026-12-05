@@ -71,7 +71,7 @@ test('Linear links open the board only with an available connected integration',
       await act(async () => host.querySelector('button')?.click());
       if (available && connected) {
         expect(external).toEqual([]);
-        expect(useSourceBoardStore.getState().trackerFocus).toEqual({ provider: 'linear', identifier: 'OPE-282' });
+        expect(useSourceBoardStore.getState().trackerFocus).toEqual({ provider: 'linear', identifier: 'OPE-282', instance: 'https://linear.app' });
         expect(useUIStore.getState().isSourceBoardOpen).toBe(true);
       } else {
         expect(external).toEqual([url]);
@@ -214,7 +214,7 @@ describe('trackerTargetOfUrl', () => {
     expect(trackerTargetOfUrl('https://github.com/openchamber/openchamber/issues/4483', urls, trackers)).toEqual({ source: 'repository', kind: 'issue' });
     expect(trackerTargetOfUrl('https://gitlab.com/group/sub/app/-/merge_requests/7', urls, trackers)).toEqual({ source: 'repository', kind: 'pull' });
     expect(trackerTargetOfUrl('https://gitlab.com/group/sub/app/-/issues/3', urls, trackers)).toEqual({ source: 'repository', kind: 'issue' });
-    expect(trackerTargetOfUrl('https://linear.app/openchamber/issue/ope-282/some-title', urls, trackers)).toEqual({ source: 'tracker', provider: 'linear', identifier: 'OPE-282' });
+    expect(trackerTargetOfUrl('https://linear.app/openchamber/issue/ope-282/some-title', urls, trackers)).toEqual({ source: 'tracker', provider: 'linear', identifier: 'OPE-282', instance: 'https://linear.app' });
   });
 
   test('leaves anything else to the browser', () => {
@@ -260,7 +260,7 @@ describe('tracker links', () => {
 
   test('a tracker the UI has no code for opens and labels through its served patterns', () => {
     const acme = createTrackerUrlMatcher([linearLikeTrackerDescriptor(), acmeTrackerDescriptor()]);
-    expect(trackerTargetOfUrl('https://tickets.example.com/t/OPS-7', urls, acme)).toEqual({ source: 'tracker', provider: 'acme-tickets', identifier: 'OPS-7' });
+    expect(trackerTargetOfUrl('https://tickets.example.com/t/OPS-7', urls, acme)).toEqual({ source: 'tracker', provider: 'acme-tickets', identifier: 'OPS-7', instance: 'https://tickets.example.com' });
     expect(trackerItemLabel('https://tickets.example.com/t/OPS-7', urls, acme)).toBe('OPS-7');
   });
 });

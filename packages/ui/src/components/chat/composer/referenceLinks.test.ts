@@ -34,7 +34,7 @@ describe('findReferenceLinks', () => {
             },
             {
                 link: 'https://linear.app/openchamber/issue/ope-282/some-title',
-                target: { source: 'tracker', provider: 'linear', identifier: 'OPE-282' },
+                target: { source: 'tracker', provider: 'linear', identifier: 'OPE-282', instance: 'https://linear.app' },
             },
         ]);
     });

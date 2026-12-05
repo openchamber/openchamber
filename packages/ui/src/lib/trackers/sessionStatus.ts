@@ -2,7 +2,7 @@ import { isElectronShell } from '@/lib/desktop';
 import { getLocalDesktopOrigin } from '@/lib/desktopCurrentHost';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { readTrackerDescriptor, whenTrackerListHeld } from './registry';
-import type { TrackerAPI } from './types';
+import type { TrackerAPI, TrackerSessionStatusPostInput } from './types';
 
 function isHttpOrigin(value: string): boolean {
   try {
@@ -31,7 +31,7 @@ const SESSION_START_LIST_WAIT_MS = 2 * 60_000;
 export async function postTrackerSessionStarted(
   trackers: TrackerAPI | undefined,
   provider: string,
-  args: { sessionId: string; identifier: string },
+  args: { sessionId: string; identifier: string; instance?: string },
   listWaitMs = SESSION_START_LIST_WAIT_MS,
 ): Promise<void> {
   if (!trackers) return;
@@ -43,10 +43,12 @@ export async function postTrackerSessionStarted(
   if (getRuntimeKey() !== runtimeKey) return;
   const descriptor = readTrackerDescriptor(provider);
   if (!descriptor.capabilities.sessionComments) return;
-  await trackers.sessionStatusPost(descriptor.id, {
+  const status: TrackerSessionStatusPostInput = {
     kind: 'started',
     sessionId: args.sessionId,
     identifier: args.identifier,
     sessionOrigin: resolveTrackerSessionOrigin(),
-  }).catch(() => undefined);
+  };
+  if (args.instance) status.instance = args.instance;
+  await trackers.sessionStatusPost(descriptor.id, status).catch(() => undefined);
 }

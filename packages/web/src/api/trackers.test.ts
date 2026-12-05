@@ -34,7 +34,7 @@ const neutralItem = {
 /** A server that serves `/api/tracker`; `answer` answers everything after the providers read. */
 const trackerServer = (answer: (path: string) => Response) => {
   fetchMock.mockImplementation(async (path: string) => (
-    path === '/api/tracker/providers' ? Response.json({ providers: [BUILT_IN_LINEAR_TRACKER] }) : answer(path)
+    path === '/api/tracker/providers?patterns=full' ? Response.json({ providers: [BUILT_IN_LINEAR_TRACKER] }) : answer(path)
   ));
 };
 
@@ -55,6 +55,21 @@ describe('web trackers: an extension tracker\'s status', () => {
     trackerServer(() => Response.json({ connected: false, accounts: [{ id: 42 }], connect: { instance: null, instances: { kind: 'fixed', origin: 'https://yt.example.com' }, hasClient: true, redirectUri: null } }));
     await expect(api.authStatus('ext-youtrack')).resolves.toMatchObject({ connected: false, accounts: [], connect: { hasClient: true } });
   });
+
+  it('reads the server of each account and the servers with a saved OAuth client', async () => {
+    trackerServer(() => Response.json({
+      connected: true,
+      account: { id: 'u-2', name: 'Bob', instance: 'https://b.example.com', current: true },
+      accounts: [
+        { id: 'u-1', name: 'Mona', instance: 'https://a.example.com', current: false },
+        { id: 'u-2', name: 'Bob', instance: 'https://b.example.com', current: true },
+      ],
+      connect: { instance: 'https://b.example.com', instances: { kind: 'user', label: 'Server address' }, hasClient: true, redirectUri: null },
+    }));
+    const status = await createWebTrackerAPI({ fetch: fetchMock }).authStatus('ext-youtrack');
+    expect(status.accounts?.map((account) => `${account.id}@${account.instance}`)).toEqual(['u-1@https://a.example.com', 'u-2@https://b.example.com']);
+    expect(status.connect).toMatchObject({ instance: 'https://b.example.com', hasClient: true });
+  });
 });
 
 describe('web trackers: providers', () => {
@@ -62,7 +77,7 @@ describe('web trackers: providers', () => {
     fetchMock.mockResolvedValueOnce(Response.json({ providers: [{ ...BUILT_IN_LINEAR_TRACKER, name: 'Linear EU' }] }));
     const providers = await createWebTrackerAPI({ fetch: fetchMock }).providers();
     expect(providers.map((provider) => [provider.id, provider.name])).toEqual([['linear', 'Linear EU']]);
-    expect(lastPath()).toBe('/api/tracker/providers');
+    expect(lastPath()).toBe('/api/tracker/providers?patterns=full');
   });
 
   it('answers with the built-in Linear descriptor when the server predates the route', async () => {
@@ -120,10 +135,10 @@ describe('web trackers: providers', () => {
     // The older server has no `/api/tracker`; its first call asks before it reads.
     runtime = 'url:https://old.example';
     fetchMock.mockImplementation(async (path: string) => (
-      path === '/api/tracker/providers' ? new Response('Not Found', { status: 404 }) : Response.json({ connected: false })
+      path === '/api/tracker/providers?patterns=full' ? new Response('Not Found', { status: 404 }) : Response.json({ connected: false })
     ));
     await api.authStatus('linear');
-    expect(fetchMock.mock.calls.slice(-2).map(([path]) => path)).toEqual(['/api/tracker/providers', '/api/linear/auth/status']);
+    expect(fetchMock.mock.calls.slice(-2).map(([path]) => path)).toEqual(['/api/tracker/providers?patterns=full', '/api/linear/auth/status']);
   });
 });
 

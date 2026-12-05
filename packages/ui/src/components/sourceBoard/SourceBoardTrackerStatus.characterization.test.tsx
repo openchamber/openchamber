@@ -74,6 +74,7 @@ const issue: TrackerItemSummary = {
     identifier: 'ENG-12',
     title: 'Broken login',
     url: 'https://linear.app/openchamber/issue/ENG-12',
+    instance: 'https://linear.app',
     state: { id: 's-progress', name: 'In Progress', category: 'in-progress' },
     container: { id: 'team-eng', key: 'ENG', name: 'Engineering' },
 };

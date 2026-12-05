@@ -98,6 +98,22 @@ describe('tracker routes', () => {
     expect(response.body).toEqual({ providers: [descriptorFor('fake')] });
   });
 
+  it('caps /providers for shipped readers while the current reader asks for every pattern', async () => {
+    const patterns = Array.from({ length: 10 }, (_, index) => ({
+      host: 'fake.test',
+      path: `^/project${index}/([A-Za-z][A-Za-z0-9_]{0,31}-\\d{1,16})(?:/|$)`,
+      origin: 'https://fake.test',
+    }));
+    const big = createApp([{ descriptor: { ...descriptorFor('fake'), urlPatterns: patterns }, load: async () => tracker }]);
+    // A client capped at eight patterns still sees the tracker and a usable set.
+    const shipped = await request(big).get('/api/tracker/providers').expect(200);
+    expect(shipped.body.providers).toHaveLength(1);
+    expect(shipped.body.providers[0].id).toBe('fake');
+    expect(shipped.body.providers[0].urlPatterns).toEqual(patterns.slice(0, 8));
+    const current = await request(big).get('/api/tracker/providers?patterns=full').expect(200);
+    expect(current.body.providers[0].urlPatterns).toEqual(patterns);
+  });
+
   it('answers 404 UNKNOWN_TRACKER for an unknown provider on every route', async () => {
     const calls = [
       request(app).get('/api/tracker/nope/auth/status'),
