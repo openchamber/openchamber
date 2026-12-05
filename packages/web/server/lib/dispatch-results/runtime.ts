@@ -6,6 +6,9 @@ import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createDispatchResultStore } from './store.js';
 import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
 import { createOwnWork } from './own-work.js';
+import { REPORT_STATES, sessionReportMetadataSchema } from './report.js';
+import { createStatusDelivery, statusEntryFields } from './status-delivery.js';
+import type { SessionReport } from './report.js';
 import type { OwnWorkSources } from './own-work.js';
 
 const FILE_NAME = 'dispatch-results.json';
@@ -46,8 +49,9 @@ const entrySchema = z.object({
   outgoing: z.object({
     text: z.string(),
     description: z.string(),
-    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), state: z.enum(['completed', 'error', 'cancelled']), title: z.string().optional() }),
+    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), state: z.enum(['completed', 'error', 'cancelled']), status: z.enum(REPORT_STATES).optional(), title: z.string().optional() }),
   }).optional(),
+  ...statusEntryFields,
 });
 
 const storedFileSchema = z.object({ entries: z.array(z.unknown()) });
@@ -74,7 +78,10 @@ const sessionRecordSchema = z.object({
   title: z.string().optional(),
   time: z.object({ archived: z.number().nullish() }).optional(),
   metadata: z.unknown().optional(),
+  permissions: z.array(z.json()).optional(),
 });
+export type DispatchPermissionRule = NonNullable<z.output<typeof sessionRecordSchema>['permissions']>[number];
+
 const ownerLinkSchema = z.object({ openchamber: z.object({ kind: z.literal('operator-child'), parentID: z.string().min(1) }) });
 const messagePageSchema = z.object({ data: z.array(z.unknown()) });
 
@@ -106,6 +113,7 @@ export interface DispatchResultMessage {
     source: typeof DISPATCH_RESULT_SOURCE;
     sessionID: string;
     state: DispatchOutcome['state'];
+    status?: SessionReport['state'] | undefined;
     title?: string | undefined;
   };
 }
@@ -139,7 +147,7 @@ export interface DispatchResultsOptions {
 type WatchedSession =
   | { kind: 'running'; title: string; ownerId: string | null; active: ReadonlySet<string> }
   | { kind: 'deleted' }
-  | { kind: 'ended'; title: string; records: unknown[]; ownerId: string | null; active: ReadonlySet<string> };
+  | { kind: 'ended'; title: string; records: unknown[]; ownerId: string | null; active: ReadonlySet<string>; report: SessionReport | null; newestIdleId: string | null };
 
 interface ReadyResult {
   entry: DispatchEntry;
@@ -210,10 +218,11 @@ export const readDispatchOutcome = (records: unknown[], dispatchedAt: number, af
   };
 };
 
-export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId) }: { sessionId: string; title: string; outcome: DispatchOutcome; body?: string }): DispatchResultMessage => {
+export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId), status }: { sessionId: string; title: string; outcome: DispatchOutcome; body?: string; status?: SessionReport['state'] }): DispatchResultMessage => {
   const label = title || 'Dispatched session';
-  const attributes = `sessionID="${escapeAttribute(sessionId)}" state="${outcome.state}" title="${escapeAttribute(label)}"`;
+  const attributes = `sessionID="${escapeAttribute(sessionId)}" state="${outcome.state}"${status ? ` status="${status}"` : ''} title="${escapeAttribute(label)}"`;
   const metadata: DispatchResultMessage['metadata'] = { source: DISPATCH_RESULT_SOURCE, sessionID: sessionId, state: outcome.state };
+  if (status) metadata.status = status;
   if (title) metadata.title = title;
   return {
     text: `<openchamber-session ${attributes}>\n${body}\n</openchamber-session>`,
@@ -304,7 +313,7 @@ export function createDispatchResultsRuntime({
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;
-    body?: { id: DispatchEntry['messageId']; delivery: 'steer'; resume: boolean } & DispatchResultMessage;
+    body?: object;
     query?: Record<string, string>;
   } = {}) => {
     const base = buildOpenCodeUrl(fetchPath, '');
@@ -325,22 +334,32 @@ export function createDispatchResultsRuntime({
 
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
 
+  const readRecord = (sessionId: string) => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}`, sessionRecordSchema);
+  const ownerOf = (session: z.infer<typeof sessionRecordSchema>) => (session.time?.archived ? null : ownerLinkSchema.safeParse(session.metadata).data?.openchamber.parentID ?? null);
+
   const readWatchedSession = async (sessionId: string): Promise<WatchedSession | null> => {
     const statuses = await activityProbe.fetchActiveSessionStatuses();
     if (!statuses) return null;
-    const encoded = encodeURIComponent(sessionId);
+    const readPage = () => openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/message`, messagePageSchema, {
+      query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
+    });
     try {
-      const session = await openCodeRequest(`/api/session/${encoded}`, sessionRecordSchema);
-      if (!session) return null;
-      const ownerId = session.time?.archived ? null : ownerLinkSchema.safeParse(session.metadata).data?.openchamber.parentID ?? null;
-      const title = session.title?.trim() ?? '';
       const active = new Set(Object.keys(statuses));
-      if (statuses[sessionId]) return { kind: 'running', title, ownerId, active };
-      const page = await openCodeRequest(`/api/session/${encoded}/message`, messagePageSchema, {
-        query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
-      });
+      if (statuses[sessionId]) {
+        const session = await readRecord(sessionId);
+        return session ? { kind: 'running', title: session.title?.trim() ?? '', ownerId: ownerOf(session), active } : null;
+      }
+      let page = await readPage();
+      const session = page && await readRecord(sessionId);
+      if (!page || !session) return null;
+      const report = sessionReportMetadataSchema.safeParse(session.metadata).data ?? null;
+      const reportAfterIdleId = report?.afterIdleId;
+      if (reportAfterIdleId && !page.data.some((record) => parsedData(recordIdSchema.safeParse(record))?.id === reportAfterIdleId)) {
+        page = await readPage();
+      }
       if (!page) return null;
-      return { kind: 'ended', title, records: page.data, ownerId, active };
+      const newestIdleId = page.data.map((record) => parsedData(idleRecordSchema.safeParse(record))?.id).find(Boolean) ?? null;
+      return { kind: 'ended', title: session.title?.trim() ?? '', records: page.data, ownerId: ownerOf(session), active, report, newestIdleId };
     } catch (error) {
       if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
       return null;
@@ -349,7 +368,7 @@ export function createDispatchResultsRuntime({
 
   const deliver = async (entry: DispatchEntry, message: DispatchResultMessage) => {
     const archived = await Promise.resolve(isSessionArchived(entry.parentSessionId)).catch(() => false);
-    const resume = archived !== true;
+    const resume = archived !== true && !entry.silent;
     try {
       await openCodeRequest(`/api/session/${encodeURIComponent(entry.parentSessionId)}/synthetic`, z.unknown().transform(() => undefined), {
         method: 'POST',
@@ -371,7 +390,7 @@ export function createDispatchResultsRuntime({
     jobs: activityProbe,
     sources: ownWorkSources,
     dispatched: (sessionId, active) => Array.from(entries.values())
-      .filter((entry) => entry.follow && entry.parentSessionId === sessionId && (active.has(entry.sessionId) || entry.held || entry.watching))
+      .filter((entry) => entry.follow && entry.parentSessionId === sessionId && (active.has(entry.sessionId) || entry.held || entry.watching || entry.waiting))
       .map((entry) => entry.sessionId),
   });
 
@@ -414,6 +433,32 @@ export function createDispatchResultsRuntime({
     if (watch) entry.watching = true;
     entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice) });
     await persist([entry.id]);
+  };
+
+  const statusDelivery = createStatusDelivery({
+    now, waitCheckMs, waitGraceMs, settleRecheckMs, nothingRunsSince, persist, createMessageId,
+    readOwnWork: (sessionId, active) => ownWork.read(sessionId, active),
+    buildMessage: buildDispatchResultMessage,
+    postToChild: async (sessionId, body) => { await openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}/synthetic`, z.unknown(), { method: 'POST', body }); },
+    readChild: async (sessionId) => {
+      const session = await readRecord(sessionId);
+      return session && { ownerId: ownerOf(session), permissions: session.permissions ?? [] };
+    },
+    writePermissions: async (sessionId, permissions) => {
+      await openCodeRequest(`/api/session/${encodeURIComponent(sessionId)}`, z.unknown(), { method: 'PATCH', body: { permissions } });
+    },
+  });
+
+  const upgrading = new Set<string>();
+  const upgradeChild = async (entry: DispatchEntry) => {
+    if (upgrading.has(entry.id)) return;
+    upgrading.add(entry.id);
+    await statusDelivery.upgradeChild(entry).catch((cause: unknown) => {
+      console.warn(`[dispatch-results] could not give ${entry.sessionId} the report tool; next start retries:`, (hasMessage(cause) ? cause.message : undefined) ?? cause);
+    }).finally(() => upgrading.delete(entry.id));
+  };
+  const upgradeChildren = () => {
+    for (const entry of entries.values()) if (entry.follow) void upgradeChild(entry);
   };
 
   const pendingFor = (sessionId: string) => Array.from(entries.values()).filter((entry) => entry.sessionId === sessionId);
@@ -490,6 +535,7 @@ export function createDispatchResultsRuntime({
       delete entry.targetIdleId;
       delete entry.held;
       delete entry.outgoing;
+      delete entry.silent;
     }
     await persist([entry.id]);
     console.log(`[dispatch-results] delivered the ${message.metadata.state} result of ${entry.sessionId} to ${entry.parentSessionId}`);
@@ -500,15 +546,19 @@ export function createDispatchResultsRuntime({
     if (!entry.messageId) {
       const turns = turnsAfter(watched.records, entry);
       const target = turns.at(-1);
-      if (!target && !entry.held && !entry.watching) return 'nothing';
-      const verdict = turns.every(({ outcome }) => outcome.state === 'completed')
-        ? await holdOrNotice(entry, target !== undefined, watched.active)
-        : { notice: '' };
-      if ('hold' in verdict) {
-        if (target) await holdTurns(entry, turns, target.idleId);
-        return { ...verdict, newTurn: target !== undefined };
+      const byStatus = await statusDelivery.decide(entry, watched, turns);
+      if (byStatus !== 'legacy' && byStatus !== 'minted') return byStatus;
+      if (byStatus === 'legacy') {
+        if (!target && !entry.held && !entry.watching) return 'nothing';
+        const verdict = turns.every(({ outcome }) => outcome.state === 'completed')
+          ? await holdOrNotice(entry, target !== undefined, watched.active)
+          : { notice: '' };
+        if ('hold' in verdict) {
+          if (target) await holdTurns(entry, turns, target.idleId);
+          return { ...verdict, newTurn: target !== undefined };
+        }
+        await mint(entry, watched.title, turns, verdict.notice, 'watch' in verdict);
       }
-      await mint(entry, watched.title, turns, verdict.notice, 'watch' in verdict);
     }
     return sendFollowed(entry, watched.title, watched.records);
   };
@@ -542,7 +592,12 @@ export function createDispatchResultsRuntime({
       const watched = await readWatchedSession(sessionId);
       if (watched === null) return retryLater(sessionId);
       if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
-      if (watched.kind !== 'deleted') await persist(reconcileFollowers(sessionId, watched.ownerId));
+      if (watched.kind !== 'deleted') {
+        const following = new Set(pendingFor(sessionId).filter((entry) => entry.follow).map((entry) => entry.id));
+        await persist(reconcileFollowers(sessionId, watched.ownerId));
+        for (const entry of pendingFor(sessionId)) if (entry.follow && !following.has(entry.id)) void upgradeChild(entry);
+      }
+      if (watched.kind === 'ended') for (const entry of pendingFor(sessionId)) await statusDelivery.sendSavedCheckIn(entry, watched);
       let holdMs: number | undefined;
       if (watched.kind === 'running') {
         for (const entry of pendingFor(sessionId)) {
@@ -633,6 +688,7 @@ export function createDispatchResultsRuntime({
   }
 
   const reconcileAll = () => {
+    upgradeChildren();
     for (const sessionId of new Set(Array.from(entries.values(), (entry) => entry.sessionId))) {
       if (!timers.has(sessionId)) arm(sessionId);
     }

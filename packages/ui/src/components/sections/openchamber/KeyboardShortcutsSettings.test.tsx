@@ -65,6 +65,21 @@ const shortcutButton = (action: string, label: string) => {
   if (!target) throw new Error(`${label} button missing for ${action}`);
   return target;
 };
+// Base UI mounts the dialog's portal after the click's render, so a loaded machine can end the act first.
+const dialogMounted = () => new Promise<void>((resolve) => {
+  const mounted = () => Boolean(document.querySelector('[role="dialog"]'));
+  if (mounted()) return resolve();
+  const observer = new MutationObserver(() => {
+    if (!mounted()) return;
+    observer.disconnect();
+    resolve();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+});
+const openRecorder = async (action: string) => {
+  await click(shortcutButton(action, 'Edit'));
+  await act(dialogMounted);
+};
 
 beforeEach(() => {
   const host = document.createElement('div');
@@ -121,10 +136,7 @@ test('Backspace stays recorded and the clear control empties the filter', async 
 
 test('Backspace right after a chord removes it in a digit-prefix recorder', async () => {
   await renderPage();
-  const row = document.querySelector<HTMLElement>('[data-settings-item="shortcuts.action.switch_session_tab"]');
-  const edit = [...(row?.querySelectorAll('button') ?? [])].find((found) => found.textContent?.trim() === 'Edit');
-  if (!edit) throw new Error('Edit button missing');
-  await click(edit);
+  await openRecorder('switch_session_tab');
   const recorder = document.querySelector<HTMLElement>('[role="dialog"] [tabindex="0"]');
   if (!recorder) throw new Error('Recorder missing');
   const recordKey = (options: KeyOptions) => act(async () => {
@@ -160,7 +172,7 @@ test('disabling Overview closes its recorder without discarding its saved shortc
   try {
     useUIStore.setState({ overviewFeatureAvailable: true, shortcutOverrides: { open_overview: 'f8' } });
     await renderPage();
-    await click(shortcutButton('open_overview', 'Edit'));
+    await openRecorder('open_overview');
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Edit Overview');
 
     await act(async () => setOverviewFeatureAvailable(false));
@@ -180,7 +192,7 @@ test('confirming a chord reveals that it would replace a hidden Overview binding
   try {
     useUIStore.setState({ overviewFeatureAvailable: false, shortcutOverrides: { open_overview: 'f8' } });
     await renderPage();
-    await click(shortcutButton('new_chat', 'Edit'));
+    await openRecorder('new_chat');
     const recorder = document.querySelector('[role="dialog"] [tabindex="0"]');
     const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
       .find((candidate) => candidate.textContent?.trim() === 'Confirm');
@@ -202,7 +214,7 @@ test('confirming a chord reveals that it would replace a hidden Overview binding
 test('a prefix of a hidden Overview sequence replaces it on Save and leaves it on Cancel', async () => {
   const { overviewFeatureAvailable, shortcutOverrides } = useUIStore.getState();
   const record = async (actionId: string) => {
-    await click(shortcutButton(actionId, 'Edit'));
+    await openRecorder(actionId);
     const recorder = document.querySelector('[role="dialog"] [tabindex="0"]');
     if (!recorder) throw new Error('Shortcut recorder missing');
     await act(async () => {

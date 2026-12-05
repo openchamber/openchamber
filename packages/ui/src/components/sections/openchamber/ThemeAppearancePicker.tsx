@@ -13,6 +13,9 @@ import {
   SettingsSection,
 } from '../shared/SettingsSection';
 import { ThemeImportButton } from './ThemeImportButton';
+import { useThemePackageInstaller } from './useThemePackageInstaller';
+import { downloadThemePackage, isThemePackageFile } from '@/lib/theme/themePackage';
+import { saveFile } from '@/components/chat/message/parts/saveFile';
 import { ThemeSchematic, type ThemeSchematicLayout } from './ThemeSchematic';
 import { useThemeVariantTabStore, type ThemeVariant } from './themeVariantTab';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
@@ -51,6 +54,27 @@ const filterThemes = (themes: Theme[], query: string): Theme[] => {
 export function ThemeAppearancePicker() {
   const { t, direction } = useI18n();
   const { isMobile } = useDeviceInfo();
+  const installer = useThemePackageInstaller();
+  const [dropping, setDropping] = React.useState(false);
+  const dropHandlers = {
+    onDragOver: (event: React.DragEvent) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      setDropping(true);
+    },
+    onDragLeave: (event: React.DragEvent) => {
+      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropping(false);
+    },
+    onDrop: (event: React.DragEvent) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      setDropping(false);
+      const file = Array.from(event.dataTransfer.files).find((candidate) => isThemePackageFile(candidate.name));
+      if (file) void installer.install(file);
+      else toast.error(t('settings.themePackage.error.invalid'));
+    },
+  };
   const {
     currentTheme,
     themeMode,
@@ -159,9 +183,15 @@ export function ThemeAppearancePicker() {
             <span className="mt-1 block">{t('settings.themeImport.catalogHint')}</span>
           </>
         )}
-        headerAction={<ThemeImportButton />}
+        headerAction={<ThemeImportButton installer={installer} />}
       >
-        <div className="space-y-3">
+        {installer.dialog}
+        <div className="relative space-y-3" {...dropHandlers}>
+          {dropping ? (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-primary bg-background px-4 text-center typography-ui-label text-foreground">
+              {t('settings.themePackage.drop')}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
           <SettingsChipGroup<ThemeVariant>
             value={variant}
@@ -282,6 +312,14 @@ function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, 
     row?.scrollIntoView({ block: 'nearest' });
   };
 
+  const exportTheme = async (theme: Theme) => {
+    try {
+      await saveFile(await downloadThemePackage(theme.metadata.id));
+    } catch {
+      toast.error(t('settings.themePackage.exportError'));
+    }
+  };
+
   const remove = async (theme: Theme, index: number) => {
     if (deletingId) return;
     const id = theme.metadata.id;
@@ -378,6 +416,21 @@ function ThemeList({ themes, emptyText, selectedId, ariaLabel, touch, onSelect, 
               <ThemeSwatch theme={theme} />
               <span className="min-w-0 flex-1 truncate" dir="auto">{label}</span>
               {selected ? <Icon name="check" className="size-4 shrink-0 text-muted-foreground" /> : null}
+              {deletable ? (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  tabIndex={-1}
+                  className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                  aria-label={t('settings.themePackage.export', { name: label })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void exportTheme(theme);
+                  }}
+                >
+                  <Icon name="download" className="size-4" />
+                </Button>
+              ) : null}
               {deletable ? (
                 <Button
                   variant="ghost"

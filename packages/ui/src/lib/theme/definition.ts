@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Theme } from '../../types/theme';
+import type { Theme, ThemeStates, ThemeStateVariant } from '../../types/theme';
 import { mixColor, onColor, readableText, withOpacity } from './color';
 import { resolveSyntaxTokens } from './syntax';
 
@@ -10,7 +10,7 @@ const color = text.refine((value) => COLOR_PATTERN.test(value) && !LOADS_RESOURC
 const cssValue = z.string().refine((value) => !/[;{}<>\\]/.test(value) && !LOADS_RESOURCE.test(value), 'Unsupported CSS value');
 const optionalColors = (keys: string[]) => z.record(z.string(), color).transform((values) => Object.fromEntries(Object.entries(values).filter(([key]) => keys.includes(key))));
 const primary = z.object({ base: color, foreground: color.optional(), hover: color.optional(), active: color.optional(), muted: color.optional() });
-const surface = z.object({ background: color, foreground: color, muted: color, mutedForeground: color, elevated: color, elevatedForeground: color.optional(), overlay: color.optional(), subtle: color.optional() });
+const surface = z.object({ background: color, foreground: color, muted: color, mutedForeground: color, elevated: color, elevatedForeground: color.optional(), overlay: color.optional(), subtle: color.optional(), edge: color.optional() });
 const interactive = z.object({ border: color, selection: color.optional(), selectionForeground: color.optional(), borderHover: color.optional(), borderFocus: color.optional(), focus: color.optional(), focusRing: color.optional(), cursor: color.optional(), hover: color.optional(), active: color.optional() });
 const status = z.object({
   error: color, errorForeground: color.optional(), errorBackground: color.optional(), errorBorder: color.optional(),
@@ -18,28 +18,147 @@ const status = z.object({
   success: color, successForeground: color.optional(), successBackground: color.optional(), successBorder: color.optional(),
   info: color, infoForeground: color.optional(), infoBackground: color.optional(), infoBorder: color.optional(),
 });
+const syntaxBase = z.object({ background: color.optional(), foreground: color.optional(), comment: color, keyword: color, string: color, number: color, function: color, variable: color, type: color, operator: color });
+const roleName = z.string().regex(/^[A-Za-z][\w-]*$/);
 const syntax = z.object({
-  base: z.object({ background: color.optional(), foreground: color.optional(), comment: color, keyword: color, string: color, number: color, function: color, variable: color, type: color, operator: color }),
-  tokens: z.record(z.string(), color).optional(),
-  highlights: z.record(z.string(), color).optional(),
+  base: syntaxBase,
+  tokens: z.record(roleName, color).optional(),
+  highlights: z.record(roleName, color).optional(),
 });
+const pr = z.object({ open: color.optional(), draft: color.optional(), blocked: color.optional(), merged: color.optional(), closed: color.optional() });
+const chat = optionalColors(['background', 'userMessageBackground', 'divider']);
+const markdown = optionalColors(['link', 'linkHover', 'inlineCode', 'inlineCodeBackground', 'blockquote', 'blockquoteBorder', 'listMarker', 'bold', 'italic', 'strikethrough', 'hr']);
+const tools = z.object({ border: color.optional(), icon: color.optional(), title: color.optional(), description: color.optional(), edit: optionalColors(['addedBackground', 'removedBackground', 'modifiedBackground', 'lineNumber']).optional() });
+const colors = z.object({ primary, surface, interactive, status, syntax, pr: pr.optional(), chat: chat.optional(), markdown: markdown.optional(), tools: tools.optional() });
+type Colors = z.output<typeof colors>;
+
+const stateColors = z.object({
+  primary: primary.partial(), surface: surface.partial(), interactive: interactive.partial(), status: status.partial(),
+  pr, chat, markdown, tools,
+}).partial();
+
+const lenient = <T extends z.ZodType>(schema: T, field: string) => schema.optional().catch(({ input }) => {
+  console.warn(`[themes] ignored ${field}:`, input);
+  return undefined;
+});
+const between = (min: number, max: number) => z.number().min(min).max(max);
+const edge = z.object({ color, width: z.number().int().min(0).max(4).optional() });
+const shadow = z.object({ color, x: between(-32, 32).optional(), y: between(-32, 32).optional(), blur: between(0, 64).optional(), spread: between(-16, 16).optional() });
+const pattern = z.object({ kind: z.enum(['grid', 'dots']), color, size: between(8, 128).optional() });
+const fill = (part: string) => z.object({ background: lenient(color, `parts.${part}.background`) });
+const rowLook = (name: string) => z.object({ background: lenient(color, `parts.sessionRow.${name}.background`), foreground: lenient(color, `parts.sessionRow.${name}.foreground`) });
+const parts = z.object({
+  header: lenient(fill('header'), 'parts.header'),
+  iconRail: lenient(fill('iconRail'), 'parts.iconRail'),
+  sidebar: lenient(z.object({ background: lenient(color, 'parts.sidebar.background'), edge: lenient(edge, 'parts.sidebar.edge') }), 'parts.sidebar'),
+  chat: lenient(fill('chat'), 'parts.chat'),
+  contextPanel: lenient(fill('contextPanel'), 'parts.contextPanel'),
+  workStatus: lenient(fill('workStatus'), 'parts.workStatus'),
+  userMessage: lenient(z.object({
+    background: lenient(color, 'parts.userMessage.background'),
+    foreground: lenient(color, 'parts.userMessage.foreground'),
+    border: lenient(edge, 'parts.userMessage.border'),
+    accentEdge: lenient(edge, 'parts.userMessage.accentEdge'),
+    corners: lenient(z.enum(['round', 'square']), 'parts.userMessage.corners'),
+  }), 'parts.userMessage'),
+  composer: lenient(z.object({
+    background: lenient(color, 'parts.composer.background'),
+    border: lenient(edge, 'parts.composer.border'),
+    shadow: lenient(shadow, 'parts.composer.shadow'),
+    focusBorderColor: lenient(color, 'parts.composer.focusBorderColor'),
+    focusShadow: lenient(shadow, 'parts.composer.focusShadow'),
+  }), 'parts.composer'),
+  sessionRow: lenient(z.object({
+    selectedBackground: lenient(color, 'parts.sessionRow.selectedBackground'),
+    selectedForeground: lenient(color, 'parts.sessionRow.selectedForeground'),
+    selectedEdge: lenient(edge, 'parts.sessionRow.selectedEdge'),
+    busy: lenient(rowLook('busy'), 'parts.sessionRow.busy'),
+    waiting: lenient(rowLook('waiting'), 'parts.sessionRow.waiting'),
+    failed: lenient(rowLook('failed'), 'parts.sessionRow.failed'),
+  }), 'parts.sessionRow'),
+});
+const backgroundLayers = {
+  dim: lenient(between(0, 1), 'background.dim'),
+  dimColor: lenient(color, 'background.dimColor'),
+  pattern: lenient(pattern, 'background.pattern'),
+};
+const background = z.object({
+  image: lenient(z.string().min(1), 'background.image'),
+  fit: lenient(z.enum(['cover', 'contain', 'tile']), 'background.fit'),
+  position: lenient(z.enum(['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right']), 'background.position'),
+  ...backgroundLayers,
+});
+const variant = (name: string) => lenient(z.object({
+  colors: lenient(stateColors, `${name}.colors`),
+  background: lenient(z.object(backgroundLayers), `${name}.background`),
+  parts: lenient(parts, `${name}.parts`),
+}), name);
+const states = z.object({
+  daypart: lenient(z.object({ morning: variant('states.daypart.morning'), day: variant('states.daypart.day'), evening: variant('states.daypart.evening'), night: variant('states.daypart.night') }), 'states.daypart'),
+  agent: lenient(z.record(z.string().min(1), variant('states.agent')), 'states.agent'),
+  activity: lenient(z.object({ busy: variant('states.activity.busy'), waiting: variant('states.activity.waiting'), failed: variant('states.activity.failed'), idle: variant('states.activity.idle') }), 'states.activity'),
+});
+
 const definition = z.object({
   metadata: z.object({ id: text, name: text, variant: z.enum(['light', 'dark']), description: z.string().default(''), version: z.string().default('1.0.0'), author: z.string().optional(), tags: z.array(z.string()).default([]) }),
-  colors: z.object({
-    primary, surface, interactive, status, syntax,
-    pr: z.object({ open: color.optional(), draft: color.optional(), blocked: color.optional(), merged: color.optional(), closed: color.optional() }).optional(),
-    chat: optionalColors(['background', 'userMessageBackground', 'divider']).optional(),
-    markdown: optionalColors(['link', 'linkHover', 'inlineCode', 'inlineCodeBackground', 'blockquote', 'blockquoteBorder', 'listMarker', 'bold', 'italic', 'strikethrough', 'hr']).optional(),
-    tools: z.object({ border: color.optional(), icon: color.optional(), title: color.optional(), description: color.optional(), edit: optionalColors(['addedBackground', 'removedBackground', 'modifiedBackground', 'lineNumber']).optional() }).optional(),
-  }),
+  colors,
   config: z.object({ fonts: z.object({ sans: cssValue.optional(), mono: cssValue.optional(), heading: cssValue.optional() }).optional(), transitions: z.object({ fast: cssValue.optional(), normal: cssValue.optional(), slow: cssValue.optional() }).optional() }).optional(),
+  corners: lenient(between(0, 2), 'corners'),
+  background: lenient(background, 'background'),
+  parts: lenient(parts, 'parts'),
+  states: lenient(states, 'states'),
+  backgroundImageRevision: z.string().min(1).optional(),
+  fontFiles: z.object({ ui: z.string().optional(), code: z.string().optional() }).optional(),
+  fontFileRevisions: z.object({ ui: z.string().min(1).optional(), code: z.string().min(1).optional() }).optional(),
 });
 
 export type ThemeDefinition = z.input<typeof definition>;
 
+function mergeColors(base: Colors, state: z.output<typeof stateColors>): Colors {
+  return {
+    primary: { ...base.primary, ...state.primary },
+    surface: { ...base.surface, ...state.surface },
+    interactive: { ...base.interactive, ...state.interactive },
+    status: { ...base.status, ...state.status },
+    syntax: base.syntax,
+    pr: state.pr ? { ...base.pr, ...state.pr } : base.pr,
+    chat: state.chat ? { ...base.chat, ...state.chat } : base.chat,
+    markdown: state.markdown ? { ...base.markdown, ...state.markdown } : base.markdown,
+    tools: state.tools ? { ...base.tools, ...state.tools } : base.tools,
+  };
+}
+
+type StateSource = NonNullable<z.output<typeof states>['agent']>[string];
+
+function resolveStates(variantName: 'light' | 'dark', base: Colors, source: z.output<typeof states> | undefined): ThemeStates | undefined {
+  if (!source) return undefined;
+  const resolveVariant = (state: StateSource): ThemeStateVariant | undefined => state && {
+    colors: state.colors && resolveColors(variantName, mergeColors(base, state.colors)),
+    background: state.background,
+    parts: state.parts,
+  };
+  const resolveGroup = (group: Partial<Record<string, StateSource>> | undefined) => group && Object.fromEntries(
+    Object.entries(group).flatMap(([key, state]) => {
+      const variant = resolveVariant(state);
+      return variant ? [[key, variant]] : [];
+    }),
+  );
+  return { daypart: resolveGroup(source.daypart), agent: resolveGroup(source.agent), activity: resolveGroup(source.activity) };
+}
+
 function resolveTheme(source: z.output<typeof definition>): Theme {
-  const { metadata, colors: c, config } = source;
-  const neutral = metadata.variant === 'dark' ? '#ffffff' : '#000000';
+  const { metadata, colors: c, config, corners, background, parts, states: authoredStates, backgroundImageRevision, fontFiles, fontFileRevisions } = source;
+  const theme: Theme = { metadata, colors: resolveColors(metadata.variant, c), config, corners, background, parts, states: resolveStates(metadata.variant, c, authoredStates) };
+  if (background?.image && backgroundImageRevision) theme.backgroundImageRevision = backgroundImageRevision;
+  if (fontFiles && (fontFiles.ui || fontFiles.code)) {
+    theme.fontFiles = fontFiles;
+    if (fontFileRevisions && (fontFileRevisions.ui || fontFileRevisions.code)) theme.fontFileRevisions = fontFileRevisions;
+  }
+  return theme;
+}
+
+function resolveColors(variantName: 'light' | 'dark', c: Colors): Theme['colors'] {
+  const neutral = variantName === 'dark' ? '#ffffff' : '#000000';
   const p = c.primary.base;
   const s = { ...c.surface, elevatedForeground: c.surface.elevatedForeground ?? c.surface.foreground, overlay: c.surface.overlay ?? withOpacity('#000000', 0.6), subtle: c.surface.subtle ?? c.surface.muted };
   const selection = c.interactive.selection ?? withOpacity(s.foreground, 0.16);
@@ -63,8 +182,6 @@ function resolveTheme(source: z.output<typeof definition>): Theme {
   };
   const resolvedSyntax = { base, tokens: resolveSyntaxTokens({ base, tokens: c.syntax.tokens }), highlights };
   return {
-    metadata,
-    colors: {
       primary: { ...c.primary, foreground: c.primary.foreground ?? onColor(p, s.background), hover: c.primary.hover ?? mixColor(p, neutral, 0.9), active: c.primary.active ?? mixColor(p, neutral, 0.8) },
       surface: s,
       interactive: {
@@ -78,13 +195,11 @@ function resolveTheme(source: z.output<typeof definition>): Theme {
         success: success.base, successForeground: success.foreground, successBackground: success.background, successBorder: success.border,
         info: info.base, infoForeground: info.foreground, infoBackground: info.background, infoBorder: info.border,
       },
-      pr: { open: success.base, draft: s.mutedForeground, blocked: warning.base, merged: metadata.variant === 'dark' ? '#8957e5' : '#8250df', closed: error.base, ...c.pr },
+      pr: { open: success.base, draft: s.mutedForeground, blocked: warning.base, merged: variantName === 'dark' ? '#8957e5' : '#8250df', closed: error.base, ...c.pr },
       syntax: resolvedSyntax,
       chat: c.chat,
       markdown: c.markdown,
       tools: c.tools,
-    },
-    config,
   };
 }
 

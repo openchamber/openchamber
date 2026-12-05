@@ -12,6 +12,7 @@ export type RuntimeEndpointChangedDetail = {
   previousApiBaseUrl: string;
   runtimeKey: string;
   previousRuntimeKey: string;
+  privateRelay?: boolean;
 };
 
 const RUNTIME_ENDPOINT_CHANGED_EVENT = 'openchamber:runtime-endpoint-changed';
@@ -158,7 +159,7 @@ export const switchRuntimeEndpoint = (options: { apiBaseUrl: string; clientToken
   const sshForwarded = options.sshForwarded ?? (
     apiBaseUrl === previousApiBaseUrl && runtimeKey === previousRuntimeKey && isSshForwardedRuntime()
   );
-  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey };
+  const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey, previousRuntimeKey, privateRelay: Boolean(options.relay) };
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent<RuntimeEndpointChangedDetail>(RUNTIME_ENDPOINT_WILL_CHANGE_EVENT, { detail }));
   }

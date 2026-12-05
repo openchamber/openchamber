@@ -31,6 +31,7 @@ export const useFindHighlights = (diffContainerRef: RefObject<HTMLDivElement | n
 };
 
 interface ShadowRootPassInput {
+  suspended?: boolean;
   diffContainerRef: RefObject<HTMLDivElement | null>;
   forceUpdate: () => void;
   applyFindHighlights: () => void;
@@ -42,6 +43,7 @@ interface ShadowRootPassInput {
 }
 
 export const useShadowRootPass = ({
+  suspended,
   diffContainerRef,
   forceUpdate,
   applyFindHighlights,
@@ -53,7 +55,7 @@ export const useShadowRootPass = ({
 }: ShadowRootPassInput): void => {
   useEffect(() => {
     const container = diffContainerRef.current;
-    if (!container) return;
+    if (!container || suspended) return;
 
     let observer: MutationObserver | null = null;
     let rafId: number | null = null;
@@ -93,5 +95,5 @@ export const useShadowRootPass = ({
         scheduleShadowPassRef.current = null;
       }
     };
-  }, [applyFindHighlights, diffContainerRef, diffThemeKey, fileName, findMatchesRef, forceUpdate, scheduleShadowPassRef, shadowObserverRef]);
+  }, [applyFindHighlights, diffContainerRef, diffThemeKey, fileName, findMatchesRef, forceUpdate, scheduleShadowPassRef, shadowObserverRef, suspended]);
 };

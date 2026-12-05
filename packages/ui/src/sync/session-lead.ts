@@ -4,10 +4,13 @@ import { opencodeClient } from "@/lib/opencode/client"
 import { ascendingId } from "@/lib/opencode/ids"
 import { getRuntimeKey } from "@/lib/runtime-switch"
 import { runtimeFetch } from "@/lib/runtime-fetch"
-import type { Session } from "@/lib/opencode/model"
-import { LEAD_ANSWER_METADATA_KEY, leadReplyText, withDismissedSuggestions, withSessionLead, type LeadReply } from "@/lib/sessionLead"
+import type { Metadata, Session } from "@/lib/opencode/model"
+import { withSessionMetadata } from "@/lib/opencode/projection"
+import { answeredQuestionKey, LEAD_ANSWER_METADATA_KEY, leadReplyText, withDismissedSuggestions, withLeadAvatar, withSessionLead, type LeadReply } from "@/lib/sessionLead"
 import { syncSessionKnowledge } from "@/lib/sessionKnowledgeApi"
-import { commitStagedRevert, patchSessionMetadata } from "./session-actions"
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { commitStagedRevert, mirrorSessionIntoLiveStores, patchSessionMetadata } from "./session-actions"
+import { createLeadAvatarPicks, type LeadAvatarPick } from "./lead-avatar-picks"
 import { useSessionUIStore } from "./session-ui-store"
 
 export async function setSessionLead(
@@ -43,41 +46,71 @@ export function openOrToggleLeadDraft(options?: { directoryOverride?: string | n
 
 export async function sendLeadReply(sessionId: string, directory: string, reply: LeadReply): Promise<void> {
   const runtimeKey = getRuntimeKey()
-  await commitStagedRevert(sessionId, directory)
-  await opencodeClient.resumeWithSyntheticInput({
-    runtimeKey,
-    id: ascendingId("msg"),
-    sessionId,
-    directory,
-    text: leadReplyText(reply),
-    metadata: { [LEAD_ANSWER_METADATA_KEY]: reply },
-  })
+  const answered = reply.answers.flatMap(({ id, at }) => (id && at !== undefined ? [answeredQuestionKey({ id, at })] : []))
+  if (answered.length > 0) await recordLeadAnswers(sessionId, { add: answered })
+  try {
+    await commitStagedRevert(sessionId, directory)
+    await opencodeClient.resumeWithSyntheticInput({
+      runtimeKey,
+      id: ascendingId("msg"),
+      sessionId,
+      directory,
+      text: leadReplyText(reply),
+      metadata: { [LEAD_ANSWER_METADATA_KEY]: reply },
+    })
+  } catch (error) {
+    if (answered.length > 0) await recordLeadAnswers(sessionId, { remove: answered }).catch(() => undefined)
+    throw error
+  }
 }
 
-const dismissals = new Map<string, Promise<unknown>>()
+const leadPatches = new Map<string, Promise<unknown>>()
 
-export function dismissLeadSuggestions(sessionId: string, directory: string, items: readonly string[]): Promise<void> {
+function patchLead(sessionId: string, directory: string, change: (metadata: Metadata) => Metadata): Promise<void> {
   const runtimeKey = getRuntimeKey()
-  const run = (dismissals.get(sessionId) ?? Promise.resolve())
-    .then(() => patchSessionMetadata(sessionId, directory, (metadata) => withDismissedSuggestions(metadata, items), runtimeKey))
+  const run = (leadPatches.get(sessionId) ?? Promise.resolve())
+    .then(() => patchSessionMetadata(sessionId, directory, change, runtimeKey))
     .then(() => undefined)
   const settled = run.catch(() => undefined)
-  dismissals.set(sessionId, settled)
+  leadPatches.set(sessionId, settled)
   void settled.then(() => {
-    if (dismissals.get(sessionId) === settled) dismissals.delete(sessionId)
+    if (leadPatches.get(sessionId) === settled) leadPatches.delete(sessionId)
   })
   return run
 }
 
+export function dismissLeadSuggestions(sessionId: string, directory: string, items: readonly string[]): Promise<void> {
+  return patchLead(sessionId, directory, (metadata) => withDismissedSuggestions(metadata, items))
+}
+
 const controlErrorSchema = z.object({ error: z.string() })
 
-export async function handSessionToLead(sessionId: string, leadId: string): Promise<void> {
+async function runLeadAction(action: string, input: Record<string, string | number | null | readonly string[]>): Promise<void> {
   const response = await runtimeFetch("/api/openchamber/control", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "lead.handover", input: { sessionId, leadId } }),
+    body: JSON.stringify({ action, input }),
   })
   if (response.ok) return
   const body = controlErrorSchema.safeParse(await response.json().catch(() => null))
-  throw new Error(body.data?.error ?? `hand-over failed with ${response.status}`)
+  throw new Error(body.data?.error ?? `${action} failed with ${response.status}`)
 }
+
+function recordLeadAnswers(sessionId: string, change: { add: readonly string[] } | { remove: readonly string[] }): Promise<void> {
+  return runLeadAction("lead.answer", { sessionId, ...change })
+}
+
+export function handSessionToLead(sessionId: string, leadId: string): Promise<void> {
+  return runLeadAction("lead.handover", { sessionId, leadId })
+}
+
+async function sendLeadAvatar(sessionId: string, { at, avatar }: LeadAvatarPick, isCurrent: () => boolean): Promise<void> {
+  await runLeadAction("lead.avatar", { sessionId, at, icon: avatar.icon, color: avatar.color })
+  const held = useGlobalSessionsStore.getState().entityById.get(sessionId)
+  if (!held || !isCurrent()) return
+  const updated = withSessionMetadata(held, withLeadAvatar(held.metadata ?? {}, at, avatar))
+  useGlobalSessionsStore.getState().upsertSession(updated)
+  mirrorSessionIntoLiveStores(updated, updated.directory)
+}
+
+export const pickLeadAvatar = createLeadAvatarPicks(sendLeadAvatar)

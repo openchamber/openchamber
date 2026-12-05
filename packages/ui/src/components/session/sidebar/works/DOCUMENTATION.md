@@ -24,8 +24,10 @@ view, In work, Drafts, Folders with worktrees) describes how they are laid out.
   model already uses, so collapse state is shared) and `session:<id>` for a
   session. `worktreeFolderMemberId` is a worktree's or a space's member id in
   a root folder.
-- `workActions.ts`: the session a click opens (`pickWorkSessionToOpen`: past
-  reviews and forks, newest first), Track, and Done on a worktree work
+- `workActions.ts`: the session a click opens (`findWorkLead`, the work's lead
+  anywhere in its tree, because a folded row hides it and the lead is where
+  the work is steered; else `pickLatestWorkSession`: past reviews and forks,
+  newest first, also Track's target), Track, and Done on a worktree work
   (`finishWorktreeWork`: sessions done, the work left, and with `archive` the
   worktree archived with its sessions) or a space work (`finishSpaceWork`:
   sessions done, the work left and the space stopped unless an agent still

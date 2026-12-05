@@ -271,7 +271,7 @@ function bindScrollbar(
   };
 
   const onContainerPointerEnter = (event: PointerEvent) => {
-    if (event.pointerType !== "mouse") return;
+    if (event.pointerType === "touch") return;
     pointerOverContainer = true;
     if (options.suppressVisibility && !options.alwaysVisible) return;
     hideDeadlineMs = performance.now() + options.hideDelayMs;
@@ -284,7 +284,7 @@ function bindScrollbar(
   };
 
   const onContainerPointerLeave = (event: PointerEvent) => {
-    if (event.pointerType !== "mouse") return;
+    if (event.pointerType === "touch") return;
     pointerOverContainer = false;
     if (options.suppressVisibility) return;
     hideDeadlineMs = performance.now() + options.hideDelayMs;

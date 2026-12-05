@@ -142,6 +142,27 @@ test('each card holds its own accounts and says which kind is in use', async () 
   expect(view.keyField()).toBeNull();
 });
 
+test('accounts with the same name show the day each was added', async () => {
+  // OpenCode's credential ids carry their creation time; two sign-ins to one Console workspace both carry its name.
+  const DAY = 86_400_000;
+  const noon = Math.floor(Date.now() / DAY) * DAY + DAY / 2;
+  const signIn = (addedAt: number): CredentialConnection => ({
+    type: 'credential',
+    id: `cred_${((BigInt(addedAt) * 0x1000n) & 0xffffffffffffn).toString(16).padStart(12, '0')}pg8JyxEgMM228b`,
+    label: 'Default',
+    method: 'oauth',
+  });
+  const added = (addedAt: number) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(addedAt);
+  const view = await render({ credentials: [goKey, signIn(noon - 43 * DAY), signIn(noon - 23 * DAY)], activeId: null });
+
+  await view.click(view.card('OpenCode Console account'));
+  expect(view.host.textContent).toContain(`Signed in · added ${added(noon - 43 * DAY)}`);
+  expect(view.host.textContent).toContain(`Signed in · added ${added(noon - 23 * DAY)}`);
+
+  await view.click(view.card('API key'));
+  expect(view.host.textContent).not.toContain('API key · added');
+});
+
 test('a sign-in card with an account offers another behind Add account', async () => {
   const view = await render({ credentials: [goKey, consoleAccount], activeId: 'cred_key' });
 

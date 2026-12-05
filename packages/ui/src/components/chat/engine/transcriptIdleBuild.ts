@@ -1,4 +1,5 @@
 import { onIdle } from '@/lib/timing/onIdle';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 const URGENT_BUILD_VIEWPORTS = 1;
 const IDLE_SLICE_MS = 4;
@@ -22,6 +23,7 @@ export type IdleBuildHost<S extends IdleBuildSlot> = {
 export class IdleBuilds<S extends IdleBuildSlot> {
     private readonly queue = new Set<S>();
     private cancel: (() => void) | null = null;
+    private cancelSettling: (() => void) | null = null;
 
     constructor(private readonly host: IdleBuildHost<S>) {}
 
@@ -52,7 +54,18 @@ export class IdleBuilds<S extends IdleBuildSlot> {
         this.schedule();
     }
 
+    settling(): boolean {
+        return this.cancelSettling !== null;
+    }
+
+    private holdUntilNextFrame(): void {
+        if (this.cancelSettling || typeof window === 'undefined') return;
+        this.cancelSettling = onNextFrame(() => { this.cancelSettling = null; });
+    }
+
     stop(): void {
+        this.cancelSettling?.();
+        this.cancelSettling = null;
         this.cancel?.();
         this.cancel = null;
         this.queue.clear();
@@ -75,6 +88,7 @@ export class IdleBuilds<S extends IdleBuildSlot> {
                     this.host.build(slot);
                     this.host.commit();
                     void slot.carrier.offsetHeight;
+                    this.holdUntilNextFrame();
                 }
             }
             this.schedule();

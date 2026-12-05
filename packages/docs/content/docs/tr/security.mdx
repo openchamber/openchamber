@@ -129,6 +129,30 @@ Masaüstü uygulaması kapatıldıktan sonra sunucusunu çalışır durumda bır
 
 Ayarlar bu seçeneği yönetici tarafından kapatılmış olarak gösterir ve uygulamadan çıkmak sunucuyu da durdurur. Kullanıcı bunu kendisi ayarlayabileceği için bir ortam değişkeni yoktur.
 
+### Ajanların sormadan yaptıklarını sınırlama
+
+Bir oturumun izin modu, OpenCode `ask` kurallarından hangilerinin hâlâ soracağını belirler: Her seferinde sor hepsini korur, Güvenlik ağı bazılarını güvenlik ağının yanıtlamasına izin verir, Her şeyi kabul et ise bir `deny` dışında her şeye izin verir. İş akışları da onay olmadan başlayabilir. OpenCode `ask` kurallarınızın geçerli kalması için bunları ilke dosyasında ayarlayın. Kurumsal mod açık olsun ya da olmasın çalışır.
+
+```json
+{
+  "permissionModes": ["ask", "safety"],
+  "permissionDefaultMode": "ask",
+  "workflows": {
+    "enabled": true,
+    "autoApprove": "never",
+    "webhooksReadOnly": true
+  }
+}
+```
+
+- `permissionModes`, bir oturumun kullanabileceği modları listeler: `ask`, `safety`, `auto`. Her seferinde sor her zaman izinlidir. Zaten başka bir moda ayarlanmış bir oturum Her seferinde sor olarak çalışır ve mod seçici yalnızca listelenen modları sunar.
+- `permissionDefaultMode`, Ayarlar ne derse desin her yeni oturumun başladığı moddur. `permissionModes` içinden biri olmalıdır.
+- `workflows.enabled: false` iş akışı aracını kapatır. `true` ile ya da hiç belirtilmezse kişiler Ayarlar'da karar verir.
+- `workflows.autoApprove`, bir ajanın iş akışının ne zaman onaysız başlayacağını belirler: `never`, `leads` (yalnızca bir lider oturumundan) veya `always`. Belirtilmezse kişiler Ayarlar'da karar verir.
+- `workflows.webhooksReadOnly: true`, iş akışının kendi `readOnly` değeri ne olursa olsun, bir webhook'un başlattığı her iş akışını salt okunur çalıştırır.
+
+OpenChamber bunları her ayarı okuduğu yerde uygular; bu yüzden `settings.json` dosyasındaki bir değişikliğin, ister bir kişi ister bir ajan yapsın, etkisi olmaz. Ayarlar bunları kuruluşunuz tarafından yönetiliyor olarak gösterir. OpenCode içindeki izin kancası `permissionModes` değerini her eylemde ilke dosyasından kendisi okur. Dosya bozuksa oturumlar Her seferinde sor olarak çalışır, yeni oturumlar Her seferinde sor ile başlar ve iş akışları kapalı olur. Kullanıcı bunları kendisi ayarlayabildiği için bunun bir ortam değişkeni yoktur.
+
 ### Örnekler
 
 Politika dosyasını bir Mac'e koymak için Terminal'de yönetici olarak şunu çalıştırın:

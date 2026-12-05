@@ -14,6 +14,18 @@ export const savedWindowBoundsAreNormal = (saved) => (
   || saved.boundsSource === SAVED_BOUNDS_SOURCE
 );
 
+export const quakeCloseSnapshot = (window, state) => (
+  window.__ocBackgroundClosing && state.quakeActive && state.quakeNormalBounds
+    ? { ...state.quakeNormalBounds, maximized: state.quakeNormalMaximized, fullscreen: false, boundsSource: SAVED_BOUNDS_SOURCE }
+    : null
+);
+
+export function clearQuakeState(state) {
+  state.quakeActive = false;
+  state.quakeNormalBounds = null;
+  state.quakeNormalMaximized = false;
+}
+
 const lastWindowedBounds = new WeakMap();
 
 const readWindowedBounds = (browserWindow) => {
@@ -66,14 +78,15 @@ export const persistMainWindowState = async ({
   browserWindow,
   mainWindowId,
   quakeActive,
+  quakeSnapshot,
   minWidth,
   minHeight,
   mutateSettingsRoot,
 }) => {
   if (!browserWindow || browserWindow.isDestroyed()) return;
-  if (browserWindow.id !== mainWindowId || quakeActive) return;
+  if (browserWindow.id !== mainWindowId || (quakeActive && !quakeSnapshot)) return;
 
-  const windowState = getWindowStateSnapshot(browserWindow, { minWidth, minHeight });
+  const windowState = quakeSnapshot ?? getWindowStateSnapshot(browserWindow, { minWidth, minHeight });
   if (!windowState) return;
 
   await mutateSettingsRoot((root) => {

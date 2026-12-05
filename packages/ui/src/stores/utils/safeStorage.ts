@@ -35,6 +35,7 @@ const registerDeferredFlusher = (flush: () => void) => {
     try {
         window.addEventListener('pagehide', flushAll, { capture: true });
         window.addEventListener('beforeunload', flushAll, { capture: true });
+        window.addEventListener('openchamber:flush-persisted-state', () => queueMicrotask(flushAll));
         if (typeof document !== 'undefined') {
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'hidden') flushAll();

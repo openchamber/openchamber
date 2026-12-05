@@ -114,7 +114,7 @@ const ToolPartDiffPreview: React.FC<ToolPartDiffPreviewProps> = React.memo(({ di
             diffStyle: diffViewMode === 'side-by-side' ? 'split' as const : 'unified' as const,
             diffIndicators: 'none' as const,
             hunkSeparators: 'line-info-basic' as const,
-            lineDiffType: 'none' as const,
+            lineDiffType: 'word-line' as const,
             disableFileHeader: true,
             maxLineDiffLength: 1000,
             expansionLineCount: 20,

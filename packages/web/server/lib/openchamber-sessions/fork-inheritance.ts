@@ -3,8 +3,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
+import { REPORT_TOOL } from '../openchamber-control/actions.js';
 import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
-import { withoutOperatorChildDenials } from './create-session.js';
+import { withoutOperatorChildRules } from './create-session.js';
 import { hasMessage } from './contracts.js';
 import type { SessionInfo, SessionUpdateInput } from '@opencode/client';
 import type { MetadataDecider, SessionMetadata } from './session-metadata-store.js';
@@ -131,7 +132,7 @@ export const sourceOwnedLinksPatch = (metadata: SessionInfo['metadata']) => {
   const namespace = openChamberNamespace(metadata);
   if (!namespace) return null;
   const patch: ForkNamespacePatch = {};
-  for (const key of ['btwSessionID', 'reviewSessionID', 'lead']) {
+  for (const key of ['btwSessionID', 'reviewSessionID', 'lead', 'report']) {
     if (key in namespace) patch[key] = null;
   }
   if (namespace.kind === 'btw') {
@@ -162,7 +163,7 @@ export const inheritedFromParentPatch = (parentMetadata: SessionMetadata | null 
   const patch: Record<string, unknown[] | null> = {};
   for (const [key, value] of Object.entries(child)) {
     const owned = parent[key];
-    if (key === 'lead') {
+    if (key === 'lead' || key === 'report') {
       patch[key] = null;
     } else if (Array.isArray(value) && Array.isArray(owned)) {
       const kept = withoutParentEntries(value, owned);
@@ -172,6 +173,14 @@ export const inheritedFromParentPatch = (parentMetadata: SessionMetadata | null 
     }
   }
   return Object.keys(patch).length > 0 ? { openchamber: patch } : null;
+};
+
+export const dropInheritedReportRule = async (client: { session: Pick<SessionClient['session'], 'get' | 'update'> }, sessionID: string) => {
+  const rules = (await client.session.get({ sessionID })).permissions ?? [];
+  const kept = rules.filter((rule) => !(rule.action === REPORT_TOOL && rule.effect === 'allow'));
+  if (kept.length === rules.length) return false;
+  await client.session.update({ sessionID, permissions: kept });
+  return true;
 };
 
 const fileBackedGoal = (metadata: SessionInfo['metadata']) => {
@@ -222,8 +231,8 @@ export const applyForkInheritance = async <ObjectiveResult, MetadataResult, Perm
   }
 
   if (openChamberNamespace(metadata)?.kind === OPERATOR_CHILD_KIND && writePermissions) {
-    await writePermissions(fork.id, withoutOperatorChildDenials(fork.permissions))
-      .catch((cause: unknown) => console.warn('[fork] failed to give the fork its question and secret tools back', (hasMessage(cause) ? cause.message : undefined) ?? cause));
+    await writePermissions(fork.id, withoutOperatorChildRules(fork.permissions))
+      .catch((cause: unknown) => console.warn('[fork] failed to give the fork an ordinary session\'s tools back', (hasMessage(cause) ? cause.message : undefined) ?? cause));
   }
   const namespacePatch = sourceOwnedLinksPatch(metadata) ?? {};
   if (inlineObjective !== null) {

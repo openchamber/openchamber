@@ -75,7 +75,7 @@ function GeneratedImage({ part, path, directory, onShowPopup }: {
     return (
         <div className="group/generated-image">
             {isVSCodeRuntime() ? null : (
-                <div className="flex h-6 items-center justify-end opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/generated-image:opacity-100 pointer-coarse:opacity-100">
+                <div className="flex h-6 items-center justify-end opacity-0 transition-opacity duration-150 has-[:focus-visible]:opacity-100 group-hover/generated-image:opacity-100 pointer-coarse:opacity-100">
                     <ToolbarTooltipButton label={t('chat.image.download')} icon="download" onClick={() => { void handleDownload(); }} />
                 </div>
             )}

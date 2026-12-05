@@ -2,6 +2,142 @@
 
 <!-- Legacy copy for app versions up to 1.22.1, which fetch this file for their update notes. Generated from changelog/*.md while it exists; delete it after 2026-09-19 and nothing will recreate it. -->
 
+## [2.9.0] - 2026-12-04
+
+### New
+
+- **Desktop: agents keep working after you quit.** The server runs as its own process, so agents, schedules, terminals and remote access go on with the app closed, and their notifications still come and open the session. Settings > General > Server has Keep working after you quit, Start OpenChamber when you log in, Restart server and Quit and stop server.
+- **Workflows: a saved workflow can start on its own and stop to ask you.** It starts on a schedule, on a pull request or extension event, or on a webhook from GitHub, GitLab, Linear, Sentry, Stripe, Slack or any other service, and a question it asks waits for your answer across restarts and updates.
+- Scheduled tasks: add a Run only if command, and a task skips the run without waking a model when there is nothing to do.
+- Themes: a custom theme can set a background picture, fonts, corners and each part of the window, and change with the session's activity or the time of day. Share themes as `.octheme` files, or ask an agent to write one with `/new-theme`.
+- Leads: each lead gets its own bot face and color, picked from Appearance in its menu, so several leads are easy to tell apart in the sidebar and tabs.
+- Projects: agents' shell commands get the project's variables from Projects > Environment, with a checkbox to turn that off per project.
+- Chat: each question in an agent's form takes its own note, and a waiting page can be answered with a note alone.
+- Settings: an Outbound proxy in Settings > General sends OpenChamber's own requests through your HTTP proxy (thanks to @Hayston1001 and @yulia-ivashko).
+- Header: the session's cost sits beside its context usage, subagents included (thanks to @abrouaux).
+- Stats: chart tokens per day and pick a custom date range (thanks to @Eveerme and @adimalkar).
+- Providers: set prices for custom provider models by hand, or have them filled from the provider's model list (thanks to @adimalkar and @LCaparelli).
+- Providers: Settings lists the providers your OpenCode policy blocks and the rule that blocks each one (thanks to @mv2sa).
+- Changes: a folder with several repositories shows all of them at once, and repositories in ignored folders stay out (thanks to @deatheros).
+- Context panel: a chat tab opened from Work Status or Subagents has Open in main chat.
+- Sessions: the mouse's Back and Forward buttons move through session history.
+- Mobile: a Waiting on me shortcut on the app icon opens the sessions that wait for you (thanks to @JeremyKennedy).
+- Enterprise: the policy file can lock which permission modes are allowed, the default mode for new sessions, workflow auto-start and read-only webhook runs.
+
+### Improvements
+
+- **Chat: the text you read stays still while a reply streams.** A sent prompt moves to the top and the reply fills in below it. Activity has one view that folds to a single line when the answer lands, and the Activity mode setting is gone.
+- Permissions: Safety net checks every command, file change, web fetch and MCP call, even without permission rules in your config, and merging a pull request always asks. Accept everything no longer flashes cards, and a subagent follows its parent's mode (thanks to @yulia-ivashko).
+- Workflows: the panel lists what waits on you, what runs, your saved workflows and past runs, shows each run's progress and result in readable tables, and New has an agent write a workflow for you.
+- Leads: a lead wakes when a child finishes, fails or needs a decision, and stays asleep while a child only has a dev server running. A worktree row opens its lead and shows the lead's face.
+- Chat: long chats scroll smoother, open faster and hold less memory.
+- Diff: every diff view highlights the part of a line that changed.
+- Chat: a shell row drops the repeated `cd` into the project, shortens paths inside it and tints the command lightly.
+- Usage: fold each provider in Work Status, and the choice is remembered (thanks to @mv2sa).
+- Desktop: the server, OpenCode and helpers show under their own names in Activity Monitor and Task Manager, and the window menu on macOS lists every instance window (thanks to @cemarta7).
+- Desktop: closing the main window frees its memory, and the app and server stay ready to open it again.
+- Server: when OpenChamber starts again after a crash, replies that were running keep going on macOS and Linux.
+- Server: on Linux, a sidebar with many repositories no longer stalls the whole app.
+- Server: saving one project's config no longer starts OpenCode again in every chat folder you opened (thanks to @JeremyKennedy).
+- Git: the Changes diff you read stays in place while an agent edits other files.
+- Notifications: opening a notification starts at the reply it announces (thanks to @gaojunran).
+- Composer: Up in shell mode recalls your shell commands (thanks to @gaojunran).
+- Pairing: Android tablets scan the pairing QR code reliably.
+
+### Fixes
+
+- Server: without a UI password, the server answers only on localhost, IP addresses and private names such as `.local`, which stops a website from reaching your local OpenChamber and its terminal through its own domain. Behind a reverse proxy with a domain name, set a UI password.
+- Git: Revert, Stage, Unstage and Commit on a file with `[`, `*` or `?` in its name also hit similarly named files (thanks to @IbrahimKhan12).
+- Git: checking out a branch deleted elsewhere said it worked and threw away unstaged edits (thanks to @IbrahimKhan12).
+- Files: New File with the name of an existing file emptied that file (thanks to @IbrahimKhan12).
+- Files: unsaved text was lost when you opened another file or closed its tab, and saving a Windows-1252 file broke its accents and € (thanks to @yulia-ivashko).
+- Worktrees: archiving lost uncommitted work inside submodules, Keep on a parallel run could delete a worktree another chat still used, and Restore of the other runs brought back the chat without its work (thanks to @yulia-ivashko).
+- Worktrees: Delete worktree could remove a worktree before the uncommitted changes warning loaded, and a lost reply to Restore deleted the restored worktree (thanks to @yulia-ivashko).
+- Worktrees: creating one waited forever on an SSH approval prompt, and a failed move into a worktree could delete an existing branch (thanks to @yulia-ivashko and @IbrahimKhan12).
+- Sessions: archive cleanup could delete a session someone had just restored on another device (thanks to @IbrahimKhan12).
+- Sessions: archiving a session with an active goal brought it back a few seconds later; the goal now pauses (thanks to @yulia-ivashko).
+- Sessions: a draft's image could be deleted on every device when you left the draft before it loaded.
+- Server: the bundled OpenCode crashed and restarted every few minutes on some networks, cutting off replies.
+- Server: OpenChamber stopped restarting OpenCode after two failed restarts, and a failed update left the server down (thanks to @yulia-ivashko).
+- Server: behind a proxy, model calls, web fetches and remote MCP servers in the bundled OpenCode failed.
+- Desktop: the app hung at startup and on quit when a shell startup file left a job running (thanks to @yulia-ivashko).
+- Desktop: installing from the integrations catalog stopped every running reply (thanks to @yulia-ivashko).
+- Desktop: unlocking one window locked the others in a loop, and commands in a terminal could not ask macOS for the camera (thanks to @yulia-ivashko).
+- Desktop: the window forgot its normal size when closed while maximized (thanks to @Hayston1001).
+- Desktop: dictation stopped working after a while on a relay-paired host (thanks to @IbrahimKhan12).
+- Desktop: drags, panel resizing and terminal selection didn't work under WSLg.
+- Desktop: with the context panel in its own window, comments and Add to Chat didn't reach the main chat.
+- Accounts: an OpenCode Go key saved while signed in to an OpenCode account couldn't be used and never took over at the usage limit (thanks to @yulia-ivashko).
+- Chat: a busy session could show an empty transcript, and a failed history read could replace a live reply with an error (thanks to @JustinKeltner).
+- Chat: a reply looked finished while the provider call was retried (thanks to @DeryFerd).
+- Chat: Send now could move a reply to the wrong turn after a reconnect, and actions on a just-queued message could fail or bring it back (thanks to @IbrahimKhan12).
+- Chat: a send after picking files could go out as another session's draft when you switched sessions (thanks to @yulia-ivashko).
+- Chat: a send failed when the session's recorded model was gone, and model picks from the favorite-model shortcut, the phone sheet or before visiting a new draft didn't stick (thanks to @IbrahimKhan12 and @martoney).
+- Chat: `/fork` said no reply had finished when the last answer was outside the loaded history (thanks to @IbrahimKhan12).
+- Chat: Revert from here undid itself and left text in the composer.
+- Chat: the chat jumped or scrolled into empty space while scrolling up on touch, around a send with the keyboard open on iOS and when a side panel opened.
+- Chat: the context meter used the routing alias's limit for models like GitHub Copilot Auto (thanks to @Yshuro).
+- Chat: folded reasoning summaries mangled identifiers and globs (thanks to @gaojunran).
+- Chat: UI blocks failed to draw over an unused name, a missing `)` or a component name inside a string, and right-to-left questions laid out left to right (thanks to @konradzamojski, @itzrnvr and @D0ktay).
+- Chat: a permission card for any folder showed a bare `*` with no command, and long options in a waiting question were cut off (thanks to @yulia-ivashko).
+- Chat: empty user bubbles showed, and small images were stretched in the viewer (thanks to @weixiongshang and @JeremyKennedy).
+- Chat: clicking outside a comment popup threw away its text; it now has a close button.
+- Notifications: reply text read differently from the chat (thanks to @yulia-ivashko).
+- Git: stash actions could hit another worktree's stash (thanks to @Cyneric).
+- Git: Git LFS files stayed pointers with some auth methods or without the LFS filter (thanks to @lmnotran and @IbrahimKhan12).
+- Git: sessions in plain folders stayed empty with Git in another language, and SSH host aliases with an underscore blocked push and pull (thanks to @IbrahimKhan12).
+- Git: `{worktree}` in a project action got the branch in the main checkout (thanks to @lmnotran).
+- GitLab: optional manual jobs showed as running checks (thanks to @yulia-ivashko).
+- Board: editing labels deleted every label after the sixth, and a GitHub hiccup made the pull request list flood GitHub with retries (thanks to @yulia-ivashko).
+- Board: item actions showed before your permissions loaded, the pull request picker filter disagreed with the board, and editors changed the text size (thanks to @gaojunran).
+- PR watch: an agent waiting on a pull request wasn't woken by its merge (thanks to @lmnotran).
+- Files: undo in a CSV table also undid an agent's change (thanks to @yulia-ivashko).
+- Notes: typed text vanished when an autosave failed (thanks to @Cyneric).
+- Skills: closing a supporting file that failed to load overwrote it with empty text (thanks to @Cyneric).
+- Settings: picking a tunnel type after a failed load deleted your saved tunnels (thanks to @Cyneric).
+- Settings: a settings file with an empty usage map or a byte order mark was read as unreadable (thanks to @NicholasLea).
+- Settings: saving a hand-written provider dropped its adapter and other fields, and the Memory switch could show on while memory was off (thanks to @yulia-ivashko).
+- Settings: a permission change made while an agent's config loaded was lost, and Settings broke on a server whose saved chat folder was gone.
+- Shortcuts: modified Backspace couldn't be recorded, and the Overview shortcut showed while Overview was off (thanks to @deinspanjer).
+- Plugins: plugins from private GitHub repositories didn't install or update (thanks to @yulia-ivashko).
+- Extensions: reinstalling an extension erased its saved data or kept its old plugin, and its panel flickered on tab switches (thanks to @JosueGalRe, @IbrahimKhan12 and @DeryFerd).
+- Extensions: boards showed a session waiting on you as running, and panels lost their connection when the phone switched networks (thanks to @SimonHeiHei and @deinspanjer).
+- Extensions: an install hid which OpenChamber version it needed, and opening a commit failed in nested repositories (thanks to @deinspanjer and @faytranevozter).
+- Usage: Codex showed Not configured next to an OpenAI API key, and an expired Codex login now says so (thanks to @Ercaner1988 and @JeremyKennedy).
+- Goals: the target button kept asking for a small model that was already set (thanks to @ShalokShalom).
+- Session knowledge: a failed read removed the session's pinned context (thanks to @mpeter).
+- Plans: the plans panel fell back to the default folder when the project's settings couldn't be read.
+- Agents: workers a lead started landed in Plan and couldn't edit files (thanks to @yulia-ivashko).
+- Agents: scheduled tasks an agent created ignored auto-accept, reading more than 50 messages failed, and asking another session for its answer lost it (thanks to @sergiofspedro, @mvanhorn and @ICEY16360).
+- Scheduled tasks: runs in the Chats folder failed with a trust error, and a nested worktree asked to trust the same config again.
+- Multi-run: lane marks used other colors than the sidebar (thanks to @JeremyKennedy).
+- Walkthrough: header pickers overlapped in a narrow panel, and a refusal hid its reason (thanks to @svileng).
+- Terminal: Auto terminals failed to start on Windows (thanks to @ThatGuyJacobee).
+- Mobile: a keyboard-high gap on Android 10 and older, dialog buttons under the navigation bar, the expanded /btw panel under the lead digest, and the web composer off screen (thanks to @UnOrdinary95, @Naputt1 and @mv2sa).
+- Mobile: Revert file under Changes also threw away the staged version, and a session moved into a new worktree vanished from the list (thanks to @IbrahimKhan12 and @Naputt1).
+- Mobile: tool rows were taller on touch screens (thanks to @gaojunran).
+- Server: on Linux with musl, every status check stalled the server for seconds (thanks to @xcvsfsd).
+- Server: a deleted worktree folder was opened at startup and couldn't be removed on Windows (thanks to @Atstory).
+- CLI: restart and update dropped the instance's launch settings, and on Linux the login service kept old display and input settings (thanks to @IbrahimKhan12).
+- MCP: remote servers were labelled SSE.
+- Translations: the read-only subagent banner read wrong in French, German and Ukrainian, and a French label covered the phone model picker's search.
+- Labels: tab and Settings labels cut the tails of g, p and y (thanks to @yulia-ivashko).
+
+### SDK
+
+- Projects: `host.getProjectIcon` returns the sidebar's project icon (thanks to @SimonHeiHei).
+- Sessions: `openSession` takes a `messageId` to open a chat at a message (thanks to @mv2sa).
+- Sessions: `host.sessionUnlink` removes a link, and `sessionLink` and `sessionUnlink` take a `sessionId` (thanks to @deinspanjer).
+- Surfaces: `openSurface` opens a Project Knowledge tab or an item in your own panel (thanks to @deinspanjer).
+- Work Status: host-drawn sections get the open session's ID (thanks to @deinspanjer).
+- Providers: an approved extension service can list provider accounts and switch the active one (thanks to @deinspanjer).
+- Trackers: items carry their own fields, and a container can be a board or a sprint (thanks to @pgquiles).
+
+### Misc
+
+- Bundled OpenCode updated to 2.4.4.
+- Docker image runs on Node.js 26.
+
 ## [2.8.2] - 2026-11-30
 
 ### New

@@ -28,9 +28,11 @@ declare global {
     __OPENCHAMBER_LOCAL_ORIGIN__?: string;
     __OPENCHAMBER_RELAY_HOST_ID__?: string;
     __OPENCHAMBER_EXPLICIT_RUNTIME__?: boolean;
+    __OPENCHAMBER_RUNTIME_KEY__?: string;
+    __OPENCHAMBER_WINDOW_RUNTIME__?: Omit<RuntimeBootstrapConfig, 'runtimeHeaders'> & { requestHeaders?: Record<string, string> };
 
     __OPENCHAMBER_DESKTOP__?: {
-      invoke?: (cmd: string, args?: Record<string, string>) => Promise<void>;
+      invoke?: (cmd: 'desktop_set_window_runtime_key', args: { runtimeKey: string; privateRelay: boolean }) => Promise<void>;
     };
   }
 }
@@ -42,9 +44,12 @@ type RuntimeBootstrapConfig = {
   runtimeHeaders?: Record<string, string>;
   relayHostId: string;
   explicitRuntime: boolean;
+  runtimeKey: string;
 };
 
 export const readRuntimeBootstrapConfig = (): RuntimeBootstrapConfig => {
+  const packaged = window.__OPENCHAMBER_WINDOW_RUNTIME__;
+  if (packaged) return { ...packaged, runtimeHeaders: packaged.requestHeaders };
   const readString = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
 
   return {
@@ -54,6 +59,7 @@ export const readRuntimeBootstrapConfig = (): RuntimeBootstrapConfig => {
     runtimeHeaders: window.__OPENCHAMBER_RUNTIME_HEADERS__,
     relayHostId: readString(window.__OPENCHAMBER_RELAY_HOST_ID__),
     explicitRuntime: window.__OPENCHAMBER_EXPLICIT_RUNTIME__ === true,
+    runtimeKey: readString(window.__OPENCHAMBER_RUNTIME_KEY__),
   };
 };
 
@@ -63,7 +69,7 @@ let desktopRelayRestoreReady: Promise<void> = Promise.resolve();
 export const getDesktopRelayRestoreReady = (): Promise<void> => desktopRelayRestoreReady;
 
 export const createConfiguredWebAPIs = () => {
-  const { apiBaseUrl, clientToken, localOrigin, runtimeHeaders, relayHostId, explicitRuntime } = readRuntimeBootstrapConfig();
+  const { apiBaseUrl, clientToken, localOrigin, runtimeHeaders, relayHostId, explicitRuntime, runtimeKey } = readRuntimeBootstrapConfig();
   const bootOutcome = getInjectedBootOutcome();
   const desktopHostId = relayHostId || (bootOutcome?.target === 'remote' ? bootOutcome.hostId : '');
 
@@ -73,7 +79,7 @@ export const createConfiguredWebAPIs = () => {
   });
   initializeRuntimeEndpoint({
     apiBaseUrl,
-    runtimeKey: sameOrigin(apiBaseUrl, localOrigin) ? 'local' : (desktopHostId ? `host:${desktopHostId}` : null),
+    runtimeKey: runtimeKey || (sameOrigin(apiBaseUrl, localOrigin) ? 'local' : (desktopHostId ? `host:${desktopHostId}` : null)),
   });
 
 
@@ -81,14 +87,14 @@ export const createConfiguredWebAPIs = () => {
 
 
 
-  const reportWindowRuntimeKey = (runtimeKey: string): void => {
+  const reportWindowRuntimeKey = (runtimeKey: string, privateRelay = false): void => {
     const key = runtimeKey.trim();
     const invoke = window.__OPENCHAMBER_DESKTOP__?.invoke;
     if (!key || !invoke) return;
-    void invoke('desktop_set_window_runtime_key', { runtimeKey: key }).catch(() => {});
+    void invoke('desktop_set_window_runtime_key', { runtimeKey: key, privateRelay }).catch(() => {});
   };
-  reportWindowRuntimeKey(getRuntimeKey());
-  subscribeRuntimeEndpointChanged((detail) => reportWindowRuntimeKey(detail.runtimeKey));
+  reportWindowRuntimeKey(getRuntimeKey(), Boolean(relayHostId));
+  subscribeRuntimeEndpointChanged((detail) => reportWindowRuntimeKey(detail.runtimeKey, detail.privateRelay));
   setRuntimeBearerToken(clientToken || null);
   setRuntimeExtraHeaders(runtimeHeaders || null);
 

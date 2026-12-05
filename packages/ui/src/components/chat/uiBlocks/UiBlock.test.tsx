@@ -412,3 +412,10 @@ describe('a Steps block', () => {
     expect(classOf(markOf(2))).toContain('text-muted-foreground');
   });
 });
+
+test('a Choice in a right-to-left language lays out right to left, mixed English words and all', async () => {
+  await draw('root = Stack([transport, scope])\ntransport = Choice("transport", [{label: "Polling (پیشنهادی)", description: "بدون پکیج جدید؛ پیام‌ها هر ۳ ثانیه"}, {label: "WebSocket", description: "لحظه‌ای دوطرفه (socket.io)"}], "۱. مکانیزم آنی بودن پیام")\nscope = Choice("scope", ["API", "Links"], "Scope")');
+  const direction = (label: string) => option(label)?.closest('[dir]')?.getAttribute('dir');
+  expect(direction('WebSocket')).toBe('rtl');
+  expect(direction('API')).toBe('ltr');
+});

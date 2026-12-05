@@ -31,7 +31,8 @@ export const DetachedPanelRail: React.FC = () => {
   return (
     <nav
       aria-label={t('contextRail.aria.rail')}
-      className="flex h-full w-11 flex-shrink-0 flex-col items-center justify-between bg-background pb-2 pt-2"
+      data-theme-part="icon-rail"
+      className="flex h-full w-11 flex-shrink-0 flex-col items-center justify-between pb-2 pt-2"
     >
       <RailButton icon="external-link" label={t('contextPanel.window.show')} pressed onClick={showContextPanelWindow} />
       <RailButton icon="picture-in-picture-2" label={t('contextPanel.window.returnHere')} onClick={bringContextPanelBack} />

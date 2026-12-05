@@ -174,10 +174,8 @@ export const ComposerSlot: React.FC<{
                     ? 'absolute inset-x-0 bottom-0'
                     : 'relative',
                 isDesktopExpandedInput
-                    ? 'flex-1 min-h-0 bg-background'
-                    : draftLayoutVisible && !useCompactDraftLayout
-                        ? 'flex-1 items-center justify-center bg-background pb-[6vh]'
-                    : !floatingComposer && 'bg-background'
+                    ? 'flex-1 min-h-0'
+                    : draftLayoutVisible && !useCompactDraftLayout && 'flex-1 items-center justify-center pb-[6vh]'
             )}
         >
             {showRiders && (

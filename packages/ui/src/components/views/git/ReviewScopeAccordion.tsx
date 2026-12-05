@@ -2,6 +2,7 @@ import React from 'react';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { StackedDiffWindow, STACKED_DIFF_WINDOW_THRESHOLD } from '../diffView/StackedDiffWindow';
 import { isFindRevealFor } from '../diffView/diffData';
+import { useReadingAnchor } from '@/hooks/useReadingAnchor';
 import type { FileEntry } from '../diffView/types';
 
 export type { StackedEntryHandles } from '../diffView/StackedDiffWindow';
@@ -23,7 +24,13 @@ export function ReviewScopeAccordion({
   listKey, files, expandedFiles, findRevealKey, registerSectionRef, onToggle, onLiveChange, renderEntry,
 }: ReviewScopeAccordionProps) {
   const scrollRef = React.useRef<HTMLElement | null>(null);
+  const [scroller, setScroller] = React.useState<HTMLElement | null>(null);
+  const attachScroller = React.useCallback((node: HTMLElement | null) => {
+    scrollRef.current = node;
+    setScroller(node);
+  }, []);
   const windowed = files.length >= STACKED_DIFF_WINDOW_THRESHOLD;
+  useReadingAnchor(windowed ? null : scroller);
   const revealPath = findRevealKey === null
     ? null
     : files.find(({ path }) => isFindRevealFor(path, findRevealKey))?.path ?? null;
@@ -31,7 +38,7 @@ export function ReviewScopeAccordion({
 
   return (
     <ScrollableOverlay
-      ref={scrollRef}
+      ref={attachScroller}
       outerClassName="flex-1 min-h-0"
       disableHorizontal
       preventOverscroll

@@ -51,7 +51,7 @@ export type PageAnswerNotice = z.infer<typeof pageAnswerNoticeSchema>
 
 const leadAnswerNoticeSchema = z.object({
   kind: z.literal("lead-answer"),
-  answers: z.array(z.object({ question: z.string(), answer: z.string() })),
+  answers: z.array(z.object({ question: z.string(), answer: z.string().optional(), note: z.string().optional() })),
   suggestions: z.array(z.object({ item: z.string(), accepted: z.boolean() })),
   text: z.string(),
 })
@@ -161,7 +161,15 @@ const leadHandoverMetadataSchema = z.object({ source: z.literal("openchamber-lea
 
 const readLeadNotice = (text: string, metadata: Metadata): LeadNotice | undefined => {
   const reply = leadReplyMetadataSchema.safeParse(metadata).data?.[LEAD_ANSWER_METADATA_KEY]
-  if (reply) return { kind: "lead-answer", answers: reply.answers, suggestions: reply.suggestions, text }
+  if (reply) {
+    const answers = reply.answers.map(({ question, answer, note }) => {
+      const entry: z.infer<typeof leadAnswerNoticeSchema>["answers"][number] = { question }
+      if (answer) entry.answer = answer
+      if (note) entry.note = note
+      return entry
+    })
+    return { kind: "lead-answer", answers, suggestions: reply.suggestions, text }
+  }
   const handover = leadHandoverMetadataSchema.safeParse(metadata).data
   return handover ? { kind: "lead-handover", title: handover.title, text } : undefined
 }

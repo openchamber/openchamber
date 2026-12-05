@@ -27,7 +27,9 @@ import { TrackBlockedByPinItem } from '@/components/session/sidebar/sessions/Tra
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
-import { isLeadSession } from '@/lib/sessionLead';
+import { getLeadAvatar } from '@/lib/sessionLead';
+import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
+import { openLeadAppearance } from '@/components/session/leadAppearanceRequest';
 import type { Session } from '@/lib/opencode/model';
 import { handSessionToLead, setSessionLead } from '@/sync/session-lead';
 import { useProjectLeads } from '@/components/session/sidebar/sessions/useProjectLeads';
@@ -65,12 +67,15 @@ type SessionRowModel = Extract<SessionSidebarRow, { kind: 'session' }>;
 const HandToLeadItems: React.FC<{ session: Session; projectId: string | null }> = ({ session, projectId }) => {
   const { t } = useI18n();
   const leads = useProjectLeads(projectId, session.id);
-  return leads.map((lead) => (
-    <ContextMenuItem key={lead.id} onClick={() => { void handSessionToLead(session.id, lead.id).catch(() => toast.error(t('sessions.sidebar.session.handToLead.failed'))); }}>
-      <Icon name="lead" className="me-1 size-4" />
-      <span className="min-w-0 max-w-[15rem] truncate">{t('sessions.sidebar.session.menu.handToNamedLead', { title: lead.title || t('sessions.sidebar.session.untitled') })}</span>
-    </ContextMenuItem>
-  ));
+  return leads.map((lead) => {
+    const avatar = getLeadAvatar(lead);
+    return (
+      <ContextMenuItem key={lead.id} onClick={() => { void handSessionToLead(session.id, lead.id).catch(() => toast.error(t('sessions.sidebar.session.handToLead.failed'))); }}>
+        {avatar ? <LeadAvatarIcon sessionId={lead.id} avatar={avatar} className="me-1 size-4" /> : null}
+        <span className="min-w-0 max-w-[15rem] truncate">{t('sessions.sidebar.session.menu.handToNamedLead', { title: lead.title || t('sessions.sidebar.session.untitled') })}</span>
+      </ContextMenuItem>
+    );
+  });
 };
 
 export const MobileSessionRow: React.FC<{
@@ -206,9 +211,9 @@ export const MobileSessionRow: React.FC<{
   const pinMarker = pinned && !inPinnedZone
     ? <Icon name="pushpin" className="size-3 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.status.pinned')} />
     : null;
-  const isLead = isLeadSession(session);
-  const leadMarker = isLead
-    ? <Icon name="lead" className="-me-1 size-3 shrink-0 text-muted-foreground" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+  const leadAvatar = getLeadAvatar(session);
+  const leadMarker = leadAvatar
+    ? <LeadAvatarIcon sessionId={session.id} avatar={leadAvatar} className="-me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
     : null;
   const doneHint = showDoneHint
     ? <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" aria-label={t('sessions.sidebar.session.work.doneSuggested')} />
@@ -325,12 +330,18 @@ export const MobileSessionRow: React.FC<{
         </ContextMenuItem>
       ) : pinBlocksWork ? <TrackBlockedByPinItem Item={ContextMenuItem} touch /> : null}
       {topLevel && !isOperatorChildSession(session) ? (
-        <ContextMenuItem onClick={() => { void setSessionLead(session.id, directory || null, !isLead).catch(() => toast.error(t('sessions.sidebar.session.lead.failed'))); }}>
+        <ContextMenuItem onClick={() => { void setSessionLead(session.id, directory || null, !leadAvatar).catch(() => toast.error(t('sessions.sidebar.session.lead.failed'))); }}>
           <Icon name="lead" className="me-1 size-4" />
-          {isLead ? t('sessions.sidebar.session.menu.stopLead') : t('sessions.sidebar.session.menu.makeLead')}
+          {leadAvatar ? t('sessions.sidebar.session.menu.stopLead') : t('sessions.sidebar.session.menu.makeLead')}
         </ContextMenuItem>
       ) : null}
-      {topLevel && !isOperatorChildSession(session) && !isLead ? <HandToLeadItems session={session} projectId={row.projectId ?? null} /> : null}
+      {topLevel && !isOperatorChildSession(session) && leadAvatar ? (
+        <ContextMenuItem onClick={() => openLeadAppearance(session, null)}>
+          <LeadAvatarIcon sessionId={session.id} avatar={leadAvatar} className="me-1 size-4" />
+          {t('sessions.sidebar.session.menu.leadAppearance')}
+        </ContextMenuItem>
+      ) : null}
+      {topLevel && !isOperatorChildSession(session) && !leadAvatar ? <HandToLeadItems session={session} projectId={row.projectId ?? null} /> : null}
       {isOperatorChildSession(session) ? (
         <ContextMenuItem onClick={() => { void takeOverSession(session.id, directory || null).catch(() => toast.error(t('sessions.sidebar.session.takeOver.failed'))); }}>
           <Icon name="user" className="me-1 size-4" />
@@ -359,6 +370,7 @@ export const MobileSessionRow: React.FC<{
       onRevealedChange={setRevealed}
       dataActiveSession={highlighted}
       sessionId={session.id}
+      sessionActivity={waitingOnUser ? 'waiting' : isStreaming ? 'busy' : isFailed ? 'failed' : 'idle'}
       contentClassName={cn('relative flex w-full items-center bg-background transition-colors', highlighted && !row.repeat && MOBILE_ACTIVE_ROW_CLASS)}
       actions={(
         <MobileSessionRowActions

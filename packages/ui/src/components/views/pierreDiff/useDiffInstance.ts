@@ -24,6 +24,8 @@ import {
 import type { DiffAnnotation } from './types';
 
 interface DiffInstanceInput {
+  suspended?: boolean;
+  pendingCodeScrollRef: RefObject<number | null>;
   diffRootRef: RefObject<HTMLDivElement | null>;
   diffContainerRef: RefObject<HTMLDivElement | null>;
   diffInstanceRef: RefObject<PierreFileDiff<DiffAnnotation> | null>;
@@ -50,6 +52,8 @@ interface DiffInstanceInput {
 }
 
 export const useDiffInstance = ({
+  suspended,
+  pendingCodeScrollRef,
   diffRootRef,
   diffContainerRef,
   diffInstanceRef,
@@ -80,6 +84,9 @@ export const useDiffInstance = ({
   const instanceFileDiffRef = useRef<FileDiffMetadata | undefined>(undefined);
   const instanceOldFileRef = useRef<FileContents | undefined>(undefined);
   const instanceNewFileRef = useRef<FileContents | undefined>(undefined);
+  const measuredHeightRef = useRef(0);
+  const codeScrollRef = useRef(0);
+  const recycledRef = useRef(false);
 
   useEffect(() => {
     const container = diffContainerRef.current;
@@ -95,11 +102,14 @@ export const useDiffInstance = ({
       instanceFileDiffRef.current = undefined;
       instanceOldFileRef.current = undefined;
       instanceNewFileRef.current = undefined;
+      recycledRef.current = false;
+      pendingCodeScrollRef.current = null;
       if (container) {
         container.innerHTML = '';
+        container.style.minHeight = '';
       }
     };
-  }, [diffContainerRef, diffInstanceRef, instanceVirtualizerRef, sharedVirtualizerRef]);
+  }, [diffContainerRef, diffInstanceRef, instanceVirtualizerRef, pendingCodeScrollRef, sharedVirtualizerRef]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -109,7 +119,20 @@ export const useDiffInstance = ({
     if (!container) return;
     if (!workerPool) return;
 
-    const preserveDone = preserveScrollPosition(wrapper, container);
+    if (suspended) {
+      const instance = diffInstanceRef.current;
+      if (instance && !recycledRef.current) {
+        pendingCodeScrollRef.current ??= codeScrollRef.current;
+        if (measuredHeightRef.current) container.style.minHeight = `${measuredHeightRef.current}px`;
+        instance.cleanUp(true);
+        recycledRef.current = true;
+        container.replaceChildren();
+      }
+      return;
+    }
+
+    const restoring = recycledRef.current || container.style.minHeight !== '';
+    const preserveDone = restoring ? undefined : preserveScrollPosition(wrapper, container);
     let sharedVirtualizer = sharedVirtualizerRef.current;
     if (!sharedVirtualizer) {
       sharedVirtualizer = acquireSharedVirtualizer(container);
@@ -162,7 +185,7 @@ export const useDiffInstance = ({
     let rebuiltInstance = false;
     const lineHeightChanged = Boolean(instance) && instanceLineHeightRef.current !== diffLineHeight;
     const forceRender = !shouldReset && currentInstance
-      ? !areOptionsEqual(currentInstance.options, options) || lineHeightChanged
+      ? recycledRef.current || !areOptionsEqual(currentInstance.options, options) || lineHeightChanged
       : false;
     if (!instance) {
       instance = sharedVirtualizer
@@ -177,12 +200,14 @@ export const useDiffInstance = ({
       lastAppliedSelectionRef.current = null;
       rebuiltInstance = true;
     } else {
+      if (recycledRef.current) instance.virtualizedSetup();
       instance.setOptions(options);
       const current: unknown = instance;
       if (lineHeightChanged && current instanceof VirtualizedFileDiff) {
         current.setMetrics(diffVirtualMetrics(diffLineHeight));
       }
     }
+    recycledRef.current = false;
 
     instanceVirtualizerRef.current = virtualizer;
     instanceWorkerPoolRef.current = workerPool;
@@ -211,22 +236,48 @@ export const useDiffInstance = ({
       });
     }
 
-    if (rebuiltInstance && selectionRef.current) paintSelection(selectionRef.current);
+    if ((rebuiltInstance || restoring) && selectionRef.current) {
+      lastAppliedSelectionRef.current = null;
+      paintSelection(selectionRef.current);
+    }
 
+    const heightObserver = suspended === undefined ? null : new ResizeObserver(([entry]) => {
+      if (entry.contentRect.height > 0 && pendingCodeScrollRef.current === null) {
+        measuredHeightRef.current = entry.contentRect.height;
+      }
+    });
+    heightObserver?.observe(container);
+    const shadow = container.querySelector('diffs-container')?.shadowRoot;
+    const recordCodeScroll = () => {
+      if (pendingCodeScrollRef.current === null && container.getClientRects().length) {
+        codeScrollRef.current = instance.getCodeScrollLeft();
+      }
+    };
+    if (suspended !== undefined) shadow?.addEventListener('scroll', recordCodeScroll, true);
+
+    let cancelWake: (() => void) | undefined;
     const cancelReady = waitForDiffReady(container, () => {
-      preserveDone();
-      wakeVirtualizer(instance, sharedVirtualizer, forceUpdate);
+      preserveDone?.();
+      if (restoring) {
+        container.style.minHeight = '';
+        if (pendingCodeScrollRef.current !== null) instance.setCodeScrollLeft(pendingCodeScrollRef.current);
+        pendingCodeScrollRef.current = null;
+      }
+      cancelWake = wakeVirtualizer(instance, sharedVirtualizer, forceUpdate);
     });
 
     return () => {
       cancelReady();
-      preserveDone();
+      cancelWake?.();
+      preserveDone?.();
+      heightObserver?.disconnect();
+      shadow?.removeEventListener('scroll', recordCodeScroll, true);
     };
-  }, [diffContainerRef, diffInstanceRef, diffLineHeight, diffRootRef, diffThemeKey, fileDiff, fileName, forceUpdate, holdTypingField, instanceVirtualizerRef, language, lastAppliedSelectionRef, lineAnnotationsRef, modified, options, original, paintSelection, selectionRef, sharedVirtualizerRef, workerPool]);
+  }, [diffContainerRef, diffInstanceRef, diffLineHeight, diffRootRef, diffThemeKey, fileDiff, fileName, forceUpdate, holdTypingField, instanceVirtualizerRef, language, lastAppliedSelectionRef, lineAnnotationsRef, modified, options, original, paintSelection, pendingCodeScrollRef, selectionRef, sharedVirtualizerRef, suspended, workerPool]);
 
   useEffect(() => {
     const instance = diffInstanceRef.current;
-    if (!instance) return;
+    if (!instance || suspended) return;
 
     try {
       instance.setLineAnnotations(lineAnnotations);
@@ -240,7 +291,7 @@ export const useDiffInstance = ({
     }
 
     requestAnimationFrame(() => {
-      if (diffInstanceRef.current !== instance) return;
+      if (diffInstanceRef.current !== instance || recycledRef.current) return;
       holdTypingField();
       try {
         instance.rerender();
@@ -249,7 +300,7 @@ export const useDiffInstance = ({
       }
       forceUpdate();
     });
-  }, [diffInstanceRef, forceUpdate, holdTypingField, lineAnnotations]);
+  }, [diffInstanceRef, forceUpdate, holdTypingField, lineAnnotations, suspended]);
 
   useEffect(() => {
     const instance = diffInstanceRef.current;

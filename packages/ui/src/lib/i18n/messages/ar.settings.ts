@@ -44,7 +44,7 @@ export const settingsDict = {
   'settings.themeImport.empty': 'لم يُعثر على سمات في Open VSX.',
   'settings.themeImport.noReadableThemes': 'تعذّرت قراءة أي سمة ألوان من هذه الحزمة.',
   'settings.themeImport.back': 'العودة إلى البحث',
-  'settings.themeImport.chooseFile': 'اختيار ملف JSON',
+  'settings.themeImport.chooseFile': 'اختيار ملف سمة',
   'settings.themeImport.importSelected': 'استيراد الصيغ المحددة',
   'settings.themeImport.installed': 'تم الاستيراد',
   'settings.themeImport.partialError': 'تعذّر حفظ بعض السمات. تم الاحتفاظ بما استُورد بنجاح. يمكنك إعادة المحاولة للصيغ المتبقية.',

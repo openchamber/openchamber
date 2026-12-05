@@ -59,10 +59,10 @@ export function sessionNoticeLine(notice: SessionNotice, t: ReturnType<typeof us
         case 'lead-answer': {
             const [single] = notice.answers;
             if (single && notice.answers.length === 1 && notice.suggestions.length === 0) {
-                return { mode: 'plain', icon: 'survey', title: t('chat.sessionNotice.leadAnswer', { question: single.question, answer: single.answer }) };
+                return { mode: 'plain', icon: 'survey', title: t('chat.sessionNotice.leadAnswer', { question: single.question, answer: [single.answer, single.note].filter(Boolean).join(' · ') }) };
             }
             const text = [
-                ...notice.answers.map(({ question, answer }) => `- ${question}\n  **${answer}**`),
+                ...notice.answers.map(({ question, answer, note }) => [`- ${question}`, ...(answer ? [`  **${answer}**`] : []), ...(note ? [`  ${note}`] : [])].join('\n')),
                 ...notice.suggestions.map(({ item, accepted }) => `- ${item}\n  **${t(accepted ? 'chat.leadDigest.accepted' : 'chat.leadDigest.declined')}**`),
             ].join('\n');
             return { mode: 'folded', group: 'lead', icon: 'survey', title: t('chat.sessionNotice.leadReply'), text };

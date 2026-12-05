@@ -31,7 +31,9 @@ Common suffixes:
 
 If the icon doesn't exist in the sprite, the script will warn you.
 
-Custom product glyphs are registered in `scripts/generate-icon-sprite.mjs`. They must use the shared `24x24` viewbox and `currentColor` so they match Remixicon sizing and theme behavior. The marks of the apps "Open In" opens a project in (`app-*`) live in `scripts/icons/open-in-apps.mjs`, each taken from the app's real logo geometry with its source noted beside it; a new app gets its mark the same way, never a redrawn one.
+Custom product glyphs are registered in `scripts/generate-icon-sprite.mjs`. They must use the shared `24x24` viewbox and `currentColor` so they match Remixicon sizing and theme behavior. The marks of the apps "Open In" opens a project in (`app-*`) live in `scripts/icons/open-in-apps.mjs`, each taken from the app's real logo geometry with its source noted beside it; a new app gets its mark the same way, never a redrawn one. The lead faces (`lead-bot-*`) live in `scripts/icons/lead-bots.mjs`.
+
+The sprite is built from source alone. The scan reads `<Icon name>`, `icon:` props, values typed `IconName` (constants, function and arrow-function returns) and `Record<..., IconName>` maps, annotated or under `satisfies`. A name passed only as a plain string, such as the native chat engine's DOM-built rows, goes in `UNTYPED_ICON_NAMES` in the script.
 
 ## Sizing
 

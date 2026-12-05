@@ -1,0 +1,129 @@
+---
+name: openchamber-themes
+description: Create or change an OpenChamber theme, with colors, a background image, fonts and per-part options.
+disable-model-invocation: true
+---
+
+# Making an OpenChamber theme
+
+A theme is one JSON file in OpenChamber's themes folder:
+
+```
+{{themesDir}}
+```
+
+The folder is on the machine that runs the OpenChamber server. Create it if it is missing. Every open window picks up a saved file within about two seconds, so the user sees each edit without a reload. You cannot see the app yourself: make one change at a time and ask the user how it looks.
+
+## Steps
+
+1. **Ask.** If the request does not say the look, ask in one question: the mood or a reference (a palette, an editor theme, a picture), and dark or light. A light and a dark version are two files.
+2. **Write the file.** Start from the example below. Give it a new `metadata.id` (lowercase, dashes) and a `name`, and name the file `<id>.json`. Write it whole each time: a half-written file keeps the last good version on screen. Never edit or delete theme files you did not write unless the user asks.
+3. **Tell the user how to turn it on.** Settings, Appearance, then the dark or light theme dropdown that matches `metadata.variant`. Once it is selected, later saves apply live.
+4. **Tune.** Colors first. Then, only where the look asks for it: `background`, `corners`, `parts`, `states` and `fontFiles`, described below. There is no CSS: a theme is values, and the lists below are everything OpenChamber accepts.
+
+## Example
+
+```json
+{
+  "metadata": { "id": "my-theme", "name": "My theme", "variant": "dark" },
+  "colors": {
+    "primary": { "base": "#da7c47" },
+    "surface": {
+      "background": "#120f0e",
+      "foreground": "#c9c5ba",
+      "muted": "#0e0c0b",
+      "mutedForeground": "#8f8b81",
+      "elevated": "#181715"
+    },
+    "interactive": { "border": "#242323" },
+    "status": { "error": "#da5b4a", "warning": "#c67f13", "success": "#76ad4f", "info": "#479fe6" },
+    "syntax": {
+      "base": {
+        "comment": "#728772", "keyword": "#34983a", "string": "#d58373", "number": "#279e93",
+        "function": "#78a952", "variable": "#c69457", "type": "#479cb1", "operator": "#da6b6d"
+      }
+    }
+  },
+  "background": { "image": "my-theme.jpg", "dim": 0.5 }
+}
+```
+
+Every field in the example except `background` is required. OpenChamber derives hover, focus and selection states, foregrounds on colored fills, and diff colors from these.
+
+## Colors
+
+- `surface.background` is the chat canvas. `muted` is the sidebar, a little darker than the canvas. `elevated` is cards, fields, menus and dialogs: slightly lighter than the canvas in dark themes, slightly darker in light ones.
+- `surface.foreground` is body text and `mutedForeground` secondary text. Keep text at least 4.5:1 against the surfaces it sits on.
+- `primary.base` is the main action color. `interactive.border` is every border and divider; keep it quiet.
+- `status` colors are only for feedback: errors red, warnings amber, success green, info blue.
+- `syntax.base` colors code in chat, files and diffs.
+- Optional overrides: `primary` takes `foreground`, `hover`, `active`. `surface` takes `elevatedForeground`, `overlay`, `subtle`, and `edge`, the hairline edge of panels, cards, the composer and menus. `interactive` takes `selection`, `selectionForeground`, `hover`, `active`, `focusRing`. `chat` takes `userMessageBackground`. `markdown` takes `link`, `inlineCode`, `inlineCodeBackground`, `blockquote`. Each `status` color takes `Foreground`, `Background` and `Border` suffixes.
+- Colors are hex (`#rrggbb`, `#rrggbbaa` for alpha) or CSS color functions such as `rgb()` and `oklch()`.
+
+## Background
+
+`background` is what lies behind the chat, the header and the panels beside it. It stays still while panels open and close.
+
+- `image`: a PNG, JPEG or WebP file of at most 16 MB in the themes folder next to the theme file (a file name only, no folders). Ask the user for the picture; do not download one.
+- `fit`: `cover` (default), `contain` or `tile`. `position`: `center` (default), `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right`.
+- `dim`: 0 to 1, how strongly `dimColor` (default `surface.background`) covers the picture. Over a photo, 0.6 to 0.85 keeps text readable.
+- `pattern`: `{ "kind": "grid" | "dots", "color": "...", "size": 32 }`, size 8 to 128 pixels, drawn over the picture. Keep its color faint, a few percent alpha.
+
+Replacing the image file updates open windows. Remove `image` and the file to drop the picture.
+
+## Corners
+
+`corners` scales every corner: `0` square, `1` the app's own, `2` twice as round.
+
+## Parts
+
+`parts` sets options on parts of the app; every option is optional. An edge is `{ "color": "...", "width": 1 }` (width 0 to 4 pixels). A shadow is `{ "color": "...", "x": 0, "y": 0, "blur": 0, "spread": 0 }` in pixels (`x`, `y` -32 to 32, `blur` 0 to 64, `spread` -16 to 16).
+
+- `header`: `background`, the bar above the chat. Without it the bar shows the background.
+- `iconRail`: `background`, the column of panel icons at the window's edge.
+- `sidebar`: `background`; `edge` on the side facing the chat.
+- `chat`: `background`, the chat column behind the messages and the composer.
+- `contextPanel`: `background`, a side or bottom panel.
+- `workStatus`: `background`, the work status panel beside the chat.
+- `userMessage`: `background`, `foreground`, `border`, `accentEdge` (a stronger edge where the text starts), `corners`: `round` or `square`.
+- `composer`: `background`, `border`, `shadow`; `focusBorderColor` and `focusShadow` while the user types.
+- `sessionRow`: `selectedBackground`, `selectedForeground`, `selectedEdge` for the open session's row; `busy`, `waiting`, `failed`, each `{ "background", "foreground" }`, for rows whose session is in that state.
+
+The composer, panels, cards and menus already draw a hairline edge in `colors.surface.edge`. A composer `border` adds a second line beside it and reads as one thick line: recolor the edge instead, and use `border` only for a deliberately heavy frame.
+
+Keep what floats over the scrolling chat opaque (the composer, the work status panel): messages scrolling behind a translucent panel show through it. Message bubbles sit over the background only, so a translucent bubble is fine.
+
+## States
+
+`states` changes the theme while something holds. Each state takes `colors` (any color role except `syntax`, merged over the theme's own), `background` (`dim`, `dimColor`, `pattern`) and `parts`, all optional.
+
+- `activity`: the open session. `busy` while the agent works, `waiting` while a permission or a question waits on the user, `failed` after a run that ended in an error, `idle` otherwise.
+- `agent`: the agent the composer has selected, by name, such as `build` or `plan`.
+- `daypart`: `morning` (from 5:00), `day` (12:00), `evening` (17:00), `night` (22:00), in the user's local time.
+
+```json
+"states": {
+  "activity": { "busy": { "parts": { "composer": { "border": { "color": "#fcee0a", "width": 2 } } } } },
+  "daypart": { "night": { "background": { "dim": 0.85 } } }
+}
+```
+
+Where states from different groups set the same value, `activity` wins over `agent`, and `agent` over `daypart`.
+
+## Fonts
+
+A theme can bring up to two font files of its own: put WOFF2, WOFF, TTF or OTF files of at most 8 MB in the themes folder next to the theme file and name them in `fontFiles`, `ui` for the interface and `code` for code (file names only, no folders). They become the interface and code fonts on their own, unless the user picked a font in Settings, which wins.
+
+```json
+"fontFiles": { "ui": "space-grotesk.woff2", "code": "iosevka.woff2" }
+```
+
+Ask the user for the font files; do not download them. Check a font's license allows bundling it before you copy it into the themes folder.
+
+## Sharing
+
+When the user wants to share the theme, tell them about the download button beside it in Settings → Appearance: it saves a `.octheme` file (the theme JSON with its picture and fonts) that installs by dropping it on the theme list.
+
+## When something breaks
+
+A file that does not parse keeps the last version that loaded on screen, or is skipped if none ever did; the server log names the file. An invalid color skips the whole theme. A look value OpenChamber cannot use (a misspelled option, a number out of range) is skipped with a warning in the browser console, and the rest applies: if an option seems to do nothing, check its name and range against the lists above.

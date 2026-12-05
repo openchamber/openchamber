@@ -3,6 +3,7 @@ import React from 'react';
 import type { ContextPanelMode } from '@/stores/useUIStore';
 
 export const ZoneInteractiveContext = React.createContext(true);
+export const ZoneClosingContext = React.createContext(false);
 
 export const useZoneInteractive = (): boolean => React.useContext(ZoneInteractiveContext);
 

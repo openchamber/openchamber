@@ -44,7 +44,7 @@ export const settingsDict = {
   'settings.themeImport.empty': 'В Open VSX не знайдено тем.',
   'settings.themeImport.noReadableThemes': 'Не вдалося прочитати жодної колірної теми з цього пакета.',
   'settings.themeImport.back': 'Назад до пошуку',
-  'settings.themeImport.chooseFile': 'Вибрати JSON-файл',
+  'settings.themeImport.chooseFile': 'Вибрати файл теми',
   'settings.themeImport.importSelected': 'Імпортувати вибрані варіанти',
   'settings.themeImport.installed': 'Імпортовано',
   'settings.themeImport.partialError': 'Деякі теми не вдалося зберегти. Успішні імпорти збережено. Можна повторити імпорт решти варіантів.',

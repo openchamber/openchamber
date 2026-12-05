@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { anchorAtTop, nearestKeptAnchor } from './transcriptAnchor';
+import { anchorAtBottom, anchorAtTop, nearestKeptAnchor } from './transcriptAnchor';
 
 const slotsOf = (heights: number[]) => heights.map((height, index) => ({ key: `row-${index}`, height, index }));
 
@@ -31,6 +31,25 @@ test('an anchor at or above the top stays, and the first row keeps an offset bel
     const slots = slotsOf(heights);
     expect(anchorAtTop(slots, { slot: slots[1], offset: -20 }, topsFrom(heights, -120))).toEqual({ slot: slots[1], offset: -20 });
     expect(anchorAtTop(slots, { slot: slots[1], offset: 400 }, topsFrom(heights, 300))).toEqual({ slot: slots[0], offset: 300 });
+});
+
+test('a reader scrolling up is anchored to the last row that starts inside the viewport', () => {
+    const heights = [100, 200, 300, 100, 400];
+    const slots = slotsOf(heights);
+    // Rows start at -150, -50, 150, 450 and 550 on a 500 px viewport.
+    const topOf = topsFrom(heights, -150);
+    expect(anchorAtBottom(slots, { slot: slots[1], offset: topOf(slots[1]) }, topOf, 500)).toEqual({ slot: slots[3], offset: 450 });
+    expect(anchorAtBottom(slots, { slot: slots[4], offset: topOf(slots[4]) }, topOf, 500)).toEqual({ slot: slots[3], offset: 450 });
+});
+
+test('the last row that starts inside the viewport stays the anchor, also when it is the only row', () => {
+    const heights = [100, 900];
+    const slots = slotsOf(heights);
+    const anchor = { slot: slots[1], offset: 40 };
+    expect(anchorAtBottom(slots, anchor, topsFrom(heights, -60), 500)).toBe(anchor);
+    const only = slotsOf([900]);
+    const below = { slot: only[0], offset: 700 };
+    expect(anchorAtBottom(only, below, topsFrom([900], 700), 500)).toBe(below);
 });
 
 test('a removed anchor passes to the next kept row below it, else above it', () => {

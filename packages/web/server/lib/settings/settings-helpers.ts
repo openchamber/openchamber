@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import { createRequire } from 'node:module';
 
+import { withAgentPolicy } from '../enterprise-mode.js';
 import { isOverviewFeatureAvailable } from '../overview/feature-flag.js';
-import { isPermissionMode } from '../permission-auto-accept/modes.js';
-import type { PermissionMode } from '../permission-auto-accept/modes.js';
+import { isPermissionMode, type PermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { isBoolean, isInteger, isNumber, isRecord, isSafeInteger, isString } from '../shared/object-guards.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -1364,7 +1364,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     }
 
     return {
-      ...sanitized,
+      ...withAgentPolicy(sanitized),
       hasManagedRemoteTunnelToken,
       hasDesktopUiPassword,
       agentMemoryFeatureAvailable: true,

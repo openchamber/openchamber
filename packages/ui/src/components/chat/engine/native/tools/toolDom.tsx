@@ -5,6 +5,7 @@ import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { cn } from '@/lib/utils';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { resolveToolIcon, TOOL_ICON_CLASS } from '../../../message/parts/toolPresentation';
+import { SHELL_TOKEN_CLASS, tokenizeShellCommand } from '../../../message/parts/toolRow/shellCommandPreview';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { IslandHandle, IslandSink } from '../islandHub';
 
@@ -30,6 +31,32 @@ export function textSpan() {
             if (color !== undefined) syncColor(node, color);
             else syncAttribute(node, 'style', undefined);
             syncText(text, value);
+        },
+    };
+}
+
+export function shellCommandSpan() {
+    const node = el('span');
+    let lastValue: string | undefined;
+    return {
+        node,
+        sync(value: string, className: string, color: string, title: string, animate = false) {
+            syncClass(node, animate ? cn('oc-text-generate inline-block align-baseline', className) : className);
+            syncAttribute(node, 'title', title);
+            syncColor(node, color);
+            if (value === lastValue) return;
+            lastValue = value;
+            const children: Node[] = [];
+            for (const token of tokenizeShellCommand(value)) {
+                if (token.kind === 'plain') {
+                    children.push(document.createTextNode(token.text));
+                } else {
+                    const span = el('span', SHELL_TOKEN_CLASS[token.kind]);
+                    span.textContent = token.text;
+                    children.push(span);
+                }
+            }
+            node.replaceChildren(...children);
         },
     };
 }

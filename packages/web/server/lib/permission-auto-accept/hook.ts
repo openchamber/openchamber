@@ -1,13 +1,13 @@
 import { z } from 'zod';
 
+import { policyFilePaths, readEnterprisePolicy } from '../enterprise-mode.js';
+import type { EnterprisePolicy } from '../enterprise-mode.js';
 import { jsonObjectSchema } from '../routing/safety-action.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 
 const PLUGIN_ID = 'openchamber-permission-hook';
 const ROUTE = '/api/openchamber/permission-evaluate';
 const HOOK_TIMEOUT_MS = 6000;
-
-const ALWAYS_JUDGED_ACTIONS = ['shell', 'edit', 'webfetch'];
 
 const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   name: PLUGIN_ID,
@@ -17,10 +17,50 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
   exports: { '.': './index.js' },
 }, null, 2)}\n`;
 
-export const PERMISSION_HOOK_PLUGIN_HELPERS = `const PERMISSION_EVALUATE_ROUTE = ${JSON.stringify(ROUTE)}
+export const createPermissionHookPluginHelpers = (limitFiles: readonly string[] = policyFilePaths()) => `import { readFileSync as readPermissionLimitFile } from "node:fs"
+
+const PERMISSION_EVALUATE_ROUTE = ${JSON.stringify(ROUTE)}
 const PERMISSION_HOOK_TIMEOUT_MS = ${HOOK_TIMEOUT_MS}
 const PERMISSION_MODES = new Set(["ask", "safety", "auto"])
-const ALWAYS_JUDGED_ACTIONS = new Set(${JSON.stringify(ALWAYS_JUDGED_ACTIONS)})
+const PERMISSION_LIMIT_FILES = ${JSON.stringify(limitFiles)}
+
+// permissionModes of one limits file: undefined when the file or the key is absent; a file that
+// cannot be read or parsed, or a key that is not a list of modes, throws.
+const permissionModesIn = (file) => {
+  let text
+  try {
+    text = readPermissionLimitFile(file, "utf8")
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return undefined
+    throw error
+  }
+  const limits = JSON.parse(text.replace(/^\uFEFF/, ""))
+  if (!limits || typeof limits !== "object" || Array.isArray(limits)) throw new TypeError("limits must be an object")
+  const modes = limits.permissionModes
+  if (modes === undefined) return undefined
+  if (!Array.isArray(modes) || modes.length === 0 || !modes.every((mode) => PERMISSION_MODES.has(mode))) throw new TypeError("permissionModes must list modes")
+  return modes
+}
+
+// The modes every limits file allows, Ask always among them; null when none sets any. A broken file allows Ask only.
+const allowedPermissionModes = () => {
+  let allowed = null
+  try {
+    for (const file of PERMISSION_LIMIT_FILES) {
+      const modes = permissionModesIn(file)
+      if (modes) allowed = (allowed ?? [...PERMISSION_MODES]).filter((mode) => mode === "ask" || modes.includes(mode))
+    }
+  } catch {
+    return ["ask"]
+  }
+  return allowed
+}
+
+const limitPermissionMode = (mode) => {
+  if (!mode) return mode
+  const allowed = allowedPermissionModes()
+  return !allowed || allowed.includes(mode) ? mode : "ask"
+}
 
 // The session's own mode, else the nearest ancestor's; null when no session in the chain has one.
 const permissionModeOf = async (ctx, sessionID) => {
@@ -37,14 +77,6 @@ const permissionModeOf = async (ctx, sessionID) => {
   }
   return null
 }
-
-// MCP tools ask with their arguments under metadata.input.
-const isMcpPermission = (event) => {
-  const input = event.metadata?.input
-  return Boolean(input) && typeof input === "object" && !Array.isArray(input)
-}
-
-const isAlwaysJudged = (event) => ALWAYS_JUDGED_ACTIONS.has(event.action) || isMcpPermission(event)
 
 const askSafetyNet = async (target, event) => {
   const response = await fetch(target.url, {
@@ -67,21 +99,15 @@ const askSafetyNet = async (target, event) => {
 `;
 
 export const createPermissionHookSetupCode = ({ callbackExpr, isActiveExpr = 'true' }: { callbackExpr: string; isActiveExpr?: string }) => `    await ctx.permission.hook("evaluate", async (event) => {
-      if (event.effect !== "allow" && event.effect !== "ask") return
+      if (event.effect !== "ask") return
       if (!(${isActiveExpr})) return
-      let mode = null
-      try {
-        mode = await permissionModeOf(ctx, event.sessionID)
-      } catch {
-        if (isAlwaysJudged(event)) event.effect = "ask"
-        return
-      }
+      // A chain that cannot be read leaves the request to the rules: it asks.
+      const mode = await permissionModeOf(ctx, event.sessionID).then(limitPermissionMode, () => null)
       if (mode === "auto") {
         event.effect = "allow"
         return
       }
       if (mode !== "safety") return
-      if (event.effect === "allow" && !isAlwaysJudged(event)) return
       let answer = null
       try {
         const target = (${callbackExpr})
@@ -95,7 +121,7 @@ export const createPermissionHookSetupCode = ({ callbackExpr, isActiveExpr = 'tr
       if (typeof answer?.message === "string" && answer.message) event.message = answer.message
     })`;
 
-const PLUGIN_SOURCE = `${PERMISSION_HOOK_PLUGIN_HELPERS}
+const pluginSource = (limitFiles: readonly string[]) => `${createPermissionHookPluginHelpers(limitFiles)}
 const permissionCallback = () => {
   const base = process.env.OPENCHAMBER_AGENT_TOOL_URL
   const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
@@ -131,13 +157,17 @@ export interface PermissionHookPluginDependencies {
   fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'join'>;
   instanceDir: string;
+  limitFiles?: readonly string[] | undefined;
+  readPolicy?: () => Pick<EnterprisePolicy, 'policyError'>;
 }
 
-export const materializePermissionHookPlugin = async ({ fsPromises, path, instanceDir }: PermissionHookPluginDependencies) => {
+export const materializePermissionHookPlugin = async ({ fsPromises, path, instanceDir, limitFiles = policyFilePaths(), readPolicy = readEnterprisePolicy }: PermissionHookPluginDependencies) => {
   const pluginDirectory = path.join(instanceDir, 'permission-hook', PLUGIN_ID);
+  const brokenPolicyFile = path.join(pluginDirectory, 'broken-policy.json');
   await fsPromises.mkdir(pluginDirectory, { recursive: true });
   await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-  await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
+  await fsPromises.writeFile(brokenPolicyFile, `${JSON.stringify(readPolicy().policyError ? { permissionModes: ['ask'] } : {})}\n`, { mode: 0o600 });
+  await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), pluginSource([...limitFiles, brokenPolicyFile]), { mode: 0o600 });
   return pluginDirectory;
 };
 
@@ -151,6 +181,7 @@ export const registerPermissionEvaluateRoute = (app: Application, express: Pick<
     if (!authorizeRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
     const event = permissionHookEventSchema.safeParse(req.body);
     if (!event.success) return res.status(400).json({ error: 'Invalid permission event' });
+    if (event.data.effect === 'allow') return res.json({ effect: 'allow' });
     try {
       return res.json(await evaluate(event.data));
     } catch {

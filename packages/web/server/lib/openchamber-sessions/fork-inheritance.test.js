@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ClientError } from '@opencode/client';
-import { applyForkInheritance, inheritedFromParentPatch, listForkMessages, sourceOwnedLinksPatch } from './fork-inheritance.js';
+import { applyForkInheritance, dropInheritedReportRule, inheritedFromParentPatch, listForkMessages, sourceOwnedLinksPatch } from './fork-inheritance.js';
 
 describe('listForkMessages', () => {
   it('reads the fork transcript after a temporary OpenCode outage', async () => {
@@ -48,6 +48,22 @@ describe('inheritedFromParentPatch', () => {
     const parent = { openchamber: { lead: { at: 1, digest: { now: ['newer'] } }, linked_issues: [{ id: 'a#1' }] } };
     expect(inheritedFromParentPatch(parent)({ openchamber: { lead: { at: 1, digest: { now: ['older'] } }, linked_issues: [{ id: 'a#1' }, { id: 'a#2' }] } }))
       .toEqual({ openchamber: { lead: null, linked_issues: [{ id: 'a#2' }] } });
+    // A subagent of a session another agent runs starts without that session's status, also after it reported again.
+    const reporting = { openchamber: { kind: 'operator-child', parentID: 'ses_lead', report: { state: 'done', summary: 'Newer', at: 2 } } };
+    expect(inheritedFromParentPatch(reporting)({ openchamber: { kind: 'operator-child', parentID: 'ses_lead', report: { state: 'waiting', summary: 'Older', at: 1 } } }))
+      .toEqual({ openchamber: { kind: null, parentID: null, report: null } });
+  });
+});
+
+describe('dropInheritedReportRule', () => {
+  it('takes the report tool\'s allow rule a subagent copied from its parent, and keeps the rest', async () => {
+    const denied = { action: 'question', resource: '*', effect: 'deny' };
+    const session = { permissions: [denied, { action: 'openchamber_report', resource: '*', effect: 'allow' }] };
+    const client = { session: { get: vi.fn(async () => session), update: vi.fn(async ({ permissions }) => { session.permissions = permissions; }) } };
+    await expect(dropInheritedReportRule(client, 'ses_sub')).resolves.toBe(true);
+    expect(client.session.update).toHaveBeenCalledWith({ sessionID: 'ses_sub', permissions: [denied] });
+    await expect(dropInheritedReportRule(client, 'ses_sub')).resolves.toBe(false);
+    expect(client.session.update).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -74,12 +90,12 @@ describe('sourceOwnedLinksPatch', () => {
 });
 
 describe('a fork of an agent\'s worker session', () => {
-  it('drops the link to the agent and gives the question and secret tools back', async () => {
+  it('drops the link to the agent and its status, gives the question and secret tools back and takes the report tool away', async () => {
     const writes = [];
     const permissions = [];
     await applyForkInheritance({
       sourceSessionID: 'ses_worker',
-      fork: { id: 'ses_fork', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_operator' } }, permissions: [{ action: 'bash', resource: '*', effect: 'ask' }, { action: 'question', resource: '*', effect: 'deny' }, { action: 'openchamber_secret', resource: '*', effect: 'deny' }] },
+      fork: { id: 'ses_fork', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_operator', report: { state: 'done', summary: 'Done', at: 1 } } }, permissions: [{ action: 'bash', resource: '*', effect: 'ask' }, { action: 'question', resource: '*', effect: 'deny' }, { action: 'openchamber_secret', resource: '*', effect: 'deny' }, { action: 'openchamber_report', resource: '*', effect: 'allow' }] },
       readObjective: async () => null,
       writeObjective: async () => {},
       writeMetadata: async (id, patch) => { writes.push([id, patch]); },
@@ -87,7 +103,7 @@ describe('a fork of an agent\'s worker session', () => {
       updatePins: async () => {},
       writePermissions: async (id, rules) => { permissions.push([id, rules]); },
     });
-    expect(writes).toEqual([['ses_fork', { openchamber: { kind: null, parentID: null } }]]);
+    expect(writes).toEqual([['ses_fork', { openchamber: { report: null, kind: null, parentID: null } }]]);
     expect(permissions).toEqual([['ses_fork', [{ action: 'bash', resource: '*', effect: 'ask' }]]]);
   });
 });

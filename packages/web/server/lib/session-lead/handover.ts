@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { admitOperatorChildNote, OPERATOR_CHILD_DENIED_RULES, operatorChildMetadata, withoutOperatorChildDenials } from '../openchamber-sessions/create-session.js';
+import { admitOperatorChildNote, OPERATOR_CHILD_RULES, operatorChildMetadata, withoutOperatorChildRules } from '../openchamber-sessions/create-session.js';
 import { readLead } from './metadata.js';
 import { createOneAtATime } from './one-at-a-time.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
@@ -25,7 +25,7 @@ interface LeadHandoverOptions {
 export const handoverText = ({ title, sessionId, running }: { title: string; sessionId: string; running: boolean }) => [
   `The user handed you the session "${title}" (${sessionId}). It is one of your sessions now, as if you had created it with ownWork: it nests under you, the user no longer talks to it, and it cannot ask questions with tools.`,
   'Read it with session.messages, work out the result it was going for, and take that result to the end the way you run any strand: continue it with session.send and returnResult, or hand the rest to a new child.'
-    + ' Ask the user only what its conversation leaves open by your usual rule. Add the strand to the brief and the digest.',
+    + ' Ask the user only what its conversation leaves open by your usual rule. Add a strand to the brief and a track to the digest.',
   running
     ? 'It is running right now. Its answer comes to you when this turn of it ends, and every later answer of it the same way.'
     : 'It is not running right now. Every answer it gives from now on comes to you.',
@@ -58,10 +58,10 @@ export const createLeadHandover = ({
   const adopt = async (client: SessionClient, sessionId: string, leadId: string, directory: string) => {
     const info = await client.session.get({ sessionID: sessionId });
     if (info.parentID) throw createError('A subagent session belongs to the session that started it', 409);
-    const permissions = withoutOperatorChildDenials(info.permissions);
+    const permissions = withoutOperatorChildRules(info.permissions);
     const restorePermissions = () => client.session.update({ sessionID: sessionId, permissions: info.permissions ?? [] })
       .catch((error: Error) => warn('[session-lead] could not restore the permissions of', sessionId, error.message));
-    await client.session.update({ sessionID: sessionId, permissions: [...permissions, ...OPERATOR_CHILD_DENIED_RULES] });
+    await client.session.update({ sessionID: sessionId, permissions: [...permissions, ...OPERATOR_CHILD_RULES] });
     const link: MetadataDecider = (current) => (readLead(current) || linkSchema.safeParse(current).success ? null : { openchamber: operatorChildMetadata(leadId) });
     const linked = await updateMetadata(sessionId, link, directory).catch(async (error: Error) => {
       await restorePermissions();
@@ -73,7 +73,7 @@ export const createLeadHandover = ({
     }
     const undo = async () => {
       const unlinked = await updateMetadata(sessionId, (current) => (linkSchema.safeParse(current).data?.openchamber.parentID === leadId
-        ? { openchamber: { kind: null, parentID: null } }
+        ? { openchamber: { kind: null, parentID: null, report: null } }
         : null), directory).then(() => true, (error: Error) => {
         warn('[session-lead] could not unlink', sessionId, error.message);
         return false;

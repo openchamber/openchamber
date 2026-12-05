@@ -1,5 +1,6 @@
 import React from 'react';
 import { FieldDictationHost } from '@/components/dictation/FieldDictationHost';
+import { ThemeStateAttributes } from '@/lib/theme/ThemeStateAttributes';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMouseHistoryButtons } from '@/hooks/useMouseHistoryButtons';
 import { usePwaManifestSync } from '@/hooks/usePwaManifestSync';
@@ -94,6 +95,7 @@ export function SyncAppEffects({ backgroundWorkEnabled }: {
       <SyncRuntimeEffects backgroundWorkEnabled={backgroundWorkEnabled} />
       <MiniChatPresenceBridge />
       <FieldDictationHost />
+      <ThemeStateAttributes />
     </>
   );
 }

@@ -1,6 +1,7 @@
 import type { PermissionRequest, Session } from "@/lib/opencode/model"
 import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client"
 import { usePermissionStore } from "@/stores/permissionStore"
+import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore"
 import { getAllSyncSessionMap, getDirectoryState } from "./sync-refs"
 import * as sessionActions from "./session-actions"
 
@@ -118,9 +119,13 @@ export function createVSCodePermissionAutoAcceptRuntime(dependencies: Dependenci
 }
 
 const runtime = createVSCodePermissionAutoAcceptRuntime({
-  getPolicy: () => Object.fromEntries(
-    Object.entries(usePermissionStore.getState().modes).map(([sessionId, mode]) => [sessionId, mode !== "ask"]),
-  ),
+  getPolicy: () => {
+    const allowed = useEnterprisePolicyStore.getState().permissionModes
+    const acceptsAll = !allowed || allowed.includes("auto")
+    return Object.fromEntries(
+      Object.entries(usePermissionStore.getState().modes).map(([sessionId, mode]) => [sessionId, acceptsAll && mode !== "ask"]),
+    )
+  },
   getSessions: getAllSyncSessionMap,
   getSession: (sessionId, directory) => opencodeClient.getSession(sessionId, directory),
   getKnownPendingPermissions: (directory) => Object.values(getDirectoryState(directory)?.permission ?? {}).flat(),
