@@ -25,6 +25,7 @@ import { classifyStreamPayload } from '@/sync/event-pipeline';
 import { dispatchAppearanceChangedEvent, type AppearanceChangedEvent } from './appearanceEvents';
 import { signalEventFor, type SignalEvent } from './openchamberSignalEvents';
 import { accountChangedPropertiesSchema, type AccountChanged } from './account/status';
+import { accountKeysListSchema, syncSnapshotSchema, type AccountKeys, type SyncSnapshot } from './account/storage';
 
 type ScheduledTaskRanEvent = {
   type: 'scheduled-task-ran';
@@ -209,7 +210,9 @@ type OpenChamberEvent =
   | SessionFoldersChangedEvent
   | SessionDraftsChangedEvent
   | AgentMemoryChangedEvent
-  | ({ type: 'account-changed' } & AccountChanged);
+  | ({ type: 'account-changed' } & AccountChanged)
+  | { type: 'account-keys-changed'; accounts: AccountKeys[] }
+  | { type: 'account-sync-changed'; status: SyncSnapshot };
 type Listener = (event: OpenChamberEvent) => void;
 
 const worktreeChangedPropertiesSchema = z.object({
@@ -405,6 +408,18 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
   if (envelope.type === 'openchamber:account.changed') {
     const parsed = accountChangedPropertiesSchema.safeParse(envelope.properties);
     if (parsed.success) for (const listener of listeners) listener({ type: 'account-changed', ...parsed.data });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account-keys.changed') {
+    const parsed = accountKeysListSchema.safeParse(envelope.properties);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'account-keys-changed', accounts: parsed.data.accounts });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account-sync-changed') {
+    const parsed = syncSnapshotSchema.safeParse(getEventProperties(envelope.properties)?.status);
+    if (parsed.success) for (const listener of listeners) listener({ type: 'account-sync-changed', status: parsed.data });
     return;
   }
 

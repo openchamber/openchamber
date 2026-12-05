@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { AccountStorageSection } from '@/components/sections/account/storage/AccountStorageSection';
 import { DeviceFlowCode } from '@/components/sections/openchamber/DeviceFlowCode';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsBadge, SettingsSection, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
@@ -218,11 +219,12 @@ export const AccountPage: React.FC = () => {
         </div>
       </SettingsSection>
 
-      {accounts.length > 0 ? (
+      {accounts.length > 0 && isCapacitorApp() ? (
         <SettingsSection title={t('settings.account.section.sync')}>
           <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.sync.notYet')}</p>
         </SettingsSection>
       ) : null}
+      {accounts.length > 0 && !isCapacitorApp() ? <AccountStorageSection accounts={accounts} /> : null}
     </SettingsPageLayout>
   );
 };
